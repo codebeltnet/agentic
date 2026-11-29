@@ -1775,7 +1775,17 @@ if ($idList.Count -gt 0) {
     foreach ($mt in $matchedTargets) { $null = $verifyTargetIds.Add($mt.exampleId) }
 }
 
-$toolHash = Hash ((Get-Content $PSCommandPath -Raw) + (Get-Content (Join-Path $PSScriptRoot 'docfx.cs') -Raw) + (Get-Content (Join-Path $PSScriptRoot 'integration-example.ps1') -Raw) + (Get-Content $helpers -Raw) + $script:Csrun021Asset + $script:Csrun021Sha256 + $script:CsrunTestVerificationTemplate)
+$docfxSourceFiles = @((Join-Path $PSScriptRoot 'docfx.cs'))
+$docfxSourceDirectory = Join-Path $PSScriptRoot 'docfx'
+if (Test-Path -LiteralPath $docfxSourceDirectory -PathType Container) {
+    $docfxSourceFiles += @(Get-ChildItem -LiteralPath $docfxSourceDirectory -Recurse -File -Filter '*.cs' |
+        Sort-Object { [IO.Path]::GetRelativePath($PSScriptRoot, $_.FullName).Replace('\', '/') } |
+        ForEach-Object { $_.FullName })
+}
+$docfxSourceBundle = ($docfxSourceFiles | ForEach-Object {
+    [IO.Path]::GetRelativePath($PSScriptRoot, $_).Replace('\', '/') + "`n" + (Get-Content -LiteralPath $_ -Raw)
+}) -join "`n"
+$toolHash = Hash ((Get-Content $PSCommandPath -Raw) + $docfxSourceBundle + (Get-Content (Join-Path $PSScriptRoot 'integration-example.ps1') -Raw) + (Get-Content $helpers -Raw) + $script:Csrun021Asset + $script:Csrun021Sha256 + $script:CsrunTestVerificationTemplate)
 $resultMaps = [Collections.Generic.List[object]]::new()
 $pendingVerifications = [Collections.Generic.List[object]]::new()
 $manifestEntries = [Collections.Generic.List[object]]::new()
