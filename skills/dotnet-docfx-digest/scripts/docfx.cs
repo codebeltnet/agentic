@@ -19,6 +19,7 @@ using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 using Microsoft.Build.Framework;
 using BuildLog = Microsoft.Build.Logging.StructuredLogger;
 
@@ -9928,7 +9929,7 @@ internal static class DocfxValidator
                     continue;
                 }
 
-                if (IsUnusedConsumerApiInvocation(inv, hit, model, root))
+                if (IsUnusedConsumerApiInvocation(inv, hit, model, root) || IsInUnreachableStatement(inv, model))
                 {
                     continue;
                 }
@@ -9939,6 +9940,10 @@ internal static class DocfxValidator
 
         return matched;
     }
+
+    private static bool IsInUnreachableStatement(InvocationExpressionSyntax invocation, SemanticModel model) =>
+        invocation.FirstAncestorOrSelf<StatementSyntax>() is { } statement &&
+        model.AnalyzeControlFlow(statement) is { Succeeded: true, StartPointIsReachable: false };
 
     private static List<InvocationExpressionSyntax> CollectReachableInvocations(
         CompilationUnitSyntax root,
@@ -9964,18 +9969,14 @@ internal static class DocfxValidator
             }
         }
 
-        AnonymousFunctionExpressionSyntax? ResolveDelegateBody(InvocationExpressionSyntax invocation)
+        AnonymousFunctionExpressionSyntax? ResolveDelegateBody(ExpressionSyntax expression)
         {
-            var receiver = UnwrapDelegate(invocation.Expression);
-            if (receiver is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Invoke" } access)
-            {
-                receiver = UnwrapDelegate(access.Expression);
-            }
-            if (receiver is AnonymousFunctionExpressionSyntax anonymous)
+            expression = UnwrapDelegate(expression);
+            if (expression is AnonymousFunctionExpressionSyntax anonymous)
             {
                 return anonymous;
             }
-            if (model.GetSymbolInfo(receiver).Symbol is not ILocalSymbol local)
+            if (model.GetSymbolInfo(expression).Symbol is not ILocalSymbol local)
             {
                 return null;
             }
@@ -10073,7 +10074,7 @@ internal static class DocfxValidator
             {
                 if (child is LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax)
                 {
-                    // Only traversed when actually called.
+                    // Callable bodies are queued when a reachable invocation uses them.
                     continue;
                 }
 
@@ -10106,7 +10107,24 @@ internal static class DocfxValidator
                     }
                     else if (callee?.MethodKind == MethodKind.DelegateInvoke)
                     {
-                        EnqueueNode(ResolveDelegateBody(inv));
+                        var receiver = UnwrapDelegate(inv.Expression);
+                        EnqueueNode(ResolveDelegateBody(receiver is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Invoke" } access
+                            ? access.Expression : receiver));
+                    }
+                    else if (callee is { Name: "AddControllers", ContainingAssembly.Identity.Name: "Microsoft.AspNetCore.Mvc" } &&
+                             CanonicalMethodIdentity(callee) ==
+                                 "Microsoft.Extensions.DependencyInjection.MvcServiceCollectionExtensions.AddControllers(" +
+                                 "Microsoft.Extensions.DependencyInjection.IServiceCollection, System.Action<Microsoft.AspNetCore.Mvc.MvcOptions>)" &&
+                             !IsInUnreachableStatement(inv, model) &&
+                             model.GetOperation(inv) is IInvocationOperation call)
+                    {
+                        // This MVC overload registers the callback with the options pipeline. The framework
+                        // calls it when resolving MvcOptions, so it needs no direct delegate invocation here.
+                        var configure = call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "configure");
+                        if (configure?.Syntax is ArgumentSyntax argument)
+                        {
+                            EnqueueNode(ResolveDelegateBody(argument.Expression));
+                        }
                     }
                     else if (callee is null)
                     {
@@ -10255,8 +10273,10 @@ internal static class DocfxValidator
             parent = parent.Parent!;
         }
 
-        // Bare discarded statement (`WidgetFactory.Create();`) or explicit discard (`_ = WidgetFactory.Create();`).
-        if (parent is ExpressionStatementSyntax)
+        // A statement or void callback body discards the invocation result.
+        if (parent is ExpressionStatementSyntax ||
+            parent is AnonymousFunctionExpressionSyntax anonymous &&
+            model.GetOperation(anonymous) is IAnonymousFunctionOperation { Symbol.ReturnsVoid: true })
         {
             return true;
         }
