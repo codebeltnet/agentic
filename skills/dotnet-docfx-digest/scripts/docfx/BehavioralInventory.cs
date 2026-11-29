@@ -4,8 +4,11 @@ using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using static DocfxApiNaming;
 using static DocfxBehavioralEvidence;
 using static DocfxConfigLayout;
+using static DocfxConsumerApiInvocationAnalyzer;
+using static DocfxConsumerApiSymbols;
 using static DocfxMarkdownParser;
 
 internal sealed record BehavioralInventoryItem(
@@ -26,11 +29,6 @@ internal sealed record BehavioralInventoryItem(
     string? ConsumerApiCandidatesSha256,
     HashSet<string> InvokedConsumerApiIdentities);
 
-internal sealed record BehavioralConsumerApiResolution(
-    List<ConsumerApiCandidateReport> Candidates,
-    string? CandidatesSha256,
-    HashSet<string> InvokedIdentities);
-
 internal sealed class BehavioralInventoryInputs
 {
     public required string RepoRoot { get; init; }
@@ -49,7 +47,8 @@ internal sealed class BehavioralInventoryInputs
     public Func<string, bool>? ShouldIncludeFile { get; init; }
     public required Func<SampleFence, (string Project, string Source)?> ResolveSampleContext { get; init; }
     public required Func<string, IEnumerable<string>> ResolveProjectInputs { get; init; }
-    public Func<string, string?, string?, string, BehavioralConsumerApiResolution?>? ResolveConsumerApis { get; init; }
+    public ApiModel? ApiModel { get; init; }
+    public ConsumerApiDiscoverySession? ConsumerApiSession { get; init; }
 }
 
 internal static class DocfxBehavioralInventory
@@ -71,6 +70,14 @@ internal static class DocfxBehavioralInventory
 
             var fileContentHashCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var projectClosureHashCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var typeTargetsByUid = new Dictionary<string, ApiTargetInfo>(StringComparer.Ordinal);
+            if (inputs.ConsumerApiSession is not null && inputs.ApiModel is not null)
+            {
+                foreach (var target in inputs.ApiModel.RequiredExampleTargets.Where(t => t.Kind == ApiTargetKind.Type))
+                {
+                    typeTargetsByUid.TryAdd(target.Uid, target);
+                }
+            }
 
             var items = new List<BehavioralInventoryItem>();
             var orderedFiles = inputs.MarkdownFiles
@@ -185,10 +192,30 @@ internal static class DocfxBehavioralInventory
                     var dependencySha256 = ComputeSha256Hex(depBuilder.ToString());
                     var recipeSha256 = ComputeRecipeSha256(topology, applicableTransports, settingsEntry, manifestEntry);
 
-                    var resolvedApis = inputs.ResolveConsumerApis?.Invoke(uidKey, ownerUid, ns, code);
-                    var discoveredCandidates = resolvedApis?.Candidates ?? new List<ConsumerApiCandidateReport>();
-                    var candidatesSha256 = resolvedApis?.CandidatesSha256;
-                    var invokedCandidateIds = resolvedApis?.InvokedIdentities ?? new HashSet<string>(StringComparer.Ordinal);
+                    var discoveredCandidates = new List<ConsumerApiCandidateReport>();
+                    string? candidatesSha256 = null;
+                    var invokedCandidateIds = new HashSet<string>(StringComparer.Ordinal);
+                    if (inputs.ConsumerApiSession is not null)
+                    {
+                        if (!typeTargetsByUid.TryGetValue(uidKey, out var typeTarget) &&
+                            ownerUid is not null &&
+                            !string.IsNullOrWhiteSpace(ns) &&
+                            !string.Equals(uidKey, ns, StringComparison.Ordinal))
+                        {
+                            typeTarget = new ApiTargetInfo(uidKey, ns, ApiTargetKind.Type, SimpleNameFromUid(uidKey));
+                        }
+
+                        if (typeTarget is not null)
+                        {
+                            var discovery = inputs.ConsumerApiSession.DiscoverForTarget(typeTarget);
+                            if (discovery.Candidates.Count > 0)
+                            {
+                                discoveredCandidates = discovery.Candidates.Select(c => c.ToReport()).ToList();
+                                candidatesSha256 = ComputeConsumerApiCandidatesSha256(discovery.Candidates);
+                                invokedCandidateIds = MatchInvokedConsumerApiCandidates(discovery, [code], directEligibleOnly: false);
+                            }
+                        }
+                    }
 
                     items.Add(new BehavioralInventoryItem(
                         ExampleId: exampleId,
