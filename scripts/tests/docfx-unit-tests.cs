@@ -7,6 +7,7 @@
 using System.Collections;
 using System.Globalization;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -24,6 +25,9 @@ host.RunSuite("ApiNamingAndYaml", ApiNamingAndYamlTests.Run);
 host.RunSuite("DocfxConfigLayout", DocfxConfigLayoutTests.Run);
 host.RunSuite("NamespaceAndXrefValidation", NamespaceAndXrefValidationTests.Run);
 host.RunSuite("ExampleQualityValidation", ExampleQualityValidationTests.Run);
+host.RunSuite("BehavioralEvidence", BehavioralEvidenceTests.Run);
+host.RunSuite("BehavioralInventory", BehavioralInventoryTests.Run);
+host.RunSuite("BehavioralLedger", BehavioralLedgerTests.Run);
 
 Console.WriteLine($"DocFX unit tests passed ({host.Assertions} assertions across {host.Suites} suite(s)).");
 return 0;
@@ -2167,4 +2171,1262 @@ internal static class ExampleQualityValidationTests
     private static bool MatchIndirectAlwaysTrue<TTarget>(TTarget target, List<string> codeBlocks) => true;
 
     private static bool MatchIndirectAlwaysFalse<TTarget>(TTarget target, List<string> codeBlocks) => false;
+}
+
+
+internal static class BehavioralEvidenceTests
+{
+    public static void Run(DocfxTestHost h)
+    {
+        var v = h.Type("DocfxBehavioralEvidence");
+        var sectionType = h.Type("OverwriteSection");
+        var fenceType = h.Type("SampleFence");
+        var candidateType = h.Type("ConsumerApiCandidateReport");
+
+        static JsonElement ParseJson(string json)
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.Clone();
+        }
+
+        object MakeCandidate(
+            string identity,
+            string declaringType = "Demo.ReaderExtensions",
+            string ns = "Demo",
+            string methodName = "CreateReader",
+            string owningPackage = "Demo.Core",
+            string sourceLocation = "src/Demo.Core/ReaderExtensions.cs:14",
+            string scope = "direct",
+            string kind = "extension-factory",
+            bool eligible = true,
+            string? relatedSymbol = null)
+        {
+            var c = h.New(candidateType);
+            h.Set(c, "MethodIdentity", identity);
+            h.Set(c, "DeclaringType", declaringType);
+            h.Set(c, "Namespace", ns);
+            h.Set(c, "MethodName", methodName);
+            h.Set(c, "IsExtensionMethod", true);
+            h.Set(c, "ExtendedType", "System.String");
+            h.Set(c, "OwningPackage", owningPackage);
+            h.Set(c, "OwningProject", "src/Demo.Core/Demo.Core.csproj");
+            h.Set(c, "SourceLocation", sourceLocation);
+            h.Set(c, "RelationshipScope", scope);
+            h.Set(c, "RelationshipKind", kind);
+            h.Set(c, "IndirectUsageEligible", eligible);
+            h.Set(c, "RelatedSymbol", relatedSymbol);
+            h.Set(c, "Evidence", "returns Demo.TokenReader");
+            return c;
+        }
+
+        object MakeCandidateList(params object[] items)
+        {
+            var list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(candidateType))!;
+            foreach (var item in items) { list.Add(item); }
+            return list;
+        }
+
+        // 0. ReadJsonString & ReadJsonStringArray
+        var sampleObj = ParseJson("""{"s":"val","n":42,"arr":[" a "," ",99,"b"],"notArr":"x"}""");
+        h.Equal("val", (string?)h.InvokeStatic(v, "ReadJsonString", sampleObj, "s"), "ReadJsonString string");
+        h.Equal<string?>(null, (string?)h.InvokeStatic(v, "ReadJsonString", sampleObj, "n"), "ReadJsonString non-string");
+        h.Equal<string?>(null, (string?)h.InvokeStatic(v, "ReadJsonString", sampleObj, "missing"), "ReadJsonString missing");
+        var arrRes = (List<string>)h.InvokeStatic(v, "ReadJsonStringArray", sampleObj, "arr")!;
+        h.Equal("a,b", string.Join(",", arrRes), "ReadJsonStringArray trims and skips blank/non-string");
+        h.Equal(0, ((List<string>)h.InvokeStatic(v, "ReadJsonStringArray", sampleObj, "notArr")!).Count, "ReadJsonStringArray non-array");
+        h.Equal(0, ((List<string>)h.InvokeStatic(v, "ReadJsonStringArray", sampleObj, "missing")!).Count, "ReadJsonStringArray missing");
+
+        // 1. ResolveSectionBodyForFence
+        var sections = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(sectionType))!;
+        sections.Add(h.New(sectionType, "a.md", "Demo.A", "Body A", true, 5, 12));
+        sections.Add(h.New(sectionType, "a.md", "Demo.B", "Body B open-ended", true, 20, 0));
+        var fInA = h.New(fenceType, "a.md", 0, 8, "var x = 1;");
+        var fInB = h.New(fenceType, "a.md", 1, 25, "var y = 2;");
+        var fOutside = h.New(fenceType, "a.md", 2, 2, "var z = 3;");
+        h.Equal("Body A", (string)h.InvokeStatic(v, "ResolveSectionBodyForFence", sections, fInA, "Full")!, "matching bounded section");
+        h.Equal("Body B open-ended", (string)h.InvokeStatic(v, "ResolveSectionBodyForFence", sections, fInB, "Full")!, "matching BodyEndLine==0 section");
+        h.Equal("Full", (string)h.InvokeStatic(v, "ResolveSectionBodyForFence", sections, fOutside, "Full")!, "fallback to full markdown");
+
+        // 2. ComputeClaimSha256 & ComputeSha256Hex
+        var hashA = (string)h.InvokeStatic(v, "ComputeSha256Hex", "hello")!;
+        h.Equal("2CF24DBA5FB0A30E26E83B2AC5B9E29E1B161E5C1FA7425E73043362938B9824", hashA, "SHA-256 hex uppercase");
+
+        var claim1 = (string)h.InvokeStatic(v, "ComputeClaimSha256",
+            "Expected output:   \r\n<!-- docfx-run-actions:start -->\n<div>btn1</div>\n<!-- docfx-run-actions:end -->\r```csharp\nConsole.WriteLine(1);\n```\n```text\nok\n```\t")!;
+        var claim2 = (string)h.InvokeStatic(v, "ComputeClaimSha256",
+            "Expected output:\n<!-- docfx-run-actions:start -->\n<div>btn2</div>\n<!-- docfx-run-actions:end -->\n```cs\nConsole.WriteLine(999);\n```\n```text\nok\n```")!;
+        var claim3 = (string)h.InvokeStatic(v, "ComputeClaimSha256",
+            "Expected output:\n```text\nchanged\n```")!;
+        h.Equal(claim1, claim2, "run-actions block, trailing spaces, EOLs, and C# fence edits do not alter claimSha256");
+        h.True(claim1 != claim3, "non-C# expected output fence edit invalidates claimSha256");
+
+        // 3. CanonicalizeJsonElement
+        var canonA = (string)h.InvokeStatic(v, "CanonicalizeJsonElement", ParseJson("""{"b":2,"a":[true,null,"x",{"z":1,"y":2}]}"""))!;
+        var canonB = (string)h.InvokeStatic(v, "CanonicalizeJsonElement", ParseJson("""{"a":[true,null,"x",{"y":2,"z":1}],"b":2}"""))!;
+        h.Equal(canonA, canonB, "canonical JSON sorts object keys recursively while preserving array order");
+
+        // 4. AppendRecipeDependencyFingerprint
+        var sb = new StringBuilder();
+        h.InvokeStatic(v, "AppendRecipeDependencyFingerprint", sb, null, ParseJson("123"));
+        h.Equal(string.Empty, sb.ToString(), "null and non-object entries append nothing");
+
+        var richSettings = ParseJson("""
+        {
+          "repository": "acme/repo",
+          "commit": "abc123",
+          "project": "src/App.csproj",
+          "test": "AppTest",
+          "framework": "net10.0",
+          "image": "mcr.microsoft.com/dotnet/sdk:10.0",
+          "csrunImage": "ghcr.io/codebeltnet/csrun:10",
+          "manifest": {
+            "framework": "net9.0",
+            "sdk": "Microsoft.NET.Sdk",
+            "dependsOn": ["Z.Pkg", "A.Pkg", 42]
+          },
+          "hostHarness": {
+            "framework": "net8.0",
+            "sdk": "Microsoft.NET.Sdk.Web",
+            "dependsOn": ["B.Pkg"]
+          }
+        }
+        """);
+        var emptyManifestObj = ParseJson("""{"manifest": {}, "hostHarness": {}}""");
+        h.InvokeStatic(v, "AppendRecipeDependencyFingerprint", sb, richSettings, emptyManifestObj);
+        var fpText = sb.ToString();
+        h.Contains("settings.repository=acme/repo", fpText, "repository fingerprinted");
+        h.Contains("settings.commit=abc123", fpText, "commit fingerprinted");
+        h.Contains("settings.csrunImage=ghcr.io/codebeltnet/csrun:10", fpText, "csrunImage fingerprinted");
+        h.Contains("settings.manifest.framework=net9.0", fpText, "manifest framework fingerprinted");
+        h.Contains("settings.manifest.sdk=Microsoft.NET.Sdk", fpText, "manifest sdk fingerprinted");
+        h.Contains("settings.manifest.dependsOn=A.Pkg;Z.Pkg", fpText, "dependsOn sorted and non-strings ignored");
+        h.Contains("settings.hostHarness.framework=net8.0", fpText, "hostHarness framework fingerprinted");
+        h.Contains("settings.hostHarness.dependsOn=B.Pkg", fpText, "hostHarness dependsOn fingerprinted");
+
+        // 5. ClassifyBehavioralTopology: every branch
+        (string Topology, bool Applicable, List<string> Transports) Classify(
+            JsonElement? settings, JsonElement? manifest, bool hasSampleContext, bool standalone, bool isTest)
+        {
+            var res = h.InvokeStatic(v, "ClassifyBehavioralTopology", settings, manifest, hasSampleContext, standalone, isTest)!;
+            var t = res.GetType();
+            return (
+                (string)t.GetField("Item1")!.GetValue(res)!,
+                (bool)t.GetField("Item2")!.GetValue(res)!,
+                (List<string>)t.GetField("Item3")!.GetValue(res)!
+            );
+        }
+
+        // Settings: intrinsicLimitation
+        var cIntrinsic = Classify(ParseJson("""{"intrinsicLimitation":"Requires hardware HSM"}"""), null, false, true, false);
+        h.Equal("intrinsic", cIntrinsic.Topology, "intrinsic topology");
+        h.False(cIntrinsic.Applicable, "intrinsic not execution applicable");
+        h.Equal(0, cIntrinsic.Transports.Count, "intrinsic has no transports");
+
+        // Settings: repository + unsupportedTransports (one valid reason, one blank ignored) + net48 framework
+        var cRepoNet48 = Classify(
+            ParseJson("""{"repository":"acme/demo","framework":"net48","unsupportedTransports":{"native":" ","custom":"reason"}}"""),
+            null, false, false, false);
+        h.Equal("repository", cRepoNet48.Topology, "settings repository topology");
+        h.True(cRepoNet48.Applicable, "repository executable");
+        h.Equal("native", string.Join(",", cRepoNet48.Transports), "net48 excludes docker, blank unsupported reason ignored");
+
+        // Settings: mode=host with framework from hostHarness (net472 -> native only)
+        var cHostMode = Classify(
+            ParseJson("""{"mode":"host","hostHarness":{"framework":"net472"}}"""),
+            null, false, false, false);
+        h.Equal("host", cHostMode.Topology, "settings mode=host");
+        h.Equal("native", string.Join(",", cHostMode.Transports), "hostHarness net472 excludes docker");
+
+        // Settings: hostHarness object without mode=host + unsupported native -> docker only
+        var cHostHarness = Classify(
+            ParseJson("""{"hostHarness":{"entry":"Program.cs"},"unsupportedTransports":{"native":"Linux container only"}}"""),
+            null, false, false, false);
+        h.Equal("host", cHostHarness.Topology, "settings hostHarness object");
+        h.Equal("docker", string.Join(",", cHostHarness.Transports), "unsupported native leaves docker");
+
+        // Settings: manifest.mode == test vs console + framework from settings.manifest
+        var cSettingsTest = Classify(
+            ParseJson("""{"manifest":{"mode":"test","framework":"net10.0"}}"""),
+            null, false, false, false);
+        h.Equal("standalone-test", cSettingsTest.Topology, "settings manifest test");
+        h.Equal("native,docker", string.Join(",", cSettingsTest.Transports), "net10.0 allows native and docker");
+
+        var cSettingsConsole = Classify(
+            ParseJson("""{"manifest":{"mode":"console"}}"""),
+            ParseJson("""{"framework":"net48","transports":["native","docker","native","",123]}"""),
+            false, false, false);
+        h.Equal("standalone-console", cSettingsConsole.Topology, "settings manifest console");
+        h.Equal("native", string.Join(",", cSettingsConsole.Transports), "manifest explicit transports deduped & filtered by net48");
+
+        // Manifest explicit transports all filtered out -> fallback to BuildTransports default (empty when both unsupported)
+        var cAllUnsupported = Classify(
+            ParseJson("""{"repository":"x","unsupportedTransports":{"native":"no","docker":"no"}}"""),
+            ParseJson("""{"transports":["native","docker"]}"""),
+            false, false, false);
+        h.Equal(0, cAllUnsupported.Transports.Count, "all transports unsupported yields empty list");
+
+        // Manifest strategies: repository, host, standalone (test, console, missing nested manifest) + framework from manifest.manifest
+        var cManRepo = Classify(null, ParseJson("""{"strategy":"repository","manifest":{"framework":"net48"}}"""), false, false, false);
+        h.Equal("repository", cManRepo.Topology, "manifest strategy repository");
+        h.Equal("native", string.Join(",", cManRepo.Transports), "manifest.manifest net48 excludes docker");
+
+        var cManHost = Classify(null, ParseJson("""{"strategy":"host"}"""), false, false, false);
+        h.Equal("host", cManHost.Topology, "manifest strategy host");
+        h.Equal("native,docker", string.Join(",", cManHost.Transports), "manifest host default transports");
+
+        var cManStandaloneTest = Classify(null, ParseJson("""{"strategy":"standalone","manifest":{"mode":"test"}}"""), false, false, false);
+        h.Equal("standalone-test", cManStandaloneTest.Topology, "manifest standalone test");
+
+        var cManStandaloneConsole = Classify(null, ParseJson("""{"strategy":"standalone"}"""), false, false, false);
+        h.Equal("standalone-console", cManStandaloneConsole.Topology, "manifest standalone without nested manifest defaults console");
+
+        var cManStandaloneNullManifest = Classify(null, ParseJson("""{"strategy":"standalone","manifest":null}"""), false, false, false);
+        h.Equal("standalone-console", cManStandaloneNullManifest.Topology, "manifest standalone with non-object manifest defaults console");
+
+        // Context / syntax fallbacks (settings object with no matching keys falls through to manifest/context/syntax)
+        var cProjectBound = Classify(ParseJson("{}"), ParseJson("""{"strategy":"unknown"}"""), true, true, true);
+        h.Equal("project-bound", cProjectBound.Topology, "sample context yields project-bound");
+        h.False(cProjectBound.Applicable, "project-bound not execution applicable");
+
+        var cSyntaxTest = Classify(null, null, false, false, true);
+        h.Equal("standalone-test", cSyntaxTest.Topology, "test syntax fallback");
+        h.True(cSyntaxTest.Applicable, "test syntax executable");
+
+        var cSyntaxConsole = Classify(null, null, false, true, false);
+        h.Equal("standalone-console", cSyntaxConsole.Topology, "standalone syntax fallback");
+        h.True(cSyntaxConsole.Applicable, "standalone syntax executable");
+
+        var cLibrary = Classify(null, null, false, false, false);
+        h.Equal("library-snippet", cLibrary.Topology, "library-snippet fallback");
+        h.False(cLibrary.Applicable, "library-snippet not executable");
+
+        // 6. CountOpenBehavioralFindings
+        h.Equal(0, (int)h.InvokeStatic(v, "CountOpenBehavioralFindings", ParseJson("{}"))!, "no findings property");
+        h.Equal(0, (int)h.InvokeStatic(v, "CountOpenBehavioralFindings", ParseJson("""{"findings":"not-array"}"""))!, "non-array findings");
+        var mixedFindings = ParseJson("""
+        {
+          "findings": [
+            "Open string finding",
+            "   ",
+            42,
+            {"id":"F1","resolved":true},
+            {"id":"F2","status":"resolved"},
+            {"id":"F3","status":"repaired"},
+            {"id":"F4","status":"already-resolved"},
+            {"id":"F5","status":"inapplicable"},
+            {"id":"F6","status":"open"},
+            {"id":"F7"}
+          ]
+        }
+        """);
+        h.Equal(3, (int)h.InvokeStatic(v, "CountOpenBehavioralFindings", mixedFindings)!, "counts open string + 2 open objects");
+
+        // 7. IsSubstantiveBehavioralText
+        h.False((bool)h.InvokeStatic(v, "IsSubstantiveBehavioralText", null, 4)!, "null text");
+        h.False((bool)h.InvokeStatic(v, "IsSubstantiveBehavioralText", "   ", 4)!, "whitespace text");
+        h.False((bool)h.InvokeStatic(v, "IsSubstantiveBehavioralText", "abc", 4)!, "below min length");
+        h.False((bool)h.InvokeStatic(v, "IsSubstantiveBehavioralText", "looks good!", 4)!, "placeholder rejected");
+        h.False((bool)h.InvokeStatic(v, "IsSubstantiveBehavioralText", "N/A", 2)!, "N/A rejected");
+        h.True((bool)h.InvokeStatic(v, "IsSubstantiveBehavioralText", "Parses JSON tokens into fields.", 8)!, "substantive text accepted");
+
+        // 8. IsTransportOnlyObservation
+        h.True((bool)h.InvokeStatic(v, "IsTransportOnlyObservation", "Process exited with exit code 0.")!, "exit code 0 rejected");
+        h.True((bool)h.InvokeStatic(v, "IsTransportOnlyObservation", "Native and docker transports verified.")!, "transports verified rejected");
+        h.True((bool)h.InvokeStatic(v, "IsTransportOnlyObservation", "cached native verification is green")!, "cached status rejected");
+        h.False((bool)h.InvokeStatic(v, "IsTransportOnlyObservation", "Console printed 'Sum=42' matching the expected arithmetic output.")!, "concrete behavior accepted");
+
+        // 9. ContainsCaseInsensitiveIdentifier, ReferencesAnyCandidate, HasSubstantiveAssessmentRationale, HasRecordedConsumerApiAssessment
+        h.False((bool)h.InvokeStatic(v, "ContainsCaseInsensitiveIdentifier", "hello world", "")!, "empty identifier false");
+        h.False((bool)h.InvokeStatic(v, "ContainsCaseInsensitiveIdentifier", "MyCreateReaderEx _CreateReader CreateReader_2", "CreateReader")!, "boundary rejects embedded identifiers");
+        h.True((bool)h.InvokeStatic(v, "ContainsCaseInsensitiveIdentifier", "MyCreateReaderEx then call createreader(x)", "CreateReader")!, "skips embedded match and matches standalone identifier");
+
+        var cand1 = MakeCandidate("Demo.ReaderExtensions.CreateReader(System.String)");
+        var candNoColon = MakeCandidate("Demo.Other.Build()", declaringType: "Demo.Other", methodName: "Build", sourceLocation: "BuilderFile.cs");
+        var candEmptyLoc = MakeCandidate("Demo.Bare.Run()", declaringType: "Demo.Bare", methodName: "Run", sourceLocation: "");
+        var cands = MakeCandidateList(cand1);
+
+        h.False((bool)h.InvokeStatic(v, "ReferencesAnyCandidate", "  ", cands)!, "blank text references nothing");
+        h.True((bool)h.InvokeStatic(v, "ReferencesAnyCandidate", "Assessed Demo.ReaderExtensions.CreateReader(System.String) directly.", cands)!, "matches MethodIdentity");
+        h.True((bool)h.InvokeStatic(v, "ReferencesAnyCandidate", "Checked CreateReader helper before composing.", cands)!, "matches MethodName");
+        h.True((bool)h.InvokeStatic(v, "ReferencesAnyCandidate", "Reviewed ReaderExtensions implementation.", cands)!, "matches DeclaringType simple name");
+        h.True((bool)h.InvokeStatic(v, "ReferencesAnyCandidate", "Inspected ReaderExtensions.cs source file.", cands)!, "matches SourceLocation file name with :line");
+        h.True((bool)h.InvokeStatic(v, "ReferencesAnyCandidate", "Checked BuilderFile.cs directly.", MakeCandidateList(candNoColon))!, "matches SourceLocation without colon");
+        h.False((bool)h.InvokeStatic(v, "ReferencesAnyCandidate", "Unrelated text with no match.", MakeCandidateList(candEmptyLoc))!, "no match with empty SourceLocation");
+
+        h.False((bool)h.InvokeStatic(v, "HasSubstantiveAssessmentRationale", "short", cands)!, "rationale < 20 chars false");
+        h.False((bool)h.InvokeStatic(v, "HasSubstantiveAssessmentRationale", "src/Demo.Core/ReaderExtensions.cs:14 CreateReader Demo.Core ok verified", cands)!, "candidate tokens and stopwords alone < 4 words");
+        h.True((bool)h.InvokeStatic(v, "HasSubstantiveAssessmentRationale", "Reviewed CreateReader in src/Demo.Core/ReaderExtensions.cs:14; lower-level composition is intentional because callers configure custom buffer pools.", cands)!, "substantive rationale >= 4 words");
+
+        // HasRecordedConsumerApiAssessment: authoritativeEvidence, consumerApiAssessment, resolved finding early return, unresolved finding skipped, non-object skipped, empty resolved finding skipped
+        h.True((bool)h.InvokeStatic(v, "HasRecordedConsumerApiAssessment",
+            ParseJson("""{"authoritativeEvidence":"Reviewed CreateReader; lower-level composition is intentional because custom streaming options are demonstrated."}"""),
+            cands)!, "assessed via authoritativeEvidence");
+        h.True((bool)h.InvokeStatic(v, "HasRecordedConsumerApiAssessment",
+            ParseJson("""{"consumerApiAssessment":"Evaluated ReaderExtensions and retained direct constructor because the page documents lifecycle disposal semantics."}"""),
+            cands)!, "assessed via consumerApiAssessment");
+        h.True((bool)h.InvokeStatic(v, "HasRecordedConsumerApiAssessment",
+            ParseJson("""{"findings":["str",{"id":"F_FALSE","resolved":false,"notes":"CreateReader skipped because of custom buffer ownership."},{"id":"F0","status":"open","notes":"CreateReader skipped because of custom buffer ownership."},{"id":"F1","status":"resolved"},{"id":"F2","resolved":true,"rationale":"Evaluated CreateReader and retained direct construction because the documented type exposes custom streaming controls."}]}"""),
+            cands)!, "assessed via resolved finding (early return)");
+        h.True((bool)h.InvokeStatic(v, "HasRecordedConsumerApiAssessment",
+            ParseJson("""{"findings":[{"status":"inapplicable","summary":"Evaluated CreateReader and retained direct construction because the page documents low-level buffer allocation."}]}"""),
+            cands)!, "assessed via inapplicable finding status");
+        h.True((bool)h.InvokeStatic(v, "HasRecordedConsumerApiAssessment",
+            ParseJson("""{"authoritativeEvidence":"Lower-level composition is intentional because custom streaming options are required.","findings":[{"resolved":true,"notes":"CreateReader"}]}"""),
+            cands)!, "combined authoritativeEvidence + resolved finding satisfies assessment");
+        h.False((bool)h.InvokeStatic(v, "HasRecordedConsumerApiAssessment",
+            ParseJson("""{"authoritativeEvidence":"General source review completed without mentioning alternatives."}"""),
+            cands)!, "unreferenced candidate fails assessment");
+    }
+}
+
+
+internal static class BehavioralInventoryTests
+{
+    public static void Run(DocfxTestHost h)
+    {
+        var v = h.Type("DocfxValidator");
+        var wsType = h.NestedType("DocfxValidator", "ValidationWorkspace");
+        var projectInfoType = h.NestedType("DocfxValidator", "ProjectInfo");
+        var packetType = h.NestedType("DocfxValidator", "ProjectPacket");
+        var gitStateType = h.NestedType("DocfxValidator", "GitState");
+        var scopePlanType = h.NestedType("DocfxValidator", "ScopePlan");
+        var sessionType = h.NestedType("DocfxValidator", "ConsumerApiDiscoverySession");
+        var apiModelType = h.Type("ApiModel");
+        var nsInfoType = h.Type("NamespaceInfo");
+        var apiTargetType = h.Type("ApiTargetInfo");
+        var apiTargetKindType = h.Type("ApiTargetKind");
+        var sectionType = h.Type("OverwriteSection");
+        var skipEntryType = h.NestedType("DocfxValidator", "ApprovedSkipEntry");
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "docfx-beh-inv-unit-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var docfxWs = Path.Combine(tempDir, ".docfx");
+            var typesDir = Path.Combine(docfxWs, "api", "types");
+            var nsDir = Path.Combine(docfxWs, "api", "namespaces");
+            var srcA = Path.Combine(tempDir, "src", "Demo.Core");
+            var srcB = Path.Combine(tempDir, "src", "Demo.Dep");
+            var srcBad = Path.Combine(tempDir, "src", "Demo.Bad");
+            var srcApp = Path.Combine(tempDir, "app", "Demo.App");
+            Directory.CreateDirectory(typesDir);
+            Directory.CreateDirectory(nsDir);
+            Directory.CreateDirectory(srcA);
+            Directory.CreateDirectory(srcB);
+            Directory.CreateDirectory(srcBad);
+            Directory.CreateDirectory(srcApp);
+
+            File.WriteAllText(Path.Combine(tempDir, "Directory.Packages.props"), "<Project />");
+
+            var projAPath = Path.Combine(srcA, "Demo.Core.csproj");
+            var projBPath = Path.Combine(srcB, "Demo.Dep.csproj");
+            var projBadPath = Path.Combine(srcBad, "Demo.Bad.csproj");
+            var projMissingPath = Path.Combine(tempDir, "src", "Missing", "Missing.csproj");
+            var projAppPath = Path.Combine(srcApp, "Demo.App.csproj");
+
+            // Project A <-> Project B cycle + duplicate ref + blank Include ref
+            File.WriteAllText(projAPath, """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+                  <ItemGroup>
+                    <ProjectReference Include="..\Demo.Dep\Demo.Dep.csproj" />
+                    <ProjectReference Include="..\Demo.Dep\Demo.Dep.csproj" />
+                    <ProjectReference Include="   " />
+                    <ProjectReference />
+                  </ItemGroup>
+                </Project>
+                """);
+            File.WriteAllText(projBPath, """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+                  <ItemGroup>
+                    <ProjectReference Include="..\Demo.Core\Demo.Core.csproj" />
+                  </ItemGroup>
+                </Project>
+                """);
+            File.WriteAllText(projBadPath, "<Project><Broken");
+            File.WriteAllText(projAppPath, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
+
+            File.WriteAllText(Path.Combine(srcA, "TokenReader.cs"), """
+                namespace Demo.Core;
+
+                public sealed class TokenReader
+                {
+                    public TokenReader(string input) => Input = input;
+                    public string Input { get; }
+                }
+
+                public static class TokenReaderExtensions
+                {
+                    public static TokenReader CreateReader(this string input) => new TokenReader(input);
+                }
+                """);
+            File.WriteAllText(Path.Combine(srcA, "PlainModel.cs"), """
+                namespace Demo.Core;
+
+                public sealed class PlainModel
+                {
+                    public string Name { get; set; } = string.Empty;
+                }
+                """);
+            File.WriteAllText(Path.Combine(srcB, "Helper.cs"), "namespace Demo.Dep; public static class Helper {}");
+            var appProgPath = Path.Combine(srcApp, "Program.cs");
+            File.WriteAllText(appProgPath, "using System;\nConsole.WriteLine(\"bound\");\n");
+
+            // Markdown files covering:
+            // - Type with 2 fences (matched by exampleId + unmatched ordinal 2)
+            // - Type matched by uid|sourceSha256
+            // - Type matched by sole uid (ordinal 1)
+            // - Context-bound example
+            // - Standalone Main + top-level + Fact + Theory + syntax error + library snippet
+            // - Namespace page (uid == ns)
+            // - No-fence page (skipped)
+            // - Frontmatter-less page (owner.Uid == null)
+            var mdReader = Path.Combine(typesDir, "Demo.Core.TokenReader.md");
+            File.WriteAllText(mdReader, """
+                ---
+                uid: Demo.Core.TokenReader
+                example: *content
+                ---
+                Demonstrates reading tokens.
+
+                ```csharp
+                using System;
+                using Demo.Core;
+                var reader = "abc".CreateReader();
+                Console.WriteLine(reader.Input);
+                ```
+
+                Second snippet:
+
+                ```csharp
+                public static class Runner { public static void Main() => System.Console.WriteLine("main"); }
+                ```
+                """);
+
+            var mdHashMatch = Path.Combine(typesDir, "Demo.Core.PlainModel.md");
+            var hashSnippet = "var model = new PlainModel();\nSystem.Console.WriteLine(model.Name);";
+            var hashSnippetSha = (string)h.InvokeStatic(h.Type("DocfxBehavioralEvidence"), "ComputeSha256Hex", hashSnippet)!;
+            File.WriteAllText(mdHashMatch, $"""
+                ---
+                uid: Demo.Core.PlainModel
+                example: *content
+                ---
+                Plain model usage.
+
+                ```csharp
+                {hashSnippet}
+                ```
+                """);
+
+            var mdSole = Path.Combine(typesDir, "Demo.Core.SoleType.md");
+            File.WriteAllText(mdSole, """
+                ---
+                uid: Demo.Core.SoleType
+                example: *content
+                ---
+                Sole UID settings match and Fact test.
+
+                ```csharp
+                using Xunit;
+                public class SoleTests { [Fact] public void Works() {} }
+                ```
+                """);
+
+            var mdBound = Path.Combine(typesDir, "Demo.Core.BoundType.md");
+            File.WriteAllText(mdBound, """
+                ---
+                uid: Demo.Core.BoundType
+                example: *content
+                ---
+                Maintained source binding.
+
+                ```csharp
+                // docfx-context: app/Demo.App/Demo.App.csproj
+                // docfx-source: app/Demo.App/Program.cs
+                using System;
+                Console.WriteLine("bound");
+                ```
+                """);
+
+            var mdSyntax = Path.Combine(typesDir, "Demo.Bad.BrokenType.md");
+            File.WriteAllText(mdSyntax, """
+                ---
+                uid: Demo.Bad.BrokenType
+                example: *content
+                ---
+                Syntax error and library snippet.
+
+                ```csharp
+                class Broken { void M(
+                ```
+
+                ```csharp
+                public class LibOnly { public int Value => 1; }
+                ```
+                """);
+
+            var mdNs = Path.Combine(nsDir, "Demo.Core.md");
+            File.WriteAllText(mdNs, """
+                ---
+                uid: Demo.Core
+                summary: *content
+                ---
+                Namespace overview with code.
+
+                ```csharp
+                using Xunit;
+                public class NsTests { [TheoryAttribute] public void T() {} }
+                ```
+                """);
+
+            var mdNoFence = Path.Combine(typesDir, "Demo.Empty.md");
+            File.WriteAllText(mdNoFence, "---\nuid: Demo.Empty\n---\nNo fences here.\n");
+
+            var mdNoUid = Path.Combine(typesDir, "Unowned.md");
+            File.WriteAllText(mdNoUid, "Just a standalone fence without frontmatter.\n\n```csharp\nSystem.Console.WriteLine(42);\n```\n");
+
+            var mdMultiSection = Path.Combine(typesDir, "Demo.Core.Multi.md");
+            File.WriteAllText(mdMultiSection, """
+                Preamble snippet before first overwrite section:
+
+                ```csharp
+                System.Console.WriteLine("Pre");
+                ```
+
+                ---
+                uid: Demo.Core.MultiA
+                example: *content
+                ---
+                First section.
+
+                ```csharp
+                System.Console.WriteLine("A");
+                ```
+
+                ---
+                uid: Demo.Core.MultiB
+                example: *content
+                ---
+                Second section.
+
+                ```csharp
+                System.Console.WriteLine("B");
+                ```
+                """);
+
+            // Settings & manifest JSON
+            var settingsPath = Path.Combine(docfxWs, "run-actions.settings.json");
+            var manifestPath = Path.Combine(docfxWs, "run-actions.manifest.json");
+            File.WriteAllText(settingsPath, $$"""
+            {
+              "examples": [
+                { "exampleId": "Demo.Core.TokenReader#1", "uid": "Demo.Core.TokenReader", "manifest": { "mode": "console", "framework": "net10.0" } },
+                { "exampleId": "Demo.Core.TokenReader#1", "uid": "Demo.Core.TokenReader", "manifest": { "mode": "test" } },
+                { "exampleId": " ", "uid": "Demo.Core.PlainModel", "sourceSha256": "{{hashSnippetSha}}", "repository": "acme/demo" },
+                { "uid": "Demo.Core.PlainModel", "sourceSha256": "OTHER", "repository": "acme/other" },
+                { "uid": "Demo.Core.SoleType", "manifest": { "mode": "test" } },
+                { "uid": " " }
+              ]
+            }
+            """);
+            File.WriteAllText(manifestPath, """
+            {
+              "examples": [
+                { "exampleId": "Demo.Core.TokenReader#1", "strategy": "standalone", "transports": ["native", "docker"] },
+                { "exampleId": "  ", "strategy": "host" }
+              ]
+            }
+            """);
+
+            object MakeProjectInfo(string path, string asm, bool isTest = false, string? pkg = null) =>
+                h.New(projectInfoType, path, asm, new List<string> { "net10.0" }, isTest, pkg ?? asm);
+
+            var pCore = MakeProjectInfo(projAPath, "Demo.Core");
+            var pDep = MakeProjectInfo(projBPath, "Demo.Dep");
+            var pBad = MakeProjectInfo(projBadPath, "Demo.Bad");
+            var pMissing = MakeProjectInfo(projMissingPath, "Missing");
+            var allProjects = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(projectInfoType))!;
+            allProjects.Add(pCore);
+            allProjects.Add(pDep);
+            allProjects.Add(pBad);
+            allProjects.Add(pMissing);
+
+            var libProjects = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(projectInfoType))!;
+            libProjects.Add(pCore);
+            libProjects.Add(pDep);
+            libProjects.Add(pBad);
+            libProjects.Add(pMissing);
+
+            object MakeWs(List<string> mdFiles)
+            {
+                var ws = Activator.CreateInstance(wsType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, null, null)!;
+                h.Set(ws, "RepoRoot", tempDir);
+                h.Set(ws, "DocfxPath", Path.Combine(docfxWs, "docfx.json"));
+                h.Set(ws, "DocfxWorkspace", docfxWs);
+                h.Set(ws, "Projects", allProjects);
+                h.Set(ws, "LibraryProjects", libProjects);
+                h.Set(ws, "MarkdownFiles", mdFiles);
+                h.Set(ws, "MarkdownTextByPath", new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+                h.Set(ws, "OverwriteSections", Activator.CreateInstance(typeof(List<>).MakeGenericType(sectionType))!);
+                h.Set(ws, "SkipAllowlistEntries", Activator.CreateInstance(typeof(List<>).MakeGenericType(skipEntryType))!);
+
+                var nsMap = (IDictionary)h.GetObj(ws, "NamespaceProjects")!;
+                var coreList = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(projectInfoType))!;
+                coreList.Add(pCore);
+                nsMap["Demo.Core"] = coreList;
+                nsMap["Demo"] = coreList;
+                var badList = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(projectInfoType))!;
+                badList.Add(pBad);
+                badList.Add(pMissing);
+                nsMap["Demo.Bad"] = badList;
+                return ws;
+            }
+
+            var allMdFiles = new List<string> { mdReader, mdHashMatch, mdSole, mdBound, mdSyntax, mdNs, mdNoFence, mdNoUid, mdMultiSection };
+            var ws = MakeWs(allMdFiles);
+
+            // ApiModel with Type target (and duplicate + ExtensionMethod target to cover filter & TryAdd)
+            var typeKind = Enum.Parse(apiTargetKindType, "Type");
+            var extKind = Enum.Parse(apiTargetKindType, "ExtensionMethod");
+            var targetList = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(apiTargetType))!;
+            targetList.Add(h.New(apiTargetType, "Demo.Core.TokenReader", "Demo.Core", typeKind, "TokenReader", null));
+            targetList.Add(h.New(apiTargetType, "Demo.Core.TokenReader", "Demo.Core", typeKind, "TokenReader", null));
+            targetList.Add(h.New(apiTargetType, "Demo.Core.TokenReaderExtensions.CreateReader(System.String)", "Demo.Core", extKind, "CreateReader", "Demo.Core.TokenReaderExtensions"));
+            var nsList = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(nsInfoType))!;
+            var apiModel = h.New(apiModelType, nsList, targetList);
+
+            var consumerSession = h.New(sessionType, ws, null);
+            var gitState = h.New(gitStateType);
+            ((HashSet<string>)h.GetObj(gitState, "Unstaged")!).Add(Path.GetFullPath(mdSole));
+            var fullScope = h.New(scopePlanType);
+            var packets = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(packetType))!;
+
+            // Lock Helper.cs exclusively so HashFileIfExists hits the UNREADABLE catch branch!
+            IList fullInventory;
+            using (var lockStream = new FileStream(Path.Combine(srcB, "Helper.cs"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                fullInventory = (IList)h.InvokeStatic(v, "BuildBehavioralExampleInventory",
+                    ws, docfxWs, tempDir, fullScope, packets, gitState, null, apiModel, consumerSession)!;
+            }
+
+            // 9 files -> mdNoFence skipped; 12 fences total
+            h.Equal(12, fullInventory.Count, "full inventory collects all 12 fences");
+
+            // First item must be ChangedPriority=true (mdSole)
+            var firstItem = fullInventory[0]!;
+            h.True(h.Get<bool>(firstItem, "ChangedPriority"), "dirty file sorted first");
+            h.Equal("Demo.Core.SoleType#1", h.Get<string>(firstItem, "ExampleId"), "sole-UID exampleId");
+            h.Equal("Demo.Core.SoleType", h.Get<string>(firstItem, "Uid"), "sole-UID uid");
+            h.Equal(1, h.Get<int>(firstItem, "FenceOrdinal"), "sole-UID ordinal");
+            h.True(h.Get<int>(firstItem, "StartLine") > 0, "StartLine populated");
+            h.Equal("standalone-test", h.Get<string>(firstItem, "ExecutionTopology"), "sole-UID matched settings manifest test");
+            h.True(h.Get<bool>(firstItem, "ExecutionApplicable"), "ExecutionApplicable true");
+            h.Equal(2, h.Get<List<string>>(firstItem, "ApplicableTransports").Count, "ApplicableTransports native+docker");
+            h.True(h.Get<string>(firstItem, "SourceSha256").Length == 64, "SourceSha256");
+            h.True(h.Get<string>(firstItem, "ClaimSha256").Length == 64, "ClaimSha256");
+            h.True(h.Get<string>(firstItem, "DependencySha256").Length == 64, "DependencySha256");
+            h.True(h.Get<string>(firstItem, "RecipeSha256").Length == 64, "RecipeSha256");
+
+            // TokenReader#1 has discovered consumer API candidate CreateReader AND invoked it!
+            var reader1 = fullInventory.Cast<object>().Single(x => h.Get<string>(x, "ExampleId") == "Demo.Core.TokenReader#1");
+            h.True(((IList)h.GetObj(reader1, "ConsumerApiCandidates")!).Count > 0, "consumer API candidates discovered for TokenReader");
+            h.True(!string.IsNullOrEmpty(h.GetObj(reader1, "ConsumerApiCandidatesSha256") as string), "ConsumerApiCandidatesSha256 populated");
+            h.True(h.Get<HashSet<string>>(reader1, "InvokedConsumerApiIdentities").Count > 0, "CreateReader matched as invoked");
+
+            // PlainModel#1 matched by uid|sourceSha256 -> repository topology; synthesized typeTarget had 0 candidates
+            var plainItem = fullInventory.Cast<object>().Single(x => h.Get<string>(x, "ExampleId") == "Demo.Core.PlainModel#1");
+            h.Equal("repository", h.Get<string>(plainItem, "ExecutionTopology"), "PlainModel matched settings by uid|sourceSha256");
+            h.Equal<string?>(null, h.GetObj(plainItem, "ConsumerApiCandidatesSha256") as string, "no consumer API candidates for PlainModel");
+
+            // BoundType#1 -> project-bound
+            var boundItem = fullInventory.Cast<object>().Single(x => h.Get<string>(x, "ExampleId") == "Demo.Core.BoundType#1");
+            h.Equal("project-bound", h.Get<string>(boundItem, "ExecutionTopology"), "context-bound topology");
+
+            // BrokenType#1 (syntax error) and BrokenType#2 (library) -> library-snippet
+            var broken1 = fullInventory.Cast<object>().Single(x => h.Get<string>(x, "ExampleId") == "Demo.Bad.BrokenType#1");
+            h.Equal("library-snippet", h.Get<string>(broken1, "ExecutionTopology"), "syntax error falls back to library-snippet");
+
+            // Demo.Core#1 (namespace page with TheoryAttribute) -> standalone-test
+            var nsItem = fullInventory.Cast<object>().Single(x => h.Get<string>(x, "ExampleId") == "Demo.Core#1");
+            h.Equal("standalone-test", h.Get<string>(nsItem, "ExecutionTopology"), "namespace page TheoryAttribute standalone-test");
+
+            // Unowned.md (no frontmatter -> uidKey falls back to relFile)
+            h.True(fullInventory.Cast<object>().Any(x => h.Get<string>(x, "Uid").EndsWith("Unowned.md", StringComparison.OrdinalIgnoreCase)), "unowned page uses relFile as Uid");
+
+            // 2. Changed-only filtering + UID scope + Project/Overwrite/Namespace scope
+            var changedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Path.GetFullPath(mdReader) };
+            var changedInv = (IList)h.InvokeStatic(v, "BuildBehavioralExampleInventory",
+                ws, docfxWs, tempDir, fullScope, packets, gitState, changedSet, null, null)!;
+            h.Equal(2, changedInv.Count, "changedFiles restricts inventory to mdReader's 2 fences");
+
+            // UID scope
+            var uidScope = h.New(scopePlanType);
+            h.Set(uidScope, "ScopeRestricted", true);
+            h.Set(uidScope, "HasUidScope", true);
+            ((HashSet<string>)h.GetObj(uidScope, "SelectedExampleIds")!).Add("Demo.Core.TokenReader#1");
+            var uidInv = (IList)h.InvokeStatic(v, "BuildBehavioralExampleInventory",
+                ws, docfxWs, tempDir, uidScope, packets, gitState, null, null, null)!;
+            h.Equal(1, uidInv.Count, "UID scope selects exact example");
+
+            // Project/Namespace/Overwrite scope (non-UID restricted scope)
+            var projScope = h.New(scopePlanType);
+            h.Set(projScope, "ScopeRestricted", true);
+            ((HashSet<string>)h.GetObj(projScope, "SelectedNamespaces")!).Add("Demo.Bad");
+            ((HashSet<string>)h.GetObj(projScope, "SelectedProjectPaths")!).Add(Path.GetFullPath(projAPath));
+            var selectedPacket = Activator.CreateInstance(packetType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, null, null)!;
+            h.Set(selectedPacket, "Project", pCore);
+            h.Set(selectedPacket, "NormalizedPath", "src/Demo.Core/Demo.Core.csproj");
+            h.Set(selectedPacket, "Selected", true);
+            ((List<string>)h.GetObj(selectedPacket, "OverwritePaths")!).Add(".docfx/api/types/Unowned.md");
+            packets.Add(selectedPacket);
+
+            // Also include an unselected packet to cover packets.Where(p => p.Selected) false branch
+            var unselectedPacket = Activator.CreateInstance(packetType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, null, null)!;
+            h.Set(unselectedPacket, "Project", pDep);
+            h.Set(unselectedPacket, "NormalizedPath", "src/Demo.Dep/Demo.Dep.csproj");
+            h.Set(unselectedPacket, "Selected", false);
+            packets.Add(unselectedPacket);
+
+            // Scope that excludes Unowned.md (via another scope without overwrite path) to test skip branch
+            var narrowScope = h.New(scopePlanType);
+            h.Set(narrowScope, "ScopeRestricted", true);
+            ((HashSet<string>)h.GetObj(narrowScope, "SelectedNamespaces")!).Add("Demo.Bad");
+            var narrowPackets = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(packetType))!;
+            var narrowInv = (IList)h.InvokeStatic(v, "BuildBehavioralExampleInventory",
+                ws, docfxWs, tempDir, narrowScope, narrowPackets, gitState, null, null, null)!;
+            h.Equal(2, narrowInv.Count, "narrow namespace scope selects only Demo.Bad fences");
+
+            // Scope matching via selectedOverwritePaths + selectedProjectPaths
+            var broadScopedInv = (IList)h.InvokeStatic(v, "BuildBehavioralExampleInventory",
+                ws, docfxWs, tempDir, projScope, packets, gitState, null, null, null)!;
+            h.True(broadScopedInv.Count >= 8, "project + namespace + overwrite scope includes matching items");
+
+            // 3. Invalid settings/manifest JSON + missing settings/manifest files
+            File.WriteAllText(settingsPath, "{ broken json");
+            File.WriteAllText(manifestPath, "{ broken json");
+            var corruptInv = (IList)h.InvokeStatic(v, "BuildBehavioralExampleInventory",
+                MakeWs(new List<string> { mdSole }), docfxWs, tempDir, fullScope, narrowPackets, gitState, null, null, null)!;
+            h.Equal(1, corruptInv.Count, "corrupt settings/manifest ignored gracefully");
+
+            File.WriteAllText(settingsPath, "{}");
+            File.WriteAllText(manifestPath, "{}");
+            var noExamplesArrInv = (IList)h.InvokeStatic(v, "BuildBehavioralExampleInventory",
+                MakeWs(new List<string> { mdSole }), docfxWs, tempDir, fullScope, narrowPackets, gitState, null, null, null)!;
+            h.Equal(1, noExamplesArrInv.Count, "settings/manifest without examples array ignored gracefully");
+
+            File.Delete(settingsPath);
+            File.Delete(manifestPath);
+            var noFilesInv = (IList)h.InvokeStatic(v, "BuildBehavioralExampleInventory",
+                MakeWs(new List<string> { mdSole }), docfxWs, tempDir, fullScope, narrowPackets, gitState, null, null, null)!;
+            h.Equal(1, noFilesInv.Count, "missing settings/manifest files handled gracefully");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+}
+
+
+internal static class BehavioralLedgerTests
+{
+    public static void Run(DocfxTestHost h)
+    {
+        var v = h.Type("DocfxValidator");
+        var ledger = h.Type("DocfxBehavioralLedger");
+        var invItemType = h.Type("BehavioralInventoryItem");
+        var candidateType = h.Type("ConsumerApiCandidateReport");
+        var scopePlanType = h.NestedType("DocfxValidator", "ScopePlan");
+        var optionsType = h.Type("Options");
+        var reportType = h.Type("Report");
+
+        var jsonOptions = new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        };
+
+        object ToLedgerScope(object scopePlan) => h.InvokeStatic(v, "ToBehavioralLedgerScope", scopePlan)!;
+
+        void InitLedger(string path, object opts, string root, string docfx, object scopePlan, object inv, object rep) =>
+            h.InvokeStatic(ledger, "Initialize", path, opts, root, docfx, ToLedgerScope(scopePlan), inv, rep, jsonOptions);
+
+        void ReconcileLedger(string? path, object opts, string root, string docfx, object scopePlan, object inv, object rep) =>
+            h.InvokeStatic(ledger, "Reconcile", path, opts, root, docfx, ToLedgerScope(scopePlan), inv, rep);
+
+        object MakeCandidate(string identity, string scope, string methodName = "Create", string declaringType = "Demo.Factory", string sourceLocation = "src/Demo/Factory.cs:10")
+        {
+            var c = h.New(candidateType);
+            h.Set(c, "MethodIdentity", identity);
+            h.Set(c, "DeclaringType", declaringType);
+            h.Set(c, "Namespace", "Demo");
+            h.Set(c, "MethodName", methodName);
+            h.Set(c, "IsExtensionMethod", true);
+            h.Set(c, "ExtendedType", "System.String");
+            h.Set(c, "OwningPackage", "Demo.Core");
+            h.Set(c, "OwningProject", "src/Demo/Demo.csproj");
+            h.Set(c, "SourceLocation", sourceLocation);
+            h.Set(c, "RelationshipScope", scope);
+            h.Set(c, "RelationshipKind", "factory");
+            h.Set(c, "IndirectUsageEligible", scope == "direct");
+            h.Set(c, "RelatedSymbol", null);
+            h.Set(c, "Evidence", "composes target");
+            return c;
+        }
+
+        object MakeInvItem(
+            string exampleId = "Demo.Widget#1",
+            string uid = "Demo.Widget",
+            string file = ".docfx/api/types/Demo.Widget.md",
+            int ordinal = 1,
+            int startLine = 10,
+            bool changedPriority = false,
+            string sourceSha = "SRC1",
+            string claimSha = "CLM1",
+            string depSha = "DEP1",
+            string recipeSha = "RCP1",
+            string topology = "standalone-console",
+            bool execApplicable = true,
+            List<string>? transports = null,
+            object[]? candidates = null,
+            string? candidatesSha = null,
+            HashSet<string>? invokedIds = null)
+        {
+            var candList = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(candidateType))!;
+            if (candidates is not null)
+            {
+                foreach (var c in candidates) { candList.Add(c); }
+            }
+            return h.New(invItemType,
+                exampleId, uid, file, ordinal, startLine, changedPriority,
+                sourceSha, claimSha, depSha, recipeSha,
+                topology, execApplicable, transports ?? new List<string> { "native", "docker" },
+                candList, candidatesSha, invokedIds ?? new HashSet<string>(StringComparer.Ordinal));
+        }
+
+        object MakeInvList(params object[] items)
+        {
+            var list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(invItemType))!;
+            foreach (var item in items) { list.Add(item); }
+            return list;
+        }
+
+        List<string> ErrorCodes(object report) =>
+            ((IList)h.GetObj(report, "Errors")!).Cast<object>().Select(d => h.Get<string>(d, "Code")).ToList();
+
+        List<string> ErrorMessages(object report) =>
+            ((IList)h.GetObj(report, "Errors")!).Cast<object>().Select(d => h.Get<string>(d, "Message")).ToList();
+
+        object MakeOptions(string operation = "repair", bool changedOnly = false)
+        {
+            var o = h.New(optionsType);
+            h.Set(o, "Operation", operation);
+            h.Set(o, "ChangedOnly", changedOnly);
+            return o;
+        }
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "docfx-beh-ledger-unit-" + Guid.NewGuid().ToString("N"));
+        var outsideDir = Path.Combine(Path.GetTempPath(), "docfx-beh-ledger-out-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        Directory.CreateDirectory(outsideDir);
+        try
+        {
+            var docfxPath = Path.Combine(tempDir, ".docfx", "docfx.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(docfxPath)!);
+            File.WriteAllText(docfxPath, "{}");
+
+            var fullScope = h.New(scopePlanType);
+            var directCand = MakeCandidate("Demo.Factory.Create(System.String)", "direct", "Create", "Demo.Factory");
+            var relatedCand = MakeCandidate("Demo.Companion.Inspect(Demo.Widget)", "related", "Inspect", "Demo.Companion", "src/Demo/Companion.cs:20");
+
+            // ================================================================
+            // PART 1: InitializeBehavioralLedger
+            // ================================================================
+            var item1 = MakeInvItem(candidates: [directCand], candidatesSha: "CAND1");
+            var item2 = MakeInvItem(exampleId: "Demo.Other#1", uid: "Demo.Other", file: ".docfx/api/types/Demo.Other.md");
+            var invTwo = MakeInvList(item1, item2);
+
+            // 1a. Create fresh ledger in non-existent nested dir outside repoRoot (full path reported)
+            var outLedger = Path.Combine(outsideDir, "nested", "ledger.json");
+            var rInit1 = h.New(reportType);
+            InitLedger(outLedger, MakeOptions("repair"), tempDir, docfxPath, fullScope, invTwo, rInit1);
+            h.True(File.Exists(outLedger), "ledger file created atomically");
+            h.Equal(Path.GetFullPath(outLedger), h.Get<string>(rInit1, "BehavioralLedgerPath"), "outside repo reports full path");
+
+            // 1b. Re-initialize when entry 1 matches (preserved with updated startLine/changedPriority/transports/candidates)
+            //     and entry 2 is stale (findings preserved, evidence reset)
+            var editedLedger = """
+            {
+              "schemaVersion": 1,
+              "examples": [
+                {
+                  "exampleId": "Demo.Widget#1",
+                  "uid": "Demo.Widget",
+                  "file": ".docfx/api/types/Demo.Widget.md",
+                  "sourceSha256": "SRC1",
+                  "claimSha256": "CLM1",
+                  "dependencySha256": "DEP1",
+                  "recipeSha256": "RCP1",
+                  "executionTopology": "standalone-console",
+                  "consumerApiCandidatesSha256": "CAND1",
+                  "disposition": "verified-behavior",
+                  "actualObservation": "Printed Widget=42 cleanly."
+                },
+                {
+                  "exampleId": "Demo.Widget#1",
+                  "uid": "Demo.Widget"
+                },
+                {
+                  "exampleId": "   "
+                },
+                {
+                  "exampleId": "Demo.Other#1",
+                  "uid": "Demo.Other",
+                  "file": ".docfx/api/types/Demo.Other.md",
+                  "sourceSha256": "OLD_SRC",
+                  "claimSha256": "CLM1",
+                  "dependencySha256": "DEP1",
+                  "recipeSha256": "RCP1",
+                  "executionTopology": "standalone-console",
+                  "disposition": "verified-behavior",
+                  "actualObservation": "Old stale observation.",
+                  "findings": [{"id":"F-OPEN","status":"open","summary":"Keep me across re-init"}]
+                }
+              ]
+            }
+            """;
+            File.WriteAllText(outLedger, editedLedger);
+            var item1Moved = MakeInvItem(startLine: 25, changedPriority: true, candidates: [directCand], candidatesSha: "CAND1");
+            var item2Current = MakeInvItem(exampleId: "Demo.Other#1", uid: "Demo.Other", file: ".docfx/api/types/Demo.Other.md");
+            var rInit2 = h.New(reportType);
+            InitLedger(outLedger, MakeOptions("repair"), tempDir, docfxPath, fullScope, MakeInvList(item1Moved, item2Current), rInit2);
+            using (var parsed = JsonDocument.Parse(File.ReadAllText(outLedger)))
+            {
+                var arr = parsed.RootElement.GetProperty("examples");
+                h.Equal("verified-behavior", arr[0].GetProperty("disposition").GetString(), "matching entry preserved");
+                h.Equal(25, arr[0].GetProperty("startLine").GetInt32(), "preserved entry updated startLine");
+                h.True(arr[0].GetProperty("changedPriority").GetBoolean(), "preserved entry updated changedPriority");
+                h.Equal("unreviewed", arr[1].GetProperty("disposition").GetString(), "stale entry reset to unreviewed");
+                h.Equal(1, arr[1].GetProperty("findings").GetArrayLength(), "stale entry preserved findings");
+                h.Equal("Unverified", arr[1].GetProperty("transportStatus").GetProperty("native").GetString(), "stale entry reset transports");
+            }
+
+            // 1c. Stale check on every remaining field (claimSha, depSha, recipeSha, topology, file, candidatesSha mismatch, missing candidatesSha, non-array findings)
+            // Also test inside repoRoot (relative BehavioralLedgerPath) + UID scope + preserved item with NO candidates
+            var inRepoLedger = Path.Combine(tempDir, ".tmp-ledger.json");
+            var uidScope = h.New(scopePlanType);
+            h.Set(uidScope, "Mode", "scoped");
+            h.Set(uidScope, "ScopeKind", "uid");
+            h.Set(uidScope, "ScopeRestricted", true);
+            h.Set(uidScope, "HasUidScope", true);
+            ((List<string>)h.GetObj(uidScope, "CanonicalSelectors")!).Add("Demo.Widget#1");
+            ((List<string>)h.GetObj(uidScope, "CanonicalSelectors")!).Add("Demo.Alpha#1");
+            ((HashSet<string>)h.GetObj(uidScope, "SelectedProjectPaths")!).Add(Path.Combine(tempDir, "src", "B.csproj"));
+            ((HashSet<string>)h.GetObj(uidScope, "SelectedProjectPaths")!).Add(Path.Combine(tempDir, "src", "A.csproj"));
+
+            File.WriteAllText(inRepoLedger, """
+            {
+              "schemaVersion": 1,
+              "examples": [
+                {"exampleId":"A#1","file":"a.md","sourceSha256":"S","claimSha256":"C","dependencySha256":"D","recipeSha256":"R","executionTopology":"standalone-console","disposition":"verified-behavior"},
+                {"exampleId":"B#1","file":"b.md","sourceSha256":"S","claimSha256":"DIFF","dependencySha256":"D","recipeSha256":"R","executionTopology":"standalone-console","findings":"not-array"},
+                {"exampleId":"C#1","file":"c.md","sourceSha256":"S","claimSha256":"C","dependencySha256":"DIFF","recipeSha256":"R","executionTopology":"standalone-console"},
+                {"exampleId":"D#1","file":"d.md","sourceSha256":"S","claimSha256":"C","dependencySha256":"D","recipeSha256":"DIFF","executionTopology":"standalone-console"},
+                {"exampleId":"E#1","file":"e.md","sourceSha256":"S","claimSha256":"C","dependencySha256":"D","recipeSha256":"R","executionTopology":"host"},
+                {"exampleId":"F#1","sourceSha256":"S","claimSha256":"C","dependencySha256":"D","recipeSha256":"R","executionTopology":"standalone-console"},
+                {"exampleId":"G#1","file":"g.md","sourceSha256":"S","claimSha256":"C","dependencySha256":"D","recipeSha256":"R","executionTopology":"standalone-console","consumerApiCandidatesSha256":"OLD"}
+              ]
+            }
+            """);
+            var rInit3 = h.New(reportType);
+            var invMany = MakeInvList(
+                MakeInvItem("A#1", "A", "a.md", sourceSha: "S", claimSha: "C", depSha: "D", recipeSha: "R"),
+                MakeInvItem("B#1", "B", "b.md", sourceSha: "S", claimSha: "C", depSha: "D", recipeSha: "R"),
+                MakeInvItem("C#1", "C", "c.md", sourceSha: "S", claimSha: "C", depSha: "D", recipeSha: "R"),
+                MakeInvItem("D#1", "D", "d.md", sourceSha: "S", claimSha: "C", depSha: "D", recipeSha: "R"),
+                MakeInvItem("E#1", "E", "e.md", sourceSha: "S", claimSha: "C", depSha: "D", recipeSha: "R"),
+                MakeInvItem("F#1", "F", "f.md", sourceSha: "S", claimSha: "C", depSha: "D", recipeSha: "R"),
+                MakeInvItem("G#1", "G", "g.md", sourceSha: "S", claimSha: "C", depSha: "D", recipeSha: "R"));
+            InitLedger(inRepoLedger, MakeOptions("repair"), tempDir, docfxPath, uidScope, invMany, rInit3);
+            h.Equal(".tmp-ledger.json", h.Get<string>(rInit3, "BehavioralLedgerPath"), "inside repo reports relative path");
+            using (var parsed = JsonDocument.Parse(File.ReadAllText(inRepoLedger)))
+            {
+                var arr = parsed.RootElement.GetProperty("examples");
+                h.Equal("verified-behavior", arr[0].GetProperty("disposition").GetString(), "A#1 preserved without candidates");
+                for (var i = 1; i < 7; i++)
+                {
+                    h.Equal("unreviewed", arr[i].GetProperty("disposition").GetString(), $"stale item #{i} reset");
+                }
+                h.Equal(2, parsed.RootElement.GetProperty("selectedUids").GetArrayLength(), "UID scope serialized selectedUids");
+            }
+
+            // 1d. Corrupt existing file & wrong schemaVersion -> clean regeneration
+            File.WriteAllText(inRepoLedger, "{ broken");
+            InitLedger(inRepoLedger, MakeOptions("repair"), tempDir, docfxPath, fullScope, MakeInvList(item2), h.New(reportType));
+            File.WriteAllText(inRepoLedger, """{"schemaVersion":2,"examples":[]}""");
+            InitLedger(inRepoLedger, MakeOptions("repair"), tempDir, docfxPath, fullScope, MakeInvList(item2), h.New(reportType));
+            File.WriteAllText(inRepoLedger, """{"schemaVersion":1,"examples":"not-array"}""");
+            InitLedger(inRepoLedger, MakeOptions("repair"), tempDir, docfxPath, fullScope, MakeInvList(item2), h.New(reportType));
+
+            // ================================================================
+            // PART 2: ReconcileBehavioralLedger
+            // ================================================================
+            // 2a. Null ledgerPath with empty vs non-empty inventory
+            var rEmptyNull = h.New(reportType);
+            ReconcileLedger(null, MakeOptions("repair"), tempDir, docfxPath, fullScope, MakeInvList(), rEmptyNull);
+            h.Equal(0, ErrorCodes(rEmptyNull).Count, "null ledger with 0 examples has no errors");
+
+            var rMissingNull = h.New(reportType);
+            ReconcileLedger(null, MakeOptions("repair"), tempDir, docfxPath, fullScope, MakeInvList(item2), rMissingNull);
+            h.Equal("BEHAVIORAL_LEDGER_MISSING", ErrorCodes(rMissingNull).Single(), "null ledger with examples emits BEHAVIORAL_LEDGER_MISSING");
+
+            // 2b. Missing file (outside repo)
+            var rMissingFile = h.New(reportType);
+            ReconcileLedger(Path.Combine(outsideDir, "no-such.json"), MakeOptions("repair"), tempDir, docfxPath, fullScope, MakeInvList(item2), rMissingFile);
+            h.Equal("BEHAVIORAL_LEDGER_MISSING", ErrorCodes(rMissingFile).Single(), "missing file emits BEHAVIORAL_LEDGER_MISSING");
+
+            // 2c. Corrupt JSON + invalid root shapes
+            var badLedger = Path.Combine(tempDir, "bad-ledger.json");
+            File.WriteAllText(badLedger, "{ invalid");
+            var rBadJson = h.New(reportType);
+            ReconcileLedger(badLedger, MakeOptions("repair"), tempDir, docfxPath, fullScope, MakeInvList(item2), rBadJson);
+            h.Equal("BEHAVIORAL_LEDGER_INVALID", ErrorCodes(rBadJson).Single(), "corrupt JSON emits BEHAVIORAL_LEDGER_INVALID");
+
+            foreach (var invalidRoot in new[] { "[]", "{}", """{"schemaVersion":"1","examples":[]}""", """{"schemaVersion":2,"examples":[]}""", """{"schemaVersion":1}""", """{"schemaVersion":1,"examples":{}}""" })
+            {
+                File.WriteAllText(badLedger, invalidRoot);
+                var rInvRoot = h.New(reportType);
+                ReconcileLedger(badLedger, MakeOptions("repair"), tempDir, docfxPath, fullScope, MakeInvList(), rInvRoot);
+                h.Equal("BEHAVIORAL_LEDGER_INVALID", ErrorCodes(rInvRoot).Single(), $"invalid root '{invalidRoot}' rejected");
+            }
+
+            // 2d. Scope mismatches: docfxPath, full scope (mode/changedOnly/selectedUids), UID scope (mode/kind/uids), project scope (mode/uids/projects), changedOnly bypass
+            var scopeLedger = Path.Combine(tempDir, "scope-ledger.json");
+            File.WriteAllText(scopeLedger, """{"schemaVersion":1,"docfxPath":".docfx/other.json","scopeMode":"scoped","changedOnly":true,"selectedUids":["X"],"examples":[]}""");
+            var rFullScopeMismatch = h.New(reportType);
+            ReconcileLedger(scopeLedger, MakeOptions("repair", changedOnly: false), tempDir, docfxPath, fullScope, MakeInvList(), rFullScopeMismatch);
+            h.Equal(2, ErrorCodes(rFullScopeMismatch).Count(c => c == "BEHAVIORAL_LEDGER_SCOPE_MISMATCH"), "docfxPath + full scope mismatch");
+
+            File.WriteAllText(scopeLedger, """{"schemaVersion":1,"changedOnly":true,"examples":[]}""");
+            var rFullChangedMismatch = h.New(reportType);
+            ReconcileLedger(scopeLedger, MakeOptions("repair", changedOnly: false), tempDir, docfxPath, fullScope, MakeInvList(), rFullChangedMismatch);
+            h.True(ErrorMessages(rFullChangedMismatch).Single().Contains("scopeMode='unknown'"), "missing scopeMode reports unknown");
+
+            File.WriteAllText(scopeLedger, """{"schemaVersion":1,"scopeMode":"full","selectedUids":["Demo.X"],"examples":[]}""");
+            var rFullUidMismatch = h.New(reportType);
+            ReconcileLedger(scopeLedger, MakeOptions("repair", changedOnly: false), tempDir, docfxPath, fullScope, MakeInvList(), rFullUidMismatch);
+            h.Equal("BEHAVIORAL_LEDGER_SCOPE_MISMATCH", ErrorCodes(rFullUidMismatch).Single(), "full scope rejects selectedUids");
+
+            // Full + changedOnly=true skips full scope check
+            var rFullChangedOnlyOk = h.New(reportType);
+            ReconcileLedger(scopeLedger, MakeOptions("repair", changedOnly: true), tempDir, docfxPath, fullScope, MakeInvList(), rFullChangedOnlyOk);
+            h.Equal(0, ErrorCodes(rFullChangedOnlyOk).Count, "changedOnly=true skips full scope check");
+
+            // UID scope mismatches (mode, kind, uids) & exact match
+            File.WriteAllText(scopeLedger, """{"schemaVersion":1,"scopeMode":"full","scopeKind":"uid","selectedUids":["Demo.Widget#1"],"examples":[]}""");
+            var rUidMode = h.New(reportType);
+            ReconcileLedger(scopeLedger, MakeOptions("repair"), tempDir, docfxPath, uidScope, MakeInvList(), rUidMode);
+            h.Equal("BEHAVIORAL_LEDGER_SCOPE_MISMATCH", ErrorCodes(rUidMode).Single(), "UID scope mode mismatch");
+
+            File.WriteAllText(scopeLedger, """{"schemaVersion":1,"scopeMode":"scoped","scopeKind":"project","selectedUids":["Demo.Widget#1"],"examples":[]}""");
+            var rUidKind = h.New(reportType);
+            ReconcileLedger(scopeLedger, MakeOptions("repair"), tempDir, docfxPath, uidScope, MakeInvList(), rUidKind);
+            h.Equal("BEHAVIORAL_LEDGER_SCOPE_MISMATCH", ErrorCodes(rUidKind).Single(), "UID scope kind mismatch");
+
+            File.WriteAllText(scopeLedger, """{"schemaVersion":1,"selectedUids":["Demo.Other#1"],"examples":[]}""");
+            var rUidList = h.New(reportType);
+            ReconcileLedger(scopeLedger, MakeOptions("repair"), tempDir, docfxPath, uidScope, MakeInvList(), rUidList);
+            h.True(ErrorMessages(rUidList).Single().Contains("scopeMode='unknown'"), "UID scope uids mismatch with null mode");
+
+            File.WriteAllText(scopeLedger, """{"schemaVersion":1,"docfxPath":".docfx/docfx.json","scopeMode":"scoped","scopeKind":"uid","selectedUids":["Demo.Widget#1","Demo.Alpha#1"],"examples":[]}""");
+            var rUidOk = h.New(reportType);
+            ReconcileLedger(scopeLedger, MakeOptions("repair"), tempDir, docfxPath, uidScope, MakeInvList(), rUidOk);
+            h.Equal(0, ErrorCodes(rUidOk).Count, "matching UID scope passes");
+
+            // Project scope mismatches (mode, selectedUids, selectedProjects) & match (with projects and with empty projects)
+            var projScope = h.New(scopePlanType);
+            h.Set(projScope, "Mode", "scoped");
+            h.Set(projScope, "ScopeRestricted", true);
+            ((HashSet<string>)h.GetObj(projScope, "SelectedProjectPaths")!).Add(Path.Combine(tempDir, "src", "B.csproj"));
+            ((HashSet<string>)h.GetObj(projScope, "SelectedProjectPaths")!).Add(Path.Combine(tempDir, "src", "A.csproj"));
+
+            File.WriteAllText(scopeLedger, """{"schemaVersion":1,"scopeMode":"full","selectedProjects":["src/B.csproj","src/A.csproj"],"examples":[]}""");
+            var rProjMode = h.New(reportType);
+            ReconcileLedger(scopeLedger, MakeOptions("repair"), tempDir, docfxPath, projScope, MakeInvList(), rProjMode);
+            h.Equal("BEHAVIORAL_LEDGER_SCOPE_MISMATCH", ErrorCodes(rProjMode).Single(), "project scope mode mismatch");
+
+            File.WriteAllText(scopeLedger, """{"schemaVersion":1,"selectedUids":["Demo.B","Demo.A"],"examples":[]}""");
+            var rProjUids = h.New(reportType);
+            ReconcileLedger(scopeLedger, MakeOptions("repair"), tempDir, docfxPath, projScope, MakeInvList(), rProjUids);
+            h.True(ErrorMessages(rProjUids).Single().Contains("scopeMode='unknown'"), "project scope rejects selectedUids");
+
+            File.WriteAllText(scopeLedger, """{"schemaVersion":1,"scopeMode":"scoped","selectedProjects":["src/C.csproj","src/A.csproj"],"examples":[]}""");
+            var rProjDiff = h.New(reportType);
+            ReconcileLedger(scopeLedger, MakeOptions("repair"), tempDir, docfxPath, projScope, MakeInvList(), rProjDiff);
+            h.Equal("BEHAVIORAL_LEDGER_SCOPE_MISMATCH", ErrorCodes(rProjDiff).Single(), "project scope selectedProjects mismatch");
+
+            File.WriteAllText(scopeLedger, """{"schemaVersion":1,"scopeMode":"scoped","selectedProjects":["src/B.csproj","src/A.csproj"],"examples":[]}""");
+            var rProjOk = h.New(reportType);
+            ReconcileLedger(scopeLedger, MakeOptions("repair"), tempDir, docfxPath, projScope, MakeInvList(), rProjOk);
+            h.Equal(0, ErrorCodes(rProjOk).Count, "matching project scope passes");
+
+            File.WriteAllText(scopeLedger, """{"schemaVersion":1,"scopeMode":"scoped","examples":[]}""");
+            var rProjEmptyOk = h.New(reportType);
+            ReconcileLedger(scopeLedger, MakeOptions("repair"), tempDir, docfxPath, projScope, MakeInvList(), rProjEmptyOk);
+            h.Equal(0, ErrorCodes(rProjEmptyOk).Count, "project scope with omitted selectedProjects passes");
+
+            // 2e. Comprehensive entry reconciliation covering every disposition, staleness reason, evidence rule, candidates, and transports
+            var evidenceDir = Path.Combine(outsideDir, "evidence");
+            Directory.CreateDirectory(evidenceDir);
+            var rootedEvidence = Path.Combine(evidenceDir, "rooted.txt");
+            var ledgerRelEvidence = Path.Combine(outsideDir, "ledger-rel.txt");
+            var repoRelEvidence = Path.Combine(tempDir, "repo-rel.txt");
+            var emptyEvidence = Path.Combine(outsideDir, "empty.txt");
+            File.WriteAllText(rootedEvidence, "Output: 42");
+            File.WriteAllText(ledgerRelEvidence, "Output: ok");
+            File.WriteAllText(repoRelEvidence, "Output: repo");
+            File.WriteAllText(emptyEvidence, "");
+
+            var masterInv = MakeInvList(
+                MakeInvItem("Dup#1", "Demo.Dup", "dup.md"),
+                MakeInvItem("Missing#1", "Demo.Missing", "missing.md"),
+                MakeInvItem("NoDisp#1", "Demo.NoDisp", "nodisp.md"),
+                MakeInvItem("Unrev#1", "Demo.Unrev", "unrev.md"),
+                MakeInvItem("UnresNoOpen#1", "Demo.UnresNoOpen", "unres1.md"),
+                MakeInvItem("UnresWithOpen#1", "Demo.UnresWithOpen", "unres2.md"),
+                MakeInvItem("UnavailReason#1", "Demo.Unavail1", "u1.md"),
+                MakeInvItem("UnavailObs#1", "Demo.Unavail2", "u2.md"),
+                MakeInvItem("UnavailNone#1", "Demo.Unavail3", "u3.md"),
+                MakeInvItem("BadDisp#1", "Demo.BadDisp", "bad.md"),
+                MakeInvItem("StaleAll#1", "Demo.StaleAll", "stale1.md", sourceSha: "S1", claimSha: "C1", depSha: "D1", recipeSha: "R1", candidatesSha: "CS1"),
+                MakeInvItem("StaleNullCand#1", "Demo.StaleNullCand", "stale2.md", candidatesSha: null),
+                MakeInvItem("MissFields#1", "Demo.MissFields", "mf.md"),
+                MakeInvItem("UnassessedCands#1", "Demo.Unassessed", "uc.md", candidates: [directCand, relatedCand], candidatesSha: "C2"),
+                MakeInvItem("AssessedInvoked#1", "Demo.AssessedInvoked", "ai.md", candidates: [directCand, relatedCand], candidatesSha: "C2",
+                    invokedIds: new HashSet<string>(StringComparer.Ordinal) { "Demo.Factory.Create(System.String)", "Demo.Companion.Inspect(Demo.Widget)" }),
+                MakeInvItem("SrcRevNonExec#1", "Demo.SrcRev1", "sr1.md", execApplicable: false, topology: "library-snippet", transports: []),
+                MakeInvItem("SrcRevExec#1", "Demo.SrcRev2", "sr2.md", execApplicable: true),
+                MakeInvItem("NoActual#1", "Demo.NoActual", "na.md"),
+                MakeInvItem("TransportOnly#1", "Demo.TransportOnly", "to.md"),
+                MakeInvItem("MissEvidenceFile#1", "Demo.MissEv", "me.md"),
+                MakeInvItem("EmptyEvidenceFile#1", "Demo.EmptyEv", "ee.md"),
+                MakeInvItem("NoEvOrCmd#1", "Demo.NoEvCmd", "nec.md"),
+                MakeInvItem("GoodRooted#1", "Demo.GoodRooted", "gr.md"),
+                MakeInvItem("GoodLedgerRel#1", "Demo.GoodLedgerRel", "glr.md"),
+                MakeInvItem("GoodRepoRel#1", "Demo.GoodRepoRel", "grr.md"),
+                MakeInvItem("GoodCmdWithOpen#1", "Demo.GoodCmdOpen", "gco.md", transports: []),
+                MakeInvItem("UnverifiedTransports#1", "Demo.UnvTr", "ut.md"),
+                MakeInvItem("MissingTransportMap#1", "Demo.MissTr", "mt.md")
+            );
+
+            string GoodFields(string extra = "") =>
+                $$"""
+                "sourceSha256":"SRC1","claimSha256":"CLM1","dependencySha256":"DEP1","recipeSha256":"RCP1","executionTopology":"standalone-console",
+                "documentedOperation":"Formats widget records","consumerScenario":"Caller formats a widget for console display",
+                "authoritativeEvidence":"Reviewed Widget.cs implementation directly","expectedObservation":"Prints formatted widget output"{{(string.IsNullOrEmpty(extra) ? "" : "," + extra)}}
+                """;
+
+            var masterLedgerPath = Path.Combine(outsideDir, "master-ledger.json");
+            var masterJson = $$"""
+            {
+              "schemaVersion": 1,
+              "docfxPath": ".docfx/docfx.json",
+              "scopeMode": "full",
+              "changedOnly": false,
+              "examples": [
+                "not-an-object",
+                {"uid":"Demo.NoId"},
+                {"exampleId":"Dup#1","uid":"Demo.Dup"},
+                {"exampleId":"Dup#1","uid":"Demo.Dup"},
+                {"exampleId":"Dup#1","uid":"Demo.Dup"},
+                {"exampleId":"Orphan#1","uid":"Demo.Orphan"},
+                {"exampleId":"NoDisp#1"},
+                {"exampleId":"Unrev#1","disposition":"unreviewed"},
+                {"exampleId":"UnresNoOpen#1","disposition":"unresolved-finding"},
+                {"exampleId":"UnresWithOpen#1","disposition":"unresolved-finding","findings":["Broken output"]},
+                {"exampleId":"UnavailReason#1","disposition":"unavailable-execution","unavailabilityReason":"Docker daemon unavailable"},
+                {"exampleId":"UnavailObs#1","disposition":"unavailable-execution","actualObservation":"No Windows net48 runtime"},
+                {"exampleId":"UnavailNone#1","disposition":"unavailable-execution"},
+                {"exampleId":"BadDisp#1","disposition":"skipped"},
+                {"exampleId":"StaleAll#1","disposition":"verified-behavior","file":"other.md","sourceSha256":"X","claimSha256":"X","dependencySha256":"X","recipeSha256":"X","executionTopology":"host","consumerApiCandidatesSha256":"X"},
+                {"exampleId":"StaleNullCand#1","disposition":"verified-behavior","sourceSha256":"SRC1","claimSha256":"CLM1","dependencySha256":"DEP1","recipeSha256":"RCP1","executionTopology":"standalone-console","consumerApiCandidatesSha256":"OLD"},
+                {"exampleId":"MissFields#1","disposition":"verified-behavior","sourceSha256":"SRC1","claimSha256":"CLM1","dependencySha256":"DEP1","recipeSha256":"RCP1","executionTopology":"standalone-console","documentedOperation":"ok","consumerScenario":"short","authoritativeEvidence":"tbd","expectedObservation":"n/a"},
+                {"exampleId":"UnassessedCands#1","disposition":"verified-behavior",{{GoodFields("\"consumerApiCandidatesSha256\":\"C2\"")}}},
+                {"exampleId":"AssessedInvoked#1","disposition":"verified-behavior",{{GoodFields("\"consumerApiCandidatesSha256\":\"C2\",\"actualObservation\":\"Observed formatted output matching expectation.\",\"executionCommand\":\"dotnet run\",\"transportStatus\":{\"native\":\"Verified\",\"docker\":\"Verified\"}")}}},
+                {"exampleId":"SrcRevNonExec#1","disposition":"source-reviewed-only","sourceSha256":"SRC1","claimSha256":"CLM1","dependencySha256":"DEP1","recipeSha256":"RCP1","executionTopology":"library-snippet","documentedOperation":"Documents snippet","consumerScenario":"Caller configures library options","authoritativeEvidence":"Verified against source file","expectedObservation":"Configures options cleanly"},
+                {"exampleId":"SrcRevExec#1","disposition":"source-reviewed-only",{{GoodFields()}}},
+                {"exampleId":"NoActual#1","disposition":"verified-behavior",{{GoodFields("\"actualObservation\":\"ok\"")}}},
+                {"exampleId":"TransportOnly#1","disposition":"verified-behavior",{{GoodFields("\"actualObservation\":\"Process exited with exit code 0.\"")}}},
+                {"exampleId":"MissEvidenceFile#1","disposition":"verified-behavior",{{GoodFields("\"actualObservation\":\"Printed expected formatted widget output.\",\"observationEvidencePath\":\"missing-ev.txt\"")}}},
+                {"exampleId":"EmptyEvidenceFile#1","disposition":"verified-behavior",{{GoodFields("\"actualObservation\":\"Printed expected formatted widget output.\",\"observationEvidencePath\":\"empty.txt\"")}}},
+                {"exampleId":"NoEvOrCmd#1","disposition":"verified-behavior",{{GoodFields("\"actualObservation\":\"Printed expected formatted widget output.\"")}}},
+                {"exampleId":"GoodRooted#1","disposition":"verified-behavior",{{GoodFields($"\"actualObservation\":\"Printed rooted formatted widget output.\",\"observationEvidencePath\":{JsonSerializer.Serialize(rootedEvidence)},\"transportStatus\":{{\"native\":\"Verified\",\"docker\":\"Verified\"}}")}}},
+                {"exampleId":"GoodLedgerRel#1","disposition":"verified-behavior",{{GoodFields("\"actualObservation\":\"Printed ledger-rel formatted widget output.\",\"observationEvidencePath\":\"ledger-rel.txt\",\"transportStatus\":{\"native\":\"Verified\",\"docker\":\"Verified\"}")}}},
+                {"exampleId":"GoodRepoRel#1","disposition":"verified-behavior",{{GoodFields("\"actualObservation\":\"Printed repo-rel formatted widget output.\",\"observationEvidencePath\":\"repo-rel.txt\",\"transportStatus\":{\"native\":\"Verified\",\"docker\":\"Verified\"}")}}},
+                {"exampleId":"GoodCmdWithOpen#1","disposition":"verified-behavior",{{GoodFields("\"actualObservation\":\"Printed command output with open finding.\",\"executionCommand\":\"dotnet run\",\"findings\":[\"Still open note\"]")}}},
+                {"exampleId":"UnverifiedTransports#1","disposition":"verified-behavior",{{GoodFields("\"actualObservation\":\"Printed native output only.\",\"executionCommand\":\"dotnet run\",\"transportStatus\":{\"native\":\"Verified\",\"docker\":\"Unverified\"}")}}},
+                {"exampleId":"MissingTransportMap#1","disposition":"verified-behavior",{{GoodFields("\"actualObservation\":\"Printed output without transport map.\",\"executionCommand\":\"dotnet run\"")}}}
+              ]
+            }
+            """;
+            File.WriteAllText(masterLedgerPath, masterJson);
+
+            // Reconcile under repair-csrun (enforces transportStatus)
+            var rCsrun = h.New(reportType);
+            ReconcileLedger(masterLedgerPath, MakeOptions("repair-csrun"), tempDir, docfxPath, fullScope, masterInv, rCsrun);
+            var csrunCodes = ErrorCodes(rCsrun);
+            h.True(csrunCodes.Contains("BEHAVIORAL_LEDGER_INVALID"), "invalid entries/dispositions reported");
+            h.True(csrunCodes.Contains("BEHAVIORAL_LEDGER_DUPLICATE"), "duplicate entry reported once");
+            h.Equal(1, csrunCodes.Count(c => c == "BEHAVIORAL_LEDGER_DUPLICATE"), "duplicate reported exactly once even with 3 occurrences");
+            h.True(csrunCodes.Contains("BEHAVIORAL_LEDGER_ORPHANED"), "orphaned entry reported");
+            h.True(csrunCodes.Contains("BEHAVIORAL_REVIEW_INCOMPLETE"), "missing & unreviewed reported");
+            h.True(csrunCodes.Contains("BEHAVIORAL_FINDING_UNRESOLVED"), "open findings reported");
+            h.True(csrunCodes.Contains("BEHAVIORAL_EVIDENCE_UNAVAILABLE"), "unavailable-execution reported");
+            h.True(csrunCodes.Contains("BEHAVIORAL_EVIDENCE_STALE"), "stale entries reported");
+            h.True(csrunCodes.Contains("BEHAVIORAL_EVIDENCE_MISSING"), "missing fields/candidates/evidence reported");
+            h.True(csrunCodes.Contains("BEHAVIORAL_EXECUTION_REQUIRED"), "executable source-reviewed-only rejected");
+            h.True(csrunCodes.Contains("BEHAVIORAL_TRANSPORT_ONLY_REJECTED"), "transport-only observation rejected");
+            h.Equal(2, csrunCodes.Count(c => c == "BEHAVIORAL_TRANSPORT_UNVERIFIED"), "both unverified & missing transportStatus reported under repair-csrun");
+
+            var summaryCsrun = h.GetObj(rCsrun, "Summary")!;
+            h.Equal(4, h.Get<int>(summaryCsrun, "ExamplesBehaviorVerified"), "4 verified-behavior items without open findings");
+            h.Equal(2, h.Get<int>(summaryCsrun, "ExamplesSourceReviewedOnly"), "2 source-reviewed-only items counted");
+            h.Equal(2, h.Get<int>(summaryCsrun, "BehavioralEvidenceStale"), "2 stale items counted");
+
+            // Reconcile under repair (non-csrun): UnverifiedTransports#1 and MissingTransportMap#1 pass!
+            var rRepair = h.New(reportType);
+            ReconcileLedger(masterLedgerPath, MakeOptions("repair"), tempDir, docfxPath, fullScope, masterInv, rRepair);
+            h.Equal(0, ErrorCodes(rRepair).Count(c => c == "BEHAVIORAL_TRANSPORT_UNVERIFIED"), "repair does not enforce csrun transportStatus");
+            h.Equal(6, h.Get<int>(h.GetObj(rRepair, "Summary")!, "ExamplesBehaviorVerified"), "6 verified-behavior items under repair");
+
+            // Also cover recorded consumerApiAssessment passing for both direct & related candidates (not invoked)
+            var assessedItem = MakeInvItem("AssessedNote#1", "Demo.AssessedNote", "an.md", candidates: [directCand, relatedCand], candidatesSha: "C2");
+            var assessedLedger = Path.Combine(outsideDir, "assessed-ledger.json");
+            File.WriteAllText(assessedLedger, $$"""
+            {
+              "schemaVersion": 1,
+              "docfxPath": ".docfx/docfx.json",
+              "scopeMode": "full",
+              "examples": [
+                {
+                  "exampleId": "AssessedNote#1",
+                  "disposition": "verified-behavior",
+                  "file": "an.md",
+                  {{GoodFields("\"consumerApiCandidatesSha256\":\"C2\",\"consumerApiAssessment\":\"Reviewed Factory.Create and Companion.Inspect; direct construction is intentional because this example teaches option binding semantics.\",\"actualObservation\":\"Printed expected bound options to stdout.\",\"executionCommand\":\"dotnet run\"")}}
+                }
+              ]
+            }
+            """);
+            var rAssessed = h.New(reportType);
+            ReconcileLedger(assessedLedger, MakeOptions("repair"), tempDir, docfxPath, fullScope, MakeInvList(assessedItem), rAssessed);
+            h.Equal(0, ErrorCodes(rAssessed).Count, "assessed direct+related candidates pass cleanly");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+            Directory.Delete(outsideDir, recursive: true);
+        }
+    }
 }
