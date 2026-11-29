@@ -101,6 +101,8 @@ internal static class DocfxValidator
         {
             if (options.RunActionInventory)
             {
+                _quietProgress = options.QuietProgress;
+                ConfigureProcessGuard(options);
                 var root = Path.GetFullPath(string.IsNullOrWhiteSpace(options.RepoRoot) ? "." : options.RepoRoot);
                 var config = ResolveDocfxPath(root, options.DocfxPath) ?? throw new IOException("DocFX configuration not found.");
                 var report = new Report();
@@ -119,7 +121,7 @@ internal static class DocfxValidator
                     .ToArray();
                 var platformReferences = platformAssemblyPaths
                     .Select(p => MetadataReference.CreateFromFile(p)).ToArray();
-                var dependencyIndex = BuildRunActionDependencyIndex(root, projects, platformAssemblyPaths);
+                var dependencyIndex = BuildRunActionDependencyIndex(root, projects, platformAssemblyPaths, options.Framework);
                 var associatedPages = files.Where(file => workspace.ReadMarkdown(file).Contains("<!-- docfx-run-actions:start -->", StringComparison.Ordinal));
                 var allExamples = files.SelectMany(file =>
                 {
@@ -258,9 +260,9 @@ internal static class DocfxValidator
                     return new
                     {
                         Path = Rel(root, p.Path),
-                        p.PackageId,
-                        p.AssemblyName,
-                        p.TargetFrameworks,
+                        PackageId = meta?.PackageId ?? p.PackageId,
+                        AssemblyName = meta?.AssemblyName ?? p.AssemblyName,
+                        TargetFrameworks = meta is { TargetFrameworks.Count: > 0 } ? meta.TargetFrameworks : p.TargetFrameworks,
                         IsPackable = meta?.IsPackable ?? !p.IsTest,
                         Version = meta?.Version,
                         Sdk = meta?.Sdk ?? "Microsoft.NET.Sdk",
@@ -324,11 +326,27 @@ internal static class DocfxValidator
         public bool IsTest { get; init; }
         public string? Version { get; set; }
         public string Sdk { get; set; } = "Microsoft.NET.Sdk";
+        public List<string> TargetFrameworks { get; } = new();
         public List<(string Id, string? Version)> PackageReferences { get; } = new();
         public List<string> ProjectReferences { get; } = new();
         public List<string> FrameworkReferences { get; } = new();
         public Dictionary<string, string> CentralPackageVersions { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
+
+    private sealed record EvaluatedProjectMetadata(
+        string FullPath,
+        bool IsPackable,
+        bool IsTestProject,
+        string? PackageId,
+        string? AssemblyName,
+        string? Version,
+        string? OutputType,
+        string Sdk,
+        List<string> TargetFrameworks,
+        List<string> ProjectReferences,
+        List<(string Id, string? Version)> PackageReferences,
+        List<string> FrameworkReferences,
+        Dictionary<string, string> CentralPackageVersions);
 
     private sealed record RunActionTypeOwner(
         string SimpleName,
@@ -395,10 +413,459 @@ internal static class DocfxValidator
         return string.Join("\n", lines).TrimEnd('\n');
     }
 
+    private static bool IsInsideConditionalElement(XElement element)
+    {
+        for (var cur = element; cur is not null; cur = cur.Parent)
+        {
+            var cond = cur.Attribute("Condition")?.Value;
+            if (!string.IsNullOrWhiteSpace(cond))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool HasExplicitProjectVersionDeclaration(string projectPath, string repoRoot, bool usesDynamicVersioning)
+    {
+        if (usesDynamicVersioning)
+        {
+            // When MinVer/NBGV is referenced, only accept 1.0.0 if the .csproj itself declares it unconditionally.
+            return FileDeclaresExplicitVersion(projectPath);
+        }
+
+        if (FileDeclaresExplicitVersion(projectPath))
+        {
+            return true;
+        }
+
+        var projDir = Path.GetDirectoryName(projectPath);
+        for (var dir = projDir;
+             dir is not null && (PathsEqual(dir, repoRoot) || IsPathUnderDirectory(dir, repoRoot));
+             dir = Path.GetDirectoryName(dir))
+        {
+            if (FileDeclaresExplicitVersion(Path.Combine(dir, "Directory.Build.props")) ||
+                FileDeclaresExplicitVersion(Path.Combine(dir, "Directory.Build.targets")))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool FileDeclaresExplicitVersion(string filePath)
+    {
+        if (!File.Exists(filePath))
+        {
+            return false;
+        }
+
+        try
+        {
+            var xdoc = XDocument.Load(filePath);
+            foreach (var el in xdoc.Descendants())
+            {
+                if (el.Name.LocalName is "Version" or "PackageVersion" or "VersionPrefix" &&
+                    !string.IsNullOrWhiteSpace(el.Value))
+                {
+                    var val = el.Value.Trim();
+                    if (val.Equals("1.0.0", StringComparison.OrdinalIgnoreCase) || val.Contains("$(", StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Ignore unreadable XML.
+        }
+
+        return false;
+    }
+
+    private static bool HasExplicitPackableTrue(string projectPath, string repoRoot)
+    {
+        static bool CheckFile(string path, bool requireUnconditional)
+        {
+            if (!File.Exists(path)) { return false; }
+            try
+            {
+                var xdoc = XDocument.Load(path);
+                return xdoc.Descendants().Any(el =>
+                    el.Name.LocalName == "IsPackable" &&
+                    (!requireUnconditional || !IsInsideConditionalElement(el)) &&
+                    string.Equals(el.Value.Trim(), "true", StringComparison.OrdinalIgnoreCase));
+            }
+            catch { return false; }
+        }
+
+        if (CheckFile(projectPath, requireUnconditional: false)) { return true; }
+        var projDir = Path.GetDirectoryName(projectPath);
+        for (var dir = projDir;
+             dir is not null && (PathsEqual(dir, repoRoot) || IsPathUnderDirectory(dir, repoRoot));
+             dir = Path.GetDirectoryName(dir))
+        {
+            if (CheckFile(Path.Combine(dir, "Directory.Build.props"), requireUnconditional: true) ||
+                CheckFile(Path.Combine(dir, "Directory.Build.targets"), requireUnconditional: true))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static Dictionary<string, EvaluatedProjectMetadata> EvaluateProjectsWithMsBuild(
+        string repoRoot,
+        IReadOnlyList<string> projectPaths,
+        string? preferredFramework,
+        ProcessPermission permission)
+    {
+        var result = new Dictionary<string, EvaluatedProjectMetadata>(StringComparer.OrdinalIgnoreCase);
+        var existingProjects = projectPaths
+            .Select(Path.GetFullPath)
+            .Where(File.Exists)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (existingProjects.Count == 0)
+        {
+            return result;
+        }
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "docfx-msbuild-eval-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var collectorPath = Path.Combine(tempDir, "collector.targets");
+            const string collectorTargetsXml = """
+                <Project>
+                  <Target Name="_DocfxCollectInnerMeta" Returns="@(_DocfxInnerItem)">
+                    <PropertyGroup>
+                      <_DocfxFrameworkRefs>@(FrameworkReference->'%(Identity)|%(IsImplicitlyDefined)', ';')</_DocfxFrameworkRefs>
+                      <_DocfxProjectRefs>@(ProjectReference->'%(FullPath)', ';')</_DocfxProjectRefs>
+                      <_DocfxPackageRefs>@(PackageReference->'%(Identity)=%(Version)', ';')</_DocfxPackageRefs>
+                      <_DocfxCentralVersions>@(PackageVersion->'%(Identity)=%(Version)', ';')</_DocfxCentralVersions>
+                    </PropertyGroup>
+                    <ItemGroup>
+                      <_DocfxInnerItem Include="$(MSBuildProjectFullPath)">
+                        <FrameworkRefs>$(_DocfxFrameworkRefs)</FrameworkRefs>
+                        <ProjectRefs>$(_DocfxProjectRefs)</ProjectRefs>
+                        <PackageRefs>$(_DocfxPackageRefs)</PackageRefs>
+                        <CentralVersions>$(_DocfxCentralVersions)</CentralVersions>
+                        <UsingMicrosoftNETSdkWeb>$(UsingMicrosoftNETSdkWeb)</UsingMicrosoftNETSdkWeb>
+                      </_DocfxInnerItem>
+                    </ItemGroup>
+                  </Target>
+                  <Target Name="_DocfxCollectProjectMeta" Returns="@(_DocfxMetaItem)">
+                    <PropertyGroup>
+                      <_DocfxTargetTfm Condition="'$(TargetFramework)' == '' and '$(TargetFrameworks)' != ''">$(TargetFrameworks.Split(';')[0])</_DocfxTargetTfm>
+                      <_DocfxTargetTfm Condition="'$(TargetFramework)' == '' and '$(TargetFrameworks)' != '' and $([System.String]::Copy('$(_DocfxTargetTfm)').StartsWith('netstandard')) and $([System.Text.RegularExpressions.Regex]::IsMatch('$(TargetFrameworks)', '(?:^|;)net\d+\.\d+(?:$|;)'))">$([System.Text.RegularExpressions.Regex]::Match('$(TargetFrameworks)', '(?:^|;)(net\d+\.\d+)(?:$|;)').Groups[1].Value)</_DocfxTargetTfm>
+                      <_DocfxTargetTfm Condition="'$(_DocfxPreferredTfm)' != '' and '$(TargetFramework)' == '' and $([System.String]::Copy(';$(TargetFrameworks);').Contains(';$(_DocfxPreferredTfm);'))">$(_DocfxPreferredTfm)</_DocfxTargetTfm>
+                      <_DocfxFrameworkRefs>@(FrameworkReference->'%(Identity)|%(IsImplicitlyDefined)', ';')</_DocfxFrameworkRefs>
+                      <_DocfxProjectRefs>@(ProjectReference->'%(FullPath)', ';')</_DocfxProjectRefs>
+                      <_DocfxPackageRefs>@(PackageReference->'%(Identity)=%(Version)', ';')</_DocfxPackageRefs>
+                      <_DocfxCentralVersions>@(PackageVersion->'%(Identity)=%(Version)', ';')</_DocfxCentralVersions>
+                      <_DocfxInnerWebSdk>$(UsingMicrosoftNETSdkWeb)</_DocfxInnerWebSdk>
+                    </PropertyGroup>
+                    <MSBuild Condition="'$(_DocfxTargetTfm)' != ''"
+                             Projects="$(MSBuildProjectFullPath)"
+                             Targets="_DocfxCollectInnerMeta"
+                             Properties="TargetFramework=$(_DocfxTargetTfm)">
+                      <Output TaskParameter="TargetOutputs" ItemName="_DocfxInnerResult" />
+                    </MSBuild>
+                    <PropertyGroup Condition="'@(_DocfxInnerResult)' != ''">
+                      <_DocfxFrameworkRefs>$(_DocfxFrameworkRefs);@(_DocfxInnerResult->'%(FrameworkRefs)', ';')</_DocfxFrameworkRefs>
+                      <_DocfxProjectRefs>$(_DocfxProjectRefs);@(_DocfxInnerResult->'%(ProjectRefs)', ';')</_DocfxProjectRefs>
+                      <_DocfxPackageRefs>$(_DocfxPackageRefs);@(_DocfxInnerResult->'%(PackageRefs)', ';')</_DocfxPackageRefs>
+                      <_DocfxCentralVersions>$(_DocfxCentralVersions);@(_DocfxInnerResult->'%(CentralVersions)', ';')</_DocfxCentralVersions>
+                      <_DocfxInnerWebSdk Condition="'$(_DocfxInnerWebSdk)' == ''">@(_DocfxInnerResult->'%(UsingMicrosoftNETSdkWeb)', ';')</_DocfxInnerWebSdk>
+                    </PropertyGroup>
+                    <ItemGroup>
+                      <_DocfxMetaItem Include="$(MSBuildProjectFullPath)">
+                        <IsPackable>$(IsPackable)</IsPackable>
+                        <IsTestProject>$(IsTestProject)</IsTestProject>
+                        <PackAsTool>$(PackAsTool)</PackAsTool>
+                        <PackageId>$(PackageId)</PackageId>
+                        <AssemblyName>$(AssemblyName)</AssemblyName>
+                        <Version>$(Version)</Version>
+                        <PackageVersion>$(PackageVersion)</PackageVersion>
+                        <VersionSuffix>$(VersionSuffix)</VersionSuffix>
+                        <OutputType>$(OutputType)</OutputType>
+                        <TargetFramework>$(TargetFramework)</TargetFramework>
+                        <TargetFrameworks>$(TargetFrameworks)</TargetFrameworks>
+                        <UsingMicrosoftNETSdkWeb>$(_DocfxInnerWebSdk)</UsingMicrosoftNETSdkWeb>
+                        <ProjectRefs>$(_DocfxProjectRefs)</ProjectRefs>
+                        <PackageRefs>$(_DocfxPackageRefs)</PackageRefs>
+                        <FrameworkRefs>$(_DocfxFrameworkRefs)</FrameworkRefs>
+                        <CentralVersions>$(_DocfxCentralVersions)</CentralVersions>
+                      </_DocfxMetaItem>
+                    </ItemGroup>
+                  </Target>
+                </Project>
+                """;
+            File.WriteAllText(collectorPath, collectorTargetsXml, new UTF8Encoding(false));
+
+            var traversalPath = Path.Combine(tempDir, "traversal.proj");
+            var escapedCollector = System.Security.SecurityElement.Escape(collectorPath);
+            var preferredProp = string.IsNullOrWhiteSpace(preferredFramework)
+                ? string.Empty
+                : $";_DocfxPreferredTfm={System.Security.SecurityElement.Escape(preferredFramework.Trim())}";
+            var sb = new StringBuilder();
+            sb.AppendLine("<Project>");
+            sb.AppendLine("  <ItemGroup>");
+            foreach (var p in existingProjects)
+            {
+                sb.AppendLine($"    <DocfxInspectProject Include=\"{System.Security.SecurityElement.Escape(p)}\" />");
+            }
+            sb.AppendLine("  </ItemGroup>");
+            sb.AppendLine("  <Target Name=\"CollectAll\">");
+            sb.AppendLine("    <MSBuild Projects=\"@(DocfxInspectProject)\"");
+            sb.AppendLine("             Targets=\"_DocfxCollectProjectMeta\"");
+            sb.AppendLine("             BuildInParallel=\"true\"");
+            sb.AppendLine("             StopOnFirstFailure=\"false\"");
+            sb.AppendLine("             ContinueOnError=\"WarnAndContinue\"");
+            sb.AppendLine($"             Properties=\"CustomAfterMicrosoftCommonTargets={escapedCollector};CustomAfterMicrosoftCommonCrossTargetingTargets={escapedCollector}{preferredProp}\">");
+            sb.AppendLine("      <Output TaskParameter=\"TargetOutputs\" ItemName=\"CollectedMeta\" />");
+            sb.AppendLine("    </MSBuild>");
+            sb.AppendLine("  </Target>");
+            sb.AppendLine("  <Target Name=\"CollectPerProject\">");
+            sb.AppendLine("    <MSBuild Projects=\"%(DocfxInspectProject.Identity)\"");
+            sb.AppendLine("             Targets=\"_DocfxCollectProjectMeta\"");
+            sb.AppendLine("             ContinueOnError=\"WarnAndContinue\"");
+            sb.AppendLine($"             Properties=\"CustomAfterMicrosoftCommonTargets={escapedCollector};CustomAfterMicrosoftCommonCrossTargetingTargets={escapedCollector}{preferredProp}\">");
+            sb.AppendLine("      <Output TaskParameter=\"TargetOutputs\" ItemName=\"CollectedMeta\" />");
+            sb.AppendLine("    </MSBuild>");
+            sb.AppendLine("  </Target>");
+            sb.AppendLine("</Project>");
+            File.WriteAllText(traversalPath, sb.ToString(), new UTF8Encoding(false));
+
+            var proc = RunProcess("dotnet",
+                $"msbuild \"{traversalPath}\" -nologo -m -nodeReuse:false -t:CollectAll -getItem:CollectedMeta",
+                repoRoot, permission: permission);
+            var stdout = proc.StdOut;
+            if ((proc.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout)) && existingProjects.Count > 1)
+            {
+                // When a single unloadable project fails the parallel batch, MSBuild drops batch outputs;
+                // retry per-project inside one invocation so every valid project still gets evaluated.
+                var retryProc = RunProcess("dotnet",
+                    $"msbuild \"{traversalPath}\" -nologo -nodeReuse:false -t:CollectPerProject -getItem:CollectedMeta",
+                    repoRoot, permission: permission);
+                if (!string.IsNullOrWhiteSpace(retryProc.StdOut))
+                {
+                    stdout = retryProc.StdOut;
+                }
+            }
+            if (string.IsNullOrWhiteSpace(stdout))
+            {
+                return result;
+            }
+
+            var jsonStart = stdout.IndexOf('{');
+            if (jsonStart < 0)
+            {
+                return result;
+            }
+
+            using var doc = JsonDocument.Parse(stdout[jsonStart..]);
+            if (!doc.RootElement.TryGetProperty("Items", out var itemsEl) ||
+                !itemsEl.TryGetProperty("CollectedMeta", out var metaArr) ||
+                metaArr.ValueKind != JsonValueKind.Array)
+            {
+                return result;
+            }
+
+            foreach (var item in metaArr.EnumerateArray())
+            {
+                var identity = ReadJsonString(item, "Identity");
+                if (string.IsNullOrWhiteSpace(identity)) { continue; }
+                var fullPath = Path.GetFullPath(identity);
+
+                var isTest = string.Equals(ReadJsonString(item, "IsTestProject")?.Trim(), "true", StringComparison.OrdinalIgnoreCase);
+                var outputType = ReadJsonString(item, "OutputType")?.Trim();
+                var packAsTool = string.Equals(ReadJsonString(item, "PackAsTool")?.Trim(), "true", StringComparison.OrdinalIgnoreCase);
+                var rawPackable = ReadJsonString(item, "IsPackable")?.Trim();
+                bool isPackable;
+                if (bool.TryParse(rawPackable, out var parsedPackable))
+                {
+                    isPackable = parsedPackable;
+                }
+                else
+                {
+                    isPackable = !isTest;
+                }
+
+                if (isTest)
+                {
+                    isPackable = false;
+                }
+                else if (isPackable &&
+                         (string.Equals(outputType, "Exe", StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(outputType, "WinExe", StringComparison.OrdinalIgnoreCase)) &&
+                         !packAsTool &&
+                         !HasExplicitPackableTrue(fullPath, repoRoot))
+                {
+                    isPackable = false;
+                }
+
+                var centralVersions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var rawCentral = ReadJsonString(item, "CentralVersions") ?? string.Empty;
+                foreach (var entry in rawCentral.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    var eq = entry.IndexOf('=');
+                    if (eq <= 0) { continue; }
+                    var id = entry[..eq].Trim();
+                    var ver = entry[(eq + 1)..].Trim();
+                    if (!string.IsNullOrEmpty(id) && !string.IsNullOrEmpty(ver))
+                    {
+                        centralVersions[id] = ver;
+                    }
+                }
+
+                var packageRefs = new List<(string Id, string? Version)>();
+                var seenPkgRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var usesDynamicVersioning = false;
+                var rawPkgRefs = ReadJsonString(item, "PackageRefs") ?? string.Empty;
+                foreach (var entry in rawPkgRefs.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    var eq = entry.IndexOf('=');
+                    var id = (eq >= 0 ? entry[..eq] : entry).Trim();
+                    var ver = (eq >= 0 ? entry[(eq + 1)..] : string.Empty).Trim();
+                    if (string.IsNullOrEmpty(id)) { continue; }
+                    if (id.Equals("MinVer", StringComparison.OrdinalIgnoreCase) ||
+                        id.Equals("Nerdbank.GitVersioning", StringComparison.OrdinalIgnoreCase))
+                    {
+                        usesDynamicVersioning = true;
+                    }
+                    if (string.IsNullOrEmpty(ver) && centralVersions.TryGetValue(id, out var cver))
+                    {
+                        ver = cver;
+                    }
+                    if (seenPkgRefs.Add(id))
+                    {
+                        packageRefs.Add((id, string.IsNullOrEmpty(ver) ? null : ver));
+                    }
+                }
+
+                var projectRefs = new List<string>();
+                var seenProjRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var rawProjRefs = ReadJsonString(item, "ProjectRefs") ?? string.Empty;
+                foreach (var entry in rawProjRefs.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    try
+                    {
+                        var norm = Path.GetFullPath(entry);
+                        if (seenProjRefs.Add(norm))
+                        {
+                            projectRefs.Add(norm);
+                        }
+                    }
+                    catch { }
+                }
+
+                var frameworkRefs = new List<string>();
+                var seenFwRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var rawFwRefs = ReadJsonString(item, "FrameworkRefs") ?? string.Empty;
+                foreach (var entry in rawFwRefs.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    var pipe = entry.IndexOf('|');
+                    var fwId = (pipe >= 0 ? entry[..pipe] : entry).Trim();
+                    var implicitFlag = (pipe >= 0 ? entry[(pipe + 1)..] : string.Empty).Trim();
+                    if (string.IsNullOrEmpty(fwId) ||
+                        string.Equals(implicitFlag, "true", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(fwId, "Microsoft.NETCore.App", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    if (seenFwRefs.Add(fwId))
+                    {
+                        frameworkRefs.Add(fwId);
+                    }
+                }
+
+                var tfms = new List<string>();
+                var seenTfms = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                void AddEvalTfm(string? raw)
+                {
+                    if (string.IsNullOrWhiteSpace(raw)) { return; }
+                    foreach (var part in raw.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    {
+                        if (!part.Contains("$(", StringComparison.Ordinal) && seenTfms.Add(part))
+                        {
+                            tfms.Add(part);
+                        }
+                    }
+                }
+                AddEvalTfm(ReadJsonString(item, "TargetFramework"));
+                AddEvalTfm(ReadJsonString(item, "TargetFrameworks"));
+
+                var rawPkgVer = ReadJsonString(item, "PackageVersion")?.Trim();
+                var rawVer = ReadJsonString(item, "Version")?.Trim();
+                var versionSuffix = ReadJsonString(item, "VersionSuffix")?.Trim();
+                var candidateVer = !string.IsNullOrWhiteSpace(rawPkgVer) ? rawPkgVer : rawVer;
+                string? resolvedVersion = null;
+                if (!string.IsNullOrWhiteSpace(candidateVer) && !candidateVer.Contains("$(", StringComparison.Ordinal))
+                {
+                    if (!string.Equals(candidateVer, "1.0.0", StringComparison.OrdinalIgnoreCase) ||
+                        !string.IsNullOrWhiteSpace(versionSuffix) ||
+                        HasExplicitProjectVersionDeclaration(fullPath, repoRoot, usesDynamicVersioning))
+                    {
+                        resolvedVersion = candidateVer;
+                    }
+                }
+
+                var sdk = "Microsoft.NET.Sdk";
+                try
+                {
+                    var rootSdk = XDocument.Load(fullPath).Root?.Attribute("Sdk")?.Value?.Trim();
+                    if (!string.IsNullOrEmpty(rootSdk)) { sdk = rootSdk; }
+                }
+                catch { }
+                var usingWebSdk = (ReadJsonString(item, "UsingMicrosoftNETSdkWeb") ?? string.Empty)
+                    .Contains("true", StringComparison.OrdinalIgnoreCase);
+                if (usingWebSdk || frameworkRefs.Any(f => f.Equals("Microsoft.AspNetCore.App", StringComparison.OrdinalIgnoreCase)))
+                {
+                    sdk = "Microsoft.NET.Sdk.Web";
+                }
+
+                var assemblyName = ReadJsonString(item, "AssemblyName")?.Trim();
+                var packageId = ReadJsonString(item, "PackageId")?.Trim();
+
+                result[fullPath] = new EvaluatedProjectMetadata(
+                    FullPath: fullPath,
+                    IsPackable: isPackable,
+                    IsTestProject: isTest,
+                    PackageId: string.IsNullOrWhiteSpace(packageId) ? null : packageId,
+                    AssemblyName: string.IsNullOrWhiteSpace(assemblyName) ? null : assemblyName,
+                    Version: resolvedVersion,
+                    OutputType: string.IsNullOrWhiteSpace(outputType) ? null : outputType,
+                    Sdk: sdk,
+                    TargetFrameworks: tfms,
+                    ProjectReferences: projectRefs,
+                    PackageReferences: packageRefs,
+                    FrameworkReferences: frameworkRefs,
+                    CentralPackageVersions: centralVersions);
+            }
+        }
+        catch
+        {
+            // Fall back to condition-aware static XML parsing for any project MSBuild could not evaluate.
+        }
+        finally
+        {
+            TryDeleteDirectory(tempDir);
+        }
+
+        return result;
+    }
+
     private static RunActionDependencyIndex BuildRunActionDependencyIndex(
         string root,
         List<ProjectInfo> discoveredProjects,
-        string[] platformAssemblyPaths)
+        string[] platformAssemblyPaths,
+        string? preferredFramework = null)
     {
         var index = new RunActionDependencyIndex();
 
@@ -463,7 +930,13 @@ internal static class DocfxValidator
             }
         }
 
-        // 3. Parse Directory.Packages.props and Directory.Build.props per directory, then resolve strictly along each project's own parent chain.
+        // 3. Evaluate MSBuild project properties/items in a single batched pass so conditional
+        //    Directory.Build.props / .csproj settings (such as IsPackable, PackageId, Version, and
+        //    TargetFrameworks) honor MSBuild conditions instead of raw XML traversal.
+        var orderedProjectPaths = allProjectPaths.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+        var msbuildEvaluated = EvaluateProjectsWithMsBuild(root, orderedProjectPaths, preferredFramework, ProcessPermission.MsBuildEval);
+
+        // Fallback caches used only for projects MSBuild could not evaluate.
         var dirBuildPropsCache = new Dictionary<string, (string? Version, bool? IsPackable)>(StringComparer.OrdinalIgnoreCase);
         var dirPackageVersionsCache = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
 
@@ -480,6 +953,7 @@ internal static class DocfxValidator
                     var xdoc = XDocument.Load(buildProps);
                     foreach (var el in xdoc.Descendants())
                     {
+                        if (IsInsideConditionalElement(el)) { continue; }
                         if (el.Name.LocalName is "Version" or "PackageVersion" or "VersionPrefix" &&
                             !string.IsNullOrWhiteSpace(el.Value) && !el.Value.Contains("$("))
                         {
@@ -542,110 +1016,161 @@ internal static class DocfxValidator
             index.CentralPackageVersions[kvp.Key] = kvp.Value;
         }
 
-        // 4. Parse every project's metadata, references, packability, and declared C# types/extensions.
-        foreach (var projPath in allProjectPaths.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+        // 4. Populate every project's metadata, references, packability, and declared C# types/extensions.
+        foreach (var projPath in orderedProjectPaths)
         {
             var info = discoveredProjects.FirstOrDefault(p => PathsEqual(p.Path, projPath)) ?? ReadProject(projPath);
-            string? inheritedVersion = null;
-            bool? inheritedIsPackable = null;
-            var projectCentralVersions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var projDir = Path.GetDirectoryName(projPath);
-            if (projDir is not null)
+            RunActionProjectMeta meta;
+
+            if (msbuildEvaluated.TryGetValue(projPath, out var evalMeta))
             {
-                foreach (var dir in GetAncestorChain(projDir))
+                var effectiveAssemblyName = evalMeta.AssemblyName ?? info.AssemblyName;
+                var effectivePackageId = evalMeta.PackageId ?? (string.IsNullOrWhiteSpace(info.PackageId) ? effectiveAssemblyName : info.PackageId!);
+                var effectiveIsTest = info.IsTest || evalMeta.IsTestProject;
+                meta = new RunActionProjectMeta
                 {
-                    var bp = ReadDirectoryBuildProps(dir);
-                    if (bp.Version is not null) { inheritedVersion = bp.Version; }
-                    if (bp.IsPackable.HasValue) { inheritedIsPackable = bp.IsPackable.Value; }
-                    foreach (var kvp in ReadDirectoryPackagesProps(dir))
+                    FullPath = projPath,
+                    RelPath = Rel(root, projPath),
+                    AssemblyName = effectiveAssemblyName,
+                    PackageId = effectivePackageId,
+                    IsPackable = !effectiveIsTest && evalMeta.IsPackable,
+                    IsTest = effectiveIsTest,
+                    Version = evalMeta.Version,
+                    Sdk = evalMeta.Sdk
+                };
+                meta.TargetFrameworks.AddRange(evalMeta.TargetFrameworks.Count > 0 ? evalMeta.TargetFrameworks : info.TargetFrameworks);
+                foreach (var kvp in evalMeta.CentralPackageVersions)
+                {
+                    meta.CentralPackageVersions[kvp.Key] = kvp.Value;
+                }
+                meta.PackageReferences.AddRange(evalMeta.PackageReferences);
+                meta.ProjectReferences.AddRange(evalMeta.ProjectReferences);
+                meta.FrameworkReferences.AddRange(evalMeta.FrameworkReferences);
+            }
+            else
+            {
+                string? inheritedVersion = null;
+                bool? inheritedIsPackable = null;
+                var projectCentralVersions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var projDir = Path.GetDirectoryName(projPath);
+                if (projDir is not null)
+                {
+                    foreach (var dir in GetAncestorChain(projDir))
                     {
-                        projectCentralVersions[kvp.Key] = kvp.Value;
+                        var bp = ReadDirectoryBuildProps(dir);
+                        if (bp.Version is not null) { inheritedVersion = bp.Version; }
+                        if (bp.IsPackable.HasValue) { inheritedIsPackable = bp.IsPackable.Value; }
+                        foreach (var kvp in ReadDirectoryPackagesProps(dir))
+                        {
+                            projectCentralVersions[kvp.Key] = kvp.Value;
+                        }
                     }
                 }
-            }
 
-            var meta = new RunActionProjectMeta
-            {
-                FullPath = projPath,
-                RelPath = Rel(root, projPath),
-                AssemblyName = info.AssemblyName,
-                PackageId = string.IsNullOrWhiteSpace(info.PackageId) ? info.AssemblyName : info.PackageId!,
-                IsPackable = !info.IsTest && (inheritedIsPackable ?? true),
-                IsTest = info.IsTest,
-                Version = inheritedVersion
-            };
-            foreach (var kvp in projectCentralVersions)
-            {
-                meta.CentralPackageVersions[kvp.Key] = kvp.Value;
-            }
-
-            try
-            {
-                var xdoc = XDocument.Load(projPath);
-                var sdkAttr = xdoc.Root?.Attribute("Sdk")?.Value?.Trim();
-                if (!string.IsNullOrEmpty(sdkAttr)) { meta.Sdk = sdkAttr; }
-                foreach (var el in xdoc.Descendants())
+                meta = new RunActionProjectMeta
                 {
-                    switch (el.Name.LocalName)
+                    FullPath = projPath,
+                    RelPath = Rel(root, projPath),
+                    AssemblyName = info.AssemblyName,
+                    PackageId = string.IsNullOrWhiteSpace(info.PackageId) ? info.AssemblyName : info.PackageId!,
+                    IsPackable = !info.IsTest && (inheritedIsPackable ?? true),
+                    IsTest = info.IsTest,
+                    Version = inheritedVersion
+                };
+                meta.TargetFrameworks.AddRange(info.TargetFrameworks.Count > 0
+                    ? info.TargetFrameworks
+                    : ResolveProjectTargetFrameworks(info, root, "Release"));
+                foreach (var kvp in projectCentralVersions)
+                {
+                    meta.CentralPackageVersions[kvp.Key] = kvp.Value;
+                }
+
+                try
+                {
+                    var xdoc = XDocument.Load(projPath);
+                    var sdkAttr = xdoc.Root?.Attribute("Sdk")?.Value?.Trim();
+                    if (!string.IsNullOrEmpty(sdkAttr)) { meta.Sdk = sdkAttr; }
+                    bool? explicitPackable = null;
+                    var isExe = false;
+                    var packAsTool = false;
+                    foreach (var el in xdoc.Descendants())
                     {
-                        case "IsPackable":
-                            if (bool.TryParse(el.Value.Trim(), out var packable)) { meta.IsPackable = packable; }
-                            break;
-                        case "OutputType":
-                            if (el.Value.Trim().Equals("Exe", StringComparison.OrdinalIgnoreCase) ||
-                                el.Value.Trim().Equals("WinExe", StringComparison.OrdinalIgnoreCase))
-                            {
-                                meta.IsPackable = false;
-                            }
-                            break;
-                        case "Version":
-                        case "PackageVersion":
-                        case "VersionPrefix":
-                            if (!string.IsNullOrWhiteSpace(el.Value) && !el.Value.Contains("$("))
-                            {
-                                meta.Version = el.Value.Trim();
-                            }
-                            break;
-                        case "PackageReference":
-                            var pkgId = el.Attribute("Include")?.Value?.Trim();
-                            var pkgVer = el.Attribute("Version")?.Value?.Trim() ?? el.Element(el.Name.Namespace + "Version")?.Value?.Trim();
-                            if (!string.IsNullOrEmpty(pkgId))
-                            {
-                                if (string.IsNullOrEmpty(pkgVer) && meta.CentralPackageVersions.TryGetValue(pkgId, out var cver))
+                        switch (el.Name.LocalName)
+                        {
+                            case "IsPackable":
+                                if (!IsInsideConditionalElement(el) && bool.TryParse(el.Value.Trim(), out var packable))
                                 {
-                                    pkgVer = cver;
+                                    explicitPackable = packable;
                                 }
-                                meta.PackageReferences.Add((pkgId, pkgVer));
-                            }
-                            break;
-                        case "ProjectReference":
-                            var relRef = el.Attribute("Include")?.Value?.Trim();
-                            if (!string.IsNullOrEmpty(relRef))
-                            {
-                                var normalizedRef = relRef.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
-                                var fullRef = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(projPath)!, normalizedRef));
-                                meta.ProjectReferences.Add(fullRef);
-                            }
-                            break;
-                        case "FrameworkReference":
-                            var fw = el.Attribute("Include")?.Value?.Trim();
-                            if (!string.IsNullOrEmpty(fw))
-                            {
-                                meta.FrameworkReferences.Add(fw);
-                                if (fw.Equals("Microsoft.AspNetCore.App", StringComparison.OrdinalIgnoreCase))
+                                break;
+                            case "PackAsTool":
+                                if (!IsInsideConditionalElement(el) && bool.TryParse(el.Value.Trim(), out var tool))
                                 {
-                                    meta.Sdk = "Microsoft.NET.Sdk.Web";
+                                    packAsTool = tool;
                                 }
-                            }
-                            break;
+                                break;
+                            case "OutputType":
+                                if (!IsInsideConditionalElement(el) &&
+                                    (el.Value.Trim().Equals("Exe", StringComparison.OrdinalIgnoreCase) ||
+                                     el.Value.Trim().Equals("WinExe", StringComparison.OrdinalIgnoreCase)))
+                                {
+                                    isExe = true;
+                                }
+                                break;
+                            case "Version":
+                            case "PackageVersion":
+                            case "VersionPrefix":
+                                if (!IsInsideConditionalElement(el) && !string.IsNullOrWhiteSpace(el.Value) && !el.Value.Contains("$("))
+                                {
+                                    meta.Version = el.Value.Trim();
+                                }
+                                break;
+                            case "PackageReference":
+                                var pkgId = el.Attribute("Include")?.Value?.Trim();
+                                var pkgVer = el.Attribute("Version")?.Value?.Trim() ?? el.Element(el.Name.Namespace + "Version")?.Value?.Trim();
+                                if (!string.IsNullOrEmpty(pkgId))
+                                {
+                                    if (string.IsNullOrEmpty(pkgVer) && meta.CentralPackageVersions.TryGetValue(pkgId, out var cver))
+                                    {
+                                        pkgVer = cver;
+                                    }
+                                    meta.PackageReferences.Add((pkgId, pkgVer));
+                                }
+                                break;
+                            case "ProjectReference":
+                                var relRef = el.Attribute("Include")?.Value?.Trim();
+                                if (!string.IsNullOrEmpty(relRef))
+                                {
+                                    var normalizedRef = relRef.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
+                                    var fullRef = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(projPath)!, normalizedRef));
+                                    meta.ProjectReferences.Add(fullRef);
+                                }
+                                break;
+                            case "FrameworkReference":
+                                var fw = el.Attribute("Include")?.Value?.Trim();
+                                if (!string.IsNullOrEmpty(fw))
+                                {
+                                    meta.FrameworkReferences.Add(fw);
+                                    if (fw.Equals("Microsoft.AspNetCore.App", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        meta.Sdk = "Microsoft.NET.Sdk.Web";
+                                    }
+                                }
+                                break;
+                        }
+                    }
+
+                    if (!meta.IsTest)
+                    {
+                        meta.IsPackable = explicitPackable ?? (isExe && !packAsTool ? false : (inheritedIsPackable ?? true));
                     }
                 }
+                catch { }
             }
-            catch { }
 
             index.ProjectsByPath[projPath] = meta;
 
-            if (info.IsTest) { continue; }
+            if (meta.IsTest) { continue; }
 
             foreach (var csFile in EnumerateProjectSourceFiles(info))
             {
@@ -1838,11 +2363,12 @@ internal static class DocfxValidator
             : LoadResumeProjectManifest(options.ResumeProjectManifestPath, repoRoot, report);
         var packets = BuildProjectPackets(workspace, api, gitState, metadataGroups, repoRoot, docfxWorkspace,
             resumeScope?.InitialDirtyPaths);
+        var scope = ResolveScope(options, packets, metadataGroups, api, workspace, apiModelSource, repoRoot, report, resumeScope);
+        var consumerApiSession = new ConsumerApiDiscoverySession(workspace, options.Framework);
         var familyReport = new Report();
-        var families = DetectGenericArityFamilies(repoRoot, docfxWorkspace, api, workspace, namespacePageIndex, familyReport);
+        var families = DetectGenericArityFamilies(repoRoot, docfxWorkspace, api, workspace, namespacePageIndex, scope, familyReport, consumerApiSession);
         ApplySkippedFamilies(api, families);
         report.Summary.RequiredExampleTargets = api.RequiredExampleTargets.Count;
-        var scope = ResolveScope(options, packets, metadataGroups, api, workspace, apiModelSource, repoRoot, report, resumeScope);
         foreach (var famDiag in familyReport.Errors)
         {
             if (!scope.ScopeRestricted ||
@@ -1947,8 +2473,83 @@ internal static class DocfxValidator
 
         // 8. Verify mandatory examples exist before compiling the examples that were found.
         phaseTimer.Restart();
-        ValidateRequiredExamples(repoRoot, docfxWorkspace, allOverwriteSections, api, options, changedFiles, scope, workspace.NamespaceProjects, report);
+        ValidateRequiredExamples(repoRoot, docfxWorkspace, allOverwriteSections, api, options, changedFiles, scope, workspace.NamespaceProjects, consumerApiSession, report);
         WritePhase(options, report, "required example validation", phaseTimer.Elapsed);
+
+        // 8b. Expose compact consumer API candidate inventory for in-scope type targets without expanding scope.
+        var eagerCandidateInventory = scope.HasUidScope || scope.ScopeRestricted || options.RequiresBehavioralReview ||
+                                      !string.IsNullOrWhiteSpace(options.AssessmentQueuePath);
+        phaseTimer.Restart();
+        var discoveredTargetReports = new List<TargetConsumerApiReport>();
+        if (eagerCandidateInventory)
+        {
+            var targetsToInspect = new List<ApiTargetInfo>();
+            var seenTargetUids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var target in api.RequiredExampleTargets.Where(t => t.Kind == ApiTargetKind.Type))
+            {
+                if (!scope.IncludesTarget(target))
+                {
+                    continue;
+                }
+
+                if (!scope.HasUidScope && options.ChangedOnly && changedFiles is not null &&
+                    !ShouldValidateRequiredExampleTarget(target, changedFiles))
+                {
+                    continue;
+                }
+
+                if (seenTargetUids.Add(target.Uid))
+                {
+                    targetsToInspect.Add(target);
+                }
+            }
+
+            // When --uid explicitly selects a documented type UID that is absent from partial/stale
+            // docfx-yaml metadata, still resolve it directly from authoritative C# source.
+            if (scope.HasUidScope)
+            {
+                foreach (var selectedUid in scope.SelectedUids.Concat(scope.SelectedExampleOwnerUids))
+                {
+                    if (scope.SelectedNamespaceUids.Contains(selectedUid) || !seenTargetUids.Add(selectedUid))
+                    {
+                        continue;
+                    }
+
+                    var resolvedNs = LongestNamespacePrefix(selectedUid, workspace) ?? NamespaceFromUid(selectedUid);
+                    if (!string.IsNullOrWhiteSpace(resolvedNs))
+                    {
+                        targetsToInspect.Add(new ApiTargetInfo(selectedUid, resolvedNs, ApiTargetKind.Type, SimpleNameFromUid(selectedUid)));
+                    }
+                }
+            }
+
+            foreach (var target in targetsToInspect)
+            {
+                var discovery = consumerApiSession.DiscoverForTarget(target);
+                if (discovery.Candidates.Count > 0)
+                {
+                    discoveredTargetReports.Add(new TargetConsumerApiReport
+                    {
+                        Uid = discovery.Uid,
+                        DisplayName = discovery.DisplayName,
+                        OwningPackage = discovery.OwningPackage,
+                        Candidates = discovery.Candidates.Select(c => c.ToReport()).ToList()
+                    });
+                }
+            }
+        }
+
+        if (discoveredTargetReports.Count > 0)
+        {
+            report.ConsumerApiCandidates = discoveredTargetReports
+                .OrderBy(r => r.Uid, StringComparer.Ordinal)
+                .ToList();
+        }
+        if (consumerApiSession.TargetsAnalyzed > 0 || eagerCandidateInventory)
+        {
+            WritePhase(options, report, "consumer api discovery", phaseTimer.Elapsed,
+                $"{consumerApiSession.TargetsAnalyzed} target(s), {consumerApiSession.ProjectsInspected.Count} project(s), {consumerApiSession.FilesParsed.Count} file(s) parsed, {discoveredTargetReports.Sum(r => r.Candidates.Count)} candidate(s)");
+        }
 
         // Explicit source bindings are checked without MSBuild on the fast path. They are not waivers.
         var selectedOverwritePathSet = new HashSet<string>(
@@ -2025,7 +2626,7 @@ internal static class DocfxValidator
             phaseTimer.Restart();
             var behavioralInventory = BuildBehavioralExampleInventory(
                 workspace, docfxWorkspace, repoRoot, scope, packets, gitState,
-                options.ChangedOnly ? changedFiles : null);
+                options.ChangedOnly ? changedFiles : null, api, consumerApiSession);
             var hasScopeSelectorErrors = report.Errors.Any(e => e.Code is "UID_SELECTOR_NOT_FOUND" or "UID_SELECTOR_AMBIGUOUS" or "PROJECT_HINT_NOT_FOUND" or "PROJECT_HINT_AMBIGUOUS");
             if (!string.IsNullOrWhiteSpace(options.InitBehavioralLedgerPath) && !hasScopeSelectorErrors)
             {
@@ -3499,7 +4100,7 @@ internal static class DocfxValidator
                         tfms.AddRange(el.Value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
                         break;
                     case "IsTestProject":
-                        if (bool.TryParse(el.Value.Trim(), out var b) && b)
+                        if (!IsInsideConditionalElement(el) && bool.TryParse(el.Value.Trim(), out var b) && b)
                         {
                             isTest = true;
                         }
@@ -3841,8 +4442,29 @@ internal static class DocfxValidator
                 try
                 {
                     var doc = XDocument.Load(propsPath);
+                    static bool IsNonLibraryCondition(XElement el)
+                    {
+                        for (var cur = el; cur is not null; cur = cur.Parent)
+                        {
+                            var cond = cur.Attribute("Condition")?.Value;
+                            if (!string.IsNullOrWhiteSpace(cond) &&
+                                (cond.Contains("IsTestProject", StringComparison.OrdinalIgnoreCase) ||
+                                 cond.Contains("IsBenchmarkProject", StringComparison.OrdinalIgnoreCase) ||
+                                 cond.Contains("IsToolingProject", StringComparison.OrdinalIgnoreCase)))
+                            {
+                                return true;
+                            }
+                        }
+                        return false;
+                    }
+
                     foreach (var el in doc.Descendants())
                     {
+                        if (!project.IsTest && IsNonLibraryCondition(el))
+                        {
+                            continue;
+                        }
+
                         if (el.Name.LocalName == "TargetFramework")
                         {
                             AddTfm(el.Value);
@@ -6589,7 +7211,8 @@ internal static class DocfxValidator
     // ----------------------------------------------------------------------
 
     private static void ValidateRequiredExamples(string repoRoot, string docfxWorkspace, IReadOnlyList<OverwriteSection> sections, ApiModel api,
-        Options options, HashSet<string>? changedFiles, ScopePlan scope, Dictionary<string, List<ProjectInfo>> namespaceOwners, Report report)
+        Options options, HashSet<string>? changedFiles, ScopePlan scope, Dictionary<string, List<ProjectInfo>> namespaceOwners,
+        ConsumerApiDiscoverySession? consumerApiSession, Report report)
     {
         foreach (var duplicate in sections
                      .Where(section => section.MappedToExample)
@@ -6661,7 +7284,7 @@ internal static class DocfxValidator
                     .ToList()
                 : new List<string>();
             var qualityResults = candidates
-                .Select(section => ValidateExampleQuality(section, target, relatedExtensionMethods))
+                .Select(section => ValidateExampleQuality(section, target, relatedExtensionMethods, consumerApiSession))
                 .ToList();
             var validIndex = qualityResults.FindIndex(result => result.Valid);
             if (validIndex >= 0)
@@ -6942,7 +7565,8 @@ internal static class DocfxValidator
     }
 
     private static ExampleQualityResult ValidateExampleQuality(
-        OverwriteSection section, ApiTargetInfo target, IReadOnlyList<string> relatedExtensionMethods)
+        OverwriteSection section, ApiTargetInfo target, IReadOnlyList<string> relatedExtensionMethods,
+        ConsumerApiDiscoverySession? consumerApiSession = null)
     {
         // MappedToExample (front-matter example: *content or - *content) only requires
         // a bare csharp fence; the heading is added automatically by DocFX.
@@ -7033,7 +7657,21 @@ internal static class DocfxValidator
             $@"\b{Regex.Escape(target.DisplayName)}\b");
         var invokesRelatedExtension = relatedExtensionMethods.Any(method =>
             HasMethodInvocation(codeWithoutCommentsOrStrings, method));
-        if (!usesTargetType && !invokesRelatedExtension)
+        var metadataOnly = Regex.Replace(codeWithoutCommentsOrStrings,
+            $@"\b(?:typeof|nameof)\s*\(\s*{Regex.Escape(target.DisplayName)}(?:<[^>]+>)?\s*\)", string.Empty);
+        var hasDirectNonMetadataUse = usesTargetType && Regex.IsMatch(metadataOnly, $@"\b{Regex.Escape(target.DisplayName)}\b");
+
+        var invokesIndirectConsumerApi = false;
+        if (!hasDirectNonMetadataUse && !invokesRelatedExtension && consumerApiSession is not null)
+        {
+            var discovery = consumerApiSession.DiscoverForTarget(target);
+            if (discovery.HasDirectEligible)
+            {
+                invokesIndirectConsumerApi = MatchInvokedConsumerApiCandidates(discovery, codeBlocks, directEligibleOnly: true).Count > 0;
+            }
+        }
+
+        if (!usesTargetType && !invokesRelatedExtension && !invokesIndirectConsumerApi)
         {
             if (hasReflectionLookup)
             {
@@ -7042,12 +7680,10 @@ internal static class DocfxValidator
             }
 
             return new ExampleQualityResult(false, "EXAMPLE_TARGET_NOT_USED",
-                $"The C# example mapped to `{target.Uid}` does not use `{target.DisplayName}`. Reference or exercise the documented type in code; mentions in prose, comments, strings, `typeof`, `nameof`, or reflection do not count.", 40);
+                $"The C# example mapped to `{target.Uid}` does not use `{target.DisplayName}`. Reference or exercise the documented type in code (directly or through a verified public consumer API whose implementation composes it); mentions in prose, comments, strings, `typeof`, `nameof`, or reflection do not count.", 40);
         }
 
-        var metadataOnly = Regex.Replace(codeWithoutCommentsOrStrings,
-            $@"\b(?:typeof|nameof)\s*\(\s*{Regex.Escape(target.DisplayName)}(?:<[^>]+>)?\s*\)", string.Empty);
-        if (!invokesRelatedExtension && !Regex.IsMatch(metadataOnly, $@"\b{Regex.Escape(target.DisplayName)}\b"))
+        if (!invokesRelatedExtension && !invokesIndirectConsumerApi && !hasDirectNonMetadataUse)
         {
             return new ExampleQualityResult(false, "EXAMPLE_TARGET_NOT_USED",
                 $"The C# example for `{target.DisplayName}` only names the type as metadata. Construct it, call it, configure it, or otherwise demonstrate a consumer-visible operation.", 40);
@@ -7417,6 +8053,2247 @@ internal static class DocfxValidator
         }
 
         return section;
+    }
+
+    // ----------------------------------------------------------------------
+    // Deterministic consumer API discovery and indirect target usage
+    // ----------------------------------------------------------------------
+
+    private static readonly SymbolDisplayFormat CanonicalSymbolTypeFormat = new(
+        globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
+        typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces,
+        genericsOptions: SymbolDisplayGenericsOptions.IncludeTypeParameters,
+        miscellaneousOptions: SymbolDisplayMiscellaneousOptions.None);
+
+    private static readonly string[] RegistrationCompositionPrefixes =
+    [
+        "Add", "TryAdd", "Use", "Register", "Map", "With", "Decorate", "Replace", "Bind",
+        "Enable", "Activate", "Set", "Append", "Insert", "Include", "Configure", "PostConfigure", "TryConfigure"
+    ];
+
+    private static readonly string[] IgnoredGenericCompositionMethods =
+    [
+        "CreateLogger", "GetLogger", "OfType", "Cast", "IsAssignableFrom", "GetType", "ReferenceEquals", "Equals", "Default", "Empty"
+    ];
+
+    private static readonly string[] ServiceResolutionMethodNames =
+    [
+        "GetRequiredService", "GetService", "GetServices", "GetKeyedService", "GetRequiredKeyedService"
+    ];
+
+    private static readonly HashSet<string> WrapperTypeNames = new(StringComparer.Ordinal)
+    {
+        "IOptions", "IOptionsSnapshot", "IOptionsMonitor", "IOptionsFactory",
+        "IEnumerable", "IReadOnlyCollection", "IReadOnlyList", "IList", "ICollection",
+        "Lazy", "Action", "Func", "Nullable"
+    };
+
+    private static readonly HashSet<string> SkippedProjectScanSegments = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "bin", "obj", "_site", ".git", ".vs", ".vscode", ".idea", "node_modules", ".bot",
+        "test", "tests", "benchmark", "benchmarks", "tooling", "evals", "assets"
+    };
+
+    private sealed class ConsumerApiProjectNode
+    {
+        public required ProjectInfo Project { get; init; }
+        public required string FullPath { get; init; }
+        public required string RelPath { get; init; }
+        public required string PackageId { get; init; }
+        public bool IsPackable { get; init; } = true;
+        public HashSet<string> DirectReferences { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> ReverseReferences { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private sealed record ConsumerApiCandidate(
+        string MethodIdentity,
+        string DeclaringType,
+        string Namespace,
+        string MethodName,
+        int TypeParameterCount,
+        int MinTotalArgs,
+        int MaxTotalArgs,
+        int MinReceiverCallArgs,
+        int MaxReceiverCallArgs,
+        bool IsExtensionMethod,
+        string? ExtendedType,
+        string OwningPackage,
+        string OwningProject,
+        string SourceLocation,
+        string RelationshipScope,
+        string RelationshipKind,
+        bool IndirectUsageEligible,
+        string? RelatedSymbol,
+        string Evidence)
+    {
+        public ConsumerApiCandidateReport ToReport() => new()
+        {
+            MethodIdentity = MethodIdentity,
+            DeclaringType = DeclaringType,
+            Namespace = Namespace,
+            MethodName = MethodName,
+            IsExtensionMethod = IsExtensionMethod,
+            ExtendedType = ExtendedType,
+            OwningPackage = OwningPackage,
+            OwningProject = OwningProject,
+            SourceLocation = SourceLocation,
+            RelationshipScope = RelationshipScope,
+            RelationshipKind = RelationshipKind,
+            IndirectUsageEligible = IndirectUsageEligible,
+            RelatedSymbol = RelatedSymbol,
+            Evidence = Evidence
+        };
+    }
+
+    private sealed record TargetConsumerApiDiscovery(
+        string Uid,
+        string DisplayName,
+        string? OwningPackage,
+        List<ConsumerApiCandidate> Candidates,
+        CSharpCompilation? Compilation)
+    {
+        public bool HasDirectEligible => Candidates.Any(c => c.IndirectUsageEligible);
+    }
+
+    private sealed record MethodRelationshipHit(
+        string Kind,
+        string Evidence,
+        int Priority);
+
+    private sealed record RelatedTargetDescriptor(
+        string Uid,
+        string SimpleName,
+        string Role,
+        string OwningProjectFullPath,
+        List<string> DeclaringFiles);
+
+    private sealed class ConsumerApiDiscoverySession
+    {
+        private readonly ValidationWorkspace _ws;
+        private readonly string? _preferredFramework;
+        private readonly Dictionary<string, TargetConsumerApiDiscovery> _targetCache = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _sourceTextCache = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, SyntaxTree> _syntaxTreeCache = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, List<string>> _projectSourceFilesCache = new(StringComparer.OrdinalIgnoreCase);
+        private Dictionary<string, ConsumerApiProjectNode>? _projectGraph;
+        private MetadataReference[]? _sharedReferences;
+
+        public HashSet<string> ProjectsInspected { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> FilesRead { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> FilesParsed { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public int TargetsAnalyzed => _targetCache.Count;
+
+        public ConsumerApiDiscoverySession(ValidationWorkspace ws, string? preferredFramework)
+        {
+            _ws = ws;
+            _preferredFramework = preferredFramework;
+        }
+
+        private Dictionary<string, ConsumerApiProjectNode> GetProjectGraph()
+        {
+            if (_projectGraph is not null)
+            {
+                return _projectGraph;
+            }
+
+            var graph = new Dictionary<string, ConsumerApiProjectNode>(StringComparer.OrdinalIgnoreCase);
+            var candidatePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in _ws.LibraryProjects)
+            {
+                candidatePaths.Add(Path.GetFullPath(p.Path));
+            }
+
+            // Also discover sibling non-test library .csproj files (e.g., companion extension projects
+            // outside docfx.json metadata inputs) strictly as read-only graph nodes; never expand repair scope.
+            var scanRoot = Directory.Exists(Path.Combine(_ws.RepoRoot, "src"))
+                ? Path.Combine(_ws.RepoRoot, "src")
+                : _ws.RepoRoot;
+            foreach (var csproj in EnumerateLibraryProjectFiles(scanRoot))
+            {
+                candidatePaths.Add(Path.GetFullPath(csproj));
+            }
+
+            // Follow transitive ProjectReference targets even outside src/.
+            var queue = new Queue<string>(candidatePaths);
+            var rawRefsByProject = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            while (queue.Count > 0)
+            {
+                var projPath = queue.Dequeue();
+                if (graph.ContainsKey(projPath) || !File.Exists(projPath))
+                {
+                    continue;
+                }
+
+                var info = _ws.LibraryProjects.FirstOrDefault(p => PathsEqual(p.Path, projPath)) ?? ReadProject(projPath);
+                if (info.IsTest)
+                {
+                    continue;
+                }
+
+                var isPackable = ReadUnconditionalProjectPackability(projPath, _ws.RepoRoot, info.IsTest);
+                var packageId = string.IsNullOrWhiteSpace(info.PackageId) ? info.AssemblyName : info.PackageId!;
+                graph[projPath] = new ConsumerApiProjectNode
+                {
+                    Project = info,
+                    FullPath = projPath,
+                    RelPath = NormalizeDocfxPath(Rel(_ws.RepoRoot, projPath)),
+                    PackageId = packageId,
+                    IsPackable = isPackable
+                };
+
+                var refs = ReadProjectReferencePaths(projPath);
+                rawRefsByProject[projPath] = refs;
+                foreach (var refPath in refs)
+                {
+                    if (!graph.ContainsKey(refPath) && File.Exists(refPath))
+                    {
+                        queue.Enqueue(refPath);
+                    }
+                }
+            }
+
+            foreach (var (projPath, refs) in rawRefsByProject)
+            {
+                if (!graph.TryGetValue(projPath, out var node)) { continue; }
+                foreach (var refPath in refs)
+                {
+                    if (graph.TryGetValue(refPath, out var targetNode))
+                    {
+                        node.DirectReferences.Add(refPath);
+                        targetNode.ReverseReferences.Add(projPath);
+                    }
+                }
+            }
+
+            _projectGraph = graph;
+            return graph;
+        }
+
+        private MetadataReference[] GetSharedMetadataReferences()
+        {
+            if (_sharedReferences is not null)
+            {
+                return _sharedReferences;
+            }
+
+            var refs = new List<MetadataReference>();
+            var seenFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            void TryAddDll(string dllPath)
+            {
+                var name = Path.GetFileName(dllPath);
+                if (string.IsNullOrEmpty(name) || !seenFileNames.Add(name) || !File.Exists(dllPath))
+                {
+                    return;
+                }
+                try
+                {
+                    refs.Add(MetadataReference.CreateFromFile(dllPath));
+                }
+                catch
+                {
+                    // Skip unreadable metadata assemblies.
+                }
+            }
+
+            var tpa = (string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES");
+            if (!string.IsNullOrWhiteSpace(tpa))
+            {
+                foreach (var p in tpa.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var name = Path.GetFileName(p);
+                    if (name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
+                        name.StartsWith("Microsoft.CSharp", StringComparison.OrdinalIgnoreCase) ||
+                        name is "netstandard.dll" or "mscorlib.dll")
+                    {
+                        TryAddDll(p);
+                    }
+                }
+            }
+
+            // Add installed Microsoft.AspNetCore.App reference/shared assemblies from local SDK packs
+            // without spawning any external process so ASP.NET Core / DI / MVC extension receivers bind by symbol.
+            var runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location);
+            if (!string.IsNullOrEmpty(runtimeDir))
+            {
+                var packPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var tfm = !string.IsNullOrWhiteSpace(_preferredFramework) ? _preferredFramework : $"net{Environment.Version.Major}.{Environment.Version.Minor}";
+                AddDotNetPackResolverPaths(runtimeDir, tfm, packPaths);
+                foreach (var dll in packPaths
+                    .Where(p => p.Contains("AspNetCore", StringComparison.OrdinalIgnoreCase) ||
+                                Path.GetFileName(p).StartsWith("Microsoft.Extensions.", StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(p => p.Contains("packs", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                    .ThenBy(p => p, StringComparer.OrdinalIgnoreCase))
+                {
+                    TryAddDll(dll);
+                }
+            }
+
+            _sharedReferences = refs.ToArray();
+            return _sharedReferences;
+        }
+
+        private List<string> GetProjectSourceFiles(ConsumerApiProjectNode node)
+        {
+            if (_projectSourceFilesCache.TryGetValue(node.FullPath, out var cached))
+            {
+                return cached;
+            }
+
+            var files = EnumerateProjectSourceFiles(node.Project)
+                .Select(Path.GetFullPath)
+                .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            _projectSourceFilesCache[node.FullPath] = files;
+            return files;
+        }
+
+        private string ReadSourceCached(string fullPath)
+        {
+            if (_sourceTextCache.TryGetValue(fullPath, out var cached))
+            {
+                return cached;
+            }
+
+            FilesRead.Add(fullPath);
+            try
+            {
+                cached = File.ReadAllText(fullPath);
+            }
+            catch
+            {
+                cached = string.Empty;
+            }
+
+            _sourceTextCache[fullPath] = cached;
+            return cached;
+        }
+
+        private SyntaxTree ParseTreeCached(string fullPath)
+        {
+            if (_syntaxTreeCache.TryGetValue(fullPath, out var cached))
+            {
+                return cached;
+            }
+
+            var text = ReadSourceCached(fullPath);
+            FilesParsed.Add(fullPath);
+            cached = CSharpSyntaxTree.ParseText(text, path: fullPath);
+            _syntaxTreeCache[fullPath] = cached;
+            return cached;
+        }
+
+        private void RegisterCompanionProjectNamespaces(ConsumerApiProjectNode node, SyntaxTree tree)
+        {
+            if (_ws.LibraryProjects.Any(p => PathsEqual(p.Path, node.FullPath)))
+            {
+                return;
+            }
+
+            foreach (var nsDecl in tree.GetCompilationUnitRoot().DescendantNodes().OfType<BaseNamespaceDeclarationSyntax>())
+            {
+                var ns = nsDecl.Name.ToString();
+                if (string.IsNullOrWhiteSpace(ns)) { continue; }
+                if (!_ws.CompanionNamespaceProjects.TryGetValue(ns, out var list))
+                {
+                    list = new List<ProjectInfo>();
+                    _ws.CompanionNamespaceProjects[ns] = list;
+                }
+                if (!list.Any(p => PathsEqual(p.Path, node.FullPath)))
+                {
+                    list.Add(node.Project);
+                }
+            }
+        }
+
+        private static HashSet<string> CollectTransitiveProjects(
+            IEnumerable<string> seeds,
+            Dictionary<string, ConsumerApiProjectNode> graph,
+            Func<ConsumerApiProjectNode, IEnumerable<string>> neighborSelector,
+            bool includeSeeds)
+        {
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var queue = new Queue<string>();
+            foreach (var seed in seeds)
+            {
+                if (graph.ContainsKey(seed))
+                {
+                    if (includeSeeds) { visited.Add(seed); }
+                    queue.Enqueue(seed);
+                }
+            }
+
+            var expanded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            while (queue.Count > 0)
+            {
+                var cur = queue.Dequeue();
+                if (!expanded.Add(cur) || !graph.TryGetValue(cur, out var node)) { continue; }
+                foreach (var next in neighborSelector(node))
+                {
+                    if (graph.ContainsKey(next) && visited.Add(next))
+                    {
+                        queue.Enqueue(next);
+                    }
+                }
+            }
+
+            return visited;
+        }
+
+        public TargetConsumerApiDiscovery DiscoverForTarget(ApiTargetInfo target)
+        {
+            if (_targetCache.TryGetValue(target.Uid, out var cached))
+            {
+                return cached;
+            }
+
+            var empty = new TargetConsumerApiDiscovery(target.Uid, target.DisplayName, null, new List<ConsumerApiCandidate>(), null);
+            if (target.Kind != ApiTargetKind.Type)
+            {
+                _targetCache[target.Uid] = empty;
+                return empty;
+            }
+
+            var graph = GetProjectGraph();
+            var targetSimpleName = SimpleNameFromUid(target.Uid);
+            if (string.IsNullOrWhiteSpace(targetSimpleName))
+            {
+                _targetCache[target.Uid] = empty;
+                return empty;
+            }
+
+            // 1. Locate owning project(s) and declaring source file(s) of the documented type.
+            var candidateOwnerPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (_ws.NamespaceProjects.TryGetValue(target.Namespace, out var nsProjs))
+            {
+                foreach (var p in nsProjs.Where(p => !p.IsTest))
+                {
+                    candidateOwnerPaths.Add(Path.GetFullPath(p.Path));
+                }
+            }
+
+            var declaringFilesByProject = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            var declaringTypeNodes = new List<(string ProjectPath, string FilePath, BaseTypeDeclarationSyntax Decl)>();
+            foreach (var ownerPath in candidateOwnerPaths.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+            {
+                if (!graph.TryGetValue(ownerPath, out var ownerNode)) { continue; }
+                ProjectsInspected.Add(ownerPath);
+                foreach (var csFile in GetProjectSourceFiles(ownerNode))
+                {
+                    var text = ReadSourceCached(csFile);
+                    if (!ContainsIdentifier(text, targetSimpleName)) { continue; }
+
+                    var tree = ParseTreeCached(csFile);
+                    var matchingDecls = FindMatchingTypeDeclarations(tree, target.Uid);
+                    if (matchingDecls.Count > 0)
+                    {
+                        if (!declaringFilesByProject.TryGetValue(ownerPath, out var list))
+                        {
+                            list = new List<string>();
+                            declaringFilesByProject[ownerPath] = list;
+                        }
+                        if (!list.Contains(csFile, StringComparer.OrdinalIgnoreCase))
+                        {
+                            list.Add(csFile);
+                        }
+                        foreach (var decl in matchingDecls)
+                        {
+                            declaringTypeNodes.Add((ownerPath, csFile, decl));
+                        }
+                    }
+                }
+            }
+
+            if (declaringTypeNodes.Count == 0)
+            {
+                var owningPkgFallback = candidateOwnerPaths
+                    .Where(graph.ContainsKey)
+                    .Select(p => graph[p].PackageId)
+                    .FirstOrDefault();
+                var noSourceResult = new TargetConsumerApiDiscovery(target.Uid, target.DisplayName, owningPkgFallback, new List<ConsumerApiCandidate>(), null);
+                _targetCache[target.Uid] = noSourceResult;
+                return noSourceResult;
+            }
+
+            var owningProjectPaths = declaringFilesByProject.Keys.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+            var primaryOwningPackage = graph[owningProjectPaths[0]].PackageId;
+
+            // Skip static extension containers and enums (neither is instantiated/registered as a target object).
+            if (declaringTypeNodes.All(x =>
+                    x.Decl is EnumDeclarationSyntax ||
+                    (x.Decl is TypeDeclarationSyntax td && td.Modifiers.Any(m => m.IsKind(SyntaxKind.StaticKeyword)))))
+            {
+                var skipped = new TargetConsumerApiDiscovery(target.Uid, target.DisplayName, primaryOwningPackage, new List<ConsumerApiCandidate>(), null);
+                _targetCache[target.Uid] = skipped;
+                return skipped;
+            }
+
+            // 2. Extract concrete related repo types (interfaces, options, DI service dependencies)
+            //    supported by target's own C# source in owning + dependency projects.
+            var dependencyProjects = CollectTransitiveProjects(owningProjectPaths, graph, n => n.DirectReferences, includeSeeds: true);
+            var relatedTypes = ExtractRelatedRepoTypes(target.Uid, declaringTypeNodes, dependencyProjects, graph);
+
+            // 3. Build scoped candidate project sets:
+            //    - Direct relationships: owning project(s) + transitive reverse dependents.
+            //    - Related relationships: each related type's owning project + its transitive reverse dependents.
+            var directProjectSet = CollectTransitiveProjects(owningProjectPaths, graph, n => n.ReverseReferences, includeSeeds: true);
+            var relatedProjectSets = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            foreach (var rel in relatedTypes)
+            {
+                relatedProjectSets[rel.Uid] = CollectTransitiveProjects([rel.OwningProjectFullPath], graph, n => n.ReverseReferences, includeSeeds: true);
+            }
+
+            // 4. Cheap text pre-filter across scoped candidate projects only (never repository-wide!).
+            var treeToProject = new Dictionary<SyntaxTree, ConsumerApiProjectNode>();
+            var candidateTrees = new HashSet<SyntaxTree>();
+            void IncludeFile(string filePath, ConsumerApiProjectNode node, bool isCandidateFile)
+            {
+                var tree = ParseTreeCached(filePath);
+                treeToProject[tree] = node;
+                if (isCandidateFile)
+                {
+                    candidateTrees.Add(tree);
+                    RegisterCompanionProjectNamespaces(node, tree);
+                }
+            }
+
+            foreach (var (ownerPath, files) in declaringFilesByProject)
+            {
+                var ownerNode = graph[ownerPath];
+                foreach (var f in files)
+                {
+                    IncludeFile(f, ownerNode, isCandidateFile: true);
+                }
+            }
+
+            foreach (var rel in relatedTypes)
+            {
+                var relOwnerNode = graph[rel.OwningProjectFullPath];
+                foreach (var f in rel.DeclaringFiles)
+                {
+                    IncludeFile(f, relOwnerNode, isCandidateFile: false);
+                }
+            }
+
+            // Pre-filter direct candidate files by targetSimpleName.
+            foreach (var projPath in directProjectSet.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+            {
+                var node = graph[projPath];
+                if (!node.IsPackable && !owningProjectPaths.Contains(projPath, StringComparer.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                ProjectsInspected.Add(projPath);
+                foreach (var csFile in GetProjectSourceFiles(node))
+                {
+                    var text = ReadSourceCached(csFile);
+                    if (ContainsIdentifier(text, targetSimpleName))
+                    {
+                        IncludeFile(csFile, node, isCandidateFile: true);
+                    }
+                }
+            }
+
+            // Pre-filter related candidate files by each related type's simple name.
+            foreach (var rel in relatedTypes)
+            {
+                var relProjs = relatedProjectSets[rel.Uid];
+                foreach (var projPath in relProjs.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+                {
+                    var node = graph[projPath];
+                    if (!node.IsPackable && !PathsEqual(projPath, rel.OwningProjectFullPath))
+                    {
+                        continue;
+                    }
+                    ProjectsInspected.Add(projPath);
+                    foreach (var csFile in GetProjectSourceFiles(node))
+                    {
+                        var text = ReadSourceCached(csFile);
+                        if (ContainsIdentifier(text, rel.SimpleName))
+                        {
+                            IncludeFile(csFile, node, isCandidateFile: true);
+                        }
+                    }
+                }
+            }
+
+            // 5. Build a lightweight Roslyn CSharpCompilation over ONLY the pre-filtered trees + shared framework refs.
+            var compilation = CSharpCompilation.Create(
+                "DocfxConsumerApi",
+                treeToProject.Keys,
+                GetSharedMetadataReferences(),
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+            var targetSymbol = FindNamedTypeByCanonicalUid(compilation, target.Uid);
+            if (targetSymbol is null)
+            {
+                var unresolved = new TargetConsumerApiDiscovery(target.Uid, target.DisplayName, primaryOwningPackage, new List<ConsumerApiCandidate>(), compilation);
+                _targetCache[target.Uid] = unresolved;
+                return unresolved;
+            }
+
+            var relatedSymbols = new List<(RelatedTargetDescriptor Descriptor, INamedTypeSymbol Symbol)>();
+            foreach (var rel in relatedTypes)
+            {
+                var relSym = FindNamedTypeByCanonicalUid(compilation, rel.Uid);
+                if (relSym is not null && !SymbolEqualityComparer.Default.Equals(relSym.OriginalDefinition, targetSymbol.OriginalDefinition))
+                {
+                    relatedSymbols.Add((rel, relSym));
+                }
+            }
+
+            // 6. Inspect candidate methods in two passes (direct source evidence + intra-compilation delegation).
+            var semanticModels = new Dictionary<SyntaxTree, SemanticModel>();
+            SemanticModel GetModel(SyntaxTree tree)
+            {
+                if (!semanticModels.TryGetValue(tree, out var m))
+                {
+                    m = compilation.GetSemanticModel(tree);
+                    semanticModels[tree] = m;
+                }
+                return m;
+            }
+
+            var allAnalyzedMethods = new List<(MethodDeclarationSyntax Syntax, IMethodSymbol Symbol, SemanticModel Model, ConsumerApiProjectNode Project, SyntaxTree Tree)>();
+            foreach (var tree in candidateTrees.OrderBy(t => t.FilePath, StringComparer.OrdinalIgnoreCase))
+            {
+                var model = GetModel(tree);
+                var projNode = treeToProject[tree];
+                foreach (var methodSyntax in tree.GetCompilationUnitRoot().DescendantNodes().OfType<MethodDeclarationSyntax>())
+                {
+                    if (methodSyntax.Body is null && methodSyntax.ExpressionBody is null)
+                    {
+                        continue;
+                    }
+                    if (model.GetDeclaredSymbol(methodSyntax) is IMethodSymbol methodSymbol &&
+                        methodSymbol.MethodKind == MethodKind.Ordinary)
+                    {
+                        allAnalyzedMethods.Add((methodSyntax, methodSymbol, model, projNode, tree));
+                    }
+                }
+            }
+
+            var directHits = ComputeMethodHitsForSymbol(allAnalyzedMethods, targetSymbol, directProjectSet);
+            var relatedHitsByUid = new Dictionary<string, Dictionary<string, MethodRelationshipHit>>(StringComparer.Ordinal);
+            foreach (var (desc, sym) in relatedSymbols)
+            {
+                relatedHitsByUid[desc.Uid] = ComputeMethodHitsForSymbol(allAnalyzedMethods, sym, relatedProjectSets[desc.Uid]);
+            }
+
+            var candidatesByIdentity = new Dictionary<string, ConsumerApiCandidate>(StringComparer.Ordinal);
+            foreach (var (methodSyntax, methodSymbol, _, projNode, tree) in allAnalyzedMethods)
+            {
+                if (!IsPubliclyAccessibleMethod(methodSymbol))
+                {
+                    continue;
+                }
+
+                // Skip methods declared on the target itself or on a related target itself.
+                var containingOrig = methodSymbol.ContainingType?.OriginalDefinition;
+                if (containingOrig is null || SymbolEqualityComparer.Default.Equals(containingOrig, targetSymbol.OriginalDefinition))
+                {
+                    continue;
+                }
+
+                var methodIdentity = CanonicalMethodIdentity(methodSymbol);
+                var line = tree.GetLineSpan(methodSyntax.Identifier.Span).StartLinePosition.Line + 1;
+                var sourceLoc = $"{NormalizeDocfxPath(Rel(_ws.RepoRoot, tree.FilePath))}:{line}";
+
+                if (directProjectSet.Contains(projNode.FullPath) && directHits.TryGetValue(methodIdentity, out var directHit))
+                {
+                    candidatesByIdentity[methodIdentity] = BuildCandidateRecord(
+                        methodSymbol, methodIdentity, projNode, sourceLoc,
+                        relationshipScope: "direct",
+                        relationshipKind: directHit.Kind,
+                        indirectUsageEligible: true,
+                        relatedSymbol: null,
+                        evidence: directHit.Evidence);
+                    continue;
+                }
+
+                // Check related symbols (only if not already a direct candidate).
+                if (candidatesByIdentity.ContainsKey(methodIdentity))
+                {
+                    continue;
+                }
+
+                MethodRelationshipHit? bestRelatedHit = null;
+                RelatedTargetDescriptor? bestRelatedDesc = null;
+                var extraEvidence = new List<string>();
+                foreach (var (desc, relSym) in relatedSymbols)
+                {
+                    if (SymbolEqualityComparer.Default.Equals(containingOrig, relSym.OriginalDefinition))
+                    {
+                        continue;
+                    }
+                    if (!relatedProjectSets[desc.Uid].Contains(projNode.FullPath))
+                    {
+                        continue;
+                    }
+                    if (relatedHitsByUid[desc.Uid].TryGetValue(methodIdentity, out var relHit))
+                    {
+                        if (bestRelatedHit is null || relHit.Priority < bestRelatedHit.Priority)
+                        {
+                            bestRelatedHit = relHit;
+                            bestRelatedDesc = desc;
+                        }
+                        extraEvidence.Add($"{relHit.Evidence} ({desc.Role}: {desc.SimpleName})");
+                    }
+                }
+
+                if (bestRelatedHit is not null && bestRelatedDesc is not null)
+                {
+                    var combinedEvidence = string.Join("; ", extraEvidence.Distinct(StringComparer.Ordinal));
+                    candidatesByIdentity[methodIdentity] = BuildCandidateRecord(
+                        methodSymbol, methodIdentity, projNode, sourceLoc,
+                        relationshipScope: "related",
+                        relationshipKind: bestRelatedHit.Kind,
+                        indirectUsageEligible: false,
+                        relatedSymbol: bestRelatedDesc.Uid,
+                        evidence: combinedEvidence);
+                }
+            }
+
+            var orderedCandidates = candidatesByIdentity.Values
+                .OrderBy(c => c.RelationshipScope == "direct" ? 0 : 1)
+                .ThenBy(c => c.OwningPackage, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(c => c.MethodIdentity, StringComparer.Ordinal)
+                .ToList();
+
+            var discoveryResult = new TargetConsumerApiDiscovery(
+                target.Uid,
+                target.DisplayName,
+                primaryOwningPackage,
+                orderedCandidates,
+                compilation);
+            _targetCache[target.Uid] = discoveryResult;
+            return discoveryResult;
+        }
+
+        private List<RelatedTargetDescriptor> ExtractRelatedRepoTypes(
+            string targetUid,
+            List<(string ProjectPath, string FilePath, BaseTypeDeclarationSyntax Decl)> declaringTypeNodes,
+            HashSet<string> dependencyProjects,
+            Dictionary<string, ConsumerApiProjectNode> graph)
+        {
+            var candidateNames = new Dictionary<string, string>(StringComparer.Ordinal);
+            void AddCandidateName(string? name, string role)
+            {
+                if (string.IsNullOrWhiteSpace(name)) { return; }
+                var simple = ExtractSimpleTypeName(name);
+                if (string.IsNullOrWhiteSpace(simple) || IsCommonFrameworkOrPrimitiveName(simple)) { return; }
+                if (!candidateNames.ContainsKey(simple))
+                {
+                    candidateNames[simple] = role;
+                }
+            }
+
+            void ExtractFromTypeSyntax(TypeSyntax? typeSyntax, string defaultRole, bool unwrapWrappers)
+            {
+                if (typeSyntax is null) { return; }
+                switch (typeSyntax)
+                {
+                    case NullableTypeSyntax nt:
+                        ExtractFromTypeSyntax(nt.ElementType, defaultRole, unwrapWrappers);
+                        break;
+                    case ArrayTypeSyntax at:
+                        ExtractFromTypeSyntax(at.ElementType, defaultRole, unwrapWrappers);
+                        break;
+                    case GenericNameSyntax gn:
+                        var gName = gn.Identifier.ValueText;
+                        if (gName is "ILogger" or "ILoggerFactory")
+                        {
+                            return;
+                        }
+                        if (unwrapWrappers && WrapperTypeNames.Contains(gName))
+                        {
+                            var innerRole = gName.StartsWith("IOptions", StringComparison.Ordinal) || gName == "Action"
+                                ? "options"
+                                : defaultRole;
+                            foreach (var arg in gn.TypeArgumentList.Arguments)
+                            {
+                                ExtractFromTypeSyntax(arg, innerRole, unwrapWrappers: true);
+                            }
+                        }
+                        else if (defaultRole == "base-type")
+                        {
+                            // For generic base classes like ConfigurableActionFilter<ServerTimingOptions>,
+                            // extract the concrete options/model type argument rather than the generic base class.
+                            foreach (var arg in gn.TypeArgumentList.Arguments)
+                            {
+                                ExtractFromTypeSyntax(arg, "options", unwrapWrappers: true);
+                            }
+                        }
+                        else
+                        {
+                            AddCandidateName(gName, defaultRole);
+                        }
+                        break;
+                    case QualifiedNameSyntax qn:
+                        ExtractFromTypeSyntax(qn.Right, defaultRole, unwrapWrappers);
+                        break;
+                    case AliasQualifiedNameSyntax aqn:
+                        ExtractFromTypeSyntax(aqn.Name, defaultRole, unwrapWrappers);
+                        break;
+                    case IdentifierNameSyntax id:
+                        AddCandidateName(id.Identifier.ValueText, defaultRole);
+                        break;
+                }
+            }
+
+            foreach (var (_, _, decl) in declaringTypeNodes)
+            {
+                if (decl.BaseList is not null)
+                {
+                    foreach (var bt in decl.BaseList.Types)
+                    {
+                        ExtractFromTypeSyntax(bt.Type, "base-type", unwrapWrappers: false);
+                    }
+                }
+
+                if (decl is TypeDeclarationSyntax td)
+                {
+                    if (td.ParameterList is not null)
+                    {
+                        foreach (var p in td.ParameterList.Parameters)
+                        {
+                            ExtractFromTypeSyntax(p.Type, "ctor-dependency", unwrapWrappers: true);
+                        }
+                    }
+
+                    foreach (var ctor in td.Members.OfType<ConstructorDeclarationSyntax>())
+                    {
+                        if (!ctor.Modifiers.Any(m => m.IsKind(SyntaxKind.PublicKeyword))) { continue; }
+                        foreach (var p in ctor.ParameterList.Parameters)
+                        {
+                            ExtractFromTypeSyntax(p.Type, "ctor-dependency", unwrapWrappers: true);
+                        }
+                    }
+
+                    foreach (var inv in td.DescendantNodes().OfType<InvocationExpressionSyntax>())
+                    {
+                        GenericNameSyntax? genericName = inv.Expression switch
+                        {
+                            MemberAccessExpressionSyntax ma when ma.Name is GenericNameSyntax g => g,
+                            GenericNameSyntax g => g,
+                            _ => null
+                        };
+                        if (genericName is null ||
+                            !ServiceResolutionMethodNames.Contains(genericName.Identifier.ValueText, StringComparer.Ordinal) ||
+                            genericName.TypeArgumentList.Arguments.Count != 1)
+                        {
+                            continue;
+                        }
+
+                        ExtractFromTypeSyntax(genericName.TypeArgumentList.Arguments[0], "service-dependency", unwrapWrappers: true);
+                    }
+                }
+            }
+
+            if (candidateNames.Count == 0)
+            {
+                return new List<RelatedTargetDescriptor>();
+            }
+
+            // Locate candidate related declarations ONLY inside owning + dependency projects.
+            var trees = new List<SyntaxTree>();
+            var fileToProject = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (_, filePath, _) in declaringTypeNodes)
+            {
+                var t = ParseTreeCached(filePath);
+                if (!trees.Contains(t)) { trees.Add(t); }
+            }
+
+            foreach (var projPath in dependencyProjects.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+            {
+                var node = graph[projPath];
+                ProjectsInspected.Add(projPath);
+                foreach (var csFile in GetProjectSourceFiles(node))
+                {
+                    var text = ReadSourceCached(csFile);
+                    if (!candidateNames.Keys.Any(n => ContainsIdentifier(text, n)))
+                    {
+                        continue;
+                    }
+
+                    var tree = ParseTreeCached(csFile);
+                    if (!trees.Contains(tree)) { trees.Add(tree); }
+                    fileToProject[csFile] = projPath;
+                }
+            }
+
+            var miniComp = CSharpCompilation.Create(
+                "DocfxRelatedTypeResolver",
+                trees,
+                GetSharedMetadataReferences(),
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+            var targetSym = FindNamedTypeByCanonicalUid(miniComp, targetUid);
+            if (targetSym is null)
+            {
+                return new List<RelatedTargetDescriptor>();
+            }
+
+            var discovered = new Dictionary<string, RelatedTargetDescriptor>(StringComparer.Ordinal);
+            void TryRegisterSymbol(ITypeSymbol? sym, string role)
+            {
+                if (sym is not INamedTypeSymbol named || named.TypeKind == TypeKind.Error)
+                {
+                    return;
+                }
+
+                var orig = named.OriginalDefinition;
+                if (orig.DeclaredAccessibility != Accessibility.Public)
+                {
+                    return;
+                }
+
+                var uid = CanonicalTypeUid(orig);
+                if (string.Equals(uid, targetUid, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                var declFiles = orig.DeclaringSyntaxReferences
+                    .Select(r => r.SyntaxTree.FilePath)
+                    .Where(p => !string.IsNullOrEmpty(p) && fileToProject.ContainsKey(p))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (declFiles.Count == 0)
+                {
+                    return;
+                }
+
+                // Filter roles so we only pull high-signal interfaces, options/config types, or DI dependencies.
+                var isInterface = orig.TypeKind == TypeKind.Interface;
+                var isOptionsNamed = orig.Name.EndsWith("Options", StringComparison.Ordinal) ||
+                                     orig.Name.EndsWith("Settings", StringComparison.Ordinal) ||
+                                     orig.Name.EndsWith("Configuration", StringComparison.Ordinal) ||
+                                     orig.Name.EndsWith("Config", StringComparison.Ordinal);
+                var keep = role switch
+                {
+                    "base-type" => isInterface,
+                    "options" => true,
+                    "service-dependency" => true,
+                    "ctor-dependency" => isInterface || isOptionsNamed,
+                    _ => false
+                };
+                if (!keep)
+                {
+                    return;
+                }
+
+                var ownerProj = fileToProject[declFiles[0]];
+                if (!discovered.ContainsKey(uid))
+                {
+                    discovered[uid] = new RelatedTargetDescriptor(uid, orig.Name, role, ownerProj, declFiles);
+                }
+            }
+
+            // Re-inspect target declarations semantically so symbol identity (not just simple name!) governs related types.
+            foreach (var (_, filePath, decl) in declaringTypeNodes)
+            {
+                var tree = ParseTreeCached(filePath);
+                var model = miniComp.GetSemanticModel(tree);
+
+                if (decl.BaseList is not null)
+                {
+                    foreach (var bt in decl.BaseList.Types)
+                    {
+                        var btSym = model.GetTypeInfo(bt.Type).Type as INamedTypeSymbol;
+                        if (btSym is not null)
+                        {
+                            if (btSym.TypeKind == TypeKind.Interface)
+                            {
+                                TryRegisterSymbol(btSym, "base-type");
+                            }
+                            if (btSym.IsGenericType)
+                            {
+                                foreach (var ta in btSym.TypeArguments)
+                                {
+                                    TryRegisterSymbol(ta, "options");
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (decl is TypeDeclarationSyntax td)
+                {
+                    void InspectParamType(TypeSyntax? ts)
+                    {
+                        if (ts is null) { return; }
+                        var pType = model.GetTypeInfo(ts).Type as INamedTypeSymbol;
+                        if (pType is null) { return; }
+                        if (pType.Name is "ILogger" or "ILoggerFactory") { return; }
+                        if (WrapperTypeNames.Contains(pType.Name) && pType.IsGenericType)
+                        {
+                            var role = pType.Name.StartsWith("IOptions", StringComparison.Ordinal) || pType.Name == "Action"
+                                ? "options"
+                                : "ctor-dependency";
+                            foreach (var ta in pType.TypeArguments)
+                            {
+                                TryRegisterSymbol(ta, role);
+                            }
+                        }
+                        else
+                        {
+                            TryRegisterSymbol(pType, "ctor-dependency");
+                        }
+                    }
+
+                    if (td.ParameterList is not null)
+                    {
+                        foreach (var p in td.ParameterList.Parameters) { InspectParamType(p.Type); }
+                    }
+                    foreach (var ctor in td.Members.OfType<ConstructorDeclarationSyntax>()
+                                 .Where(c => c.Modifiers.Any(m => m.IsKind(SyntaxKind.PublicKeyword))))
+                    {
+                        foreach (var p in ctor.ParameterList.Parameters) { InspectParamType(p.Type); }
+                    }
+
+                    foreach (var inv in td.DescendantNodes().OfType<InvocationExpressionSyntax>())
+                    {
+                        GenericNameSyntax? genericName = inv.Expression switch
+                        {
+                            MemberAccessExpressionSyntax ma when ma.Name is GenericNameSyntax g => g,
+                            GenericNameSyntax g => g,
+                            _ => null
+                        };
+                        if (genericName is null ||
+                            !ServiceResolutionMethodNames.Contains(genericName.Identifier.ValueText, StringComparer.Ordinal) ||
+                            genericName.TypeArgumentList.Arguments.Count != 1)
+                        {
+                            continue;
+                        }
+
+                        var argType = model.GetTypeInfo(genericName.TypeArgumentList.Arguments[0]).Type as INamedTypeSymbol;
+                        if (argType is null || argType.Name is "ILogger" or "ILoggerFactory") { continue; }
+                        if (WrapperTypeNames.Contains(argType.Name) && argType.IsGenericType)
+                        {
+                            foreach (var ta in argType.TypeArguments)
+                            {
+                                TryRegisterSymbol(ta, argType.Name.StartsWith("IOptions", StringComparison.Ordinal) ? "options" : "service-dependency");
+                            }
+                        }
+                        else
+                        {
+                            TryRegisterSymbol(argType, "service-dependency");
+                        }
+                    }
+                }
+            }
+
+            return discovered.Values.OrderBy(r => r.Uid, StringComparer.Ordinal).ToList();
+        }
+    }
+
+    private static IEnumerable<string> EnumerateLibraryProjectFiles(string root)
+    {
+        if (!Directory.Exists(root))
+        {
+            yield break;
+        }
+
+        var stack = new Stack<string>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var dir = stack.Pop();
+            IEnumerable<string> files;
+            try { files = Directory.EnumerateFiles(dir, "*.csproj"); }
+            catch { continue; }
+
+            foreach (var f in files)
+            {
+                yield return f;
+            }
+
+            IEnumerable<string> subDirs;
+            try { subDirs = Directory.EnumerateDirectories(dir); }
+            catch { continue; }
+
+            foreach (var sub in subDirs)
+            {
+                var name = Path.GetFileName(sub);
+                if (SkippedProjectScanSegments.Contains(name))
+                {
+                    continue;
+                }
+                stack.Push(sub);
+            }
+        }
+    }
+
+    private static bool ReadUnconditionalProjectPackability(string projectPath, string repoRoot, bool isTest)
+    {
+        if (isTest)
+        {
+            return false;
+        }
+
+        bool? inherited = null;
+        var projDir = Path.GetDirectoryName(projectPath);
+        if (projDir is not null)
+        {
+            var chain = new List<string>();
+            for (var dir = projDir;
+                 dir is not null && (PathsEqual(dir, repoRoot) || IsPathUnderDirectory(dir, repoRoot));
+                 dir = Path.GetDirectoryName(dir))
+            {
+                chain.Add(dir);
+            }
+            chain.Reverse();
+            foreach (var dir in chain)
+            {
+                var props = Path.Combine(dir, "Directory.Build.props");
+                if (!File.Exists(props)) { continue; }
+                try
+                {
+                    foreach (var el in XDocument.Load(props).Descendants())
+                    {
+                        if (!IsInsideConditionalElement(el) &&
+                            el.Name.LocalName == "IsPackable" &&
+                            bool.TryParse(el.Value.Trim(), out var b))
+                        {
+                            inherited = b;
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+
+        bool? explicitPackable = null;
+        var isExe = false;
+        var packAsTool = false;
+        try
+        {
+            foreach (var el in XDocument.Load(projectPath).Descendants())
+            {
+                if (IsInsideConditionalElement(el)) { continue; }
+                if (el.Name.LocalName == "IsPackable" && bool.TryParse(el.Value.Trim(), out var b))
+                {
+                    explicitPackable = b;
+                }
+                else if (el.Name.LocalName == "PackAsTool" && bool.TryParse(el.Value.Trim(), out var tool))
+                {
+                    packAsTool = tool;
+                }
+                else if (el.Name.LocalName == "OutputType" &&
+                         (el.Value.Trim().Equals("Exe", StringComparison.OrdinalIgnoreCase) ||
+                          el.Value.Trim().Equals("WinExe", StringComparison.OrdinalIgnoreCase)))
+                {
+                    isExe = true;
+                }
+            }
+        }
+        catch { }
+
+        return explicitPackable ?? (isExe && !packAsTool ? false : (inherited ?? true));
+    }
+
+    private static List<string> ReadProjectReferencePaths(string projectPath)
+    {
+        var refs = new List<string>();
+        var projDir = Path.GetDirectoryName(projectPath);
+        if (string.IsNullOrEmpty(projDir))
+        {
+            return refs;
+        }
+
+        try
+        {
+            var xdoc = XDocument.Load(projectPath);
+            foreach (var el in xdoc.Descendants().Where(e => e.Name.LocalName == "ProjectReference"))
+            {
+                var include = el.Attribute("Include")?.Value?.Trim();
+                if (string.IsNullOrWhiteSpace(include)) { continue; }
+                var norm = include.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
+                refs.Add(Path.GetFullPath(Path.Combine(projDir, norm)));
+            }
+        }
+        catch { }
+
+        return refs.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private static bool ContainsIdentifier(string sourceText, string identifier)
+    {
+        var idx = 0;
+        while ((idx = sourceText.IndexOf(identifier, idx, StringComparison.Ordinal)) >= 0)
+        {
+            var beforeOk = idx == 0 || !(char.IsLetterOrDigit(sourceText[idx - 1]) || sourceText[idx - 1] == '_');
+            var afterIdx = idx + identifier.Length;
+            var afterOk = afterIdx >= sourceText.Length || !(char.IsLetterOrDigit(sourceText[afterIdx]) || sourceText[afterIdx] == '_');
+            if (beforeOk && afterOk)
+            {
+                return true;
+            }
+            idx += identifier.Length;
+        }
+        return false;
+    }
+
+    private static string ExtractSimpleTypeName(string typeName)
+    {
+        var clean = typeName.Trim().TrimEnd('?');
+        var lt = clean.IndexOf('<');
+        if (lt >= 0) { clean = clean[..lt]; }
+        var dot = clean.LastIndexOf('.');
+        if (dot >= 0) { clean = clean[(dot + 1)..]; }
+        var colon = clean.LastIndexOf("::", StringComparison.Ordinal);
+        if (colon >= 0) { clean = clean[(colon + 2)..]; }
+        return clean.Trim();
+    }
+
+    private static bool IsCommonFrameworkOrPrimitiveName(string simpleName) => simpleName is
+        "object" or "string" or "bool" or "byte" or "sbyte" or "short" or "ushort" or "int" or "uint" or
+        "long" or "ulong" or "float" or "double" or "decimal" or "char" or "void" or
+        "Object" or "String" or "Boolean" or "Int32" or "Int64" or "Guid" or "DateTime" or "DateTimeOffset" or
+        "TimeSpan" or "Uri" or "Type" or "Exception" or "CancellationToken" or "Task" or "ValueTask" or
+        "IDisposable" or "IAsyncDisposable" or "IEquatable" or "IComparable" or "IFormattable" or
+        "IServiceProvider" or "IServiceCollection" or "IConfiguration" or "IHostEnvironment" or
+        "IWebHostEnvironment" or "ILogger" or "ILoggerFactory" or "HttpContext" or "RequestDelegate" or
+        "IActionFilter" or "IAsyncActionFilter" or "IFilterMetadata" or "IFilterFactory" or
+        "ActionFilterAttribute" or "Attribute" or "ControllerBase" or "Controller";
+
+    private static List<BaseTypeDeclarationSyntax> FindMatchingTypeDeclarations(SyntaxTree tree, string targetUid)
+    {
+        var matches = new List<BaseTypeDeclarationSyntax>();
+        foreach (var decl in tree.GetCompilationUnitRoot().DescendantNodes().OfType<BaseTypeDeclarationSyntax>())
+        {
+            if (ComputeSyntaxTypeUid(decl) == targetUid)
+            {
+                matches.Add(decl);
+            }
+        }
+        return matches;
+    }
+
+    private static string ComputeSyntaxTypeUid(BaseTypeDeclarationSyntax decl)
+    {
+        var typeChain = new Stack<string>();
+        for (SyntaxNode? cur = decl; cur is BaseTypeDeclarationSyntax td; cur = cur.Parent)
+        {
+            var arity = td is TypeDeclarationSyntax g && g.TypeParameterList is not null
+                ? g.TypeParameterList.Parameters.Count
+                : 0;
+            typeChain.Push(arity > 0 ? $"{td.Identifier.ValueText}`{arity}" : td.Identifier.ValueText);
+        }
+
+        var ns = GetEnclosingNamespace(decl);
+        var typePart = string.Join(".", typeChain);
+        return string.IsNullOrEmpty(ns) ? typePart : $"{ns}.{typePart}";
+    }
+
+    private static string CanonicalTypeUid(INamedTypeSymbol type)
+    {
+        var orig = type.OriginalDefinition;
+        var parts = new Stack<string>();
+        for (var cur = orig; cur is not null; cur = cur.ContainingType)
+        {
+            parts.Push(cur.MetadataName);
+        }
+
+        var ns = orig.ContainingNamespace is { IsGlobalNamespace: false }
+            ? orig.ContainingNamespace.ToDisplayString()
+            : string.Empty;
+        var joined = string.Join(".", parts);
+        return string.IsNullOrEmpty(ns) ? joined : $"{ns}.{joined}";
+    }
+
+    private static string FormatCanonicalSymbolType(ITypeSymbol type)
+        => type.ToDisplayString(CanonicalSymbolTypeFormat);
+
+    private static string CanonicalMethodIdentity(IMethodSymbol method)
+    {
+        var m = (method.ReducedFrom ?? method).OriginalDefinition;
+        var declaringUid = m.ContainingType is not null ? CanonicalTypeUid(m.ContainingType) : string.Empty;
+        var arity = m.Arity > 0 ? $"`{m.Arity}" : string.Empty;
+        var paramTypes = string.Join(", ", m.Parameters.Select(p => FormatCanonicalSymbolType(p.Type)));
+        return string.IsNullOrEmpty(declaringUid)
+            ? $"{m.Name}{arity}({paramTypes})"
+            : $"{declaringUid}.{m.Name}{arity}({paramTypes})";
+    }
+
+    private static INamedTypeSymbol? FindNamedTypeByCanonicalUid(CSharpCompilation compilation, string uid)
+    {
+        INamedTypeSymbol? SearchNamespace(INamespaceSymbol ns)
+        {
+            foreach (var member in ns.GetTypeMembers())
+            {
+                var hit = SearchType(member);
+                if (hit is not null) { return hit; }
+            }
+            foreach (var childNs in ns.GetNamespaceMembers())
+            {
+                var hit = SearchNamespace(childNs);
+                if (hit is not null) { return hit; }
+            }
+            return null;
+        }
+
+        INamedTypeSymbol? SearchType(INamedTypeSymbol type)
+        {
+            if (string.Equals(CanonicalTypeUid(type), uid, StringComparison.Ordinal))
+            {
+                return type;
+            }
+            foreach (var nested in type.GetTypeMembers())
+            {
+                var hit = SearchType(nested);
+                if (hit is not null) { return hit; }
+            }
+            return null;
+        }
+
+        return SearchNamespace(compilation.Assembly.GlobalNamespace);
+    }
+
+    private static bool IsPubliclyAccessibleMethod(IMethodSymbol method)
+    {
+        if (method.DeclaredAccessibility != Accessibility.Public)
+        {
+            return false;
+        }
+
+        for (var cur = method.ContainingType; cur is not null; cur = cur.ContainingType)
+        {
+            if (cur.DeclaredAccessibility != Accessibility.Public)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool MatchesTargetSymbol(ITypeSymbol? candidate, INamedTypeSymbol targetSymbol)
+    {
+        if (candidate is not INamedTypeSymbol named || named.TypeKind == TypeKind.Error)
+        {
+            return false;
+        }
+        return SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, targetSymbol.OriginalDefinition);
+    }
+
+    private static bool IsPlaceholderOrThrowOnlyMethodBody(MethodDeclarationSyntax methodSyntax)
+    {
+        if (methodSyntax.ExpressionBody is { Expression: var expr })
+        {
+            if (expr is ThrowExpressionSyntax) { return true; }
+            var exprText = expr.ToString().Trim();
+            if (exprText is "default" or "default!" or "null" or "null!") { return true; }
+            return false;
+        }
+
+        if (methodSyntax.Body is { Statements: var stmts })
+        {
+            if (stmts.Count == 0) { return true; }
+            if (stmts.Count == 1)
+            {
+                if (stmts[0] is ThrowStatementSyntax) { return true; }
+                if (stmts[0] is ReturnStatementSyntax ret && ret.Expression is not null)
+                {
+                    var text = ret.Expression.ToString().Trim();
+                    if (text is "default" or "default!" or "null" or "null!") { return true; }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsRegistrationOrCompositionVerb(string methodName)
+    {
+        if (IgnoredGenericCompositionMethods.Contains(methodName, StringComparer.Ordinal))
+        {
+            return false;
+        }
+        return RegistrationCompositionPrefixes.Any(p => methodName.StartsWith(p, StringComparison.Ordinal));
+    }
+
+    private static bool IsConfigurationOrBuilderMethod(IMethodSymbol method)
+    {
+        if (IsRegistrationOrCompositionVerb(method.Name) ||
+            method.Name.StartsWith("Create", StringComparison.Ordinal) ||
+            method.Name.StartsWith("Build", StringComparison.Ordinal) ||
+            method.Name.StartsWith("Setup", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (method.IsExtensionMethod && method.Parameters.Length > 0)
+        {
+            var receiverName = method.Parameters[0].Type.Name;
+            if (HostParameterizedTypes.Contains(receiverName) ||
+                receiverName.EndsWith("Builder", StringComparison.Ordinal) ||
+                receiverName.EndsWith("Collection", StringComparison.Ordinal) ||
+                receiverName.EndsWith("Options", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string CompactSyntaxSnippet(SyntaxNode node, int maxLength = 96)
+    {
+        var single = Regex.Replace(node.ToString().Trim(), @"\s+", " ");
+        return single.Length <= maxLength ? single : single[..maxLength] + "...";
+    }
+
+    private static MethodRelationshipHit? AnalyzeMethodDirectRelationship(
+        MethodDeclarationSyntax methodSyntax,
+        IMethodSymbol methodSymbol,
+        SemanticModel model,
+        INamedTypeSymbol targetSymbol)
+    {
+        if (methodSymbol.ContainingType is not null &&
+            SymbolEqualityComparer.Default.Equals(methodSymbol.ContainingType.OriginalDefinition, targetSymbol.OriginalDefinition))
+        {
+            return null;
+        }
+
+        // Exclude extension methods extending the target type itself (caller already holds an instance of target).
+        if (methodSymbol.IsExtensionMethod &&
+            methodSymbol.Parameters.Length > 0 &&
+            MatchesTargetSymbol(methodSymbol.Parameters[0].Type, targetSymbol))
+        {
+            return null;
+        }
+
+        if (IsPlaceholderOrThrowOnlyMethodBody(methodSyntax))
+        {
+            return null;
+        }
+
+        SyntaxNode bodyRoot = (SyntaxNode?)methodSyntax.Body ?? methodSyntax.ExpressionBody!;
+        MethodRelationshipHit? best = null;
+        void Record(string kind, string evidence, int priority)
+        {
+            if (best is null || priority < best.Priority)
+            {
+                best = new MethodRelationshipHit(kind, evidence, priority);
+            }
+        }
+
+        // 1. Inspect invocations for registration / configuration / composition of targetSymbol.
+        foreach (var inv in bodyRoot.DescendantNodes().OfType<InvocationExpressionSyntax>())
+        {
+            var invName = inv.Expression switch
+            {
+                MemberAccessExpressionSyntax ma => ma.Name.Identifier.ValueText,
+                SimpleNameSyntax sn => sn.Identifier.ValueText,
+                _ => null
+            };
+            if (string.IsNullOrEmpty(invName) || invName == "nameof")
+            {
+                continue;
+            }
+
+            if (IsRegistrationOrCompositionVerb(invName))
+            {
+                // Generic type argument in registration/configuration call (e.g., filters.Add<ServerTimingFilter>(),
+                // services.TryAddScoped<IServerTiming, T>(), app.UseMiddleware<ServerTimingMiddleware>()).
+                GenericNameSyntax? genericName = inv.Expression switch
+                {
+                    MemberAccessExpressionSyntax ma when ma.Name is GenericNameSyntax g => g,
+                    GenericNameSyntax g => g,
+                    _ => null
+                };
+                if (genericName is not null)
+                {
+                    foreach (var typeArg in genericName.TypeArgumentList.Arguments)
+                    {
+                        if (MatchesTargetSymbol(model.GetTypeInfo(typeArg).Type, targetSymbol))
+                        {
+                            var isConfigVerb = invName.StartsWith("Configure", StringComparison.Ordinal) ||
+                                               invName.StartsWith("PostConfigure", StringComparison.Ordinal) ||
+                                               invName.StartsWith("TryConfigure", StringComparison.Ordinal);
+                            Record(isConfigVerb ? "configures" : "registers", $"invokes {CompactSyntaxSnippet(inv)}", isConfigVerb ? 3 : 1);
+                        }
+                    }
+                }
+
+                // Direct arguments: typeof(T), new T(...), or descriptor/filter-attribute with typeof(T).
+                foreach (var arg in inv.ArgumentList.Arguments)
+                {
+                    if (arg.Expression is TypeOfExpressionSyntax typeofExpr &&
+                        MatchesTargetSymbol(model.GetTypeInfo(typeofExpr.Type).Type, targetSymbol))
+                    {
+                        Record("registers", $"invokes {CompactSyntaxSnippet(inv)}", 1);
+                    }
+                    else if (arg.Expression is BaseObjectCreationExpressionSyntax creation)
+                    {
+                        var createdType = model.GetTypeInfo(creation).Type;
+                        if (MatchesTargetSymbol(createdType, targetSymbol))
+                        {
+                            Record("registers", $"registers new {targetSymbol.Name}(...) via {invName}", 1);
+                        }
+                        else if (createdType is INamedTypeSymbol descType &&
+                                 (descType.Name.EndsWith("Descriptor", StringComparison.Ordinal) ||
+                                  descType.Name.EndsWith("FilterAttribute", StringComparison.Ordinal) ||
+                                  descType.Name.EndsWith("Registration", StringComparison.Ordinal)) &&
+                                 creation.ArgumentList is not null &&
+                                 creation.ArgumentList.Arguments.Any(a =>
+                                     a.Expression is TypeOfExpressionSyntax tOf &&
+                                     MatchesTargetSymbol(model.GetTypeInfo(tOf.Type).Type, targetSymbol)))
+                        {
+                            Record("registers", $"registers {targetSymbol.Name} via {CompactSyntaxSnippet(creation)}", 1);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Inspect object creation expressions constructing targetSymbol (outside throw statements/expressions).
+        foreach (var creation in bodyRoot.DescendantNodes().OfType<BaseObjectCreationExpressionSyntax>())
+        {
+            if (creation.Ancestors().Any(a => a is ThrowStatementSyntax or ThrowExpressionSyntax))
+            {
+                continue;
+            }
+
+            if (MatchesTargetSymbol(model.GetTypeInfo(creation).Type, targetSymbol))
+            {
+                Record("constructs", $"constructs new {targetSymbol.Name}(...)", 2);
+                break;
+            }
+        }
+
+        // 3. Inspect configuration delegate parameters (Action<T> / Action<..., T>).
+        if (IsConfigurationOrBuilderMethod(methodSymbol))
+        {
+            foreach (var param in methodSymbol.Parameters)
+            {
+                if (param.Type is INamedTypeSymbol pNamed &&
+                    pNamed.Name == "Action" &&
+                    pNamed.IsGenericType &&
+                    pNamed.TypeArguments.Any(ta => MatchesTargetSymbol(ta, targetSymbol)))
+                {
+                    Record("configures", $"configures {targetSymbol.Name} via {param.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} {param.Name}", 3);
+                    break;
+                }
+            }
+        }
+
+        // 4. Inspect return type (T, Task<T>, ValueTask<T>).
+        //    Exclude non-static fluent instance methods declared on a subtype/implementation of targetSymbol
+        //    (e.g., `ServerTiming.AddServerTiming(...)` returning `this` as `IServerTiming`).
+        var isInstanceMethodOnTargetSubtype = !methodSymbol.IsStatic &&
+            methodSymbol.ContainingType is not null &&
+            (methodSymbol.ContainingType.AllInterfaces.Any(i => MatchesTargetSymbol(i, targetSymbol)) ||
+             InheritsFromTargetSymbol(methodSymbol.ContainingType, targetSymbol));
+        if (!isInstanceMethodOnTargetSubtype)
+        {
+            ITypeSymbol? returnType = methodSymbol.ReturnType;
+            if (returnType is INamedTypeSymbol retNamed &&
+                retNamed.IsGenericType &&
+                retNamed.TypeArguments.Length == 1 &&
+                retNamed.Name is "Task" or "ValueTask")
+            {
+                returnType = retNamed.TypeArguments[0];
+            }
+            if (MatchesTargetSymbol(returnType, targetSymbol))
+            {
+                Record("returns", $"returns {targetSymbol.Name}", 4);
+            }
+        }
+
+        return best;
+    }
+
+    private static bool InheritsFromTargetSymbol(INamedTypeSymbol type, INamedTypeSymbol targetSymbol)
+    {
+        for (var cur = type.BaseType; cur is not null; cur = cur.BaseType)
+        {
+            if (MatchesTargetSymbol(cur, targetSymbol))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Dictionary<string, MethodRelationshipHit> ComputeMethodHitsForSymbol(
+        List<(MethodDeclarationSyntax Syntax, IMethodSymbol Symbol, SemanticModel Model, ConsumerApiProjectNode Project, SyntaxTree Tree)> methods,
+        INamedTypeSymbol targetSymbol,
+        HashSet<string> allowedProjects)
+    {
+        var hits = new Dictionary<string, MethodRelationshipHit>(StringComparer.Ordinal);
+        var byIdentity = new Dictionary<string, (MethodDeclarationSyntax Syntax, IMethodSymbol Symbol, SemanticModel Model, ConsumerApiProjectNode Project)>(StringComparer.Ordinal);
+
+        // Pass 1: direct evidence within each method's own signature/body.
+        foreach (var item in methods)
+        {
+            if (!allowedProjects.Contains(item.Project.FullPath))
+            {
+                continue;
+            }
+
+            var id = CanonicalMethodIdentity(item.Symbol);
+            byIdentity.TryAdd(id, (item.Syntax, item.Symbol, item.Model, item.Project));
+            var hit = AnalyzeMethodDirectRelationship(item.Syntax, item.Symbol, item.Model, targetSymbol);
+            if (hit is not null && (!hits.TryGetValue(id, out var existing) || hit.Priority < existing.Priority))
+            {
+                hits[id] = hit;
+            }
+        }
+
+        // Pass 2: bounded intra-compilation delegation propagation (depth <= 3).
+        for (var depth = 0; depth < 3; depth++)
+        {
+            var addedAny = false;
+            foreach (var (id, item) in byIdentity)
+            {
+                if (hits.ContainsKey(id))
+                {
+                    continue;
+                }
+                if (item.Symbol.ContainingType is not null &&
+                    SymbolEqualityComparer.Default.Equals(item.Symbol.ContainingType.OriginalDefinition, targetSymbol.OriginalDefinition))
+                {
+                    continue;
+                }
+                if (item.Symbol.IsExtensionMethod &&
+                    item.Symbol.Parameters.Length > 0 &&
+                    MatchesTargetSymbol(item.Symbol.Parameters[0].Type, targetSymbol))
+                {
+                    continue;
+                }
+                if (IsPlaceholderOrThrowOnlyMethodBody(item.Syntax))
+                {
+                    continue;
+                }
+
+                SyntaxNode bodyRoot = (SyntaxNode?)item.Syntax.Body ?? item.Syntax.ExpressionBody!;
+                foreach (var inv in bodyRoot.DescendantNodes().OfType<InvocationExpressionSyntax>())
+                {
+                    var symInfo = item.Model.GetSymbolInfo(inv);
+                    IMethodSymbol? callee = symInfo.Symbol as IMethodSymbol;
+                    if (callee is null && symInfo.CandidateSymbols.Length > 0)
+                    {
+                        callee = symInfo.CandidateSymbols.OfType<IMethodSymbol>()
+                            .FirstOrDefault(c => hits.ContainsKey(CanonicalMethodIdentity(c)));
+                    }
+
+                    // Fallback for intra-class helper call when receiver is an external error type.
+                    if (callee is null && item.Symbol.ContainingType is not null)
+                    {
+                        var invName = inv.Expression switch
+                        {
+                            MemberAccessExpressionSyntax ma => ma.Name.Identifier.ValueText,
+                            SimpleNameSyntax sn => sn.Identifier.ValueText,
+                            _ => null
+                        };
+                        if (!string.IsNullOrEmpty(invName))
+                        {
+                            callee = item.Symbol.ContainingType.GetMembers(invName)
+                                .OfType<IMethodSymbol>()
+                                .FirstOrDefault(c => hits.ContainsKey(CanonicalMethodIdentity(c)) &&
+                                                     !string.Equals(CanonicalMethodIdentity(c), id, StringComparison.Ordinal));
+                        }
+                    }
+
+                    if (callee is null) { continue; }
+                    var calleeId = CanonicalMethodIdentity(callee);
+                    if (string.Equals(calleeId, id, StringComparison.Ordinal)) { continue; }
+                    if (hits.TryGetValue(calleeId, out var calleeHit))
+                    {
+                        var calleeShort = callee.ContainingType is not null
+                            ? $"{callee.ContainingType.Name}.{callee.Name}"
+                            : callee.Name;
+                        hits[id] = new MethodRelationshipHit(
+                            calleeHit.Kind,
+                            $"delegates to {calleeShort} ({calleeHit.Evidence})",
+                            calleeHit.Priority + 1);
+                        addedAny = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!addedAny)
+            {
+                break;
+            }
+        }
+
+        return hits;
+    }
+
+    private static ConsumerApiCandidate BuildCandidateRecord(
+        IMethodSymbol method,
+        string methodIdentity,
+        ConsumerApiProjectNode projNode,
+        string sourceLocation,
+        string relationshipScope,
+        string relationshipKind,
+        bool indirectUsageEligible,
+        string? relatedSymbol,
+        string evidence)
+    {
+        var declaringUid = method.ContainingType is not null ? CanonicalTypeUid(method.ContainingType) : string.Empty;
+        var ns = method.ContainingNamespace is { IsGlobalNamespace: false }
+            ? method.ContainingNamespace.ToDisplayString()
+            : string.Empty;
+        var totalParams = method.Parameters.Length;
+        var hasParams = totalParams > 0 && method.Parameters[^1].IsParams;
+        var minTotal = method.Parameters.Count(p => !p.IsOptional && !p.IsParams);
+        var maxTotal = hasParams ? int.MaxValue : totalParams;
+
+        var isExt = method.IsExtensionMethod && totalParams > 0;
+        var minReceiver = isExt ? Math.Max(0, minTotal - 1) : minTotal;
+        var maxReceiver = isExt ? (hasParams ? int.MaxValue : Math.Max(0, totalParams - 1)) : maxTotal;
+        var extendedType = isExt ? method.Parameters[0].Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat) : null;
+
+        return new ConsumerApiCandidate(
+            MethodIdentity: methodIdentity,
+            DeclaringType: declaringUid,
+            Namespace: ns,
+            MethodName: method.Name,
+            TypeParameterCount: method.Arity,
+            MinTotalArgs: minTotal,
+            MaxTotalArgs: maxTotal,
+            MinReceiverCallArgs: minReceiver,
+            MaxReceiverCallArgs: maxReceiver,
+            IsExtensionMethod: isExt,
+            ExtendedType: extendedType,
+            OwningPackage: projNode.PackageId,
+            OwningProject: projNode.RelPath,
+            SourceLocation: sourceLocation,
+            RelationshipScope: relationshipScope,
+            RelationshipKind: relationshipKind,
+            IndirectUsageEligible: indirectUsageEligible,
+            RelatedSymbol: relatedSymbol,
+            Evidence: evidence);
+    }
+
+    private static HashSet<string> MatchInvokedConsumerApiCandidates(
+        TargetConsumerApiDiscovery discovery,
+        IReadOnlyList<string> codeBlocks,
+        bool directEligibleOnly)
+    {
+        var matched = new HashSet<string>(StringComparer.Ordinal);
+        var pool = directEligibleOnly
+            ? discovery.Candidates.Where(c => c.IndirectUsageEligible).ToList()
+            : discovery.Candidates;
+        if (pool.Count == 0 || discovery.Compilation is null || codeBlocks.Count == 0)
+        {
+            return matched;
+        }
+
+        var byIdentity = pool.ToDictionary(c => c.MethodIdentity, StringComparer.Ordinal);
+        var byMethodName = pool.GroupBy(c => c.MethodName, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+
+        foreach (var rawCode in codeBlocks)
+        {
+            if (string.IsNullOrWhiteSpace(rawCode))
+            {
+                continue;
+            }
+
+            var tree = CSharpSyntaxTree.ParseText(rawCode, path: "__docfx_example__.cs");
+            var root = tree.GetCompilationUnitRoot();
+            var hasTopLevelOrMain = root.Members.OfType<GlobalStatementSyntax>().Any() ||
+                                    root.DescendantNodes().OfType<MethodDeclarationSyntax>()
+                                        .Any(m => m.Identifier.ValueText == "Main" &&
+                                                  m.Modifiers.Any(mod => mod.IsKind(SyntaxKind.StaticKeyword)));
+            var exampleCompilation = discovery.Compilation
+                .WithOptions(discovery.Compilation.Options.WithOutputKind(
+                    hasTopLevelOrMain ? OutputKind.ConsoleApplication : OutputKind.DynamicallyLinkedLibrary))
+                .AddSyntaxTrees(tree);
+            var model = exampleCompilation.GetSemanticModel(tree);
+
+            var reachableInvocations = CollectReachableInvocations(root, model, hasTopLevelOrMain);
+            if (reachableInvocations.Count == 0)
+            {
+                continue;
+            }
+
+            var importedNamespaces = new HashSet<string>(StringComparer.Ordinal);
+            var staticImportedTypes = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var u in root.DescendantNodes().OfType<UsingDirectiveSyntax>())
+            {
+                if (u.Alias is not null) { continue; }
+                var name = u.Name?.ToString();
+                if (string.IsNullOrWhiteSpace(name)) { continue; }
+                if (u.StaticKeyword.IsKind(SyntaxKind.StaticKeyword))
+                {
+                    staticImportedTypes.Add(name);
+                }
+                else
+                {
+                    importedNamespaces.Add(name);
+                }
+            }
+            foreach (var nsDecl in root.DescendantNodes().OfType<BaseNamespaceDeclarationSyntax>())
+            {
+                var cur = nsDecl.Name.ToString();
+                while (!string.IsNullOrEmpty(cur))
+                {
+                    importedNamespaces.Add(cur);
+                    var dot = cur.LastIndexOf('.');
+                    cur = dot > 0 ? cur[..dot] : string.Empty;
+                }
+            }
+
+            var localMethodNames = new HashSet<string>(
+                root.DescendantNodes().OfType<MethodDeclarationSyntax>().Select(m => m.Identifier.ValueText)
+                    .Concat(root.DescendantNodes().OfType<LocalFunctionStatementSyntax>().Select(f => f.Identifier.ValueText)),
+                StringComparer.Ordinal);
+            var localTypeNames = new HashSet<string>(
+                root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>().Select(t => t.Identifier.ValueText),
+                StringComparer.Ordinal);
+
+            foreach (var inv in reachableInvocations)
+            {
+                var invName = inv.Expression switch
+                {
+                    MemberAccessExpressionSyntax ma => ma.Name.Identifier.ValueText,
+                    SimpleNameSyntax sn => sn.Identifier.ValueText,
+                    _ => null
+                };
+                if (string.IsNullOrEmpty(invName) || !byMethodName.TryGetValue(invName, out var nameCandidates))
+                {
+                    continue;
+                }
+
+                ConsumerApiCandidate? hit = null;
+                var symInfo = model.GetSymbolInfo(inv);
+
+                // 1. Authoritative Roslyn symbol resolution path.
+                if (symInfo.Symbol is IMethodSymbol resolvedMethod)
+                {
+                    var canon = CanonicalMethodIdentity(resolvedMethod);
+                    if (byIdentity.TryGetValue(canon, out var exactCandidate))
+                    {
+                        hit = exactCandidate;
+                    }
+                    else
+                    {
+                        // Roslyn bound this invocation to a DIFFERENT concrete method (e.g., an unrelated
+                        // same-name extension, a related-only ServiceCollectionExtensions method, or a local helper).
+                        continue;
+                    }
+                }
+                else if (symInfo.CandidateSymbols.Length > 0)
+                {
+                    var argCount = inv.ArgumentList.Arguments.Count;
+                    var matchingSymbols = symInfo.CandidateSymbols.OfType<IMethodSymbol>()
+                        .Where(m =>
+                        {
+                            var id = CanonicalMethodIdentity(m);
+                            if (!byIdentity.TryGetValue(id, out var c)) { return false; }
+                            var isReceiverStyle = inv.Expression is MemberAccessExpressionSyntax ma &&
+                                                  model.GetSymbolInfo(ma.Expression).Symbol is not INamedTypeSymbol;
+                            var minArgs = isReceiverStyle && c.IsExtensionMethod ? c.MinReceiverCallArgs : c.MinTotalArgs;
+                            var maxArgs = isReceiverStyle && c.IsExtensionMethod ? c.MaxReceiverCallArgs : c.MaxTotalArgs;
+                            return argCount >= minArgs && argCount <= maxArgs;
+                        })
+                        .Select(m => byIdentity[CanonicalMethodIdentity(m)])
+                        .Distinct()
+                        .ToList();
+                    var competingNonCandidate = symInfo.CandidateSymbols.OfType<IMethodSymbol>()
+                        .Any(m => !byIdentity.ContainsKey(CanonicalMethodIdentity(m)));
+                    if (matchingSymbols.Count == 1 && !competingNonCandidate)
+                    {
+                        hit = matchingSymbols[0];
+                    }
+                }
+                else
+                {
+                    // 2. Strict fallback ONLY when an external unreferenced NuGet receiver type prevented full binding.
+                    hit = TryStrictUnresolvedInvocationFallback(
+                        inv, model, nameCandidates, importedNamespaces, staticImportedTypes,
+                        localMethodNames, localTypeNames, discovery.Candidates);
+                }
+
+                if (hit is null)
+                {
+                    continue;
+                }
+
+                if (IsUnusedConsumerApiInvocation(inv, hit, model, root))
+                {
+                    continue;
+                }
+
+                matched.Add(hit.MethodIdentity);
+            }
+        }
+
+        return matched;
+    }
+
+    private static List<InvocationExpressionSyntax> CollectReachableInvocations(
+        CompilationUnitSyntax root,
+        SemanticModel model,
+        bool hasTopLevelOrMain)
+    {
+        var invocations = new List<InvocationExpressionSyntax>();
+        var visitedNodes = new HashSet<SyntaxNode>();
+        var localMethodsBySymbol = new Dictionary<IMethodSymbol, SyntaxNode>(SymbolEqualityComparer.Default);
+        var localMethodsByName = new Dictionary<string, List<SyntaxNode>>(StringComparer.Ordinal);
+
+        void RegisterCallable(SyntaxNode node, string name)
+        {
+            if (model.GetDeclaredSymbol(node) is IMethodSymbol sym)
+            {
+                localMethodsBySymbol.TryAdd(sym.OriginalDefinition, node);
+            }
+            if (!localMethodsByName.TryGetValue(name, out var list))
+            {
+                list = new List<SyntaxNode>();
+                localMethodsByName[name] = list;
+            }
+            list.Add(node);
+        }
+
+        foreach (var m in root.DescendantNodes().OfType<MethodDeclarationSyntax>())
+        {
+            RegisterCallable(m, m.Identifier.ValueText);
+        }
+        foreach (var lf in root.DescendantNodes().OfType<LocalFunctionStatementSyntax>())
+        {
+            RegisterCallable(lf, lf.Identifier.ValueText);
+        }
+
+        var queue = new Queue<SyntaxNode>();
+        void EnqueueNode(SyntaxNode? node)
+        {
+            if (node is not null && visitedNodes.Add(node))
+            {
+                queue.Enqueue(node);
+            }
+        }
+
+        if (hasTopLevelOrMain)
+        {
+            foreach (var gs in root.Members.OfType<GlobalStatementSyntax>())
+            {
+                if (gs.Statement is LocalFunctionStatementSyntax) { continue; }
+                EnqueueNode(gs);
+            }
+
+            foreach (var m in root.DescendantNodes().OfType<MethodDeclarationSyntax>())
+            {
+                var isEntry = m.Identifier.ValueText == "Main" && m.Modifiers.Any(mod => mod.IsKind(SyntaxKind.StaticKeyword));
+                var isFrameworkEntry = m.AttributeLists.SelectMany(al => al.Attributes).Any(a =>
+                    a.Name.GetLastToken().ValueText is "Fact" or "Theory" or "FactAttribute" or "TheoryAttribute" or
+                        "HttpGet" or "HttpPost" or "HttpPut" or "HttpDelete" or "HttpPatch" or "Route") ||
+                    m.Identifier.ValueText is "Invoke" or "InvokeAsync" or "OnActionExecuting" or "OnActionExecuted" or
+                        "Configure" or "ConfigureServices";
+                if (isEntry || isFrameworkEntry)
+                {
+                    EnqueueNode(m);
+                }
+            }
+        }
+        else
+        {
+            foreach (var m in root.DescendantNodes().OfType<BaseMethodDeclarationSyntax>())
+            {
+                if (m.Modifiers.Any(mod => mod.IsKind(SyntaxKind.PrivateKeyword))) { continue; }
+                EnqueueNode(m);
+            }
+            foreach (var p in root.DescendantNodes().OfType<PropertyDeclarationSyntax>())
+            {
+                if (p.Modifiers.Any(mod => mod.IsKind(SyntaxKind.PrivateKeyword))) { continue; }
+                EnqueueNode(p);
+            }
+        }
+
+        void WalkExecutable(SyntaxNode node)
+        {
+            foreach (var child in node.ChildNodes())
+            {
+                if (child is LocalFunctionStatementSyntax)
+                {
+                    // Only traversed when actually called.
+                    continue;
+                }
+
+                if (child is IfStatementSyntax ifStmt)
+                {
+                    var constVal = model.GetConstantValue(ifStmt.Condition);
+                    if (constVal.HasValue && constVal.Value is bool b)
+                    {
+                        if (b) { WalkExecutable(ifStmt.Statement); }
+                        else if (ifStmt.Else is not null) { WalkExecutable(ifStmt.Else.Statement); }
+                        continue;
+                    }
+                }
+                else if (child is WhileStatementSyntax whileStmt)
+                {
+                    var constVal = model.GetConstantValue(whileStmt.Condition);
+                    if (constVal.HasValue && constVal.Value is bool b && !b)
+                    {
+                        continue;
+                    }
+                }
+
+                if (child is InvocationExpressionSyntax inv)
+                {
+                    invocations.Add(inv);
+                    var callee = model.GetSymbolInfo(inv).Symbol as IMethodSymbol;
+                    if (callee is not null && localMethodsBySymbol.TryGetValue(callee.OriginalDefinition, out var targetNode))
+                    {
+                        EnqueueNode(targetNode);
+                    }
+                    else if (callee is null)
+                    {
+                        var invName = inv.Expression switch
+                        {
+                            MemberAccessExpressionSyntax ma => ma.Name.Identifier.ValueText,
+                            SimpleNameSyntax sn => sn.Identifier.ValueText,
+                            _ => null
+                        };
+                        if (!string.IsNullOrEmpty(invName) && localMethodsByName.TryGetValue(invName, out var fallbackNodes))
+                        {
+                            foreach (var fn in fallbackNodes)
+                            {
+                                EnqueueNode(fn);
+                            }
+                        }
+                    }
+                }
+
+                WalkExecutable(child);
+            }
+        }
+
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+            WalkExecutable(current);
+        }
+
+        return invocations;
+    }
+
+    private static ConsumerApiCandidate? TryStrictUnresolvedInvocationFallback(
+        InvocationExpressionSyntax inv,
+        SemanticModel model,
+        List<ConsumerApiCandidate> nameCandidates,
+        HashSet<string> importedNamespaces,
+        HashSet<string> staticImportedTypes,
+        HashSet<string> localMethodNames,
+        HashSet<string> localTypeNames,
+        List<ConsumerApiCandidate> allTargetCandidates)
+    {
+        var argCount = inv.ArgumentList.Arguments.Count;
+        var explicitTypeArgs = inv.Expression switch
+        {
+            MemberAccessExpressionSyntax ma when ma.Name is GenericNameSyntax g => g.TypeArgumentList.Arguments.Count,
+            GenericNameSyntax g => g.TypeArgumentList.Arguments.Count,
+            _ => (int?)null
+        };
+
+        var matches = new List<ConsumerApiCandidate>();
+        foreach (var cand in nameCandidates)
+        {
+            if (explicitTypeArgs.HasValue && explicitTypeArgs.Value != cand.TypeParameterCount)
+            {
+                continue;
+            }
+            if (!explicitTypeArgs.HasValue && cand.TypeParameterCount > 0 && cand.MaxTotalArgs == 0)
+            {
+                continue;
+            }
+
+            var declaringSimple = SimpleNameFromUid(cand.DeclaringType);
+            if (inv.Expression is MemberAccessExpressionSyntax ma)
+            {
+                var leftText = ma.Expression.ToString().Replace("global::", string.Empty, StringComparison.Ordinal);
+                var leftType = model.GetTypeInfo(ma.Expression).Type;
+
+                // If receiver resolved to a real non-error type that contradicts the candidate, never match.
+                if (leftType is not null && leftType.TypeKind != TypeKind.Error)
+                {
+                    continue;
+                }
+
+                var isStaticTypeQualifier =
+                    string.Equals(leftText, cand.DeclaringType, StringComparison.Ordinal) ||
+                    (string.Equals(leftText, declaringSimple, StringComparison.Ordinal) &&
+                     importedNamespaces.Contains(cand.Namespace) &&
+                     !localTypeNames.Contains(declaringSimple));
+
+                if (isStaticTypeQualifier)
+                {
+                    if (argCount >= cand.MinTotalArgs && argCount <= cand.MaxTotalArgs)
+                    {
+                        matches.Add(cand);
+                    }
+                }
+                else if (cand.IsExtensionMethod)
+                {
+                    var inScope = importedNamespaces.Contains(cand.Namespace) ||
+                                  staticImportedTypes.Contains(cand.DeclaringType);
+                    if (!inScope || argCount < cand.MinReceiverCallArgs || argCount > cand.MaxReceiverCallArgs)
+                    {
+                        continue;
+                    }
+
+                    // If another non-eligible candidate with the same method name and compatible arity is ALSO in scope,
+                    // refuse to guess without semantic receiver binding.
+                    var competingInScope = allTargetCandidates.Any(other =>
+                        !other.IndirectUsageEligible &&
+                        string.Equals(other.MethodName, cand.MethodName, StringComparison.Ordinal) &&
+                        other.IsExtensionMethod &&
+                        (importedNamespaces.Contains(other.Namespace) || staticImportedTypes.Contains(other.DeclaringType)) &&
+                        argCount >= other.MinReceiverCallArgs && argCount <= other.MaxReceiverCallArgs);
+                    if (competingInScope)
+                    {
+                        continue;
+                    }
+
+                    matches.Add(cand);
+                }
+            }
+            else if (inv.Expression is SimpleNameSyntax)
+            {
+                if (localMethodNames.Contains(cand.MethodName))
+                {
+                    continue;
+                }
+                if (staticImportedTypes.Contains(cand.DeclaringType) &&
+                    argCount >= cand.MinTotalArgs && argCount <= cand.MaxTotalArgs)
+                {
+                    matches.Add(cand);
+                }
+            }
+        }
+
+        return matches.Count == 1 ? matches[0] : null;
+    }
+
+    private static bool IsUnusedConsumerApiInvocation(
+        InvocationExpressionSyntax inv,
+        ConsumerApiCandidate candidate,
+        SemanticModel model,
+        CompilationUnitSyntax root)
+    {
+        // Registrations and configurations mutate the target builder/collection as their primary effect.
+        if (candidate.RelationshipKind is "registers" or "configures")
+        {
+            return false;
+        }
+
+        // Unwrap await / parenthesized expressions.
+        SyntaxNode parent = inv.Parent!;
+        while (parent is ParenthesizedExpressionSyntax or AwaitExpressionSyntax)
+        {
+            parent = parent.Parent!;
+        }
+
+        // Bare discarded statement (`WidgetFactory.Create();`) or explicit discard (`_ = WidgetFactory.Create();`).
+        if (parent is ExpressionStatementSyntax)
+        {
+            return true;
+        }
+
+        if (parent is AssignmentExpressionSyntax assign &&
+            assign.Left is IdentifierNameSyntax { Identifier.ValueText: "_" })
+        {
+            return true;
+        }
+
+        // Local variable assigned from factory (`var w = WidgetFactory.Create();`) must actually be used afterward.
+        if (parent is EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax decl })
+        {
+            var localSym = model.GetDeclaredSymbol(decl);
+            var scopeNode = decl.Ancestors().FirstOrDefault(a =>
+                a is BlockSyntax or BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax or CompilationUnitSyntax) ?? root;
+            var used = false;
+            foreach (var id in scopeNode.DescendantNodes().OfType<IdentifierNameSyntax>())
+            {
+                if (id.SpanStart <= decl.Span.End)
+                {
+                    continue;
+                }
+                if (id.Identifier.ValueText != decl.Identifier.ValueText)
+                {
+                    continue;
+                }
+                if (localSym is not null)
+                {
+                    var refSym = model.GetSymbolInfo(id).Symbol;
+                    if (refSym is null || SymbolEqualityComparer.Default.Equals(refSym, localSym))
+                    {
+                        used = true;
+                        break;
+                    }
+                }
+                else
+                {
+                    used = true;
+                    break;
+                }
+            }
+
+            if (!used)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string ComputeConsumerApiCandidatesSha256(IReadOnlyList<ConsumerApiCandidate> candidates)
+    {
+        if (candidates.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var sb = new StringBuilder();
+        foreach (var c in candidates.OrderBy(x => x.MethodIdentity, StringComparer.Ordinal))
+        {
+            sb.Append(c.MethodIdentity).Append('|')
+              .Append(c.OwningPackage).Append('|')
+              .Append(c.RelationshipScope).Append('|')
+              .Append(c.RelationshipKind).Append('|')
+              .Append(c.IndirectUsageEligible ? "1" : "0").Append('|')
+              .Append(c.RelatedSymbol ?? string.Empty).Append('\n');
+        }
+
+        return ComputeSha256Hex(sb.ToString());
+    }
+
+    private static IEnumerable<string> ExtractImportedNamespacesFromCode(string code)
+    {
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            yield break;
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var tree = CSharpSyntaxTree.ParseText(code);
+        foreach (var u in tree.GetCompilationUnitRoot().DescendantNodes().OfType<UsingDirectiveSyntax>())
+        {
+            if (u.Alias is not null) { continue; }
+            var name = u.Name?.ToString();
+            if (string.IsNullOrWhiteSpace(name)) { continue; }
+            if (u.StaticKeyword.IsKind(SyntaxKind.StaticKeyword))
+            {
+                var dot = name.LastIndexOf('.');
+                if (dot > 0)
+                {
+                    var ns = name[..dot];
+                    if (seen.Add(ns)) { yield return ns; }
+                }
+            }
+            else if (seen.Add(name))
+            {
+                yield return name;
+            }
+        }
     }
 
     // ----------------------------------------------------------------------
@@ -7830,13 +10707,47 @@ internal static class DocfxValidator
 
     private static List<ProjectInfo> ResolveOwningProjects(SampleFence sample, ValidationWorkspace ws)
     {
+        var result = new List<ProjectInfo>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void AddProject(ProjectInfo p)
+        {
+            if (seen.Add(Path.GetFullPath(p.Path)))
+            {
+                result.Add(p);
+            }
+        }
+
         var ns = ResolveSampleNamespace(sample, ws);
         if (ns is not null && ws.NamespaceProjects.TryGetValue(ns, out var projects) && projects.Count > 0)
         {
-            return projects.ToList();
+            foreach (var p in projects)
+            {
+                AddProject(p);
+            }
         }
 
-        return new List<ProjectInfo>();
+        if (result.Count > 0)
+        {
+            foreach (var importedNs in ExtractImportedNamespacesFromCode(sample.Code))
+            {
+                if (ws.NamespaceProjects.TryGetValue(importedNs, out var importedProjects))
+                {
+                    foreach (var p in importedProjects)
+                    {
+                        AddProject(p);
+                    }
+                }
+                else if (ws.CompanionNamespaceProjects.TryGetValue(importedNs, out var companionProjects))
+                {
+                    foreach (var p in companionProjects)
+                    {
+                        AddProject(p);
+                    }
+                }
+            }
+        }
+
+        return result;
     }
 
     private static string? ResolveSampleNamespace(SampleFence sample, ValidationWorkspace ws)
@@ -9932,7 +12843,8 @@ internal static class DocfxValidator
     // examples with one anchor example plus deep namespace guidance. The family is detected from
     // the public API surface — no manifest file is written into the target repository.
     private static List<SkippedFamily> DetectGenericArityFamilies(string repoRoot, string docfxWorkspace,
-        ApiModel api, ValidationWorkspace ws, Dictionary<string, string> namespacePages, Report report)
+        ApiModel api, ValidationWorkspace ws, Dictionary<string, string> namespacePages, ScopePlan scope, Report report,
+        ConsumerApiDiscoverySession? consumerApiSession = null)
     {
         var result = new List<SkippedFamily>();
 
@@ -9971,8 +12883,14 @@ internal static class DocfxValidator
             var familyId = SimpleNameFromUid(anchorUid) + "-arity";
 
             // The anchor must still carry a real, behavioral example before siblings can be skipped.
+            // Keep consumer API discovery strictly scoped: never trigger Roslyn discovery for out-of-scope families.
+            var familyInScope = !scope.ScopeRestricted ||
+                                scope.IncludesNamespace(namespaceUid) ||
+                                (scope.HasUidScope &&
+                                 (scope.SelectedUids.Contains(anchorUid) ||
+                                  coveredUids.Any(u => scope.SelectedUids.Contains(u))));
             var anchorPath = Rel(repoRoot, Path.Combine(docfxWorkspace, "api", "types", anchorUid + ".md"));
-            var anchorHasExample = AnchorHasValidExample(anchorUid, ws, api);
+            var anchorHasExample = AnchorHasValidExample(anchorUid, ws, api, familyInScope ? consumerApiSession : null);
             if (!anchorHasExample)
             {
                 report.Errors.Add(new Diagnostic("FAMILY_ANCHOR_EXAMPLE_MISSING", anchorPath, namespaceUid,
@@ -10017,7 +12935,8 @@ internal static class DocfxValidator
         return (uid[..tick], int.Parse(suffix, CultureInfo.InvariantCulture));
     }
 
-    private static bool AnchorHasValidExample(string anchorUid, ValidationWorkspace ws, ApiModel api)
+    private static bool AnchorHasValidExample(string anchorUid, ValidationWorkspace ws, ApiModel api,
+        ConsumerApiDiscoverySession? consumerApiSession = null)
     {
         var target = api.RequiredExampleTargets.FirstOrDefault(t => string.Equals(t.Uid, anchorUid, StringComparison.Ordinal));
         if (target is null)
@@ -10026,7 +12945,7 @@ internal static class DocfxValidator
         }
 
         var candidates = ws.OverwriteSections.Where(s => IsExampleCandidate(s, target)).ToList();
-        return candidates.Any(section => ValidateExampleQuality(section, target, new List<string>()).Valid);
+        return candidates.Any(section => ValidateExampleQuality(section, target, new List<string>(), consumerApiSession).Valid);
     }
 
     private static bool NamespaceExplainsFamily(string namespaceUid, string anchorUid,
@@ -10565,7 +13484,10 @@ internal static class DocfxValidator
         string RecipeSha256,
         string ExecutionTopology,
         bool ExecutionApplicable,
-        List<string> ApplicableTransports);
+        List<string> ApplicableTransports,
+        List<ConsumerApiCandidate> ConsumerApiCandidates,
+        string? ConsumerApiCandidatesSha256,
+        HashSet<string> InvokedConsumerApiIdentities);
 
     private static List<BehavioralInventoryItem> BuildBehavioralExampleInventory(
         ValidationWorkspace workspace,
@@ -10574,8 +13496,18 @@ internal static class DocfxValidator
         ScopePlan scope,
         List<ProjectPacket> packets,
         GitState gitState,
-        HashSet<string>? changedFiles)
+        HashSet<string>? changedFiles,
+        ApiModel? api = null,
+        ConsumerApiDiscoverySession? consumerApiSession = null)
     {
+        var typeTargetsByUid = new Dictionary<string, ApiTargetInfo>(StringComparer.Ordinal);
+        if (api is not null)
+        {
+            foreach (var target in api.RequiredExampleTargets.Where(t => t.Kind == ApiTargetKind.Type))
+            {
+                typeTargetsByUid.TryAdd(target.Uid, target);
+            }
+        }
         var settingsByExampleId = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
         var settingsByUidAndHash = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
         var settingsBySoleUid = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
@@ -10918,6 +13850,31 @@ internal static class DocfxValidator
 
                     var recipeSha256 = ComputeSha256Hex(recipeBuilder.ToString());
 
+                    var discoveredCandidates = new List<ConsumerApiCandidate>();
+                    string? candidatesSha256 = null;
+                    var invokedCandidateIds = new HashSet<string>(StringComparer.Ordinal);
+                    if (consumerApiSession is not null)
+                    {
+                        if (!typeTargetsByUid.TryGetValue(uidKey, out var typeTarget) &&
+                            owner.Uid is not null &&
+                            !string.IsNullOrWhiteSpace(ns) &&
+                            !string.Equals(uidKey, ns, StringComparison.Ordinal))
+                        {
+                            typeTarget = new ApiTargetInfo(uidKey, ns, ApiTargetKind.Type, SimpleNameFromUid(uidKey));
+                        }
+
+                        if (typeTarget is not null)
+                        {
+                            var discovery = consumerApiSession.DiscoverForTarget(typeTarget);
+                            if (discovery.Candidates.Count > 0)
+                            {
+                                discoveredCandidates = discovery.Candidates;
+                                candidatesSha256 = ComputeConsumerApiCandidatesSha256(discoveredCandidates);
+                                invokedCandidateIds = MatchInvokedConsumerApiCandidates(discovery, [code], directEligibleOnly: false);
+                            }
+                        }
+                    }
+
                     items.Add(new BehavioralInventoryItem(
                         ExampleId: exampleId,
                         Uid: uidKey,
@@ -10931,7 +13888,10 @@ internal static class DocfxValidator
                         RecipeSha256: recipeSha256,
                         ExecutionTopology: topology,
                         ExecutionApplicable: executionApplicable,
-                        ApplicableTransports: applicableTransports));
+                        ApplicableTransports: applicableTransports,
+                        ConsumerApiCandidates: discoveredCandidates,
+                        ConsumerApiCandidatesSha256: candidatesSha256,
+                        InvokedConsumerApiIdentities: invokedCandidateIds));
                 }
             }
 
@@ -11299,13 +14259,21 @@ internal static class DocfxValidator
             var serializedExamples = new List<object>();
             foreach (var item in inventory)
             {
+                var prevCandidatesSha = existingById.TryGetValue(item.ExampleId, out var prevForCand)
+                    ? ReadJsonString(prevForCand, "consumerApiCandidatesSha256")
+                    : null;
+                var candidatesMatch = string.IsNullOrEmpty(item.ConsumerApiCandidatesSha256)
+                    ? string.IsNullOrEmpty(prevCandidatesSha)
+                    : string.Equals(prevCandidatesSha, item.ConsumerApiCandidatesSha256, StringComparison.OrdinalIgnoreCase);
+
                 if (existingById.TryGetValue(item.ExampleId, out var prev) &&
                     string.Equals(ReadJsonString(prev, "sourceSha256"), item.SourceSha256, StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(ReadJsonString(prev, "claimSha256"), item.ClaimSha256, StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(ReadJsonString(prev, "dependencySha256"), item.DependencySha256, StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(ReadJsonString(prev, "recipeSha256"), item.RecipeSha256, StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(ReadJsonString(prev, "executionTopology"), item.ExecutionTopology, StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(NormalizeDocfxPath(ReadJsonString(prev, "file") ?? string.Empty), item.File, StringComparison.OrdinalIgnoreCase))
+                    string.Equals(NormalizeDocfxPath(ReadJsonString(prev, "file") ?? string.Empty), item.File, StringComparison.OrdinalIgnoreCase) &&
+                    candidatesMatch)
                 {
                     // Preserve still-current reviewed record while updating location/priority metadata.
                     var preserved = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(prev.GetRawText())
@@ -11313,6 +14281,12 @@ internal static class DocfxValidator
                     preserved["changedPriority"] = JsonSerializer.SerializeToElement(item.ChangedPriority);
                     preserved["startLine"] = JsonSerializer.SerializeToElement(item.StartLine);
                     preserved["applicableTransports"] = JsonSerializer.SerializeToElement(item.ApplicableTransports);
+                    if (item.ConsumerApiCandidates.Count > 0)
+                    {
+                        preserved["consumerApiCandidates"] = JsonSerializer.SerializeToElement(
+                            item.ConsumerApiCandidates.Select(c => c.ToReport()).ToList(), JsonOptions);
+                        preserved["consumerApiCandidatesSha256"] = JsonSerializer.SerializeToElement(item.ConsumerApiCandidatesSha256);
+                    }
                     serializedExamples.Add(preserved);
                 }
                 else
@@ -11349,6 +14323,10 @@ internal static class DocfxValidator
                         executionTopology = item.ExecutionTopology,
                         executionApplicable = item.ExecutionApplicable,
                         applicableTransports = item.ApplicableTransports,
+                        consumerApiCandidates = item.ConsumerApiCandidates.Count > 0
+                            ? item.ConsumerApiCandidates.Select(c => c.ToReport()).ToList()
+                            : null,
+                        consumerApiCandidatesSha256 = item.ConsumerApiCandidatesSha256,
                         documentedOperation = string.Empty,
                         consumerScenario = string.Empty,
                         authoritativeEvidence = string.Empty,
@@ -11726,6 +14704,13 @@ internal static class DocfxValidator
                     staleReasons.Add("file");
                 }
 
+                var recordedCandidatesSha = ReadJsonString(entry, "consumerApiCandidatesSha256");
+                if (!string.IsNullOrWhiteSpace(recordedCandidatesSha) &&
+                    !string.Equals(recordedCandidatesSha, inv.ConsumerApiCandidatesSha256 ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+                {
+                    staleReasons.Add("consumerApiCandidatesSha256");
+                }
+
                 if (staleReasons.Count > 0)
                 {
                     behavioralEvidenceStale++;
@@ -11764,6 +14749,39 @@ internal static class DocfxValidator
                         $"Behavioral evidence for example '{inv.ExampleId}' is missing substantive field(s): {string.Join(", ", missingFields)}.",
                         uid: inv.Uid));
                     continue;
+                }
+
+                // 2b. When applicable consumer API candidates exist for this documented type, require that
+                //     their suitability was assessed (either by invoking an established candidate in the
+                //     example or by recording why lower-level composition is intentional in authoritativeEvidence
+                //     or findings). Never attempt to deterministically judge semantic suitability.
+                if (inv.ConsumerApiCandidates.Count > 0)
+                {
+                    var unassessedGroups = new List<string>();
+                    var directGroup = inv.ConsumerApiCandidates.Where(c => c.RelationshipScope == "direct").ToList();
+                    if (directGroup.Count > 0 &&
+                        !directGroup.Any(c => inv.InvokedConsumerApiIdentities.Contains(c.MethodIdentity)) &&
+                        !HasRecordedConsumerApiAssessment(entry, directGroup))
+                    {
+                        unassessedGroups.Add($"direct consumer API candidate(s) [{string.Join(", ", directGroup.Take(5).Select(c => $"{SimpleNameFromUid(c.DeclaringType)}.{c.MethodName}"))}]");
+                    }
+
+                    var relatedGroup = inv.ConsumerApiCandidates.Where(c => c.RelationshipScope == "related").ToList();
+                    if (relatedGroup.Count > 0 &&
+                        !relatedGroup.Any(c => inv.InvokedConsumerApiIdentities.Contains(c.MethodIdentity)) &&
+                        !HasRecordedConsumerApiAssessment(entry, relatedGroup))
+                    {
+                        unassessedGroups.Add($"companion/related consumer API candidate(s) [{string.Join(", ", relatedGroup.Take(5).Select(c => $"{SimpleNameFromUid(c.DeclaringType)}.{c.MethodName}"))}]");
+                    }
+
+                    if (unassessedGroups.Count > 0)
+                    {
+                        behavioralEvidenceMissing++;
+                        report.Errors.Add(new Diagnostic("BEHAVIORAL_EVIDENCE_MISSING", inv.File, NamespaceFromUid(inv.Uid),
+                            $"Behavioral review for example '{inv.ExampleId}' did not assess discovered {string.Join(" and ", unassessedGroups)}. Adopt a suitable established public consumer API or record why lower-level composition is intentional in 'authoritativeEvidence' or 'findings'.",
+                            uid: inv.Uid));
+                        continue;
+                    }
                 }
 
                 // 3. Enforce execution topology obligations.
@@ -11928,6 +14946,136 @@ internal static class DocfxValidator
         var trimmed = observation.Trim();
         return Regex.IsMatch(trimmed,
             @"(?i)^(?:(?:the\s+)?(?:process|command|script|example|run|execution|transport|native|docker|cached(?:\s+transport)?)\s+(?:exited|completed|succeeded|passed|returned|was\s+verified|is\s+verified|is\s+green)(?:\s+(?:with\s+)?(?:exit\s*code\s*0|code\s*0|successfully|cleanly|ok|without\s+errors?))?|(?:exit\s*code\s*[:=]?\s*0)|(?:(?:native|docker|both)\s+(?:and\s+(?:native|docker)\s+)?(?:transport(?:s)?\s+)?(?:verified|passed|green|cached))|(?:cached\s+(?:native|docker|transport)\s+(?:verification|status)\s+(?:is\s+)?(?:verified|green|passed)))[.!]?$");
+    }
+
+    private static bool HasRecordedConsumerApiAssessment(
+        JsonElement entry,
+        IReadOnlyList<ConsumerApiCandidate> candidates)
+    {
+        var narrativeParts = new List<string>();
+        var authEvidence = ReadJsonString(entry, "authoritativeEvidence");
+        if (!string.IsNullOrWhiteSpace(authEvidence))
+        {
+            narrativeParts.Add(authEvidence.Trim());
+        }
+
+        var assessmentField = ReadJsonString(entry, "consumerApiAssessment");
+        if (!string.IsNullOrWhiteSpace(assessmentField))
+        {
+            narrativeParts.Add(assessmentField.Trim());
+        }
+
+        if (entry.TryGetProperty("findings", out var findingsEl) && findingsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in findingsEl.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) { continue; }
+                var isResolved = (item.TryGetProperty("resolved", out var resEl) && resEl.ValueKind == JsonValueKind.True) ||
+                                 ReadJsonString(item, "status")?.Trim().ToLowerInvariant() is "resolved" or "repaired" or "already-resolved" or "inapplicable";
+                if (!isResolved) { continue; }
+
+                var itemParts = new List<string>();
+                foreach (var propName in new[] { "id", "summary", "description", "resolution", "rationale", "evidence", "notes", "reason", "message" })
+                {
+                    var val = ReadJsonString(item, propName);
+                    if (!string.IsNullOrWhiteSpace(val))
+                    {
+                        itemParts.Add(val.Trim());
+                    }
+                }
+
+                var combinedItem = string.Join(" ", itemParts);
+                if (combinedItem.Length > 0)
+                {
+                    narrativeParts.Add(combinedItem);
+                    if (ReferencesAnyCandidate(combinedItem, candidates) &&
+                        HasSubstantiveAssessmentRationale(combinedItem, candidates))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        var combined = string.Join(" ", narrativeParts);
+        return ReferencesAnyCandidate(combined, candidates) &&
+               HasSubstantiveAssessmentRationale(combined, candidates);
+    }
+
+    private static bool ReferencesAnyCandidate(string text, IReadOnlyList<ConsumerApiCandidate> candidates)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        foreach (var c in candidates)
+        {
+            if (text.Contains(c.MethodIdentity, StringComparison.OrdinalIgnoreCase) ||
+                ContainsCaseInsensitiveIdentifier(text, c.MethodName) ||
+                ContainsCaseInsensitiveIdentifier(text, SimpleNameFromUid(c.DeclaringType)))
+            {
+                return true;
+            }
+
+            var sourcePath = c.SourceLocation;
+            var colon = sourcePath.LastIndexOf(':');
+            if (colon > 0) { sourcePath = sourcePath[..colon]; }
+            var fileName = Path.GetFileName(sourcePath);
+            if (!string.IsNullOrEmpty(fileName) &&
+                text.Contains(fileName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ContainsCaseInsensitiveIdentifier(string text, string identifier)
+    {
+        if (string.IsNullOrEmpty(identifier))
+        {
+            return false;
+        }
+
+        var idx = 0;
+        while ((idx = text.IndexOf(identifier, idx, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            var beforeOk = idx == 0 || !(char.IsLetterOrDigit(text[idx - 1]) || text[idx - 1] == '_');
+            var afterIdx = idx + identifier.Length;
+            var afterOk = afterIdx >= text.Length || !(char.IsLetterOrDigit(text[afterIdx]) || text[afterIdx] == '_');
+            if (beforeOk && afterOk)
+            {
+                return true;
+            }
+            idx += identifier.Length;
+        }
+        return false;
+    }
+
+    private static bool HasSubstantiveAssessmentRationale(string text, IReadOnlyList<ConsumerApiCandidate> candidates)
+    {
+        if (!IsSubstantiveBehavioralText(text, 20))
+        {
+            return false;
+        }
+
+        var stripped = Regex.Replace(text, @"(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+(?::\d+)?", " ");
+        foreach (var c in candidates)
+        {
+            stripped = stripped.Replace(c.MethodIdentity, " ", StringComparison.OrdinalIgnoreCase);
+            stripped = stripped.Replace(c.DeclaringType, " ", StringComparison.OrdinalIgnoreCase);
+            stripped = stripped.Replace(SimpleNameFromUid(c.DeclaringType), " ", StringComparison.OrdinalIgnoreCase);
+            stripped = stripped.Replace(c.MethodName, " ", StringComparison.OrdinalIgnoreCase);
+            stripped = stripped.Replace(c.OwningPackage, " ", StringComparison.OrdinalIgnoreCase);
+        }
+
+        var words = Regex.Matches(stripped, @"\b[A-Za-z]{2,}\b")
+            .Select(m => m.Value)
+            .Where(w => !Regex.IsMatch(w, @"^(?:todo|tbd|na|none|ok|pass|passed|verified|green|cached|lgtm|src|cs|csproj)$", RegexOptions.IgnoreCase))
+            .ToList();
+        return words.Count >= 4;
     }
 
     // Safe structured overwrite writer: accepts an authored UID, mapping kind, prose, and C# fence,
@@ -12300,6 +15448,11 @@ internal static class DocfxValidator
             allowed.Add(ProcessPermission.DocfxBuild);
         }
 
+        if (options.RunActionInventory || options.BuildApiModel || options.ValidateSamples)
+        {
+            allowed.Add(ProcessPermission.MsBuildEval);
+        }
+
         if (options.SearchExamples)
         {
             allowed.Add(ProcessPermission.GitHubSearch);
@@ -12335,6 +15488,7 @@ internal static class DocfxValidator
         ProcessPermission.SampleCompile => "--validate-samples",
         ProcessPermission.DocfxBuild => "--verify-docfx-build",
         ProcessPermission.GitHubSearch => "--search-examples",
+        ProcessPermission.MsBuildEval => "--run-action-inventory, --build-api-model, or --validate-samples",
         _ => "an explicit build option"
     };
 
@@ -12901,6 +16055,7 @@ internal static class DocfxValidator
             e.Code is not "EXTENSION_OWNER_AMBIGUOUS" &&
             !IsExampleQualityDiagnostic(e)));
         AppendRequiredExampleDiagnostics(sb, report.Errors.Where(IsExampleQualityDiagnostic), report.PackageIds);
+        AppendConsumerApiCandidates(sb, report.ConsumerApiCandidates);
         AppendGitHubExampleSources(sb, report.PackageIds, report.ExampleSearchSnippets);
         AppendDiagnostics(sb, "Sample Compilation Repairs", report.Errors.Where(e =>
             e.Code is "SAMPLE_COMPILE_FAILED" or "SAMPLE_CONTEXT_INVALID" or "SAMPLE_SKIP_REASON_MISSING" or "SAMPLE_SKIP_REASON_INSUFFICIENT" or "SAMPLE_SKIP_NOT_ALLOWLISTED" or "FAIL_NEW_SKIP_MARKER_INTRODUCED" or "SAMPLE_STRUCTURE_INVALID" or "SKIP_ALLOWLIST_INVALID"));
@@ -12937,6 +16092,33 @@ internal static class DocfxValidator
         sb.AppendLine("- [ ] Final validation command and exit code are reported.");
 
         return sb.ToString();
+    }
+
+    private static void AppendConsumerApiCandidates(StringBuilder sb, List<TargetConsumerApiReport>? targets)
+    {
+        if (targets is null || targets.Count == 0)
+        {
+            return;
+        }
+
+        sb.AppendLine("## Related Consumer API Candidates");
+        sb.AppendLine();
+        sb.AppendLine("Assess candidate suitability during behavioral review; do not assume every candidate fits every consumer scenario. Adopt a suitable established public consumer API or record why lower-level composition is intentional in the behavioral ledger (`authoritativeEvidence` or `findings`).");
+        sb.AppendLine();
+
+        foreach (var target in targets)
+        {
+            sb.AppendLine($"### `{target.Uid}`");
+            sb.AppendLine();
+            sb.AppendLine("| Scope | Kind | Method identity | Package | Source | Evidence |");
+            sb.AppendLine("|---|---|---|---|---|---|");
+            foreach (var c in target.Candidates)
+            {
+                var scopeLabel = c.IndirectUsageEligible ? $"{c.RelationshipScope} (indirect-eligible)" : c.RelationshipScope;
+                sb.AppendLine($"| {EscapeTable(scopeLabel)} | `{EscapeTable(c.RelationshipKind)}` | `{EscapeTable(c.MethodIdentity)}` | `{EscapeTable(c.OwningPackage)}` | `{EscapeTable(c.SourceLocation)}` | {EscapeTable(c.Evidence)} |");
+            }
+            sb.AppendLine();
+        }
     }
 
     private static void AppendGitHubExampleSources(StringBuilder sb, List<string> packageIds, List<string> searchSnippets)
@@ -13757,6 +16939,7 @@ internal static class DocfxValidator
     {
         NoBuild,
         Git,
+        MsBuildEval,
         BuildApiModel,
         SampleCompile,
         DocfxBuild,
@@ -13805,6 +16988,8 @@ internal static class DocfxValidator
         public required List<OverwriteSection> OverwriteSections { get; init; }
         public required List<ApprovedSkipEntry> SkipAllowlistEntries { get; init; }
         public Dictionary<string, List<ProjectInfo>> NamespaceProjects { get; } =
+            new(StringComparer.Ordinal);
+        public Dictionary<string, List<ProjectInfo>> CompanionNamespaceProjects { get; } =
             new(StringComparer.Ordinal);
         public Dictionary<string, List<BaselineSkipMarker>> BaselineSkipMarkersByFile { get; } =
             new(StringComparer.OrdinalIgnoreCase);
@@ -14056,6 +17241,33 @@ internal sealed class Report
     public List<SkipMarkerReport> SkipMarkers { get; set; } = new();
     public List<string> PackageIds { get; set; } = new();
     public List<string> ExampleSearchSnippets { get; set; } = new();
+    public List<TargetConsumerApiReport>? ConsumerApiCandidates { get; set; }
+}
+
+internal sealed class TargetConsumerApiReport
+{
+    public string Uid { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string? OwningPackage { get; set; }
+    public List<ConsumerApiCandidateReport> Candidates { get; set; } = new();
+}
+
+internal sealed class ConsumerApiCandidateReport
+{
+    public string MethodIdentity { get; set; } = string.Empty;
+    public string DeclaringType { get; set; } = string.Empty;
+    public string Namespace { get; set; } = string.Empty;
+    public string MethodName { get; set; } = string.Empty;
+    public bool IsExtensionMethod { get; set; }
+    public string? ExtendedType { get; set; }
+    public string OwningPackage { get; set; } = string.Empty;
+    public string OwningProject { get; set; } = string.Empty;
+    public string SourceLocation { get; set; } = string.Empty;
+    public string RelationshipScope { get; set; } = string.Empty;
+    public string RelationshipKind { get; set; } = string.Empty;
+    public bool IndirectUsageEligible { get; set; }
+    public string? RelatedSymbol { get; set; }
+    public string Evidence { get; set; } = string.Empty;
 }
 
 internal sealed class SkipMarkerReport
