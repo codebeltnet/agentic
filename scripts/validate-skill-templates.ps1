@@ -3900,6 +3900,10 @@ if ($Full -and $Suite -in @('All', 'Docfx')) {
             Name = 'DocFX CLI reporting preserves text, JSON, and completion diagnostics'
             Path = Join-Path $PSScriptRoot 'tests/test-docfx-reporting.ps1'
         }
+        [pscustomobject]@{
+            Name = 'DocFX modular unit characterization suite and file-based app #:include cache invalidation pass'
+            Path = Join-Path $PSScriptRoot 'tests/test-docfx-unit.ps1'
+        }
     )
 
     foreach ($docfxScriptResult in $docfxScriptResults) {
