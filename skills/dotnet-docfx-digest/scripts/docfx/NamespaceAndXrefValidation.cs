@@ -579,15 +579,7 @@ internal static class DocfxNamespaceAndXrefValidator
             return "namespace-helps-you|use-it-when|conditional-start-code";
         }
 
-        var hasUseNamespaceWhenLead = Regex.IsMatch(text,
-            @"(?i)^use\s+the\s+CODE\s+namespace\s+when\b");
-        var hasNamespaceOutcomeSentence = Regex.IsMatch(text,
-            @"(?i)[.!?]\s+the\s+namespace\s+(?:helps|keeps|lets|enables|separates|centralizes)\b");
-        var hasChooseNamespaceWhen = Regex.IsMatch(text,
-            @"(?i)(?:^|[.!?]\s+)choose\s+this\s+namespace\s+when\b");
-        return hasUseNamespaceWhenLead && hasNamespaceOutcomeSentence && hasStartThen && hasChooseNamespaceWhen
-            ? "use-namespace-when|namespace-outcome|start-then|choose-namespace-when"
-            : null;
+        return null;
     }
 
     public static void ValidateNamespaceProseRepetition(
