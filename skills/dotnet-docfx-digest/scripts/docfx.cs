@@ -2165,7 +2165,7 @@ internal static class DocfxValidator
                 ? "docfx-default-framework"
                 : "all-target-frameworks";
         report.Summary.RequestedFramework = options.Framework;
-        WritePhase(options, report, "docfx config", phaseTimer.Elapsed);
+        DocfxCliReport.WritePhase(options.Json, report, "docfx config", phaseTimer.Elapsed);
 
         // No-build layout validation: confirm the overwrite directory split without compiling.
         ValidateApiOverwriteLayout(repoRoot, docfxPath, docfxWorkspace, report);
@@ -2196,7 +2196,7 @@ internal static class DocfxValidator
         // 4. Discover DocFX metadata projects from the active docfx.json (no build required).
         phaseTimer.Restart();
         var projects = DiscoverProjects(docfxPath, docfxWorkspace, report, out var metadataGroups);
-        WritePhase(options, report, "project discovery", phaseTimer.Elapsed);
+        DocfxCliReport.WritePhase(options.Json, report, "project discovery", phaseTimer.Elapsed);
         if (projects.Count == 0)
         {
             return Emit(options, report, ExitCode.PublicApiDiscoveryFailed, "Project discovery failed.");
@@ -2234,7 +2234,7 @@ internal static class DocfxValidator
 
         workspace.SkipAllowlistEntries.AddRange(LoadApprovedSkipEntries(repoRoot, docfxWorkspace, report));
 
-        WritePhase(options, report, "markdown discovery", phaseTimer.Elapsed,
+        DocfxCliReport.WritePhase(options.Json, report, "markdown discovery", phaseTimer.Elapsed,
             $"{markdownFiles.Count} file(s)");
 
         CancellationTokenSource? concurrentDocfxCancellation = null;
@@ -2298,7 +2298,7 @@ internal static class DocfxValidator
 
             report.Summary.ApiModelSource = "build-backed";
             apiModelSource = ApiModelSource.BuildBacked;
-            WritePhase(options, report, "api model", phaseTimer.Elapsed, "build-backed");
+            DocfxCliReport.WritePhase(options.Json, report, "api model", phaseTimer.Elapsed, "build-backed");
 
             if (api.Namespaces.Count == 0)
             {
@@ -2330,7 +2330,7 @@ internal static class DocfxValidator
             {
                 report.Summary.DiscoveredFrameworks = noBuildEvaluatedFrameworks;
             }
-            WritePhase(options, report, "api model", phaseTimer.Elapsed, report.Summary.ApiModelSource);
+            DocfxCliReport.WritePhase(options.Json, report, "api model", phaseTimer.Elapsed, report.Summary.ApiModelSource);
 
             if (api.Namespaces.Count == 0)
             {
@@ -2403,7 +2403,7 @@ internal static class DocfxValidator
             report.Summary.SelectedUids = scope.CanonicalSelectors.ToList();
         }
 
-        WritePhase(options, report, "project scope", phaseTimer.Elapsed,
+        DocfxCliReport.WritePhase(options.Json, report, "project scope", phaseTimer.Elapsed,
             $"{scope.Mode} ({scope.ScopeKind}); {packets.Count(p => p.Selected)}/{packets.Count} packet(s)" +
             (scope.HasUidScope ? $"; {scope.CanonicalSelectors.Count} selector(s)" : string.Empty));
 
@@ -2413,7 +2413,7 @@ internal static class DocfxValidator
             ? markdownFiles.Where(f => scope.IncludesMarkdownFile(repoRoot, f, workspace)).ToList()
             : markdownFiles;
         ValidateDocumentationEncoding(repoRoot, encodingFiles, report);
-        WritePhase(options, report, "encoding validation", phaseTimer.Elapsed);
+        DocfxCliReport.WritePhase(options.Json, report, "encoding validation", phaseTimer.Elapsed);
 
         // Append-only packet selection status on stderr keeps the single-document JSON stdout clean
         // while still giving a live view of which project packet is active (Phase 11 heartbeats).
@@ -2459,7 +2459,7 @@ internal static class DocfxValidator
 
         ValidateNamespaceProseRepetition(proseFingerprints, report);
 
-        WritePhase(options, report, "namespace validation", phaseTimer.Elapsed);
+        DocfxCliReport.WritePhase(options.Json, report, "namespace validation", phaseTimer.Elapsed);
 
         // 7b. Detect xref member/method links that render as broken links outside a DocFX build.
         //     Cross-reference validation runs across the shared documentation surface so links remain intact.
@@ -2470,12 +2470,12 @@ internal static class DocfxValidator
             ? markdownFiles.Where(f => scope.IncludesMarkdownFile(repoRoot, f, workspace)).ToList()
             : markdownFiles;
         ValidateApiIncludePlacement(repoRoot, docfxWorkspace, includeCheckFiles, workspace, report);
-        WritePhase(options, report, "xref link validation", phaseTimer.Elapsed);
+        DocfxCliReport.WritePhase(options.Json, report, "xref link validation", phaseTimer.Elapsed);
 
         // 8. Verify mandatory examples exist before compiling the examples that were found.
         phaseTimer.Restart();
         ValidateRequiredExamples(repoRoot, docfxWorkspace, allOverwriteSections, api, options, changedFiles, scope, workspace.NamespaceProjects, consumerApiSession, report);
-        WritePhase(options, report, "required example validation", phaseTimer.Elapsed);
+        DocfxCliReport.WritePhase(options.Json, report, "required example validation", phaseTimer.Elapsed);
 
         // 8b. Expose compact consumer API candidate inventory for in-scope type targets without expanding scope.
         var eagerCandidateInventory = scope.HasUidScope || scope.ScopeRestricted || options.RequiresBehavioralReview ||
@@ -2548,7 +2548,7 @@ internal static class DocfxValidator
         }
         if (consumerApiSession.TargetsAnalyzed > 0 || eagerCandidateInventory)
         {
-            WritePhase(options, report, "consumer api discovery", phaseTimer.Elapsed,
+            DocfxCliReport.WritePhase(options.Json, report, "consumer api discovery", phaseTimer.Elapsed,
                 $"{consumerApiSession.TargetsAnalyzed} target(s), {consumerApiSession.ProjectsInspected.Count} project(s), {consumerApiSession.FilesParsed.Count} file(s) parsed, {discoveredTargetReports.Sum(r => r.Candidates.Count)} candidate(s)");
         }
 
@@ -2585,7 +2585,7 @@ internal static class DocfxValidator
         }
         else
         {
-            WriteSkippedPhase(options, report, "sample validation", "pass --validate-samples to compile");
+            DocfxCliReport.WriteSkippedPhase(options.Json, report, "sample validation", "pass --validate-samples to compile");
         }
 
         // Optional DocFX build verification happens in a temp copy so generated output never lands in the working tree.
@@ -2595,7 +2595,7 @@ internal static class DocfxValidator
                 ? VerifyDocfxBuild(repoRoot, docfxPath, hasStrongNameKey, CancellationToken.None)
                 : concurrentDocfxTask.GetAwaiter().GetResult();
             MergeDocfxVerification(result, docfxPath, report);
-            WritePhase(options, report, "docfx build verification", result.Elapsed,
+            DocfxCliReport.WritePhase(options.Json, report, "docfx build verification", result.Elapsed,
                 concurrentDocfxTask is null ? "sequential" : "concurrent lane");
             concurrentDocfxCancellation?.Dispose();
         }
@@ -2605,7 +2605,7 @@ internal static class DocfxValidator
         {
             phaseTimer.Restart();
             SearchGitHubForExamples(report.PackageIds, report);
-            WritePhase(options, report, "github example search", phaseTimer.Elapsed);
+            DocfxCliReport.WritePhase(options.Json, report, "github example search", phaseTimer.Elapsed);
         }
 
         // 10. Optional generated-metadata cleanup. Opt-in only, and only after the API model has
@@ -2614,7 +2614,7 @@ internal static class DocfxValidator
         {
             phaseTimer.Restart();
             CleanupGeneratedMetadata(repoRoot, docfxPath, docfxWorkspace, options, report);
-            WritePhase(options, report, "generated metadata cleanup", phaseTimer.Elapsed);
+            DocfxCliReport.WritePhase(options.Json, report, "generated metadata cleanup", phaseTimer.Elapsed);
         }
 
         // 11. Produce report and return a deterministic exit code.
@@ -2649,7 +2649,7 @@ internal static class DocfxValidator
                 report.Summary.BehaviorReviewRequired = true;
                 report.Summary.ExamplesInScope = behavioralInventory.Count;
             }
-            WritePhase(options, report, "behavioral review accounting", phaseTimer.Elapsed,
+            DocfxCliReport.WritePhase(options.Json, report, "behavioral review accounting", phaseTimer.Elapsed,
                 $"{behavioralInventory.Count} example(s) in scope");
         }
         else
@@ -10462,10 +10462,10 @@ internal static class DocfxValidator
             samples.Add(fenceInfo.Sample);
         }
 
-        WritePhase(options, report, "sample extraction", phaseTimer.Elapsed, $"{samples.Count} fence(s)");
+        DocfxCliReport.WritePhase(options.Json, report, "sample extraction", phaseTimer.Elapsed, $"{samples.Count} fence(s)");
         if (samples.Count == 0)
         {
-            WriteSkippedPhase(options, report, "sample validation", "no C# samples found");
+            DocfxCliReport.WriteSkippedPhase(options.Json, report, "sample validation", "no C# samples found");
             return;
         }
 
@@ -10551,7 +10551,7 @@ internal static class DocfxValidator
 
         if (toCompile.Count == 0)
         {
-            WriteSkippedPhase(options, report, "sample validation", "no compilable samples");
+            DocfxCliReport.WriteSkippedPhase(options.Json, report, "sample validation", "no compilable samples");
             return;
         }
 
@@ -10588,7 +10588,7 @@ internal static class DocfxValidator
         {
             var parallelism = GetSampleValidationParallelism(options, defaultParallelism);
             var workerCount = Math.Min(parallelism, toCompile.Count);
-            WritePhaseStart(options, "sample validation", workerCount, toCompile.Count);
+            DocfxCliReport.WritePhaseStart(options.Json, "sample validation", workerCount, toCompile.Count);
             phaseTimer.Restart();
 
             // Results are stored in a pre-sized indexed array to guarantee deterministic
@@ -10712,7 +10712,7 @@ internal static class DocfxValidator
                 results[worker.OriginalIndex] = new SampleCompileResult(ok, diagnostics, batchResult.ExitCode);
             }
 
-            WritePhase(options, report, "sample validation", phaseTimer.Elapsed,
+            DocfxCliReport.WritePhase(options.Json, report, "sample validation", phaseTimer.Elapsed,
                 $"1 batch, {groups.Count} reference set(s), {toCompile.Count} sample(s), max {parallelism} worker(s)");
 
             // 4. Merge results in original sample order for deterministic diagnostics.
@@ -11148,33 +11148,6 @@ internal static class DocfxValidator
             "Single" or "SingleOrDefault" or "Skip" or "SkipLast" or "SkipWhile" or "Sum" or "Take" or
             "TakeLast" or "TakeWhile" or "ThenBy" or "ThenByDescending" or "ToArray" or "ToDictionary" or
             "ToHashSet" or "ToList" or "ToLookup" or "Union" or "Where" or "Zip";
-    }
-
-    private static void WritePhase(Options options, Report report, string name, TimeSpan elapsed, string? detail = null)
-    {
-        report.Summary.Phases.Add(new PhaseTiming(name, Math.Round(elapsed.TotalSeconds, 2), detail));
-        if (!options.Json)
-        {
-            var suffix = string.IsNullOrEmpty(detail) ? string.Empty : $" {detail}";
-            Console.WriteLine($"  [phase] {name}: {elapsed.TotalSeconds:F2}s{suffix}");
-        }
-    }
-
-    private static void WriteSkippedPhase(Options options, Report report, string name, string reason)
-    {
-        report.Summary.Phases.Add(new PhaseTiming(name, 0, reason));
-        if (!options.Json)
-        {
-            Console.WriteLine($"  [phase] {name}: skipped ({reason})");
-        }
-    }
-
-    private static void WritePhaseStart(Options options, string name, int workers, int count)
-    {
-        if (!options.Json)
-        {
-            Console.WriteLine($"  [phase] {name}: {count} sample(s), {workers} worker(s)");
-        }
     }
 
     private static List<SampleFence> ExtractFences(string mdFile)
@@ -17191,6 +17164,33 @@ internal static class DocfxValidator
 
 internal static class DocfxCliReport
 {
+    public static void WritePhase(bool json, Report report, string name, TimeSpan elapsed, string? detail = null)
+    {
+        report.Summary.Phases.Add(new PhaseTiming(name, Math.Round(elapsed.TotalSeconds, 2), detail));
+        if (!json)
+        {
+            var suffix = string.IsNullOrEmpty(detail) ? string.Empty : $" {detail}";
+            Console.WriteLine($"  [phase] {name}: {elapsed.TotalSeconds:F2}s{suffix}");
+        }
+    }
+
+    public static void WriteSkippedPhase(bool json, Report report, string name, string reason)
+    {
+        report.Summary.Phases.Add(new PhaseTiming(name, 0, reason));
+        if (!json)
+        {
+            Console.WriteLine($"  [phase] {name}: skipped ({reason})");
+        }
+    }
+
+    public static void WritePhaseStart(bool json, string name, int workers, int count)
+    {
+        if (!json)
+        {
+            Console.WriteLine($"  [phase] {name}: {count} sample(s), {workers} worker(s)");
+        }
+    }
+
     public static void Write(Report report, bool json, string scriptId, string consoleMessage,
         JsonSerializerOptions jsonOptions)
     {

@@ -92,7 +92,55 @@ Equal("docs/widget.md", diagnostic.GetProperty("path").GetString(), "JSON diagno
 Equal("Demo.Widget", diagnostic.GetProperty("uid").GetString(), "JSON diagnostic UID");
 Equal(false, diagnostic.TryGetProperty("symbol", out _), "JSON omits null fields");
 Equal(failureExit, jsonExit, "JSON failure exit");
+VerifyPhaseReporting();
 Console.WriteLine("DocFX CLI reporting unit tests passed.");
+
+void VerifyPhaseReporting()
+{
+    var reporter = app.GetType("DocfxCliReport", throwOnError: true)!;
+    foreach (var jsonMode in new[] { false, true })
+    {
+        var report = Activator.CreateInstance(reportType)!;
+        using var output = new StringWriter(CultureInfo.InvariantCulture) { NewLine = "\n" };
+        var original = Console.Out;
+        try
+        {
+            Console.SetOut(output);
+            InvokePhase("WritePhase", [report, "config", TimeSpan.FromMilliseconds(1234), null]);
+            InvokePhase("WritePhase", [report, "discovery", TimeSpan.FromMilliseconds(1278), "2 projects"]);
+            InvokePhase("WriteSkippedPhase", [report, "build", "disabled"]);
+            InvokePhase("WritePhaseStart", ["samples", 2, 5]);
+        }
+        finally
+        {
+            Console.SetOut(original);
+        }
+
+        const string expectedProgress = "  [phase] config: 1.23s\n  [phase] discovery: 1.28s 2 projects\n"
+            + "  [phase] build: skipped (disabled)\n  [phase] samples: 5 sample(s), 2 worker(s)\n";
+        Equal(jsonMode ? "" : expectedProgress, output.ToString(), $"phase output with JSON={jsonMode}");
+        var summary = reportType.GetProperty("Summary")!.GetValue(report)!;
+        var phases = ((IEnumerable)summary.GetType().GetProperty("Phases")!.GetValue(summary)!).Cast<object>().ToArray();
+        Equal(3, phases.Length, "completed and skipped phases only");
+        AssertPhase(phases[0], "config", 1.23, null);
+        AssertPhase(phases[1], "discovery", 1.28, "2 projects");
+        AssertPhase(phases[2], "build", 0, "disabled");
+
+        void InvokePhase(string name, object?[] arguments)
+        {
+            var method = reporter.GetMethod(name, BindingFlags.Static | BindingFlags.Public)!;
+            method.Invoke(null, [jsonMode, .. arguments]);
+        }
+    }
+}
+
+static void AssertPhase(object phase, string name, double seconds, string? detail)
+{
+    var type = phase.GetType();
+    Equal(name, (string?)type.GetProperty("Name")!.GetValue(phase), "phase name");
+    Equal(seconds, (double)type.GetProperty("Seconds")!.GetValue(phase)!, name + " seconds");
+    Equal(detail, (string?)type.GetProperty("Detail")!.GetValue(phase), name + " detail");
+}
 
 (string Output, int ExitCode) Render(bool gates = false, bool json = false, string exitName = "Success",
     Action<object, object, object>? arrange = null)
