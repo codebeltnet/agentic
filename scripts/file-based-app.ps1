@@ -150,6 +150,99 @@ function Remove-StaleFileBasedAppRevisions {
         ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
+function Get-FileBasedAppIncludedFiles {
+    param([Parameter(Mandatory = $true)][string]$SourcePath)
+
+    $sourceDirectory = Split-Path -Parent $SourcePath
+    $patterns = [System.Collections.Generic.List[string]]::new()
+    foreach ($line in [System.IO.File]::ReadLines($SourcePath)) {
+        $trimmed = $line.Trim()
+        if ($trimmed.Length -eq 0 -or $trimmed.StartsWith('//', [System.StringComparison]::Ordinal) -or $trimmed.StartsWith('#!', [System.StringComparison]::Ordinal)) {
+            continue
+        }
+        if (-not $trimmed.StartsWith('#:', [System.StringComparison]::Ordinal)) {
+            break
+        }
+        if ($trimmed -match '^#:include\s+(.+)$') {
+            $pattern = $Matches[1].Trim().Trim('"', "'")
+            if (-not [string]::IsNullOrWhiteSpace($pattern)) {
+                $patterns.Add($pattern)
+            }
+        }
+    }
+
+    if ($patterns.Count -eq 0) {
+        return @()
+    }
+
+    $resolved = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($pattern in $patterns) {
+        $normalized = $pattern.Replace('\', '/')
+        if ($normalized.Contains('*') -or $normalized.Contains('?')) {
+            $segments = $normalized -split '/'
+            $prefixSegments = [System.Collections.Generic.List[string]]::new()
+            foreach ($segment in $segments) {
+                if ($segment.Contains('*') -or $segment.Contains('?')) {
+                    break
+                }
+                $prefixSegments.Add($segment)
+            }
+            $searchRoot = if ($prefixSegments.Count -gt 0) {
+                Join-Path $sourceDirectory ($prefixSegments -join [System.IO.Path]::DirectorySeparatorChar)
+            } else {
+                $sourceDirectory
+            }
+            if (-not (Test-Path -LiteralPath $searchRoot -PathType Container)) {
+                continue
+            }
+            $regexPattern = '^' + [regex]::Escape($normalized) + '$'
+            $regexPattern = $regexPattern.Replace('\*\*/', '(?:.+/)?').Replace('\*\*', '.*').Replace('\*', '[^/]*').Replace('\?', '[^/]')
+            $regex = [regex]::new($regexPattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+            $recursive = $normalized.Contains('**') -or ($segments.Length -gt ($prefixSegments.Count + 1))
+            $files = if ($recursive) {
+                Get-ChildItem -LiteralPath $searchRoot -Recurse -File -ErrorAction SilentlyContinue
+            } else {
+                Get-ChildItem -LiteralPath $searchRoot -File -ErrorAction SilentlyContinue
+            }
+            foreach ($file in $files) {
+                $rel = [System.IO.Path]::GetRelativePath($sourceDirectory, $file.FullName).Replace('\', '/')
+                if ($regex.IsMatch($rel)) {
+                    [void]$resolved.Add($file.FullName)
+                }
+            }
+        } else {
+            $candidate = [System.IO.Path]::GetFullPath((Join-Path $sourceDirectory $pattern))
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+                [void]$resolved.Add($candidate)
+            }
+        }
+    }
+
+    return @($resolved | Sort-Object { [System.IO.Path]::GetRelativePath($sourceDirectory, $_).Replace('\', '/') })
+}
+
+function Get-FileBasedAppSourceHash {
+    param([Parameter(Mandatory = $true)][string]$SourcePath)
+
+    $entryHash = (Get-FileHash -LiteralPath $SourcePath -Algorithm SHA256).Hash
+    $includedFiles = @(Get-FileBasedAppIncludedFiles -SourcePath $SourcePath)
+    if ($includedFiles.Count -eq 0) {
+        return $entryHash
+    }
+
+    $sourceDirectory = Split-Path -Parent $SourcePath
+    $builder = [System.Text.StringBuilder]::new()
+    [void]$builder.Append($entryHash)
+    foreach ($included in $includedFiles) {
+        $rel = [System.IO.Path]::GetRelativePath($sourceDirectory, $included).Replace('\', '/')
+        $hash = (Get-FileHash -LiteralPath $included -Algorithm SHA256).Hash
+        [void]$builder.Append("`n").Append($rel).Append('=').Append($hash)
+    }
+
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($builder.ToString())
+    return [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes))
+}
+
 function Get-FileBasedAppCommand {
     <#
     .SYNOPSIS
@@ -175,7 +268,8 @@ function Get-FileBasedAppCommand {
         return (Get-FileBasedAppFallbackCommand -SourcePath $SourcePath)
     }
 
-    $cacheKey = $source + '|' + (Get-FileBasedAppSdkVersion)
+    $sourceHash = Get-FileBasedAppSourceHash -SourcePath $source
+    $cacheKey = $source + '|' + $sourceHash + '|' + (Get-FileBasedAppSdkVersion)
     if ($script:FileBasedAppCache.ContainsKey($cacheKey)) {
         return $script:FileBasedAppCache[$cacheKey]
     }
@@ -185,7 +279,7 @@ function Get-FileBasedAppCommand {
     try {
         $assemblyName = [System.IO.Path]::GetFileNameWithoutExtension($source) + '.dll'
         $sdkTag = [regex]::Replace((Get-FileBasedAppSdkVersion), '[^A-Za-z0-9._-]', '_')
-        $revision = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash + '-' + $sdkTag
+        $revision = $sourceHash + '-' + $sdkTag
         $appDirectory = Join-Path (Get-FileBasedAppCacheRoot) ([System.IO.Path]::GetFileNameWithoutExtension($source))
         $revisionDirectory = Join-Path $appDirectory $revision
 
