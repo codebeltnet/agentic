@@ -68,6 +68,8 @@ The scheduler reads every suite from `.github/workflows/validate-skill-templates
 
 CI runs the complete validation set in 14 independent jobs with a five-minute budget per job. Template checks, PR workflow regressions, package preparation, runner regressions, and DocFX have separate jobs; runner conformance is split by transport and integrity tests by phase. Every job uses isolated temporary fixtures, and the existing `validate-skill-templates` required check passes only when every job succeeds. New commits cancel obsolete runs for the same pull request. Each job records its elapsed time in the Actions summary. For focused local validation, `-Suite Templates`, `-Suite Pr`, `-Suite Preparation`, or `-Suite Runners` selects a group, and `-Full -Suite Docfx` selects DocFX. The conformance and integrity test scripts also accept the `-Suite` values listed in the workflow. Agents default to focused checks for the changed skill or component. Each full local run of `scripts/validate-local.ps1` requires explicit human approval after its scope and cost are explained. Generic requests to test or finalize work do not grant that approval. Focused checks satisfy the local completion gate when a full run has not been approved. This partition changes scheduling, not the model-free validation contract.
 
+The file-based validation tooling targets `net10.0`. Building file-based apps that use `#:include` requires .NET SDK feature band `10.0.300` or later. CI provisions the latest GA LTS and STS SDKs for jobs that use .NET and logs `dotnet --version` and `dotnet --list-sdks`. The .NET CLI honors any applicable `global.json` when selecting the effective SDK.
+
 ## Install a skill
 
 Install any skill directly from this repository with a single command:
