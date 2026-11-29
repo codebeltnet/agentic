@@ -888,6 +888,90 @@ Console.WriteLine($"Filters={mvcOptions.Filters.Count}");
         throw "Idiomatic AddServerTiming example did not pass & compile: $($stfIdiomatic.Report.errors | ConvertTo-Json -Compress)"
     }
 
+    $mvcCallbackMd = @'
+---
+uid: Demo.AspNetCore.Mvc.Filters.Diagnostics.ServerTimingFilter
+example:
+- *content
+---
+The following program registers the timing filter with MVC and resolves the configured options to report the filter count.
+
+```csharp
+// Program.cs
+using System;
+using Demo.Extensions.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
+var builder = WebApplication.CreateBuilder();
+builder.Services.AddControllers(options => { options.Filters.AddServerTiming(); });
+await using var app = builder.Build();
+var mvcOptions = app.Services.GetRequiredService<IOptions<MvcOptions>>().Value;
+Console.WriteLine($"Filters={mvcOptions.Filters.Count}");
+```
+'@
+    Write-Utf8File $stfPage $mvcCallbackMd
+    $callbackArgs = @('--operation', 'repair-csrun', '--build-api-model', '--validate-samples')
+    $unrelatedPage = "$repo/.docfx/api/types/Demo.Unrelated.BrokenUnrelated.md"
+    $unrelatedMd = [IO.File]::ReadAllText($unrelatedPage)
+    try {
+        foreach ($unrelatedChanged in $false, $true) {
+            if ($unrelatedChanged) {
+                $editedMd = $unrelatedMd.Replace('using Demo.Unrelated;', "using System;`nusing Demo.Unrelated;")
+                Write-Utf8File $unrelatedPage ($editedMd.Replace('THIS_DOES_NOT_COMPILE(b.Tag);', 'Console.WriteLine(b.Tag);'))
+            }
+            foreach ($scope in 'uid', 'repository') {
+                $validationArgs = $callbackArgs + @('--init-behavioral-ledger', (Join-Path $ledgerDir "mvc-callback-$scope.json"))
+                if ($scope -eq 'uid') { $validationArgs += @('--uid', $stfUid) }
+                $callback = Invoke-DocfxValidator -RepoRoot $repo -ExtraArgs $validationArgs
+                $scenario = "$scope scope (unrelated example edited: $unrelatedChanged)"
+                $eligible = ($callback.Report.consumerApiCandidates | Where-Object uid -eq $stfUid).candidates | Where-Object {
+                    $_.declaringType -eq 'Demo.Extensions.AspNetCore.Mvc.Filters.FilterCollectionExtensions' -and
+                    $_.methodName -eq 'AddServerTiming' -and $_.indirectUsageEligible
+                }
+                if (@($eligible).Count -ne 1) {
+                    throw "MVC callback fixture did not discover the eligible filter registration candidate in $scenario."
+                }
+                $targetErrors = @($callback.Report.errors | Where-Object {
+                    $_.PSObject.Properties['path'] -and $_.path -eq ".docfx/api/types/$stfUid.md" -and
+                    $_.code -ne 'BEHAVIORAL_REVIEW_INCOMPLETE'
+                })
+                if ($callback.Report.scope.scopeKind -ne $scope -or $targetErrors.Count -gt 0 -or $callback.Report.summary.samplesCompiled -lt 1) {
+                    throw "MVC callback fixture failed in $scenario`: $($targetErrors | ConvertTo-Json -Compress)"
+                }
+            }
+        }
+    } finally {
+        Write-Utf8File $unrelatedPage $unrelatedMd
+    }
+
+    $controllerRegistration = 'builder.Services.AddControllers(options => { options.Filters.AddServerTiming(); });'
+    $noopRegistration = @'
+builder.Services.AddControllers();
+AddControllers(builder.Services, options => { options.Filters.AddServerTiming(); });
+'@
+    $noopCallbackMd = $mvcCallbackMd.Replace($controllerRegistration, $noopRegistration).Replace('Console.WriteLine($"Filters={mvcOptions.Filters.Count}");', @'
+Console.WriteLine($"Filters={mvcOptions.Filters.Count}");
+
+static void AddControllers(IServiceCollection services, Action<MvcOptions> configure) { }
+'@)
+    Write-Utf8File $stfPage $noopCallbackMd
+    $noopCallback = Invoke-DocfxValidator -RepoRoot $repo -ExtraArgs @('--uid', $stfUid)
+    Assert-CodePresent $noopCallback.Report 'EXAMPLE_TARGET_NOT_USED' 'for a same-name method that ignores its callback'
+
+    $unreachableCallbacks = [ordered]@{
+        'registration in a dead branch' = "builder.Services.AddControllers();`nif (false) { $controllerRegistration }"
+        'registration after an early return' = "return;`n$controllerRegistration"
+        'filter invocation after an early return' = $controllerRegistration.Replace('options.Filters.AddServerTiming();', 'return; options.Filters.AddServerTiming();')
+    }
+    foreach ($unreachable in $unreachableCallbacks.GetEnumerator()) {
+        Write-Utf8File $stfPage ($mvcCallbackMd.Replace($controllerRegistration, $unreachable.Value))
+        $deadCallback = Invoke-DocfxValidator -RepoRoot $repo -ExtraArgs @('--uid', $stfUid)
+        Assert-CodePresent $deadCallback.Report 'EXAMPLE_TARGET_NOT_USED' "for MVC callback with $($unreachable.Key)"
+    }
+
     # Companion package OUTSIDE docfx.json also passes & compiles!
     $outsideCompanionMd = @'
 ---
@@ -1231,7 +1315,23 @@ Console.WriteLine($"Name={item.Name}");
         @{ Name = 'discarded awaited async factory call'; Code = "// Program.cs`nusing System;`nusing Demo.AspNetCore.Mvc.Widgets;`n_ = await WidgetFactory.CreateAsync(`"alpha`");`nConsole.WriteLine(`"done`");" },
         @{ Name = 'assigned to unreferenced local'; Code = "// Program.cs`nusing System;`nusing Demo.AspNetCore.Mvc.Widgets;`nvar unused = WidgetFactory.Create(`"alpha`");`nConsole.WriteLine(`"other`");" },
         @{ Name = 'uncalled private helper in library snippet'; Code = "using System;`nusing Demo.AspNetCore.Mvc.Widgets;`nnamespace Samples;`npublic sealed class Demo { public void Run() => Console.WriteLine(`"ok`"); private static void Hidden() { var w = WidgetFactory.Create(`"x`"); Console.WriteLine(w.Name); } }" },
-        @{ Name = 'typeof/nameof metadata-only'; Code = "// Program.cs`nusing System;`nusing Demo.AspNetCore.Mvc.Widgets;`nConsole.WriteLine(typeof(Widget).Name + nameof(Widget));" }
+        @{ Name = 'typeof/nameof metadata-only'; Code = "// Program.cs`nusing System;`nusing Demo.AspNetCore.Mvc.Widgets;`nConsole.WriteLine(typeof(Widget).Name + nameof(Widget));" },
+        @{
+            Name = 'expression-bodied MVC callback that discards a factory result'
+            Code = @'
+// Program.cs
+using System;
+using Demo.AspNetCore.Mvc.Widgets;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
+var services = new ServiceCollection();
+services.AddControllers(_ => WidgetFactory.Create("alpha"));
+using var provider = services.BuildServiceProvider();
+Console.WriteLine(provider.GetRequiredService<IOptions<MvcOptions>>().Value.Filters.Count);
+'@
+        }
     )
     foreach ($uc in $unusedWidgetCases) {
         Write-Utf8File $widgetPage @"
