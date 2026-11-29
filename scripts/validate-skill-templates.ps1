@@ -3888,6 +3888,10 @@ if ($Full -and $Suite -in @('All', 'Docfx')) {
             Name = 'DocFX digest behavioral completion contract, run-action reporting, and multi-TFM discovery enforce closure'
             Path = Join-Path $repoRoot 'skills/dotnet-docfx-digest/scripts/test-behavioral-completion.ps1'
         }
+        [pscustomobject]@{
+            Name = 'DocFX digest consumer API discovery, indirect target usage, candidate assessment, and conditional IsPackable evaluation'
+            Path = Join-Path $repoRoot 'skills/dotnet-docfx-digest/scripts/test-consumer-api-discovery.ps1'
+        }
     )
 
     foreach ($docfxScriptResult in $docfxScriptResults) {
