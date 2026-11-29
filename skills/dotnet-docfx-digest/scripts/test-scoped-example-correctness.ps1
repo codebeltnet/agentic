@@ -175,6 +175,26 @@ public static class Names { public static string Read(Widget widget) => widget.N
                     Write-Fixture $widgetPage (New-Example $widgetUid ($delegate + 'Console.WriteLine("ready");'))
                     $uncalled = Invoke-Validator @('--uid', $widgetUid)
                     if ($uncalled.Report.errors.code -notcontains 'EXAMPLE_TARGET_NOT_USED') { throw 'An uncalled delegate was counted as target usage.' }
+
+                    $query = 'names.Select(name => WidgetFactory.Create().Name)'
+                    $program = "// Program.cs`nusing System;`nusing System.Linq;`nusing Demo.Core;`nvar names = new[] { `"alpha`" };`n"
+                    $callbacks = @(
+                        @{ Code = "Console.WriteLine($query.ToArray()[0]);"; Executed = $true },
+                        @{ Code = "Console.WriteLine(Enumerable.ToArray(source: $query)[0]);"; Executed = $true },
+                        @{ Code = "var pending = $query; Console.WriteLine(`"ready`" );"; Executed = $false },
+                        @{ Code = "return; Console.WriteLine($query.ToArray()[0]);"; Executed = $false },
+                        @{ Code = "if (false) { Console.WriteLine($query.ToArray()[0]); }"; Executed = $false },
+                        @{ Code = "Console.WriteLine($query.Count());"; Executed = $false },
+                        @{ Code = "return; Console.WriteLine(((Func<string>)(() => WidgetFactory.Create().Name))());"; Executed = $false }
+                    )
+                    foreach ($callback in $callbacks) {
+                        Write-Fixture $widgetPage (New-Example $widgetUid ($program + $callback.Code))
+                        $result = Invoke-Validator @('--uid', $widgetUid)
+                        $used = $result.Report.errors.code -notcontains 'EXAMPLE_TARGET_NOT_USED'
+                        if ($used -ne $callback.Executed) {
+                            throw "Expected callback execution=$($callback.Executed) for $($callback.Code) Errors=$($result.Report.errors.code -join ',')."
+                        }
+                    }
                 }
             }
             Write-Host "[PASS] $scenario"

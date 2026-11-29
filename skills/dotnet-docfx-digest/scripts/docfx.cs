@@ -9945,6 +9945,39 @@ internal static class DocfxValidator
         invocation.FirstAncestorOrSelf<StatementSyntax>() is { } statement &&
         model.AnalyzeControlFlow(statement) is { Succeeded: true, StartPointIsReachable: false };
 
+    private static ExpressionSyntax? FindExecutedCallback(IInvocationOperation call)
+    {
+        var method = (call.TargetMethod.ReducedFrom ?? call.TargetMethod).OriginalDefinition;
+        if (method is { Name: "AddControllers", ContainingAssembly.Identity.Name: "Microsoft.AspNetCore.Mvc" } &&
+            CanonicalMethodIdentity(method) ==
+                "Microsoft.Extensions.DependencyInjection.MvcServiceCollectionExtensions.AddControllers(" +
+                "Microsoft.Extensions.DependencyInjection.IServiceCollection, System.Action<Microsoft.AspNetCore.Mvc.MvcOptions>)")
+        {
+            // Preserve the existing contract for the callback registered with the MVC options pipeline.
+            return FindArgument(call, "configure")?.Syntax as ExpressionSyntax;
+        }
+
+        // Enumerable.Select only executes its selector when the sequence is consumed. Limit this
+        // inference to a direct source passed to a materializer with a known enumeration contract.
+        // https://source.dot.net/System.Linq/System/Linq/Select.cs.html
+        // https://source.dot.net/System.Linq/System/Linq/ToCollection.cs.html
+        if (IsEnumerableMethod(method, "ToArray") &&
+            FindArgument(call, "source") is IInvocationOperation projection &&
+            IsEnumerableMethod(projection.TargetMethod, "Select"))
+        {
+            return FindArgument(projection, "selector")?.Syntax as ExpressionSyntax;
+        }
+
+        return null;
+
+        static IOperation? FindArgument(IInvocationOperation invocation, string parameter) =>
+            invocation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == parameter)?.Value;
+
+        static bool IsEnumerableMethod(IMethodSymbol method, string name) =>
+            method.Name == name && method.ContainingAssembly.Identity.Name == "System.Linq" &&
+            method.ContainingType.ToDisplayString() == "System.Linq.Enumerable";
+    }
+
     private static List<InvocationExpressionSyntax> CollectReachableInvocations(
         CompilationUnitSyntax root,
         SemanticModel model,
@@ -10099,6 +10132,11 @@ internal static class DocfxValidator
 
                 if (child is InvocationExpressionSyntax inv)
                 {
+                    if (IsInUnreachableStatement(inv, model))
+                    {
+                        continue;
+                    }
+
                     invocations.Add(inv);
                     var callee = model.GetSymbolInfo(inv).Symbol as IMethodSymbol;
                     if (callee is not null && localMethodsBySymbol.TryGetValue(callee.OriginalDefinition, out var targetNode))
@@ -10110,21 +10148,6 @@ internal static class DocfxValidator
                         var receiver = UnwrapDelegate(inv.Expression);
                         EnqueueNode(ResolveDelegateBody(receiver is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Invoke" } access
                             ? access.Expression : receiver));
-                    }
-                    else if (callee is { Name: "AddControllers", ContainingAssembly.Identity.Name: "Microsoft.AspNetCore.Mvc" } &&
-                             CanonicalMethodIdentity(callee) ==
-                                 "Microsoft.Extensions.DependencyInjection.MvcServiceCollectionExtensions.AddControllers(" +
-                                 "Microsoft.Extensions.DependencyInjection.IServiceCollection, System.Action<Microsoft.AspNetCore.Mvc.MvcOptions>)" &&
-                             !IsInUnreachableStatement(inv, model) &&
-                             model.GetOperation(inv) is IInvocationOperation call)
-                    {
-                        // This MVC overload registers the callback with the options pipeline. The framework
-                        // calls it when resolving MvcOptions, so it needs no direct delegate invocation here.
-                        var configure = call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "configure");
-                        if (configure?.Syntax is ArgumentSyntax argument)
-                        {
-                            EnqueueNode(ResolveDelegateBody(argument.Expression));
-                        }
                     }
                     else if (callee is null)
                     {
@@ -10141,6 +10164,11 @@ internal static class DocfxValidator
                                 EnqueueNode(fn);
                             }
                         }
+                    }
+                    else if (model.GetOperation(inv) is IInvocationOperation call &&
+                             FindExecutedCallback(call) is { } callback)
+                    {
+                        EnqueueNode(ResolveDelegateBody(callback));
                     }
                 }
 
