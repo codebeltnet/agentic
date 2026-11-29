@@ -956,9 +956,12 @@ if ($CheckRecipes) {
             $rExIdCheck = if ($_.PSObject.Properties['exampleId'] -and $_.exampleId) { [string]$_.exampleId }
                           elseif ($_.PSObject.Properties['fenceOrdinal'] -and $null -ne $_.fenceOrdinal) { "$rUidCheck#$($_.fenceOrdinal)" }
                           else { $null }
-            $uidScope.SelectedUidSet.Contains($rUidCheck) -or
-            ($rExIdCheck -and $uidScope.SelectedExampleIdSet.Contains($rExIdCheck)) -or
-            ($uidScope.SelectedExamples | Where-Object { $_.uid -ceq $rUidCheck }).Count -gt 0
+            if ($rExIdCheck) {
+                $uidScope.SelectedUidSet.Contains($rUidCheck) -or $uidScope.SelectedExampleIdSet.Contains($rExIdCheck)
+            } else {
+                $uidScope.SelectedUidSet.Contains($rUidCheck) -or
+                ($uidScope.SelectedExamples | Where-Object { $_.uid -ceq $rUidCheck }).Count -gt 0
+            }
         })
     } else {
         $recipes

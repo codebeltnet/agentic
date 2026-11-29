@@ -2579,7 +2579,8 @@ internal static class DocfxValidator
         // 9. Extract and compile C# documentation samples (opt-in: the only path that compiles).
         if (options.ValidateSamples)
         {
-            ValidateSamples(workspace, options, changedFiles, scope, selectedOverwritePathSet, hasStrongNameKey, execution.SampleParallelism, report);
+            ValidateSamples(workspace, options, changedFiles, scope, selectedOverwritePathSet, hasStrongNameKey,
+                execution.SampleParallelism, consumerApiSession, report);
         }
         else
         {
@@ -2618,7 +2619,7 @@ internal static class DocfxValidator
         // 11. Produce report and return a deterministic exit code.
         if (options.ResumeProjectManifestPath is not null)
         {
-            ValidateChangedPageReview(options.ReviewReportPath, repoRoot, packets, gitState, report);
+            ValidateChangedPageReview(options.ReviewReportPath, repoRoot, packets, gitState, scope, report);
         }
 
         if (options.RequiresBehavioralReview)
@@ -2627,7 +2628,8 @@ internal static class DocfxValidator
             var behavioralInventory = BuildBehavioralExampleInventory(
                 workspace, docfxWorkspace, repoRoot, scope, packets, gitState,
                 options.ChangedOnly ? changedFiles : null, api, consumerApiSession);
-            var hasScopeSelectorErrors = report.Errors.Any(e => e.Code is "UID_SELECTOR_NOT_FOUND" or "UID_SELECTOR_AMBIGUOUS" or "PROJECT_HINT_NOT_FOUND" or "PROJECT_HINT_AMBIGUOUS");
+            var hasScopeSelectorErrors = report.Errors.Any(e => e.Code is "UID_SELECTOR_NOT_FOUND" or "UID_SELECTOR_AMBIGUOUS" or
+                "PROJECT_HINT_NOT_FOUND" or "PROJECT_HINT_AMBIGUOUS" or "PROJECT_MANIFEST_INVALID");
             if (!string.IsNullOrWhiteSpace(options.InitBehavioralLedgerPath) && !hasScopeSelectorErrors)
             {
                 InitializeBehavioralLedger(
@@ -8176,6 +8178,7 @@ internal static class DocfxValidator
         private readonly Dictionary<string, SyntaxTree> _syntaxTreeCache = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, List<string>> _projectSourceFilesCache = new(StringComparer.OrdinalIgnoreCase);
         private Dictionary<string, ConsumerApiProjectNode>? _projectGraph;
+        private Dictionary<string, List<ProjectInfo>>? _companionNamespaceProjects;
         private MetadataReference[]? _sharedReferences;
 
         public HashSet<string> ProjectsInspected { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -8382,27 +8385,36 @@ internal static class DocfxValidator
             return cached;
         }
 
-        private void RegisterCompanionProjectNamespaces(ConsumerApiProjectNode node, SyntaxTree tree)
+        public IReadOnlyList<ProjectInfo> FindCompanionProjects(string importedNamespace)
         {
-            if (_ws.LibraryProjects.Any(p => PathsEqual(p.Path, node.FullPath)))
+            if (_companionNamespaceProjects is null)
             {
-                return;
-            }
+                var index = new Dictionary<string, List<ProjectInfo>>(StringComparer.Ordinal);
+                var documentedProjects = new HashSet<string>(_ws.LibraryProjects.Select(p => Path.GetFullPath(p.Path)),
+                    StringComparer.OrdinalIgnoreCase);
+                foreach (var node in GetProjectGraph().Values.OrderBy(n => n.FullPath, StringComparer.OrdinalIgnoreCase))
+                {
+                    if (documentedProjects.Contains(node.FullPath)) { continue; }
 
-            foreach (var nsDecl in tree.GetCompilationUnitRoot().DescendantNodes().OfType<BaseNamespaceDeclarationSyntax>())
-            {
-                var ns = nsDecl.Name.ToString();
-                if (string.IsNullOrWhiteSpace(ns)) { continue; }
-                if (!_ws.CompanionNamespaceProjects.TryGetValue(ns, out var list))
-                {
-                    list = new List<ProjectInfo>();
-                    _ws.CompanionNamespaceProjects[ns] = list;
+                    var namespaces = GetProjectSourceFiles(node)
+                        .SelectMany(file => ParseTreeCached(file).GetCompilationUnitRoot()
+                            .DescendantNodes().OfType<BaseNamespaceDeclarationSyntax>())
+                        .Select(ns => string.Join('.', ns.AncestorsAndSelf().OfType<BaseNamespaceDeclarationSyntax>()
+                            .Reverse().Select(decl => decl.Name.ToString())))
+                        .Distinct(StringComparer.Ordinal);
+                    foreach (var ns in namespaces)
+                    {
+                        if (!index.TryGetValue(ns, out var projects))
+                        {
+                            projects = new List<ProjectInfo>();
+                            index.Add(ns, projects);
+                        }
+                        projects.Add(node.Project);
+                    }
                 }
-                if (!list.Any(p => PathsEqual(p.Path, node.FullPath)))
-                {
-                    list.Add(node.Project);
-                }
+                _companionNamespaceProjects = index;
             }
+            return _companionNamespaceProjects.TryGetValue(importedNamespace, out var matches) ? matches : [];
         }
 
         private static HashSet<string> CollectTransitiveProjects(
@@ -8552,7 +8564,6 @@ internal static class DocfxValidator
                 if (isCandidateFile)
                 {
                     candidateTrees.Add(tree);
-                    RegisterCompanionProjectNamespaces(node, tree);
                 }
             }
 
@@ -9938,6 +9949,55 @@ internal static class DocfxValidator
         var visitedNodes = new HashSet<SyntaxNode>();
         var localMethodsBySymbol = new Dictionary<IMethodSymbol, SyntaxNode>(SymbolEqualityComparer.Default);
         var localMethodsByName = new Dictionary<string, List<SyntaxNode>>(StringComparer.Ordinal);
+        var delegateBodies = new Dictionary<ILocalSymbol, AnonymousFunctionExpressionSyntax?>(SymbolEqualityComparer.Default);
+
+        static ExpressionSyntax UnwrapDelegate(ExpressionSyntax expression)
+        {
+            while (true)
+            {
+                switch (expression)
+                {
+                    case ParenthesizedExpressionSyntax parens: expression = parens.Expression; break;
+                    case CastExpressionSyntax cast: expression = cast.Expression; break;
+                    default: return expression;
+                }
+            }
+        }
+
+        AnonymousFunctionExpressionSyntax? ResolveDelegateBody(InvocationExpressionSyntax invocation)
+        {
+            var receiver = UnwrapDelegate(invocation.Expression);
+            if (receiver is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Invoke" } access)
+            {
+                receiver = UnwrapDelegate(access.Expression);
+            }
+            if (receiver is AnonymousFunctionExpressionSyntax anonymous)
+            {
+                return anonymous;
+            }
+            if (model.GetSymbolInfo(receiver).Symbol is not ILocalSymbol local)
+            {
+                return null;
+            }
+            if (!delegateBodies.TryGetValue(local, out var body))
+            {
+                body = local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is
+                    VariableDeclaratorSyntax { Initializer.Value: { } value }
+                    ? UnwrapDelegate(value) as AnonymousFunctionExpressionSyntax : null;
+                if (body is not null && root.DescendantNodes().OfType<IdentifierNameSyntax>().Any(id =>
+                        id.Identifier.ValueText == local.Name &&
+                        id.Ancestors().TakeWhile(n => n is not StatementSyntax).Any(n =>
+                            n is AssignmentExpressionSyntax assignment && assignment.Left.Span.Contains(id.Span) ||
+                            n is ArgumentSyntax argument && !argument.RefKindKeyword.IsKind(SyntaxKind.None) ||
+                            n is RefExpressionSyntax) &&
+                        SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(id).Symbol, local)))
+                {
+                    body = null;
+                }
+                delegateBodies.Add(local, body);
+            }
+            return body;
+        }
 
         void RegisterCallable(SyntaxNode node, string name)
         {
@@ -10011,7 +10071,7 @@ internal static class DocfxValidator
         {
             foreach (var child in node.ChildNodes())
             {
-                if (child is LocalFunctionStatementSyntax)
+                if (child is LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax)
                 {
                     // Only traversed when actually called.
                     continue;
@@ -10043,6 +10103,10 @@ internal static class DocfxValidator
                     if (callee is not null && localMethodsBySymbol.TryGetValue(callee.OriginalDefinition, out var targetNode))
                     {
                         EnqueueNode(targetNode);
+                    }
+                    else if (callee?.MethodKind == MethodKind.DelegateInvoke)
+                    {
+                        EnqueueNode(ResolveDelegateBody(inv));
                     }
                     else if (callee is null)
                     {
@@ -10353,7 +10417,8 @@ internal static class DocfxValidator
     }
 
     private static void ValidateSamples(ValidationWorkspace ws, Options options, HashSet<string>? changedFiles,
-        ScopePlan scope, HashSet<string> selectedOverwritePaths, bool hasStrongNameKey, int defaultParallelism, Report report)
+        ScopePlan scope, HashSet<string> selectedOverwritePaths, bool hasStrongNameKey, int defaultParallelism,
+        ConsumerApiDiscoverySession consumerApiSession, Report report)
     {
         var repoRoot = ws.RepoRoot;
 
@@ -10485,7 +10550,7 @@ internal static class DocfxValidator
         {
             if (contexts.ContainsKey(entry.OriginalIndex)) { continue; }
             var kind = IsProgramCsExample(entry.Sample.Code) ? "app" : "lib";
-            var refSet = ResolveSampleReferenceSet(entry.Sample, ws, kind, packageMode);
+            var refSet = ResolveSampleReferenceSet(entry.Sample, ws, kind, packageMode, consumerApiSession);
             var key = $"{kind}::{(refSet.IsPackageMode ? "pkg" : "proj")}::{string.Join(";", refSet.Items)}";
             if (!groups.TryGetValue(key, out var list))
             {
@@ -10662,9 +10727,10 @@ internal static class DocfxValidator
     /// mapping the sample's owning namespace to the project(s) that declare it. Falls back to the
     /// full documented project set only when the owner cannot be determined.
     /// </summary>
-    private static SampleReferenceSet ResolveSampleReferenceSet(SampleFence sample, ValidationWorkspace ws, string kind, bool packageMode)
+    private static SampleReferenceSet ResolveSampleReferenceSet(SampleFence sample, ValidationWorkspace ws, string kind,
+        bool packageMode, ConsumerApiDiscoverySession consumerApiSession)
     {
-        var owners = ResolveOwningProjects(sample, ws);
+        var owners = ResolveOwningProjects(sample, ws, consumerApiSession);
         if (owners.Count == 0)
         {
             owners = ws.LibraryProjects;
@@ -10705,7 +10771,8 @@ internal static class DocfxValidator
         return new SampleReferenceSet(kind, false, projectItems, owners, new List<(string, string)>());
     }
 
-    private static List<ProjectInfo> ResolveOwningProjects(SampleFence sample, ValidationWorkspace ws)
+    private static List<ProjectInfo> ResolveOwningProjects(SampleFence sample, ValidationWorkspace ws,
+        ConsumerApiDiscoverySession consumerApiSession)
     {
         var result = new List<ProjectInfo>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -10737,9 +10804,9 @@ internal static class DocfxValidator
                         AddProject(p);
                     }
                 }
-                else if (ws.CompanionNamespaceProjects.TryGetValue(importedNs, out var companionProjects))
+                else
                 {
-                    foreach (var p in companionProjects)
+                    foreach (var p in consumerApiSession.FindCompanionProjects(importedNs))
                     {
                         AddProject(p);
                     }
@@ -12214,6 +12281,21 @@ internal static class DocfxValidator
             }
 
             var result = new ResumeProjectScope();
+            if (root.TryGetProperty("selectedUids", out var selectors))
+            {
+                if (selectors.ValueKind != JsonValueKind.Array || selectors.GetArrayLength() == 0)
+                {
+                    throw new JsonException("The selectedUids field must contain at least one UID selector.");
+                }
+                foreach (var selector in selectors.EnumerateArray())
+                {
+                    if (selector.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(selector.GetString()))
+                    {
+                        throw new JsonException("Every selected UID must be a non-empty string.");
+                    }
+                    result.UidSelectors.Add(selector.GetString()!);
+                }
+            }
             if (root.TryGetProperty("runMode", out var mode) && mode.ValueKind == JsonValueKind.String)
             {
                 result.Mode = mode.GetString() is "dry-run" ? "dry-run" : "scoped";
@@ -12519,20 +12601,20 @@ internal static class DocfxValidator
                 "Authoring scope was requested but the API model came from the conservative source scanner. Run --build-api-model (or generate DocFX managed-reference YAML) before authoring; the current packet inventory is provisional and may under-report public types."));
         }
 
-        if (options.ResumeProjectManifestPath is not null && resumeScope is null)
+        if (resumeScope is not null && options.UidSelectors.Count > 0 &&
+            !new HashSet<string>(resumeScope.UidSelectors, StringComparer.Ordinal).SetEquals(options.UidSelectors))
         {
-            // Loading a requested baseline failed. Keep the scope empty so an invalid or stale
-            // manifest can never silently broaden into a repository-wide authoring run.
-            plan.Mode = "scoped";
-            plan.ScopeKind = "project";
-            plan.ScopeRestricted = true;
+            report.Errors.Add(new Diagnostic("PROJECT_MANIFEST_INVALID", options.ResumeProjectManifestPath, null,
+                "The requested UID selectors do not match the manifest's saved scope. Resume with the saved selectors or create a new manifest."));
+            resumeScope = null;
         }
-        else if (resumeScope is not null)
+
+        var uidSelectors = resumeScope?.UidSelectors ?? options.UidSelectors;
+        HashSet<string>? resumedProjectPaths = null;
+        if (resumeScope is not null)
         {
-            plan.Mode = resumeScope.Mode;
-            plan.ScopeKind = resumeScope.Mode == "dry-run" ? "dry-run" : "project";
             plan.Seed = resumeScope.Seed;
-            plan.ScopeRestricted = true;
+            resumedProjectPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var projectPath in resumeScope.SelectedProjectPaths)
             {
                 var packet = packets.FirstOrDefault(p => PathsEqual(p.NormalizedPath, projectPath));
@@ -12550,21 +12632,28 @@ internal static class DocfxValidator
                     continue;
                 }
 
-                packet.Selected = true;
-                plan.SelectedProjectPaths.Add(packet.NormalizedPath);
+                resumedProjectPaths.Add(packet.NormalizedPath);
             }
         }
-        else if (options.UidSelectors.Count > 0)
+
+        if (options.ResumeProjectManifestPath is not null && resumeScope is null)
+        {
+            // An invalid baseline never falls back to repository-wide validation.
+            plan.Mode = "scoped";
+            plan.ScopeKind = "project";
+            plan.ScopeRestricted = true;
+        }
+        else if (uidSelectors.Count > 0)
         {
             plan.Mode = "scoped";
             plan.ScopeKind = "uid";
             plan.ScopeRestricted = true;
             plan.HasUidScope = true;
-            plan.RequestedUidSelectors.AddRange(options.UidSelectors);
+            plan.RequestedUidSelectors.AddRange(uidSelectors);
 
             // Optional --project hints restrict which projects a --uid selector may belong to.
-            HashSet<string>? allowedProjectPaths = null;
-            if (options.ProjectHints.Count > 0)
+            HashSet<string>? allowedProjectPaths = resumedProjectPaths;
+            if (resumeScope is null && options.ProjectHints.Count > 0)
             {
                 allowedProjectPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var hint in options.ProjectHints)
@@ -12630,7 +12719,7 @@ internal static class DocfxValidator
             }
 
             var canonicalSelectors = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var rawSelector in options.UidSelectors)
+            foreach (var rawSelector in uidSelectors)
             {
                 var resolution = ResolveSingleUidSelector(rawSelector, knownUids, knownNamespaceUids, knownExampleIds);
                 if (resolution.ErrorCode is not null)
@@ -12643,6 +12732,15 @@ internal static class DocfxValidator
                 var candidatePackets = FindOwningPacketsForUid(canonicalUid, resolution.IsNamespaceUid,
                     resolution.IsExampleSelector ? fencesByExampleId.GetValueOrDefault(resolution.CanonicalSelector!) : null,
                     packets, workspace, repoRoot);
+
+                if (resumedProjectPaths is not null &&
+                    (rawSelector != resolution.CanonicalSelector ||
+                     !candidatePackets.Any(p => resumedProjectPaths.Contains(p.NormalizedPath))))
+                {
+                    report.Errors.Add(new Diagnostic("UID_SELECTOR_NOT_FOUND", null, null,
+                        $"Saved UID selector '{rawSelector}' no longer resolves inside the selected project manifest packets. Create a new manifest."));
+                    continue;
+                }
 
                 if (allowedProjectPaths is not null &&
                     candidatePackets.Count > 0 &&
@@ -12666,6 +12764,8 @@ internal static class DocfxValidator
                 else
                 {
                     plan.SelectedUids.Add(canonicalUid);
+                    var selectedExtension = api.RequiredExampleTargets.FirstOrDefault(t =>
+                        t.Kind == ApiTargetKind.ExtensionMethod && t.Uid == canonicalUid);
                     if (resolution.IsNamespaceUid)
                     {
                         plan.SelectedNamespaceUids.Add(canonicalUid);
@@ -12689,6 +12789,14 @@ internal static class DocfxValidator
                         {
                             plan.SelectedOverwriteFiles.Add(Path.GetFullPath(fence.Sample.File));
                         }
+                        else if (selectedExtension is not null &&
+                                 (fence.Owner.Uid == selectedExtension.DeclaringTypeUid ||
+                                  fence.Owner.Uid == selectedExtension.Namespace) &&
+                                 HasMethodInvocation(StripCodeCommentsAndStrings(fence.Sample.Code), selectedExtension.DisplayName))
+                        {
+                            plan.SelectedExampleIds.Add(fence.ExampleId);
+                            plan.SelectedOverwriteFiles.Add(Path.GetFullPath(fence.Sample.File));
+                        }
                     }
                 }
 
@@ -12705,6 +12813,17 @@ internal static class DocfxValidator
             }
 
             plan.CanonicalSelectors.AddRange(canonicalSelectors.OrderBy(s => s, StringComparer.Ordinal));
+        }
+        else if (resumeScope is not null)
+        {
+            plan.Mode = resumeScope.Mode;
+            plan.ScopeKind = resumeScope.Mode == "dry-run" ? "dry-run" : "project";
+            plan.ScopeRestricted = true;
+            foreach (var packet in packets.Where(p => resumedProjectPaths!.Contains(p.NormalizedPath)))
+            {
+                packet.Selected = true;
+                plan.SelectedProjectPaths.Add(packet.NormalizedPath);
+            }
         }
         else if (options.ProjectHints.Count > 0)
         {
@@ -13330,6 +13449,7 @@ internal static class DocfxValidator
             runMode = scope.Mode,
             seed = scope.Seed,
             scopeState = scope.ScopeState,
+            selectedUids = scope.SelectedUids is { Count: > 0 } ? scope.SelectedUids : null,
             metadataGroups = scope.MetadataGroups,
             packets = scope.Packets,
             dirty = scope.Dirty,
@@ -13376,7 +13496,7 @@ internal static class DocfxValidator
     }
 
     private static void ValidateChangedPageReview(string? path, string repoRoot, List<ProjectPacket> packets,
-        GitState gitState, Report report)
+        GitState gitState, ScopePlan scope, Report report)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -13399,6 +13519,7 @@ internal static class DocfxValidator
                     .Select(t => Path.Combine(Path.GetDirectoryName(report.DocfxPath!)!, "api", "types", t.Uid + ".md")))
                 .Concat(packet.OverwritePaths.Select(rel => Path.Combine(repoRoot, rel))))
             .Select(Path.GetFullPath)
+            .Where(candidate => !scope.HasUidScope || scope.SelectedOverwriteFiles.Contains(candidate))
             .Where(candidate => File.Exists(candidate) && gitState.AllDirty.Contains(candidate))
             .Select(candidate => Rel(repoRoot, candidate))
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -15850,86 +15971,9 @@ internal static class DocfxValidator
             ["git"] = processCounts.GetValueOrDefault("git")
         };
 
-        if (options.Json)
-        {
-            Console.WriteLine(JsonSerializer.Serialize(report, JsonOptions));
-        }
-        else
-        {
-            Console.WriteLine($"{ScriptId}: {report.Status}: {consoleMessage}");
-            foreach (var error in report.Errors)
-            {
-                Console.WriteLine($"  ERROR  [{error.Code}] {Describe(error)}");
-            }
-
-            foreach (var warning in report.Warnings)
-            {
-                Console.WriteLine($"  WARN   [{warning.Code}] {Describe(warning)}");
-            }
-
-            var selectedUidsText = report.Summary.SelectedUids is { Count: > 0 }
-                ? $", selectedUids={string.Join(',', report.Summary.SelectedUids)}"
-                : string.Empty;
-            var behavioralText = report.Summary.BehaviorReviewRequired
-                ? $", examplesInScope={report.Summary.ExamplesInScope ?? 0}, examplesReviewed={report.Summary.ExamplesReviewed ?? 0}, " +
-                  $"examplesBehaviorVerified={report.Summary.ExamplesBehaviorVerified ?? 0}, examplesSourceReviewedOnly={report.Summary.ExamplesSourceReviewedOnly ?? 0}, " +
-                  $"examplesUnreviewed={report.Summary.ExamplesUnreviewed ?? 0}, behavioralFindingsRemaining={report.Summary.BehavioralFindingsRemaining ?? 0}, " +
-                  $"behavioralEvidenceMissing={report.Summary.BehavioralEvidenceMissing ?? 0}, behavioralEvidenceStale={report.Summary.BehavioralEvidenceStale ?? 0}"
-                : string.Empty;
-            Console.WriteLine(
-                $"  Summary: operation={report.Summary.Operation}, runMode={report.Summary.RunMode}{selectedUidsText}, " +
-                $"completion={report.Summary.CompletionState}, canClaimCompletion={report.Summary.CanClaimCompletion.ToString().ToLowerInvariant()}, " +
-                $"behaviorReviewRequired={report.Summary.BehaviorReviewRequired.ToString().ToLowerInvariant()}{behavioralText}, " +
-                $"remainingWorkItems={report.Summary.RemainingWorkItems}, remainingGates={string.Join(',', report.Summary.RemainingGates)}, " +
-                $"mode={report.Summary.ValidationMode}, apiModel={report.Summary.ApiModelSource ?? "n/a"}, " +
-                $"namespaces={report.Summary.PublicNamespaces}, pages={report.Summary.NamespacePagesValidated}, " +
-                $"requiredExampleTargets={report.Summary.RequiredExampleTargets}, requiredExamples={report.Summary.RequiredExamples}, " +
-                $"extMethods={report.Summary.ExtensionMethods}, samplesCompiled={report.Summary.SamplesCompiled}, " +
-                $"samplesSkipped={report.Summary.SamplesSkipped}, preApprovedSkips={report.Summary.PreExistingApprovedSkipMarkers}, " +
-                $"newSkipMarkers={report.Summary.NewlyIntroducedSkipMarkers}, unapprovedSkips={report.Summary.UnapprovedSkipMarkers}, " +
-                $"interimArtifacts={report.Summary.InterimArtifacts}, fullVerificationRan={report.Summary.FullVerificationRan.ToString().ToLowerInvariant()}, " +
-                $"generatedMetadataRemoved={report.Summary.GeneratedMetadataFilesRemoved}, " +
-                $"generatedOutputDirectoriesRemoved={report.Summary.GeneratedOutputDirectoriesRemoved}, " +
-                $"docfxBuildsVerified={report.Summary.DocfxBuildsVerified}, errors={report.Summary.Errors}, warnings={report.Summary.Warnings}");
-
-            Console.WriteLine(
-                $"  [execution] profile={report.Summary.Execution.Profile} processors={report.Summary.Execution.LogicalProcessors} " +
-                $"memoryGiB={report.Summary.Execution.AvailableMemoryBytes / (1024d * 1024 * 1024):F1} " +
-                $"buildWorkers={report.Summary.Execution.BuildParallelism} sampleWorkers={report.Summary.Execution.SampleParallelism} " +
-                $"timeoutMinutes={report.Summary.Execution.ProcessTimeoutMinutes} " +
-                $"concurrentDocfx={report.Summary.Execution.ConcurrentDocfxVerification.ToString().ToLowerInvariant()}");
-
-            Console.WriteLine(
-                $"  [processes] dotnet={report.Summary.Processes["dotnet"]} msbuild={report.Summary.Processes["msbuild"]} " +
-                $"docfx={report.Summary.Processes["docfx"]} gh={report.Summary.Processes["gh"]}");
-
-            if (!report.Summary.CanClaimCompletion)
-            {
-                if (report.Summary.CompletionState is "scoped-passed" or "dry-run-passed" or "framework-scoped-passed")
-                {
-                    Console.WriteLine(
-                        $"  [completion] SCOPED PASS ({report.Summary.CompletionState}): selected scope passed all gates, " +
-                        "but canClaimCompletion remains false because this run did not cover the full repository.");
-                }
-                else
-                {
-                    Console.WriteLine(
-                        "  [completion] INCOMPLETE: treat every remaining diagnostic as repair work. " +
-                        "Diagnostic age or volume is not a blocker and does not justify stopping after a partial digest.");
-                }
-            }
-        }
+        DocfxCliReport.Write(report, options.Json, ScriptId, consoleMessage, JsonOptions);
 
         return (int)code;
-    }
-
-    private static string Describe(Diagnostic d)
-    {
-        var location = d.Namespace is not null ? $"({d.Namespace}) " : string.Empty;
-        var uid = d.Uid is not null ? $"[uid: {d.Uid}] " : string.Empty;
-        var symbol = d.Symbol is not null && d.Uid is null ? $"[symbol: {d.Symbol}] " : string.Empty;
-        var path = d.Path is not null ? $"{d.Path}: " : string.Empty;
-        return $"{path}{location}{uid}{symbol}{d.Message}";
     }
 
     private static void WriteAssessmentQueueIfRequested(Options options, Report report)
@@ -16919,6 +16963,7 @@ internal static class DocfxValidator
     {
         public string Mode { get; set; } = "dry-run";
         public long? Seed { get; set; }
+        public List<string> UidSelectors { get; } = new();
         public HashSet<string> SelectedProjectPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> InitialDirtyPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
@@ -16988,8 +17033,6 @@ internal static class DocfxValidator
         public required List<OverwriteSection> OverwriteSections { get; init; }
         public required List<ApprovedSkipEntry> SkipAllowlistEntries { get; init; }
         public Dictionary<string, List<ProjectInfo>> NamespaceProjects { get; } =
-            new(StringComparer.Ordinal);
-        public Dictionary<string, List<ProjectInfo>> CompanionNamespaceProjects { get; } =
             new(StringComparer.Ordinal);
         public Dictionary<string, List<BaselineSkipMarker>> BaselineSkipMarkersByFile { get; } =
             new(StringComparer.OrdinalIgnoreCase);
@@ -17123,6 +17166,92 @@ internal static class DocfxValidator
         public bool? Succeeded { get; set; }
         public List<CSharpCommandLineArguments> Compilations { get; } = new();
         public List<string> Errors { get; } = new();
+    }
+}
+
+internal static class DocfxCliReport
+{
+    public static void Write(Report report, bool json, string scriptId, string consoleMessage,
+        JsonSerializerOptions jsonOptions)
+    {
+        if (json)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(report, jsonOptions));
+        }
+        else
+        {
+            Console.WriteLine($"{scriptId}: {report.Status}: {consoleMessage}");
+            foreach (var error in report.Errors)
+            {
+                Console.WriteLine($"  ERROR  [{error.Code}] {Describe(error)}");
+            }
+
+            foreach (var warning in report.Warnings)
+            {
+                Console.WriteLine($"  WARN   [{warning.Code}] {Describe(warning)}");
+            }
+
+            var selectedUidsText = report.Summary.SelectedUids is { Count: > 0 }
+                ? $", selectedUids={string.Join(',', report.Summary.SelectedUids)}"
+                : string.Empty;
+            var behavioralText = report.Summary.BehaviorReviewRequired
+                ? $", examplesInScope={report.Summary.ExamplesInScope ?? 0}, examplesReviewed={report.Summary.ExamplesReviewed ?? 0}, " +
+                  $"examplesBehaviorVerified={report.Summary.ExamplesBehaviorVerified ?? 0}, examplesSourceReviewedOnly={report.Summary.ExamplesSourceReviewedOnly ?? 0}, " +
+                  $"examplesUnreviewed={report.Summary.ExamplesUnreviewed ?? 0}, behavioralFindingsRemaining={report.Summary.BehavioralFindingsRemaining ?? 0}, " +
+                  $"behavioralEvidenceMissing={report.Summary.BehavioralEvidenceMissing ?? 0}, behavioralEvidenceStale={report.Summary.BehavioralEvidenceStale ?? 0}"
+                : string.Empty;
+            Console.WriteLine(
+                $"  Summary: operation={report.Summary.Operation}, runMode={report.Summary.RunMode}{selectedUidsText}, " +
+                $"completion={report.Summary.CompletionState}, canClaimCompletion={report.Summary.CanClaimCompletion.ToString().ToLowerInvariant()}, " +
+                $"behaviorReviewRequired={report.Summary.BehaviorReviewRequired.ToString().ToLowerInvariant()}{behavioralText}, " +
+                $"remainingWorkItems={report.Summary.RemainingWorkItems}, remainingGates={string.Join(',', report.Summary.RemainingGates)}, " +
+                $"mode={report.Summary.ValidationMode}, apiModel={report.Summary.ApiModelSource ?? "n/a"}, " +
+                $"namespaces={report.Summary.PublicNamespaces}, pages={report.Summary.NamespacePagesValidated}, " +
+                $"requiredExampleTargets={report.Summary.RequiredExampleTargets}, requiredExamples={report.Summary.RequiredExamples}, " +
+                $"extMethods={report.Summary.ExtensionMethods}, samplesCompiled={report.Summary.SamplesCompiled}, " +
+                $"samplesSkipped={report.Summary.SamplesSkipped}, preApprovedSkips={report.Summary.PreExistingApprovedSkipMarkers}, " +
+                $"newSkipMarkers={report.Summary.NewlyIntroducedSkipMarkers}, unapprovedSkips={report.Summary.UnapprovedSkipMarkers}, " +
+                $"interimArtifacts={report.Summary.InterimArtifacts}, fullVerificationRan={report.Summary.FullVerificationRan.ToString().ToLowerInvariant()}, " +
+                $"generatedMetadataRemoved={report.Summary.GeneratedMetadataFilesRemoved}, " +
+                $"generatedOutputDirectoriesRemoved={report.Summary.GeneratedOutputDirectoriesRemoved}, " +
+                $"docfxBuildsVerified={report.Summary.DocfxBuildsVerified}, errors={report.Summary.Errors}, warnings={report.Summary.Warnings}");
+
+            Console.WriteLine(
+                $"  [execution] profile={report.Summary.Execution.Profile} processors={report.Summary.Execution.LogicalProcessors} " +
+                $"memoryGiB={report.Summary.Execution.AvailableMemoryBytes / (1024d * 1024 * 1024):F1} " +
+                $"buildWorkers={report.Summary.Execution.BuildParallelism} sampleWorkers={report.Summary.Execution.SampleParallelism} " +
+                $"timeoutMinutes={report.Summary.Execution.ProcessTimeoutMinutes} " +
+                $"concurrentDocfx={report.Summary.Execution.ConcurrentDocfxVerification.ToString().ToLowerInvariant()}");
+
+            Console.WriteLine(
+                $"  [processes] dotnet={report.Summary.Processes["dotnet"]} msbuild={report.Summary.Processes["msbuild"]} " +
+                $"docfx={report.Summary.Processes["docfx"]} gh={report.Summary.Processes["gh"]}");
+
+            if (!report.Summary.CanClaimCompletion)
+            {
+                if (report.Summary.CompletionState is "scoped-passed" or "dry-run-passed" or "framework-scoped-passed")
+                {
+                    Console.WriteLine(
+                        $"  [completion] SCOPED PASS ({report.Summary.CompletionState}): selected scope passed all gates, " +
+                        "but canClaimCompletion remains false because this run did not cover the full repository.");
+                }
+                else
+                {
+                    Console.WriteLine(
+                        "  [completion] INCOMPLETE: treat every remaining diagnostic as repair work. " +
+                        "Diagnostic age or volume is not a blocker and does not justify stopping after a partial digest.");
+                }
+            }
+        }
+    }
+
+    private static string Describe(Diagnostic d)
+    {
+        var location = d.Namespace is not null ? $"({d.Namespace}) " : string.Empty;
+        var uid = d.Uid is not null ? $"[uid: {d.Uid}] " : string.Empty;
+        var symbol = d.Symbol is not null && d.Uid is null ? $"[symbol: {d.Symbol}] " : string.Empty;
+        var path = d.Path is not null ? $"{d.Path}: " : string.Empty;
+        return $"{path}{location}{uid}{symbol}{d.Message}";
     }
 }
 
