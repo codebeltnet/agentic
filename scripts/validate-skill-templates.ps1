@@ -3892,6 +3892,14 @@ if ($Full -and $Suite -in @('All', 'Docfx')) {
             Name = 'DocFX digest consumer API discovery, indirect target usage, candidate assessment, and conditional IsPackable evaluation'
             Path = Join-Path $repoRoot 'skills/dotnet-docfx-digest/scripts/test-consumer-api-discovery.ps1'
         }
+        [pscustomobject]@{
+            Name = 'DocFX digest keeps scoped examples, recipes, manifest resume, companion references, and delegate calls consistent'
+            Path = Join-Path $repoRoot 'skills/dotnet-docfx-digest/scripts/test-scoped-example-correctness.ps1'
+        }
+        [pscustomobject]@{
+            Name = 'DocFX CLI reporting preserves text, JSON, and completion diagnostics'
+            Path = Join-Path $PSScriptRoot 'tests/test-docfx-reporting.ps1'
+        }
     )
 
     foreach ($docfxScriptResult in $docfxScriptResults) {
