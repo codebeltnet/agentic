@@ -673,6 +673,21 @@ internal static class DocfxConfigLayout
     public static string NormalizeDocfxPath(string path) =>
         path.Replace(Path.DirectorySeparatorChar, '/').Replace(Path.AltDirectorySeparatorChar, '/');
 
+    public static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: true);
+            }
+        }
+        catch
+        {
+            // best effort
+        }
+    }
+
     public static IEnumerable<string> EnumerateFiles(string root, string pattern)
     {
         var stack = new Stack<string>();

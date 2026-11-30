@@ -224,24 +224,37 @@ internal static class ConsumerApiTestTarget
     public static Type ProjectInfoType(DocfxTestHost h) =>
         h.Assembly.GetType("ProjectInfo") ?? h.NestedType("DocfxValidator", "ProjectInfo");
 
+    // Creates a session with the validator's pack resolver. Wave 5 removed the ReadProject and
+    // EnumerateProjectSourceFiles callbacks (5-parameter constructor); earlier builds take all three (7 parameters).
     public static object CreateSession(DocfxTestHost h, string repoRoot, IList libraryProjects, IDictionary namespaceProjects, string? preferredFramework = null)
     {
+        var packMethod = h.Type("DocfxValidator").GetMethod("AddDotNetPackResolverPaths", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!;
+        return CreateSession(h, repoRoot, libraryProjects, namespaceProjects, preferredFramework,
+            (Action<string, string?, HashSet<string>>)Delegate.CreateDelegate(typeof(Action<string, string?, HashSet<string>>), packMethod));
+    }
+
+    public static object CreateSession(DocfxTestHost h, string repoRoot, IList libraryProjects, IDictionary namespaceProjects, string? preferredFramework,
+        Action<string, string?, HashSet<string>> packResolver)
+    {
         var sessionType = SessionType(h);
-        var directCtor = sessionType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-            .FirstOrDefault(c => c.GetParameters().Length == 7);
+        var ctors = sessionType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+        if (ctors.FirstOrDefault(c => c.GetParameters().Length == 5) is { } ctor)
+        {
+            return ctor.Invoke([repoRoot, libraryProjects, namespaceProjects, preferredFramework, packResolver]);
+        }
+
+        var directCtor = ctors.FirstOrDefault(c => c.GetParameters().Length == 7);
         if (directCtor is not null)
         {
             var v = h.Type("DocfxValidator");
             var projectInfoType = ProjectInfoType(h);
             var readProjMethod = v.GetMethod("ReadProject", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!;
             var enumSrcMethod = v.GetMethod("EnumerateProjectSourceFiles", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!;
-            var packMethod = v.GetMethod("AddDotNetPackResolverPaths", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!;
 
             var readProjDel = Delegate.CreateDelegate(typeof(Func<,>).MakeGenericType(typeof(string), projectInfoType), readProjMethod);
             var enumSrcDel = Delegate.CreateDelegate(typeof(Func<,>).MakeGenericType(projectInfoType, typeof(IEnumerable<string>)), enumSrcMethod);
-            var packDel = Delegate.CreateDelegate(typeof(Action<string, string?, HashSet<string>>), packMethod);
 
-            return directCtor.Invoke([repoRoot, libraryProjects, namespaceProjects, preferredFramework, readProjDel, enumSrcDel, packDel]);
+            return directCtor.Invoke([repoRoot, libraryProjects, namespaceProjects, preferredFramework, readProjDel, enumSrcDel, packResolver]);
         }
 
         var wsType = h.NestedType("DocfxValidator", "ValidationWorkspace");

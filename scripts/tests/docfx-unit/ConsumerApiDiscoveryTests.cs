@@ -423,9 +423,13 @@ internal static class ConsumerApiDiscoveryTests
             var unknownNsTarget = h.New(apiTargetType, "Unknown.Ns.Missing", "Unknown.Ns", typeKind, "Missing", null);
             h.Equal(0, ((IList)h.GetObj(h.InvokeInstance(session, "DiscoverForTarget", unknownNsTarget)!, "Candidates")!).Count, "unknown namespace yields empty");
 
-            // Syntax-only type inside broken method body -> FindMatchingTypeDeclarations succeeds but Roslyn compilation cannot bind symbol
+            // A class written inside a method body is not a local type: the parser closes the method and nests the class in
+            // BrokenGhostHost, so its UID is Demo.Feature.BrokenGhostHost.SyntaxOnlyGhost. FindMatchingTypeDeclarations
+            // therefore finds no declaration for Demo.Feature.SyntaxOnlyGhost and the no-source path returns no compilation.
             var ghostTarget = h.New(apiTargetType, "Demo.Feature.SyntaxOnlyGhost", "Demo.Feature", typeKind, "SyntaxOnlyGhost", null);
-            h.Equal(0, ((IList)h.GetObj(h.InvokeInstance(session, "DiscoverForTarget", ghostTarget)!, "Candidates")!).Count, "unresolved syntax-only type yields empty");
+            var ghostDisc = h.InvokeInstance(session, "DiscoverForTarget", ghostTarget)!;
+            h.Equal(0, ((IList)h.GetObj(ghostDisc, "Candidates")!).Count, "type name matching only a nested declaration yields empty");
+            h.True(h.GetObj(ghostDisc, "Compilation") is null, "type name matching only a nested declaration takes the no-source path");
 
             // 4c. DiscoverForTarget on FeatureService (rich direct + related + companion + non-packable exclusion + unrelated isolation)
             var featTarget = h.New(apiTargetType, "Demo.Feature.FeatureService", "Demo.Feature", typeKind, "FeatureService", null);
@@ -481,23 +485,14 @@ internal static class ConsumerApiDiscoveryTests
             }
 
             // 4e. Corrupt/unreadable metadata assembly path injected via pack resolver callback is skipped cleanly
-            var sessionType = ConsumerApiTestTarget.SessionType(h);
-            var directCtor = sessionType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                .FirstOrDefault(c => c.GetParameters().Length == 7);
-            if (directCtor is not null)
             {
                 var badDllDir = Path.Combine(tempRoot, "bad-dll");
                 Directory.CreateDirectory(badDllDir);
                 var lockedDll = Path.Combine(badDllDir, "Microsoft.Extensions.LockedProbe.dll");
                 File.WriteAllText(lockedDll, "not-a-valid-pe");
-                var v = h.Type("DocfxValidator");
-                var readProjDel = Delegate.CreateDelegate(typeof(Func<,>).MakeGenericType(typeof(string), projInfoType),
-                    v.GetMethod("ReadProject", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!);
-                var enumSrcDel = Delegate.CreateDelegate(typeof(Func<,>).MakeGenericType(projInfoType, typeof(IEnumerable<string>)),
-                    v.GetMethod("EnumerateProjectSourceFiles", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!);
                 Action<string, string?, HashSet<string>> packCallback = (_, _, paths) => paths.Add(lockedDll);
 
-                var badDllSession = directCtor.Invoke([flatRepo, flatLibs, flatNs, "net10.0", readProjDel, enumSrcDel, packCallback]);
+                var badDllSession = ConsumerApiTestTarget.CreateSession(h, flatRepo, flatLibs, flatNs, "net10.0", packCallback);
                 using var lockDllStream = new FileStream(lockedDll, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
                 var res = h.InvokeInstance(badDllSession, "DiscoverForTarget", flatTarget)!;
                 h.Equal("Flat.Thing", h.Get<string>(res, "Uid"), "unreadable metadata reference skipped without throwing");

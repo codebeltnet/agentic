@@ -10,6 +10,7 @@ using static DocfxConfigLayout;
 using static DocfxConsumerApiInvocationAnalyzer;
 using static DocfxConsumerApiSymbols;
 using static DocfxMarkdownParser;
+using static DocfxProjectInputs;
 
 internal sealed record BehavioralInventoryItem(
     string ExampleId,
@@ -46,7 +47,6 @@ internal sealed class BehavioralInventoryInputs
     public required IReadOnlySet<string> SelectedProjectPaths { get; init; }
     public Func<string, bool>? ShouldIncludeFile { get; init; }
     public required Func<SampleFence, (string Project, string Source)?> ResolveSampleContext { get; init; }
-    public required Func<string, IEnumerable<string>> ResolveProjectInputs { get; init; }
     public ApiModel? ApiModel { get; init; }
     public ConsumerApiDiscoverySession? ConsumerApiSession { get; init; }
 }
@@ -177,13 +177,13 @@ internal static class DocfxBehavioralInventory
                     foreach (var projPath in ownerProjectPaths.OrderBy(p => Rel(inputs.RepoRoot, p), StringComparer.OrdinalIgnoreCase))
                     {
                         depBuilder.Append("proj-closure:").Append(NormalizeDocfxPath(Rel(inputs.RepoRoot, projPath)))
-                            .Append('=').Append(HashProjectClosure(inputs.RepoRoot, projPath, inputs.ResolveProjectInputs, fileContentHashCache, projectClosureHashCache)).Append('\n');
+                            .Append('=').Append(HashProjectClosure(inputs.RepoRoot, projPath, fileContentHashCache, projectClosureHashCache)).Append('\n');
                     }
 
                     if (context is { } ctx)
                     {
                         depBuilder.Append("ctx-proj-closure:").Append(NormalizeDocfxPath(Rel(inputs.RepoRoot, ctx.Project)))
-                            .Append('=').Append(HashProjectClosure(inputs.RepoRoot, ctx.Project, inputs.ResolveProjectInputs, fileContentHashCache, projectClosureHashCache)).Append('\n');
+                            .Append('=').Append(HashProjectClosure(inputs.RepoRoot, ctx.Project, fileContentHashCache, projectClosureHashCache)).Append('\n');
                         depBuilder.Append("ctx-src:").Append(NormalizeDocfxPath(Rel(inputs.RepoRoot, ctx.Source)))
                             .Append('=').Append(HashFileIfExists(ctx.Source, fileContentHashCache)).Append('\n');
                     }
@@ -394,7 +394,6 @@ internal static class DocfxBehavioralInventory
     internal static string HashProjectClosure(
         string repoRoot,
         string projectPath,
-        Func<string, IEnumerable<string>> resolveProjectInputs,
         Dictionary<string, string> fileContentHashCache,
         Dictionary<string, string> projectClosureHashCache,
         HashSet<string>? visiting = null)
@@ -417,7 +416,7 @@ internal static class DocfxBehavioralInventory
             closureBuilder.Append("csproj:").Append(NormalizeDocfxPath(Rel(repoRoot, fullProject)))
                 .Append('=').Append(HashFileIfExists(fullProject, fileContentHashCache)).Append('\n');
 
-            foreach (var inputRel in resolveProjectInputs(fullProject).OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+            foreach (var inputRel in RunActionProjectInputs(repoRoot, fullProject).OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
             {
                 var inputFull = Path.GetFullPath(inputRel, repoRoot);
                 closureBuilder.Append("input:").Append(NormalizeDocfxPath(inputRel))
@@ -468,7 +467,7 @@ internal static class DocfxBehavioralInventory
                              .OrderBy(p => NormalizeDocfxPath(Rel(repoRoot, p)), StringComparer.OrdinalIgnoreCase))
                 {
                     closureBuilder.Append("pref:").Append(NormalizeDocfxPath(Rel(repoRoot, refProj)))
-                        .Append('=').Append(HashProjectClosure(repoRoot, refProj, resolveProjectInputs, fileContentHashCache, projectClosureHashCache, visiting)).Append('\n');
+                        .Append('=').Append(HashProjectClosure(repoRoot, refProj, fileContentHashCache, projectClosureHashCache, visiting)).Append('\n');
                 }
             }
 

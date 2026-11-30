@@ -6,6 +6,7 @@ using static DocfxApiNaming;
 using static DocfxConfigLayout;
 using static DocfxConsumerApiClassifier;
 using static DocfxConsumerApiSymbols;
+using static DocfxProjectInputs;
 
 internal static class DocfxConsumerApiDiscovery
 {
@@ -192,8 +193,6 @@ internal sealed class ConsumerApiDiscoverySession
     private readonly IReadOnlyList<ProjectInfo> _libraryProjects;
     private readonly IReadOnlyDictionary<string, List<ProjectInfo>> _namespaceProjects;
     private readonly string? _preferredFramework;
-    private readonly Func<string, ProjectInfo> _readProject;
-    private readonly Func<ProjectInfo, IEnumerable<string>> _enumerateProjectSourceFiles;
     private readonly Action<string, string?, HashSet<string>> _addDotNetPackResolverPaths;
     private readonly Dictionary<string, TargetConsumerApiDiscovery> _targetCache = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _sourceTextCache = new(StringComparer.OrdinalIgnoreCase);
@@ -213,16 +212,12 @@ internal sealed class ConsumerApiDiscoverySession
         IReadOnlyList<ProjectInfo> libraryProjects,
         IReadOnlyDictionary<string, List<ProjectInfo>> namespaceProjects,
         string? preferredFramework,
-        Func<string, ProjectInfo> readProject,
-        Func<ProjectInfo, IEnumerable<string>> enumerateProjectSourceFiles,
         Action<string, string?, HashSet<string>> addDotNetPackResolverPaths)
     {
         _repoRoot = repoRoot;
         _libraryProjects = libraryProjects;
         _namespaceProjects = namespaceProjects;
         _preferredFramework = preferredFramework;
-        _readProject = readProject;
-        _enumerateProjectSourceFiles = enumerateProjectSourceFiles;
         _addDotNetPackResolverPaths = addDotNetPackResolverPaths;
     }
 
@@ -261,7 +256,7 @@ internal sealed class ConsumerApiDiscoverySession
                 continue;
             }
 
-            var info = _libraryProjects.FirstOrDefault(p => PathsEqual(p.Path, projPath)) ?? _readProject(projPath);
+            var info = _libraryProjects.FirstOrDefault(p => PathsEqual(p.Path, projPath)) ?? ReadProject(projPath);
             if (info.IsTest)
             {
                 continue;
@@ -349,6 +344,8 @@ internal sealed class ConsumerApiDiscoverySession
 
         // Add installed Microsoft.AspNetCore.App reference/shared assemblies from local SDK packs
         // without spawning any external process so ASP.NET Core / DI / MVC extension receivers bind by symbol.
+        // Assembly.Location is empty when the host runs as a single-file bundle. That host cannot be reproduced
+        // in-process, so the empty-directory branch is a documented environment-dependent coverage limitation.
         var runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location);
         if (!string.IsNullOrEmpty(runtimeDir))
         {
@@ -376,7 +373,7 @@ internal sealed class ConsumerApiDiscoverySession
             return cached;
         }
 
-        var files = _enumerateProjectSourceFiles(node.Project)
+        var files = EnumerateProjectSourceFiles(node.Project)
             .Select(Path.GetFullPath)
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -687,21 +684,11 @@ internal sealed class ConsumerApiDiscoverySession
         }
 
         // 6. Inspect candidate methods in two passes (direct source evidence + intra-compilation delegation).
-        var semanticModels = new Dictionary<SyntaxTree, SemanticModel>();
-        SemanticModel GetModel(SyntaxTree tree)
-        {
-            if (!semanticModels.TryGetValue(tree, out var m))
-            {
-                m = compilation.GetSemanticModel(tree);
-                semanticModels[tree] = m;
-            }
-            return m;
-        }
-
         var allAnalyzedMethods = new List<(MethodDeclarationSyntax Syntax, IMethodSymbol Symbol, SemanticModel Model, ConsumerApiProjectNode Project, SyntaxTree Tree)>();
         foreach (var tree in candidateTrees.OrderBy(t => t.FilePath, StringComparer.OrdinalIgnoreCase))
         {
-            var model = GetModel(tree);
+            // candidateTrees is a set, so each tree gets exactly one semantic model.
+            var model = compilation.GetSemanticModel(tree);
             var projNode = treeToProject[tree];
             foreach (var methodSyntax in tree.GetCompilationUnitRoot().DescendantNodes().OfType<MethodDeclarationSyntax>())
             {
