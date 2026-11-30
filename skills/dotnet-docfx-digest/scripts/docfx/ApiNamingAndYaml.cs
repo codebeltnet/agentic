@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -278,6 +279,26 @@ internal static class DocfxApiNaming
     public static bool ContainsSyntheticExtensionBlockUidMarker(string value)
     {
         return SyntheticExtensionBlockUidMarkerRegex.IsMatch(value);
+    }
+
+    // Splits a DocFX type UID into its arity-stripped base key and generic arity.
+    // "Cuemon.MutableTuple`1" -> ("Cuemon.MutableTuple", 1). A UID whose trailing backtick is not
+    // followed by digits returns arity 0 and the UID unchanged, so non-generic types never group.
+    public static (string BaseKey, int Arity) SplitAritySuffix(string uid)
+    {
+        var tick = uid.LastIndexOf('`');
+        if (tick < 0)
+        {
+            return (uid, 0);
+        }
+
+        var suffix = uid[(tick + 1)..];
+        if (suffix.Length == 0 || !suffix.All(char.IsDigit))
+        {
+            return (uid, 0);
+        }
+
+        return (uid[..tick], int.Parse(suffix, CultureInfo.InvariantCulture));
     }
 
     public static int CountGenericArity(string generic)

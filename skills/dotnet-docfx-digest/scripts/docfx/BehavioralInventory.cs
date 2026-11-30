@@ -11,6 +11,7 @@ using static DocfxConsumerApiInvocationAnalyzer;
 using static DocfxConsumerApiSymbols;
 using static DocfxMarkdownParser;
 using static DocfxProjectInputs;
+using static DocfxValidationWorkspaces;
 
 internal sealed record BehavioralInventoryItem(
     string ExampleId,
@@ -40,11 +41,7 @@ internal sealed class BehavioralInventoryInputs
     public required IReadOnlyList<string> LibraryProjectPaths { get; init; }
     public required IReadOnlySet<string> SelectedOverwritePaths { get; init; }
     public required IReadOnlySet<string> DirtyFiles { get; init; }
-    public required bool ScopeRestricted { get; init; }
-    public required bool HasUidScope { get; init; }
-    public required Func<string, string, string?, bool> IncludesExample { get; init; }
-    public required Func<string, bool> IncludesNamespace { get; init; }
-    public required IReadOnlySet<string> SelectedProjectPaths { get; init; }
+    public required ScopePlan Scope { get; init; }
     public Func<string, bool>? ShouldIncludeFile { get; init; }
     public required Func<SampleFence, (string Project, string Source)?> ResolveSampleContext { get; init; }
     public ApiModel? ApiModel { get; init; }
@@ -86,7 +83,7 @@ internal static class DocfxBehavioralInventory
 
             foreach (var file in orderedFiles)
             {
-                if (!inputs.HasUidScope && inputs.ShouldIncludeFile is not null && !inputs.ShouldIncludeFile(file))
+                if (!inputs.Scope.HasUidScope && inputs.ShouldIncludeFile is not null && !inputs.ShouldIncludeFile(file))
                 {
                     continue;
                 }
@@ -105,7 +102,7 @@ internal static class DocfxBehavioralInventory
 
                 foreach (var sample in fences)
                 {
-                    var ownerUid = ResolveOwnerUid(sections, sample);
+                    var ownerUid = ResolveSampleOwner(sections, sample).Uid;
                     var uidKey = ownerUid ?? relFile;
                     seenByUid.TryGetValue(uidKey, out var ordinal);
                     ordinal++;
@@ -117,25 +114,9 @@ internal static class DocfxBehavioralInventory
                         ? nsProjs
                         : inputs.LibraryProjectPaths;
 
-                    if (inputs.ScopeRestricted)
+                    if (!inputs.Scope.IncludesFence(uidKey, exampleId, ns, relFile, inputs.SelectedOverwritePaths, ownerProjectPaths))
                     {
-                        if (inputs.HasUidScope)
-                        {
-                            if (!inputs.IncludesExample(uidKey, exampleId, ns))
-                            {
-                                continue;
-                            }
-                        }
-                        else
-                        {
-                            var inSelectedNs = ns is not null && inputs.IncludesNamespace(ns);
-                            var inSelectedOverwrite = inputs.SelectedOverwritePaths.Contains(relFile);
-                            var inSelectedProject = ownerProjectPaths.Any(p => inputs.SelectedProjectPaths.Contains(Path.GetFullPath(p)));
-                            if (!inSelectedNs && !inSelectedOverwrite && !inSelectedProject)
-                            {
-                                continue;
-                            }
-                        }
+                        continue;
                     }
 
                     var context = inputs.ResolveSampleContext(sample);
@@ -479,32 +460,5 @@ internal static class DocfxBehavioralInventory
         {
             visiting.Remove(fullProject);
         }
-    }
-
-    private static string? ResolveOwnerUid(List<OverwriteSection> sections, SampleFence sample)
-    {
-        var owner = sections.FirstOrDefault(section =>
-                        sample.StartLine >= section.BodyStartLine &&
-                        sample.StartLine <= section.BodyEndLine) ??
-                    sections.FirstOrDefault();
-        return owner?.Uid;
-    }
-
-    private static string? LongestNamespacePrefix(string uid, IEnumerable<string> namespaces)
-    {
-        string? best = null;
-        foreach (var ns in namespaces)
-        {
-            if (string.Equals(uid, ns, StringComparison.Ordinal) ||
-                uid.StartsWith(ns + ".", StringComparison.Ordinal))
-            {
-                if (best is null || ns.Length > best.Length)
-                {
-                    best = ns;
-                }
-            }
-        }
-
-        return best;
     }
 }
