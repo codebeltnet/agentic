@@ -503,7 +503,7 @@ internal static class RunActionInventoryTests
               "exampleId": "docs/theories.md#2",
               "code": "using Xunit;\npublic class B { [FactAttribute] public void F() =\u003E Assert.True(true); }\n",
               "standalone": false,
-              "eligible": false,
+              "eligible": true,
               "isTest": true,
               "sourceSha256": "AC4A46B3840B7D26747D87A67AA7B5E70E2C212E34C76F6A3925B0BDFCEB6CC5",
               "whitespaceSha256": "AC4A46B3840B7D26747D87A67AA7B5E70E2C212E34C76F6A3925B0BDFCEB6CC5",
@@ -543,7 +543,7 @@ internal static class RunActionInventoryTests
               "exampleId": "docs/theories.md#3",
               "code": "using Xunit;\npublic class C { [TheoryAttribute] public void T(int x) =\u003E Assert.True(x \u003E 0); }\n",
               "standalone": false,
-              "eligible": false,
+              "eligible": true,
               "isTest": true,
               "sourceSha256": "B9F7F9E236F7AC662ED208E537CA31E15286889FB283AAC389F135D0B80B033B",
               "whitespaceSha256": "B9F7F9E236F7AC662ED208E537CA31E15286889FB283AAC389F135D0B80B033B",
@@ -874,10 +874,32 @@ internal static class RunActionInventoryTests
             var invalid = Inventory(h, repo, "--uid", "Nope.Missing");
             h.Equal(2, invalid.ExitCode, "unknown selector exits with invalid arguments");
             h.Equal(ExpectedInvalid.ReplaceLineEndings("\n"), Normalize(invalid.Output, repo), "unknown selector reports the selector error");
+            QualifiedTestAttributeEligibility(h, root);
         }
         finally
         {
             Directory.Delete(root, recursive: true);
+        }
+    }
+
+    // Regression: [FactAttribute] and [TheoryAttribute] examples are tests, so they receive the same eligibility as [Fact] and [Theory].
+    private static void QualifiedTestAttributeEligibility(DocfxTestHost h, string root)
+    {
+        var platformPaths = RunActionTarget.PlatformAssemblyPaths();
+        var platformReferences = RunActionTarget.Call(h, "CreatePlatformReferences", (object)platformPaths);
+        var index = RunActionTarget.BuildIndex(h, root, RunActionTarget.ProjectInfoList(h), platformPaths, null);
+        (bool IsTest, bool Eligible) Analyze(string attribute)
+        {
+            var analysis = RunActionTarget.Call(h, "AnalyzeExample",
+                $"using Xunit;\npublic class C {{ [{attribute}] public void M(int x) => Assert.True(x >= 0); }}\n", null, platformReferences, index)!;
+            return (h.Get<bool>(analysis, "IsTest"), h.Get<bool>(analysis, "Eligible"));
+        }
+
+        foreach (var (shortName, longName) in new[] { ("Fact", "FactAttribute"), ("Theory", "TheoryAttribute") })
+        {
+            var expected = Analyze(shortName);
+            h.Equal((true, true), expected, $"[{shortName}] example is an eligible test");
+            h.Equal(expected, Analyze(longName), $"[{longName}] example receives the same test eligibility as [{shortName}]");
         }
     }
 }

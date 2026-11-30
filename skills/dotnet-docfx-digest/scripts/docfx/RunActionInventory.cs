@@ -47,7 +47,7 @@ internal static class DocfxRunActionInventory
             new CSharpCompilationOptions(isTest ? OutputKind.DynamicallyLinkedLibrary : OutputKind.ConsoleApplication));
         var eligible = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).All(d =>
             isTest && d.Location.IsInSource && d.Id is "CS0246" or "CS0103" &&
-            tree.GetText().ToString(d.Location.SourceSpan) is "Xunit" or "Fact" or "Theory" or "Assert");
+            tree.GetText().ToString(d.Location.SourceSpan) is "Xunit" or "Fact" or "Theory" or "FactAttribute" or "TheoryAttribute" or "Assert");
         var classification = ClassifyRunActionExample(syntax, tree, normalizedCode, isTest, eligible, dependencyIndex);
         var dependencies = ResolveRunActionDependencies(syntax, dependencyIndex, ownerUid, isTest, classification.SuggestedMode == "host");
         var imports = syntax.DescendantNodes().OfType<UsingDirectiveSyntax>().Select(u => u.Name?.ToString()).Where(s => !string.IsNullOrEmpty(s)).ToArray();
