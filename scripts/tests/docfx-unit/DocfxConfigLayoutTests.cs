@@ -270,6 +270,24 @@ internal static class DocfxConfigLayoutTests
             // Cover ResolveGlobSearchRoot when GetDirectoryName is null/empty (root drive path like C:\)
             var rootPath = Path.GetPathRoot(tempDir)!;
             h.Equal(tempDir, (string)h.InvokeStatic(t, "ResolveGlobSearchRoot", tempDir, rootPath)!, "ResolveGlobSearchRoot drive root fallback");
+
+            // TryDeleteDirectory is best effort: a missing directory is ignored, and so is a delete failure. On Windows an
+            // exclusively locked file makes the delete fail; elsewhere the lock is advisory and the delete succeeds.
+            if (t.GetMethod("TryDeleteDirectory") is not null)
+            {
+                h.InvokeStatic(t, "TryDeleteDirectory", Path.Combine(tempDir, "never-created"));
+                var deletable = Path.Combine(tempDir, "deletable");
+                Directory.CreateDirectory(deletable);
+                h.InvokeStatic(t, "TryDeleteDirectory", deletable);
+                h.False(Directory.Exists(deletable), "TryDeleteDirectory deletes the directory");
+                var locked = Path.Combine(tempDir, "locked");
+                Directory.CreateDirectory(locked);
+                using (new FileStream(Path.Combine(locked, "held.txt"), FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+                {
+                    h.InvokeStatic(t, "TryDeleteDirectory", locked);
+                }
+                h.True(OperatingSystem.IsWindows() == Directory.Exists(locked), "TryDeleteDirectory swallows a failed delete");
+            }
         }
         finally
         {

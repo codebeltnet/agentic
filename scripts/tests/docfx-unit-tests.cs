@@ -17,8 +17,14 @@
 #:include docfx-unit/DocfxConfigLayoutTests.cs
 #:include docfx-unit/ExampleQualityValidationTests.cs
 #:include docfx-unit/MarkdownParsingTests.cs
+#:include docfx-unit/MsBuildProjectEvaluationTests.cs
 #:include docfx-unit/NamespaceAndXrefValidationTests.cs
+#:include docfx-unit/ProjectInputsTests.cs
 #:include docfx-unit/ReportModelsTests.cs
+#:include docfx-unit/RunActionClassificationTests.cs
+#:include docfx-unit/RunActionDependenciesTests.cs
+#:include docfx-unit/RunActionInventoryTests.cs
+#:include docfx-unit/RunActionTestSupport.cs
 
 using System.Collections;
 using System.Globalization;
@@ -48,6 +54,11 @@ host.RunSuite("ConsumerApiModels", ConsumerApiModelsTests.Run);
 host.RunSuite("ConsumerApiClassifier", ConsumerApiClassifierTests.Run);
 host.RunSuite("ConsumerApiDiscovery", ConsumerApiDiscoveryTests.Run);
 host.RunSuite("ConsumerApiInvocationAnalysis", ConsumerApiInvocationAnalysisTests.Run);
+host.RunSuite("ProjectInputs", ProjectInputsTests.Run);
+host.RunSuite("RunActionClassification", RunActionClassificationTests.Run);
+host.RunSuite("RunActionDependencies", RunActionDependenciesTests.Run);
+host.RunSuite("MsBuildProjectEvaluation", MsBuildProjectEvaluationTests.Run);
+host.RunSuite("RunActionInventory", RunActionInventoryTests.Run);
 
 Console.WriteLine($"DocFX unit tests passed ({host.Assertions} assertions across {host.Suites} suite(s)).");
 return 0;
