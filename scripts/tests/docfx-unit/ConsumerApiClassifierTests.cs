@@ -34,7 +34,11 @@ internal static class ConsumerApiClassifierTests
                 }
                 public class TargetDescriptor { public TargetDescriptor(Type t) { } }
                 public class TargetFilterAttribute { public TargetFilterAttribute(Type t) { } }
-                public class TargetRegistration { public TargetRegistration(Type t) { } }
+                public class TargetRegistration
+                {
+                    public TargetRegistration(Type t) { }
+                    public TargetRegistration(string name, Type t) { }
+                }
 
                 public class CustomBuilder
                 {
@@ -100,6 +104,7 @@ internal static class ConsumerApiClassifierTests
                     public static void RegDescriptor(CustomBuilder b) => b.Add(new TargetDescriptor(typeof(Target)));
                     public static void RegFilterAttr(CustomBuilder b) => b.Add(new TargetFilterAttribute(typeof(Target)));
                     public static void RegRegistration(CustomBuilder b) => b.Add(new TargetRegistration(typeof(Target)));
+                    public static void RegRegistrationNamed(CustomBuilder b) => b.Add(new TargetRegistration("primary", typeof(Target)));
                     public static string NameofOnly() => nameof(Target);
                     public static void ComplexInvoke(Func<int>[] funcs) { funcs[0](); }
                     public static void NonRegVerb(CustomBuilder b) { Inspect(typeof(Target)); }
@@ -177,6 +182,12 @@ internal static class ConsumerApiClassifierTests
         h.False((bool)h.InvokeStatic(clsType, "IsPlaceholderOrThrowOnlyMethodBody", GetMethodSyntax("VoidReturnBlock"))!, "void return block");
         h.False((bool)h.InvokeStatic(clsType, "IsPlaceholderOrThrowOnlyMethodBody", GetMethodSyntax("RegGeneric"))!, "real expr body");
 
+        // A declaration without any body (abstract/extern/partial signature) is not a placeholder body. Discovery filters
+        // bodiless methods before classification, so this pins the helper's own contract for that input.
+        var bodilessRoot = r.GetCompilationUnitRoot(r.ParseTree("public abstract class Pending { public abstract object Make(); }", "Bodiless.cs"));
+        var bodilessMethod = r.DescendantNodesOfType(bodilessRoot, r.MethodDeclarationSyntaxType).Single();
+        h.False((bool)h.InvokeStatic(clsType, "IsPlaceholderOrThrowOnlyMethodBody", bodilessMethod)!, "bodiless declaration is not a placeholder body");
+
         // 4. IsConfigurationOrBuilderMethod
         h.True((bool)h.InvokeStatic(clsType, "IsConfigurationOrBuilderMethod", GetMethodSym("SetupWidget"))!, "Setup prefix");
         h.True((bool)h.InvokeStatic(clsType, "IsConfigurationOrBuilderMethod", GetMethodSym("BuildWidget"))!, "Build prefix");
@@ -215,6 +226,7 @@ internal static class ConsumerApiClassifierTests
         h.Equal("registers", h.Get<string>(Analyze("RegDescriptor", targetSym)!, "Kind"), "Add(new TargetDescriptor(typeof(Target)))");
         h.Equal("registers", h.Get<string>(Analyze("RegFilterAttr", targetSym)!, "Kind"), "Add(new TargetFilterAttribute(typeof(Target)))");
         h.Equal("registers", h.Get<string>(Analyze("RegRegistration", targetSym)!, "Kind"), "Add(new TargetRegistration(typeof(Target)))");
+        h.Equal("registers", h.Get<string>(Analyze("RegRegistrationNamed", targetSym)!, "Kind"), "typeof(Target) found after a leading non-typeof descriptor argument");
 
         h.True(Analyze("ThrowNewStatement", targetExSym) is null, "throw statement new TargetException excluded");
         h.True(Analyze("ThrowNewExpr", targetExSym) is null, "throw expr new TargetException excluded");

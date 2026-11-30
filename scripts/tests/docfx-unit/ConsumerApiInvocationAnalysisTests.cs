@@ -62,6 +62,11 @@ internal static class ConsumerApiInvocationAnalysisTests
                     public static Gadget CreateFromString(this string receiver, int count) => new Gadget($"{receiver}:{count}");
                 }
 
+                public sealed class GadgetBuilder
+                {
+                    public static Gadget Build(string name) => new Gadget(name);
+                }
+
                 public static class CompetingNonCandidate
                 {
                     public static string CreateFromString(this string receiver, double value) => receiver;
@@ -358,7 +363,9 @@ internal static class ConsumerApiInvocationAnalysisTests
             var unrelatedTarget = h.New(apiTargetType, "Demo.Inv.BackingOptions", "Demo.Inv", typeKind, "BackingOptions", null);
             h.False((bool)matcher.DynamicInvoke(unrelatedTarget, new List<string> { "System.Console.WriteLine(1);" })!, "matcher false when target has no direct eligible candidates");
 
-            // Local variable with null declared symbol (broken syntax inside if condition / embedded statement)
+            // Declaration as an embedded statement (CS1023). Roslyn still binds the declarator to a local symbol
+            // (evidence: GetDeclaredSymbol(VariableDeclaratorSyntax) was non-null for every declarator probed,
+            // including broken code), so the out-of-scope later reference resolves to no symbol and counts as a use.
             var brokenLocalDecl = """
                 using System;
                 using Demo.Inv;
@@ -366,7 +373,7 @@ internal static class ConsumerApiInvocationAnalysisTests
                     var w = GadgetFactory.Create("broken");
                 Console.WriteLine(w);
                 """;
-            _ = Match(gadgetDisc, [brokenLocalDecl], true);
+            h.Equal(1, Match(gadgetDisc, [brokenLocalDecl], true).Count, "embedded-statement declaration is analyzed and its later reference counts as use");
 
             // Unresolved local call by name fallback in CollectReachableInvocations
             var unresolvedLocalCall = """
@@ -659,7 +666,215 @@ internal static class ConsumerApiInvocationAnalysisTests
                 Console.WriteLine(w.Name);
                 """;
             h.Equal(1, Match(gadgetDisc, [usedLocal], true).Count, "referenced local from factory is used");
-        }
+
+            // 11. Malformed using directives: `using ;` parses as an empty name (never a null Name for non-alias
+            //     directives) and is skipped without hiding the well-formed imports that follow it.
+            var incompleteUsing = """
+                using ;
+                using System;
+                using Demo.Inv;
+                var g = GadgetFactory.Create("x");
+                Console.WriteLine(g.Name);
+                """;
+            h.Equal(1, Match(gadgetDisc, [incompleteUsing], true).Count, "incomplete using directive is ignored");
+
+            // 12. CandidateSymbols path: bare `using static` invocation (no member-access receiver) and a
+            //     receiver-style call to a static, non-extension candidate through an instance.
+            var candidateBareStatic = """
+                using System;
+                using static Demo.Inv.GadgetFactory;
+                object badArg = 1;
+                var g = Create(badArg);
+                Console.WriteLine(g);
+                """;
+            h.Equal(1, Match(gadgetDisc, [candidateBareStatic], true).Count, "bare using-static call resolves its single compatible CandidateSymbol");
+
+            var instanceReceiverTooFewArgs = """
+                using System;
+                using Demo.Inv;
+                var builder = new GadgetBuilder();
+                var g = builder.Build();
+                Console.WriteLine(g);
+                """;
+            h.Equal(0, Match(gadgetDisc, [instanceReceiverTooFewArgs], false).Count, "instance-receiver call to static candidate uses total-arg bounds and rejects too few args");
+
+            var receiverExtTooFewArgs = """
+                using System;
+                using Demo.Inv;
+                var g = "hi".CreateFromString();
+                Console.WriteLine(g);
+                """;
+            h.Equal(0, Match(gadgetDisc, [receiverExtTooFewArgs], true).Count, "CandidateSymbols rejects receiver-style call below minimum arity");
+
+            // 13. Delegate locals that cannot be resolved to a single trusted lambda body are not followed.
+            var delegateAssignedLater = """
+                using System;
+                using Demo.Inv;
+                Func<string> f;
+                f = () => GadgetFactory.Create("x").Name;
+                Console.WriteLine(f());
+                """;
+            h.Equal(0, Match(gadgetDisc, [delegateAssignedLater], true).Count, "delegate local without initializer is not resolved");
+
+            var delegateFromPattern = """
+                using System;
+                using Demo.Inv;
+                object boxed = (Func<string>)(() => GadgetFactory.Create("x").Name);
+                if (boxed is Func<string> f) { Console.WriteLine(f()); }
+                """;
+            h.Equal(0, Match(gadgetDisc, [delegateFromPattern], true).Count, "pattern-declared delegate local is not resolved");
+
+            var delegateFromMethodGroup = """
+                using System;
+                using Demo.Inv;
+                Func<string> f = MakeName;
+                Console.WriteLine(f());
+                static string MakeName() => GadgetFactory.Create("x").Name;
+                """;
+            h.Equal(0, Match(gadgetDisc, [delegateFromMethodGroup], true).Count, "method-group delegate initializer is not followed");
+
+            var delegateReadOnAssignmentRight = """
+                using System;
+                using Demo.Inv;
+                Func<string> f = () => GadgetFactory.Create("x").Name;
+                Func<string> alias;
+                alias = f;
+                Console.WriteLine(f());
+                """;
+            h.Equal(1, Match(gadgetDisc, [delegateReadOnAssignmentRight], true).Count, "reading a delegate on the right of an assignment keeps it trusted");
+
+            // 14. Unresolved call to an overloaded helper enqueues every same-name overload.
+            var unresolvedOverloadedHelper = """
+                using System;
+                using Demo.Inv;
+                public static class Program
+                {
+                    public static void Main() { MissingType x = default!; Helper(x); }
+                    static void Helper(int n) { }
+                    static void Helper(string s) { Console.WriteLine(GadgetFactory.Create(s).Name); }
+                }
+                """;
+            h.Equal(1, Match(gadgetDisc, [unresolvedOverloadedHelper], true).Count, "unresolved overloaded helper walks every same-name overload");
+
+            // 15. Framework entry-point attributes alongside Main (simple, Attribute-suffixed and qualified names).
+            foreach (var attribute in new[] { "Xunit.Fact", "Theory", "FactAttribute", "TheoryAttribute", "HttpPost", "HttpPut", "HttpDelete", "HttpPatch", "Route(\"x\")" })
+            {
+                var attributed = $$"""
+                    using System;
+                    using Demo.Inv;
+                    public class Sample
+                    {
+                        public static void Main() { }
+                        [{{attribute}}]
+                        public void Entry() => Console.WriteLine(GadgetFactory.Create("e").Name);
+                    }
+                    """;
+                h.Equal(1, Match(gadgetDisc, [attributed], true).Count, $"[{attribute}] method is a framework entry point");
+            }
+
+            var nonEntryAttribute = """
+                using System;
+                using Demo.Inv;
+                public class Sample
+                {
+                    public static void Main() { }
+                    [Obsolete]
+                    public void Entry() => Console.WriteLine(GadgetFactory.Create("e").Name);
+                }
+                """;
+            h.Equal(0, Match(gadgetDisc, [nonEntryAttribute], true).Count, "non-framework attribute does not make a method an entry point");
+
+            // 16. Local functions declared inside a method body are only walked when invoked.
+            var uncalledNestedLocal = """
+                using System;
+                using Demo.Inv;
+                public static class Program
+                {
+                    public static void Main()
+                    {
+                        void Unused() => Console.WriteLine(GadgetFactory.Create("u").Name);
+                        Console.WriteLine("main");
+                    }
+                }
+                """;
+            h.Equal(0, Match(gadgetDisc, [uncalledNestedLocal], true).Count, "uncalled local function inside a method body is skipped");
+
+            var calledNestedLocal = """
+                using System;
+                using Demo.Inv;
+                public static class Program
+                {
+                    public static void Main()
+                    {
+                        void Used() => Console.WriteLine(GadgetFactory.Create("u").Name);
+                        Used();
+                    }
+                }
+                """;
+            h.Equal(1, Match(gadgetDisc, [calledNestedLocal], true).Count, "called local function inside a method body is walked");
+
+            // 17. A constant but non-boolean `if` condition (invalid code) is not treated as a constant branch.
+            var nonBooleanConstantIf = """
+                using System;
+                using Demo.Inv;
+                if (1) { Console.WriteLine(GadgetFactory.Create("c").Name); }
+                """;
+            h.Equal(1, Match(gadgetDisc, [nonBooleanConstantIf], true).Count, "non-boolean constant if condition is walked conservatively");
+
+            // 18. Member-access assignment target consumes the factory result.
+            var memberAssignment = """
+                using System;
+                using Demo.Inv;
+                var holder = new Holder();
+                holder.Value = GadgetFactory.Create("m");
+                Console.WriteLine("assigned");
+                public sealed class Holder { public Gadget? Value { get; set; } }
+                """;
+            h.Equal(1, Match(gadgetDisc, [memberAssignment], true).Count, "assignment into a member counts as use");
+
+            // 19. Strict unresolved fallback: competing non-eligible extension scoped only by `using static`.
+            var staticScopedNoCompetitor = """
+                using static Demo.Inv.Ext.FilterExt;
+                ExternalUnknown r = default!;
+                r.AddTiming();
+                """;
+            h.Equal(1, Match(timingDisc, [staticScopedNoCompetitor], true).Count, "competitor outside imported namespaces and static imports does not block match");
+
+            var staticScopedCompetitor = """
+                using static Demo.Inv.Ext.FilterExt;
+                using static Demo.Inv.Ext.ServiceExt;
+                ExternalUnknown r = default!;
+                r.AddTiming();
+                """;
+            h.Equal(0, Match(timingDisc, [staticScopedCompetitor], true).Count, "competitor in scope through using static blocks match");
+
+            // 20. Direct TryStrictUnresolvedInvocationFallback: namespace qualifier, too few args, extension scope/arity.
+            IList CandidatesNamed(string methodName)
+            {
+                var list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(candType))!;
+                foreach (var c in gadgetCands.Where(x => h.Get<string>(x, "MethodName") == methodName)) list.Add(c);
+                return list;
+            }
+
+            object? CallFallbackFor(string methodName, string code, HashSet<string> ns, HashSet<string> staticTypes)
+            {
+                var tree = r.ParseTree(code, "fb2.cs");
+                var root = r.GetCompilationUnitRoot(tree);
+                var fbComp = r.CreateCompilation("fb2", [tree], isConsole: true);
+                var fbModel = r.GetSemanticModel(fbComp, tree);
+                var inv = r.DescendantNodesOfType(root, r.InvocationExpressionSyntaxType)[0];
+                return h.InvokeStatic(invType, "TryStrictUnresolvedInvocationFallback",
+                    inv, fbModel, CandidatesNamed(methodName), ns, staticTypes, emptySet, emptySet, allGadgetCands);
+            }
+
+            // The namespace must exist in the compilation: then the qualifier binds to a namespace and has no type at all
+            // (an undeclared qualifier would bind to an error type instead).
+            h.True(CallFallbackFor("Create", "var x = Demo.Inv.Create(\"a\");\nnamespace Demo.Inv { public static class Marker { } }", nsSet, emptySet) is null,
+                "namespace qualifier (no receiver type) is not a static type qualifier");
+            h.True(CallFallbackFor("Create", "var x = GadgetFactory.Create();", nsSet, emptySet) is null, "static qualifier rejects too few args");
+            h.True(CallFallbackFor("CreateFromExt", "ExternalUnknown r = default!; var x = r.CreateFromExt();", emptySet, emptySet) is null, "extension outside imported scope rejected");
+            h.True(CallFallbackFor("CreateFromExt", "ExternalUnknown r = default!; var x = r.CreateFromExt();", nsSet, emptySet) is not null, "extension in imported scope matched");
+            h.True(CallFallbackFor("CreateFromString", "ExternalUnknown r = default!; var x = r.CreateFromString();", nsSet, emptySet) is null, "extension below minimum receiver-call arity rejected");        }
         finally
         {
             Directory.Delete(tempRoot, recursive: true);

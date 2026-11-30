@@ -502,6 +502,173 @@ internal static class ConsumerApiDiscoveryTests
                 var res = h.InvokeInstance(badDllSession, "DiscoverForTarget", flatTarget)!;
                 h.Equal("Flat.Thing", h.Get<string>(res, "Uid"), "unreadable metadata reference skipped without throwing");
             }
+
+            // 5. EnumerateLibraryProjectFiles tolerates directories removed while the lazy scan is in progress
+            //    (e.g. a concurrent clean or checkout). The iterator is driven step by step so the removal lands
+            //    deterministically between the scan's filesystem calls.
+            //    5a. A queued sibling directory disappears before its files are enumerated.
+            var siblingRaceRoot = Path.Combine(tempRoot, "race-sibling");
+            foreach (var name in new[] { "A", "B" })
+            {
+                Directory.CreateDirectory(Path.Combine(siblingRaceRoot, name));
+                File.WriteAllText(Path.Combine(siblingRaceRoot, name, name + ".csproj"), "<Project />");
+            }
+            var siblingSeen = new List<string>();
+            foreach (var p in (IEnumerable<string>)h.InvokeStatic(discHelpers, "EnumerateLibraryProjectFiles", siblingRaceRoot)!)
+            {
+                siblingSeen.Add(p);
+                if (siblingSeen.Count == 1)
+                {
+                    var other = Path.GetFileName(Path.GetDirectoryName(p)) == "A" ? "B" : "A";
+                    Directory.Delete(Path.Combine(siblingRaceRoot, other), recursive: true);
+                }
+            }
+            h.Equal(1, siblingSeen.Count, "queued directory removed before enumeration is skipped");
+
+            //    5b. The current directory disappears after its project files were yielded but before its
+            //        subdirectories are enumerated.
+            var selfRaceRoot = Path.Combine(tempRoot, "race-self");
+            var vanishing = Path.Combine(selfRaceRoot, "C");
+            Directory.CreateDirectory(Path.Combine(vanishing, "Nested"));
+            File.WriteAllText(Path.Combine(vanishing, "C.csproj"), "<Project />");
+            File.WriteAllText(Path.Combine(vanishing, "Nested", "Nested.csproj"), "<Project />");
+            var selfSeen = new List<string>();
+            foreach (var p in (IEnumerable<string>)h.InvokeStatic(discHelpers, "EnumerateLibraryProjectFiles", selfRaceRoot)!)
+            {
+                selfSeen.Add(p);
+                if (selfSeen.Count == 1)
+                {
+                    Directory.Delete(vanishing, recursive: true);
+                }
+            }
+            h.Equal(1, selfSeen.Count, "directory removed before its subdirectories are listed is skipped");
+            h.Equal("C.csproj", Path.GetFileName(selfSeen[0]), "files yielded before removal are kept");
+
+            // 6. A repository rooted at a filesystem root walks the Directory.Build.props chain up to and including
+            //    the root (where Path.GetDirectoryName returns null) and still honours an explicit project value.
+            var rootedProjDir = Path.Combine(tempRoot, "rooted");
+            Directory.CreateDirectory(rootedProjDir);
+            var rootedProj = Path.Combine(rootedProjDir, "Rooted.csproj");
+            File.WriteAllText(rootedProj, "<Project><PropertyGroup><IsPackable>false</IsPackable></PropertyGroup></Project>");
+            h.False((bool)h.InvokeStatic(discHelpers, "ReadUnconditionalProjectPackability", rootedProj, Path.GetPathRoot(rootedProj)!, false)!,
+                "explicit IsPackable honoured when repository root is a filesystem root");
+
+            // 7. Edge-case declarations in an isolated repository:
+            //    - file-local target: syntactic UID matches but the symbol's metadata name is file-mangled,
+            //      so semantic resolution fails in both the related-type resolver and the candidate compilation
+            //    - __arglist constructor parameters have no type syntax
+            //    - generic type-parameter arguments and array service-resolution arguments are not named types
+            //    - a malformed base list yields a missing (empty) identifier
+            var edgeRepo = Path.Combine(tempRoot, "edge-repo");
+            var edgeDir = Path.Combine(edgeRepo, "src", "Demo.Edge");
+            Directory.CreateDirectory(edgeDir);
+            var edgeCsproj = Path.Combine(edgeDir, "Demo.Edge.csproj");
+            File.WriteAllText(edgeCsproj, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
+            File.WriteAllText(Path.Combine(edgeDir, "Widgets.cs"), """
+                using System;
+                using Microsoft.Extensions.DependencyInjection;
+
+                namespace Demo.Edge;
+
+                public interface IHandler<T> { }
+                public interface IEdgeDep { }
+
+                public class VarArgWidget
+                {
+                    public VarArgWidget(__arglist) { }
+                    public VarArgWidget(IEdgeDep dep, __arglist) { }
+                }
+
+                public class GenericWidget<T> : IHandler<T>
+                {
+                    public void Resolve(IServiceProvider sp) { var all = sp.GetRequiredService<IEdgeDep[]>(); }
+                }
+
+                public static class EdgeFactory
+                {
+                    public static VarArgWidget MakeVarArg(IEdgeDep dep) => new VarArgWidget(dep, __arglist());
+                    public static GenericWidget<int> MakeGeneric() => new GenericWidget<int>();
+                    public static BrokenBaseWidget MakeBroken() => new BrokenBaseWidget();
+                }
+
+                public static class EdgeExtensions
+                {
+                    public static IServiceCollection AddEdgeDep(this IServiceCollection services)
+                    {
+                        services.AddSingleton<IEdgeDep>();
+                        return services;
+                    }
+                }
+                """);
+            File.WriteAllText(Path.Combine(edgeDir, "Broken.cs"), "namespace Demo.Edge;\npublic class BrokenBaseWidget : { }\n");
+            File.WriteAllText(Path.Combine(edgeDir, "FileLocal.cs"), """
+                namespace Demo.Edge;
+                file sealed class HiddenWidget
+                {
+                    public HiddenWidget(IEdgeDep dep) { }
+                    public static HiddenWidget Make(IEdgeDep dep) => new HiddenWidget(dep);
+                }
+                """);
+
+            var pEdge = MakeProj(edgeCsproj, "Demo.Edge", "Demo.Edge");
+            var edgeLibs = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(projInfoType))!;
+            edgeLibs.Add(pEdge);
+            var edgeNs = (IDictionary)Activator.CreateInstance(
+                typeof(Dictionary<,>).MakeGenericType(typeof(string), typeof(List<>).MakeGenericType(projInfoType)),
+                StringComparer.Ordinal)!;
+            var edgeNsList = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(projInfoType))!;
+            edgeNsList.Add(pEdge);
+            edgeNs["Demo.Edge"] = edgeNsList;
+            var edgeSession = ConsumerApiTestTarget.CreateSession(h, edgeRepo, edgeLibs, edgeNs, "net10.0");
+
+            List<string> EdgeCandidateNames(string uid, string simpleName)
+            {
+                var disc = h.InvokeInstance(edgeSession, "DiscoverForTarget", h.New(apiTargetType, uid, "Demo.Edge", typeKind, simpleName, null))!;
+                return ((IList)h.GetObj(disc, "Candidates")!).Cast<object>().Select(c => h.Get<string>(c, "MethodName")).ToList();
+            }
+
+            var hiddenDisc = h.InvokeInstance(edgeSession, "DiscoverForTarget", h.New(apiTargetType, "Demo.Edge.HiddenWidget", "Demo.Edge", typeKind, "HiddenWidget", null))!;
+            h.Equal(0, ((IList)h.GetObj(hiddenDisc, "Candidates")!).Count, "file-local target yields no candidates");
+            h.True(h.GetObj(hiddenDisc, "Compilation") is not null, "file-local target is reported as unresolved after compilation, not as missing source");
+            h.Equal("Demo.Edge", h.Get<string>(hiddenDisc, "OwningPackage"), "file-local target keeps its owning package");
+
+            var varArgCands = EdgeCandidateNames("Demo.Edge.VarArgWidget", "VarArgWidget");
+            h.True(varArgCands.Contains("MakeVarArg"), "__arglist constructor target still discovers its direct factory");
+            h.True(varArgCands.Contains("AddEdgeDep"), "typed parameter next to __arglist still registers its related dependency");
+
+            var genericCands = EdgeCandidateNames("Demo.Edge.GenericWidget`1", "GenericWidget");
+            h.True(genericCands.Contains("MakeGeneric"), "generic target with type-parameter base argument discovers its direct factory");
+            h.False(genericCands.Contains("AddEdgeDep"), "array service-resolution argument is not registered as a related dependency");
+
+            var brokenCands = EdgeCandidateNames("Demo.Edge.BrokenBaseWidget", "BrokenBaseWidget");
+            h.True(brokenCands.Contains("MakeBroken"), "malformed base list is ignored and discovery continues");
+
+            // 8. A host that does not publish TRUSTED_PLATFORM_ASSEMBLIES degrades to source plus SDK-pack references.
+            //    The core platform assemblies are only ever supplied through TPA (SDK packs are filtered to
+            //    ASP.NET Core / Microsoft.Extensions), so their presence distinguishes the two hosts.
+            const string tpaKey = "TRUSTED_PLATFORM_ASSEMBLIES";
+            HashSet<string> ReferenceFileNames(object discovery) =>
+                ((IEnumerable)h.GetObj(h.GetObj(discovery, "Compilation")!, "References")!).Cast<object>()
+                    .Select(rf => Path.GetFileName((string?)rf.GetType().GetProperty("Display")!.GetValue(rf) ?? string.Empty))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var withTpaRefs = ReferenceFileNames(h.InvokeInstance(edgeSession, "DiscoverForTarget", h.New(apiTargetType, "Demo.Edge.VarArgWidget", "Demo.Edge", typeKind, "VarArgWidget", null))!);
+            h.True(withTpaRefs.Contains("System.Private.CoreLib.dll"), "control: default host references the core library through TPA");
+
+            var savedTpa = AppContext.GetData(tpaKey);
+            try
+            {
+                AppContext.SetData(tpaKey, null);
+                var noTpaSession = ConsumerApiTestTarget.CreateSession(h, edgeRepo, edgeLibs, edgeNs, "net10.0");
+                var noTpaDisc = h.InvokeInstance(noTpaSession, "DiscoverForTarget", h.New(apiTargetType, "Demo.Edge.VarArgWidget", "Demo.Edge", typeKind, "VarArgWidget", null))!;
+                var noTpaRefs = ReferenceFileNames(noTpaDisc);
+                h.False(noTpaRefs.Contains("System.Private.CoreLib.dll") || noTpaRefs.Contains("System.Runtime.dll"), "no core platform assemblies are referenced without TPA");
+                h.Equal("Demo.Edge.VarArgWidget", h.Get<string>(noTpaDisc, "Uid"), "discovery completes without TPA");
+            }
+            finally
+            {
+                AppContext.SetData(tpaKey, savedTpa);
+            }
         }
         finally
         {

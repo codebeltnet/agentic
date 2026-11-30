@@ -68,6 +68,13 @@ internal static class ConsumerApiModelsTests
         h.False(imports.Contains("Demo.Aliased"), "skips using alias");
         h.False(imports.Contains("TopLevelStatic"), "skips global static class without dot");
 
+        // Incomplete directives parse as a missing (empty) name rather than a null Name; they are skipped
+        // without hiding the well-formed directives around them.
+        var incompleteUsings = ((IEnumerable<string>)h.InvokeStatic(symType, "ExtractImportedNamespacesFromCode",
+            "using ;\nusing static ;\nusing System.Text;\nnamespace Sample;")!).ToList();
+        h.Equal(1, incompleteUsings.Count, "incomplete using directives contribute no namespace");
+        h.Equal("System.Text", incompleteUsings[0], "well-formed directive after incomplete ones is still extracted");
+
         // 5. ComputeSyntaxTypeUid, GetEnclosingNamespace, FindMatchingTypeDeclarations, CanonicalTypeUid,
         //    FormatCanonicalSymbolType, CanonicalMethodIdentity, FindNamedTypeByCanonicalUid,
         //    IsPubliclyAccessibleMethod, MatchesTargetSymbol, InheritsFromTargetSymbol
