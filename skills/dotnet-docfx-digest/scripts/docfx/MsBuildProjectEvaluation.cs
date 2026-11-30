@@ -666,7 +666,8 @@ internal static class DocfxMsBuildProjectEvaluator
                         case "Version":
                         case "PackageVersion":
                         case "VersionPrefix":
-                            if (!IsInsideConditionalElement(el) && !string.IsNullOrWhiteSpace(el.Value) && !el.Value.Contains("$("))
+                            // Project properties only: a PackageReference <Version> child is item metadata.
+                            if (el.Parent?.Name.LocalName == "PropertyGroup" && !IsInsideConditionalElement(el) &&!string.IsNullOrWhiteSpace(el.Value) && !el.Value.Contains("$("))
                             {
                                 meta.Version = el.Value.Trim();
                             }

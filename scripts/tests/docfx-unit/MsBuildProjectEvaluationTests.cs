@@ -330,6 +330,7 @@ internal static class MsBuildProjectEvaluationTests
             h.Equal(0, RunActionTarget.EvaluateWithRefusedProcess(h, repo, [core]).Count, "a refused MSBuild process yields no evaluated metadata");
 
             ExplicitDeclarations(h, root);
+            StaticFallbackItemMetadataVersion(h, root);
             if (RunActionTarget.HasInjectedMsBuildRunner(h))
             {
                 InjectedRunner(h, root);
@@ -428,6 +429,36 @@ internal static class MsBuildProjectEvaluationTests
         var driveProps = h.New(RunActionTarget.Model(h, "StaticProjectPropsReader"), Path.GetPathRoot(project)!);
         var driveChain = Chain(driveProps, Path.GetDirectoryName(project)!);
         h.Equal(Path.GetPathRoot(project), driveChain[0], "a filesystem-root repository walks until the directory chain ends");
+    }
+
+    // Regression: in the static fallback, a PackageReference <Version> child is item metadata and must not become the project's version.
+    private static void StaticFallbackItemMetadataVersion(DocfxTestHost h, string root)
+    {
+        var repo = Path.Combine(root, "item-metadata");
+        var props = h.New(RunActionTarget.Model(h, "StaticProjectPropsReader"), repo);
+        string Meta(string projectXml)
+        {
+            var project = RunActionTarget.Write(repo, "src/P/P.csproj", projectXml);
+            var info = RunActionTarget.ProjectInfo(h, project, "P", ["net8.0"], false);
+            return RunActionDependenciesTests.DescribeMeta(h, RunActionTarget.Call(h, "CreateProjectMeta", repo, project, info, null, props)!);
+        }
+
+        var declared = Meta("""
+            <Project Sdk="Does.Not.Exist.Sdk">
+              <PropertyGroup><Version>2.0.0</Version></PropertyGroup>
+              <ItemGroup><PackageReference Include="Pkg.Element"><Version>4.5.6</Version></PackageReference></ItemGroup>
+            </Project>
+            """);
+        h.Contains("\"Version\":\"2.0.0\"", declared, "a PackageReference Version child does not overwrite the declared project version");
+        h.Contains("(Pkg.Element, 4.5.6)", declared, "the PackageReference Version child remains the package reference version");
+
+        var undeclared = Meta("""
+            <Project Sdk="Does.Not.Exist.Sdk">
+              <ItemGroup><PackageReference Include="Pkg.Element"><Version>4.5.6</Version></PackageReference></ItemGroup>
+            </Project>
+            """);
+        h.Contains("\"Version\":null", undeclared, "item metadata alone leaves the project version unset");
+        h.Contains("(Pkg.Element, 4.5.6)", undeclared, "the PackageReference Version child is still read without a project version");
     }
 
     private static void ExplicitDeclarations(DocfxTestHost h, string root)
