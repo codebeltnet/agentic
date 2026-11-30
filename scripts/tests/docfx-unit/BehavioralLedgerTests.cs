@@ -11,7 +11,7 @@ internal static class BehavioralLedgerTests
         var ledger = h.Type("DocfxBehavioralLedger");
         var invItemType = h.Type("BehavioralInventoryItem");
         var candidateType = h.Type("ConsumerApiCandidateReport");
-        var scopePlanType = h.NestedType("DocfxValidator", "ScopePlan");
+        var scopePlanType = ScopeTarget.Model(h, "ScopePlan");
         var optionsType = h.Type("Options");
         var reportType = h.Type("Report");
 
@@ -22,7 +22,7 @@ internal static class BehavioralLedgerTests
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
         };
 
-        object ToLedgerScope(object scopePlan) => h.InvokeStatic(v, "ToBehavioralLedgerScope", scopePlan)!;
+        object ToLedgerScope(object scopePlan) => ScopeTarget.Call(h, "ToBehavioralLedgerScope", scopePlan)!;
 
         void InitLedger(string path, object opts, string root, string docfx, object scopePlan, object inv, object rep) =>
             h.InvokeStatic(ledger, "Initialize", path, opts, root, docfx, ToLedgerScope(scopePlan), inv, rep, jsonOptions);

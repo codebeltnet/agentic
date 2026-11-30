@@ -6,17 +6,17 @@ internal static class BehavioralInventoryTests
     public static void Run(DocfxTestHost h)
     {
         var v = h.Type("DocfxValidator");
-        var wsType = h.NestedType("DocfxValidator", "ValidationWorkspace");
+        var wsType = ScopeTarget.Model(h, "ValidationWorkspace");
         var projectInfoType = ConsumerApiTestTarget.ProjectInfoType(h);
-        var packetType = h.NestedType("DocfxValidator", "ProjectPacket");
-        var gitStateType = h.NestedType("DocfxValidator", "GitState");
-        var scopePlanType = h.NestedType("DocfxValidator", "ScopePlan");
+        var packetType = ScopeTarget.Model(h, "ProjectPacket");
+        var gitStateType = ScopeTarget.Model(h, "GitState");
+        var scopePlanType = ScopeTarget.Model(h, "ScopePlan");
         var apiModelType = h.Type("ApiModel");
         var nsInfoType = h.Type("NamespaceInfo");
         var apiTargetType = h.Type("ApiTargetInfo");
         var apiTargetKindType = h.Type("ApiTargetKind");
         var sectionType = h.Type("OverwriteSection");
-        var skipEntryType = h.NestedType("DocfxValidator", "ApprovedSkipEntry");
+        var skipEntryType = ScopeTarget.Model(h, "ApprovedSkipEntry");
 
         var tempDir = Path.Combine(Path.GetTempPath(), "docfx-beh-inv-unit-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);

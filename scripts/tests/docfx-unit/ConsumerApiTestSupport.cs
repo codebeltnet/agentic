@@ -257,10 +257,10 @@ internal static class ConsumerApiTestTarget
             return directCtor.Invoke([repoRoot, libraryProjects, namespaceProjects, preferredFramework, readProjDel, enumSrcDel, packResolver]);
         }
 
-        var wsType = h.NestedType("DocfxValidator", "ValidationWorkspace");
+        var wsType = ScopeTarget.Model(h, "ValidationWorkspace");
         var ws = Activator.CreateInstance(wsType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, null, null)!;
         var sectionType = h.Type("OverwriteSection");
-        var skipEntryType = h.NestedType("DocfxValidator", "ApprovedSkipEntry");
+        var skipEntryType = ScopeTarget.Model(h, "ApprovedSkipEntry");
         h.Set(ws, "RepoRoot", repoRoot);
         h.Set(ws, "DocfxPath", Path.Combine(repoRoot, ".docfx", "docfx.json"));
         h.Set(ws, "DocfxWorkspace", Path.Combine(repoRoot, ".docfx"));

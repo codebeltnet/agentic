@@ -25,6 +25,14 @@
 #:include docfx-unit/RunActionDependenciesTests.cs
 #:include docfx-unit/RunActionInventoryTests.cs
 #:include docfx-unit/RunActionTestSupport.cs
+#:include docfx-unit/GenericArityFamilyTests.cs
+#:include docfx-unit/ProjectPacketTests.cs
+#:include docfx-unit/ScopePlanTests.cs
+#:include docfx-unit/ScopeReportingTests.cs
+#:include docfx-unit/ScopeResolutionTests.cs
+#:include docfx-unit/ScopeTestSupport.cs
+#:include docfx-unit/SymbolOwnershipTests.cs
+#:include docfx-unit/UidSelectorTests.cs
 
 using System.Collections;
 using System.Globalization;
@@ -59,6 +67,13 @@ host.RunSuite("RunActionClassification", RunActionClassificationTests.Run);
 host.RunSuite("RunActionDependencies", RunActionDependenciesTests.Run);
 host.RunSuite("MsBuildProjectEvaluation", MsBuildProjectEvaluationTests.Run);
 host.RunSuite("RunActionInventory", RunActionInventoryTests.Run);
+host.RunSuite("UidSelectors", UidSelectorTests.Run);
+host.RunSuite("ScopePlan", ScopePlanTests.Run);
+host.RunSuite("ProjectPackets", ProjectPacketTests.Run);
+host.RunSuite("ScopeResolution", ScopeResolutionTests.Run);
+host.RunSuite("GenericArityFamilies", GenericArityFamilyTests.Run);
+host.RunSuite("SymbolOwnership", SymbolOwnershipTests.Run);
+host.RunSuite("ScopeReporting", ScopeReportingTests.Run);
 
 Console.WriteLine($"DocFX unit tests passed ({host.Assertions} assertions across {host.Suites} suite(s)).");
 return 0;
