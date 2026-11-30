@@ -461,8 +461,10 @@ internal static class DocfxConsumerApiInvocationAnalyzer
                 var leftText = ma.Expression.ToString().Replace("global::", string.Empty, StringComparison.Ordinal);
                 var leftType = model.GetTypeInfo(ma.Expression).Type;
 
-                // If receiver resolved to a real non-error type that contradicts the candidate, never match.
-                if (leftType is not null && leftType.TypeKind != TypeKind.Error)
+                // Only an unresolved (error-typed) qualifier can stand for an unreferenced external receiver or type.
+                // A real type contradicts the candidate, and a typeless qualifier (namespace, method group, lambda,
+                // null literal) is never a receiver.
+                if (leftType is not { TypeKind: TypeKind.Error })
                 {
                     continue;
                 }

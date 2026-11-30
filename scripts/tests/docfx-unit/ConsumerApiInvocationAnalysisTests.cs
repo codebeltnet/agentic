@@ -874,7 +874,57 @@ internal static class ConsumerApiInvocationAnalysisTests
             h.True(CallFallbackFor("Create", "var x = GadgetFactory.Create();", nsSet, emptySet) is null, "static qualifier rejects too few args");
             h.True(CallFallbackFor("CreateFromExt", "ExternalUnknown r = default!; var x = r.CreateFromExt();", emptySet, emptySet) is null, "extension outside imported scope rejected");
             h.True(CallFallbackFor("CreateFromExt", "ExternalUnknown r = default!; var x = r.CreateFromExt();", nsSet, emptySet) is not null, "extension in imported scope matched");
-            h.True(CallFallbackFor("CreateFromString", "ExternalUnknown r = default!; var x = r.CreateFromString();", nsSet, emptySet) is null, "extension below minimum receiver-call arity rejected");        }
+            h.True(CallFallbackFor("CreateFromString", "ExternalUnknown r = default!; var x = r.CreateFromString();", nsSet, emptySet) is null, "extension below minimum receiver-call arity rejected");
+
+            // 21. A namespace qualifier is not an extension receiver. Roslyn binds `Demo.Inv` to a namespace with no type
+            // and no candidate symbols, so only the strict fallback sees the call; it must reject it.
+            h.True(CallFallbackFor("CreateFromExt", "var x = Demo.Inv.CreateFromExt();\nnamespace Demo.Inv { public static class Marker { } }", nsSet, emptySet) is null,
+                "namespace-qualified call is not a receiver-style extension call");
+            h.True(CallFallbackFor("CreateFromExt", "var x = Demo.Inv.CreateFromExt();\nnamespace Demo.Inv { public static class Marker { } }", emptySet, new HashSet<string>(StringComparer.Ordinal) { "Demo.Inv.GadgetFactory" }) is null,
+                "namespace-qualified call is rejected when the extension is in scope through using static");
+
+            foreach (var (qualifier, label) in new[] { ("Demo.Inv", "declaring namespace"), ("global::Demo.Inv", "global-qualified namespace"), ("Demo", "parent namespace") })
+            {
+                var namespaceQualified = $$"""
+                    using System;
+                    using Demo.Inv;
+                    var g = {{qualifier}}.CreateFromExt();
+                    Console.WriteLine(g);
+                    """;
+                h.Equal(0, Match(gadgetDisc, [namespaceQualified], true).Count, $"namespace-qualified call through the {label} is not matched");
+            }
+
+            // Other typeless qualifiers share the cause: they bind to no type and are never receivers.
+            foreach (var (qualifier, label) in new[] { ("null", "null literal"), ("Helper", "method group"), ("(null, 1)", "typeless tuple") })
+            {
+                var typelessQualified = $$"""
+                    using System;
+                    using Demo.Inv;
+                    var g = {{qualifier}}.CreateFromExt();
+                    Console.WriteLine(g);
+                    static void Helper() { }
+                    """;
+                h.Equal(0, Match(gadgetDisc, [typelessQualified], true).Count, $"call qualified by a {label} is not matched");
+            }
+
+            // Valid static and instance invocations of the same extension remain matched.
+            var staticExtensionCall = """
+                using System;
+                using Demo.Inv;
+                ExternalUnknown r = default!;
+                var g = Demo.Inv.GadgetFactory.CreateFromExt(r);
+                Console.WriteLine(g);
+                """;
+            h.Equal(1, Match(gadgetDisc, [staticExtensionCall], true).Count, "static extension invocation through its declaring type is matched");
+            var instanceExtensionCall = """
+                using System;
+                using Demo.Inv;
+                ExternalUnknown r = default!;
+                var g = r.CreateFromExt();
+                Console.WriteLine(g);
+                """;
+            h.Equal(1, Match(gadgetDisc, [instanceExtensionCall], true).Count, "instance extension invocation on an unresolved receiver is matched");
+        }
         finally
         {
             Directory.Delete(tempRoot, recursive: true);
