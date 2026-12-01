@@ -212,13 +212,13 @@ internal sealed class ConsumerApiDiscoverySession
         IReadOnlyList<ProjectInfo> libraryProjects,
         IReadOnlyDictionary<string, List<ProjectInfo>> namespaceProjects,
         string? preferredFramework,
-        Action<string, string?, HashSet<string>> addDotNetPackResolverPaths)
+        Action<string, string?, HashSet<string>>? addDotNetPackResolverPaths = null)
     {
         _repoRoot = repoRoot;
         _libraryProjects = libraryProjects;
         _namespaceProjects = namespaceProjects;
         _preferredFramework = preferredFramework;
-        _addDotNetPackResolverPaths = addDotNetPackResolverPaths;
+        _addDotNetPackResolverPaths = addDotNetPackResolverPaths ?? DocfxReferenceAssemblyResolver.AddDotNetPackResolverPaths;
     }
 
     private Dictionary<string, ConsumerApiProjectNode> GetProjectGraph()
