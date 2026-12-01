@@ -4,6 +4,7 @@ import importlib.util
 import contextlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -318,6 +319,34 @@ class EvidenceTests(unittest.TestCase):
             self.assertNotIn(dropped, evidence["sources"][-1])
         self.assertEqual(len(evidence["new_contributors"]), 1)
         self.assertIn("@coauthor-bot", evidence["new_contributors"][0])
+
+    def test_coauthor_without_github_account_is_unmapped_not_incomplete(self):
+        def graphql(*args, **kwargs):
+            page = {"data": {"repository": {"object": {"authors": {
+                "totalCount": 2, "pageInfo": {"hasNextPage": False},
+                "nodes": [{"name": "Copilot", "user": {"login": "Copilot"}},
+                          {"name": "Human", "user": {"login": "human"}}]}}}}}
+            return subprocess.CompletedProcess(args, 0, stdout=json.dumps([page]), stderr="")
+        def github(endpoint):
+            if endpoint == "users/Copilot":
+                raise RuntimeError(f"{endpoint}: gh: Not Found (HTTP 404)")
+            return [{"login": "human", "type": "User"}]
+        with patch.object(collector.subprocess, "run", side_effect=graphql), \
+                patch.object(collector, "github", side_effect=github):
+            actors = collector.github_authors("example/widget", "abc")
+        self.assertIsNone(actors[0]["user"])
+        self.assertEqual(actors[1]["user"], {"login": "human", "type": "User"})
+
+    def test_coauthor_lookup_failure_other_than_404_still_raises(self):
+        def graphql(*args, **kwargs):
+            page = {"data": {"repository": {"object": {"authors": {
+                "totalCount": 1, "pageInfo": {"hasNextPage": False},
+                "nodes": [{"name": "Human", "user": {"login": "human"}}]}}}}}
+            return subprocess.CompletedProcess(args, 0, stdout=json.dumps([page]), stderr="")
+        with patch.object(collector.subprocess, "run", side_effect=graphql), \
+                patch.object(collector, "github", side_effect=RuntimeError("users/human: gh: HTTP 403")):
+            with self.assertRaises(RuntimeError):
+                collector.github_authors("example/widget", "abc")
 
     def test_failed_coauthor_mapping_fails_closed(self):
         self.initial_routes()

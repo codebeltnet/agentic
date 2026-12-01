@@ -21,6 +21,16 @@ def github(endpoint):
     return pages
 
 
+def github_user(login):
+    """Return the REST user, or None when GitHub has no account for the login (HTTP 404)."""
+    try:
+        return github("users/" + quote(login, safe=""))[0]
+    except RuntimeError as error:
+        if "HTTP 404" in str(error):
+            return None
+        raise
+
+
 def github_authors(repository, sha):
     """Resolve trailer identities through GitHub, never through name/email guesses."""
     owner, name = repository.split("/")
@@ -53,7 +63,7 @@ def github_authors(repository, sha):
         if actor.get("user"):
             login = actor["user"]["login"]
             if login.casefold() not in accounts:
-                accounts[login.casefold()] = github("users/" + quote(login, safe=""))[0]
+                accounts[login.casefold()] = github_user(login)
             actor["user"] = accounts[login.casefold()]
     return authors
 
