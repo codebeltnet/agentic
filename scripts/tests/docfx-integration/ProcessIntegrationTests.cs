@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reflection;
 
 // Wave 7C real-process integration tests: environment forwarding, stdout/stderr pumping, progress reporting
@@ -33,6 +34,27 @@ internal static class ProcessIntegrationTests
                 Thread.Sleep(ms);
                 return 0;
             }
+            case "spawn-stream-holder":
+            {
+                var (exe, prefix) = SelfHostCommand();
+                using var descendant = Process.Start(new ProcessStartInfo(exe, $"{prefix}--child hold-streams \"{childArgs[1]}\"")
+                {
+                    UseShellExecute = false
+                });
+                return descendant is null ? 98 : 0;
+            }
+            case "hold-streams":
+            {
+                Console.WriteLine("descendant-stdout");
+                Console.Error.WriteLine("descendant-stderr");
+                var deadline = Stopwatch.StartNew();
+                while (deadline.Elapsed < TimeSpan.FromSeconds(15) && Directory.Exists(childArgs[1]))
+                {
+                    Thread.Sleep(50);
+                }
+
+                return 0;
+            }
             default:
                 Console.Error.WriteLine($"Unknown child mode: {childArgs[0]}");
                 return 99;
@@ -56,8 +78,41 @@ internal static class ProcessIntegrationTests
     {
         EnvironmentAndExitCodes(h);
         TimeoutAndCancellation(h);
+        InheritedStreamsRespectDeadline(h);
         HeartbeatProgress(h);
         MsBuildInvocation(h);
+    }
+
+    private static void InheritedStreamsRespectDeadline(DocfxTestHost h)
+    {
+        var (exe, prefix) = SelfHostCommand();
+        var root = RunActionTarget.NewTempRoot("docfx-stream-drain");
+        try
+        {
+            foreach (var cancel in new[] { false, true })
+            {
+                using var cancellation = new CancellationTokenSource();
+                var deadline = TimeSpan.FromSeconds(3);
+                var runner = ProcessUnderTest.Create(h, ["Git"], cancel ? TimeSpan.FromSeconds(30) : deadline, quiet: true);
+                if (cancel)
+                {
+                    cancellation.CancelAfter(deadline);
+                }
+
+                var elapsed = Stopwatch.StartNew();
+                var result = runner.Run(exe, $"{prefix}--child spawn-stream-holder \"{root}\"", Path.GetTempPath(),
+                    permission: "Git", cancellationToken: cancellation.Token);
+                h.True(elapsed.Elapsed < TimeSpan.FromSeconds(9), $"inherited stream drain exceeded its deadline ({elapsed.Elapsed})");
+                h.Equal(cancel ? -2 : -1, result.ExitCode, "drain interruption preserves the cancellation or timeout exit code");
+                h.Contains(cancel ? "was cancelled" : "timed out after", result.StdErr, "drain interruption reports its cause");
+                h.Contains("descendant-stdout", result.StdOut, "stdout received before drain interruption is preserved");
+                h.Contains("descendant-stderr", result.StdErr, "stderr received before drain interruption is preserved");
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
     }
 
     private static void EnvironmentAndExitCodes(DocfxTestHost h)

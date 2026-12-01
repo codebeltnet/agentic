@@ -244,8 +244,11 @@ internal sealed class DocfxProcessRunner
             var progressState = new ProcessProgressState();
             var stdout = new StringBuilder();
             var stderr = new StringBuilder();
-            var stdoutTask = PumpProcessOutputAsync(process.StandardOutput, stdout, progressState);
-            var stderrTask = PumpProcessOutputAsync(process.StandardError, stderr, progressState);
+            using var stdoutReader = process.StandardOutput;
+            using var stderrReader = process.StandardError;
+            var stdoutTask = PumpProcessOutputAsync(stdoutReader, stdout, progressState);
+            var stderrTask = PumpProcessOutputAsync(stderrReader, stderr, progressState);
+            var outputDrain = Task.WhenAll(stdoutTask, stderrTask);
             using var heartbeatCancellation = new CancellationTokenSource();
             var heartbeatTask = progress is null
                 ? Task.CompletedTask
@@ -261,12 +264,17 @@ internal sealed class DocfxProcessRunner
             try
             {
                 process.WaitForExitAsync(linked.Token).GetAwaiter().GetResult();
+                // Descendants can retain the redirected handles after the owned process exits.
+                outputDrain.WaitAsync(linked.Token).GetAwaiter().GetResult();
             }
             catch (OperationCanceledException)
             {
-                TryKillProcess(process);
-                process.WaitForExit(ProcessStreamDrainTimeout);
-                Task.WaitAll([stdoutTask, stderrTask], ProcessStreamDrainTimeout);
+                if (!process.HasExited)
+                {
+                    TryKillProcess(process);
+                    process.WaitForExit(ProcessStreamDrainTimeout);
+                    outputDrain.Wait(ProcessStreamDrainTimeout);
+                }
                 var reason = cancellationToken.IsCancellationRequested
                     ? "was cancelled"
                     : $"timed out after {_processTimeout.TotalMinutes:0.##} minutes";
@@ -277,8 +285,18 @@ internal sealed class DocfxProcessRunner
                         progressState.TimeSinceLastOutput, reason);
                 }
 
-                var stdoutText = stdoutTask.IsCompletedSuccessfully ? stdout.ToString() : string.Empty;
-                var stderrText = stderrTask.IsCompletedSuccessfully ? stderr.ToString() : string.Empty;
+                string stdoutText;
+                string stderrText;
+                lock (stdout)
+                {
+                    stdoutText = stdout.ToString();
+                }
+
+                lock (stderr)
+                {
+                    stderrText = stderr.ToString();
+                }
+
                 return new ProcessResult(cancellationToken.IsCancellationRequested ? -2 : -1,
                     stdoutText, stderrText + $"\nProcess '{fileName}' {reason}.");
             }
@@ -295,7 +313,6 @@ internal sealed class DocfxProcessRunner
                 }
             }
 
-            Task.WaitAll([stdoutTask, stderrTask]);
             if (progress is not null)
             {
                 WriteProcessProgress(process.ExitCode == 0 ? "completed" : "failed", progress, process.Id,
@@ -379,7 +396,10 @@ internal sealed class DocfxProcessRunner
     {
         while (await reader.ReadLineAsync() is { } line)
         {
-            output.AppendLine(line);
+            lock (output)
+            {
+                output.AppendLine(line);
+            }
             progressState.Record(line);
         }
     }
