@@ -828,7 +828,9 @@ internal static class DocfxSampleValidation
 
     // Pairs current markers with historical markers one-to-one. Augmenting paths maximize the markers that
     // survive, so a moved fence can still claim its marker, but no historical marker approves two fences.
-    // Candidates prefer the same fence index, then the same owner, then the earliest historical position.
+    // Exact-position matches are seeded before any moved marker is placed, so a newly introduced identical
+    // fence cannot take an unchanged fence's approval. Candidates prefer the same fence index, then the
+    // same owner, then the earliest historical position.
     private static HashSet<int> ReconcileSkipMarkers(List<BaselineSkipMarker> baseline, List<BaselineSkipMarker> current)
     {
         var candidates = current.Select(marker => Enumerable.Range(0, baseline.Count)
@@ -856,9 +858,22 @@ internal static class DocfxSampleValidation
             return false;
         }
 
+        // Seed every compatible exact-position match first. Augmenting paths only ever re-route matched markers,
+        // never unmatch them, so an unchanged fence keeps its approval regardless of the order markers appear in.
         for (var marker = 0; marker < current.Count; marker++)
         {
-            Claim(marker, new bool[baseline.Count]);
+            if (candidates[marker].Count > 0 && baseline[candidates[marker][0]].FenceIndex == current[marker].FenceIndex)
+            {
+                claimedBy[candidates[marker][0]] = marker;
+            }
+        }
+
+        for (var marker = 0; marker < current.Count; marker++)
+        {
+            if (Array.IndexOf(claimedBy, marker) < 0)
+            {
+                Claim(marker, new bool[baseline.Count]);
+            }
         }
 
         return claimedBy.Where(marker => marker >= 0).Select(marker => current[marker].FenceIndex).ToHashSet();
