@@ -2394,8 +2394,14 @@ function Invoke-CollectMode {
     }
 }
 
-switch ($PSCmdlet.ParameterSetName) {
-    'Collect' { Invoke-CollectMode }
-    'Changed' { Invoke-ChangedMode }
-    default { Invoke-PrepareMode }
+try {
+    switch ($PSCmdlet.ParameterSetName) {
+        'Collect' { Invoke-CollectMode }
+        'Changed' { Invoke-ChangedMode }
+        default { Invoke-PrepareMode }
+    }
+} catch {
+    # Keep command-line diagnostics intact when callers capture stderr.
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
 }
