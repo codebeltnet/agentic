@@ -1833,7 +1833,7 @@ function New-RunnerShellEnvironment {
 
     $tempPath = Join-Path $Run.HomeDirectoryPath 'tmp'
     $toolPath = Join-Path $Run.HomeDirectoryPath 'tools'
-    $pathDirectories = @($toolPath)
+    $pathDirectories = @($toolPath, [IO.Path]::Combine($Run.HomeDirectoryPath, '.dotnet', 'tools'))
     $requirements = Get-JsonProperty -Object (Get-JsonProperty -Object $Run -Name 'Contract') -Name 'prerequisites'
     $commands = @('pwsh', 'git', 'rg', 'dotnet', 'node') + @(Get-JsonProperty -Object $requirements -Name 'executables' -Default @() | ForEach-Object { [string]$_ })
     foreach ($command in ($commands | Select-Object -Unique)) {
@@ -1883,6 +1883,7 @@ function New-RunnerShellEnvironment {
     $environment['TMP'] = $tempPath
     $environment['TMPDIR'] = $tempPath
     $environment['DOTNET_CLI_HOME'] = $Run.HomeDirectoryPath
+    $environment['DOTNET_ADD_GLOBAL_TOOLS_TO_PATH'] = 'false'
     $environment['MSBUILDDISABLENODEREUSE'] = '1'
     $environment['DOTNET_CLI_USE_MSBUILD_SERVER'] = '0'
     $environment['UseSharedCompilation'] = 'false'

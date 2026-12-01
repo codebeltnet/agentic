@@ -462,17 +462,20 @@ function Invoke-ValidationScriptJobs {
             $exitCode = 1
             $dotnetHome = Join-Path ([System.IO.Path]::GetTempPath()) ('agentic-dotnet-home-' + [Guid]::NewGuid().ToString('N'))
             $oldDotNetCliHome = $env:DOTNET_CLI_HOME
+            $oldAddGlobalToolsToPath = $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH
             $oldXdgDataHome = $env:XDG_DATA_HOME
 
             try {
                 New-Item -ItemType Directory -Path $dotnetHome -Force | Out-Null
                 $env:DOTNET_CLI_HOME = $dotnetHome
+                $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
                 $env:XDG_DATA_HOME = Join-Path $dotnetHome 'share'
 
                 $output = & $Script.Path 2>&1
                 $exitCode = $LASTEXITCODE
             } finally {
                 $env:DOTNET_CLI_HOME = $oldDotNetCliHome
+                $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = $oldAddGlobalToolsToPath
                 $env:XDG_DATA_HOME = $oldXdgDataHome
                 if (Test-Path $dotnetHome) {
                     Remove-Item -Path $dotnetHome -Recurse -Force -ErrorAction SilentlyContinue

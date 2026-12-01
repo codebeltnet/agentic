@@ -33,6 +33,29 @@ try {
     }
     $environment = New-RunnerShellEnvironment -Run $run
     $parent = New-RunnerEnvironment -Run $run -AuthenticationVariables @('OPENAI_API_KEY')
+    Assert-ReadyTest ($environment['DOTNET_ADD_GLOBAL_TOOLS_TO_PATH'] -ceq 'false' -and $parent['DOTNET_ADD_GLOBAL_TOOLS_TO_PATH'] -ceq 'false') 'Isolated SDK initialization must disable automatic global tool PATH registration.'
+    $globalTools = [IO.Path]::Combine($homePath, '.dotnet', 'tools')
+    Assert-ReadyTest ($globalTools -in ($environment['PATH'] -split [IO.Path]::PathSeparator)) 'Isolated global tools must be discoverable through the child process PATH.'
+
+    # Load only the job functions so the validator's suite dispatcher does not run.
+    $tokens = $null
+    $parseErrors = $null
+    $validator = Join-Path $PSScriptRoot '../../validate-skill-templates.ps1'
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($validator, [ref]$tokens, [ref]$parseErrors)
+    Assert-ReadyTest ($parseErrors.Count -eq 0) 'The validation job script must parse.'
+    $jobFunctions = @('Get-ValidationParallelism', 'Invoke-ThreadJobBatch', 'Invoke-ValidationScriptJobs')
+    foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $jobFunctions }, $false)) {
+        . ([scriptblock]::Create($definition.Extent.Text))
+    }
+    $jobProbe = Join-Path $root 'check-validation-environment.ps1'
+    Set-Content -LiteralPath $jobProbe -Value @'
+if ($env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH -cne 'false' -or -not (Test-Path -LiteralPath $env:DOTNET_CLI_HOME -PathType Container)) {
+    throw 'The validation job must disable SDK PATH registration and use a temporary CLI home.'
+}
+exit 0
+'@
+    $jobResult = Invoke-ValidationScriptJobs -Scripts @(@{ Name = 'SDK isolation'; Path = $jobProbe })
+    Assert-ReadyTest ($jobResult.ExitCode -eq 0) "Validation job SDK isolation failed: $($jobResult.Output)"
     Assert-ReadyTest ($parent.OPENAI_API_KEY -eq 'readiness-test-sentinel' -and -not $environment.Contains('OPENAI_API_KEY')) 'Credentials belong to the transport parent only.'
     Assert-ReadyTest (-not $environment.Contains('NODE_PATH')) 'Ambient Node configuration entered the shell environment.'
     Assert-ReadyTest ([IO.Path]::EndsInDirectorySeparator([string]$environment['NUGET_PACKAGES'])) 'Isolated NUGET_PACKAGES must end with a directory separator for MSBuild SourceRoot compatibility.'
@@ -84,11 +107,15 @@ try {
         }
         $buildEnv = New-RunnerShellEnvironment -Run $buildRun
         $buildProbes = @(Get-EvalReadinessProbes -Run $buildRun)
+        $userPath = [Environment]::GetEnvironmentVariable('PATH', 'User')
+        $machinePath = [Environment]::GetEnvironmentVariable('PATH', 'Machine')
         foreach ($item in $buildProbes) {
             $proc = Invoke-RunnerProcess -FileName $shell -ArgumentList @('-NoProfile', '-NonInteractive', '-Command', $item.script) -WorkingDirectory $buildRepo -Environment $buildEnv -TimeoutSeconds 45
             $obs = New-EvalReadinessObservation -Probe $item -Response @{ result = @{ exitCode = $proc.ExitCode; stdout = $proc.Stdout; stderr = $proc.Stderr } }
             Assert-ReadyTest ($obs.status -eq 'ready') "Deterministic build readiness probe '$($obs.id)' failed: $($obs.diagnostic)"
         }
+        Assert-ReadyTest ([Environment]::GetEnvironmentVariable('PATH', 'User') -ceq $userPath) 'Isolated SDK initialization changed persistent user PATH.'
+        Assert-ReadyTest ([Environment]::GetEnvironmentVariable('PATH', 'Machine') -ceq $machinePath) 'Isolated SDK initialization changed persistent machine PATH.'
 
         # Negative regression: stripping the trailing separator from NUGET_PACKAGES must be
         # caught by both isolated-shell-environment and dotnet-build even when restore succeeds.
