@@ -56,6 +56,13 @@ internal static class SampleCompilationIntegrationTests
             host.True(errors.Any(e => e.Contains("excluded by conditional compilation", StringComparison.Ordinal)), "successful MSBuild still rejects an inactive excerpt");
             host.True(errors.Any(e => e.Contains("is not an evaluated Compile item", StringComparison.Ordinal)), "context outside evaluated Compile items is rejected");
 
+            report = RunValidator(host, root, "--framework", "net8.0");
+            errors = report.GetProperty("errors").EnumerateArray().Select(e => e.GetProperty("message").GetString()!).ToArray();
+            host.Equal(1, errors.Count(e => e.Contains("net8.0 is not a declared framework", StringComparison.Ordinal)),
+                "multiple bound fences report one evaluation error for the same project");
+            host.Equal(0, report.GetProperty("summary").GetProperty("samplesCompiled").GetInt32(),
+                "an undeclared framework supplies no sample evidence");
+
             RunActionTarget.Write(root, ".docfx/guide.md", """
                 # Standalone samples
 
@@ -75,11 +82,44 @@ internal static class SampleCompilationIntegrationTests
                 e.GetProperty("code").GetString() == "SAMPLE_COMPILE_FAILED" &&
                 e.GetProperty("message").GetString()!.Contains("CS0029", StringComparison.Ordinal)),
                 "standalone compiler failure preserves the native diagnostic");
+
+            VerifyCompilerEvidenceRequired(host, root);
         }
         finally
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    private static void VerifyCompilerEvidenceRequired(DocfxTestHost host, string root)
+    {
+        RunActionTarget.Write(root, "uncompiled/DocsOnly.csproj", """
+            <Project>
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+              <ItemGroup><Compile Include="Uncompiled.cs" /></ItemGroup>
+              <Target Name="Restore" />
+              <Target Name="Build" />
+            </Project>
+            """);
+        RunActionTarget.Write(root, "uncompiled/Uncompiled.cs", "public class Uncompiled {}");
+        RunActionTarget.Write(root, ".docfx/guide.md", """
+            # Compiler evidence
+
+            ```csharp
+            // docfx-context: uncompiled/DocsOnly.csproj
+            // docfx-source: uncompiled/Uncompiled.cs
+            public class Uncompiled {}
+            ```
+            """);
+        var report = RunValidator(host, root, "--framework", "net10.0");
+        var errors = report.GetProperty("errors").EnumerateArray().ToArray();
+        host.True(errors.Any(e => e.GetProperty("code").GetString() == "SAMPLE_CONTEXT_INVALID" &&
+            e.GetProperty("message").GetString()!.Contains("No successful native C# compilation", StringComparison.Ordinal)),
+            "a Compile item in a project with an empty Build target remains unverified");
+        host.False(errors.Any(e => e.GetProperty("code").GetString() == "SAMPLE_COMPILE_FAILED"),
+            "missing compiler evidence does not fabricate a project-specific compiler failure");
+        host.Equal(0, report.GetProperty("summary").GetProperty("samplesCompiled").GetInt32(),
+            "an empty Build target validates no samples");
     }
 
     private static JsonElement RunValidator(DocfxTestHost host, string root, params string[] options)

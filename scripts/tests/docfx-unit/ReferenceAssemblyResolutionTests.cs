@@ -237,13 +237,10 @@ internal static class ReferenceAssemblyResolutionTests
 
         var pkgRoot = Path.Combine(root, "pkgs");
         var lowerDll = RunActionTarget.Write(pkgRoot, "acme.lower/1.0.0/lib/net10.0/Acme.Lower.dll", "dll");
-        // Put a second package folder where the DLL only exists under the second folder so both loop iterations and branches run.
         var pkgRootMissing = Path.Combine(root, "pkgs-empty");
         Directory.CreateDirectory(pkgRootMissing);
-        // To also exercise the original-case fallback (lines 2520-2526) on case-insensitive Windows, the lowercase path
-        // must NOT exist; on Windows lowercase == original case on disk, so only Linux can distinguish them unless we
-        // test missing file (fall through both checks). We still exercise missing file, non-dll, /_._, non-package,
-        // non-object dep, non-string type, missing group, non-object group, and bad dependency names!
+        var originalCaseDll = RunActionTarget.Write(pkgRoot, "Acme.Mixed/2.0.0/lib/net10.0/Mixed.dll", "dll");
+        var lowercaseProbe = Path.Combine(pkgRoot, "acme.mixed", "2.0.0", "lib", "net10.0", "Mixed.dll");
         var assetsJson = JsonSerializer.Serialize(new
         {
             packageFolders = new Dictionary<string, object> { [pkgRootMissing] = new { }, [pkgRoot] = new { } },
@@ -260,6 +257,11 @@ internal static class ReferenceAssemblyResolutionTests
                     ["NoSlash"] = new { type = "package", compile = new Dictionary<string, object>() },
                     ["/1.0.0"] = new { type = "package", compile = new Dictionary<string, object>() },
                     ["Trailing/"] = new { type = "package", compile = new Dictionary<string, object>() },
+                    ["Acme.Mixed/2.0.0"] = new
+                    {
+                        type = "package",
+                        compile = new Dictionary<string, object> { ["lib/net10.0/Mixed.dll"] = new { } }
+                    },
                     ["Acme.Lower/1.0.0"] = new
                     {
                         type = "package",
@@ -281,10 +283,10 @@ internal static class ReferenceAssemblyResolutionTests
         File.WriteAllText(assetsFile, assetsJson);
         ApiDiscoveryTarget.Call(h, "AddProjectAssetsResolverPaths", proj, "net10.0", assetsSet);
         h.True(assetsSet.Contains(lowerDll), "valid package compile/runtime DLL is resolved from project.assets.json");
-        h.Equal(1, assetsSet.Count, "non-dll, placeholder, missing, and non-package entries are excluded");
-
-        // Direct test for AddAssetGroupResolverPaths with a literal "/_._.dll" name (Wait: EndsWith("/_._") is only reachable
-        // if asset.Name ends with ".dll" AND "/_._" which is mutually exclusive! Good to note as unreachable short-circuit!).
+        var resolvedMixed = assetsSet.Single(path => Path.GetFileName(path) == "Mixed.dll");
+        h.Equal(File.Exists(lowercaseProbe) ? lowercaseProbe : originalCaseDll, resolvedMixed,
+            "packages are resolved from their original-case directory when the lowercase path is unavailable");
+        h.Equal(2, assetsSet.Count, "non-dll, placeholder, missing, and non-package entries are excluded");
     }
 
     private static void DepsJsonAndNuGetFolders(DocfxTestHost h, string root)

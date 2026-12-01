@@ -11,8 +11,11 @@ internal static class SampleValidationTests
         try
         {
             ValidateContexts(host, root);
+            ValidateChangedPages(host, root);
             ValidateAllowlist(host, root);
             ValidateReferencePlans(host, root);
+            ValidateParallelism(host);
+            ValidateMissingBuildEvidence(host, root);
             ValidateDiagnostics(host);
         }
         finally
@@ -48,6 +51,59 @@ internal static class SampleValidationTests
         host.Contains("must exist inside", Resolve(binding.Replace("Demo.cs\n", "Missing.cs\n") + "public class Widget {}").Error!, "missing source");
         host.Contains("contiguous whole-line excerpt", Resolve(binding + "class Widget").Error!, "partial line");
         host.Contains("contiguous whole-line excerpt", Resolve(binding).Error!, "empty excerpt");
+    }
+
+    private static void ValidateChangedPages(DocfxTestHost host, string root)
+    {
+        var page = RunActionTarget.Write(root, "Context.md", """
+            # Context
+
+            ```csharp
+            // docfx-context: Removed.csproj
+            // docfx-source: Moved.cs
+            public class Widget {}
+            ```
+            """);
+        var workspace = ScopeTarget.Workspace(host, root, [], [page]);
+
+        bool IsSelected(string changed) => (bool)host.InvokeStatic(Target(host), "ShouldValidateSamplePage", workspace, page,
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Path.Combine(root, changed) })!;
+
+        host.True(IsSelected("Context.md"), "changed Markdown selects its samples");
+        host.True(IsSelected(".docfx/docfx.json"), "changed DocFX configuration selects samples");
+        host.True(IsSelected("Removed.csproj"), "deleted projects still select their bound samples");
+        host.True(IsSelected("Moved.cs"), "moved sources still select their bound samples");
+        host.False(IsSelected("Unrelated.cs"), "unrelated changes leave the page out of sample validation");
+    }
+
+    private static void ValidateParallelism(DocfxTestHost host)
+    {
+        const string variable = "DOCFX_DIGEST_SAMPLE_PARALLELISM";
+        var original = Environment.GetEnvironmentVariable(variable);
+        var maximum = Math.Clamp(Environment.ProcessorCount, 1, 16);
+        try
+        {
+            int Resolve(params string[] args) => (int)host.InvokeStatic(Target(host),
+                "GetSampleValidationParallelism", ProcessUnderTest.ParseOptions(host, args), 2)!;
+
+            Environment.SetEnvironmentVariable(variable, "999");
+            host.Equal(maximum, Resolve(), "environment parallelism is capped by the host and supported limit");
+            host.Equal(1, Resolve("--sample-parallelism", "1"), "CLI parallelism takes precedence");
+            Environment.SetEnvironmentVariable(variable, "0");
+            host.Equal(2, Resolve(), "a nonpositive environment override falls back");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, original);
+        }
+    }
+
+    private static void ValidateMissingBuildEvidence(DocfxTestHost host, string root)
+    {
+        var args = new object?[] { Path.Combine(root, "missing.binlog"), null };
+        var evidence = (IList)host.InvokeStatic(Target(host), "ReadSampleBuildEvidence", args)!;
+        host.Equal(0, evidence.Count, "missing build log supplies no compiler evidence");
+        host.Contains("Cannot read native build evidence", (string)args[1]!, "missing build log reports the evidence failure");
     }
 
     private static void ValidateAllowlist(DocfxTestHost host, string root)
@@ -149,5 +205,16 @@ internal static class SampleValidationTests
 
         var fallback = Resolve(Path.Combine(root, "Unowned.md"), "", "lib", false);
         host.True(host.Get<List<string>>(fallback, "Items").Contains(unrelatedPath), "unowned samples use the documented project set");
+
+        var namespacePage = RunActionTarget.Write(root, "Overview.md", "---\nuid: Demo.Utility\nexample: *content\n---\n");
+        var namespaceWorkspace = ScopeTarget.Workspace(host, root, [core, utilities, unrelated], [namespacePage],
+            new Dictionary<string, object[]> { ["Demo.Utility"] = [utilities] });
+        var sample = host.New("SampleFence", namespacePage, 1, 1, "public class Sample {}");
+        var namespacePlan = host.InvokeStatic(Target(host), "ResolveSampleReferenceSet", sample, namespaceWorkspace,
+            "lib", false, session)!;
+        host.Equal(utilitiesPath, string.Join("|", host.Get<List<string>>(namespacePlan, "Items")),
+            "an exact namespace UID supplies the owning project even when the file stem differs");
+        var library = (string)host.InvokeStatic(Target(host), "GenerateSampleProject", namespacePlan, "net10.0", false)!;
+        host.Contains("<ImplicitUsings>disable</ImplicitUsings>", library, "library samples must state their imports explicitly");
     }
 }
