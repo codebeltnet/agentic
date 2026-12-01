@@ -222,6 +222,18 @@ try {
     Assert-True (@($scriptedLog[1].arguments) -notcontains '--session-id') 'turn 2 never starts a second session'
     Assert-Equal 'Claude fixture final response turn 2' $scriptedResult.final_response.text 'the final response is the last assistant turn'
 
+    # timeout_seconds is per turn: two ~5-second turns under an 8-second
+    # timeout exceed one shared deadline but fit the per-turn budget.
+    $slowProfile = Join-Path $iteration 'slow-turns-profile.json'
+    $slowData = Read-RunnerJson -Path $profilePath; $slowData.timeout_seconds = 8
+    Write-TestJson -Path $slowProfile -Value $slowData
+    $slowScripted = New-TestRun -IterationDirectory $iteration -EvalName 'slow-turns' -Configuration without_skill -Scenario slow-turns -Interaction $interaction
+    $slowResult = Invoke-ClaudeRunner -Command execute -RunPath $slowScripted.Path -ProfilePath $slowProfile
+    Assert-Equal 'completed' $slowResult.status 'each scripted turn receives the full timeout_seconds rather than the remainder of a shared deadline'
+    Assert-Equal 2 @(Read-FakeLog -TestRun $slowScripted).Count 'both slow scripted turns ran'
+    Assert-Equal 210 (Get-RunnerExecutionOverheadAllowanceSeconds -Runner 'claude') 'Claude execute budgets repeated preflight, projection sync, and session purge outside the model deadline'
+    Assert-True ((Get-ClaudeExecutionOverheadAllowanceSeconds) -ge (Get-RunnerPreflightTimeoutSeconds) + (Get-ClaudeSessionPurgeTimeoutSeconds)) 'the Claude overhead allowance covers the preflight and purge bounds'
+
     Write-Host 'Claude Code runner conformance: PASS'
 } finally {
     $env:PATH = $originalPath

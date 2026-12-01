@@ -66,6 +66,7 @@ $log = [ordered]@{
 [IO.File]::AppendAllText($logPath, (($log | ConvertTo-Json -Compress -Depth 5) + "`n"), $utf8)
 
 if ($scenario -eq 'timeout') { Start-Sleep -Seconds 30; exit 0 }
+if ($scenario -eq 'slow-turns') { Start-Sleep -Seconds 5 }
 if ($scenario -eq 'candidate-leak') { $skills = @('candidate') }
 if ($scenario -eq 'ambient-leak') { $skills = @('ambient-skill') }
 $initModel = if ($scenario -eq 'model-mismatch') { 'claude-other-model' } else { $model }

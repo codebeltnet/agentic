@@ -66,7 +66,8 @@ function Invoke-GeneratedRunnerPrompt {
         [int]$EvalCount = 3,
         [int]$TimeoutSeconds = 900,
         [int]$RequestedConcurrency = 2,
-        [switch]$Codex
+        [switch]$Codex,
+        [switch]$Claude
     )
 
     $preparePath = Join-Path $repoRoot 'scripts\prepare-skill-evals.ps1'
@@ -80,6 +81,8 @@ function Invoke-GeneratedRunnerPrompt {
     Invoke-Expression $functionAst[0].Extent.Text
     $selection = if ($Codex) {
         [pscustomobject]@{ Harness = 'Codex CLI'; Runner = 'codex'; Model = 'fixture-model'; Preset = '' }
+    } elseif ($Claude) {
+        [pscustomobject]@{ Harness = 'Claude Code'; Runner = 'claude'; Model = 'claude-fixture-model'; Preset = '' }
     } else {
         [pscustomobject]@{ Harness = 'OpenCode CLI'; Runner = 'opencode'; Model = 'opencode/muse-spark-1.2-contributor-free'; Preset = '' }
     }
@@ -2235,6 +2238,8 @@ try {
     Assert-True (-not $generatedHandoff.Contains('max(120, profile.timeout_seconds + runner grace)') -and -not $generatedHandoff.Contains('5580-second serial preflight allowance')) 'generated handoff does not budget preflight from the model timeout plus runner grace'
     Assert-True ($generatedConcurrencyThreeHandoff.Contains('allowance of 4410 seconds') -and $generatedConcurrencyThreeHandoff.Contains('execution allowance across 2 batch(es) at concurrency 3')) 'generated handoff recalculates execution batches when concurrency changes'
     Assert-True ($generatedCodexHandoff.Contains('allowance of 6945 seconds') -and $generatedCodexHandoff.Contains('900 + 235 seconds Codex preflight/discovery/startup + 30 seconds runner grace')) 'Codex handoff budgets startup separately from per-turn execution and termination grace'
+    $generatedClaudeHandoff = Invoke-GeneratedRunnerPrompt -Claude
+    Assert-True ($generatedClaudeHandoff.Contains('allowance of 6870 seconds') -and $generatedClaudeHandoff.Contains('900 + 210 seconds Claude Code preflight/projection/session purge + 30 seconds runner grace')) 'Claude handoff budgets repeated preflight and session purge separately from per-turn execution and termination grace'
     Assert-True (-not $generatedHandoff.Contains('control-runner-owned-phase1.ps1') -and -not $generatedHandoff.Contains('WaitSeconds') -and -not $generatedHandoff.Contains('SAME controller command again')) 'generated handoff contains no durable controller polling'
     Assert-True ($prepareText -notmatch '(?i)runs\.<arm>|record-native-result\.ps1|Assert-NativeWorkerDelegation|Assert-OrchestrationConcurrency|capture\.worker_authored') 'runner-owned handoff must not teach manual orchestration, recorder, or evidence repair trivia'
     Assert-True ($bridgeText.Contains('Get-PackageRunnerDescriptor') -and $bridgeText.Contains('Assert-NativeTerminalCaptureArtifact') -and $bridgeText.Contains('ExpectedMechanism')) 'native bridge must require runner-produced terminal evidence'
