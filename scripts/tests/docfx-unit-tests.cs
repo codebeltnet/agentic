@@ -32,6 +32,7 @@
 #:include docfx-unit/RunActionDependenciesTests.cs
 #:include docfx-unit/RunActionInventoryTests.cs
 #:include docfx-unit/RunActionTestSupport.cs
+#:include docfx-unit/SampleValidationTests.cs
 #:include docfx-unit/GenericArityFamilyTests.cs
 #:include docfx-unit/ProjectPacketTests.cs
 #:include docfx-unit/ScopePlanTests.cs
@@ -85,6 +86,7 @@ host.RunSuite("ProcessExecution", ProcessExecutionTests.Run);
 host.RunSuite("ReferenceAssemblyResolution", ReferenceAssemblyResolutionTests.Run);
 host.RunSuite("NoBuildApiDiscovery", NoBuildApiDiscoveryTests.Run);
 host.RunSuite("ApiModelDiscovery", ApiModelDiscoveryTests.Run);
+host.RunSuite("SampleValidation", SampleValidationTests.Run);
 
 Console.WriteLine($"DocFX unit tests passed ({host.Assertions} assertions across {host.Suites} suite(s)).");
 return 0;

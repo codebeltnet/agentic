@@ -1,0 +1,153 @@
+using System.Collections;
+
+internal static class SampleValidationTests
+{
+    internal static Type Target(DocfxTestHost host) =>
+        host.Assembly.GetType("DocfxSampleValidation") ?? host.Type("DocfxValidator");
+
+    public static void Run(DocfxTestHost host)
+    {
+        var root = RunActionTarget.NewTempRoot("docfx-sample-unit");
+        try
+        {
+            ValidateContexts(host, root);
+            ValidateAllowlist(host, root);
+            ValidateReferencePlans(host, root);
+            ValidateDiagnostics(host);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static void ValidateContexts(DocfxTestHost host, string root)
+    {
+        var project = RunActionTarget.Write(root, "Demo.csproj", "<Project />");
+        var source = RunActionTarget.Write(root, "Demo.cs", "namespace Demo;\r\npublic class Widget {}\r\n");
+        var page = Path.Combine(root, "Demo.md");
+        const string binding = "// docfx-context: Demo.csproj\n// docfx-source: Demo.cs\n";
+
+        (string? Error, object? Context) Resolve(string code)
+        {
+            var args = new object?[] { host.New("SampleFence", page, 1, 1, code), root, null };
+            var error = (string?)host.InvokeStatic(Target(host), "ResolveSampleContext", args);
+            return (error, args[2]);
+        }
+
+        host.Equal<(string?, object?)>((null, null), Resolve("public class Standalone {}"), "unbound fence");
+        var valid = Resolve(binding + "public class Widget {}");
+        host.Equal<string?>(null, valid.Error, "whole-line excerpt can bind across newline styles");
+        host.Equal(project, host.Get<string>(valid.Context!, "Project"), "resolved project");
+        host.Equal(source, host.Get<string>(valid.Context!, "Source"), "resolved source");
+        host.Contains("exactly two leading lines", Resolve("// docfx-context: Demo.csproj").Error!, "incomplete binding");
+        host.Contains("exactly two leading lines", Resolve("namespace Demo;\n" + binding).Error!, "misplaced binding");
+        host.Contains("repository-relative .csproj", Resolve(binding.Replace("Demo.csproj", project) + "public class Widget {}").Error!, "absolute project path");
+        host.Contains("repository-relative .cs", Resolve(binding.Replace("Demo.cs\n", "Demo.txt\n") + "public class Widget {}").Error!, "wrong source extension");
+        host.Contains("must exist inside", Resolve(binding.Replace("Demo.cs\n", "../Demo.cs\n") + "public class Widget {}").Error!, "source escapes repository");
+        host.Contains("must exist inside", Resolve(binding.Replace("Demo.cs\n", "Missing.cs\n") + "public class Widget {}").Error!, "missing source");
+        host.Contains("contiguous whole-line excerpt", Resolve(binding + "class Widget").Error!, "partial line");
+        host.Contains("contiguous whole-line excerpt", Resolve(binding).Error!, "empty excerpt");
+    }
+
+    private static void ValidateAllowlist(DocfxTestHost host, string root)
+    {
+        (IList Entries, IList Errors) Load(string? contents)
+        {
+            if (contents is not null)
+            {
+                RunActionTarget.Write(root, "skip-compile-allowlist.json", contents);
+            }
+            var report = host.New("Report");
+            var entries = (IList)host.InvokeStatic(Target(host), "LoadApprovedSkipEntries", root, root, report)!;
+            return (entries, (IList)host.GetObj(report, "Errors")!);
+        }
+
+        host.Equal(0, Load(null).Errors.Count, "absent allowlist is optional");
+        foreach (var invalid in new[] { "{", "[]", "{}", """{"entries": true}""" })
+        {
+            var result = Load(invalid);
+            host.Equal(0, result.Entries.Count, "invalid allowlist contains no approvals");
+            host.Equal(1, result.Errors.Count, "invalid allowlist is reported");
+        }
+        var mixed = Load("""
+            {
+              // Existing waivers.
+              "entries": [
+                42,
+                {"diagnosticCode": 12},
+                {"diagnosticCode":"SAMPLE_COMPILE_FAILED","filePath":"Demo.md","reason":"external service","approval":"review","lifetime":"temporary"},
+                {"diagnosticCode":"SAMPLE_COMPILE_FAILED","filePath":"Demo.md","uid":"Demo.Widget","reason":"external service","approval":"review","lifetime":"forever"},
+                {"diagnosticCode":"SAMPLE_COMPILE_FAILED","filePath":"Demo.md","uid":"Demo.Widget","reason":"external service","approval":"review","lifetime":"TEMPORARY"},
+                {"diagnosticCode":"SAMPLE_COMPILE_FAILED","filePath":"Demo.md","symbol":"Widget","reason":"external service","approval":"review","lifetime":"PERMANENT"},
+              ],
+            }
+            """);
+        host.Equal(4, mixed.Errors.Count, "invalid entries are reported individually");
+        host.Equal(2, mixed.Entries.Count, "valid UID and symbol entries survive");
+        host.Equal("temporary", host.Get<string>(mixed.Entries[0]!, "Lifetime"), "normalized temporary lifetime");
+        host.Equal("permanent", host.Get<string>(mixed.Entries[1]!, "Lifetime"), "normalized permanent lifetime");
+    }
+
+    private static void ValidateDiagnostics(DocfxTestHost host)
+    {
+        string Hints(string diagnostics) =>
+            (string)host.InvokeStatic(Target(host), "AddSampleCompileHints", diagnostics)!;
+
+        const string helper = "CS1061: 'Widget' does not contain a definition for 'Tune' and no accessible extension method";
+        const string linq = "CS1061: 'Widget' does not contain a definition for 'Select' and no accessible extension method";
+        const string benchmark = "CS1061: 'Widget' does not contain a definition for 'AddJob' and no accessible extension method";
+        host.Equal("CS0029: bad assignment", Hints("CS0029: bad assignment"), "unrelated diagnostics are preserved");
+        var hints = Hints(string.Join("\n", helper, linq, benchmark, helper));
+        host.Contains("namespace that defines extension method `Tune`", hints, "generic extension hint");
+        host.Contains("using System.Linq;", hints, "LINQ hint");
+        host.Contains("using BenchmarkDotNet.Configs;", hints, "BenchmarkDotNet hint");
+        host.Equal(3, hints.Split("Hint:").Length - 1, "duplicate hints are suppressed");
+
+        const string linqMethods =
+            "Aggregate All Any Append Average Cast Concat Contains Count DefaultIfEmpty Distinct ElementAt Except " +
+            "First FirstOrDefault GroupBy GroupJoin Intersect Join Last LastOrDefault LongCount Max Min OfType OrderBy " +
+            "OrderByDescending Prepend Reverse Select SelectMany SequenceEqual Single SingleOrDefault Skip SkipLast SkipWhile " +
+            "Sum Take TakeLast TakeWhile ThenBy ThenByDescending ToArray ToDictionary ToHashSet ToList ToLookup Union Where Zip";
+        foreach (var method in linqMethods.Split(' '))
+        {
+            host.Contains("using System.Linq;", Hints(linq.Replace("'Select'", $"'{method}'")), $"LINQ hint for {method}");
+        }
+    }
+
+    private static void ValidateReferencePlans(DocfxTestHost host, string root)
+    {
+        var corePath = Path.Combine(root, "Core", "Core.csproj");
+        var utilitiesPath = Path.Combine(root, "Utility", "Utility.csproj");
+        var unrelatedPath = Path.Combine(root, "Other", "Other.csproj");
+        var core = ScopeTarget.Project(host, corePath, "Demo.Core", packageId: "Demo.Core");
+        var utilities = ScopeTarget.Project(host, utilitiesPath, "Demo.Utility");
+        var unrelated = ScopeTarget.Project(host, unrelatedPath, "Demo.Other");
+        var page = RunActionTarget.Write(root, "Widget.md", "---\nuid: Demo.Core.Widget\nexample: *content\n---\n");
+        var workspace = ScopeTarget.Workspace(host, root, [core, utilities, unrelated], [page],
+            new Dictionary<string, object[]> { ["Demo.Core"] = [core], ["Demo.Utility"] = [utilities] });
+        var session = ConsumerApiTestTarget.CreateSession(host, root,
+            (IList)host.GetObj(workspace, "LibraryProjects")!, (IDictionary)host.GetObj(workspace, "NamespaceProjects")!);
+
+        object Resolve(string path, string code, string kind, bool packages)
+        {
+            var sample = host.New("SampleFence", path, 1, 1, code);
+            return host.InvokeStatic(Target(host), "ResolveSampleReferenceSet", sample, workspace, kind, packages, session)!;
+        }
+
+        var projectPlan = Resolve(page, "using Demo.Core;\nusing Demo.Utility;\nnamespace Examples; class Sample {}", "lib", false);
+        host.Equal(string.Join("|", corePath, utilitiesPath), string.Join("|", host.Get<List<string>>(projectPlan, "Items")),
+            "owning and imported references are scoped and deduplicated");
+
+        var packagePlan = Resolve(Path.Combine(root, "Demo.Core.md"), "using Demo.Utility;\n// Program.cs", "app", true);
+        host.Equal(string.Join("|", "pkg:Demo.Core@*", $"proj:{utilitiesPath}"), string.Join("|", host.Get<List<string>>(packagePlan, "Items")),
+            "package mode retains projects that have no package id");
+        var app = (string)host.InvokeStatic(Target(host), "GenerateSampleProject", packagePlan, "net10.0", true)!;
+        host.Contains("<OutputType>Exe</OutputType>", app, "program sample generates an executable");
+        host.Contains("""<PackageReference Include="Demo.Core" Version="*" />""", app, "package reference is generated");
+        host.Contains($"""<ProjectReference Include="{utilitiesPath}" />""", app, "fallback project reference is generated");
+
+        var fallback = Resolve(Path.Combine(root, "Unowned.md"), "", "lib", false);
+        host.True(host.Get<List<string>>(fallback, "Items").Contains(unrelatedPath), "unowned samples use the documented project set");
+    }
+}

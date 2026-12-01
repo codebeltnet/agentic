@@ -11,6 +11,7 @@
 #:include docfx-unit/ScopeTestSupport.cs
 #:include docfx-integration/ApiModelIntegrationTests.cs
 #:include docfx-integration/ProcessIntegrationTests.cs
+#:include docfx-integration/SampleCompilationIntegrationTests.cs
 
 using System.Globalization;
 using System.Reflection;
@@ -29,6 +30,7 @@ var host = new DocfxTestHost(app);
 
 host.RunSuite("ProcessIntegration", ProcessIntegrationTests.Run);
 host.RunSuite("ApiModelIntegration", ApiModelIntegrationTests.Run);
+host.RunSuite("SampleCompilationIntegration", SampleCompilationIntegrationTests.Run);
 
 Console.WriteLine($"DocFX integration tests passed ({host.Assertions} assertions across {host.Suites} suite(s)).");
 return 0;
