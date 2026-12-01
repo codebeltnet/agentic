@@ -12,16 +12,50 @@ internal static class SampleValidationTests
         {
             ValidateContexts(host, root);
             ValidateChangedPages(host, root);
+            ValidateEmptySelection(host, root);
             ValidateAllowlist(host, root);
+            ValidateSkipMatching(host, root);
             ValidateReferencePlans(host, root);
             ValidateParallelism(host);
             ValidateMissingBuildEvidence(host, root);
-            ValidateDiagnostics(host);
+            ValidateDiagnostics(host, root);
         }
         finally
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    private static void ValidateEmptySelection(DocfxTestHost host, string root)
+    {
+        var page = RunActionTarget.Write(root, "Selection.md", """
+            ---
+            uid: Demo.Widget
+            ---
+
+            ```csharp
+            Console.WriteLine(1);
+            ```
+            """);
+        var workspace = ScopeTarget.Workspace(host, root, [], [page]);
+
+        void Check(string[] arguments, HashSet<string>? changes, bool uidScoped)
+        {
+            var scope = host.New(ScopeTarget.Model(host, "ScopePlan"));
+            host.Set(scope, "ScopeRestricted", uidScoped);
+            host.Set(scope, "HasUidScope", uidScoped);
+            host.Get<HashSet<string>>(scope, "SelectedUids").Add("Demo.Other");
+            var report = host.New("Report");
+            host.InvokeStatic(Target(host), "ValidateSamples", workspace, ProcessUnderTest.ParseOptions(host, arguments),
+                changes, scope, new HashSet<string>(), false, 1, null, null, report);
+            host.Equal(0, ((IList)host.GetObj(report, "Errors")!).Count,
+                "an out-of-scope fence is excluded before validating its invalid standalone structure");
+            host.Equal(0, host.Get<int>(host.GetObj(report, "Summary")!, "SamplesCompiled"),
+                "an empty sample selection performs no compilation");
+        }
+
+        Check(["--json", "--changed-only"], new HashSet<string> { Path.Combine(root, "Unrelated.cs") }, false);
+        Check(["--json"], null, true);
     }
 
     private static void ValidateContexts(DocfxTestHost host, string root)
@@ -64,7 +98,9 @@ internal static class SampleValidationTests
             public class Widget {}
             ```
             """);
-        var workspace = ScopeTarget.Workspace(host, root, [], [page]);
+        var invalidPage = RunActionTarget.Write(root, "InvalidContext.md",
+            "```csharp\n// docfx-source: Bad\0.cs\npublic class Widget {}\n```");
+        var workspace = ScopeTarget.Workspace(host, root, [], [page, invalidPage]);
 
         bool IsSelected(string changed) => (bool)host.InvokeStatic(Target(host), "ShouldValidateSamplePage", workspace, page,
             new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Path.Combine(root, changed) })!;
@@ -74,6 +110,9 @@ internal static class SampleValidationTests
         host.True(IsSelected("Removed.csproj"), "deleted projects still select their bound samples");
         host.True(IsSelected("Moved.cs"), "moved sources still select their bound samples");
         host.False(IsSelected("Unrelated.cs"), "unrelated changes leave the page out of sample validation");
+        host.False((bool)host.InvokeStatic(Target(host), "ShouldValidateSamplePage", workspace, invalidPage,
+            new HashSet<string> { Path.Combine(root, "Unrelated.cs") })!,
+            "an invalid binding path does not abort changed-page selection");
     }
 
     private static void ValidateParallelism(DocfxTestHost host)
@@ -135,7 +174,7 @@ internal static class SampleValidationTests
                 {"diagnosticCode":"SAMPLE_COMPILE_FAILED","filePath":"Demo.md","reason":"external service","approval":"review","lifetime":"temporary"},
                 {"diagnosticCode":"SAMPLE_COMPILE_FAILED","filePath":"Demo.md","uid":"Demo.Widget","reason":"external service","approval":"review","lifetime":"forever"},
                 {"diagnosticCode":"SAMPLE_COMPILE_FAILED","filePath":"Demo.md","uid":"Demo.Widget","reason":"external service","approval":"review","lifetime":"TEMPORARY"},
-                {"diagnosticCode":"SAMPLE_COMPILE_FAILED","filePath":"Demo.md","symbol":"Widget","reason":"external service","approval":"review","lifetime":"PERMANENT"},
+                {"diagnosticCode":"SAMPLE_COMPILE_FAILED","filePath":"Demo.md","uid":null,"symbol":"Widget","reason":"external service","approval":"review","lifetime":"PERMANENT"},
               ],
             }
             """);
@@ -145,7 +184,62 @@ internal static class SampleValidationTests
         host.Equal("permanent", host.Get<string>(mixed.Entries[1]!, "Lifetime"), "normalized permanent lifetime");
     }
 
-    private static void ValidateDiagnostics(DocfxTestHost host)
+    private static void ValidateSkipMatching(DocfxTestHost host, string root)
+    {
+        const string uid = "Demo.Widget";
+        const string symbol = "Widget";
+        const string reason = "requires an externally provisioned database schema";
+        const string markerText = "// dotnet-docfx-digest:skip-compile - " + reason;
+        var page = Path.Combine(root, "Demo.md");
+        var workspace = ScopeTarget.Workspace(host, root, [], []);
+        var sample = host.New("SampleFence", page, 2, 1, markerText);
+        var skip = host.New("SkipMarkerInfo", true, markerText, reason, 0);
+        var owner = host.New("SampleOwnerInfo", uid, symbol);
+        var markers = (IDictionary)host.GetObj(workspace, "BaselineSkipMarkersByFile")!;
+        var markerType = ScopeTarget.Model(host, "BaselineSkipMarker");
+
+        void CheckHistory(int index, string text, string baselineReason, string? baselineUid,
+            string? currentUid, bool expected, string scenario)
+        {
+            markers[page] = ScopeTarget.List(markerType, [host.New(markerType, index, text, baselineReason, baselineUid, symbol)]);
+            var sampleOwner = host.New("SampleOwnerInfo", currentUid, symbol);
+            host.Equal(expected, (bool)host.InvokeStatic(Target(host), "SkipMarkerExistedBeforeRun",
+                workspace, sample, sampleOwner, skip, null)!, scenario);
+        }
+
+        foreach (var index in new[] { 1, 2 })
+        {
+            var location = index == 2 ? "at the same fence" : "after the fence moves";
+            CheckHistory(index, markerText, reason, uid, uid, true, $"unchanged waiver survives {location}");
+            CheckHistory(index, markerText + ".", reason, uid, uid, false, $"edited marker is new {location}");
+            CheckHistory(index, markerText, reason + ".", uid, uid, false, $"edited reason is new {location}");
+            CheckHistory(index, markerText, reason, "Demo.Other", uid, false, $"a different UID cannot inherit the waiver {location}");
+            CheckHistory(index, markerText, reason, null, uid, true, $"an unowned baseline still matches {location}");
+            CheckHistory(index, markerText, reason, uid, null, true, $"an unowned current fence still matches {location}");
+        }
+
+        var entries = (IList)host.GetObj(workspace, "SkipAllowlistEntries")!;
+        foreach (var (code, path, entryUid, entrySymbol, entryReason) in new[]
+        {
+            ("OTHER_DIAGNOSTIC", page, uid, symbol, reason),
+            ("SAMPLE_COMPILE_FAILED", Path.Combine(root, "Other.md"), uid, symbol, reason),
+            ("SAMPLE_COMPILE_FAILED", page, "Demo.Other", symbol, reason),
+            ("SAMPLE_COMPILE_FAILED", page, uid, "Other", reason),
+            ("SAMPLE_COMPILE_FAILED", page, uid, symbol, reason + ".")
+        })
+        {
+            entries.Add(host.New("ApprovedSkipEntry", code, Path.GetFileName(path), path,
+                entryUid, entrySymbol, entryReason, "review", "temporary"));
+        }
+        object? FindApproval() => host.InvokeStatic(Target(host), "FindApprovedSkipEntry", workspace, sample, owner, skip);
+        host.Equal<object?>(null, FindApproval(), "each approval criterion rejects its corresponding mismatch");
+        var matching = host.New("ApprovedSkipEntry", "sample_compile_failed", "Demo.md", page, uid,
+            symbol, "  " + reason + "  ", "review", "temporary");
+        entries.Add(matching);
+        host.Equal(matching, FindApproval(), "code is case-insensitive and reason whitespace is normalized");
+    }
+
+    private static void ValidateDiagnostics(DocfxTestHost host, string root)
     {
         string Hints(string diagnostics) =>
             (string)host.InvokeStatic(Target(host), "AddSampleCompileHints", diagnostics)!;
@@ -159,6 +253,18 @@ internal static class SampleValidationTests
         host.Contains("using System.Linq;", hints, "LINQ hint");
         host.Contains("using BenchmarkDotNet.Configs;", hints, "BenchmarkDotNet hint");
         host.Equal(3, hints.Split("Hint:").Length - 1, "duplicate hints are suppressed");
+
+        var project = Path.Combine(root, "Demo.csproj");
+        var source = Path.Combine(root, "Demo.cs");
+        var worker = host.New(host.NestedType(Target(host).Name, "SampleWorker"), 0, root, project, source, "Demo", false);
+        string Extract(string stdout, string stderr) => (string)host.InvokeStatic(Target(host), "ExtractSampleDiagnostics",
+            host.New(ProcessUnderTest.Model(host, "ProcessResult"), 1, stdout, stderr), worker)!;
+
+        var compilerError = $"{source}(1,1): error CS0029 [{project}]";
+        host.Equal(compilerError, Extract($"Unrelated build output\r\n{compilerError}\r\n", compilerError),
+            "worker diagnostics omit unrelated output and repeated compiler errors");
+        host.Equal(Hints("Build failed.\n" + linq),
+            Extract("Build failed.\n", linq), "a batch-only error retains both streams and adds compiler guidance");
 
         const string linqMethods =
             "Aggregate All Any Append Average Cast Concat Contains Count DefaultIfEmpty Distinct ElementAt Except " +
@@ -216,5 +322,22 @@ internal static class SampleValidationTests
             "an exact namespace UID supplies the owning project even when the file stem differs");
         var library = (string)host.InvokeStatic(Target(host), "GenerateSampleProject", namespacePlan, "net10.0", false)!;
         host.Contains("<ImplicitUsings>disable</ImplicitUsings>", library, "library samples must state their imports explicitly");
+
+        var multipleSections = RunActionTarget.Write(root, "MultipleSections.md",
+            "---\nuid: Other.Unknown\n---\n\n---\nuid: Demo.Utility\n---\n");
+        var multiWorkspace = ScopeTarget.Workspace(host, root, [core, utilities, unrelated], [multipleSections],
+            new Dictionary<string, object[]> { ["Demo.Utility"] = [utilities] });
+        var multiSample = host.New("SampleFence", multipleSections, 1, 1, "public class Sample {}");
+        var multiPlan = host.InvokeStatic(Target(host), "ResolveSampleReferenceSet", multiSample, multiWorkspace, "lib", false, session)!;
+        host.Equal(utilitiesPath, string.Join("|", host.Get<List<string>>(multiPlan, "Items")),
+            "an unknown overwrite section cannot hide a documented namespace later in the same file");
+
+        var emptyWorkspace = ScopeTarget.Workspace(host, root, [], []);
+        var emptySample = host.New("SampleFence", page, 1, 1, "public class Sample {}");
+        var emptyPlan = host.InvokeStatic(Target(host), "ResolveSampleReferenceSet", emptySample, emptyWorkspace,
+            "lib", false, session)!;
+        var noReferences = (string)host.InvokeStatic(Target(host), "GenerateSampleProject", emptyPlan, "net10.0", false)!;
+        host.False(noReferences.Contains("<ItemGroup>", StringComparison.Ordinal),
+            "a self-contained sample does not generate an empty reference group");
     }
 }

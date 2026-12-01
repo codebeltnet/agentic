@@ -1,5 +1,8 @@
 using System.Collections;
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
 
 // Wave 7A API model and project discovery unit tests (no dotnet build processes): HasRootStrongNameKey,
 // DiscoverProjects, ResolveCsprojGlobPatterns, FindAssembly, FindAssembliesForDiscovery, DiscoverApi over
@@ -13,6 +16,7 @@ internal static class ApiModelDiscoveryTests
         try
         {
             StrongNameKeyCheck(h, root);
+            ScopedBuildReportsUnavailableTempDirectory(h, root);
             ProjectDiscoveryAndGlobs(h, root);
             AssemblyLocationAndDiscoveryList(h, root);
             ReflectionHelpersAndTargets(h, root);
@@ -21,6 +25,33 @@ internal static class ApiModelDiscoveryTests
         finally
         {
             Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static void ScopedBuildReportsUnavailableTempDirectory(DocfxTestHost h, string root)
+    {
+        var blockingFile = RunActionTarget.Write(root, "unavailable-temp", "A file cannot hold the generated solution.");
+        var project = ScopeTarget.Project(h, Path.Combine(root, "Demo.csproj"), "Demo");
+        var variable = OperatingSystem.IsWindows() ? "TMP" : "TMPDIR";
+        var previous = Environment.GetEnvironmentVariable(variable);
+        try
+        {
+            Environment.SetEnvironmentVariable(variable, blockingFile);
+            // Windows service accounts can have a system-managed temp path that ignores TMP.
+            if (!string.Equals(Path.TrimEndingDirectorySeparator(Path.GetTempPath()), blockingFile, StringComparison.Ordinal))
+            {
+                Console.WriteLine("The host overrides the temporary-directory setting. The scoped build failure runs on Linux.");
+                return;
+            }
+
+            var (ok, output) = ((bool, string))ApiDiscoveryTarget.Call(h, "BuildDocfxProjects",
+                RunActionTarget.ProjectInfoList(h, project), root, "Release", false, 1, null)!;
+            h.False(ok, "a scoped API build fails before starting MSBuild when its solution cannot be written");
+            h.Contains("Unable to prepare a scoped build solution", output, "the preparation error preserves its context");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, previous);
         }
     }
 
@@ -112,10 +143,10 @@ internal static class ApiModelDiscoveryTests
         h.True(projects.Any(p => string.Equals(h.Get<string>(p, "Path"), libA, StringComparison.OrdinalIgnoreCase)), "LibA discovered");
         h.True(projects.Any(p => string.Equals(h.Get<string>(p, "Path"), libB, StringComparison.OrdinalIgnoreCase)), "LibB discovered");
 
-        // Exercise ResolveCsprojGlobPatterns exact-file branches directly (searchRoot does not exist -> exact file hit, excluded, non-csproj, missing).
+        // An ordinary exact path is found by enumerating its existing parent.
         var exactHit = ((IEnumerable<string>)ApiDiscoveryTarget.Call(h, "ResolveCsprojGlobPatterns",
             repo, (IEnumerable<string>)["src/Exact/Exact.csproj"], (IEnumerable<string>)[])!).ToList();
-        h.Equal(1, exactHit.Count, "exact .csproj path resolves when searchRoot is a file path");
+        h.Equal(1, exactHit.Count, "an exact .csproj path resolves from its parent directory");
 
         var exactExcluded = ((IEnumerable<string>)ApiDiscoveryTarget.Call(h, "ResolveCsprojGlobPatterns",
             repo, (IEnumerable<string>)["src/Exact/Exact.csproj"], (IEnumerable<string>)["**/Exact.csproj"])!).ToList();
@@ -124,6 +155,18 @@ internal static class ApiModelDiscoveryTests
         var exactNonCsproj = ((IEnumerable<string>)ApiDiscoveryTarget.Call(h, "ResolveCsprojGlobPatterns",
             repo, (IEnumerable<string>)["src/Exact/Readme.txt", "src/Exact/Missing.csproj"], (IEnumerable<string>)[])!).ToList();
         h.Equal(0, exactNonCsproj.Count, "exact non-.csproj and missing files yield nothing");
+
+        var fallbackPath = "src/Absent/[literal]/../../Exact/Exact.csproj";
+        var fallback = (IEnumerable<string>)ApiDiscoveryTarget.Call(h, "ResolveCsprojGlobPatterns",
+            repo, (IEnumerable<string>)[fallbackPath], Array.Empty<string>())!;
+        h.Equal(Path.Combine(repo, "src", "Exact", "Exact.csproj"), fallback.Single(),
+            "an exact path can normalize outside the missing glob search prefix");
+        var excludedFallback = (IEnumerable<string>)ApiDiscoveryTarget.Call(h, "ResolveCsprojGlobPatterns",
+            repo, (IEnumerable<string>)[fallbackPath], (IEnumerable<string>)["**/Exact.csproj"])!;
+        h.Equal(0, excludedFallback.Count(), "the exact-path fallback honors the normalized exclusion");
+        var nonProjectFallback = (IEnumerable<string>)ApiDiscoveryTarget.Call(h, "ResolveCsprojGlobPatterns",
+            repo, (IEnumerable<string>)[fallbackPath.Replace("Exact.csproj", "Readme.txt")], Array.Empty<string>())!;
+        h.Equal(0, nonProjectFallback.Count(), "an exact-path fallback still requires a project extension");
     }
 
     private static void AssemblyLocationAndDiscoveryList(DocfxTestHost h, string root)
@@ -414,6 +457,8 @@ internal static class ApiModelDiscoveryTests
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
         var pNoTfmPath = RunActionTarget.Write(repo, "src/NoTfm/NoTfm.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        var moduleProject = RunActionTarget.Write(repo, "src/MissingModule/MissingModule.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
 
         ApiDiscoveryTarget.EmitAssembly(r, Path.Combine(repo, "src", "Good", "bin", "Release", "net10.0", "Good.dll"), """
         public class GlobalSkipped { }
@@ -443,7 +488,7 @@ internal static class ApiModelDiscoveryTests
         // Corrupt assembly -> mlc.LoadFromAssemblyPath catch
         RunActionTarget.Write(repo, "src/Corrupt/bin/Release/net10.0/Corrupt.dll", "not-a-valid-pe");
 
-        // Partial assembly referencing MissingDep (which we then delete) -> exercises missing dependency tolerance
+        // The metadata loader can enumerate types without resolving missing parameter types.
         ApiDiscoveryTarget.EmitAssembly(r, Path.Combine(repo, "src", "Partial", "bin", "Release", "net10.0", "Partial.dll"), """
         namespace Acme.Partial
         {
@@ -452,6 +497,24 @@ internal static class ApiModelDiscoveryTests
         }
         """, extraRefPaths: [depPath], assemblyName: "Partial");
         File.Delete(depPath);
+
+        // The manifest loads successfully, but GetTypes must open the missing linked module.
+        // Keep this assembly before NoTfm in discovery order to verify recovery across projects.
+        var moduleDll = Path.Combine(repo, "src", "MissingModule", "bin", "Release", "net10.0", "MissingModule.dll");
+        Directory.CreateDirectory(Path.GetDirectoryName(moduleDll)!);
+        var metadata = new MetadataBuilder();
+        metadata.AddModule(0, metadata.GetOrAddString("MissingModule.dll"), metadata.GetOrAddGuid(Guid.NewGuid()), default, default);
+        metadata.AddAssembly(metadata.GetOrAddString("MissingModule"), new Version(1, 0), default, default, 0, AssemblyHashAlgorithm.None);
+        metadata.AddAssemblyFile(metadata.GetOrAddString("Missing.netmodule"), default, containsMetadata: true);
+        metadata.AddTypeDefinition(TypeAttributes.NotPublic, default, metadata.GetOrAddString("<Module>"), default,
+            MetadataTokens.FieldDefinitionHandle(1), MetadataTokens.MethodDefinitionHandle(1));
+        var peBytes = new BlobBuilder();
+        new ManagedPEBuilder(new PEHeaderBuilder(imageCharacteristics: Characteristics.Dll),
+            new MetadataRootBuilder(metadata), new BlobBuilder()).Serialize(peBytes);
+        using (var stream = File.Create(moduleDll))
+        {
+            peBytes.WriteContentTo(stream);
+        }
 
         // No-TFM output directly under bin/Release -> exercises bucketFramework == null
         ApiDiscoveryTarget.EmitAssembly(r, Path.Combine(repo, "src", "NoTfm", "bin", "Release", "NoTfm.dll"), """
@@ -465,9 +528,10 @@ internal static class ApiModelDiscoveryTests
         var pCorrupt = RunActionTarget.ProjectInfo(h, pCorruptPath, "Corrupt", ["net10.0"], false);
         var pPartial = RunActionTarget.ProjectInfo(h, pPartialPath, "Partial", ["net10.0"], false);
         var pNoTfm = RunActionTarget.ProjectInfo(h, pNoTfmPath, "NoTfm", [], false);
+        var pMissingModule = RunActionTarget.ProjectInfo(h, moduleProject, "MissingModule", ["net10.0"], false);
 
         var report = h.New("Report");
-        var discArgs = new object?[] { RunActionTarget.ProjectInfoList(h, pGood, pCorrupt, pPartial, pNoTfm), repo, "Release", null, report, null };
+        var discArgs = new object?[] { RunActionTarget.ProjectInfoList(h, pGood, pCorrupt, pPartial, pMissingModule, pNoTfm), repo, "Release", null, report, null };
         var model = ApiDiscoveryTarget.CallWithOut(h, "DiscoverApi", discArgs)!;
         var discoveredTfms = (List<string>)discArgs[5]!;
         var targets = ((IEnumerable)h.GetObj(model, "RequiredExampleTargets")!).Cast<object>()
@@ -478,8 +542,8 @@ internal static class ApiModelDiscoveryTests
         h.Equal("net10.0,netstandard2.0", string.Join(",", discoveredTfms), "discovers sorted multi-TFM list");
         h.True(targets.Contains("Acme.Good.Widget"), "discovers net10.0 type");
         h.True(targets.Contains("Acme.Good.LegacyOnly"), "consolidates netstandard2.0-only type");
-        h.True(targets.Contains("Acme.Partial.HealthyType"), "recovers healthy types from ReflectionTypeLoadException");
-        h.True(targets.Contains("Acme.NoTfm.Plain"), "discovers type from assembly without TFM folder");
+        h.True(targets.Contains("Acme.Partial.HealthyType"), "a missing dependency used in a signature leaves healthy types discoverable");
+        h.True(targets.Contains("Acme.NoTfm.Plain"), "discovery continues to a valid assembly after a missing linked module");
         h.True(warnings.Contains("DOCFX_EXTENSION_BLOCK_UNSUPPORTED"), "C# 14 extension block warning is emitted from reflection discovery");
     }
 }

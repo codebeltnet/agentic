@@ -397,6 +397,16 @@ internal static class ConsumerApiDiscoveryTests
             var noCompanions = ((IEnumerable)h.InvokeInstance(session, "FindCompanionProjects", "Demo.NoSuchNs")!).Cast<object>().ToList();
             h.Equal(0, noCompanions.Count, "unknown companion namespace returns empty");
 
+            var samplePage = Path.Combine(repo, "Demo.Core.md");
+            var sampleWorkspace = ScopeTarget.Workspace(h, repo, [pCore, pFeat, pUnrelated], [],
+                new Dictionary<string, object[]> { ["Demo.Core"] = [pCore] });
+            var sample = h.New("SampleFence", samplePage, 1, 1, "using Demo.Companion.Sub;\npublic class Example {}");
+            var samplePlan = h.InvokeStatic(SampleValidationTests.Target(h), "ResolveSampleReferenceSet",
+                sample, sampleWorkspace, "lib", false, session)!;
+            h.Equal(string.Join("|", new[] { h.Get<string>(pCore, "Path"), compCsproj }.Order(StringComparer.OrdinalIgnoreCase)),
+                string.Join("|", h.Get<List<string>>(samplePlan, "Items")),
+                "sample references include an imported companion outside the documented namespace map");
+
             // 4b. DiscoverForTarget edge cases: ExtensionMethod, empty simple name, no source, static class, enum
             var extTarget = h.New(apiTargetType, "Demo.Feature.FeatureLocalExtensions.CreateLocal()", "Demo.Feature", extKind, "CreateLocal", "Demo.Feature.FeatureLocalExtensions");
             var extDisc = h.InvokeInstance(session, "DiscoverForTarget", extTarget)!;

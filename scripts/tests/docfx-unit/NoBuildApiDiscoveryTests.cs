@@ -240,12 +240,15 @@ internal static class NoBuildApiDiscoveryTests
         var ws = ApiDiscoveryTarget.NewWorkspace(h, repo, docfxPath, Path.GetDirectoryName(docfxPath)!,
             RunActionTarget.ProjectInfoList(h, proj));
 
+        var locked = RunActionTarget.Write(repo, "src/Demo/Locked.cs", "namespace Demo.Locked; public class Unreadable {}");
+        using var exclusive = File.Open(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         var report = h.New("Report");
         var model = ApiDiscoveryTarget.Call(h, "DiscoverApiFromSource", ws, report)!;
         var targets = ((IEnumerable)h.GetObj(model, "RequiredExampleTargets")!).Cast<object>()
             .Select(t => h.Get<string>(t, "Uid")).ToList();
         var warnings = WarningCodes(h, report);
 
+        h.False(targets.Contains("Demo.Locked.Unreadable"), "an unreadable source file does not prevent scanning its neighbors");
         h.True(targets.Contains("Demo.FileScoped.Alpha`2"), "generic class UID includes arity");
         h.False(targets.Contains("Demo.FileScoped.NestedIgnored"), "nested class is ignored by top-level scan");
         h.False(targets.Contains("Demo.FileScoped.InternalIgnored"), "internal class is ignored");

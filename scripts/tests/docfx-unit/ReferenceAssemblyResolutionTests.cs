@@ -130,17 +130,22 @@ internal static class ReferenceAssemblyResolutionTests
 
         // A depth-one directory exercises the fallback without assuming the user's home has a parent below the root.
         var shallowRuntime = new DirectoryInfo(root);
+        var twoLevelsDeep = shallowRuntime;
         while (shallowRuntime.Parent?.Parent is not null)
         {
+            twoLevelsDeep = shallowRuntime;
             shallowRuntime = shallowRuntime.Parent;
         }
 
-        var shallowPaths = new List<string>();
-        ApiDiscoveryTarget.Call(h, "AddDotNetRuntimeAndPackResolverPaths", shallowRuntime.FullName,
-            "net10.0", (Action<string>)shallowPaths.Add);
-        var hostDlls = Directory.GetFiles(shallowRuntime.FullName, "*.dll");
-        h.Equal(string.Join("|", hostDlls.Order(StringComparer.Ordinal)), string.Join("|", shallowPaths.Order(StringComparer.Ordinal)),
-            "a shallow runtime directory supplies only its own DLLs when no SDK root can be inferred");
+        foreach (var runtime in new[] { shallowRuntime, twoLevelsDeep }.DistinctBy(directory => directory.FullName))
+        {
+            var shallowPaths = new List<string>();
+            ApiDiscoveryTarget.Call(h, "AddDotNetRuntimeAndPackResolverPaths", runtime.FullName,
+                "net10.0", (Action<string>)shallowPaths.Add);
+            var hostDlls = Directory.GetFiles(runtime.FullName, "*.dll");
+            h.Equal(string.Join("|", hostDlls.Order(StringComparer.Ordinal)), string.Join("|", shallowPaths.Order(StringComparer.Ordinal)),
+                "a shallow runtime directory supplies only its own DLLs when no SDK root can be inferred");
+        }
 
         // No packs directory and no matching shared runtime.
         var bareDotnet = Path.Combine(root, "dotnet-bare");
