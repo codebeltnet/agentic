@@ -195,28 +195,23 @@ internal static class SampleValidationTests
         var sample = host.New("SampleFence", page, 2, 1, markerText);
         var skip = host.New("SkipMarkerInfo", true, markerText, reason, 0);
         var owner = host.New("SampleOwnerInfo", uid, symbol);
-        var markers = (IDictionary)host.GetObj(workspace, "BaselineSkipMarkersByFile")!;
-        var markerType = ScopeTarget.Model(host, "BaselineSkipMarker");
-
-        void CheckHistory(int index, string text, string baselineReason, string? baselineUid,
-            string? currentUid, bool expected, string scenario)
-        {
-            markers[page] = ScopeTarget.List(markerType, [host.New(markerType, index, text, baselineReason, baselineUid, symbol)]);
-            var sampleOwner = host.New("SampleOwnerInfo", currentUid, symbol);
-            host.Equal(expected, (bool)host.InvokeStatic(Target(host), "SkipMarkerExistedBeforeRun",
-                workspace, sample, sampleOwner, skip, null)!, scenario);
-        }
 
         foreach (var index in new[] { 1, 2 })
         {
             var location = index == 2 ? "at the same fence" : "after the fence moves";
-            CheckHistory(index, markerText, reason, uid, uid, true, $"unchanged waiver survives {location}");
-            CheckHistory(index, markerText + ".", reason, uid, uid, false, $"edited marker is new {location}");
-            CheckHistory(index, markerText, reason + ".", uid, uid, false, $"edited reason is new {location}");
-            CheckHistory(index, markerText, reason, "Demo.Other", uid, false, $"a different UID cannot inherit the waiver {location}");
-            CheckHistory(index, markerText, reason, null, uid, true, $"an unowned baseline still matches {location}");
-            CheckHistory(index, markerText, reason, uid, null, true, $"an unowned current fence still matches {location}");
+            var plain = index == 2 ? ["Console.WriteLine(0);"] : Array.Empty<string>();
+            string[] Current(string? currentUid, string text = markerText) =>
+                [.. plain.Select(code => Owned(currentUid, code)), Owned(currentUid, text)];
+            var current = index == 2 ? 2 : 1;
+            CheckSkipHistory(host, root, Current(uid), [(index, markerText, reason, uid)], [current], $"unchanged waiver survives {location}");
+            CheckSkipHistory(host, root, Current(uid, markerText + "."), [(index, markerText, reason, uid)], [], $"edited marker is new {location}");
+            CheckSkipHistory(host, root, Current(uid), [(index, markerText, reason + ".", uid)], [], $"edited reason is new {location}");
+            CheckSkipHistory(host, root, Current(uid), [(index, markerText, reason, "Demo.Other")], [], $"a different UID cannot inherit the waiver {location}");
+            CheckSkipHistory(host, root, Current(uid), [(index, markerText, reason, null)], [current], $"an unowned baseline still matches {location}");
+            CheckSkipHistory(host, root, Current(null), [(index, markerText, reason, uid)], [current], $"an unowned current fence still matches {location}");
         }
+
+        ValidateSkipReconciliation(host, root, markerText, reason);
 
         var entries = (IList)host.GetObj(workspace, "SkipAllowlistEntries")!;
         foreach (var (code, path, entryUid, entrySymbol, entryReason) in new[]
@@ -237,6 +232,68 @@ internal static class SampleValidationTests
             symbol, "  " + reason + "  ", "review", "temporary");
         entries.Add(matching);
         host.Equal(matching, FindApproval(), "code is case-insensitive and reason whitespace is normalized");
+    }
+
+    private static void ValidateSkipReconciliation(DocfxTestHost host, string root, string marker, string reason)
+    {
+        const string widget = "Demo.Widget";
+        const string gadget = "Demo.Gadget";
+        const string plain = "Console.WriteLine(0);";
+        var edited = marker + " in staging";
+
+        CheckSkipHistory(host, root, [Owned(widget, marker), Owned(widget, marker)],
+            [(1, marker, reason, widget)], [1], "a duplicated fence cannot reuse its original's historical marker");
+        CheckSkipHistory(host, root, [Owned(widget, plain), Owned(widget, marker), Owned(widget, marker)],
+            [(1, marker, reason, widget)], [2], "a moved marker keeps its approval while its later duplicate is new");
+        CheckSkipHistory(host, root, [Owned(widget, edited), Owned(widget, marker)],
+            [(1, marker, reason, widget)], [2], "an edited reason releases its historical marker to the unchanged fence");
+        CheckSkipHistory(host, root, [Owned(widget, edited), Owned(widget, marker), Owned(widget, marker)],
+            [(1, marker, reason, widget)], [2], "an edited reason does not give two unchanged fences one historical marker");
+        CheckSkipHistory(host, root, [Owned(widget, marker), Owned(widget, marker), Owned(widget, marker)],
+            [(1, marker, reason, widget), (2, marker, reason, widget)], [1, 2], "each legitimate historical marker approves exactly one fence");
+        CheckSkipHistory(host, root, [Owned(widget, plain), Owned(widget, marker), Owned(widget, marker)],
+            [(1, marker, reason, widget), (2, marker, reason, widget)], [2, 3], "multiple historical markers survive a shared move");
+        CheckSkipHistory(host, root, [Owned(widget, marker), Owned(widget, marker), Owned(gadget, marker)],
+            [(1, marker, reason, widget), (2, marker, reason, gadget)], [1, 3], "a duplicated UID cannot inherit an unselected sibling's historical marker");
+        CheckSkipHistory(host, root, [Owned(gadget, marker), Owned(widget, marker)],
+            [(1, marker, reason, widget), (2, marker, reason, null)], [1, 2], "an owned historical marker is reserved before an unowned one is shared");
+        CheckSkipHistory(host, root, [Owned(widget, marker), Owned(gadget, marker)],
+            [(1, marker, reason, null), (2, marker, reason, widget)], [1, 2], "an unowned historical marker is reassigned so both owners survive");
+    }
+
+    private static string Owned(string? uid, string code)
+    {
+        var fence = $"```csharp\n{code}\nConsole.WriteLine(1);\n```\n\n";
+        return uid is null ? fence : $"---\nuid: {uid}\nexample: *content\n---\n\n{fence}";
+    }
+
+    // Evaluates every current marker repository-wide, in reverse traversal and selected alone,
+    // each in a fresh workspace, so the reconciliation cannot depend on scope or visiting order.
+    private static void CheckSkipHistory(DocfxTestHost host, string root, string[] sections,
+        (int Index, string Text, string Reason, string? Uid)[] baseline, int[] expected, string scenario)
+    {
+        var page = RunActionTarget.Write(root, "History.md", string.Concat(sections));
+        var markers = ((IEnumerable)host.InvokeStatic(host.Type("DocfxMarkdownParser"), "ExtractFences", [typeof(string)], [page])!)
+            .Cast<object>().Where(f => host.Get<string>(f, "Code").Contains("skip-compile", StringComparison.Ordinal)).ToList();
+        var markerType = ScopeTarget.Model(host, "BaselineSkipMarker");
+
+        HashSet<int> Approved(IEnumerable<object> selected)
+        {
+            var workspace = ScopeTarget.Workspace(host, root, [], [page]);
+            ((IDictionary)host.GetObj(workspace, "BaselineSkipMarkersByFile")!)[Path.GetFullPath(page)] = ScopeTarget.List(markerType,
+                baseline.Select(m => host.New(markerType, m.Index, m.Text, m.Reason, m.Uid, m.Uid ?? "History")));
+            return selected.Where(f => (bool)host.InvokeStatic(Target(host), "SkipMarkerExistedBeforeRun", workspace, f, null)!)
+                .Select(f => host.Get<int>(f, "FenceIndex")).ToHashSet();
+        }
+
+        var describe = (IEnumerable<int> set) => "[" + string.Join(",", set.Order()) + "]";
+        host.Equal(describe(expected), describe(Approved(markers)), $"{scenario} (repository-wide)");
+        host.Equal(describe(expected), describe(Approved(Enumerable.Reverse(markers))), $"{scenario} (reverse traversal)");
+        foreach (var fence in markers)
+        {
+            var index = host.Get<int>(fence, "FenceIndex");
+            host.Equal(expected.Contains(index), Approved([fence]).Contains(index), $"{scenario} (fence #{index} selected alone)");
+        }
     }
 
     private static void ValidateDiagnostics(DocfxTestHost host, string root)

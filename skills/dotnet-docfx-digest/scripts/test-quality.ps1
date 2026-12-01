@@ -547,6 +547,104 @@ public sealed class ToolConsumer
         }
     }
 
+    # A duplicated approved fence must not reuse its original's historical marker, and scoping the run
+    # to either fence must reach the same per-fence decision as repository-wide validation.
+    $duplicateSkipWorkspace = Join-Path ([System.IO.Path]::GetTempPath()) ('dotnet-docfx-duplicate-skip-' + [guid]::NewGuid().ToString('N'))
+    try {
+        Write-Utf8File (Join-Path $duplicateSkipWorkspace 'AGENTS.md') @'
+<!-- dotnet-docfx-digest:start -->
+Managed DocFX guidance.
+<!-- dotnet-docfx-digest:end -->
+'@
+        Write-Utf8File (Join-Path $duplicateSkipWorkspace 'src/Utility/Utility.csproj') $projectCsproj
+        Write-Utf8File (Join-Path $duplicateSkipWorkspace 'src/Utility/Utility.cs') @'
+namespace Acme.Utility;
+
+public sealed class Tool
+{
+    public int Attempts { get; set; }
+}
+'@
+        Write-Utf8File (Join-Path $duplicateSkipWorkspace '.docfx/docfx.json') (New-DocfxJson @('src/Utility/Utility.csproj'))
+        Write-Utf8File (Join-Path $duplicateSkipWorkspace '.docfx/api/namespaces/Acme.Utility.md') @'
+---
+uid: Acme.Utility
+summary: *content
+---
+Use `Tool` when a caller needs to carry retry-attempt metadata through a small workflow.
+
+Start with `Tool` to hold the attempt count before passing it to another operation.
+
+Availability: `Acme.Utility`
+'@
+        $skipFence = @'
+```csharp
+// dotnet-docfx-digest:skip-compile - requires a provisioned SQL Server schema managed outside the isolated sample compiler
+using Acme.Utility;
+
+namespace Acme.Utility.Samples;
+
+public sealed class ToolConsumer
+{
+    public int Execute()
+    {
+        var tool = new Tool { Attempts = 3 };
+        return ExternalDatabase.RecordAttempt(tool.Attempts);
+    }
+}
+```
+'@
+        $typePage = @'
+---
+uid: Acme.Utility.Tool
+example: *content
+---
+The following example records retry attempts before handing them to a database helper that is intentionally unavailable to the isolated sample compiler.
+
+'@
+        $typePath = Join-Path $duplicateSkipWorkspace '.docfx/api/types/Acme.Utility.Tool.md'
+        Write-Utf8File $typePath ($typePage + $skipFence)
+        Write-Utf8File (Join-Path $duplicateSkipWorkspace '.docfx/skip-compile-allowlist.json') @'
+{
+  "entries": [
+    {
+      "diagnosticCode": "SAMPLE_COMPILE_FAILED",
+      "filePath": ".docfx/api/types/Acme.Utility.Tool.md",
+      "uid": "Acme.Utility.Tool",
+      "reason": "requires a provisioned SQL Server schema managed outside the isolated sample compiler",
+      "approval": "2026-06-20 issue #1234",
+      "lifetime": "temporary"
+    }
+  ]
+}
+'@
+        Initialize-GitRepo $duplicateSkipWorkspace
+        Write-Utf8File $typePath ($typePage + $skipFence + "`n`n" + $skipFence)
+
+        foreach ($case in @(
+                @{ Name = 'repository-wide'; Args = @(); PreExisting = 1; New = 1 },
+                @{ Name = 'UID-scoped'; Args = @('--uid', 'Acme.Utility.Tool'); PreExisting = 1; New = 1 },
+                @{ Name = 'original-example-scoped'; Args = @('--uid', 'Acme.Utility.Tool#1'); PreExisting = 1; New = 0 },
+                @{ Name = 'duplicate-example-scoped'; Args = @('--uid', 'Acme.Utility.Tool#2'); PreExisting = 0; New = 1 })) {
+            $duplicate = Invoke-Validator -Workspace $duplicateSkipWorkspace -ExtraArgs (@('--validate-samples') + $case.Args)
+            if ($duplicate.summary.preExistingApprovedSkipMarkers -ne $case.PreExisting -or
+                $duplicate.summary.newlyIntroducedSkipMarkers -ne $case.New -or
+                @($duplicate.skipMarkers | Where-Object { $_.existedBeforeRun }).Count -ne $case.PreExisting) {
+                throw "Expected $($case.Name) duplicate-fence validation to report $($case.PreExisting) pre-existing and $($case.New) new skip marker(s); got $($duplicate.summary.preExistingApprovedSkipMarkers) and $($duplicate.summary.newlyIntroducedSkipMarkers)."
+            }
+            if ($case.New) {
+                Assert-Diagnostic -Report $duplicate -Code 'FAIL_NEW_SKIP_MARKER_INTRODUCED'
+                Assert-Diagnostic -Report $duplicate -Code 'SAMPLE_COMPILE_FAILED'
+            } else {
+                Assert-NoDiagnostic -Report $duplicate -Code 'FAIL_NEW_SKIP_MARKER_INTRODUCED'
+            }
+        }
+    } finally {
+        if (Test-Path $duplicateSkipWorkspace) {
+            Remove-Item $duplicateSkipWorkspace -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     $arrow = "$([char]0x2B07)$([char]0xFE0F)"
     Write-Utf8File (Join-Path $workspace 'AGENTS.md') @'
 <!-- dotnet-docfx-digest:start -->

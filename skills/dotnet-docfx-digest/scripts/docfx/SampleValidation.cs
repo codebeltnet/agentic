@@ -141,7 +141,7 @@ internal static class DocfxSampleValidation
             if (skip.Found)
             {
                 var owner = ResolveSampleOwner(ws, sample);
-                var existedBeforeRun = SkipMarkerExistedBeforeRun(ws, sample, owner, skip, processRunner);
+                var existedBeforeRun = SkipMarkerExistedBeforeRun(ws, sample, processRunner);
                 var approvedEntry = FindApprovedSkipEntry(ws, sample, owner, skip);
                 report.SkipMarkers.Add(new SkipMarkerReport
                 {
@@ -804,25 +804,61 @@ internal static class DocfxSampleValidation
             string.Equals(NormalizeSkipReason(entry.Reason), NormalizeSkipReason(skip.Reason), StringComparison.Ordinal));
     }
 
-    private static bool SkipMarkerExistedBeforeRun(ValidationWorkspace ws, SampleFence sample, SampleOwnerInfo owner,
-        SkipMarkerInfo skip, DocfxProcessRunner processRunner)
+    private static bool SkipMarkerExistedBeforeRun(ValidationWorkspace ws, SampleFence sample, DocfxProcessRunner processRunner)
     {
-        var baselineMarkers = GetBaselineSkipMarkers(ws, sample.File, processRunner);
-        if (baselineMarkers.Count == 0)
+        var fullPath = Path.GetFullPath(sample.File);
+        if (!ws.PreExistingSkipFencesByFile.TryGetValue(fullPath, out var preExisting))
         {
+            // Reconcile the whole file once, so the outcome never depends on validation scope or visiting order.
+            var current = ExtractFences(fullPath, ws.ReadMarkdown(fullPath))
+                .Select(fence => (Fence: fence, Marker: FindSkip(fence.Code)))
+                .Where(item => item.Marker.Found)
+                .Select(item => new BaselineSkipMarker(item.Fence.FenceIndex, item.Marker.Text, NormalizeSkipReason(item.Marker.Reason),
+                    ResolveSampleOwner(ws, item.Fence).Uid, string.Empty))
+                .ToList();
+            preExisting = ReconcileSkipMarkers(GetBaselineSkipMarkers(ws, fullPath, processRunner), current);
+            ws.PreExistingSkipFencesByFile[fullPath] = preExisting;
+        }
+
+        return preExisting.Contains(sample.FenceIndex);
+    }
+
+    // Pairs current markers with historical markers one-to-one. Augmenting paths maximize the markers that
+    // survive, so a moved fence can still claim its marker, but no historical marker approves two fences.
+    // Candidates prefer the same fence index, then the same owner, then the earliest historical position.
+    private static HashSet<int> ReconcileSkipMarkers(List<BaselineSkipMarker> baseline, List<BaselineSkipMarker> current)
+    {
+        var candidates = current.Select(marker => Enumerable.Range(0, baseline.Count)
+                .Where(i => string.Equals(baseline[i].MarkerText, marker.MarkerText, StringComparison.Ordinal) &&
+                            string.Equals(baseline[i].Reason, marker.Reason, StringComparison.Ordinal) &&
+                            (marker.Uid is null || baseline[i].Uid is null || string.Equals(baseline[i].Uid, marker.Uid, StringComparison.Ordinal)))
+                .OrderBy(i => baseline[i].FenceIndex == marker.FenceIndex ? 0 : string.Equals(baseline[i].Uid, marker.Uid, StringComparison.Ordinal) ? 1 : 2)
+                .ThenBy(i => baseline[i].FenceIndex)
+                .ToList())
+            .ToList();
+        var claimedBy = Enumerable.Repeat(-1, baseline.Count).ToArray();
+
+        bool Claim(int marker, bool[] visited)
+        {
+            foreach (var candidate in candidates[marker])
+            {
+                if (visited[candidate]) { continue; }
+                visited[candidate] = true;
+                if (claimedBy[candidate] < 0 || Claim(claimedBy[candidate], visited))
+                {
+                    claimedBy[candidate] = marker;
+                    return true;
+                }
+            }
             return false;
         }
 
-        var normalizedReason = NormalizeSkipReason(skip.Reason);
-        return baselineMarkers.Any(marker =>
-            marker.FenceIndex == sample.FenceIndex &&
-            string.Equals(marker.MarkerText, skip.Text, StringComparison.Ordinal) &&
-            string.Equals(marker.Reason, normalizedReason, StringComparison.Ordinal) &&
-            (owner.Uid is null || marker.Uid is null || string.Equals(marker.Uid, owner.Uid, StringComparison.Ordinal))) ||
-               baselineMarkers.Any(marker =>
-                   string.Equals(marker.MarkerText, skip.Text, StringComparison.Ordinal) &&
-                   string.Equals(marker.Reason, normalizedReason, StringComparison.Ordinal) &&
-                   (owner.Uid is null || marker.Uid is null || string.Equals(marker.Uid, owner.Uid, StringComparison.Ordinal)));
+        for (var marker = 0; marker < current.Count; marker++)
+        {
+            Claim(marker, new bool[baseline.Count]);
+        }
+
+        return claimedBy.Where(marker => marker >= 0).Select(marker => current[marker].FenceIndex).ToHashSet();
     }
 
     private static List<BaselineSkipMarker> GetBaselineSkipMarkers(ValidationWorkspace ws, string file,

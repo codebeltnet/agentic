@@ -38,6 +38,8 @@ internal sealed class ValidationWorkspace
         new(StringComparer.Ordinal);
     public Dictionary<string, List<BaselineSkipMarker>> BaselineSkipMarkersByFile { get; } =
         new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, HashSet<int>> PreExistingSkipFencesByFile { get; } =
+        new(StringComparer.OrdinalIgnoreCase);
 
     public string ReadMarkdown(string path)
     {
