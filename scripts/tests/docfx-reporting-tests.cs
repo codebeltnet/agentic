@@ -158,7 +158,10 @@ static void AssertPhase(object phase, string name, double seconds, string? detai
     try
     {
         Console.SetOut(output);
-        var exit = (int)emit.Invoke(null, [options, report, Enum.Parse(exitType, exitName), "reporting fixture"])!;
+        var runnerType = app.GetType("DocfxProcessRunner", throwOnError: true)!;
+        var runner = runnerType.GetMethod("ForOptions", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!
+            .Invoke(null, [options, TimeSpan.FromMinutes(30)])!;
+        var exit = (int)emit.Invoke(null, [options, report, runner, Enum.Parse(exitType, exitName), "reporting fixture"])!;
         return (output.ToString(), exit);
     }
     finally

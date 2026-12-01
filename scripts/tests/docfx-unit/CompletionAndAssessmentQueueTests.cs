@@ -24,7 +24,12 @@ internal static class CompletionAndAssessmentQueueTests
             var exit = 0;
             h.CaptureConsoleOut(() =>
             {
-                exit = (int)h.InvokeStatic(validatorType, "Emit", opts, report, Enum.Parse(exitCodeType, exitName), "unit")!;
+                var runnerType = h.Assembly.GetType("DocfxProcessRunner");
+                exit = runnerType is null
+                    ? (int)h.InvokeStatic(validatorType, "Emit", opts, report, Enum.Parse(exitCodeType, exitName), "unit")!
+                    : (int)h.InvokeStatic(validatorType, "Emit", opts, report,
+                        h.InvokeStatic(runnerType, "ForOptions", opts, TimeSpan.FromMinutes(30))!,
+                        Enum.Parse(exitCodeType, exitName), "unit")!;
             });
             return exit;
         }

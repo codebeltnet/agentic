@@ -3904,6 +3904,10 @@ if ($Full -and $Suite -in @('All', 'Docfx')) {
             Name = 'DocFX modular unit characterization suite and file-based app #:include cache invalidation pass'
             Path = Join-Path $PSScriptRoot 'tests/test-docfx-unit.ps1'
         }
+        [pscustomobject]@{
+            Name = 'DocFX SDK, MSBuild, and process integration suite passes'
+            Path = Join-Path $PSScriptRoot 'tests/test-docfx-integration.ps1'
+        }
     )
 
     foreach ($docfxScriptResult in $docfxScriptResults) {

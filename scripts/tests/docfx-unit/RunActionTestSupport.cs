@@ -60,30 +60,6 @@ internal static class RunActionTarget
         return list;
     }
 
-    // True once MSBuild evaluation receives its process runner instead of calling RunProcess directly.
-    public static bool HasInjectedMsBuildRunner(DocfxTestHost h) =>
-        Method(h, "EvaluateProjectsWithMsBuild", 4).GetParameters()[3].ParameterType != NestedOrNull(h, "ProcessPermission");
-
-    private static Type? NestedOrNull(DocfxTestHost h, string name) =>
-        h.Type("DocfxValidator").GetNestedType(name, BindingFlags.Public | BindingFlags.NonPublic);
-
-    // Allows or forbids MSBuild evaluation through DocfxValidator's process guard.
-    public static void AllowMsBuildEvaluation(DocfxTestHost h, bool allow)
-    {
-        var validator = h.Type("DocfxValidator");
-        var permissionType = NestedOrNull(h, "ProcessPermission")!;
-        var setType = typeof(HashSet<>).MakeGenericType(permissionType);
-        var set = Activator.CreateInstance(setType)!;
-        var add = setType.GetMethod("Add")!;
-        add.Invoke(set, [Enum.Parse(permissionType, "Git")]);
-        if (allow)
-        {
-            add.Invoke(set, [Enum.Parse(permissionType, "MsBuildEval")]);
-        }
-        validator.GetField("_allowedPermissions", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, set);
-        validator.GetField("_quietProgress", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, true);
-    }
-
     // Runs `dotnet <arguments>` the way the validator does, for tests that drive the injected runner.
     public static (int ExitCode, string StdOut) RunDotnet(string arguments, string workingDirectory)
     {
@@ -103,31 +79,13 @@ internal static class RunActionTarget
         return (process.ExitCode, stdout.Result);
     }
 
-    // Calls EvaluateProjectsWithMsBuild with real MSBuild, before or after the runner was injected.
-    public static IDictionary EvaluateWithRealMsBuild(DocfxTestHost h, string root, IReadOnlyList<string> paths, string? framework)
-    {
-        if (HasInjectedMsBuildRunner(h))
-        {
-            return EvaluateWithRunner(h, root, paths, framework, RunDotnet);
-        }
-
-        AllowMsBuildEvaluation(h, allow: true);
-        return (IDictionary)Call(h, "EvaluateProjectsWithMsBuild", root, paths, framework,
-            Enum.Parse(NestedOrNull(h, "ProcessPermission")!, "MsBuildEval"))!;
-    }
+    // Calls EvaluateProjectsWithMsBuild with real MSBuild.
+    public static IDictionary EvaluateWithRealMsBuild(DocfxTestHost h, string root, IReadOnlyList<string> paths, string? framework) =>
+        EvaluateWithRunner(h, root, paths, framework, RunDotnet);
 
     // Calls EvaluateProjectsWithMsBuild with a process that is refused or fails to start.
-    public static IDictionary EvaluateWithRefusedProcess(DocfxTestHost h, string root, IReadOnlyList<string> paths)
-    {
-        if (HasInjectedMsBuildRunner(h))
-        {
-            return EvaluateWithRunner(h, root, paths, null, (_, _) => throw new InvalidOperationException("refused"));
-        }
-
-        AllowMsBuildEvaluation(h, allow: false);
-        return (IDictionary)Call(h, "EvaluateProjectsWithMsBuild", root, paths, null,
-            Enum.Parse(NestedOrNull(h, "ProcessPermission")!, "MsBuildEval"))!;
-    }
+    public static IDictionary EvaluateWithRefusedProcess(DocfxTestHost h, string root, IReadOnlyList<string> paths) =>
+        EvaluateWithRunner(h, root, paths, null, (_, _) => throw new InvalidOperationException("refused"));
 
     public static IDictionary EvaluateWithRunner(DocfxTestHost h, string root, IReadOnlyList<string> paths, string? framework,
         Func<string, string, (int ExitCode, string StdOut)> runner)
@@ -136,15 +94,9 @@ internal static class RunActionTarget
         return (IDictionary)Call(h, "EvaluateProjectsWithMsBuild", root, paths, framework, CreateRunner(runnerType, runner))!;
     }
 
-    // Builds the run-action dependency index with real MSBuild, before or after the runner was injected.
+    // Builds the run-action dependency index with real MSBuild.
     public static object BuildIndex(DocfxTestHost h, string root, IList discoveredProjects, string[] platformAssemblyPaths, string? framework)
     {
-        if (!HasInjectedMsBuildRunner(h))
-        {
-            AllowMsBuildEvaluation(h, allow: true);
-            return Call(h, "BuildRunActionDependencyIndex", root, discoveredProjects, platformAssemblyPaths, framework)!;
-        }
-
         var runnerType = Method(h, "BuildRunActionDependencyIndex", 5).GetParameters()[4].ParameterType;
         return Call(h, "BuildRunActionDependencyIndex", root, discoveredProjects, platformAssemblyPaths, framework, CreateRunner(runnerType, RunDotnet))!;
     }

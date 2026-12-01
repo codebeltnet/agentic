@@ -331,11 +331,8 @@ internal static class MsBuildProjectEvaluationTests
 
             ExplicitDeclarations(h, root);
             StaticFallbackItemMetadataVersion(h, root);
-            if (RunActionTarget.HasInjectedMsBuildRunner(h))
-            {
-                InjectedRunner(h, root);
-                ProjectMetadata(h, root);
-            }
+            InjectedRunner(h, root);
+            ProjectMetadata(h, root);
         }
         finally
         {
