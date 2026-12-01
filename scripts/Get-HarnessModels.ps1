@@ -9,7 +9,10 @@
     never fall back to stale hardcoded catalogs.
 
 .PARAMETER Runner
-    Internal Eval Runner id: codex or opencode.
+    Internal Eval Runner id: claude, codex, or opencode. Claude Code exposes no model-free model-listing command, so
+    its selectable catalog comes from scripts/eval-runners/claude/reference.json after the installed CLI is verified;
+    any explicitly supplied well-formed full Claude model id is accepted verbatim and verified at execution from
+    Claude Code's own init event.
 
 .PARAMETER CatalogPath
     Optional deterministic catalog fixture used by tests. When supplied, no harness command is invoked.
@@ -35,7 +38,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-$supportedRunnerIds = @('codex', 'opencode')
+$supportedRunnerIds = @('claude', 'codex', 'opencode')
 if ([string]::IsNullOrWhiteSpace($Runner)) {
     [Console]::Error.WriteLine("Runner is required. Supported runner IDs: $($supportedRunnerIds -join ', ').")
     exit 2
@@ -56,6 +59,7 @@ function Get-HarnessDisplayName {
     param([Parameter(Mandatory = $true)][string]$RunnerName)
 
     switch ($RunnerName) {
+        'claude' { return 'Claude Code' }
         'codex' { return 'Codex CLI' }
         'opencode' { return 'OpenCode' }
         default { return $RunnerName }
@@ -338,11 +342,28 @@ function Get-OpenCodeModels {
     return ConvertFrom-OpenCodeTextCatalog -Text $result.Stdout
 }
 
+function Get-ClaudeReference {
+    return Read-CatalogJson -Path (Join-Path $PSScriptRoot 'eval-runners/claude/reference.json')
+}
+
+function Get-ClaudeModels {
+    $command = Resolve-ExternalCommand -Name 'claude'
+    if ($null -eq $command) {
+        throw 'Claude Code CLI executable (claude) is not available on PATH.'
+    }
+    $result = Invoke-JsonCommand -CommandInfo $command -Arguments @('--version') -TimeoutSeconds 60
+    if ([string]::IsNullOrWhiteSpace([string]$result.Stdout)) {
+        throw 'Claude Code CLI did not report a version.'
+    }
+    return ConvertTo-ModelChoices -Catalog (Get-ClaudeReference) -RunnerName 'claude' -Source 'scripts/eval-runners/claude/reference.json (Claude Code has no model-free listing command)'
+}
+
 try {
     $rawModels = if (-not [string]::IsNullOrWhiteSpace($CatalogPath)) {
         ConvertTo-ModelChoices -Catalog (Read-CatalogJson -Path $CatalogPath) -RunnerName $Runner -Source $CatalogPath
     } else {
         switch ($Runner) {
+            'claude' { Get-ClaudeModels }
             'codex' { Get-CodexModels }
             'opencode' { Get-OpenCodeModels }
         }
@@ -350,6 +371,18 @@ try {
     $models = @($rawModels)
     if ($models.Count -eq 0) {
         throw "No models were returned for $((Get-HarnessDisplayName -RunnerName $Runner))."
+    }
+
+    if ($Runner -eq 'claude' -and -not [string]::IsNullOrWhiteSpace($RequireModel)) {
+        $claudeReference = Get-ClaudeReference
+        if ($RequireModel -cnotmatch [string]$claudeReference.model_selector_pattern) {
+            throw "Claude Code model '$RequireModel' is not a full Claude model id. Aliases resolve to a moving target and cannot satisfy the exact model lock; choose a full id such as: $([string]::Join(', ', @($models | Select-Object -ExpandProperty id)))"
+        }
+        if (@($models | Where-Object { [string]$_.id -eq $RequireModel }).Count -eq 0) {
+            # The Claude catalog is presentation data, not an authoritative availability list, so an explicit
+            # well-formed id is preserved verbatim; the runner verifies the executed model at run time.
+            $models += [pscustomobject][ordered]@{ id = $RequireModel; display_name = $RequireModel; availability = 'unknown'; source = 'explicit selector (verified at execution)' }
+        }
     }
 
     if (-not [string]::IsNullOrWhiteSpace($RequireModel) -and @($models | Where-Object { [string]$_.id -eq $RequireModel }).Count -eq 0) {

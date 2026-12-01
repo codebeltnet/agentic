@@ -48,24 +48,26 @@
     Overwrite an existing iteration directory.
 
 .PARAMETER Runner
-    Package-local Eval Runner id written to execution-profile.json when -CodebeltReference is not used. Codex resolves
-    the repository-defined default model; OpenCode requires an explicit model selector.
+    Package-local Eval Runner id written to execution-profile.json when -CodebeltReference is not used. Claude Code
+    (claude) and Codex resolve their repository-defined default model; OpenCode requires an explicit model selector.
 
 .PARAMETER Model
     Runner-native model selector written to execution-profile.json when -CodebeltReference is not used. When omitted for
-    Codex, preparation selects gpt-6-luna with high reasoning. Preparation validates the resolved model against current
-    harness discovery.
+    Claude Code, preparation selects the Codebelt Reference model from scripts/eval-runners/claude/reference.json; when
+    omitted for Codex, it selects gpt-6-luna with high reasoning. Preparation validates the resolved model against
+    current harness discovery. An explicit selector is never replaced.
 
 .PARAMETER CodebeltReference
-    Resolve the Codebelt reference configuration by discovering current Codex CLI models and selecting gpt-6-luna
-    with high reasoning only when the model is still available.
+    Resolve the Codebelt Reference configuration: Claude Code with the model and effort declared in
+    scripts/eval-runners/claude/reference.json, after verifying that the Claude Code CLI is installed. Fails instead of
+    substituting another harness or model.
 
 .PARAMETER ModelCatalogPath
     Optional deterministic catalog JSON used by the model discovery helper. Intended for tests and offline validation.
 
 .PARAMETER ReasoningEffort
-    Optional runner-supported reasoning/effort setting written to execution-profile.json. Codex defaults to high
-    when this is omitted.
+    Optional runner-supported reasoning/effort setting written to execution-profile.json. Claude Code defaults to the
+    Codebelt Reference effort and Codex defaults to high when this is omitted.
 
 .PARAMETER ConfigurationProfile
     Runner configuration profile. Defaults to isolated-default.
@@ -407,6 +409,7 @@ function Get-HarnessName {
     param([Parameter(Mandatory = $true)][string]$RunnerName)
 
     switch ($RunnerName) {
+        'claude' { return 'Claude Code' }
         'codex' { return 'Codex CLI' }
         'opencode' { return 'OpenCode' }
         'fake' { return 'Deterministic fake runner' }
@@ -452,12 +455,24 @@ function Get-SupportedRunnerIds {
         ForEach-Object { $_.Name })
 }
 
+function Get-CodebeltReferenceConfiguration {
+    param([Parameter(Mandatory = $true)][string]$RepoRoot)
+
+    # Single source of truth for the Codebelt Reference harness, model, and effort.
+    $path = Join-Path $RepoRoot 'scripts/eval-runners/claude/reference.json'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        throw "Codebelt Reference configuration '$path' is missing."
+    }
+    return [System.IO.File]::ReadAllText($path, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+}
+
 function Resolve-ExecutionSelection {
     param([Parameter(Mandatory = $true)][string]$RepoRoot)
 
-    $referenceRunner = 'codex'
-    $referenceModel = 'gpt-6-luna'
-    $codexDefaultModel = $referenceModel
+    $reference = Get-CodebeltReferenceConfiguration -RepoRoot $RepoRoot
+    $referenceRunner = [string]$reference.runner
+    $referenceModel = [string]$reference.model
+    $codexDefaultModel = 'gpt-6-luna'
     $supportedRunners = @(Get-SupportedRunnerIds -RepoRoot $RepoRoot)
     $supportedText = if ($supportedRunners.Count -gt 0) { $supportedRunners -join ', ' } else { '(none found)' }
 
@@ -475,7 +490,8 @@ function Resolve-ExecutionSelection {
             Runner = $referenceRunner
             Model = $referenceModel
             Harness = Get-HarnessName -RunnerName $referenceRunner
-            Preset = 'Codebelt Reference'
+            Preset = [string]$reference.preset
+            DefaultReasoningEffort = [string]$reference.reasoning_effort
         }
     }
 
@@ -496,6 +512,10 @@ function Resolve-ExecutionSelection {
     $preset = 'Custom'
     if (-not $hasModel) {
         switch ($resolvedRunner) {
+            'claude' {
+                $resolvedModel = $referenceModel
+                $preset = 'Claude Code default'
+            }
             'codex' {
                 $resolvedModel = $codexDefaultModel
                 $preset = 'Codex default'
@@ -516,6 +536,7 @@ function Resolve-ExecutionSelection {
         Model = $resolvedModel
         Harness = Get-HarnessName -RunnerName $resolvedRunner
         Preset = $preset
+        DefaultReasoningEffort = switch ($resolvedRunner) { 'claude' { [string]$reference.reasoning_effort } 'codex' { 'high' } default { $null } }
     }
 }
 
@@ -750,7 +771,7 @@ function New-ExecutionProfile {
         schema = $executionProfileSchema
         runner = $ExecutionSelection.Runner
         model = $ExecutionSelection.Model
-        reasoning_effort = if (-not [string]::IsNullOrWhiteSpace($ReasoningEffort)) { $ReasoningEffort } elseif ($ExecutionSelection.Runner -eq 'codex') { 'high' } else { $null }
+        reasoning_effort = if (-not [string]::IsNullOrWhiteSpace($ReasoningEffort)) { $ReasoningEffort } elseif (-not [string]::IsNullOrWhiteSpace([string]$ExecutionSelection.DefaultReasoningEffort)) { [string]$ExecutionSelection.DefaultReasoningEffort } else { $null }
         configuration_profile = $ConfigurationProfile
         tool_profile = $ToolProfile
         timeout_seconds = $TimeoutSeconds
