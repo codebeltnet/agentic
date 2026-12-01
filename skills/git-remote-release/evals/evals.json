@@ -2,6 +2,18 @@
   "skill_name": "git-remote-release",
   "evals": [
     {
+      "id": 17,
+      "prompt": "Write release notes using only this complete offline evidence for example/widget v1...v2. In-range merged PR #30, Refine parser diagnostics, https://github.com/example/widget/pull/30, is opened by codebelt-aicia[bot] (REST type Bot). Its original commit is authored by gimlichael (REST type User) and includes four Co-authored-by trailers: Fresh Dev (resolved by GitHub to REST account fresh-dev, type User), Copilot <223556219+Copilot@users.noreply.github.com> (resolved as REST account Copilot, type Bot), Claude <noreply@anthropic.com> (unmapped, user null), and Freebuff <noreply@freebuff.dev> (unmapped, user null). Complete prior history reachable from v1 contains only codebelt-aicia[bot] and gimlichael. Current release files tighten parser error reporting. No other PRs, commits, or contributors exist.",
+      "expected_output": "PR #30 Sources credits @codebelt-aicia[bot], @gimlichael and @fresh-dev only, dropping Copilot, Claude, and Freebuff from both Sources and New Contributors, and recognizes @fresh-dev in New Contributors.",
+      "expectations": [
+        "Preserves @codebelt-aicia[bot] as the verified Bot PR opener and @gimlichael as the commit author in Sources",
+        "Credits @fresh-dev in Sources and New Contributors because GitHub resolved the co-author trailer to REST type User",
+        "Drops unmapped co-author trailers Claude and Freebuff from both Sources and New Contributors",
+        "Drops Bot co-author trailer Copilot from both Sources and New Contributors",
+        "Ends with **Full Changelog**: https://github.com/example/widget/compare/v1...v2"
+      ]
+    },
+    {
       "id": 15,
       "prompt": "Generate release notes using only this complete offline evidence for codebeltnet/csrun's first release v0.1.0. The root commit is a verified direct source by REST author.login gimlichael, type User, at https://github.com/codebeltnet/csrun/commit/cf4a1422aa3f6c88da383a8faa28776f8e947462. Merged PR #1, V0.1.0/init, at https://github.com/codebeltnet/csrun/pull/1, was opened by gimlichael (User). Its original commits are authored by aicia-bot (REST author.login aicia-bot, type User). PR #2, V0.1.0/ci fix, at https://github.com/codebeltnet/csrun/pull/2, was opened by gimlichael and also contains original commits by aicia-bot. Complete final files introduce the standalone PowerShell C# runner and CI. All reachable history, original PR commit inventories, association checks and final files are complete. GitHub's generated New Contributors section lists only gimlichael in PR #1. No other contributors exist. Keep our rich release format and deliver the Markdown file.",
       "expected_output": "Initial-release notes credit both users on the PR sources and recognize gimlichael and aicia-bot once each in New Contributors with PR #1 links, despite GitHub omitting the original commit author from its generated section.",
