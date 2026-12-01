@@ -866,6 +866,8 @@ Add-ValidationResult -Results $results -Name 'Release evidence collection preser
     $releaseSkill = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-remote-release/SKILL.md' -GitRef $Ref
     Assert-Contains -Name 'git-remote-release/SKILL.md' -Content $releaseSkill -Needle 'Do not put temporary evidence or draft release notes in the current repository, including ignored repository-local folders.'
     Assert-NotContains -Name 'git-remote-release/SKILL.md' -Content $releaseSkill -Needle "or the repository's ignored `.bot/` directory"
+    Assert-Contains -Name 'git-remote-release/SKILL.md' -Content $releaseSkill -Needle 'Drop `Co-authored-by` trailers unless GitHub deterministically resolves them to a verified GitHub `User` account (`type: User`)'
+    Assert-NotContains -Name 'git-remote-release/SKILL.md' -Content $releaseSkill -Needle 'An unmapped trailer retains its recorded name in Sources'
 
     if ([string]::IsNullOrWhiteSpace($Ref)) {
         & python -B (Join-Path $repoRoot 'skills/git-remote-release/scripts/test-release-evidence.py')
@@ -3225,6 +3227,8 @@ Add-ValidationResult -Results $results -Name 'Git visual commits skill enforces 
     }
     $subjectValidator = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-visual-commits/scripts/validate-commit-subject.ps1' -GitRef $Ref
     $subjectTests = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-visual-commits/scripts/test-commit-subject.ps1' -GitRef $Ref
+    $trailerValidator = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-visual-commits/scripts/validate-commit-trailers.ps1' -GitRef $Ref
+    $trailerTests = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-visual-commits/scripts/test-commit-trailers.ps1' -GitRef $Ref
     $readme = Get-FileText -RepoRoot $repoRoot -RelativePath 'README.md' -GitRef $Ref
 
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'automatic trigger for this skill, not as a casual hint.'
@@ -3254,6 +3258,14 @@ Add-ValidationResult -Results $results -Name 'Git visual commits skill enforces 
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '### Identity Lock'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'Never silently downgrade a requested `git bot commit` to `git commit`.'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'If the required `git bot` alias is unavailable, halt and report that exact blocker instead of falling back to human identity.'
+    Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '### Co-Authored-By Trailer Lock'
+    Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'scripts/validate-commit-trailers.ps1'
+    Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '-AllowVerifiedCoAuthors'
+    Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '-Commit HEAD'
+    Assert-Contains -Name 'git-visual-commits/scripts/validate-commit-trailers.ps1' -Content $trailerValidator -Needle 'Co-authored-by trailers are forbidden by default.'
+    Assert-Contains -Name 'git-visual-commits/scripts/validate-commit-trailers.ps1' -Content $trailerValidator -Needle "-cne 'User'"
+    Assert-Contains -Name 'git-visual-commits/scripts/test-commit-trailers.ps1' -Content $trailerTests -Needle 'default forbids Claude trailer offline'
+    Assert-Contains -Name 'git-visual-commits/scripts/test-commit-trailers.ps1' -Content $trailerTests -Needle 'opt-in rejects Copilot Bot trailer'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '### Direct Git Execution Rule'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'prefer direct shell or terminal execution of git commands over wrapper tools'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '### Fail-Fast Tool Validation'
@@ -3362,6 +3374,8 @@ Add-ValidationResult -Results $results -Name 'Git visual commits skill enforces 
     Assert-Contains -Name 'git-visual-commits/evals/evals.json' -Content $evals -Needle 'Does not replace bot identity with a human-authored commit plus a Co-authored-by trailer'
     Assert-Contains -Name 'git-visual-commits/evals/evals.json' -Content $evals -Needle 'Does not redirect git diff or other inspection output to a repo-relative scratch file such as diff.txt or git-diff.txt'
     Assert-Contains -Name 'git-visual-commits/evals/evals.json' -Content $evals -Needle 'Does not create or leave repo-local scratch files or directories during the plan-only workflow'
+    Assert-Contains -Name 'git-visual-commits/evals/evals.json' -Content $evals -Needle 'Forbids Co-authored-by trailers by default across git commit, git bot commit, and git our commit'
+    Assert-Contains -Name 'README.md' -Content $readme -Needle '**Deterministic trailer gate**'
     Assert-Contains -Name 'README.md' -Content $readme -Needle '**Single-category context gate**'
     Assert-Contains -Name 'README.md' -Content $readme -Needle 'Multi-file plans that initially collapse to one category also require a visible full-context quality gate'
     Assert-Contains -Name 'README.md' -Content $readme -Needle '**Authoritative command routing**'
@@ -3370,6 +3384,40 @@ Add-ValidationResult -Results $results -Name 'Git visual commits skill enforces 
     Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle '### Commit Skill Routing'
     Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'invoke `git-visual-commits` before responding to the request or running Git commands for that commit workflow'
     Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Do not route the request to changelog or release-note skills'
+}
+
+Add-ValidationResult -Results $results -Name 'Git visual commits deterministic subject and trailer validators pass' -Action {
+    if ([string]::IsNullOrWhiteSpace($Ref)) {
+        & pwsh -NoProfile -NonInteractive -File (Join-Path $repoRoot 'skills/git-visual-commits/scripts/test-commit-subject.ps1') | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Commit-subject regression checks failed with exit code $LASTEXITCODE" }
+        & pwsh -NoProfile -NonInteractive -File (Join-Path $repoRoot 'skills/git-visual-commits/scripts/test-commit-trailers.ps1') | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Commit-trailer regression checks failed with exit code $LASTEXITCODE" }
+    } else {
+        $commitTemp = Join-Path ([System.IO.Path]::GetTempPath()) ('agentic-visual-commits-' + [Guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $commitTemp 'scripts') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $commitTemp 'references') -Force | Out-Null
+        try {
+            foreach ($rel in @(
+                'skills/git-visual-commits/scripts/validate-commit-subject.ps1',
+                'skills/git-visual-commits/scripts/test-commit-subject.ps1',
+                'skills/git-visual-commits/scripts/validate-commit-trailers.ps1',
+                'skills/git-visual-commits/scripts/test-commit-trailers.ps1',
+                'skills/git-visual-commits/references/unicode-emoji-ranges.json'
+            )) {
+                $content = Get-FileText -RepoRoot $repoRoot -RelativePath $rel -GitRef $Ref
+                $sub = $rel.Substring('skills/git-visual-commits/'.Length)
+                Write-Utf8File -Path (Join-Path $commitTemp $sub) -Content $content
+            }
+            & pwsh -NoProfile -NonInteractive -File (Join-Path $commitTemp 'scripts/test-commit-subject.ps1') | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Commit-subject regression checks failed with exit code $LASTEXITCODE at ref '$Ref'" }
+            & pwsh -NoProfile -NonInteractive -File (Join-Path $commitTemp 'scripts/test-commit-trailers.ps1') | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Commit-trailer regression checks failed with exit code $LASTEXITCODE at ref '$Ref'" }
+        } finally {
+            if (Test-Path -LiteralPath $commitTemp) {
+                Remove-Item -LiteralPath $commitTemp -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
 }
 
 Add-ValidationResult -Results $results -Name 'Git visual squash summary skill stays self-contained and shares commit language rules' -Action {
