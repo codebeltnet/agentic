@@ -36,7 +36,7 @@ internal static class ScopePlanTests
         h.True(Is(h, plan, "IncludesUid", "Any.Type"), "an unrestricted plan includes every UID");
         h.True(Is(h, plan, "IncludesTarget", target), "an unrestricted plan includes every target");
         h.True(Is(h, plan, "IncludesExample", "Any.Type", "Any.Type#1", null), "an unrestricted plan includes every example");
-        h.True(Is(h, plan, "IncludesMarkdownFile", "C:/repo", "C:/repo/x.md", null), "an unrestricted plan includes every Markdown file");
+        h.True(Is(h, plan, "IncludesMarkdownFile", "C:/repo/x.md"), "an unrestricted plan includes every Markdown file");
     }
 
     private static void ProjectScoped(DocfxTestHost h)
@@ -58,7 +58,7 @@ internal static class ScopePlanTests
         h.True(Is(h, plan, "IncludesExample", "Demo.Core.Widget", "Demo.Core.Widget#1", "Demo.Core"), "an example owned by a selected namespace is included");
         h.False(Is(h, plan, "IncludesExample", "Demo.Net.Client", "Demo.Net.Client#1", "Demo.Net"), "an example owned elsewhere is excluded");
         h.False(Is(h, plan, "IncludesExample", "docs/page.md", "docs/page.md#1", null), "an example without an owning namespace is excluded");
-        h.True(Is(h, plan, "IncludesMarkdownFile", "C:/repo", "C:/repo/other.md", null), "a project scope does not filter Markdown files by UID");
+        h.True(Is(h, plan, "IncludesMarkdownFile", "C:/repo/other.md"), "a project scope does not filter Markdown files by UID");
     }
 
     private static void UidScoped(DocfxTestHost h)
@@ -116,7 +116,7 @@ internal static class ScopePlanTests
             Add(h, plan, "SelectedNamespaceUids", "Demo.Text");
             Add(h, plan, "SelectedUids", "Demo.Core.Widget");
             Add(h, plan, "SelectedExampleOwnerUids", "Demo.Core.Gauge");
-            bool Includes(string relative) => Is(h, plan, "IncludesMarkdownFile", root, Path.Combine(root, relative), null);
+            bool Includes(string relative) => Is(h, plan, "IncludesMarkdownFile", Path.Combine(root, relative));
             h.True(Includes("docs/chosen.md"), "a selected overwrite file is included");
             h.True(Includes("docs/./chosen.md"), "the overwrite file comparison uses the full path");
             h.True(Includes("api/namespaces/Demo.Text.md"), "a page named after a selected namespace UID is included");
@@ -125,7 +125,7 @@ internal static class ScopePlanTests
             h.False(Includes("api/types/Demo.Core.Sibling.md"), "an unrelated page is excluded");
 
             var unscopedUid = ScopeTarget.ScopePlan(h, p => h.Set(p, "HasUidScope", true));
-            h.True(Is(h, unscopedUid, "IncludesMarkdownFile", root, Path.Combine(root, "x.md"), null), "an unrestricted plan never filters Markdown files");
+            h.True(Is(h, unscopedUid, "IncludesMarkdownFile", Path.Combine(root, "x.md")), "an unrestricted plan never filters Markdown files");
         }
         finally
         {

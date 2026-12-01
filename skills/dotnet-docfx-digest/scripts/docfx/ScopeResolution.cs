@@ -140,7 +140,7 @@ internal sealed class ScopePlan
         return inSelectedNs || inSelectedOverwrite || inSelectedProject;
     }
 
-    public bool IncludesMarkdownFile(string repoRoot, string filePath, ValidationWorkspace workspace)
+    public bool IncludesMarkdownFile(string filePath)
     {
         if (!ScopeRestricted || !HasUidScope)
         {

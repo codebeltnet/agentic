@@ -639,7 +639,7 @@ internal static class DocfxValidator
         // 6. Validate documentation file encoding corruption (mojibake).
         phaseTimer.Restart();
         var encodingFiles = scope.HasUidScope
-            ? markdownFiles.Where(f => scope.IncludesMarkdownFile(repoRoot, f, workspace)).ToList()
+            ? markdownFiles.Where(f => scope.IncludesMarkdownFile(f)).ToList()
             : markdownFiles;
         ValidateDocumentationEncoding(repoRoot, encodingFiles, report);
         DocfxCliReport.WritePhase(options.Json, report, "encoding validation", phaseTimer.Elapsed);
@@ -696,7 +696,7 @@ internal static class DocfxValidator
         ValidateXrefMemberLinks(repoRoot, markdownFiles, workspace.ReadMarkdown,
             ReadDocfxSiteBaseUrl(docfxPath), api, apiModelSource, report);
         var includeCheckFiles = scope.HasUidScope
-            ? markdownFiles.Where(f => scope.IncludesMarkdownFile(repoRoot, f, workspace)).ToList()
+            ? markdownFiles.Where(f => scope.IncludesMarkdownFile(f)).ToList()
             : markdownFiles;
         ValidateApiIncludePlacement(repoRoot, docfxWorkspace, includeCheckFiles, workspace.ReadMarkdown, report);
         DocfxCliReport.WritePhase(options.Json, report, "xref link validation", phaseTimer.Elapsed);
