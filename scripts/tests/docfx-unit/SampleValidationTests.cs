@@ -261,6 +261,8 @@ internal static class SampleValidationTests
             [(1, marker, reason, null), (2, marker, reason, widget)], [1, 2], "an unowned historical marker is reassigned so both owners survive");
         CheckSkipHistory(host, root, [Owned(widget, plain), Owned(widget, marker), Owned(gadget, marker)],
             [(1, marker, reason, null), (3, marker, reason, widget)], [2, 3], "a moved owner ranks its own historical marker before an unowned one");
+        CheckSkipHistory(host, root, [Owned(widget, marker), Owned(widget, marker)],
+            [(2, marker, reason, widget)], [2], "a newly introduced earlier fence cannot take an unchanged later fence's historical marker");
     }
 
     private static string Owned(string? uid, string code)

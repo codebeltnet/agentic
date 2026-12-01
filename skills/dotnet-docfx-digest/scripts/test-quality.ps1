@@ -639,6 +639,38 @@ The following example records retry attempts before handing them to a database h
                 Assert-NoDiagnostic -Report $duplicate -Code 'FAIL_NEW_SKIP_MARKER_INTRODUCED'
             }
         }
+
+        # HEAD approves fence #2 only. Introducing the identical marker at fence #1 must not take fence #2's
+        # historical approval, whichever ordinal the run is scoped to.
+        $plainFence = @'
+```csharp
+using Acme.Utility;
+
+var tool = new Tool { Attempts = 3 };
+System.Console.WriteLine(tool.Attempts);
+```
+'@
+        Write-Utf8File $typePath ($typePage + $plainFence + "`n`n" + $skipFence)
+        & git -C $duplicateSkipWorkspace -c user.email=t@e.com -c user.name=t commit -q -a -m 'approve second fence' 2>$null | Out-Null
+        Write-Utf8File $typePath ($typePage + $skipFence + "`n`n" + $skipFence)
+
+        foreach ($case in @(
+                @{ Name = 'repository-wide'; Args = @(); PreExisting = 1; New = 1 },
+                @{ Name = 'UID-scoped'; Args = @('--uid', 'Acme.Utility.Tool'); PreExisting = 1; New = 1 },
+                @{ Name = 'introduced-example-scoped'; Args = @('--uid', 'Acme.Utility.Tool#1'); PreExisting = 0; New = 1 },
+                @{ Name = 'unchanged-example-scoped'; Args = @('--uid', 'Acme.Utility.Tool#2'); PreExisting = 1; New = 0 })) {
+            $introduced = Invoke-Validator -Workspace $duplicateSkipWorkspace -ExtraArgs (@('--validate-samples') + $case.Args)
+            if ($introduced.summary.preExistingApprovedSkipMarkers -ne $case.PreExisting -or
+                $introduced.summary.newlyIntroducedSkipMarkers -ne $case.New -or
+                @($introduced.skipMarkers | Where-Object { $_.existedBeforeRun }).Count -ne $case.PreExisting) {
+                throw "Expected $($case.Name) introduced-fence validation to report $($case.PreExisting) pre-existing and $($case.New) new skip marker(s); got $($introduced.summary.preExistingApprovedSkipMarkers) and $($introduced.summary.newlyIntroducedSkipMarkers)."
+            }
+            if ($case.New) {
+                Assert-Diagnostic -Report $introduced -Code 'FAIL_NEW_SKIP_MARKER_INTRODUCED'
+            } else {
+                Assert-NoDiagnostic -Report $introduced -Code 'FAIL_NEW_SKIP_MARKER_INTRODUCED'
+            }
+        }
     } finally {
         if (Test-Path $duplicateSkipWorkspace) {
             Remove-Item $duplicateSkipWorkspace -Recurse -Force -ErrorAction SilentlyContinue
