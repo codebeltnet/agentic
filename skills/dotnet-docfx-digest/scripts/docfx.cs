@@ -24,6 +24,7 @@
 #:include docfx/MarkdownParsing.cs
 #:include docfx/MsBuildProjectEvaluation.cs
 #:include docfx/NamespaceAndXrefValidation.cs
+#:include docfx/ProcessExecution.cs
 #:include docfx/ProjectInputs.cs
 #:include docfx/ProjectPackets.cs
 #:include docfx/ReportModels.cs
@@ -80,22 +81,6 @@ internal static class DocfxValidator
     private const string EndMarker = "<!-- dotnet-docfx-digest:end -->";
     private const string ExtensionAttributeFullName = "System.Runtime.CompilerServices.ExtensionAttribute";
     private const string SkipAllowlistFileName = "skip-compile-allowlist.json";
-    private const int DefaultSampleValidationParallelism = 2;
-    private const int DefaultProcessTimeoutMinutes = 30;
-    private const long HighCapacityMemoryThresholdBytes = 32L * 1024 * 1024 * 1024;
-
-    private static TimeSpan _processTimeout = TimeSpan.FromMinutes(DefaultProcessTimeoutMinutes);
-    private static readonly TimeSpan ProcessStreamDrainTimeout = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan ProcessHeartbeatInterval = TimeSpan.FromSeconds(10);
-
-    // Process guard state. The fast (default) path forbids dotnet/msbuild/docfx/gh entirely;
-    // each external process is tagged with the permission that authorizes it, and the set of
-    // allowed permissions is configured from the parsed options before any process runs.
-    private static readonly object ProcessGuardLock = new();
-    private static readonly Dictionary<string, int> ProcessCounts =
-        new(StringComparer.OrdinalIgnoreCase) { ["dotnet"] = 0, ["msbuild"] = 0, ["docfx"] = 0, ["gh"] = 0, ["git"] = 0 };
-    private static HashSet<ProcessPermission> _allowedPermissions = new() { ProcessPermission.Git };
-    private static bool _quietProgress;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -137,8 +122,8 @@ internal static class DocfxValidator
         {
             if (options.RunActionInventory)
             {
-                _quietProgress = options.QuietProgress;
-                ConfigureProcessGuard(options);
+                var processRunner = DocfxProcessRunner.ForOptions(options,
+                    TimeSpan.FromMinutes(DocfxExecutionSettings.DefaultProcessTimeoutMinutes));
                 var root = Path.GetFullPath(string.IsNullOrWhiteSpace(options.RepoRoot) ? "." : options.RepoRoot);
                 var config = ResolveDocfxPath(root, options.DocfxPath) ?? throw new IOException("DocFX configuration not found.");
                 var report = new Report();
@@ -154,7 +139,7 @@ internal static class DocfxValidator
                 EnsureNamespaceProjectMap(workspace);
                 var platformAssemblyPaths = DocfxRunActionInventory.PlatformAssemblyPaths();
                 var platformReferences = DocfxRunActionInventory.CreatePlatformReferences(platformAssemblyPaths);
-                var dependencyIndex = BuildRunActionDependencyIndex(root, projects, platformAssemblyPaths, options.Framework, RunMsBuild);
+                var dependencyIndex = BuildRunActionDependencyIndex(root, projects, platformAssemblyPaths, options.Framework, processRunner.RunMsBuild);
                 var associatedPages = files.Where(file => workspace.ReadMarkdown(file).Contains("<!-- docfx-run-actions:start -->", StringComparison.Ordinal));
                 var allExamples = files.SelectMany(file =>
                 {
@@ -293,12 +278,11 @@ internal static class DocfxValidator
             }
             if (options.WriteOverwriteRequestPath is not null)
             {
-                _quietProgress = options.QuietProgress;
-                ConfigureProcessGuard(options);
-                return WriteOverwriteCommand(options);
+                var processRunner = DocfxProcessRunner.ForOptions(options,
+                    TimeSpan.FromMinutes(DocfxExecutionSettings.DefaultProcessTimeoutMinutes));
+                return WriteOverwriteCommand(options, processRunner);
             }
 
-            _quietProgress = options.QuietProgress;
             return Validate(options);
         }
         catch (Exception ex)
@@ -327,8 +311,7 @@ internal static class DocfxValidator
         report.Summary.ValidationMode = mode == ValidationMode.BuildBackedApiModel
             ? "build-backed-api-model"
             : "fast-markdown";
-        var execution = ResolveExecutionSettings(options);
-        _processTimeout = TimeSpan.FromMinutes(execution.ProcessTimeoutMinutes);
+        var execution = DocfxExecutionSettings.ResolveExecutionSettings(options);
         report.Summary.Execution = new ExecutionSummary
         {
             Profile = execution.Profile,
@@ -342,7 +325,8 @@ internal static class DocfxValidator
 
         // Configure the process guard from options BEFORE anything can shell out. In the default
         // fast path this leaves dotnet/msbuild/docfx/gh entirely disallowed.
-        ConfigureProcessGuard(options);
+        var processRunner = DocfxProcessRunner.ForOptions(options,
+            TimeSpan.FromMinutes(execution.ProcessTimeoutMinutes));
 
         // 1. Resolve repository root.
         string repoRoot;
@@ -352,13 +336,13 @@ internal static class DocfxValidator
         }
         catch (Exception ex)
         {
-            return Emit(options, report, ExitCode.RepoRootMissing, $"Invalid repository root: {ex.Message}");
+            return Emit(options, report, processRunner, ExitCode.RepoRootMissing, $"Invalid repository root: {ex.Message}");
         }
 
         report.RepoRoot = repoRoot;
         if (!Directory.Exists(repoRoot))
         {
-            return Emit(options, report, ExitCode.RepoRootMissing, $"Repository root does not exist: {repoRoot}");
+            return Emit(options, report, processRunner, ExitCode.RepoRootMissing, $"Repository root does not exist: {repoRoot}");
         }
 
         // 2. Locate the DocFX configuration file.
@@ -367,7 +351,7 @@ internal static class DocfxValidator
         {
             report.Errors.Add(new Diagnostic("DOCFX_CONFIG_MISSING", null, null,
                 "No DocFX configuration file (docfx.json) was found. Looked under .docfx/docfx.json and the repository root."));
-            return Emit(options, report, ExitCode.DocfxConfigMissing, "DocFX configuration file not found.");
+            return Emit(options, report, processRunner, ExitCode.DocfxConfigMissing, "DocFX configuration file not found.");
         }
 
         report.DocfxPath = docfxPath;
@@ -406,7 +390,7 @@ internal static class DocfxValidator
         HashSet<string>? changedFiles = null;
         if (options.ChangedOnly)
         {
-            changedFiles = GetChangedFiles(repoRoot, report);
+            changedFiles = GetChangedFiles(repoRoot, report, processRunner);
             if (changedFiles is null)
             {
                 report.Warnings.Add(new Diagnostic("CHANGED_ONLY_FALLBACK", null, null,
@@ -423,7 +407,7 @@ internal static class DocfxValidator
         DocfxCliReport.WritePhase(options.Json, report, "project discovery", phaseTimer.Elapsed);
         if (projects.Count == 0)
         {
-            return Emit(options, report, ExitCode.PublicApiDiscoveryFailed, "Project discovery failed.");
+            return Emit(options, report, processRunner, ExitCode.PublicApiDiscoveryFailed, "Project discovery failed.");
         }
 
         var libraryProjects = projects.Where(p => !p.IsTest).ToList();
@@ -468,7 +452,7 @@ internal static class DocfxValidator
             concurrentDocfxCancellation = new CancellationTokenSource();
             var cancellationToken = concurrentDocfxCancellation.Token;
             concurrentDocfxTask = Task.Run(
-                () => VerifyDocfxBuild(repoRoot, docfxPath, hasStrongNameKey, cancellationToken),
+                () => VerifyDocfxBuild(repoRoot, docfxPath, hasStrongNameKey, cancellationToken, processRunner),
                 cancellationToken);
         }
 
@@ -483,13 +467,13 @@ internal static class DocfxValidator
         if (mode == ValidationMode.BuildBackedApiModel)
         {
             var (buildOk, buildOutput) = BuildDocfxProjects(libraryProjects, repoRoot, options.Configuration,
-                hasStrongNameKey, execution.BuildParallelism);
+                hasStrongNameKey, execution.BuildParallelism, processRunner);
             if (!buildOk)
             {
                 CancelConcurrentDocfxVerification(concurrentDocfxTask, concurrentDocfxCancellation);
                 report.Errors.Add(new Diagnostic("BUILD_FAILED", null, null,
                     $"dotnet build failed (configuration {options.Configuration}).\n{Trim(buildOutput)}"));
-                return Emit(options, report, ExitCode.BuildFailed, "Build failed.");
+                return Emit(options, report, processRunner, ExitCode.BuildFailed, "Build failed.");
             }
 
             List<string> discoveredFrameworks;
@@ -502,7 +486,7 @@ internal static class DocfxValidator
                 CancelConcurrentDocfxVerification(concurrentDocfxTask, concurrentDocfxCancellation);
                 report.Errors.Add(new Diagnostic("PUBLIC_API_DISCOVERY_FAILED", null, null,
                     $"Public API discovery failed: {ex.Message}"));
-                return Emit(options, report, ExitCode.PublicApiDiscoveryFailed, "Public API discovery failed.");
+                return Emit(options, report, processRunner, ExitCode.PublicApiDiscoveryFailed, "Public API discovery failed.");
             }
 
             report.Summary.DiscoveredFrameworks = discoveredFrameworks.Count > 0 ? discoveredFrameworks : null;
@@ -529,7 +513,7 @@ internal static class DocfxValidator
                 CancelConcurrentDocfxVerification(concurrentDocfxTask, concurrentDocfxCancellation);
                 report.Errors.Add(new Diagnostic("PUBLIC_API_DISCOVERY_FAILED", null, null,
                     "No public API could be discovered from the compiled library assemblies. Ensure the repository builds and exposes public types."));
-                return Emit(options, report, ExitCode.PublicApiDiscoveryFailed, "Public API discovery failed.");
+                return Emit(options, report, processRunner, ExitCode.PublicApiDiscoveryFailed, "Public API discovery failed.");
             }
         }
         else
@@ -581,7 +565,7 @@ internal static class DocfxValidator
         //     so namespace, required-example, sample compilation, and behavioral checks stay strictly scoped.
         phaseTimer.Restart();
         EnsureNamespaceProjectMap(workspace);
-        var gitState = GetGitState(repoRoot);
+        var gitState = GetGitState(repoRoot, processRunner);
         ValidateInterimArtifacts(repoRoot, docfxPath, docfxWorkspace, workspace, api, gitState, report);
         var resumeScope = options.ResumeProjectManifestPath is null
             ? null
@@ -810,7 +794,7 @@ internal static class DocfxValidator
         if (options.ValidateSamples)
         {
             ValidateSamples(workspace, options, changedFiles, scope, selectedOverwritePathSet, hasStrongNameKey,
-                execution.SampleParallelism, consumerApiSession, report);
+                execution.SampleParallelism, consumerApiSession, processRunner, report);
         }
         else
         {
@@ -821,7 +805,7 @@ internal static class DocfxValidator
         if (options.VerifyDocfxBuild)
         {
             var result = concurrentDocfxTask is null
-                ? VerifyDocfxBuild(repoRoot, docfxPath, hasStrongNameKey, CancellationToken.None)
+                ? VerifyDocfxBuild(repoRoot, docfxPath, hasStrongNameKey, CancellationToken.None, processRunner)
                 : concurrentDocfxTask.GetAwaiter().GetResult();
             MergeDocfxVerification(result, docfxPath, report);
             DocfxCliReport.WritePhase(options.Json, report, "docfx build verification", result.Elapsed,
@@ -833,7 +817,7 @@ internal static class DocfxValidator
         if (options.SearchExamples && report.PackageIds.Count > 0)
         {
             phaseTimer.Restart();
-            SearchGitHubForExamples(report.PackageIds, report);
+            SearchGitHubForExamples(report.PackageIds, processRunner, report);
             DocfxCliReport.WritePhase(options.Json, report, "github example search", phaseTimer.Elapsed);
         }
 
@@ -912,15 +896,15 @@ internal static class DocfxValidator
 
         if (hasOtherError)
         {
-            return Emit(options, report, ExitCode.ValidationFailed, "Validation failed.");
+            return Emit(options, report, processRunner, ExitCode.ValidationFailed, "Validation failed.");
         }
 
         if (hasSampleError)
         {
-            return Emit(options, report, ExitCode.SampleCompilationFailed, "Sample compilation failed.");
+            return Emit(options, report, processRunner, ExitCode.SampleCompilationFailed, "Sample compilation failed.");
         }
 
-        return Emit(options, report, ExitCode.Success, "Validation passed.");
+        return Emit(options, report, processRunner, ExitCode.Success, "Validation passed.");
         }
         catch
         {
@@ -1009,7 +993,8 @@ internal static class DocfxValidator
     }
 
     private static DocfxVerificationResult VerifyDocfxBuild(
-        string repoRoot, string docfxPath, bool hasStrongNameKey, CancellationToken cancellationToken)
+        string repoRoot, string docfxPath, bool hasStrongNameKey, CancellationToken cancellationToken,
+        DocfxProcessRunner processRunner)
     {
         var stopwatch = Stopwatch.StartNew();
         var docfxExecutable = ResolveDocfxExecutable();
@@ -1031,7 +1016,7 @@ internal static class DocfxValidator
             var runActionsManifest = Path.Combine(tempDocfxDir, "run-actions.manifest.json");
             if (File.Exists(buildRunActionsScript) && File.Exists(runActionsManifest))
             {
-                var materialize = RunProcess("pwsh", $"-NoProfile -NonInteractive -File \"{buildRunActionsScript}\"",
+                var materialize = processRunner.Run("pwsh", $"-NoProfile -NonInteractive -File \"{buildRunActionsScript}\"",
                     tempDocfxDir, null, ProcessPermission.DocfxBuild, cancellationToken,
                     new ProcessProgress("Materialize run-actions", "isolated temp workspace"));
                 if (materialize.ExitCode != 0)
@@ -1044,7 +1029,7 @@ internal static class DocfxValidator
             var environment = hasStrongNameKey
                 ? null
                 : new Dictionary<string, string> { ["SkipSignAssembly"] = "true" };
-            var result = RunProcess(docfxExecutable, $"\"{tempDocfxPath}\"", tempRoot, environment,
+            var result = processRunner.Run(docfxExecutable, $"\"{tempDocfxPath}\"", tempRoot, environment,
                 ProcessPermission.DocfxBuild, cancellationToken,
                 new ProcessProgress("DocFX build", "isolated temp workspace"));
             if (result.ExitCode != 0)
@@ -1257,7 +1242,7 @@ internal static class DocfxValidator
     /// </summary>
     private static (bool Ok, string Output) BuildDocfxProjects(
         List<ProjectInfo> libraryProjects, string repoRoot, string configuration, bool hasStrongNameKey,
-        int parallelism)
+        int parallelism, DocfxProcessRunner processRunner)
     {
         if (libraryProjects.Count == 0)
         {
@@ -1282,7 +1267,7 @@ internal static class DocfxValidator
             sln.AppendLine("</Solution>");
             File.WriteAllText(tempSolution, sln.ToString(), new UTF8Encoding(false));
 
-            var result = RunProcess("dotnet",
+            var result = processRunner.Run("dotnet",
                 $"build \"{tempSolution}\" -c {configuration} --nologo -m:{parallelism}{signingProperty}", repoRoot,
                 permission: ProcessPermission.BuildApiModel,
                 progress: new ProcessProgress("API build",
@@ -3275,7 +3260,7 @@ internal static class DocfxValidator
 
     private static void ValidateSamples(ValidationWorkspace ws, Options options, HashSet<string>? changedFiles,
         ScopePlan scope, HashSet<string> selectedOverwritePaths, bool hasStrongNameKey, int defaultParallelism,
-        ConsumerApiDiscoverySession consumerApiSession, Report report)
+        ConsumerApiDiscoverySession consumerApiSession, DocfxProcessRunner processRunner, Report report)
     {
         var repoRoot = ws.RepoRoot;
 
@@ -3317,7 +3302,7 @@ internal static class DocfxValidator
             if (skip.Found)
             {
                 var owner = ResolveSampleOwner(ws, sample);
-                var existedBeforeRun = SkipMarkerExistedBeforeRun(ws, sample, owner, skip);
+                var existedBeforeRun = SkipMarkerExistedBeforeRun(ws, sample, owner, skip, processRunner);
                 var approvedEntry = FindApprovedSkipEntry(ws, sample, owner, skip);
                 report.SkipMarkers.Add(new SkipMarkerReport
                 {
@@ -3447,7 +3432,7 @@ internal static class DocfxValidator
                     var source = Path.Combine(contextRoot, Path.GetRelativePath(repoRoot, context.Source));
                     if (!compileItems.TryGetValue(project, out var items))
                     {
-                        var evaluation = RunProcess("dotnet", $"msbuild \"{project}\" -nologo -p:Configuration={options.Configuration} -getProperty:TargetFramework,TargetFrameworks -getItem:Compile",
+                        var evaluation = processRunner.Run("dotnet", $"msbuild \"{project}\" -nologo -p:Configuration={options.Configuration} -getProperty:TargetFramework,TargetFrameworks -getItem:Compile",
                             contextRoot, permission: ProcessPermission.SampleCompile);
                         items = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                         try
@@ -3464,7 +3449,7 @@ internal static class DocfxValidator
                             }
                             if (!string.Equals(singleFramework, framework, StringComparison.OrdinalIgnoreCase))
                             {
-                                evaluation = RunProcess("dotnet", $"msbuild \"{project}\" -nologo -p:TargetFramework={framework} -p:Configuration={options.Configuration} -getItem:Compile",
+                                evaluation = processRunner.Run("dotnet", $"msbuild \"{project}\" -nologo -p:TargetFramework={framework} -p:Configuration={options.Configuration} -getItem:Compile",
                                     contextRoot, permission: ProcessPermission.SampleCompile);
                                 if (evaluation.ExitCode != 0) { throw new InvalidOperationException(Trim(evaluation.StdOut + evaluation.StdErr)); }
                             }
@@ -3498,7 +3483,7 @@ internal static class DocfxValidator
 
             if (workers.Count == 0) { return; }
             var batchResult = CompileSampleBatch(tempRoot, workers, options.Configuration,
-                parallelism, hasStrongNameKey, contexts.Count > 0 ? framework : null);
+                parallelism, hasStrongNameKey, processRunner, contexts.Count > 0 ? framework : null);
             string? evidenceError = null;
             var buildEvidence = contexts.Count > 0 ? ReadSampleBuildEvidence(Path.Combine(tempRoot, "samples.binlog"), out evidenceError) : null;
             foreach (var worker in workers)
@@ -3780,7 +3765,7 @@ internal static class DocfxValidator
 
     private static ProcessResult CompileSampleBatch(
         string tempRoot, List<SampleWorker> workers, string configuration, int parallelism,
-        bool hasStrongNameKey, string? framework = null)
+        bool hasStrongNameKey, DocfxProcessRunner processRunner, string? framework = null)
     {
         var solutionPath = Path.Combine(tempRoot, "DocfxSamples.slnx");
         var solution = new StringBuilder();
@@ -3806,7 +3791,7 @@ internal static class DocfxValidator
         // via GlobalPropertiesToRemove. With -m:>1, MSBuild schedules both instances concurrently
         // against the same bin/obj paths (e.g. GenerateDepsFile IOException on *.deps.json).
         var batchParallelism = framework is null ? parallelism : 1;
-        return RunProcess("dotnet",
+        return processRunner.Run("dotnet",
             $"build \"{solutionPath}\" -c {configuration} --nologo -m:{batchParallelism}{signingProperty}{frameworkProperty}{contextIsolation}{binaryLog}",
             tempRoot, permission: ProcessPermission.SampleCompile,
             progress: new ProcessProgress("sample compilation",
@@ -3981,9 +3966,9 @@ internal static class DocfxValidator
     }
 
     private static bool SkipMarkerExistedBeforeRun(ValidationWorkspace ws, SampleFence sample, SampleOwnerInfo owner,
-        SkipMarkerInfo skip)
+        SkipMarkerInfo skip, DocfxProcessRunner processRunner)
     {
-        var baselineMarkers = GetBaselineSkipMarkers(ws, sample.File);
+        var baselineMarkers = GetBaselineSkipMarkers(ws, sample.File, processRunner);
         if (baselineMarkers.Count == 0)
         {
             return false;
@@ -4001,7 +3986,8 @@ internal static class DocfxValidator
                    (owner.Uid is null || marker.Uid is null || string.Equals(marker.Uid, owner.Uid, StringComparison.Ordinal)));
     }
 
-    private static List<BaselineSkipMarker> GetBaselineSkipMarkers(ValidationWorkspace ws, string file)
+    private static List<BaselineSkipMarker> GetBaselineSkipMarkers(ValidationWorkspace ws, string file,
+        DocfxProcessRunner processRunner)
     {
         var fullPath = Path.GetFullPath(file);
         if (ws.BaselineSkipMarkersByFile.TryGetValue(fullPath, out var cached))
@@ -4010,7 +3996,7 @@ internal static class DocfxValidator
         }
 
         var relativePath = Path.GetRelativePath(ws.RepoRoot, fullPath).Replace('\\', '/');
-        var baseline = RunProcess("git", $"show \"HEAD:{relativePath}\"", ws.RepoRoot, permission: ProcessPermission.Git);
+        var baseline = processRunner.Run("git", $"show \"HEAD:{relativePath}\"", ws.RepoRoot, permission: ProcessPermission.Git);
         if (baseline.ExitCode != 0 || string.IsNullOrWhiteSpace(baseline.StdOut))
         {
             cached = new List<BaselineSkipMarker>();
@@ -4160,9 +4146,9 @@ internal static class DocfxValidator
     // git changed-only
     // ----------------------------------------------------------------------
 
-    private static HashSet<string>? GetChangedFiles(string repoRoot, Report report)
+    private static HashSet<string>? GetChangedFiles(string repoRoot, Report report, DocfxProcessRunner processRunner)
     {
-        var result = RunProcess("git", "rev-parse --verify HEAD", repoRoot, permission: ProcessPermission.Git);
+        var result = processRunner.Run("git", "rev-parse --verify HEAD", repoRoot, permission: ProcessPermission.Git);
         if (result.ExitCode != 0)
         {
             return null;
@@ -4170,7 +4156,7 @@ internal static class DocfxValidator
 
         // Bindings can still name deleted or renamed inputs. Keep both sides of a rename so
         // unchanged pages pointing at the old path are selected for stale-context diagnostics.
-        var diff = RunProcess("git", "diff --name-only --no-renames --diff-filter=ACDMRTUXB HEAD", repoRoot, permission: ProcessPermission.Git);
+        var diff = processRunner.Run("git", "diff --name-only --no-renames --diff-filter=ACDMRTUXB HEAD", repoRoot, permission: ProcessPermission.Git);
         if (diff.ExitCode != 0)
         {
             return null;
@@ -4184,7 +4170,7 @@ internal static class DocfxValidator
 
         // Include untracked files so --changed-only still validates samples in new
         // documentation files that have not been staged yet.
-        var untracked = RunProcess("git", "ls-files --others --exclude-standard", repoRoot, permission: ProcessPermission.Git);
+        var untracked = processRunner.Run("git", "ls-files --others --exclude-standard", repoRoot, permission: ProcessPermission.Git);
         if (untracked.ExitCode == 0)
         {
             foreach (var line in untracked.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -4201,16 +4187,16 @@ internal static class DocfxValidator
     // symbol ownership, manifest, and the safe overwrite writer.
     // ----------------------------------------------------------------------
 
-    private static GitState GetGitState(string repoRoot)
+    private static GitState GetGitState(string repoRoot, DocfxProcessRunner processRunner)
     {
-        var head = RunProcess("git", "rev-parse --verify HEAD", repoRoot, permission: ProcessPermission.Git);
+        var head = processRunner.Run("git", "rev-parse --verify HEAD", repoRoot, permission: ProcessPermission.Git);
         var state = new GitState { Available = head.ExitCode == 0 };
 
         string Abs(string rel) => Path.GetFullPath(Path.Combine(repoRoot, rel.Trim()));
 
         void AddLines(string args, HashSet<string> target)
         {
-            var r = RunProcess("git", args, repoRoot, permission: ProcessPermission.Git);
+            var r = processRunner.Run("git", args, repoRoot, permission: ProcessPermission.Git);
             if (r.ExitCode != 0)
             {
                 return;
@@ -4230,7 +4216,7 @@ internal static class DocfxValidator
             AddLines("diff --name-only --cached --diff-filter=D", state.Deleted);
             AddLines("diff --name-only --diff-filter=D", state.Deleted);
 
-            var renames = RunProcess("git", "diff --cached --name-status --diff-filter=R", repoRoot, permission: ProcessPermission.Git);
+            var renames = processRunner.Run("git", "diff --cached --name-status --diff-filter=R", repoRoot, permission: ProcessPermission.Git);
             if (renames.ExitCode == 0)
             {
                 foreach (var line in renames.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -4245,7 +4231,7 @@ internal static class DocfxValidator
         }
 
         // Untracked files are visible even when there is no HEAD yet.
-        var untracked = RunProcess("git", "ls-files --others --exclude-standard", repoRoot, permission: ProcessPermission.Git);
+        var untracked = processRunner.Run("git", "ls-files --others --exclude-standard", repoRoot, permission: ProcessPermission.Git);
         if (untracked.ExitCode == 0)
         {
             foreach (var line in untracked.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -4465,7 +4451,7 @@ internal static class DocfxValidator
     }
     // Safe structured overwrite writer: accepts an authored UID, mapping kind, prose, and C# fence,
     // validates them, preserves BOM/line-endings, and refuses to clobber dirty paths it does not own.
-    private static int WriteOverwriteCommand(Options options)
+    private static int WriteOverwriteCommand(Options options, DocfxProcessRunner processRunner)
     {
         var report = new Report { Script = ScriptId };
         string requestPath;
@@ -4529,7 +4515,7 @@ internal static class DocfxValidator
 
         // Dirty-path protection: refuse to *replace* a file that already had uncommitted changes.
         // Creating a brand-new overwrite file is always allowed.
-        var gitState = GetGitState(repoRoot);
+        var gitState = GetGitState(repoRoot, processRunner);
         if (existedBefore && gitState.AllDirty.Any(p => PathsEqual(p, fullFile)))
         {
             report.Errors.Add(new Diagnostic("OVERWRITE_DIRTY_REFUSED", Rel(repoRoot, fullFile), uid,
@@ -4645,7 +4631,7 @@ internal static class DocfxValidator
         return count;
     }
 
-    private static void SearchGitHubForExamples(List<string> packageIds, Report report)
+    private static void SearchGitHubForExamples(List<string> packageIds, DocfxProcessRunner processRunner, Report report)
     {
         if (packageIds.Count == 0)
         {
@@ -4662,7 +4648,7 @@ internal static class DocfxValidator
             report.ExampleSearchSnippets.Add($"### Package: `{packageId}`");
             report.ExampleSearchSnippets.Add(string.Empty);
 
-            var result = RunProcess(
+            var result = processRunner.Run(
                 "gh",
                 $"search code \"{packageId}\" --language C# --limit 5 --json path,repository",
                 Directory.GetCurrentDirectory(),
@@ -4715,344 +4701,8 @@ internal static class DocfxValidator
     }
 
     // ----------------------------------------------------------------------
-    // Process + output helpers
+    // Output helpers
     // ----------------------------------------------------------------------
-
-    private static ExecutionSettings ResolveExecutionSettings(Options options)
-    {
-        var logicalProcessors = Math.Max(1, Environment.ProcessorCount);
-        var availableMemoryBytes = Math.Max(0, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes);
-        var detectedHighCapacity = logicalProcessors > 8 && availableMemoryBytes > HighCapacityMemoryThresholdBytes;
-
-        var requestedProfile = options.ExecutionProfile ??
-                               Environment.GetEnvironmentVariable("DOCFX_DIGEST_EXECUTION_PROFILE") ??
-                               "auto";
-        var highCapacity = requestedProfile.ToLowerInvariant() switch
-        {
-            "high-capacity" => true,
-            "conservative" => false,
-            _ => detectedHighCapacity
-        };
-
-        var adaptiveParallelism = highCapacity
-            ? Math.Clamp(logicalProcessors / 2, 4, 16)
-            : Math.Min(DefaultSampleValidationParallelism, logicalProcessors);
-        var buildParallelism = ResolveParallelism(options.BuildParallelism,
-            "DOCFX_DIGEST_BUILD_PARALLELISM", adaptiveParallelism, logicalProcessors, 16);
-        var sampleParallelism = ResolveParallelism(options.SampleParallelism,
-            "DOCFX_DIGEST_SAMPLE_PARALLELISM", adaptiveParallelism, logicalProcessors, 16);
-        var timeoutMinutes = ResolvePositiveInteger(options.ProcessTimeoutMinutes,
-            "DOCFX_DIGEST_PROCESS_TIMEOUT_MINUTES", DefaultProcessTimeoutMinutes, 1, 180);
-
-        return new ExecutionSettings(
-            highCapacity ? "high-capacity" : "conservative",
-            logicalProcessors,
-            availableMemoryBytes,
-            buildParallelism,
-            sampleParallelism,
-            timeoutMinutes,
-            highCapacity && options.VerifyDocfxBuild);
-    }
-
-    private static int ResolveParallelism(
-        int? optionValue, string environmentVariable, int fallback, int processorCount, int maximum)
-    {
-        var requested = optionValue ?? ParsePositiveInteger(Environment.GetEnvironmentVariable(environmentVariable));
-        return Math.Clamp(requested ?? fallback, 1, Math.Min(processorCount, maximum));
-    }
-
-    private static int ResolvePositiveInteger(
-        int? optionValue, string environmentVariable, int fallback, int minimum, int maximum)
-    {
-        var requested = optionValue ?? ParsePositiveInteger(Environment.GetEnvironmentVariable(environmentVariable));
-        return Math.Clamp(requested ?? fallback, minimum, maximum);
-    }
-
-    private static int? ParsePositiveInteger(string? value)
-    {
-        return int.TryParse(value, System.Globalization.NumberStyles.Integer,
-                   System.Globalization.CultureInfo.InvariantCulture, out var parsed) && parsed > 0
-            ? parsed
-            : null;
-    }
-
-    private static void ConfigureProcessGuard(Options options)
-    {
-        var allowed = new HashSet<ProcessPermission> { ProcessPermission.Git };
-        if (options.BuildApiModel)
-        {
-            allowed.Add(ProcessPermission.BuildApiModel);
-        }
-
-        if (options.ValidateSamples)
-        {
-            allowed.Add(ProcessPermission.SampleCompile);
-        }
-
-        if (options.VerifyDocfxBuild)
-        {
-            allowed.Add(ProcessPermission.DocfxBuild);
-        }
-
-        if (options.RunActionInventory || options.BuildApiModel || options.ValidateSamples)
-        {
-            allowed.Add(ProcessPermission.MsBuildEval);
-        }
-
-        if (options.SearchExamples)
-        {
-            allowed.Add(ProcessPermission.GitHubSearch);
-        }
-
-        lock (ProcessGuardLock)
-        {
-            _allowedPermissions = allowed;
-            foreach (var key in ProcessCounts.Keys.ToList())
-            {
-                ProcessCounts[key] = 0;
-            }
-        }
-    }
-
-    private static Dictionary<string, int> SnapshotProcessCounts()
-    {
-        lock (ProcessGuardLock)
-        {
-            return new Dictionary<string, int>(ProcessCounts, StringComparer.OrdinalIgnoreCase);
-        }
-    }
-
-    private static string NormalizeProcessKey(string fileName)
-    {
-        var name = Path.GetFileNameWithoutExtension(fileName);
-        return string.IsNullOrWhiteSpace(name) ? fileName : name.ToLowerInvariant();
-    }
-
-    private static string DescribePermissionOption(ProcessPermission permission) => permission switch
-    {
-        ProcessPermission.BuildApiModel => "--build-api-model",
-        ProcessPermission.SampleCompile => "--validate-samples",
-        ProcessPermission.DocfxBuild => "--verify-docfx-build",
-        ProcessPermission.GitHubSearch => "--search-examples",
-        ProcessPermission.MsBuildEval => "--run-action-inventory, --build-api-model, or --validate-samples",
-        _ => "an explicit build option"
-    };
-
-    private static MsBuildProcessResult RunMsBuild(string arguments, string workingDirectory)
-    {
-        var result = RunProcess("dotnet", arguments, workingDirectory, permission: ProcessPermission.MsBuildEval);
-        return new MsBuildProcessResult(result.ExitCode, result.StdOut);
-    }
-
-    private static ProcessResult RunProcess(string fileName, string arguments, string workingDirectory,
-        IReadOnlyDictionary<string, string>? environment = null,
-        ProcessPermission permission = ProcessPermission.NoBuild,
-        CancellationToken cancellationToken = default,
-        ProcessProgress? progress = null)
-    {
-        // Process guard: count every external process and refuse to launch build/doc/network
-        // tooling unless the active options explicitly authorize the corresponding permission.
-        // This keeps the default fast path honest — it can never silently shell out to a build.
-        lock (ProcessGuardLock)
-        {
-            var key = NormalizeProcessKey(fileName);
-            ProcessCounts[key] = ProcessCounts.TryGetValue(key, out var current) ? current + 1 : 1;
-
-            if (!_allowedPermissions.Contains(permission))
-            {
-                throw new InvalidOperationException(
-                    $"Process '{fileName}' was blocked by the no-build guard (permission '{permission}'). " +
-                    $"The fast Markdown/API-overwrite validation path must not run dotnet, msbuild, docfx, or gh. " +
-                    $"Enable the matching option ({DescribePermissionOption(permission)}) to allow it.");
-            }
-        }
-
-        var psi = new ProcessStartInfo
-        {
-            FileName = fileName,
-            Arguments = arguments,
-            WorkingDirectory = workingDirectory,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-
-        if (environment is not null)
-        {
-            foreach (var (key, value) in environment)
-            {
-                psi.Environment[key] = value;
-            }
-        }
-
-        try
-        {
-            using var process = Process.Start(psi);
-            if (process is null)
-            {
-                return new ProcessResult(-1, string.Empty, $"Failed to start process '{fileName}'.");
-            }
-
-            var stopwatch = Stopwatch.StartNew();
-            var progressState = new ProcessProgressState();
-            var stdout = new StringBuilder();
-            var stderr = new StringBuilder();
-            var stdoutTask = PumpProcessOutputAsync(process.StandardOutput, stdout, progressState);
-            var stderrTask = PumpProcessOutputAsync(process.StandardError, stderr, progressState);
-            using var heartbeatCancellation = new CancellationTokenSource();
-            var heartbeatTask = progress is null
-                ? Task.CompletedTask
-                : ReportProcessProgressAsync(process, progress, stopwatch, progressState, heartbeatCancellation.Token);
-
-            if (progress is not null)
-            {
-                WriteProcessProgress("pending", progress, process.Id, stopwatch.Elapsed, TimeSpan.Zero, null);
-            }
-
-            using var timeout = new CancellationTokenSource(_processTimeout);
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
-            try
-            {
-                process.WaitForExitAsync(linked.Token).GetAwaiter().GetResult();
-            }
-            catch (OperationCanceledException)
-            {
-                TryKillProcess(process);
-                process.WaitForExit(ProcessStreamDrainTimeout);
-                Task.WaitAll([stdoutTask, stderrTask], ProcessStreamDrainTimeout);
-                var reason = cancellationToken.IsCancellationRequested
-                    ? "was cancelled"
-                    : $"timed out after {_processTimeout.TotalMinutes:0.##} minutes";
-
-                if (progress is not null)
-                {
-                    WriteProcessProgress("failed", progress, process.Id, stopwatch.Elapsed,
-                        progressState.TimeSinceLastOutput, reason);
-                }
-
-                var stdoutText = stdoutTask.IsCompletedSuccessfully ? stdout.ToString() : string.Empty;
-                var stderrText = stderrTask.IsCompletedSuccessfully ? stderr.ToString() : string.Empty;
-                return new ProcessResult(cancellationToken.IsCancellationRequested ? -2 : -1,
-                    stdoutText, stderrText + $"\nProcess '{fileName}' {reason}.");
-            }
-            finally
-            {
-                heartbeatCancellation.Cancel();
-                try
-                {
-                    heartbeatTask.GetAwaiter().GetResult();
-                }
-                catch (OperationCanceledException)
-                {
-                    // Expected when the process completes between heartbeat intervals.
-                }
-            }
-
-            Task.WaitAll([stdoutTask, stderrTask]);
-            if (progress is not null)
-            {
-                WriteProcessProgress(process.ExitCode == 0 ? "completed" : "failed", progress, process.Id,
-                    stopwatch.Elapsed, progressState.TimeSinceLastOutput,
-                    process.ExitCode == 0 ? null : $"exit {process.ExitCode}");
-            }
-
-            return new ProcessResult(process.ExitCode, stdout.ToString(), stderr.ToString());
-        }
-        catch (Exception ex)
-        {
-            return new ProcessResult(-1, string.Empty, $"Failed to run '{fileName} {arguments}': {ex.Message}");
-        }
-    }
-
-    private static async Task PumpProcessOutputAsync(
-        StreamReader reader, StringBuilder output, ProcessProgressState progressState)
-    {
-        while (await reader.ReadLineAsync() is { } line)
-        {
-            output.AppendLine(line);
-            progressState.Record(line);
-        }
-    }
-
-    private static async Task ReportProcessProgressAsync(
-        Process process,
-        ProcessProgress progress,
-        Stopwatch stopwatch,
-        ProcessProgressState progressState,
-        CancellationToken cancellationToken)
-    {
-        while (true)
-        {
-            await Task.Delay(ProcessHeartbeatInterval, cancellationToken);
-            var snapshot = progressState.Snapshot();
-            WriteProcessProgress("working", progress, process.Id, stopwatch.Elapsed,
-                snapshot.TimeSinceLastOutput, snapshot.LastOutputLine);
-        }
-    }
-
-    private static void WriteProcessProgress(
-        string state,
-        ProcessProgress progress,
-        int processId,
-        TimeSpan elapsed,
-        TimeSpan timeSinceLastOutput,
-        string? status)
-    {
-        var marker = state switch
-        {
-            "completed" => ColorizeProgressMarker("[\u2713]", "32"),
-            "failed" => ColorizeProgressMarker("[x]", "31"),
-            "working" => ColorizeProgressMarker("[ ]", "33"),
-            _ => "[ ]"
-        };
-        if (_quietProgress && state is "pending" or "working")
-        {
-            return;
-        }
-
-        var idle = state == "pending"
-            ? string.Empty
-            : $" | last output {FormatElapsed(timeSinceLastOutput)} ago";
-        var current = string.IsNullOrWhiteSpace(status)
-            ? string.Empty
-            : $" | current: {SanitizeProgressText(status)}";
-
-        Console.Error.WriteLine(
-            $"  {marker} {progress.Phase} | {progress.Detail} | pid {processId} | elapsed {FormatElapsed(elapsed)}{idle}{current}");
-    }
-
-    private static string ColorizeProgressMarker(string marker, string ansiColor)
-    {
-        return Console.IsErrorRedirected ? marker : $"\u001b[{ansiColor}m{marker}\u001b[0m";
-    }
-
-    private static string FormatElapsed(TimeSpan elapsed)
-    {
-        return elapsed.TotalHours >= 1
-            ? elapsed.ToString(@"hh\:mm\:ss", System.Globalization.CultureInfo.InvariantCulture)
-            : elapsed.ToString(@"mm\:ss", System.Globalization.CultureInfo.InvariantCulture);
-    }
-
-    private static string SanitizeProgressText(string text)
-    {
-        var withoutAnsi = Regex.Replace(text, @"\x1B\[[0-?]*[ -/]*[@-~]", string.Empty);
-        var sanitized = Regex.Replace(withoutAnsi.Trim(), @"\s+", " ");
-        const int maxLength = 180;
-        return sanitized.Length <= maxLength ? sanitized : sanitized[..maxLength] + "...";
-    }
-
-    private static void TryKillProcess(Process process)
-    {
-        try
-        {
-            process.Kill(entireProcessTree: true);
-        }
-        catch
-        {
-            // best effort
-        }
-    }
 
     private static string Trim(string text)
     {
@@ -5061,14 +4711,14 @@ internal static class DocfxValidator
         return text.Length <= max ? text : text[..max] + "\n... (truncated)";
     }
 
-    private static int Emit(Options options, Report report, ExitCode code, string consoleMessage)
+    private static int Emit(Options options, Report report, DocfxProcessRunner processRunner, ExitCode code, string consoleMessage)
     {
         DocfxCompletionEvaluator.Evaluate(options, report, code);
         DocfxAssessmentQueueWriter.WriteIfRequested(options, report);
 
         // Capture the process tally on every exit path so the result always proves whether the
         // fast path actually shelled out to dotnet/msbuild/docfx/gh.
-        var processCounts = SnapshotProcessCounts();
+        var processCounts = processRunner.SnapshotCounts();
         report.Summary.Processes = new Dictionary<string, int>
         {
             ["dotnet"] = processCounts.GetValueOrDefault("dotnet"),
@@ -5083,17 +4733,6 @@ internal static class DocfxValidator
         return (int)code;
     }
 
-    private enum ProcessPermission
-    {
-        NoBuild,
-        Git,
-        MsBuildEval,
-        BuildApiModel,
-        SampleCompile,
-        DocfxBuild,
-        GitHubSearch
-    }
-
     private enum ValidationMode
     {
         FastMarkdown,
@@ -5102,52 +4741,8 @@ internal static class DocfxValidator
 
     private sealed record SampleContext(string Project, string Source);
 
-    private sealed record ProcessResult(int ExitCode, string StdOut, string StdErr);
-
-    private sealed record ProcessProgress(string Phase, string Detail);
-
-    private sealed class ProcessProgressState
-    {
-        private readonly object _lock = new();
-        private long _lastOutputTimestamp = Stopwatch.GetTimestamp();
-        private string? _lastOutputLine;
-
-        public TimeSpan TimeSinceLastOutput => Stopwatch.GetElapsedTime(Volatile.Read(ref _lastOutputTimestamp));
-
-        public void Record(string line)
-        {
-            if (string.IsNullOrWhiteSpace(line))
-            {
-                return;
-            }
-
-            lock (_lock)
-            {
-                _lastOutputLine = line;
-                Volatile.Write(ref _lastOutputTimestamp, Stopwatch.GetTimestamp());
-            }
-        }
-
-        public (TimeSpan TimeSinceLastOutput, string? LastOutputLine) Snapshot()
-        {
-            lock (_lock)
-            {
-                return (Stopwatch.GetElapsedTime(_lastOutputTimestamp), _lastOutputLine);
-            }
-        }
-    }
-
     private sealed record DocfxVerificationResult(
         bool Success, string? Error, TimeSpan Elapsed, bool Cancelled = false);
-
-    private sealed record ExecutionSettings(
-        string Profile,
-        int LogicalProcessors,
-        long AvailableMemoryBytes,
-        int BuildParallelism,
-        int SampleParallelism,
-        int ProcessTimeoutMinutes,
-        bool ConcurrentDocfxVerification);
 
     private sealed record SampleWorker(
         int OriginalIndex,
