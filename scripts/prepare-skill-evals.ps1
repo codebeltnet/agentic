@@ -1870,8 +1870,12 @@ function New-RunnerPrompt {
     $executionBatches = [Math]::Max(1, [int][Math]::Ceiling($armCount / [double]$effectiveConcurrency))
     $preflightTimeoutSeconds = Get-RunnerPreflightTimeoutSeconds
     $serialPreflightAllowanceSeconds = $armCount * $preflightTimeoutSeconds
-    $startupAllowance = if ($ExecutionSelection.Runner -eq 'codex') { Get-CodexExecutionStartupAllowanceSeconds } else { 0 }
-    $startupDetail = if ($startupAllowance -gt 0) { " + $startupAllowance seconds Codex preflight/discovery/startup" } else { '' }
+    $startupAllowance = Get-RunnerExecutionOverheadAllowanceSeconds -Runner ([string]$ExecutionSelection.Runner)
+    $startupDetail = switch ([string]$ExecutionSelection.Runner) {
+        'codex' { " + $startupAllowance seconds Codex preflight/discovery/startup" }
+        'claude' { " + $startupAllowance seconds Claude Code preflight/projection/session purge" }
+        default { '' }
+    }
     $longestChildAllowanceSeconds = ([Math]::Max(1, $maxScriptedUserTurns) * [Math]::Max(1, $PerArmTimeoutSeconds)) + $startupAllowance + [Math]::Max(0, $RunnerGraceSeconds)
     $executionAllowanceSeconds = $executionBatches * $longestChildAllowanceSeconds
     $orchestrationGraceSeconds = [Math]::Max(1, $RunnerGraceSeconds)
@@ -1941,7 +1945,7 @@ function New-PackageReadme {
     $runnerGraceSeconds = 30
     $preflightTimeoutSeconds = Get-RunnerPreflightTimeoutSeconds
     $serialPreflightAllowanceSeconds = $armCount * $preflightTimeoutSeconds
-    $longestChildAllowanceSeconds = ([Math]::Max(1, $maxScriptedUserTurns) * [Math]::Max(1, $TimeoutSeconds)) + $runnerGraceSeconds
+    $longestChildAllowanceSeconds = ([Math]::Max(1, $maxScriptedUserTurns) * [Math]::Max(1, $TimeoutSeconds)) + (Get-RunnerExecutionOverheadAllowanceSeconds -Runner ([string]$ExecutionSelection.Runner)) + $runnerGraceSeconds
     $executionAllowanceSeconds = $executionBatches * $longestChildAllowanceSeconds
     $orchestrationGraceSeconds = $runnerGraceSeconds
     $phaseOneAllowanceSeconds = $serialPreflightAllowanceSeconds + $executionAllowanceSeconds + $orchestrationGraceSeconds
