@@ -111,4 +111,11 @@ internal static class DocfxCliReport
         var path = d.Path is not null ? $"{d.Path}: " : string.Empty;
         return $"{path}{location}{uid}{symbol}{d.Message}";
     }
+
+    public static string TrimDiagnostic(string text)
+    {
+        const int max = 4000;
+        text = text.Trim();
+        return text.Length <= max ? text : text[..max] + "\n... (truncated)";
+    }
 }

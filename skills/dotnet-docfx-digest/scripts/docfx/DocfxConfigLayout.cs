@@ -766,4 +766,34 @@ internal static class DocfxConfigLayout
             return false;
         }
     }
+
+    public static bool IsChangedDocfxConfig(string path)
+    {
+        return string.Equals(Path.GetFileName(path), "docfx.json", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static void CopyDirectory(
+        string sourceDirectory, string destinationDirectory, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Directory.CreateDirectory(destinationDirectory);
+
+        foreach (var file in Directory.GetFiles(sourceDirectory))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            File.Copy(file, Path.Combine(destinationDirectory, Path.GetFileName(file)), overwrite: true);
+        }
+
+        foreach (var directory in Directory.GetDirectories(sourceDirectory))
+        {
+            var name = Path.GetFileName(directory);
+            if (name.Equals(".bot", StringComparison.OrdinalIgnoreCase) ||
+                IgnoredDirectorySegments.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            CopyDirectory(directory, Path.Combine(destinationDirectory, name), cancellationToken);
+        }
+    }
 }
