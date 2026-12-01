@@ -18,5 +18,37 @@ pwsh -NoProfile -File <skill-root>/scripts/resolve-release-entity.ps1 -Repositor
 
 Use `-IncludeWorktree` for approved pending changes as in Step 4e. A nonzero exit blocks that bullet. Correct its section and consolidate the outcome, then validate again. Keep the same baseline on a subsequent invocation: the previous changelog edit, latest fix commit, and earlier invocation are draft checkpoints, not release boundaries. Re-resolve the complete branch scope even when the conversation already contains an earlier draft.
 
+## Reduction examples
+
+- Dependency `1.0 -> 2.0 -> 1.0` -> no changelog entry.
+- Feature added, fixed three times, then removed -> no changelog entry.
+- Existing behavior changed and then reverted exactly -> no changelog entry.
+- File deleted and recreated identically -> no changelog entry.
+- One capability added, revised, and still present -> usually one `Added` bullet describing its final form, not separate `Added`, `Changed`, and `Fixed` bullets.
+- New `skills/dotnet-test/` capability added, then documented, validated, and refined before release -> `Added` only for the complete shipped capability. README registration and validator/eval wiring whose sole purpose is that introduction stay part of the added outcome.
+- Existing `## [0.9.0]` draft with one `Added` bullet, then more commits refine the same unreleased `dotnet-test` capability -> rewrite the draft so `dotnet-test` stays under `Added`; do not append `Changed` or `Fixed` just because the earlier draft already exists.
+- Existing draft written from the first 40 of 100 branch commits -> verify its bullets against the full scope, keep the ones the final tree supports, add what the later 60 commits introduced, and report any dropped bullet with its reason. Rebuilding from a handful of files instead is a coverage failure, not a regeneration.
+
+## Removal inside a surviving file is `Changed`
+
+`Removed` applies only to a whole path entity, such as a file, directory, or skill, that exists at the base and is absent at `HEAD`, or to a package identity under `dependency-removals.md`. When a pre-existing shared file survives but loses a target, section, option, or rule, the outcome is a change to that file:
+
+```markdown
+### Changed
+
+- `assets/shared/Directory.Build.targets` no longer defines the `PreparePackageReleaseNotesFromFile` target.
+```
+
+Placing that bullet under `Removed` fails validation, because the file still exists at `HEAD`:
+
+```text
+resolve-release-entity.ps1 ... -EntityPath assets/shared/Directory.Build.targets -Section Removed
+-> exit 1: section 'Removed' is invalid. Allowed sections: Changed, Deprecated, Fixed, Security.
+```
+
+Use `Removed` for that content only if the whole file is deleted at `HEAD`.
+
+## Consolidating refinements
+
 For example, a new package-update capability followed by scoped-property, XML-decoding, conflict-routing, and encoding fixes still has only `Added` in `allowed_sections`. Summarize its final usable behavior in one `Added` bullet. A separate pre-existing capability is checked against its own entity path. Before writing, reconcile every bullet against these checked outcomes, with each distinct outcome appearing once across all sections.
 

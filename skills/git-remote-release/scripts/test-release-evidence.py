@@ -292,12 +292,19 @@ class EvidenceTests(unittest.TestCase):
             "* **@founder** made their first contribution in [root](https://github.com/example/widget/commit/root)."])
         self.assertEqual(collector.verify(evidence, self.with_newcomers(evidence)), [])
 
-    def test_coauthors_use_github_mapping_and_unknown_names_stay_unlinked(self):
+    def test_coauthors_keep_verified_users_and_drop_unmapped_or_bot_trailers(self):
         self.initial_routes()
         self.routes["/pulls/22/commits?per_page=100"][0][0]["commit"]["message"] += (
-            "\n\nCo-authored-by: Misleading Name <co@example.com>\nCo-authored-by: Unmapped <unknown@example.com>")
+            "\n\nCo-authored-by: Misleading Name <co@example.com>"
+            "\nCo-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+            "\nCo-authored-by: Claude <noreply@anthropic.com>"
+            "\nCo-authored-by: Freebuff <noreply@freebuff.dev>"
+            "\nCo-authored-by: Migrated <migrated@example.com>")
         actors = [{"name": "Misleading Name", "user": {"login": "coauthor-bot", "type": "User"}},
-                  {"name": "Unmapped", "user": None}]
+                  {"name": "Copilot", "user": {"login": "Copilot", "type": "Bot"}},
+                  {"name": "Claude", "user": None},
+                  {"name": "Freebuff", "user": None},
+                  {"name": "Migrated", "user": {"login": "migrated", "type": "Mannequin"}}]
         calls = []
         def authors(repository, sha):
             calls.append((repository, sha))
@@ -305,8 +312,10 @@ class EvidenceTests(unittest.TestCase):
         evidence = collector.collect("example/widget", None, "v2", self.api, author_api=authors)
         self.assertTrue(evidence["complete"], evidence["issues"])
         self.assertEqual(calls, [("example/widget", "a")])
+        self.assertIn("@service[bot]", evidence["sources"][-1])
         self.assertIn("@coauthor-bot", evidence["sources"][-1])
-        self.assertIn("Unmapped", evidence["sources"][-1])
+        for dropped in ("Copilot", "Claude", "Freebuff", "Migrated", "migrated", "Misleading Name"):
+            self.assertNotIn(dropped, evidence["sources"][-1])
         self.assertEqual(len(evidence["new_contributors"]), 1)
         self.assertIn("@coauthor-bot", evidence["new_contributors"][0])
 
@@ -582,10 +591,10 @@ class EvidenceTests(unittest.TestCase):
         self.assertFalse(evidence["complete"])
         self.assertEqual(evidence["sources"], [])
 
-    def test_author_fallback_coauthors_and_case_deduplication(self):
+    def test_author_fallback_drops_unverified_coauthors_and_deduplicates_case(self):
         values = [commit("a", "Human"), commit("b", "human"),
-                  commit("c", None, "Fix\n\nCo-authored-by: Other Person <other@example.com>")]
-        self.assertEqual(collector.contributors(values), ["@Human", "Recorded Name", "Other Person"])
+                  commit("c", None, "Fix\n\nCo-authored-by: Claude <noreply@anthropic.com>\nCo-authored-by: Other Person <other@example.com>")]
+        self.assertEqual(collector.contributors(values), ["@Human", "Recorded Name"])
 
     def test_gh_transport_uses_paginated_read_only_argument_array(self):
         with patch.object(collector.subprocess, "run") as run:

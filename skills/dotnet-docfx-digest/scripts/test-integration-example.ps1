@@ -76,9 +76,9 @@ foreach ($transport in @('Native', 'Docker', 'DockerLinux')) {
                     if ($userIndex -lt 0 -or $options[$userIndex + 1] -cne '1234:5678') { throw 'Container must use the host UID:GID on Linux.' }
                 }
                 elseif ($userIndex -ge 0) { throw 'Non-Linux block should keep the Docker Desktop user default.' }
-                foreach ($value in @('HOME=/tmp', 'DOTNET_CLI_HOME=/tmp')) {
+                foreach ($value in @('HOME=/tmp', 'DOTNET_CLI_HOME=/tmp', 'DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=false')) {
                     $valueIndex = [array]::IndexOf($options, $value)
-                    if ($valueIndex -le 0 -or $options[$valueIndex - 1] -cne '--env') { throw "Missing writable container home: $value" }
+                    if ($valueIndex -le 0 -or $options[$valueIndex - 1] -cne '--env') { throw "Missing isolated container environment setting: $value" }
                 }
                 if ('--init' -notin $options -or 'MSBUILDDISABLENODEREUSE=1' -notin $options -or '--disable-build-servers' -notin $args) { throw 'A disposable SDK run must reap orphaned processes and avoid persistent build servers.' }
                 Invoke-TestDouble

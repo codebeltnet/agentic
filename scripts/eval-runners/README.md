@@ -1,5 +1,18 @@
 # Eval Runner protocol
 
+## Evaluation prerequisites and skill exposure
+
+An eval can declare a `prerequisites` object in `evals/evals.json`. Omit it for cases that need no readiness probes. The preparer provisions declared files once per case and copies them into both arms before staging the candidate separately.
+
+- `executables` lists application names to resolve onto the controlled PATH. `probes` give an `id`, a `command` argument array starting with a declared executable, an optional `outputPattern`, and an optional `timeoutMs`. Arguments can use `{run}` for the projected run root. These are trusted repository-authored commands. Use probes for SDK versions, runtimes, service connectivity, and any required network access.
+- `skills` names complementary skills from this repository. The staged files are identical in both arms and their hashes are checked before execution. For a case with complementary skills the candidate sits beside them in the candidate arm, so it can resolve sibling tools without using a global skill installation.
+- `downloads` pins an HTTPS asset with `url`, `file`, and `sha256`. `dotnetTools` reuses a matching executable or installs the declared package and version into the isolated tool directory. `restore` defines a target `framework` and optional exact package `id` and `version` pairs for NuGet restore and deterministic `.NET` build readiness probes.
+- `repository` specifies an HTTPS Git `url`, a full `commit`, and a child `directory` of the working tree. Both arms get independent detached checkouts. Preparation checks HEAD, records the fixture hash, and adds a native HEAD probe.
+
+The Codex App Server runs the readiness commands through `command/exec` in a disposable projection during preflight and again before the actual project's first model turn. Child shells use `inherit=none`, explicit environment values without credentials, and no login profile. A failed prerequisite reports its command, exit status, and diagnostic under `readiness`. Phase 1 lists affected eval IDs separately and keeps the existing all-arms preflight gate. OpenCode and the Codex API-key compatibility path currently fail closed when a case requires native readiness evidence.
+
+Preparation defaults to `-SkillExposure entrypoint`. Each candidate receives its entry-point instructions and a path to its staged skill tree. The model can read supporting files selectively. `-SkillExposure full-inline` embeds referenced text resources up to `-MaxInlineBytes`. The manifest and benchmark record the exposure mode. Codex execution evidence also records successful shell commands that name supporting references and return output. Reads via tools or commands that cannot identify an individual file are unmeasured.
+
 ## Native worker orchestration
 
 The external handoff uses this topology:
@@ -63,7 +76,7 @@ appears on Windows, and a freed slot is refilled as soon as ANY child completes
 (not only the oldest), so a slow eval execution never blocks a faster sibling.
 The foreground helper is not called by preparation, validation, CI, hooks, or
 automatic completion gates.
-Behavioral evaluation for Codex and OpenCode is runner-owned:
+Behavioral evaluation for Claude Code, Codex, and OpenCode is runner-owned:
 each declares `delegation.dispatch_owner=runner`, is driven by
 the one foreground Phase 1 fan-out, and produces its own terminal
 `execution-result.json`. The orchestrator-owned envelope and
@@ -139,6 +152,7 @@ Operational permission, native skill isolation, and filesystem isolation are dis
 
 Native delegation mechanisms:
 
+- Claude Code (Codebelt Reference): runner-owned headless transport, the same native non-interactive surface Anthropic's `skill-creator` uses for its own `claude -p` runs. The runner starts one fresh `claude -p --output-format stream-json --verbose` process per arm with the prompt on stdin, `--model <full-id>`, `--effort <level>` when the profile sets one, a runner-assigned `--session-id`, `--permission-mode bypassPermissions` (full operational permission inside the eval boundary), `--safe-mode`, `--setting-sources project,local`, and `--strict-mcp-config`. The eval is meant to run inside the harness: every arm authenticates with the Claude Code login of the harness the user handed `RUN-THIS.prompt.md` to (its own Claude configuration directory), so nothing has to be exported, and documented environment credentials are only passed through when that harness was itself started with one. `--safe-mode` disables everything that login carries besides auth and model selection: `CLAUDE.md` (including ancestor discovery), user and project skills, plugins, hooks, MCP servers, agents, and output styles; `--setting-sources project,local` additionally excludes user settings. Each arm runs from a fresh physical projection of its `repo/`, `home/`, and staged `skill/` outside the source repository and the prepared run, so its per-project session state starts empty, and the runner deletes that state with the model-free `claude purge <projection> --yes` afterwards, recording the outcome. HOME, TEMP, and the tool environment stay isolated per arm, and `CLAUDE_CODE_SUBAGENT_MODEL` pins any subagent to the requested model. No native skill is installed in either arm: the with_skill candidate reaches the session only through its inlined entry point and staged `skill/<name>/` copy. Terminal evidence comes from Claude Code's own events: the `system/init` event must report the exact requested model, the projected cwd, and the assigned session id; neither arm's native catalogue may list the candidate or any skill installed in the harness user's `skills/` directory (this repository syncs its skills there); every assistant message must report the requested model; and the `result` event supplies the final response, token buckets, and `total_cost_usd`. Scripted turns continue the exact session with `--resume <session-id>`; `--continue`, `--fork-session`, and `--fallback-model` are never used. Filesystem isolation is pragmatic. Claude Code subagents remain a harness capability inside an arm, never the benchmark transport.
 - Codex: the installed CLI's runner-owned app-server child-session surface,
   `config/read` and `skills/list(forceReload=true)` before `thread/start`,
   then `thread/start` followed by `turn/start`, with supplemental
@@ -251,9 +265,9 @@ proven reports `strict` isolation when hard confinement is proven and
 boundary, prompt fidelity, result capture, or other mandatory control remains
 incompatible.
 
-The fake runner is deterministic and is the conformance reference. It has no harness-native delegation surface and its compatibility output is never proof for a real harness. Codex and OpenCode are thin harness-specific adapters. Their native CLI flags, environment setup, event parsing, authentication injection, and isolation checks stay inside their own directories. Windows is supported in pragmatic mode when the native CLI satisfies the mandatory controls.
+The fake runner is deterministic and is the conformance reference. It has no harness-native delegation surface and its compatibility output is never proof for a real harness. Claude Code, Codex, and OpenCode are thin harness-specific adapters. Their native CLI flags, environment setup, event parsing, authentication injection, and isolation checks stay inside their own directories. Windows is supported in pragmatic mode when the native CLI satisfies the mandatory controls.
 
-`codex` with `gpt-6-luna` and high reasoning is the Codebelt Reference evaluation configuration and the Codex preparation default. Preparation verifies that the model still appears in the current Codex catalog before selecting it.
+`claude/reference.json` is the single source of truth for the Codebelt Reference: the `claude` runner, a full Claude model id, and an effort level. `-CodebeltReference` and `-Runner claude` without `-Model` both resolve from it, and an explicit model or effort is never replaced. `codex` with `gpt-6-luna` and high reasoning remains the Codex preparation default. Historical packages keep the runner, model, and preset recorded in their own manifests.
 
 Cross-runner and cross-model numbers are never blended into one score; a paired
 `with_skill` versus `without_skill` comparison is only meaningful within one
@@ -273,7 +287,7 @@ CLI version and passes only documented environment credentials when the selected
 runner supports them. None copies a global skill directory, memory store, plugin
 set, or normal agent profile into a run.
 
-Model discovery lives in `scripts/Get-HarnessModels.ps1`. It uses the current local harness catalog where available: Codex through `codex debug models`, and OpenCode through `opencode models --verbose`, which lists all configured providers. OpenCode preserves exact `provider/model` selectors and retains free, paid, or unknown availability as metadata without filtering the selectable catalog. Interactive preparation must normalize explicit harness intent before invoking repository scripts: `Codex` maps to `codex`; `OpenCode` maps to `opencode`. Codex and Codebelt Reference default to `gpt-6-luna` with high reasoning, validated by package preparation. OpenCode still requires a discovered `provider/model` selector from the user when none was supplied; an explicit selector is preserved verbatim and is never silently replaced.
+Model discovery lives in `scripts/Get-HarnessModels.ps1`. It uses the current local harness catalog where available: Codex through `codex debug models`, and OpenCode through `opencode models --verbose`, which lists all configured providers. Claude Code has no model-free model-listing command and the Models API requires an authenticated call that preparation must not make, so Claude discovery verifies the installed CLI with `claude --version` and presents the catalog in `claude/reference.json`; that catalog is presentation data, an explicit well-formed full id is accepted verbatim, aliases are rejected, and the runner proves the executed model from the `init` event. OpenCode preserves exact `provider/model` selectors and retains free, paid, or unknown availability as metadata without filtering the selectable catalog. Interactive preparation must normalize explicit harness intent before invoking repository scripts: `Claude Code` maps to `claude`; `Codex` maps to `codex`; `OpenCode` maps to `opencode`. Codebelt Reference and Claude Code default to the `claude/reference.json` model and effort; Codex defaults to `gpt-6-luna` with high reasoning; both are validated by package preparation. OpenCode still requires a discovered `provider/model` selector from the user when none was supplied; an explicit selector is preserved verbatim and is never silently replaced.
 
 ## Live observability
 

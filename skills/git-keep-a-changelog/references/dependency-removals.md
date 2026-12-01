@@ -2,6 +2,32 @@
 
 Readers scanning `Removed` need to discover which dependencies disappeared. A replacement explanation under `Changed` does not provide that inventory. Apply this to runtime, development, build, test, analyzer, and tool dependencies; test-only scope is context to disclose, not a reason to omit a removal.
 
+## Manifest discovery and cumulative diffs (Steps 4a-4b)
+
+Start with the emitted `diff_range` (`git diff --name-only <diff_range>`). When pending changes are included (automatically in yolo/auto), union that inventory with the selected staged, unstaged, and untracked paths before detecting manifests:
+
+```bash
+git diff --cached --name-only
+git diff --name-only
+git ls-files --others --exclude-standard
+```
+
+Deduplicate paths, but retain deletions. Read the contents of included untracked files; listing their names is not inspection. Include manifests changed only in the worktree or newly untracked, even when `diff_range` is empty. Do not stage files to make Git show them. Independent file reads may run concurrently with bounded concurrency; reconcile the combined evidence before classifying or editing.
+
+Manifests include `Directory.Packages.props`, `Directory.Build.props`, `*.csproj`, `*.fsproj`, `*.vbproj`, `package.json`, `pnpm-lock.yaml`, `yarn.lock`, `pom.xml`, `build.gradle`, `go.mod`, `go.sum`, file-based app `#:package` directives, and similar. For every manifest found, run its cumulative diff across the emitted `diff_range`:
+
+```bash
+git diff <diff_range> -- Directory.Packages.props
+git diff <diff_range> -- package.json
+# Repeat for every manifest identified in 4a.
+```
+
+When all pending changes are included, also compare each tracked manifest directly from the resolved base to its current working copy with `git diff <merge_base> -- <manifest-path>` (a single base endpoint, not `<diff_range>`). Read included untracked manifests directly and compare their package identities with the base and other final manifests. This catches references moved into new shared files without inventing removals. For a custom pending subset, reconstruct only that subset from committed content plus its selected deltas; do not use the full working copy for a staged-only scope.
+
+First record each exact package identity, affected project/target, and base and final direct declarations and versions. Record resolved dependency relationships separately when evidence exists. A manifest diff proves declaration changes; it does not by itself prove package identity continuity, dependency graph changes, or newly used capabilities.
+
+Only then classify the facts: a version change within one identity supports one `Changed` upgrade/downgrade outcome; an incoming identity absent at the base and present at the final state is one `Added` dependency outcome; an outgoing identity present at the base and absent from final direct declarations is one `Removed` outcome. Before drafting `Changed`, verify that every surviving same-identity version pair has been accounted for. Describe the relationship as a switch or replacement when the project evidence supports it, without adding a redundant `Changed` bullet. Call it a rename only with independent evidence of identity continuity. Additional capabilities or transitive retention require their own evidence. Do not compare version numbers belonging to different identities as if they formed one version history.
+
 ## Establish package identity and scope
 
 Use the cumulative manifest delta from Step 4b, including project files, shared imports, and central package declarations. Reconcile package identity across the relevant manifests at the base and final state, including approved pending changes. A deleted line alone is not proof that a dependency disappeared.

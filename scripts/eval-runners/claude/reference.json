@@ -1,0 +1,17 @@
+{
+  "schema": "codebeltnet/agentic/claude-reference/1",
+  "preset": "Codebelt Reference",
+  "runner": "claude",
+  "harness": "Claude Code",
+  "model": "claude-opus-5-5",
+  "reasoning_effort": "high",
+  "reasoning_efforts": ["low", "medium", "high", "xhigh", "max"],
+  "model_selector_pattern": "^claude-[a-z0-9][a-z0-9.-]*$",
+  "catalog_note": "Claude Code exposes no model-free model-listing command, and the Models API requires an authenticated call that repository preparation must not make. This list is presentation data for interactive selection. Any well-formed full Claude model id is accepted verbatim; the runner verifies the actually executed model from Claude Code's own stream-json events and fails closed on any mismatch.",
+  "models": [
+    { "id": "claude-opus-5-5", "display_name": "Claude Opus 5.5" },
+    { "id": "claude-fable-5-2", "display_name": "Claude Fable 5.2" },
+    { "id": "claude-sonnet-5-5", "display_name": "Claude Sonnet 5.5" },
+    { "id": "claude-haiku-5-5", "display_name": "Claude Haiku 5.5" }
+  ]
+}

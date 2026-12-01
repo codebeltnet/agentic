@@ -547,6 +547,136 @@ public sealed class ToolConsumer
         }
     }
 
+    # A duplicated approved fence must not reuse its original's historical marker, and scoping the run
+    # to either fence must reach the same per-fence decision as repository-wide validation.
+    $duplicateSkipWorkspace = Join-Path ([System.IO.Path]::GetTempPath()) ('dotnet-docfx-duplicate-skip-' + [guid]::NewGuid().ToString('N'))
+    try {
+        Write-Utf8File (Join-Path $duplicateSkipWorkspace 'AGENTS.md') @'
+<!-- dotnet-docfx-digest:start -->
+Managed DocFX guidance.
+<!-- dotnet-docfx-digest:end -->
+'@
+        Write-Utf8File (Join-Path $duplicateSkipWorkspace 'src/Utility/Utility.csproj') $projectCsproj
+        Write-Utf8File (Join-Path $duplicateSkipWorkspace 'src/Utility/Utility.cs') @'
+namespace Acme.Utility;
+
+public sealed class Tool
+{
+    public int Attempts { get; set; }
+}
+'@
+        Write-Utf8File (Join-Path $duplicateSkipWorkspace '.docfx/docfx.json') (New-DocfxJson @('src/Utility/Utility.csproj'))
+        Write-Utf8File (Join-Path $duplicateSkipWorkspace '.docfx/api/namespaces/Acme.Utility.md') @'
+---
+uid: Acme.Utility
+summary: *content
+---
+Use `Tool` when a caller needs to carry retry-attempt metadata through a small workflow.
+
+Start with `Tool` to hold the attempt count before passing it to another operation.
+
+Availability: `Acme.Utility`
+'@
+        $skipFence = @'
+```csharp
+// dotnet-docfx-digest:skip-compile - requires a provisioned SQL Server schema managed outside the isolated sample compiler
+using Acme.Utility;
+
+namespace Acme.Utility.Samples;
+
+public sealed class ToolConsumer
+{
+    public int Execute()
+    {
+        var tool = new Tool { Attempts = 3 };
+        return ExternalDatabase.RecordAttempt(tool.Attempts);
+    }
+}
+```
+'@
+        $typePage = @'
+---
+uid: Acme.Utility.Tool
+example: *content
+---
+The following example records retry attempts before handing them to a database helper that is intentionally unavailable to the isolated sample compiler.
+
+'@
+        $typePath = Join-Path $duplicateSkipWorkspace '.docfx/api/types/Acme.Utility.Tool.md'
+        Write-Utf8File $typePath ($typePage + $skipFence)
+        Write-Utf8File (Join-Path $duplicateSkipWorkspace '.docfx/skip-compile-allowlist.json') @'
+{
+  "entries": [
+    {
+      "diagnosticCode": "SAMPLE_COMPILE_FAILED",
+      "filePath": ".docfx/api/types/Acme.Utility.Tool.md",
+      "uid": "Acme.Utility.Tool",
+      "reason": "requires a provisioned SQL Server schema managed outside the isolated sample compiler",
+      "approval": "2026-06-20 issue #1234",
+      "lifetime": "temporary"
+    }
+  ]
+}
+'@
+        Initialize-GitRepo $duplicateSkipWorkspace
+        Write-Utf8File $typePath ($typePage + $skipFence + "`n`n" + $skipFence)
+
+        foreach ($case in @(
+                @{ Name = 'repository-wide'; Args = @(); PreExisting = 1; New = 1 },
+                @{ Name = 'UID-scoped'; Args = @('--uid', 'Acme.Utility.Tool'); PreExisting = 1; New = 1 },
+                @{ Name = 'original-example-scoped'; Args = @('--uid', 'Acme.Utility.Tool#1'); PreExisting = 1; New = 0 },
+                @{ Name = 'duplicate-example-scoped'; Args = @('--uid', 'Acme.Utility.Tool#2'); PreExisting = 0; New = 1 })) {
+            $duplicate = Invoke-Validator -Workspace $duplicateSkipWorkspace -ExtraArgs (@('--validate-samples') + $case.Args)
+            if ($duplicate.summary.preExistingApprovedSkipMarkers -ne $case.PreExisting -or
+                $duplicate.summary.newlyIntroducedSkipMarkers -ne $case.New -or
+                @($duplicate.skipMarkers | Where-Object { $_.existedBeforeRun }).Count -ne $case.PreExisting) {
+                throw "Expected $($case.Name) duplicate-fence validation to report $($case.PreExisting) pre-existing and $($case.New) new skip marker(s); got $($duplicate.summary.preExistingApprovedSkipMarkers) and $($duplicate.summary.newlyIntroducedSkipMarkers)."
+            }
+            if ($case.New) {
+                Assert-Diagnostic -Report $duplicate -Code 'FAIL_NEW_SKIP_MARKER_INTRODUCED'
+                Assert-Diagnostic -Report $duplicate -Code 'SAMPLE_COMPILE_FAILED'
+            } else {
+                Assert-NoDiagnostic -Report $duplicate -Code 'FAIL_NEW_SKIP_MARKER_INTRODUCED'
+            }
+        }
+
+        # HEAD approves fence #2 only. Introducing the identical marker at fence #1 must not take fence #2's
+        # historical approval, whichever ordinal the run is scoped to.
+        $plainFence = @'
+```csharp
+using Acme.Utility;
+
+var tool = new Tool { Attempts = 3 };
+System.Console.WriteLine(tool.Attempts);
+```
+'@
+        Write-Utf8File $typePath ($typePage + $plainFence + "`n`n" + $skipFence)
+        & git -C $duplicateSkipWorkspace -c user.email=t@e.com -c user.name=t commit -q -a -m 'approve second fence' 2>$null | Out-Null
+        Write-Utf8File $typePath ($typePage + $skipFence + "`n`n" + $skipFence)
+
+        foreach ($case in @(
+                @{ Name = 'repository-wide'; Args = @(); PreExisting = 1; New = 1 },
+                @{ Name = 'UID-scoped'; Args = @('--uid', 'Acme.Utility.Tool'); PreExisting = 1; New = 1 },
+                @{ Name = 'introduced-example-scoped'; Args = @('--uid', 'Acme.Utility.Tool#1'); PreExisting = 0; New = 1 },
+                @{ Name = 'unchanged-example-scoped'; Args = @('--uid', 'Acme.Utility.Tool#2'); PreExisting = 1; New = 0 })) {
+            $introduced = Invoke-Validator -Workspace $duplicateSkipWorkspace -ExtraArgs (@('--validate-samples') + $case.Args)
+            if ($introduced.summary.preExistingApprovedSkipMarkers -ne $case.PreExisting -or
+                $introduced.summary.newlyIntroducedSkipMarkers -ne $case.New -or
+                @($introduced.skipMarkers | Where-Object { $_.existedBeforeRun }).Count -ne $case.PreExisting) {
+                throw "Expected $($case.Name) introduced-fence validation to report $($case.PreExisting) pre-existing and $($case.New) new skip marker(s); got $($introduced.summary.preExistingApprovedSkipMarkers) and $($introduced.summary.newlyIntroducedSkipMarkers)."
+            }
+            if ($case.New) {
+                Assert-Diagnostic -Report $introduced -Code 'FAIL_NEW_SKIP_MARKER_INTRODUCED'
+            } else {
+                Assert-NoDiagnostic -Report $introduced -Code 'FAIL_NEW_SKIP_MARKER_INTRODUCED'
+            }
+        }
+    } finally {
+        if (Test-Path $duplicateSkipWorkspace) {
+            Remove-Item $duplicateSkipWorkspace -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     $arrow = "$([char]0x2B07)$([char]0xFE0F)"
     Write-Utf8File (Join-Path $workspace 'AGENTS.md') @'
 <!-- dotnet-docfx-digest:start -->
@@ -2949,6 +3079,36 @@ Write the directive as `[!INCLUDE [availability](example.md)]`.
     Assert-DiagnosticMessageContains $typeInclude 'API_INCLUDE_OUTSIDE_NAMESPACES' 'outside'
 
     Write-Host 'DocFX example: [*content], heading, and include placement regressions passed.'
+
+    # Exercise the actual eval fences against the pinned implementation in this disposable workspace.
+    $fixture = Join-Path $PSScriptRoot '../evals/files/token-reader'
+    $app = Join-Path $headingWorkspace 'token-reader'
+    Write-Utf8File (Join-Path $app 'Example.csproj') @'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+</Project>
+'@
+    Copy-Item -LiteralPath (Join-Path $fixture 'src/Cuemon.Data/TokenBuilder.cs') -Destination $app
+    $cases = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../evals/token-reader-observations.json') -Raw | ConvertFrom-Json
+    foreach ($case in $cases) {
+        $page = Get-Content -LiteralPath (Join-Path $fixture ".docfx/api/types/$($case.Page).md") -Raw
+        $fence = [regex]::Match($page, '(?ms)^```csharp\r?\n(.+?)\r?\n```')
+        if (-not $fence.Success) { throw "Missing C# fence in $($case.Page)" }
+        $source = $fence.Groups[1].Value
+        if ($case.Page -eq 'RecordReader') {
+            # Observe both library entry points before standalone conversion.
+            $source += "`ninternal class Program { static void Main() { RecordReader.ReadPerson(); RecordReader.ReadProduct(); } }"
+        }
+        Write-Utf8File (Join-Path $app 'Program.cs') $source
+        $output = & dotnet run --project (Join-Path $app 'Example.csproj') --verbosity quiet
+        if ($LASTEXITCODE -ne 0 -or ($output -join "`n") -cne ($case.Expected -join "`n")) {
+            throw "Unexpected observations from $($case.Page): $output"
+        }
+    }
+    Write-Host 'DocFX behavioral fixtures passed: original review, correct control and both pre-conversion entry points.'
 } finally {
     if (Test-Path $headingWorkspace) { Remove-Item -LiteralPath $headingWorkspace -Recurse -Force }
 }

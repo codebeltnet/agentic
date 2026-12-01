@@ -57,6 +57,12 @@ The validator checks for one Unicode emoji sequence without restricting it to th
 - Never silently downgrade a requested `git bot commit` to `git commit`.
 - If the required `git bot` alias is unavailable, halt and report that exact blocker instead of falling back to human identity.
 
+### Co-Authored-By Trailer Lock
+
+- `Co-authored-by` trailers are forbidden by default across `git commit`, `git bot commit`, and `git our commit`. Never emit or preserve harness-injected coding-agent trailers such as `Claude`, `Copilot`, or `Freebuff`.
+- Allow a `Co-authored-by` trailer only when the user explicitly requests it and `scripts/validate-commit-trailers.ps1 -AllowVerifiedCoAuthors` deterministically verifies via `gh` that the trailer resolves to a GitHub `User` account (`type: User`, not `Bot`, `Mannequin`, or unmapped). If verification fails or `gh` is unavailable, remove the trailer.
+- Run `pwsh -NoProfile -File <skill-root>/scripts/validate-commit-trailers.ps1 -Message '<message>'` before committing (adding `-AllowVerifiedCoAuthors` only when the user explicitly requested a verified collaborator trailer) and `pwsh -NoProfile -File <skill-root>/scripts/validate-commit-trailers.ps1 -Commit HEAD` after every commit. If a hook or harness injected an unrequested or unverified `Co-authored-by` trailer, amend the commit to remove it and re-verify before reporting success. `yolo` and `auto` do not bypass this lock.
+
 ### Direct Git Execution Rule
 
 - For identity-sensitive commit work, prefer direct shell or terminal execution of git commands over wrapper tools that might bypass aliases, rewrite commit behavior, or hide the exact command being run.
@@ -81,6 +87,7 @@ The validator checks for one Unicode emoji sequence without restricting it to th
 - semantic grouping
 - mixed-scope validation
 - deterministic subject validation
+- deterministic trailer validation
 - post-commit author verification
 - In auto-approval mode, the user's `yolo` or `auto` is already the approval for this commit request. After the required checks pass, execute the commit command(s) in the same turn. Do not ask "Proceed?", "Should I commit?", or any equivalent confirmation question, and do not return a plan as if approval were still pending. Stop only for a concrete blocker such as a missing alias or failed validation, and report that blocker directly.
 
@@ -144,6 +151,12 @@ git log -1 --format=%B
 ```
 
 If the body contains literal escape sequences such as `\n` instead of real line breaks, treat the commit message as invalid and repair it before reporting success.
+
+```powershell
+pwsh -NoProfile -File <skill-root>/scripts/validate-commit-trailers.ps1 -Commit HEAD
+```
+
+Add `-AllowVerifiedCoAuthors` only when the user explicitly requested a verified GitHub `User` co-author trailer. If an unrequested or unverified `Co-authored-by` trailer is present, amend the commit to remove it and re-verify before reporting success.
 
 ### Umbrella Commit Rejection
 
@@ -392,7 +405,7 @@ For each group:
 1. Refresh the inventory after approval and reconcile any changes with the plan. Stage each group's exact paths, including new files and deletions, with `git add -A -- <specific paths>`. Use literal pathspecs for names containing Git wildcard syntax. Do not use tracked-only staging such as `git add -u` or `git commit -a` as a substitute.
    Compare `git diff --staged --name-status` and the full staged diff against the group's planned changes before committing. Account for pre-existing staged changes too; resolve missing or extra staged paths without discarding their contents. Keep staging and commits sequential because they share the index.
 2. Compose the commit message (see format above)
-3. Run `scripts/validate-commit-subject.ps1` again against the exact subject that will be passed to Git. Add `-PrefixMode Required` only for an explicitly requested combo. Do not run Git unless the validator exits successfully.
+3. Run `scripts/validate-commit-subject.ps1` again against the exact subject that will be passed to Git. Add `-PrefixMode Required` only for an explicitly requested combo. Run `scripts/validate-commit-trailers.ps1` against the commit message/body (adding `-AllowVerifiedCoAuthors` only when the user explicitly requested a verified collaborator trailer). Do not run Git unless both validators exit successfully.
 4. Run the appropriate commit command:
    - `git bot commit -m "<subject>"` — if the user asked the AI to commit (bot identity)
    - `git commit -m "<subject>"` — if the user asked to commit under their own identity
@@ -409,7 +422,7 @@ When the body is just one short explanatory paragraph, prefer a single natural p
 
 After each commit, compare its recorded paths (`git diff-tree --root --no-commit-id --name-status -r HEAD`) with the group, accounting for both sides of renames. After the last group, rerun `git status --short --untracked-files=all` and reconcile remaining paths with the original inventory and explicit exclusions. A full-worktree request is complete only when no in-scope changes remain, including untracked files. If a path was missed, review and include it through the same workflow under the existing authorization; do not silently leave it behind or claim completion. Report any concrete blocker or newly arriving change that prevents completion.
 
-After committing, run `git log --oneline -5` to confirm the commit looks right. Read the stored subject with `git log -1 --format=%s` and run `scripts/validate-commit-subject.ps1` against that exact value. Then always run `git log -1 --format="%an <%ae>"` and verify that the author matches the requested identity mode before reporting success. Also run `git log -1 --format=%B` and verify the stored body contains readable prose with real line breaks, not literal escape sequences such as `\n`, and is not hard-wrapped mid-sentence just to satisfy a column limit. If any verification fails, amend the commit immediately instead of merely warning about it.
+After committing, run `git log --oneline -5` to confirm the commit looks right. Read the stored subject with `git log -1 --format=%s` and run `scripts/validate-commit-subject.ps1` against that exact value. Run `scripts/validate-commit-trailers.ps1 -Commit HEAD` (with `-AllowVerifiedCoAuthors` only when the user explicitly requested a verified GitHub `User` co-author) to confirm no unrequested or unverified `Co-authored-by` trailer was injected. Then always run `git log -1 --format="%an <%ae>"` and verify that the author matches the requested identity mode before reporting success. Also run `git log -1 --format=%B` and verify the stored body contains readable prose with real line breaks, not literal escape sequences such as `\n`, and is not hard-wrapped mid-sentence just to satisfy a column limit. If any verification fails, amend the commit immediately instead of merely warning about it.
 
 If verification fails because the commit path used the wrong author or ignored the requested alias, stop treating it as a message-tweaking problem. Correct the tool path first, preserve the worktree safely, and only then repair the commit.
 

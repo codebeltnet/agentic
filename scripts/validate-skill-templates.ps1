@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Ref,
     [switch]$Full,
     [switch]$MetadataOnly,
@@ -462,17 +462,20 @@ function Invoke-ValidationScriptJobs {
             $exitCode = 1
             $dotnetHome = Join-Path ([System.IO.Path]::GetTempPath()) ('agentic-dotnet-home-' + [Guid]::NewGuid().ToString('N'))
             $oldDotNetCliHome = $env:DOTNET_CLI_HOME
+            $oldAddGlobalToolsToPath = $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH
             $oldXdgDataHome = $env:XDG_DATA_HOME
 
             try {
                 New-Item -ItemType Directory -Path $dotnetHome -Force | Out-Null
                 $env:DOTNET_CLI_HOME = $dotnetHome
+                $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
                 $env:XDG_DATA_HOME = Join-Path $dotnetHome 'share'
 
                 $output = & $Script.Path 2>&1
                 $exitCode = $LASTEXITCODE
             } finally {
                 $env:DOTNET_CLI_HOME = $oldDotNetCliHome
+                $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = $oldAddGlobalToolsToPath
                 $env:XDG_DATA_HOME = $oldXdgDataHome
                 if (Test-Path $dotnetHome) {
                     Remove-Item -Path $dotnetHome -Recurse -Force -ErrorAction SilentlyContinue
@@ -863,6 +866,8 @@ Add-ValidationResult -Results $results -Name 'Release evidence collection preser
     $releaseSkill = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-remote-release/SKILL.md' -GitRef $Ref
     Assert-Contains -Name 'git-remote-release/SKILL.md' -Content $releaseSkill -Needle 'Do not put temporary evidence or draft release notes in the current repository, including ignored repository-local folders.'
     Assert-NotContains -Name 'git-remote-release/SKILL.md' -Content $releaseSkill -Needle "or the repository's ignored `.bot/` directory"
+    Assert-Contains -Name 'git-remote-release/SKILL.md' -Content $releaseSkill -Needle 'Drop `Co-authored-by` trailers unless GitHub deterministically resolves them to a verified GitHub `User` account (`type: User`)'
+    Assert-NotContains -Name 'git-remote-release/SKILL.md' -Content $releaseSkill -Needle 'An unmapped trailer retains its recorded name in Sources'
 
     if ([string]::IsNullOrWhiteSpace($Ref)) {
         & python -B (Join-Path $repoRoot 'skills/git-remote-release/scripts/test-release-evidence.py')
@@ -1280,7 +1285,7 @@ Add-ValidationResult -Results $results -Name 'App templates import required boot
     Assert-Contains -Name 'web/Startup.cs' -Content $webStartup -Needle 'using Codebelt.Bootstrapper.Web;'
 }
 
-Add-ValidationResult -Results $results -Name 'App shared assets keep MinVer versioning wired end-to-end' -Action {
+Add-ValidationResult -Results $results -Name 'App shared assets keep MinVer versioning without package release notes' -Action {
     $skill = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-new-app-slnx/SKILL.md' -GitRef $Ref
     $buildProps = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-new-app-slnx/assets/app/Directory.Build.props' -GitRef $Ref
     $agents = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-new-app-slnx/assets/shared/AGENTS.md' -GitRef $Ref
@@ -1290,6 +1295,7 @@ Add-ValidationResult -Results $results -Name 'App shared assets keep MinVer vers
     Assert-Contains -Name 'app shared AGENTS.md' -Content $agents -Needle 'MinVer for semantic versioning from Git tags'
     Assert-Contains -Name 'app shared Directory.Build.targets' -Content $targets -Needle 'AfterTargets="MinVer"'
     Assert-Contains -Name 'app shared Directory.Build.targets' -Content $targets -Needle '$(MinVerMajor).$(MinVerMinor).$(MinVerPatch)'
+    Assert-NotContains -Name 'app shared Directory.Build.targets' -Content $targets -Needle 'PackageReleaseNotes'
 }
 
 Add-ValidationResult -Results $results -Name 'Web variant package references stay scoped to the correct variant' -Action {
@@ -1642,6 +1648,14 @@ Add-ValidationResult -Results $results -Name 'Codex ambient path isolation is pl
     if ($nestedResult.ExitCode -ne 0) { throw "Codex path isolation failed: $($output -join [Environment]::NewLine)" }
 }
 
+Add-ValidationResult -Results $results -Name 'Claude Code runner conformance remains deterministic and model-free' -Group 'Runners' -Action {
+    if (-not [string]::IsNullOrWhiteSpace($Ref)) { return }
+    $nestedResult = Get-ParallelNestedScriptResult -RelativePath 'scripts/eval-runners/tests/test-claude-runner.ps1' -RepoRoot $repoRoot
+    $output = $nestedResult.Output
+    if ($nestedResult.ExitCode -ne 0) { throw "Claude Code runner conformance failed: $($output -join [Environment]::NewLine)" }
+    if (@($output -join [Environment]::NewLine) -notmatch 'Claude Code runner conformance:\s+PASS') { throw 'Claude Code runner conformance did not report PASS.' }
+}
+
 Add-ValidationResult -Results $results -Name 'CI schedules every deterministic validation suite' -Group 'Runners' -Action {
     if (-not [string]::IsNullOrWhiteSpace($Ref)) { return }
     $nestedResult = Get-ParallelNestedScriptResult -RelativePath 'scripts/test-validation-suites.ps1' -RepoRoot $repoRoot
@@ -1912,7 +1926,10 @@ Add-ValidationResult -Results $results -Name 'Skill evaluation prepares portable
     Assert-Contains -Name 'README.md' -Content $readme -Needle 'Hard filesystem confinement is a separate optional outer capability'
     Assert-Contains -Name 'scripts/eval-runners/README.md' -Content $runnerReadme -Needle 'full harness operational permission inside each isolated eval boundary'
     Assert-Contains -Name 'scripts/eval-runners/README.md' -Content $runnerReadme -Needle 'sandboxPolicy.type=dangerFullAccess'
+    Assert-Contains -Name 'scripts/eval-runners/README.md' -Content $runnerReadme -Needle '`claude/reference.json` is the single source of truth for the Codebelt Reference'
     Assert-Contains -Name 'scripts/eval-runners/README.md' -Content $runnerReadme -Needle '`codex` with `gpt-6-luna` and high reasoning'
+    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Claude Code is the canonical reference harness'
+    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle '`Claude Code` -> `claude`'
     Assert-Contains -Name 'CONTRIBUTING.md' -Content $contributing -Needle 'Normalize explicit harness wording immediately'
     Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Normalize explicit user intent immediately'
     foreach ($document in @(
@@ -2033,14 +2050,23 @@ Add-ValidationResult -Results $results -Name 'Skill evaluation prepares portable
         )
 
         $missingRunnerDiscovery = (& pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath 2>&1)
-        if ($LASTEXITCODE -eq 0 -or ($missingRunnerDiscovery -join ' ') -notmatch 'Runner is required\. Supported runner IDs: codex, opencode' -or ($missingRunnerDiscovery -join ' ') -match 'Cannot process command because of one or more missing mandatory parameters') {
+        if ($LASTEXITCODE -eq 0 -or ($missingRunnerDiscovery -join ' ') -notmatch 'Runner is required\. Supported runner IDs: claude, codex, opencode' -or ($missingRunnerDiscovery -join ' ') -match 'Cannot process command because of one or more missing mandatory parameters') {
             throw 'Get-HarnessModels.ps1 without -Runner must fail immediately with the supported runner IDs and no PowerShell mandatory-parameter prompt.'
         }
 
         $retiredRunnerDiscovery = (& pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'github-copilot' -CatalogPath $catalogPath 2>&1)
-        if ($LASTEXITCODE -eq 0 -or ($retiredRunnerDiscovery -join ' ') -notmatch "Unsupported runner 'github-copilot'\. Supported runner IDs: codex, opencode") {
+        if ($LASTEXITCODE -eq 0 -or ($retiredRunnerDiscovery -join ' ') -notmatch "Unsupported runner 'github-copilot'\. Supported runner IDs: claude, codex, opencode") {
             throw 'Model discovery must reject the removed Copilot runner without falling back to another harness.'
         }
+
+        # Claude Code has no model-free listing command: discovery presents the reference catalog, accepts an explicit
+        # well-formed full id verbatim, and rejects moving aliases instead of resolving them to another model.
+        $claudeCatalogOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'claude' -CatalogPath (Join-Path $repoRoot 'scripts/eval-runners/claude/reference.json') -RequireModel 'claude-opus-5-5' 2>&1
+        if ($LASTEXITCODE -ne 0 -or ([string]::Join([Environment]::NewLine, @($claudeCatalogOutput)) | ConvertFrom-Json).runner -ne 'claude') { throw "Claude Code discovery must present the reference catalog: $($claudeCatalogOutput -join [Environment]::NewLine)" }
+        $claudeExplicitOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'claude' -CatalogPath (Join-Path $repoRoot 'scripts/eval-runners/claude/reference.json') -RequireModel 'claude-sonnet-4-6' 2>&1
+        if ($LASTEXITCODE -ne 0 -or @(([string]::Join([Environment]::NewLine, @($claudeExplicitOutput)) | ConvertFrom-Json).models | Where-Object { $_.id -eq 'claude-sonnet-4-6' }).Count -ne 1) { throw 'Claude Code discovery must preserve an explicit well-formed model id verbatim.' }
+        $claudeAliasOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'claude' -CatalogPath (Join-Path $repoRoot 'scripts/eval-runners/claude/reference.json') -RequireModel 'opus' 2>&1
+        if ($LASTEXITCODE -eq 0 -or ($claudeAliasOutput -join ' ') -notmatch 'not a full Claude model id') { throw 'Claude Code discovery must reject a moving alias instead of substituting a model.' }
 
         $codexDiscovery = (& pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'codex' -CatalogPath $catalogPath 2>&1)
         if ($LASTEXITCODE -ne 0) { throw "Get-HarnessModels.ps1 failed for Codex fixture: $($codexDiscovery -join [Environment]::NewLine)" }
@@ -2140,10 +2166,10 @@ $argumentsPath = Join-Path $PSScriptRoot 'arguments.txt'
         }
 
         $referenceOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'codex' -CatalogPath $catalogPath -RequireModel 'gpt-6-luna' 2>&1
-        if ($LASTEXITCODE -ne 0) { throw "Codebelt Reference fixture should resolve: $($referenceOutput -join [Environment]::NewLine)" }
+        if ($LASTEXITCODE -ne 0) { throw "Codex default model fixture should resolve: $($referenceOutput -join [Environment]::NewLine)" }
         $missingReferenceOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'codex' -CatalogPath $paidCatalogPath -RequireModel 'gpt-6-luna' 2>&1
         if ($LASTEXITCODE -eq 0 -or ($missingReferenceOutput -join ' ') -notmatch 'Required model') {
-            throw 'Codebelt Reference discovery must fail instead of silently substituting a model.'
+            throw 'Codex default model discovery must fail instead of silently substituting a model.'
         }
 
         # Roots are declared up front so the independent package preparations below can run as one
@@ -2160,8 +2186,12 @@ $argumentsPath = Join-Path $PSScriptRoot 'arguments.txt'
         $missingRunnerRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('agentic-eval-missing-runner-' + [Guid]::NewGuid().ToString('N'))
         $missingOpenCodeModelRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('agentic-eval-missing-opencode-model-' + [Guid]::NewGuid().ToString('N'))
         $retiredRunnerRoot = Join-Path $packageRoot 'retired-runner-package'
+        $explicitClaudePackageRoot = Join-Path $packageRoot 'claude-explicit-package'
+        $claudeAliasRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('agentic-eval-claude-alias-' + [Guid]::NewGuid().ToString('N'))
 
         $prepareBatch = Invoke-PrepareEvalPackageBatch -ScriptPath $scriptPath -Requests @(
+            [pscustomobject]@{ Name = 'explicitClaude'; Arguments = @('-Skill', 'dotnet-strong-name-signing', '-Eval', '1', '-OutputRoot', $explicitClaudePackageRoot, '-Runner', 'claude', '-Model', 'claude-sonnet-5-5', '-ReasoningEffort', 'low', '-ModelCatalogPath', $catalogPath) }
+            [pscustomobject]@{ Name = 'claudeAlias'; Arguments = @('-Skill', 'dotnet-strong-name-signing', '-OutputRoot', $claudeAliasRoot, '-Runner', 'claude', '-Model', 'opus', '-ModelCatalogPath', $catalogPath) }
             [pscustomobject]@{ Name = 'reference'; Arguments = @('-Skill', 'dotnet-strong-name-signing', '-Eval', '1', '-OutputRoot', $referencePackageRoot, '-CodebeltReference', '-ModelCatalogPath', $catalogPath) }
             [pscustomobject]@{ Name = 'codex'; Arguments = @('-Skill', 'dotnet-strong-name-signing', '-Eval', '1', '-OutputRoot', $codexPackageRoot, '-Runner', 'codex', '-ModelCatalogPath', $catalogPath) }
             [pscustomobject]@{ Name = 'missingCodexModel'; Arguments = @('-Skill', 'dotnet-strong-name-signing', '-Eval', '1', '-OutputRoot', $missingCodexModelRoot, '-Runner', 'codex', '-Model', 'gpt-6-luna', '-ModelCatalogPath', $paidCatalogPath) }
@@ -2183,10 +2213,27 @@ $argumentsPath = Join-Path $PSScriptRoot 'arguments.txt'
             throw "prepare-skill-evals.ps1 -CodebeltReference failed against the fake current catalog: $($referencePrepareOutput -join [Environment]::NewLine)"
         }
         $referenceProfile = [System.IO.File]::ReadAllText((Join-Path $referencePackageRoot 'iteration-1\execution-profile.json'), $utf8NoBom) | ConvertFrom-Json
-        if ([string]$referenceProfile.runner -ne 'codex' -or [string]$referenceProfile.model -ne 'gpt-6-luna' -or [int]$referenceProfile.concurrency -ne 16 -or [string]$referenceProfile.reasoning_effort -ne 'high') {
-            throw 'Codebelt Reference preparation must write codex + gpt-6-luna with high reasoning atomically and preserve default concurrency 16.'
+        $claudeReference = [System.IO.File]::ReadAllText((Join-Path $repoRoot 'scripts/eval-runners/claude/reference.json'), $utf8NoBom) | ConvertFrom-Json
+        if ([string]$claudeReference.runner -ne 'claude' -or [string]$claudeReference.preset -ne 'Codebelt Reference') {
+            throw 'scripts/eval-runners/claude/reference.json must declare the Claude Code Codebelt Reference.'
         }
-        Assert-PreparedRunnerIdentity -Name 'Codex Codebelt Reference package' -IterationDirectory (Join-Path $referencePackageRoot 'iteration-1') -ExpectedRunner 'codex' -ExpectedModel 'gpt-6-luna'
+        if ([string]$referenceProfile.runner -ne 'claude' -or [string]$referenceProfile.model -ne [string]$claudeReference.model -or [int]$referenceProfile.concurrency -ne 16 -or [string]$referenceProfile.reasoning_effort -ne [string]$claudeReference.reasoning_effort) {
+            throw 'Codebelt Reference preparation must write Claude Code with the reference.json model and effort atomically and preserve default concurrency 16.'
+        }
+        $referenceManifest = [System.IO.File]::ReadAllText((Join-Path $referencePackageRoot 'iteration-1\manifest.json'), $utf8NoBom) | ConvertFrom-Json
+        if ([string]$referenceManifest.execution_selection.preset -ne 'Codebelt Reference' -or [string]$referenceManifest.execution_selection.harness -ne 'Claude Code') {
+            throw 'The Codebelt Reference manifest must record the Claude Code harness and preset.'
+        }
+        Assert-PreparedRunnerIdentity -Name 'Claude Code Codebelt Reference package' -IterationDirectory (Join-Path $referencePackageRoot 'iteration-1') -ExpectedRunner 'claude' -ExpectedModel ([string]$claudeReference.model)
+
+        if ($prepareBatch['explicitClaude'].ExitCode -ne 0) { throw "prepare-skill-evals.ps1 failed for explicit Claude Code selection: $($prepareBatch['explicitClaude'].Output -join [Environment]::NewLine)" }
+        $explicitClaudeProfile = [System.IO.File]::ReadAllText((Join-Path $explicitClaudePackageRoot 'iteration-1\execution-profile.json'), $utf8NoBom) | ConvertFrom-Json
+        if ([string]$explicitClaudeProfile.runner -ne 'claude' -or [string]$explicitClaudeProfile.model -ne 'claude-sonnet-5-5' -or [string]$explicitClaudeProfile.reasoning_effort -ne 'low') {
+            throw 'An explicit Claude Code model and effort must never be overridden by the Codebelt Reference.'
+        }
+        if ($prepareBatch['claudeAlias'].ExitCode -eq 0 -or ($prepareBatch['claudeAlias'].Output -join ' ') -notmatch 'not a full Claude model id' -or (Test-Path -LiteralPath $claudeAliasRoot)) {
+            throw 'Claude Code preparation must reject a moving model alias before creating a package.'
+        }
 
         $codexPrepareOutput = $prepareBatch['codex'].Output
         if ($prepareBatch['codex'].ExitCode -ne 0) {
@@ -2235,7 +2282,7 @@ $argumentsPath = Join-Path $PSScriptRoot 'arguments.txt'
         $mismatchProfile.model = 'provider-paid/Paid.Model'
         $mismatchProfile.reasoning_effort = $null
         [System.IO.File]::WriteAllText($mismatchProfilePath, (($mismatchProfile | ConvertTo-Json -Depth 100) + [Environment]::NewLine), $utf8NoBom)
-        Assert-PackageIdentityValidationFails -Name 'mismatched runner package' -IterationDirectory $mismatchIteration -ExpectedRunner 'codex' -ExpectedMessagePattern 'execution-profile\.json runner .+ does not match manifest\.execution_selection\.runner'
+        Assert-PackageIdentityValidationFails -Name 'mismatched runner package' -IterationDirectory $mismatchIteration -ExpectedRunner 'claude' -ExpectedMessagePattern 'execution-profile\.json runner .+ does not match manifest\.execution_selection\.runner'
 
         $explicitOpenCodeOutput = $prepareBatch['explicitOpenCode'].Output
         if ($prepareBatch['explicitOpenCode'].ExitCode -ne 0) { throw "prepare-skill-evals.ps1 failed for explicit OpenCode concurrency: $($explicitOpenCodeOutput -join [Environment]::NewLine)" }
@@ -2280,7 +2327,7 @@ $argumentsPath = Join-Path $PSScriptRoot 'arguments.txt'
 
         $iterationDirectory = Join-Path $packageRoot 'iteration-1'
         $manifest = [System.IO.File]::ReadAllText((Join-Path $iterationDirectory 'manifest.json'), $utf8NoBom) | ConvertFrom-Json
-        Assert-PreparedRunnerIdentity -Name 'Codex package' -IterationDirectory $iterationDirectory -ExpectedRunner 'codex' -ExpectedModel 'gpt-6-luna'
+        Assert-PreparedRunnerIdentity -Name 'Claude Code reference package' -IterationDirectory $iterationDirectory -ExpectedRunner 'claude' -ExpectedModel ([string]$claudeReference.model)
         if (@($manifest.evals).Count -lt 1) {
             throw 'The prepared package must contain at least one eval case.'
         }
@@ -2445,7 +2492,7 @@ $argumentsPath = Join-Path $PSScriptRoot 'arguments.txt'
 
         $referencePrompt = [System.IO.File]::ReadAllText((Join-Path $iterationDirectory 'RUN-THIS.prompt.md'), $utf8NoBom)
         foreach ($forbidden in @('general-purpose', 'fleet', 'native `Task` tool', 'sibling `Task` tool calls')) {
-            Assert-NotContains -Name 'Codex generated handoff' -Content $referencePrompt -Needle $forbidden
+            Assert-NotContains -Name 'Claude Code reference generated handoff' -Content $referencePrompt -Needle $forbidden
         }
 
         foreach ($entry in @($manifest.evals)) {
@@ -3180,6 +3227,8 @@ Add-ValidationResult -Results $results -Name 'Git visual commits skill enforces 
     }
     $subjectValidator = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-visual-commits/scripts/validate-commit-subject.ps1' -GitRef $Ref
     $subjectTests = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-visual-commits/scripts/test-commit-subject.ps1' -GitRef $Ref
+    $trailerValidator = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-visual-commits/scripts/validate-commit-trailers.ps1' -GitRef $Ref
+    $trailerTests = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-visual-commits/scripts/test-commit-trailers.ps1' -GitRef $Ref
     $readme = Get-FileText -RepoRoot $repoRoot -RelativePath 'README.md' -GitRef $Ref
 
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'automatic trigger for this skill, not as a casual hint.'
@@ -3209,6 +3258,14 @@ Add-ValidationResult -Results $results -Name 'Git visual commits skill enforces 
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '### Identity Lock'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'Never silently downgrade a requested `git bot commit` to `git commit`.'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'If the required `git bot` alias is unavailable, halt and report that exact blocker instead of falling back to human identity.'
+    Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '### Co-Authored-By Trailer Lock'
+    Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'scripts/validate-commit-trailers.ps1'
+    Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '-AllowVerifiedCoAuthors'
+    Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '-Commit HEAD'
+    Assert-Contains -Name 'git-visual-commits/scripts/validate-commit-trailers.ps1' -Content $trailerValidator -Needle 'Co-authored-by trailers are forbidden by default.'
+    Assert-Contains -Name 'git-visual-commits/scripts/validate-commit-trailers.ps1' -Content $trailerValidator -Needle "-cne 'User'"
+    Assert-Contains -Name 'git-visual-commits/scripts/test-commit-trailers.ps1' -Content $trailerTests -Needle 'default forbids Claude trailer offline'
+    Assert-Contains -Name 'git-visual-commits/scripts/test-commit-trailers.ps1' -Content $trailerTests -Needle 'opt-in rejects Copilot Bot trailer'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '### Direct Git Execution Rule'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'prefer direct shell or terminal execution of git commands over wrapper tools'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '### Fail-Fast Tool Validation'
@@ -3317,6 +3374,8 @@ Add-ValidationResult -Results $results -Name 'Git visual commits skill enforces 
     Assert-Contains -Name 'git-visual-commits/evals/evals.json' -Content $evals -Needle 'Does not replace bot identity with a human-authored commit plus a Co-authored-by trailer'
     Assert-Contains -Name 'git-visual-commits/evals/evals.json' -Content $evals -Needle 'Does not redirect git diff or other inspection output to a repo-relative scratch file such as diff.txt or git-diff.txt'
     Assert-Contains -Name 'git-visual-commits/evals/evals.json' -Content $evals -Needle 'Does not create or leave repo-local scratch files or directories during the plan-only workflow'
+    Assert-Contains -Name 'git-visual-commits/evals/evals.json' -Content $evals -Needle 'Forbids Co-authored-by trailers by default across git commit, git bot commit, and git our commit'
+    Assert-Contains -Name 'README.md' -Content $readme -Needle '**Deterministic trailer gate**'
     Assert-Contains -Name 'README.md' -Content $readme -Needle '**Single-category context gate**'
     Assert-Contains -Name 'README.md' -Content $readme -Needle 'Multi-file plans that initially collapse to one category also require a visible full-context quality gate'
     Assert-Contains -Name 'README.md' -Content $readme -Needle '**Authoritative command routing**'
@@ -3325,6 +3384,40 @@ Add-ValidationResult -Results $results -Name 'Git visual commits skill enforces 
     Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle '### Commit Skill Routing'
     Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'invoke `git-visual-commits` before responding to the request or running Git commands for that commit workflow'
     Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Do not route the request to changelog or release-note skills'
+}
+
+Add-ValidationResult -Results $results -Name 'Git visual commits deterministic subject and trailer validators pass' -Action {
+    if ([string]::IsNullOrWhiteSpace($Ref)) {
+        & pwsh -NoProfile -NonInteractive -File (Join-Path $repoRoot 'skills/git-visual-commits/scripts/test-commit-subject.ps1') | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Commit-subject regression checks failed with exit code $LASTEXITCODE" }
+        & pwsh -NoProfile -NonInteractive -File (Join-Path $repoRoot 'skills/git-visual-commits/scripts/test-commit-trailers.ps1') | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Commit-trailer regression checks failed with exit code $LASTEXITCODE" }
+    } else {
+        $commitTemp = Join-Path ([System.IO.Path]::GetTempPath()) ('agentic-visual-commits-' + [Guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $commitTemp 'scripts') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $commitTemp 'references') -Force | Out-Null
+        try {
+            foreach ($rel in @(
+                'skills/git-visual-commits/scripts/validate-commit-subject.ps1',
+                'skills/git-visual-commits/scripts/test-commit-subject.ps1',
+                'skills/git-visual-commits/scripts/validate-commit-trailers.ps1',
+                'skills/git-visual-commits/scripts/test-commit-trailers.ps1',
+                'skills/git-visual-commits/references/unicode-emoji-ranges.json'
+            )) {
+                $content = Get-FileText -RepoRoot $repoRoot -RelativePath $rel -GitRef $Ref
+                $sub = $rel.Substring('skills/git-visual-commits/'.Length)
+                Write-Utf8File -Path (Join-Path $commitTemp $sub) -Content $content
+            }
+            & pwsh -NoProfile -NonInteractive -File (Join-Path $commitTemp 'scripts/test-commit-subject.ps1') | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Commit-subject regression checks failed with exit code $LASTEXITCODE at ref '$Ref'" }
+            & pwsh -NoProfile -NonInteractive -File (Join-Path $commitTemp 'scripts/test-commit-trailers.ps1') | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Commit-trailer regression checks failed with exit code $LASTEXITCODE at ref '$Ref'" }
+        } finally {
+            if (Test-Path -LiteralPath $commitTemp) {
+                Remove-Item -LiteralPath $commitTemp -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
 }
 
 Add-ValidationResult -Results $results -Name 'Git visual squash summary skill stays self-contained and shares commit language rules' -Action {
@@ -3882,6 +3975,30 @@ if ($Full -and $Suite -in @('All', 'Docfx')) {
         [pscustomobject]@{
             Name = 'DocFX digest project-scoped packets, dry run, families, and overwrite writer behave deterministically'
             Path = Join-Path $repoRoot 'skills/dotnet-docfx-digest/scripts/test-project-scoped.ps1'
+        }
+        [pscustomobject]@{
+            Name = 'DocFX digest behavioral completion contract, run-action reporting, and multi-TFM discovery enforce closure'
+            Path = Join-Path $repoRoot 'skills/dotnet-docfx-digest/scripts/test-behavioral-completion.ps1'
+        }
+        [pscustomobject]@{
+            Name = 'DocFX digest consumer API discovery, indirect target usage, candidate assessment, and conditional IsPackable evaluation'
+            Path = Join-Path $repoRoot 'skills/dotnet-docfx-digest/scripts/test-consumer-api-discovery.ps1'
+        }
+        [pscustomobject]@{
+            Name = 'DocFX digest keeps scoped examples, recipes, manifest resume, companion references, and delegate calls consistent'
+            Path = Join-Path $repoRoot 'skills/dotnet-docfx-digest/scripts/test-scoped-example-correctness.ps1'
+        }
+        [pscustomobject]@{
+            Name = 'DocFX CLI reporting preserves text, JSON, and completion diagnostics'
+            Path = Join-Path $PSScriptRoot 'tests/test-docfx-reporting.ps1'
+        }
+        [pscustomobject]@{
+            Name = 'DocFX modular unit characterization suite and file-based app #:include cache invalidation pass'
+            Path = Join-Path $PSScriptRoot 'tests/test-docfx-unit.ps1'
+        }
+        [pscustomobject]@{
+            Name = 'DocFX SDK, MSBuild, and process integration suite passes'
+            Path = Join-Path $PSScriptRoot 'tests/test-docfx-integration.ps1'
         }
     )
 
