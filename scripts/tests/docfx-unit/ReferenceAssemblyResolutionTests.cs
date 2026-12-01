@@ -128,14 +128,19 @@ internal static class ReferenceAssemblyResolutionTests
         ApiDiscoveryTarget.Call(h, "AddDotNetPackResolverPaths", Path.Combine(pathRoot, "a", "b"), "net10.0", emptySet);
         h.Equal(0, emptySet.Count, "shallow runtimeDir with null dotnetRoot returns early");
 
-        // Existing depth-1 directory (e.g. C:\Users or /home) yields null dotnetRoot in AddDotNetRuntimeAndPackResolverPaths.
-        var usersParent = Path.GetDirectoryName(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
-        if (!string.IsNullOrEmpty(usersParent) && Directory.Exists(usersParent))
+        // A depth-one directory exercises the fallback without assuming the user's home has a parent below the root.
+        var shallowRuntime = new DirectoryInfo(root);
+        while (shallowRuntime.Parent?.Parent is not null)
         {
-            var shallowList = new List<string>();
-            ApiDiscoveryTarget.Call(h, "AddDotNetRuntimeAndPackResolverPaths", usersParent, "net10.0", (Action<string>)shallowList.Add);
-            h.True(shallowList is not null, "shallow runtimeDir with null dotnetRoot skips shared runtime lookup");
+            shallowRuntime = shallowRuntime.Parent;
         }
+
+        var shallowPaths = new List<string>();
+        ApiDiscoveryTarget.Call(h, "AddDotNetRuntimeAndPackResolverPaths", shallowRuntime.FullName,
+            "net10.0", (Action<string>)shallowPaths.Add);
+        var hostDlls = Directory.GetFiles(shallowRuntime.FullName, "*.dll");
+        h.Equal(string.Join("|", hostDlls.Order(StringComparer.Ordinal)), string.Join("|", shallowPaths.Order(StringComparer.Ordinal)),
+            "a shallow runtime directory supplies only its own DLLs when no SDK root can be inferred");
 
         // No packs directory and no matching shared runtime.
         var bareDotnet = Path.Combine(root, "dotnet-bare");
@@ -154,7 +159,6 @@ internal static class ReferenceAssemblyResolutionTests
         ApiDiscoveryTarget.Call(h, "AddDotNetPackResolverPaths", hostRuntime, " -windows", bareSet);
         h.Equal(0, bareSet.Count, "whitespace base TFM before dash is ignored");
 
-        // Also cover null dotnetRoot in AddDotNetRuntimeAndPackResolverPaths (use shallow dir inside pathRoot -> Wait: pathRoot has files, skip scanning C:\! Use bareRuntime with null framework instead).
         var nullFwList = new List<string>();
         ApiDiscoveryTarget.Call(h, "AddDotNetRuntimeAndPackResolverPaths", bareRuntime, null, (Action<string>)nullFwList.Add);
         h.Equal(1, nullFwList.Count, "null framework skips target shared runtime lookup");
