@@ -829,6 +829,12 @@ skills/
       files/          # Optional — eval fixture inputs referenced by evals/evals.json files[]
 ```
 
+## Code Review
+
+Pull requests in this project are reviewed with help from Greptile, which provides free AI code reviews to eligible open-source projects.
+
+[![Greptile: The War on Bugs](https://www.greptile.com/badge.svg)](https://www.greptile.com/?utm_source=oss_badge&utm_medium=readme&utm_campaign=greptile_for_open_source)
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how to add a new skill or improve an existing one.
