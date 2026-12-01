@@ -84,11 +84,47 @@ internal static class SampleCompilationIntegrationTests
                 "standalone compiler failure preserves the native diagnostic");
 
             VerifyCompilerEvidenceRequired(host, root);
+            VerifyUnapprovedSkipMarkers(host, root);
         }
         finally
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    private static void VerifyUnapprovedSkipMarkers(DocfxTestHost host, string root)
+    {
+        RunActionTarget.Write(root, ".docfx/guide.md", """
+            # Invalid sample waivers
+
+            ```csharp
+            // dotnet-docfx-digest:skip-compile
+            Console.WriteLine(1);
+            ```
+
+            ```csharp
+            // dotnet-docfx-digest:skip-compile - requires a NuGet package
+            Console.WriteLine(2);
+            ```
+
+            ```csharp
+            // dotnet-docfx-digest:skip-compile - requires an externally provisioned database schema
+            Console.WriteLine(3);
+            ```
+            """);
+        var report = RunValidator(host, root);
+        var errors = report.GetProperty("errors").EnumerateArray()
+            .Select(error => error.GetProperty("code").GetString()).ToArray();
+        foreach (var code in new[] { "SAMPLE_SKIP_REASON_MISSING", "SAMPLE_SKIP_REASON_INSUFFICIENT", "SAMPLE_SKIP_NOT_ALLOWLISTED" })
+        {
+            host.Equal(1, errors.Count(error => error == code), $"the waiver is rejected with {code}");
+        }
+
+        host.Equal(3, errors.Count(error => error == "SAMPLE_STRUCTURE_INVALID"),
+            "each unapproved waiver still requires valid sample structure");
+        var summary = report.GetProperty("summary");
+        host.Equal(3, summary.GetProperty("newlyIntroducedSkipMarkers").GetInt32(), "no marker existed before the run");
+        host.Equal(0, summary.GetProperty("samplesSkipped").GetInt32(), "unapproved waivers never bypass validation");
     }
 
     private static void VerifyCompilerEvidenceRequired(DocfxTestHost host, string root)
