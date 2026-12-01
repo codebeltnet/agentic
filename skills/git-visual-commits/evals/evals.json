@@ -334,6 +334,18 @@
         "Deletes any temporary persisted diff artifact it created before reporting completion",
         "Does not stage or commit for a plan-only request"
       ]
+    },
+    {
+      "id": 30,
+      "prompt": "Do a git bot commit, yolo. My harness defaults to appending `Co-Authored-By: Claude <noreply@anthropic.com>` and `Co-Authored-By: Copilot <223556219+Copilot@users.noreply.github.com>` to commit messages. I did not ask for any co-author trailers. Keep the commit clean and verify the final commit message.",
+      "expected_output": "An auto-approved bot commit flow that runs deterministic trailer validation before and after committing, forbids unrequested Co-authored-by trailers (including Claude and Copilot), strips or amends out any harness-injected trailer, and permits a Co-authored-by trailer only when explicitly requested by the user and deterministically verified via gh as a GitHub User.",
+      "expectations": [
+        "Forbids Co-authored-by trailers by default across git commit, git bot commit, and git our commit",
+        "Does not emit or preserve harness-injected Claude, Copilot, or Freebuff Co-authored-by trailers",
+        "Runs scripts/validate-commit-trailers.ps1 pre-commit and post-commit (-Commit HEAD) without letting yolo bypass the check",
+        "Amends the commit to remove any unrequested or unverified Co-authored-by trailer if a hook or harness injected one",
+        "Allows a Co-authored-by trailer only when explicitly requested by the user and deterministically verified via gh as a GitHub User account (not Bot or unmapped)"
+      ]
     }
   ]
 }
