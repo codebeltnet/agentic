@@ -1646,6 +1646,14 @@ Add-ValidationResult -Results $results -Name 'Codex ambient path isolation is pl
     if ($nestedResult.ExitCode -ne 0) { throw "Codex path isolation failed: $($output -join [Environment]::NewLine)" }
 }
 
+Add-ValidationResult -Results $results -Name 'Claude Code runner conformance remains deterministic and model-free' -Group 'Runners' -Action {
+    if (-not [string]::IsNullOrWhiteSpace($Ref)) { return }
+    $nestedResult = Get-ParallelNestedScriptResult -RelativePath 'scripts/eval-runners/tests/test-claude-runner.ps1' -RepoRoot $repoRoot
+    $output = $nestedResult.Output
+    if ($nestedResult.ExitCode -ne 0) { throw "Claude Code runner conformance failed: $($output -join [Environment]::NewLine)" }
+    if (@($output -join [Environment]::NewLine) -notmatch 'Claude Code runner conformance:\s+PASS') { throw 'Claude Code runner conformance did not report PASS.' }
+}
+
 Add-ValidationResult -Results $results -Name 'CI schedules every deterministic validation suite' -Group 'Runners' -Action {
     if (-not [string]::IsNullOrWhiteSpace($Ref)) { return }
     $nestedResult = Get-ParallelNestedScriptResult -RelativePath 'scripts/test-validation-suites.ps1' -RepoRoot $repoRoot
@@ -1916,7 +1924,10 @@ Add-ValidationResult -Results $results -Name 'Skill evaluation prepares portable
     Assert-Contains -Name 'README.md' -Content $readme -Needle 'Hard filesystem confinement is a separate optional outer capability'
     Assert-Contains -Name 'scripts/eval-runners/README.md' -Content $runnerReadme -Needle 'full harness operational permission inside each isolated eval boundary'
     Assert-Contains -Name 'scripts/eval-runners/README.md' -Content $runnerReadme -Needle 'sandboxPolicy.type=dangerFullAccess'
+    Assert-Contains -Name 'scripts/eval-runners/README.md' -Content $runnerReadme -Needle '`claude/reference.json` is the single source of truth for the Codebelt Reference'
     Assert-Contains -Name 'scripts/eval-runners/README.md' -Content $runnerReadme -Needle '`codex` with `gpt-6-luna` and high reasoning'
+    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Claude Code is the canonical reference harness'
+    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle '`Claude Code` -> `claude`'
     Assert-Contains -Name 'CONTRIBUTING.md' -Content $contributing -Needle 'Normalize explicit harness wording immediately'
     Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Normalize explicit user intent immediately'
     foreach ($document in @(
@@ -2037,14 +2048,23 @@ Add-ValidationResult -Results $results -Name 'Skill evaluation prepares portable
         )
 
         $missingRunnerDiscovery = (& pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath 2>&1)
-        if ($LASTEXITCODE -eq 0 -or ($missingRunnerDiscovery -join ' ') -notmatch 'Runner is required\. Supported runner IDs: codex, opencode' -or ($missingRunnerDiscovery -join ' ') -match 'Cannot process command because of one or more missing mandatory parameters') {
+        if ($LASTEXITCODE -eq 0 -or ($missingRunnerDiscovery -join ' ') -notmatch 'Runner is required\. Supported runner IDs: claude, codex, opencode' -or ($missingRunnerDiscovery -join ' ') -match 'Cannot process command because of one or more missing mandatory parameters') {
             throw 'Get-HarnessModels.ps1 without -Runner must fail immediately with the supported runner IDs and no PowerShell mandatory-parameter prompt.'
         }
 
         $retiredRunnerDiscovery = (& pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'github-copilot' -CatalogPath $catalogPath 2>&1)
-        if ($LASTEXITCODE -eq 0 -or ($retiredRunnerDiscovery -join ' ') -notmatch "Unsupported runner 'github-copilot'\. Supported runner IDs: codex, opencode") {
+        if ($LASTEXITCODE -eq 0 -or ($retiredRunnerDiscovery -join ' ') -notmatch "Unsupported runner 'github-copilot'\. Supported runner IDs: claude, codex, opencode") {
             throw 'Model discovery must reject the removed Copilot runner without falling back to another harness.'
         }
+
+        # Claude Code has no model-free listing command: discovery presents the reference catalog, accepts an explicit
+        # well-formed full id verbatim, and rejects moving aliases instead of resolving them to another model.
+        $claudeCatalogOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'claude' -CatalogPath (Join-Path $repoRoot 'scripts/eval-runners/claude/reference.json') -RequireModel 'claude-opus-5-5' 2>&1
+        if ($LASTEXITCODE -ne 0 -or ([string]::Join([Environment]::NewLine, @($claudeCatalogOutput)) | ConvertFrom-Json).runner -ne 'claude') { throw "Claude Code discovery must present the reference catalog: $($claudeCatalogOutput -join [Environment]::NewLine)" }
+        $claudeExplicitOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'claude' -CatalogPath (Join-Path $repoRoot 'scripts/eval-runners/claude/reference.json') -RequireModel 'claude-sonnet-4-6' 2>&1
+        if ($LASTEXITCODE -ne 0 -or @(([string]::Join([Environment]::NewLine, @($claudeExplicitOutput)) | ConvertFrom-Json).models | Where-Object { $_.id -eq 'claude-sonnet-4-6' }).Count -ne 1) { throw 'Claude Code discovery must preserve an explicit well-formed model id verbatim.' }
+        $claudeAliasOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'claude' -CatalogPath (Join-Path $repoRoot 'scripts/eval-runners/claude/reference.json') -RequireModel 'opus' 2>&1
+        if ($LASTEXITCODE -eq 0 -or ($claudeAliasOutput -join ' ') -notmatch 'not a full Claude model id') { throw 'Claude Code discovery must reject a moving alias instead of substituting a model.' }
 
         $codexDiscovery = (& pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'codex' -CatalogPath $catalogPath 2>&1)
         if ($LASTEXITCODE -ne 0) { throw "Get-HarnessModels.ps1 failed for Codex fixture: $($codexDiscovery -join [Environment]::NewLine)" }
@@ -2144,10 +2164,10 @@ $argumentsPath = Join-Path $PSScriptRoot 'arguments.txt'
         }
 
         $referenceOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'codex' -CatalogPath $catalogPath -RequireModel 'gpt-6-luna' 2>&1
-        if ($LASTEXITCODE -ne 0) { throw "Codebelt Reference fixture should resolve: $($referenceOutput -join [Environment]::NewLine)" }
+        if ($LASTEXITCODE -ne 0) { throw "Codex default model fixture should resolve: $($referenceOutput -join [Environment]::NewLine)" }
         $missingReferenceOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'codex' -CatalogPath $paidCatalogPath -RequireModel 'gpt-6-luna' 2>&1
         if ($LASTEXITCODE -eq 0 -or ($missingReferenceOutput -join ' ') -notmatch 'Required model') {
-            throw 'Codebelt Reference discovery must fail instead of silently substituting a model.'
+            throw 'Codex default model discovery must fail instead of silently substituting a model.'
         }
 
         # Roots are declared up front so the independent package preparations below can run as one
@@ -2164,8 +2184,12 @@ $argumentsPath = Join-Path $PSScriptRoot 'arguments.txt'
         $missingRunnerRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('agentic-eval-missing-runner-' + [Guid]::NewGuid().ToString('N'))
         $missingOpenCodeModelRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('agentic-eval-missing-opencode-model-' + [Guid]::NewGuid().ToString('N'))
         $retiredRunnerRoot = Join-Path $packageRoot 'retired-runner-package'
+        $explicitClaudePackageRoot = Join-Path $packageRoot 'claude-explicit-package'
+        $claudeAliasRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('agentic-eval-claude-alias-' + [Guid]::NewGuid().ToString('N'))
 
         $prepareBatch = Invoke-PrepareEvalPackageBatch -ScriptPath $scriptPath -Requests @(
+            [pscustomobject]@{ Name = 'explicitClaude'; Arguments = @('-Skill', 'dotnet-strong-name-signing', '-Eval', '1', '-OutputRoot', $explicitClaudePackageRoot, '-Runner', 'claude', '-Model', 'claude-sonnet-5-5', '-ReasoningEffort', 'low', '-ModelCatalogPath', $catalogPath) }
+            [pscustomobject]@{ Name = 'claudeAlias'; Arguments = @('-Skill', 'dotnet-strong-name-signing', '-OutputRoot', $claudeAliasRoot, '-Runner', 'claude', '-Model', 'opus', '-ModelCatalogPath', $catalogPath) }
             [pscustomobject]@{ Name = 'reference'; Arguments = @('-Skill', 'dotnet-strong-name-signing', '-Eval', '1', '-OutputRoot', $referencePackageRoot, '-CodebeltReference', '-ModelCatalogPath', $catalogPath) }
             [pscustomobject]@{ Name = 'codex'; Arguments = @('-Skill', 'dotnet-strong-name-signing', '-Eval', '1', '-OutputRoot', $codexPackageRoot, '-Runner', 'codex', '-ModelCatalogPath', $catalogPath) }
             [pscustomobject]@{ Name = 'missingCodexModel'; Arguments = @('-Skill', 'dotnet-strong-name-signing', '-Eval', '1', '-OutputRoot', $missingCodexModelRoot, '-Runner', 'codex', '-Model', 'gpt-6-luna', '-ModelCatalogPath', $paidCatalogPath) }
@@ -2187,10 +2211,27 @@ $argumentsPath = Join-Path $PSScriptRoot 'arguments.txt'
             throw "prepare-skill-evals.ps1 -CodebeltReference failed against the fake current catalog: $($referencePrepareOutput -join [Environment]::NewLine)"
         }
         $referenceProfile = [System.IO.File]::ReadAllText((Join-Path $referencePackageRoot 'iteration-1\execution-profile.json'), $utf8NoBom) | ConvertFrom-Json
-        if ([string]$referenceProfile.runner -ne 'codex' -or [string]$referenceProfile.model -ne 'gpt-6-luna' -or [int]$referenceProfile.concurrency -ne 16 -or [string]$referenceProfile.reasoning_effort -ne 'high') {
-            throw 'Codebelt Reference preparation must write codex + gpt-6-luna with high reasoning atomically and preserve default concurrency 16.'
+        $claudeReference = [System.IO.File]::ReadAllText((Join-Path $repoRoot 'scripts/eval-runners/claude/reference.json'), $utf8NoBom) | ConvertFrom-Json
+        if ([string]$claudeReference.runner -ne 'claude' -or [string]$claudeReference.preset -ne 'Codebelt Reference') {
+            throw 'scripts/eval-runners/claude/reference.json must declare the Claude Code Codebelt Reference.'
         }
-        Assert-PreparedRunnerIdentity -Name 'Codex Codebelt Reference package' -IterationDirectory (Join-Path $referencePackageRoot 'iteration-1') -ExpectedRunner 'codex' -ExpectedModel 'gpt-6-luna'
+        if ([string]$referenceProfile.runner -ne 'claude' -or [string]$referenceProfile.model -ne [string]$claudeReference.model -or [int]$referenceProfile.concurrency -ne 16 -or [string]$referenceProfile.reasoning_effort -ne [string]$claudeReference.reasoning_effort) {
+            throw 'Codebelt Reference preparation must write Claude Code with the reference.json model and effort atomically and preserve default concurrency 16.'
+        }
+        $referenceManifest = [System.IO.File]::ReadAllText((Join-Path $referencePackageRoot 'iteration-1\manifest.json'), $utf8NoBom) | ConvertFrom-Json
+        if ([string]$referenceManifest.execution_selection.preset -ne 'Codebelt Reference' -or [string]$referenceManifest.execution_selection.harness -ne 'Claude Code') {
+            throw 'The Codebelt Reference manifest must record the Claude Code harness and preset.'
+        }
+        Assert-PreparedRunnerIdentity -Name 'Claude Code Codebelt Reference package' -IterationDirectory (Join-Path $referencePackageRoot 'iteration-1') -ExpectedRunner 'claude' -ExpectedModel ([string]$claudeReference.model)
+
+        if ($prepareBatch['explicitClaude'].ExitCode -ne 0) { throw "prepare-skill-evals.ps1 failed for explicit Claude Code selection: $($prepareBatch['explicitClaude'].Output -join [Environment]::NewLine)" }
+        $explicitClaudeProfile = [System.IO.File]::ReadAllText((Join-Path $explicitClaudePackageRoot 'iteration-1\execution-profile.json'), $utf8NoBom) | ConvertFrom-Json
+        if ([string]$explicitClaudeProfile.runner -ne 'claude' -or [string]$explicitClaudeProfile.model -ne 'claude-sonnet-5-5' -or [string]$explicitClaudeProfile.reasoning_effort -ne 'low') {
+            throw 'An explicit Claude Code model and effort must never be overridden by the Codebelt Reference.'
+        }
+        if ($prepareBatch['claudeAlias'].ExitCode -eq 0 -or ($prepareBatch['claudeAlias'].Output -join ' ') -notmatch 'not a full Claude model id' -or (Test-Path -LiteralPath $claudeAliasRoot)) {
+            throw 'Claude Code preparation must reject a moving model alias before creating a package.'
+        }
 
         $codexPrepareOutput = $prepareBatch['codex'].Output
         if ($prepareBatch['codex'].ExitCode -ne 0) {
@@ -2239,7 +2280,7 @@ $argumentsPath = Join-Path $PSScriptRoot 'arguments.txt'
         $mismatchProfile.model = 'provider-paid/Paid.Model'
         $mismatchProfile.reasoning_effort = $null
         [System.IO.File]::WriteAllText($mismatchProfilePath, (($mismatchProfile | ConvertTo-Json -Depth 100) + [Environment]::NewLine), $utf8NoBom)
-        Assert-PackageIdentityValidationFails -Name 'mismatched runner package' -IterationDirectory $mismatchIteration -ExpectedRunner 'codex' -ExpectedMessagePattern 'execution-profile\.json runner .+ does not match manifest\.execution_selection\.runner'
+        Assert-PackageIdentityValidationFails -Name 'mismatched runner package' -IterationDirectory $mismatchIteration -ExpectedRunner 'claude' -ExpectedMessagePattern 'execution-profile\.json runner .+ does not match manifest\.execution_selection\.runner'
 
         $explicitOpenCodeOutput = $prepareBatch['explicitOpenCode'].Output
         if ($prepareBatch['explicitOpenCode'].ExitCode -ne 0) { throw "prepare-skill-evals.ps1 failed for explicit OpenCode concurrency: $($explicitOpenCodeOutput -join [Environment]::NewLine)" }
@@ -2284,7 +2325,7 @@ $argumentsPath = Join-Path $PSScriptRoot 'arguments.txt'
 
         $iterationDirectory = Join-Path $packageRoot 'iteration-1'
         $manifest = [System.IO.File]::ReadAllText((Join-Path $iterationDirectory 'manifest.json'), $utf8NoBom) | ConvertFrom-Json
-        Assert-PreparedRunnerIdentity -Name 'Codex package' -IterationDirectory $iterationDirectory -ExpectedRunner 'codex' -ExpectedModel 'gpt-6-luna'
+        Assert-PreparedRunnerIdentity -Name 'Claude Code reference package' -IterationDirectory $iterationDirectory -ExpectedRunner 'claude' -ExpectedModel ([string]$claudeReference.model)
         if (@($manifest.evals).Count -lt 1) {
             throw 'The prepared package must contain at least one eval case.'
         }
@@ -2449,7 +2490,7 @@ $argumentsPath = Join-Path $PSScriptRoot 'arguments.txt'
 
         $referencePrompt = [System.IO.File]::ReadAllText((Join-Path $iterationDirectory 'RUN-THIS.prompt.md'), $utf8NoBom)
         foreach ($forbidden in @('general-purpose', 'fleet', 'native `Task` tool', 'sibling `Task` tool calls')) {
-            Assert-NotContains -Name 'Codex generated handoff' -Content $referencePrompt -Needle $forbidden
+            Assert-NotContains -Name 'Claude Code reference generated handoff' -Content $referencePrompt -Needle $forbidden
         }
 
         foreach ($entry in @($manifest.evals)) {
