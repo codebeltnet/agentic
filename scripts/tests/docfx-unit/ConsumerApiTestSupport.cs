@@ -224,17 +224,13 @@ internal static class ConsumerApiTestTarget
     public static Type ProjectInfoType(DocfxTestHost h) =>
         h.Assembly.GetType("ProjectInfo") ?? h.NestedType("DocfxValidator", "ProjectInfo");
 
-    // Creates a session with the validator's pack resolver. Wave 5 removed the ReadProject and
-    // EnumerateProjectSourceFiles callbacks (5-parameter constructor); earlier builds take all three (7 parameters).
     public static object CreateSession(DocfxTestHost h, string repoRoot, IList libraryProjects, IDictionary namespaceProjects, string? preferredFramework = null)
     {
-        var packMethod = h.Type("DocfxValidator").GetMethod("AddDotNetPackResolverPaths", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!;
-        return CreateSession(h, repoRoot, libraryProjects, namespaceProjects, preferredFramework,
-            (Action<string, string?, HashSet<string>>)Delegate.CreateDelegate(typeof(Action<string, string?, HashSet<string>>), packMethod));
+        return CreateSession(h, repoRoot, libraryProjects, namespaceProjects, preferredFramework, packResolver: null);
     }
 
     public static object CreateSession(DocfxTestHost h, string repoRoot, IList libraryProjects, IDictionary namespaceProjects, string? preferredFramework,
-        Action<string, string?, HashSet<string>> packResolver)
+        Action<string, string?, HashSet<string>>? packResolver)
     {
         var sessionType = SessionType(h);
         var ctors = sessionType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);

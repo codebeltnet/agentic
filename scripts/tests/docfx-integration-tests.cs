@@ -3,8 +3,13 @@
 #:property Nullable=enable
 #:property LangVersion=latest
 #:property PublishAot=false
+#:include docfx-unit/ApiDiscoveryTestSupport.cs
+#:include docfx-unit/ConsumerApiTestSupport.cs
 #:include docfx-unit/DocfxTestHost.cs
 #:include docfx-unit/ProcessTestSupport.cs
+#:include docfx-unit/RunActionTestSupport.cs
+#:include docfx-unit/ScopeTestSupport.cs
+#:include docfx-integration/ApiModelIntegrationTests.cs
 #:include docfx-integration/ProcessIntegrationTests.cs
 
 using System.Globalization;
@@ -23,6 +28,7 @@ var app = Assembly.LoadFrom(Path.GetFullPath(args[0]));
 var host = new DocfxTestHost(app);
 
 host.RunSuite("ProcessIntegration", ProcessIntegrationTests.Run);
+host.RunSuite("ApiModelIntegration", ApiModelIntegrationTests.Run);
 
 Console.WriteLine($"DocFX integration tests passed ({host.Assertions} assertions across {host.Suites} suite(s)).");
 return 0;

@@ -3,6 +3,8 @@
 #:property Nullable=enable
 #:property LangVersion=latest
 #:property PublishAot=false
+#:include docfx-unit/ApiDiscoveryTestSupport.cs
+#:include docfx-unit/ApiModelDiscoveryTests.cs
 #:include docfx-unit/ApiNamingAndYamlTests.cs
 #:include docfx-unit/BehavioralEvidenceTests.cs
 #:include docfx-unit/BehavioralInventoryTests.cs
@@ -20,9 +22,11 @@
 #:include docfx-unit/MarkdownParsingTests.cs
 #:include docfx-unit/MsBuildProjectEvaluationTests.cs
 #:include docfx-unit/NamespaceAndXrefValidationTests.cs
+#:include docfx-unit/NoBuildApiDiscoveryTests.cs
 #:include docfx-unit/ProcessExecutionTests.cs
 #:include docfx-unit/ProcessTestSupport.cs
 #:include docfx-unit/ProjectInputsTests.cs
+#:include docfx-unit/ReferenceAssemblyResolutionTests.cs
 #:include docfx-unit/ReportModelsTests.cs
 #:include docfx-unit/RunActionClassificationTests.cs
 #:include docfx-unit/RunActionDependenciesTests.cs
@@ -78,6 +82,9 @@ host.RunSuite("GenericArityFamilies", GenericArityFamilyTests.Run);
 host.RunSuite("SymbolOwnership", SymbolOwnershipTests.Run);
 host.RunSuite("ScopeReporting", ScopeReportingTests.Run);
 host.RunSuite("ProcessExecution", ProcessExecutionTests.Run);
+host.RunSuite("ReferenceAssemblyResolution", ReferenceAssemblyResolutionTests.Run);
+host.RunSuite("NoBuildApiDiscovery", NoBuildApiDiscoveryTests.Run);
+host.RunSuite("ApiModelDiscovery", ApiModelDiscoveryTests.Run);
 
 Console.WriteLine($"DocFX unit tests passed ({host.Assertions} assertions across {host.Suites} suite(s)).");
 return 0;
