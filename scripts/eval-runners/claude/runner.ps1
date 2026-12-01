@@ -427,7 +427,7 @@ function Invoke-ClaudeSessionPurge {
 
     try {
         $commandInfo = Resolve-ExternalCommand -Name 'claude'
-        $process = Invoke-RunnerProcess -FileName $commandInfo.FileName -ArgumentList (@($commandInfo.Prefix) + @('purge', [string]$Projection.PhysicalWorkingDirectory, '--yes')) -WorkingDirectory ([string]$Projection.Root) -Environment $Environment -TimeoutSeconds 60
+        $process = Invoke-RunnerProcess -FileName $commandInfo.FileName -ArgumentList (@($commandInfo.Prefix) + @('purge', [string]$Projection.PhysicalWorkingDirectory, '--yes')) -WorkingDirectory ([string]$Projection.Root) -Environment $Environment -TimeoutSeconds (Get-ClaudeSessionPurgeTimeoutSeconds)
         if ($process.TimedOut -or $process.ExitCode -ne 0) { return "failed: claude purge exited with $(if ($process.TimedOut) { 'timeout' } else { $process.ExitCode })" }
         return 'purged'
     } catch {
@@ -547,7 +547,9 @@ function Invoke-ClaudeExecute {
         # Single-turn runs send prompt.md; scripted runs send each package turn in
         # order, continuing the exact runner-assigned session after turn 1.
         $turnTexts = @(if ($null -eq $Inputs.Run.Interaction) { $null } else { @($Inputs.Run.Interaction.turns) | ForEach-Object { Get-InteractionTurnText -Turn $_ -RunData $Inputs.Run } })
-        $deadline = [DateTime]::UtcNow.AddSeconds([int]$Inputs.Profile.TimeoutSeconds)
+        # timeout_seconds is a per-turn model deadline, matching the shared
+        # runner-child budget (turns × timeout_seconds) and the other runners.
+        $turnTimeoutSeconds = [Math]::Max(1, [int]$Inputs.Profile.TimeoutSeconds)
         $stdoutParts = [System.Collections.Generic.List[string]]::new()
         $stderrParts = [System.Collections.Generic.List[string]]::new()
         $turnRecords = [System.Collections.Generic.List[object]]::new()
@@ -555,10 +557,8 @@ function Invoke-ClaudeExecute {
         $process = $null
         for ($turnIndex = 0; $turnIndex -lt $turnTexts.Count; $turnIndex++) {
             $inputBytes = if ($null -eq $turnTexts[$turnIndex]) { [byte[]]$Inputs.Run.PromptBytes } else { $utf8.GetBytes([string]$turnTexts[$turnIndex]) }
-            $remaining = [int][Math]::Floor(($deadline - [DateTime]::UtcNow).TotalSeconds)
-            if ($remaining -lt 1) { $process = [pscustomobject]@{ TimedOut = $true; ExitCode = $null; Stdout = ''; Stderr = ''; StartedUtc = [DateTime]::UtcNow; FinishedUtc = [DateTime]::UtcNow; DurationSeconds = 0 }; break }
             $arguments = New-ClaudeCliArguments -Inputs $Inputs -SessionId $sessionId -Resume:($turnIndex -gt 0)
-            $process = Invoke-RunnerProcess -FileName $commandInfo.FileName -ArgumentList (@($commandInfo.Prefix) + @($arguments)) -WorkingDirectory $projection.PhysicalWorkingDirectory -Environment $environment -InputBytes $inputBytes -TimeoutSeconds $remaining -ProgressContext (Get-RunnerModelProgressContext -Runner 'claude' -Phase 'claude-cli')
+            $process = Invoke-RunnerProcess -FileName $commandInfo.FileName -ArgumentList (@($commandInfo.Prefix) + @($arguments)) -WorkingDirectory $projection.PhysicalWorkingDirectory -Environment $environment -InputBytes $inputBytes -TimeoutSeconds $turnTimeoutSeconds -ProgressContext (Get-RunnerModelProgressContext -Runner 'claude' -Phase 'claude-cli')
             if ($null -eq $firstProcess) { $firstProcess = $process }
             $stdoutParts.Add(([string]$process.Stdout).TrimEnd("`r", "`n"))
             $stderrParts.Add([string]$process.Stderr)

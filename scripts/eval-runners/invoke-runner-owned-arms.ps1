@@ -144,7 +144,7 @@ function Get-RunnerChildTimeoutSeconds {
     )
 
     $turnCount = Get-RunnerRunTurnCount -RunPath $RunPath
-    $startupAllowance = if ($Runner -eq 'codex') { Get-CodexExecutionStartupAllowanceSeconds } else { 0 }
+    $startupAllowance = Get-RunnerExecutionOverheadAllowanceSeconds -Runner $Runner
     return [pscustomobject]@{
         TurnCount = $turnCount
         RunnerGraceSeconds = Get-RunnerGraceSeconds

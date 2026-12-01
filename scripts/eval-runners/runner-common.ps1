@@ -41,6 +41,30 @@ function Get-CodexExecutionStartupAllowanceSeconds {
     return (Get-RunnerPreflightTimeoutSeconds) + 30 + 85
 }
 
+function Get-ClaudeSessionPurgeTimeoutSeconds {
+    # Bound for the model-free `claude purge` that runs after the last turn.
+    return 60
+}
+
+function Get-ClaudeExecutionOverheadAllowanceSeconds {
+    # Execute rechecks compatibility before the first turn, then syncs the
+    # projection and runs `claude purge` after the last turn. None of that is
+    # covered by a per-turn model deadline.
+    return (Get-RunnerPreflightTimeoutSeconds) + (Get-ClaudeSessionPurgeTimeoutSeconds) + 30
+}
+
+function Get-RunnerExecutionOverheadAllowanceSeconds {
+    # Model-free execute work outside the per-turn model deadlines, budgeted by
+    # the runner-child watchdog and the generated Phase 1 allowance.
+    param([string]$Runner)
+
+    switch ($Runner) {
+        'codex' { return Get-CodexExecutionStartupAllowanceSeconds }
+        'claude' { return Get-ClaudeExecutionOverheadAllowanceSeconds }
+        default { return 0 }
+    }
+}
+
 function Get-PackageRunnerDescriptor {
     param([Parameter(Mandatory = $true)][string]$RunnerName)
 
