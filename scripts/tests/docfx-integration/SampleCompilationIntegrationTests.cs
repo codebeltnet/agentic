@@ -269,16 +269,20 @@ internal static class SampleCompilationIntegrationTests
         host.True(build.ExitCode != 0, "MSBuild reports the fixture's target failure");
         host.Contains("DOCFXTEST", build.StdOut, "MSBuild executed the fixture target");
 
-        // The binlog reader can retain its file handle on Windows. The child owns
-        // those handles and exits before the parent deletes the temporary fixture.
-        var entry = System.Reflection.Assembly.GetEntryAssembly()!.Location;
-        var read = runner.Run("dotnet",
-            $"\"{entry}\" --child read-sample-build-log \"{host.Assembly.Location}\" \"{project}\" \"{fullLog}\"",
-            root, permission: "SampleCompile");
-        host.Equal(0, read.ExitCode, $"native log assertions: {read.StdOut}{read.StdErr}");
+        // Read in this long-lived process, then delete at once: any handle the validator kept
+        // open would make Windows refuse to remove the logs or their directory.
+        var partialLog = VerifyPartialBuildLog(host, project, fullLog);
+        foreach (var log in new[] { fullLog, partialLog })
+        {
+            File.Delete(log);
+            host.False(File.Exists(log), $"{Path.GetFileName(log)} is released and deleted while the validator process is alive");
+        }
+        var logs = Path.GetDirectoryName(fullLog)!;
+        Directory.Delete(logs, recursive: true);
+        host.False(Directory.Exists(logs), "the build-log directory is deleted while the validator process is alive");
     }
 
-    public static void VerifyPartialBuildLog(DocfxTestHost host, string project, string fullLog)
+    private static string VerifyPartialBuildLog(DocfxTestHost host, string project, string fullLog)
     {
         (IList Projects, string? Error) Read(string log)
         {
@@ -300,16 +304,12 @@ internal static class SampleCompilationIntegrationTests
         var dir = Path.GetDirectoryName(host.Assembly.Location)!;
         var logger = System.Reflection.Assembly.LoadFrom(Path.Combine(dir, "StructuredLogger.dll"));
         var binaryLog = logger.GetType("Microsoft.Build.Logging.StructuredLogger.BinaryLog", throwOnError: true)!;
-        var records = (IEnumerable)host.InvokeStatic(binaryLog, "ReadRecords", [typeof(string)], [fullLog])!;
         long finishedOffset;
-        try
+        using (var stream = File.OpenRead(fullLog))
         {
+            var records = (IEnumerable)host.InvokeStatic(binaryLog, "ReadRecords", [typeof(Stream)], [stream])!;
             var finish = records.Cast<object>().Single(r => r.GetType().GetField("Args")?.GetValue(r)?.GetType().Name == "BuildFinishedEventArgs");
             finishedOffset = (long)finish.GetType().GetField("Start")!.GetValue(finish)!;
-        }
-        finally
-        {
-            (records as IDisposable)?.Dispose();
         }
         var partialLog = Path.Combine(Path.GetDirectoryName(fullLog)!, "partial.binlog");
         using (var input = new GZipStream(File.OpenRead(fullLog), CompressionMode.Decompress))
@@ -324,6 +324,7 @@ internal static class SampleCompilationIntegrationTests
         host.Contains("The native build log was not finalized", partial.Error!, "a readable partial log cannot validate a sample");
         host.True(partial.Projects.Cast<object>().Any(p => host.Get<string>(p, "Project") == project),
             "partial evidence retains project events before the missing build completion");
+        return partialLog;
     }
 
     private static void VerifyLinkedContextRejected(DocfxTestHost host, string root)

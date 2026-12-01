@@ -647,7 +647,10 @@ internal static class DocfxSampleValidation
         var finished = false;
         try
         {
-            foreach (var record in BuildLog.BinaryLog.ReadRecords(path))
+            // ReadRecords(string) opens a stream that the record enumerator does not close, so this
+            // method owns the file stream and releases it deterministically before returning.
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            foreach (var record in BuildLog.BinaryLog.ReadRecords(stream))
             {
                 var ev = record.Args;
                 if (ev is BuildFinishedEventArgs) { finished = true; }

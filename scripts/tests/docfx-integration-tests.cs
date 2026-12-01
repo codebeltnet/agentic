@@ -22,13 +22,6 @@ CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
 // Controllable self-hosted child process modes for real process lifecycle integration tests.
 if (args.Length >= 2 && args[0] == "--child")
 {
-    if (args[1] == "read-sample-build-log")
-    {
-        var logApp = Assembly.LoadFrom(Path.GetFullPath(args[2]));
-        SampleCompilationIntegrationTests.VerifyPartialBuildLog(new DocfxTestHost(logApp), args[3], args[4]);
-        return 0;
-    }
-
     return ProcessIntegrationTests.RunChildMode(args[1..]);
 }
 
