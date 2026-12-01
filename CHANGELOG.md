@@ -4,12 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.13.3] - 2026-11-27
+## [0.13.3] - 2026-12-01
 
-This is a minor release that adds eval prerequisite provisioning, entrypoint skill exposure, native Codex App Server readiness probing with isolated shell environments, and Windows process-tree ownership to the evaluation harness, introduces a pre-publish behavioral review and repair workflow with operation-aware ledger accounting, per-TFM `MetadataLoadContext` isolation, and cached-vs-fresh transport provenance in `dotnet-docfx-digest`, removes the unused package release notes target from `dotnet-new-app-slnx`, and fixes DocFX default template preservation, behavioral ledger staleness, isolated `NUGET_PACKAGES` trailing-separator handling, eval report `skillDirectory` resolution, and Codex `multi_agent` probe gating.
+This is a minor release that adds a Claude Code eval runner as the Codebelt Reference harness, eval prerequisite provisioning, entrypoint skill exposure, native Codex App Server readiness probing with isolated shell environments, and Windows process-tree ownership to the evaluation harness, introduces a pre-publish behavioral review and repair workflow with operation-aware ledger accounting, per-TFM `MetadataLoadContext` isolation, and cached-vs-fresh transport provenance in `dotnet-docfx-digest`, removes the package release notes target from the `dotnet-new-app-slnx` shared build targets, and fixes DocFX default template preservation, behavioral ledger staleness, isolated `NUGET_PACKAGES` trailing-separator handling, eval report `skillDirectory` resolution, and Codex `multi_agent` probe gating.
 
 ### Added
 
+- Claude Code eval runner (`scripts/eval-runners/claude/runner.ps1`) that starts one fresh headless `claude -p --output-format stream-json` session per arm and verifies the executed model from Claude Code's own events, with conformance tests (`scripts/eval-runners/tests/test-claude-runner.ps1`) and a fake CLI fixture,
+- Codebelt Reference configuration in `scripts/eval-runners/claude/reference.json`, the single source of truth for the Claude Code reference model and reasoning effort,
 - Eval prerequisite provisioning (`scripts/prepare-eval-prerequisites.ps1` and `scripts/prepare-skill-evals.ps1`) supporting `executables`, `probes`, complementary `skills`, SHA-256-pinned HTTPS `downloads`, exact-version `dotnetTools`, `restore` probes, and pinned `repository` checkouts provisioned once per eval case,
 - `-SkillExposure` (`entrypoint` default or `full-inline`) in `scripts/prepare-skill-evals.ps1`, recording `exposure_mode` / `skill_exposure` in `scripts/generate-eval-report.ps1` and tracking observed shell reads of supporting `references/` files via `Get-ObservedSkillReferenceReads`,
 - Eval runner readiness probes and controlled shell environment isolation (`scripts/eval-runners/eval-readiness.ps1`, `New-RunnerShellEnvironment` in `scripts/eval-runners/runner-common.ps1`, `scripts/eval-runners/manifest-paths.ps1`, `scripts/eval-runners/preflight-summary.ps1`, `scripts/eval-runners/codex/runner.ps1`, `scripts/eval-runners/opencode/runner.ps1`, and `scripts/eval-runners/README.md`), executing declared readiness probes via `command/exec` in Codex App Server with `shell_environment_policy` and a deterministic `.NET` build readiness probe for restore prerequisites, surfacing `infrastructure_blocked_eval_ids` in preflight summaries, failing closed on OpenCode when prerequisites are declared, and covering the behavior in `scripts/eval-runners/tests/test-eval-readiness.ps1` and `test-preflight-summary.ps1`,
@@ -19,17 +21,17 @@ This is a minor release that adds eval prerequisite provisioning, entrypoint ski
 
 ### Changed
 
+- The Codebelt Reference in `scripts/prepare-skill-evals.ps1` and `scripts/Get-HarnessModels.ps1` now resolves to Claude Code instead of Codex with `gpt-6-luna`, an explicit full Claude model id is preserved verbatim, and moving aliases such as `opus` are rejected,
+- `skills/dotnet-new-app-slnx/assets/shared/Directory.Build.targets` no longer defines the `PreparePackageReleaseNotesFromFile` target that read package release notes from `PackageReleaseNotesFile` at pack time,
+- `.github/workflows/validate-skill-templates.yml` installs .NET SDKs with `codebeltnet/install-dotnet` at patch precision, verifies the selected SDK, and gives the DocFX job a 15-minute timeout,
+- `AGENTS.md`, `README.md`, and `scripts/eval-runners/README.md` document Claude Code as the reference harness, and `CONTRIBUTING.md` clarifies explicit harness wording,
 - `dotnet-docfx-digest` streamlines `SKILL.md` and `references/workflow.md`, aligns `csrun-composition.md`, `example-architecture.md`, `run-actions.md`, and `scripts.md` (covering behavioral review accounting, multi-TFM discovery, maintained host coverage, and final review of modified examples), and updates `README.md` with the streamlined workflow, behavioral review ledger, and multi-TFM gates,
 - `scripts/eval-runners/invoke-runner-owned-arms.ps1`, `scripts/eval-runners/fanout-process.ps1`, and `scripts/eval-runners/codex/runner.ps1` include Codex preflight, discovery, and startup allowances in execution timeouts and update orchestration, conformance, and observability tests,
 - `scripts/validate-skill-templates.ps1` asserts that the shared app `Directory.Build.targets` template omits `PackageReleaseNotes`.
 
-### Removed
-
-- `dotnet-new-app-slnx` shared app `Directory.Build.targets` (`skills/dotnet-new-app-slnx/assets/shared/Directory.Build.targets`) removes the `PreparePackageReleaseNotesFromFile` MSBuild target because scaffolded applications are not NuGet packages.
-
 ### Fixed
 
-- `dotnet-docfx-digest` `generate-run-actions.ps1` preserves the embedded `default` DocFX template base when `build.template` is omitted or contains `null`, with regression coverage in `scripts/test-run-actions.ps1`,
+- `dotnet-docfx-digest` `generate-run-actions.ps1` preserves the embedded `default` DocFX template base when `build.template` is omitted or contains `null`, with regression coverage in `skills/dotnet-docfx-digest/scripts/test-run-actions.ps1`,
 - `dotnet-docfx-digest` `docfx.cs` ignores stale `bin/`/`obj/` DLLs for dropped target frameworks when `project.assets.json` defines authoritative target frameworks, hashes project source closures into `dependencySha256`, includes non-C# expected output fences in `claimSha256`, and preserves open findings when re-initializing stale behavioral ledger entries,
 - `scripts/eval-runners/codex/runner.ps1` removes the `multi_agent stable true` CLI feature-flag gate from `Get-CodexNativeWorkerProbe`, preventing false probe failures when `multi_agent` is deprecated, with conformance test coverage in `scripts/eval-runners/tests/test-runner-conformance.ps1`,
 - `scripts/eval-runners/eval-readiness.ps1` and `scripts/eval-runners/runner-common.ps1` preserve a trailing directory separator on isolated `NUGET_PACKAGES` paths so MSBuild `SourceRoot` and deterministic SourceLink builds satisfy Roslyn invariants,
