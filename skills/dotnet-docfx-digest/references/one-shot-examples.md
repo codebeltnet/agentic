@@ -142,7 +142,7 @@ No host .NET SDK is required. The official SDK image supplies it; first use pull
             $dockerUser = @('--user', "${hostUid}:${hostGid}")
         }
         # Let Docker's init reap orphaned build processes and keep build servers disposable.
-        docker run --rm --init @dockerUser --env HOME=/tmp --env DOTNET_CLI_HOME=/tmp --env MSBUILDDISABLENODEREUSE=1 --mount "type=bind,source=$work,target=/work" --workdir /work/repo mcr.microsoft.com/dotnet/sdk:11.0 dotnet run --disable-build-servers --project $project --framework net11.0 -p:SkipSignAssembly=true -- --filter-method $test --report-xunit-xml --report-xunit-xml-filename result.xml --results-directory /work/results 2>&1 | Tee-Object -FilePath "$work/run.log"
+        docker run --rm --init @dockerUser --env HOME=/tmp --env DOTNET_CLI_HOME=/tmp --env DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=false --env MSBUILDDISABLENODEREUSE=1 --mount "type=bind,source=$work,target=/work" --workdir /work/repo mcr.microsoft.com/dotnet/sdk:11.0 dotnet run --disable-build-servers --project $project --framework net11.0 -p:SkipSignAssembly=true -- --filter-method $test --report-xunit-xml --report-xunit-xml-filename result.xml --results-directory /work/results 2>&1 | Tee-Object -FilePath "$work/run.log"
         $code = $LASTEXITCODE
         if ($code -ne 0) { throw "Repository test failed with exit code $code. See $work/run.log" }
         # Require exactly the original test, executed and passing, with no runner errors.
