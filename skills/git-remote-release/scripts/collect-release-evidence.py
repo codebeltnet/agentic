@@ -72,15 +72,10 @@ def contributors(commits, opener=None):
     for commit in commits:
         login = (commit.get("author") or {}).get("login")
         add("@" + login if login else commit["commit"]["author"]["name"])
-        if "github_authors" in commit:
-            for actor in commit["github_authors"]:
-                user = actor.get("user") or {}
-                add("@" + user["login"] if user.get("login") else actor["name"])
-        else:
-            # A trailer alone does not prove a GitHub account mapping.
-            for name in re.findall(r"^Co-authored-by:\s*(.*?)\s*<[^>]+>\s*$",
-                                   commit["commit"]["message"], re.I | re.M):
-                add(name)
+        for actor in commit.get("github_authors", []):
+            user = actor.get("user") or {}
+            if user.get("login") and user.get("type") == "User":
+                add("@" + user["login"])
     return result
 
 
@@ -255,8 +250,9 @@ def commit_accounts(commits):
         if commit.get("author"):
             yield commit["author"]
         for actor in commit.get("github_authors", []):
-            if actor.get("user"):
-                yield actor["user"]
+            user = actor.get("user")
+            if user and user.get("login") and user.get("type") == "User":
+                yield user
 
 
 def contribution_accounts(evidence):
