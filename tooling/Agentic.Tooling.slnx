@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Agentic.Tooling/Agentic.Tooling.csproj" />
+  </Folder>
+  <Folder Name="/test/">
+    <Project Path="test/Agentic.Tooling.FakeProcess/Agentic.Tooling.FakeProcess.csproj" />
+    <Project Path="test/Agentic.Tooling.Tests/Agentic.Tooling.Tests.csproj" />
+  </Folder>
+</Solution>
