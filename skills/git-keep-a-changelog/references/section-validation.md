@@ -29,7 +29,13 @@ Use `-IncludeWorktree` for approved pending changes as in Step 4e. A nonzero exi
 - Existing `## [0.9.0]` draft with one `Added` bullet, then more commits refine the same unreleased `dotnet-test` capability -> rewrite the draft so `dotnet-test` stays under `Added`; do not append `Changed` or `Fixed` just because the earlier draft already exists.
 - Existing draft written from the first 40 of 100 branch commits -> verify its bullets against the full scope, keep the ones the final tree supports, add what the later 60 commits introduced, and report any dropped bullet with its reason. Rebuilding from a handful of files instead is a coverage failure, not a regeneration.
 
+## Layered capabilities
+
+Use the final state, not commit verbs. For example, a new framework followed by GitHub Copilot and OpenCode adapters gets `Added` outcomes for the framework and adapters, while changes to an existing Codex adapter are classified separately as `Changed` or `Fixed`.
+
 ## Removal inside a surviving file is `Changed`
+
+A pre-existing file that remains present but changes, including `CONTRIBUTING.md`, is `Changed` at the path level; it may be mentioned in a new capability's `Added` outcome but must not be described as newly introduced. Content removed from such a file (a target, option, or rule) is also `Changed`, not `Removed`.
 
 `Removed` applies only to a whole path entity, such as a file, directory, or skill, that exists at the base and is absent at `HEAD`, or to a package identity under `dependency-removals.md`. When a pre-existing shared file survives but loses a target, section, option, or rule, the outcome is a change to that file:
 
