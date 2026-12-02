@@ -1,6 +1,7 @@
 #!/usr/bin/env dotnet
 #:package MSBuild.StructuredLogger@2.3.269
 #:property TargetFramework=net10.0
+#:property RollForward=Major
 #:property Nullable=enable
 #:property LangVersion=latest
 #:property PublishAot=false
