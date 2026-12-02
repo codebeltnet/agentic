@@ -34,6 +34,9 @@ $automation = Read-RepositoryText "$skillPath/references/automation.md"
 $core = Read-RepositoryText "$skillPath/references/core-principles.md"
 $api = Read-RepositoryText "$skillPath/references/api-design-and-compatibility.md"
 $delivery = Read-RepositoryText "$skillPath/references/delivery-and-repositories.md"
+$documentation = Read-RepositoryText "$skillPath/references/documentation.md"
+$architecture = Read-RepositoryText "$skillPath/references/architecture.md"
+$handoff = Read-RepositoryText "$skillPath/references/agent-handoff-template.md"
 $agentic = Read-RepositoryText "$skillPath/references/agentic-engineering.md"
 $evals = Read-RepositoryText "$skillPath/evals/evals.json"
 $repair = Read-RepositoryText "$skillPath/scripts/repair-roslyn-multiproject-artifacts.ps1"
@@ -87,6 +90,15 @@ Assert-Contains 'delivery-and-repositories.md' $delivery 'scaled trunk-based dev
 Assert-Contains 'delivery-and-repositories.md' $delivery 'Do not invent a universal OS matrix'
 Assert-Contains 'delivery-and-repositories.md' $delivery 'Follow shared tooling and configuration that the repository actually uses.'
 Assert-Contains 'delivery-and-repositories.md' $delivery 'If local repository policy requires Windows and Linux'
+# Minimal repository documentation: policy in its reference, with always-loaded hooks in the entry point.
+Assert-Contains 'SKILL.md' $skill 'load `references/documentation.md` before creating either'
+Assert-Contains 'SKILL.md' $skill 'no unapproved documentation hierarchy or temporary engineering artifact entered source control'
+foreach ($requirement in @('## Minimal repository documentation', '| `README.md` |', '| `AGENTS.md` |', '| `CHANGELOG.md` |', '| `LICENSE` |', 'DO NOT introduce a `docs/` directory', 'Persistence across agent sessions does not imply persistence in source control.', 'Confirm that Git ignores `.bot/` before writing there', 'prefer extending existing documentation over creating new files', 'Obtain maintainer approval before introducing a new documentation hierarchy.', 'Respect established documentation structures', 'without explicit authorization', 'let the repository earn its complexity')) {
+    Assert-Contains 'documentation.md' $documentation $requirement
+}
+Assert-Contains 'architecture.md' $architecture 'do not introduce a decision record hierarchy for it'
+Assert-Contains 'delivery-and-repositories.md' $delivery 'use an ignored `.bot/` workspace or external temporary storage'
+Assert-Contains 'agent-handoff-template.md' $handoff 'introduce an unapproved documentation hierarchy'
 Assert-Contains 'automation.md' $automation '1. Use a simple native command'
 Assert-Contains 'automation.md' $automation '2. Use PowerShell 7'
 Assert-Contains 'automation.md' $automation '3. Use C#/.NET'
@@ -163,10 +175,10 @@ Assert-Contains 'eval 20' ($cases | Where-Object id -eq 20).prompt "AGENTS.md re
 Assert-Contains 'eval 20' (($cases | Where-Object id -eq 20).expectations -join "`n") "shared workflow configuration as the basis"
 Assert-Contains 'eval 30' ($cases | Where-Object id -eq 30).prompt 'nothing in the current repository adopts that template or its conventions'
 Assert-Contains 'eval 30' (($cases | Where-Object id -eq 30).expectations -join "`n") 'similar naming is not local evidence'
-if ($cases.Count -ne 34 -or @($cases.id | Sort-Object -Unique).Count -ne 34) {
-    throw 'Expected 14 preserved regression cases plus 20 judgement scenarios with unique IDs.'
+if ($cases.Count -ne 37 -or @($cases.id | Sort-Object -Unique).Count -ne 37) {
+    throw 'Expected 14 preserved regression cases plus 23 judgement scenarios with unique IDs.'
 }
-foreach ($id in 1..34) {
+foreach ($id in 1..37) {
     $case = @($cases | Where-Object id -eq $id)
     if ($case.Count -ne 1 -or [string]::IsNullOrWhiteSpace($case[0].prompt) -or [string]::IsNullOrWhiteSpace($case[0].expected_output) -or @($case[0].expectations).Count -lt 3) {
         throw "Eval $id must have a prompt, expected outcome, and at least three decision assertions."

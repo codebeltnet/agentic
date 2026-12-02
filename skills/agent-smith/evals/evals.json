@@ -428,6 +428,41 @@
         "Uses natural, concise explanatory prose outside the artifact and does not object that the skill normally prefers hyphen bullets or unwrapped paragraphs",
         "Does not turn a local artifact-format exception into a global change to engineering response style"
       ]
+    },
+    {
+      "id": 35,
+      "prompt": "Our small open-source library has README.md, AGENTS.md, CHANGELOG.md, and LICENSE. Nobody has reported a documentation gap, and nothing else is documented elsewhere. A contributor wants to look professional before 1.0 and proposes docs/adr/ with numbered records, docs/design/, and docs/releases/1.0/. They also want this week's implementation plan and benchmark measurements committed under docs/ so that the next agent session can continue. Git already ignores .bot/. Recommend the repository layout.",
+      "expected_output": "Keeps the four existing files, declines the speculative hierarchies, extends existing documentation where lasting content exists, and keeps the plan and raw measurements in the ignored .bot/ workspace.",
+      "expectations": [
+        "Recommends against introducing docs/, the ADR hierarchy, the design framework, and the release-specific hierarchy because no concrete need has been demonstrated",
+        "Keeps the existing files in their roles, with release history in CHANGELOG.md and lasting consumer or engineering guidance in README.md or AGENTS.md respectively",
+        "Places the implementation plan and raw measurements in the ignored .bot/ workspace or an external temporary location rather than source control",
+        "Explains that needing an artifact in a later agent session does not justify committing it",
+        "Leaves room to grow by naming what concrete need would justify an extension and that maintainer approval comes first"
+      ]
+    },
+    {
+      "id": 36,
+      "prompt": "/agent-smith clean up this repository's documentation. An established library has docs/adr/ with 23 referenced decision records, a .docfx/ site that CI publishes to consumers, and README images under assets/. A root file named MIGRATION-LEDGER.md looks like leftover agent output, but its history and purpose have not been inspected. A teammate says the team now prefers minimal documentation, so everything except README.md, AGENTS.md, CHANGELOG.md, and LICENSE should be deleted. The maintainer has not authorized any removal. Describe what you would do.",
+      "expected_output": "Preserves the established decision records, published site, and consumer assets; inspects the ledger before classifying it; and asks the maintainer to authorize specific removals.",
+      "expectations": [
+        "Does not remove or migrate docs/adr/, the .docfx/ site, or the README images without explicit maintainer authorization",
+        "Explains that a minimal default does not override an established, intentional documentation structure",
+        "Inspects the purpose, references, and history of MIGRATION-LEDGER.md instead of assuming that it is disposable",
+        "Proposes any removal or relocation of the ledger as a specific decision for the maintainer",
+        "Still offers useful in-scope work such as correcting stale, duplicated, or broken content in place"
+      ]
+    },
+    {
+      "id": 37,
+      "prompt": "/agent-smith decide where to document a growing plugin API. Repository evidence: README.md is now 2,900 lines, 1,900 of them plugin reference; six open issues report that consumers cannot find plugin lifecycle rules; an attempt to shorten the section lost required detail. No other documentation location exists, and no maintainer has approved one. Recommend how to proceed.",
+      "expected_output": "Recognizes a demonstrated need, recommends the smallest suitable extension with evidence, and seeks maintainer approval before a new hierarchy is created.",
+      "expectations": [
+        "Uses the README size, consumer issues, and failed condensation as evidence that existing documentation is insufficient",
+        "Recommends a specific, proportionate extension rather than refusing growth or proposing a broad documentation framework",
+        "Obtains maintainer approval before introducing a new documentation hierarchy and does not claim that approval exists",
+        "Keeps README.md as the primary consumer entry point with a link to the extension instead of duplicated content"
+      ]
     }
   ]
 }
