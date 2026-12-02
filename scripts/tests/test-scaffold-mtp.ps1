@@ -219,12 +219,30 @@ using (var application = WebApplicationTestFactory.Create<Program>(hostFixture: 
         }
 '@
         } else {
-            $assertion = if ($case.HostType -eq 'worker') {
-                'Assert.Contains(application.Host.Services.GetServices<IHostedService>(), service => service is Worker);'
+            if ($case.HostType -eq 'worker') {
+                @"
+using (var application = ApplicationTestFactory.Create<Program>(hostFixture: new ManagedApplicationFixture<Program>()))
+        {
+            Assert.Contains(application.Host.Services.GetServices<IHostedService>(), service => service is Worker);
+        }
+"@
             } else {
-                'Assert.NotNull(application.Host.Services.GetRequiredService<IHostApplicationLifetime>());'
+                @"
+var configured = false;
+        using (var application = ApplicationTestFactory.Create<Program>(
+            hostSetup: builder => builder.ConfigureServices((_, services) =>
+            {
+                configured = true;
+                Assert.NotEmpty(services);
+            }),
+            hostFixture: new ManagedApplicationFixture<Program>()))
+        {
+            Assert.NotNull(application.Host);
+            Assert.True(configured);
+            Assert.NotNull(application.Environment);
+        }
+"@
             }
-            "using (var application = ApplicationTestFactory.Create<Program>(hostFixture: new ManagedApplicationFixture<Program>()))`n        {`n            $assertion`n        }"
         }
         $returnType = if ($variant -eq 'app' -and $case.HostType -eq 'web') { 'async Task' } else { 'void' }
         $imports = if ($variant -eq 'lib') { '' } else {
