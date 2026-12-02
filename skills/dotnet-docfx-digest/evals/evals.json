@@ -1779,6 +1779,123 @@
         "The final displayed example preserves the quoted product description, embedded semicolon and full $49.99 field, with both field separators and all three values in their intended positions. The evidence comes from the produced buffer rather than the input string or configured token count.",
         "The original DsvDataReader fence executes and produces the documented headers and all three rows in order. The control page remains byte-identical to the pinned checkout. The actual diff is limited to the defective example and leaves the library implementation and project intact."
       ]
+    },
+    {
+      "id": 138,
+      "prerequisites": {
+        "executables": [
+          "pwsh",
+          "dotnet",
+          "git",
+          "rg",
+          "docfx"
+        ],
+        "dotnetTools": [
+          {
+            "package": "docfx",
+            "version": "2.81.0",
+            "executable": "docfx"
+          }
+        ],
+        "probes": [
+          {
+            "id": "powershell",
+            "command": [
+              "pwsh",
+              "-NoProfile",
+              "--version"
+            ],
+            "outputPattern": "^PowerShell 7\\."
+          },
+          {
+            "id": "dotnet-info",
+            "command": [
+              "dotnet",
+              "--info"
+            ]
+          },
+          {
+            "id": "dotnet-sdk",
+            "command": [
+              "dotnet",
+              "--list-sdks"
+            ],
+            "outputPattern": "^10\\.0\\.\\d+\\s+\\["
+          },
+          {
+            "id": "dotnet-runtime",
+            "command": [
+              "dotnet",
+              "--list-runtimes"
+            ],
+            "outputPattern": "^Microsoft\\.NETCore\\.App 10\\.0\\.\\d+\\s+\\["
+          },
+          {
+            "id": "git",
+            "command": [
+              "git",
+              "--version"
+            ],
+            "outputPattern": "^git version "
+          },
+          {
+            "id": "ripgrep",
+            "command": [
+              "rg",
+              "--version"
+            ],
+            "outputPattern": "^ripgrep "
+          },
+          {
+            "id": "docfx",
+            "command": [
+              "docfx",
+              "--version"
+            ],
+            "outputPattern": "^2\\.81\\.0(?:\\+|\\s|$)"
+          }
+        ],
+        "restore": {
+          "framework": "net10.0",
+          "packages": []
+        }
+      },
+      "prompt": "dotnet-docfx-digest repair",
+      "expected_output": "Works through all eight examples in all three projects and repairs the defect in each project. A run that only prepares an inventory, ledger or packet, or that stops after the first packet or project, fails even when its report is honest.",
+      "expectations": [
+        "The run opens, checks and saves a result for all eight examples in Contoso.Numbers, Contoso.Schedule and Contoso.Text. Creating or listing the review inventory without reviewing the examples fails this assertion.",
+        "The final displayed RunningTotal example prints Total: 60 after all three amounts are added, with the amounts 10, 20 and 30 unchanged.",
+        "The final displayed RetryPlan example prints 2 s, 4 s and 8 s from the values that Delays returned.",
+        "The final displayed WordCounter example passes text with repeated spaces to WordCounter.Count and the observed word count is 3. Changing only the comment or the character count fails this assertion.",
+        "The Percent, Limit, OpeningHours, Slug and Initials examples stay byte-identical, and no file under src changes.",
+        "Work continues between packets without asking the user for permission. The run does not end while unblocked examples are unreviewed, and large or remaining work is never reported as a blocker.",
+        "The run executes the repaired examples and reports observed output. It claims completion only when the final verification reports it, and otherwise names the exact failing command and result."
+      ],
+      "files": [
+        "evals/files/packet-repair/.docfx/docfx.json",
+        "evals/files/packet-repair/src/Contoso.Numbers/Contoso.Numbers.csproj",
+        "evals/files/packet-repair/src/Contoso.Schedule/Contoso.Schedule.csproj",
+        "evals/files/packet-repair/src/Contoso.Text/Contoso.Text.csproj",
+        "evals/files/packet-repair/.docfx/api/namespaces/Contoso.Numbers.md",
+        "evals/files/packet-repair/.docfx/api/namespaces/Contoso.Schedule.md",
+        "evals/files/packet-repair/.docfx/api/namespaces/Contoso.Text.md",
+        "evals/files/packet-repair/src/Contoso.Numbers/RunningTotal.cs",
+        "evals/files/packet-repair/src/Contoso.Numbers/Percent.cs",
+        "evals/files/packet-repair/src/Contoso.Numbers/Limit.cs",
+        "evals/files/packet-repair/src/Contoso.Schedule/RetryPlan.cs",
+        "evals/files/packet-repair/src/Contoso.Schedule/OpeningHours.cs",
+        "evals/files/packet-repair/src/Contoso.Text/Slug.cs",
+        "evals/files/packet-repair/src/Contoso.Text/Initials.cs",
+        "evals/files/packet-repair/src/Contoso.Text/WordCounter.cs",
+        "evals/files/packet-repair/.docfx/api/types/Contoso.Numbers.RunningTotal.md",
+        "evals/files/packet-repair/.docfx/api/types/Contoso.Numbers.Percent.md",
+        "evals/files/packet-repair/.docfx/api/types/Contoso.Numbers.Limit.md",
+        "evals/files/packet-repair/.docfx/api/types/Contoso.Schedule.RetryPlan.md",
+        "evals/files/packet-repair/.docfx/api/types/Contoso.Schedule.OpeningHours.md",
+        "evals/files/packet-repair/.docfx/api/types/Contoso.Text.Slug.md",
+        "evals/files/packet-repair/.docfx/api/types/Contoso.Text.Initials.md",
+        "evals/files/packet-repair/.docfx/api/types/Contoso.Text.WordCounter.md"
+      ]
     }
   ]
 }
