@@ -29,6 +29,15 @@ function Invoke-DotNet {
     return ($output -join [Environment]::NewLine)
 }
 
+# MSBuild writes the value to a file, because its console output can also contain notices such as
+# "MSBuild server unavailable".
+function Get-MSBuildProperty {
+    param([string]$Project, [string]$Name)
+    $resultPath = Join-Path $workspace "property-$([guid]::NewGuid().ToString('N')).txt"
+    [void](Invoke-DotNet -Arguments @('msbuild', $Project, "-getProperty:$Name", "-getResultOutputFile:$resultPath", '--nologo'))
+    return [System.IO.File]::ReadAllText($resultPath).Trim()
+}
+
 try {
     [void][System.IO.Directory]::CreateDirectory($workspace)
     # Verify candidate discovery across major lines, excluding unlisted releases and prereleases.
@@ -300,11 +309,11 @@ public class PriceCalculatorBenchmark
                     @($testProject, ($runtimeTfms -join ';')),
                     @($benchmarkProject, ($runtimeTfms -join ';'))
                 )) {
-                    $actual = Invoke-DotNet -Arguments @('msbuild', $pair[0], '-getProperty:TargetFrameworks', '--nologo')
-                    if ($actual.Trim() -ne $pair[1]) { throw "$caseName rendered incorrect TargetFrameworks for $($pair[0]): $actual" }
+                    $actual = Get-MSBuildProperty -Project $pair[0] -Name 'TargetFrameworks'
+                    if ($actual -ne $pair[1]) { throw "$caseName rendered incorrect TargetFrameworks for $($pair[0]): $actual" }
                 }
-                $runnerTfm = Invoke-DotNet -Arguments @('msbuild', $runnerProject, '-getProperty:TargetFramework', '--nologo')
-                if ($runnerTfm.Trim() -ne $runtimeTfms[-1]) { throw "$caseName benchmark runner must target the highest executable TFM." }
+                $runnerTfm = Get-MSBuildProperty -Project $runnerProject -Name 'TargetFramework'
+                if ($runnerTfm -ne $runtimeTfms[-1]) { throw "$caseName benchmark runner must target the highest executable TFM." }
                 Write-Host "[PASS] ${caseName}: source matrix retained; tests, benchmarks and runner use executable TFMs only."
             }
             [void](Invoke-DotNet -Arguments @('build', 'MtpScaffold.slnx', '-c', 'Release', '-p:SkipSignAssembly=true', '--nologo'))
