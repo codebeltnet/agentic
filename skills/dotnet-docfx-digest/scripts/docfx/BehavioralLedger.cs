@@ -96,17 +96,21 @@ internal static class DocfxBehavioralLedger
                 }
                 else
                 {
+                    var sameExecution = existingById.TryGetValue(item.ExampleId, out var stalePrev) && ExecutionMatches(stalePrev, item);
                     var transportStatus = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                     foreach (var transport in item.ApplicableTransports)
                     {
-                        transportStatus[transport] = "Unverified";
+                        transportStatus[transport] = sameExecution && stalePrev.TryGetProperty("transportStatus", out var recorded) &&
+                                                     recorded.ValueKind == JsonValueKind.Object
+                            ? ReadJsonString(recorded, transport) ?? "Unverified"
+                            : "Unverified";
                     }
 
                     // Preserve recorded review findings when an existing entry becomes stale so
                     // re-initializing after a repair never silently drops unresolved review IDs
                     // or repair notes, while still clearing stale execution evidence and forcing review.
                     object preservedFindings = Array.Empty<object>();
-                    if (existingById.TryGetValue(item.ExampleId, out var stalePrev) &&
+                    if (stalePrev.ValueKind == JsonValueKind.Object &&
                         stalePrev.TryGetProperty("findings", out var prevFindings) &&
                         prevFindings.ValueKind == JsonValueKind.Array)
                     {
@@ -137,8 +141,8 @@ internal static class DocfxBehavioralLedger
                         authoritativeEvidence = string.Empty,
                         expectedObservation = string.Empty,
                         actualObservation = string.Empty,
-                        observationEvidencePath = string.Empty,
-                        executionCommand = string.Empty,
+                        observationEvidencePath = sameExecution ? ReadJsonString(stalePrev, "observationEvidencePath") ?? string.Empty : string.Empty,
+                        executionCommand = sameExecution ? ReadJsonString(stalePrev, "executionCommand") ?? string.Empty : string.Empty,
                         disposition = "unreviewed",
                         transportStatus,
                         findings = preservedFindings
@@ -209,12 +213,29 @@ internal static class DocfxBehavioralLedger
         var behavioralFindingsRemaining = 0;
         var behavioralEvidenceMissing = 0;
         var behavioralEvidenceStale = 0;
+        var exhaustedBlockers = 0;
         var states = new List<BehavioralExampleState>(inventory.Count);
 
         // Open states describe themselves with the diagnostic that was just reported for the example.
         void Track(BehavioralInventoryItem item, string state, string? detail = null) =>
             states.Add(new BehavioralExampleState(item, state,
                 detail ?? (BehavioralState.IsDone(state) ? string.Empty : report.Errors[^1].Message)));
+
+        bool TrackStale(JsonElement entry, BehavioralInventoryItem item)
+        {
+            var staleReasons = CollectStaleReasons(entry, item);
+            if (staleReasons.Count == 0)
+            {
+                return false;
+            }
+
+            behavioralEvidenceStale++;
+            report.Errors.Add(new Diagnostic("BEHAVIORAL_EVIDENCE_STALE", item.File, NamespaceFromUid(item.Uid),
+                $"Behavioral evidence for example '{item.ExampleId}' is stale ({string.Join(", ", staleReasons)} changed since review). Re-inspect and update the ledger.",
+                uid: item.Uid));
+            Track(item, BehavioralState.Stale);
+            return true;
+        }
 
         void CommitSummary()
         {
@@ -225,6 +246,7 @@ internal static class DocfxBehavioralLedger
             report.Summary.BehavioralFindingsRemaining = behavioralFindingsRemaining;
             report.Summary.BehavioralEvidenceMissing = behavioralEvidenceMissing;
             report.Summary.BehavioralEvidenceStale = behavioralEvidenceStale;
+            report.BehavioralBlockersExhausted = exhaustedBlockers > 0 && exhaustedBlockers == states.Count(s => s.State == BehavioralState.Blocked);
         }
 
         if (string.IsNullOrWhiteSpace(ledgerPath))
@@ -406,7 +428,18 @@ internal static class DocfxBehavioralLedger
                         continue;
 
                     case "unavailable-execution":
+                        if (TrackStale(entry, inv))
+                        {
+                            continue;
+                        }
+
                         examplesReviewed++;
+                        if (openFindings > 0)
+                        {
+                            Track(inv, BehavioralState.UnresolvedFinding, OpenFindingDetail(openFindings));
+                            continue;
+                        }
+
                         behavioralEvidenceMissing++;
                         var reason = ReadJsonString(entry, "unavailabilityReason") ?? ReadJsonString(entry, "actualObservation");
                         var reasonDetail = string.IsNullOrWhiteSpace(reason)
@@ -420,6 +453,10 @@ internal static class DocfxBehavioralLedger
                         if (IsSubstantiveBehavioralText(reason, 8))
                         {
                             Track(inv, BehavioralState.Blocked, reason!.Trim());
+                            if (options.BuildApiModel && options.ValidateSamples && options.VerifyDocfxBuild && DocfxWorkPackets.RecoveryAttemptsExhausted(entry))
+                            {
+                                exhaustedBlockers++;
+                            }
                         }
                         else
                         {
@@ -443,14 +480,8 @@ internal static class DocfxBehavioralLedger
                 }
 
                 // 1. Check staleness against the live authoritative inventory (source, claim, dependency, recipe, topology, file).
-                var staleReasons = CollectStaleReasons(entry, inv);
-                if (staleReasons.Count > 0)
+                if (TrackStale(entry, inv))
                 {
-                    behavioralEvidenceStale++;
-                    report.Errors.Add(new Diagnostic("BEHAVIORAL_EVIDENCE_STALE", inv.File, NamespaceFromUid(inv.Uid),
-                        $"Behavioral evidence for example '{inv.ExampleId}' is stale ({string.Join(", ", staleReasons)} changed since review). Re-inspect and update the ledger.",
-                        uid: inv.Uid));
-                    Track(inv, BehavioralState.Stale);
                     continue;
                 }
 
@@ -533,14 +564,18 @@ internal static class DocfxBehavioralLedger
                 ? string.IsNullOrEmpty(prevCandidatesSha)
                 : string.Equals(prevCandidatesSha, item.ConsumerApiCandidatesSha256, StringComparison.OrdinalIgnoreCase));
 
-        return string.Equals(ReadJsonString(prev, "sourceSha256"), item.SourceSha256, StringComparison.OrdinalIgnoreCase) &&
+        return ExecutionMatches(prev, item) &&
                string.Equals(ReadJsonString(prev, "claimSha256"), item.ClaimSha256, StringComparison.OrdinalIgnoreCase) &&
+               candidatesMatch;
+    }
+
+    // Transport results and captures depend on these inputs. The comparison also depends on the claim and assessed APIs.
+    private static bool ExecutionMatches(JsonElement prev, BehavioralInventoryItem item) =>
+               string.Equals(ReadJsonString(prev, "sourceSha256"), item.SourceSha256, StringComparison.OrdinalIgnoreCase) &&
                string.Equals(ReadJsonString(prev, "dependencySha256"), item.DependencySha256, StringComparison.OrdinalIgnoreCase) &&
                string.Equals(ReadJsonString(prev, "recipeSha256"), item.RecipeSha256, StringComparison.OrdinalIgnoreCase) &&
                string.Equals(ReadJsonString(prev, "executionTopology"), item.ExecutionTopology, StringComparison.OrdinalIgnoreCase) &&
-               string.Equals(NormalizeDocfxPath(ReadJsonString(prev, "file") ?? string.Empty), item.File, StringComparison.OrdinalIgnoreCase) &&
-               candidatesMatch;
-    }
+               string.Equals(NormalizeDocfxPath(ReadJsonString(prev, "file") ?? string.Empty), item.File, StringComparison.OrdinalIgnoreCase);
 
     internal static void ValidateLedgerScope(
         JsonElement rootEl,

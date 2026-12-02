@@ -71,14 +71,14 @@ internal static class AgentsScript
 
         Context pressure is not a completion condition. If the session feels constrained while work remains, continue with a smaller deterministic batch, regenerate deterministic queue state such as `--assessment-queue`, `--project-manifest`, or the active dry-run manifest/review pair, or report a true tooling failure with the exact command, exit code, and output. When naming a queue-state regeneration command, resolve it to a concrete temp/session path instead of leaving `<temp-path>` as a placeholder. Do not stop with phrases like "given context constraints", "best done in a follow-up", "remaining work requires authoring", "this is a massive task", or "I will provide a focused summary". A context-sized handoff while work remains is `FAIL_CONTEXT_HANDOFF_WITH_REMAINING_WORK`; the remediation is to continue with a smaller deterministic batch.
 
-        Before completing documentation work, run the relevant verification commands for the active operation and scope (using repeatable `--uid <uid-or-uid#ordinal>` for specific types/members/examples, repeatable `--project <hint>` for projects, or no scope flags for repository-wide runs):
+        During audit and repair, save each completed packet's evidence and follow the current response's `nextAction`. Use scoped checks until the queue offers `commands.finalGate`. Run the repository build, tests and active operation's final verification after all actionable repairs, reviews and applicable run-action checks. If verification uncovers new work or files change afterward, refresh the queue, finish reopened work and rerun final verification against the final files. Use repeatable `--uid <uid-or-uid#ordinal>` for specific types/members/examples, repeatable `--project <hint>` for projects, or no scope flags for repository-wide runs.
 
         ```bash
         dotnet build
         dotnet test
         # Ordinary non-repair validation only (never an alternative completion path for audit, repair, or repair-csrun):
         dotnet run --file <resolved-skill-dir>/scripts/docfx.cs -- --repo-root . --operation validate --build-api-model --validate-samples --verify-docfx-build --json
-        # Audit, repair, and repair-csrun: get the next small packet of work, save its reviews, and repeat until phase is final-gate (the same command resumes an interrupted run):
+        # Audit, repair, and repair-csrun: repeat until the current queue offers commands.finalGate (the same command resumes an interrupted run):
         dotnet run --file <resolved-skill-dir>/scripts/docfx.cs -- --repo-root . --operation <audit|repair|repair-csrun> [<scope>] --next-packet
         # Then run the final gate with the exact same operation, scope, and ledger:
         dotnet run --file <resolved-skill-dir>/scripts/docfx.cs -- --repo-root . --operation <audit|repair|repair-csrun> [<scope>] --behavioral-ledger <temp-ledger> --build-api-model --validate-samples --verify-docfx-build --json

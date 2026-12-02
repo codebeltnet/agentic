@@ -107,6 +107,7 @@ internal sealed class Report
     public string? ResumedProjectManifestPath { get; set; }
     public string? ReviewReportPath { get; set; }
     public string? BehavioralLedgerPath { get; set; }
+    internal bool BehavioralBlockersExhausted { get; set; }
     public string? Status { get; set; }
     public NextActionReport? NextAction { get; set; }
     public List<string>? OmittedFromOutput { get; set; }

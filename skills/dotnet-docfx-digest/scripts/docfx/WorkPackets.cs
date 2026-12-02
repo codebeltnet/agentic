@@ -36,6 +36,9 @@ internal static class DocfxWorkPackets
     private const int MaxListed = 10;
     private const int MaxCandidatesListed = 4;
 
+    internal static bool RecoveryAttemptsExhausted(JsonElement entry) =>
+        RecoveryLog.Attempts(JsonObject.Create(entry)).Count() >= AttemptsBeforeHandoff;
+
     private static readonly TimeSpan LockTimeout = TimeSpan.FromSeconds(30);
 
     private static readonly JsonSerializerOptions ResponseJsonOptions = new()
@@ -504,8 +507,10 @@ internal static class DocfxWorkPackets
     {
         public int Count(JsonObject? entry) => Attempts(entry).Count();
 
-        public IEnumerable<JsonObject> Attempts(JsonObject? entry) =>
-            (entry?["recoveryAttempts"] as JsonArray)?.OfType<JsonObject>().Where(IsIntact) ?? [];
+        public static IEnumerable<JsonObject> Attempts(JsonObject? entry) =>
+            (entry?["recoveryAttempts"] as JsonArray)?.OfType<JsonObject>()
+                .Where(a => ReadInt(a, "exitCode") != 0 && !string.IsNullOrWhiteSpace(ReadString(a, "command")) && IsIntact(a))
+                .DistinctBy(a => Normalize(ReadString(a, "command")), StringComparer.OrdinalIgnoreCase) ?? [];
 
         public string? Validate(JsonObject review, JsonObject? entry)
         {
@@ -742,7 +747,6 @@ internal static class DocfxWorkPackets
                 : ctx.Diagnostics.Count > 0 ? "repair-diagnostics"
                 : blocked.Count > 0 ? "blocked"
                 : "final-gate");
-        var stopAllowed = phase == "blocked";
         var directory = Path.GetDirectoryName(fullPath)!;
         var reviewFile = Path.Combine(directory, $"reviews-{packet.Number:0000}.json");
         var rejected = results.Count(r => !r.Saved);
@@ -751,7 +755,7 @@ internal static class DocfxWorkPackets
         {
             ["schemaVersion"] = 1,
             ["phase"] = phase,
-            ["stopAllowed"] = stopAllowed,
+            ["stopAllowed"] = false,
             ["canClaimCompletion"] = false,
             ["nextAction"] = DescribeNextAction(phase, selection, packet, open, blocked.Count, rejected, ctx.Diagnostics.Count),
             ["progress"] = BuildProgress(ledger, states)
@@ -835,10 +839,14 @@ internal static class DocfxWorkPackets
         {
             ["refresh"] = DocfxWorkCommands.NextPacket(ctx.Options, ctx.RepoRoot, fullPath)
         };
-        if (selection is not null)
+        if (selection is not null || phase == "ledger-issues")
         {
             commands["reviewFile"] = ShellPath(reviewFile);
             commands["save"] = DocfxWorkCommands.RecordReviews(ctx.Options, ctx.RepoRoot, fullPath, reviewFile);
+        }
+
+        if (selection is not null)
+        {
             if (selection.States.Any(s => s.Item.ConsumerApiCandidates.Count > 0))
             {
                 commands["consumerApis"] = DocfxWorkCommands.ConsumerApis(ctx.Options, ctx.RepoRoot, "<exampleId>");
@@ -861,7 +869,10 @@ internal static class DocfxWorkPackets
             commands["retryBlocked"] = DocfxWorkCommands.NextPacket(ctx.Options, ctx.RepoRoot, fullPath) + " --retry-blocked";
         }
 
-        commands["finalGate"] = DocfxWorkCommands.FinalGate(ctx.Options, ctx.RepoRoot, fullPath);
+        if (phase is "final-gate" or "blocked")
+        {
+            commands["finalGate"] = DocfxWorkCommands.FinalGate(ctx.Options, ctx.RepoRoot, fullPath);
+        }
         response["commands"] = commands;
 
         var summary = $"phase={phase} examples={states.Count - open}/{states.Count} open={open} blocked={blocked.Count}" +
@@ -880,10 +891,10 @@ internal static class DocfxWorkPackets
             "review" => $"Review the {selection!.States.Count} example(s) in packet {packet.Number}, fix what is wrong, and run commands.save. It saves the reviews and prints the next packet. This is not a stopping point: {open} example(s) still need work.",
             "repair-findings" => $"Every other example is reviewed. Fix the open findings of the {selection!.States.Count} example(s) in packet {packet.Number}, then run commands.save. This is not a stopping point: {open} example(s) still need work.",
             "retry-blocked" => $"Try to remove the blocker of each example in packet {packet.Number} (start the service, install the tool, or choose another supported way to run it). Try something other than the listed attempts and capture its output. Finish what now works, save the rest with the new 'recoveryAttempt', and run commands.save. Sending the same attempt again does not count.",
-            "ledger-issues" => "A removed example still has an open finding. Check whether the finding applies to the new version of that example, then save its result under the removed exampleId with 'findings' only.",
+            "ledger-issues" => "A removed example still has an open finding. Check whether the finding applies to the new version of that example, then record its result under the removed exampleId with 'findings' only and run commands.save.",
             "repair-diagnostics" => $"The example reviews are done or blocked. Fix the {diagnostics} documentation problem(s) in 'diagnostics', then run commands.refresh.",
-            "blocked" => $"Every remaining example ({blocked}) is blocked, and at least {AttemptsBeforeHandoff} different attempts to remove each blocker failed. Run commands.finalGate if anything changed since its last run, and fix everything else it reports. When only these blockers are left, report them with their evidence. The work is not complete.",
-            _ => "Every example has current evidence. Run commands.finalGate. Work is complete only when that report says so; fix whatever it reports and run it again."
+            "blocked" => $"Every remaining example ({blocked}) is blocked after at least {AttemptsBeforeHandoff} different recovery attempts. Run commands.finalGate against the current files. Follow the report's nextAction to repair any independent defects or report exhausted blockers.",
+            _ => "Every example has current evidence. Run the required repository checks and commands.finalGate against the current files. Follow the report's nextAction. If you edit documentation or its inputs, run commands.refresh to reconcile before final verification again."
         };
 
         return rejectedNote + text + diagnosticsNote;
@@ -955,6 +966,15 @@ internal static class DocfxWorkPackets
             {
                 example["recorded"] = recorded;
             }
+        }
+        else if (!string.IsNullOrWhiteSpace(ReadString(entry, "observationEvidencePath")))
+        {
+            example["observationEvidencePath"] = ReadString(entry, "observationEvidencePath");
+        }
+
+        if (entry["transportStatus"] is JsonObject { Count: > 0 } statuses)
+        {
+            example["transportStatus"] = statuses.DeepClone();
         }
 
         if (entry["recoveryAttempts"] is JsonArray { Count: > 0 })
@@ -1236,8 +1256,14 @@ internal static class DocfxNextAction
                           (summary.BehavioralFindingsRemaining ?? 0) == 0 && (summary.BehavioralEvidenceMissing ?? 0) == behavioral.Count;
         if (onlyBlocked && report.Errors.Count == behavioral.Count)
         {
+            if (summary.FullVerificationRan && report.BehavioralBlockersExhausted)
+            {
+                return new NextActionReport("blocked", true,
+                    "Final verification found only examples blocked after documented recovery attempts. Report the incomplete scope and the recorded failure evidence.", null);
+            }
+
             return new NextActionReport("blocked", false,
-                "Only blocked examples are left in this report. Run the command. It returns a blocker to try again, or 'stopAllowed: true' when the blockers may be reported.", nextPacket);
+                "Only blocked examples are left in this report. Run the command to continue recovery or get the final verification command.", nextPacket);
         }
 
         var behavioralOpen = !onlyBlocked &&
