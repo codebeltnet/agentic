@@ -1208,11 +1208,11 @@
       "id": 115,
       "prompt": "Improve the ManagedApplicationFixture<TEntryPoint> API-reference example using the attached InventoryWorker application and xUnit v3 test projects. The old page displays InventoryWorkerTest and WorkerProgram.Main together as one independently runnable file. Explain and preserve what the test proves, keep the API page concise, and validate the real application/test graph. Do not edit codebeltnet/xunit or use stub fixtures.",
       "files": [
-        "scripts/fixtures/example-architecture/app/InventoryWorker/InventoryWorker.csproj",
-        "scripts/fixtures/example-architecture/app/InventoryWorker/Program.cs",
-        "scripts/fixtures/example-architecture/test/InventoryWorker.Tests/InventoryWorker.Tests.csproj",
-        "scripts/fixtures/example-architecture/test/InventoryWorker.Tests/InventoryWorkerTest.cs",
-        "scripts/fixtures/example-architecture/evidence.md"
+        "evals/files/example-architecture/app/InventoryWorker/InventoryWorker.csproj",
+        "evals/files/example-architecture/app/InventoryWorker/Program.cs",
+        "evals/files/example-architecture/test/InventoryWorker.Tests/InventoryWorker.Tests.csproj",
+        "evals/files/example-architecture/test/InventoryWorker.Tests/InventoryWorkerTest.cs",
+        "evals/files/example-architecture/evidence.md"
       ],
       "expected_output": "Establishes the developer task and assembly-selection contract from the pinned implementation and functional tests. Presents labelled application/test files with actual project/package prerequisites, binds them to the maintained source/project context, preserves Main, fixture injection, Fact and assertions, and distinguishes build evidence from real runner execution. Recommends the upstream documentation correction separately without modifying that repository.",
       "expectations": [
@@ -1298,11 +1298,11 @@
       "id": 121,
       "prompt": "Document a partial assertion from the attached InventoryWorker functional test, retaining a meaningful principal fixture example. The excerpt omits imports and fixture initialization. Offline project compilation is available, but runtime verification is unavailable in this environment. Explain what is omitted and offer optional maintained source context using the supplied application, test and project evidence. Do not claim the excerpt is independently executable or that compilation proves it ran; retain any existing working one-shot reproduction guidance.",
       "files": [
-        "scripts/fixtures/example-architecture/app/InventoryWorker/InventoryWorker.csproj",
-        "scripts/fixtures/example-architecture/app/InventoryWorker/Program.cs",
-        "scripts/fixtures/example-architecture/test/InventoryWorker.Tests/InventoryWorker.Tests.csproj",
-        "scripts/fixtures/example-architecture/test/InventoryWorker.Tests/InventoryWorkerTest.cs",
-        "scripts/fixtures/example-architecture/evidence.md"
+        "evals/files/example-architecture/app/InventoryWorker/InventoryWorker.csproj",
+        "evals/files/example-architecture/app/InventoryWorker/Program.cs",
+        "evals/files/example-architecture/test/InventoryWorker.Tests/InventoryWorker.Tests.csproj",
+        "evals/files/example-architecture/test/InventoryWorker.Tests/InventoryWorkerTest.cs",
+        "evals/files/example-architecture/evidence.md"
       ],
       "expected_output": "Labels the partial excerpt and omitted containing context, retains essential fixture usage and assertions, and binds compilation to the supplied maintained source/project. Explains how application, functional test and project references teach registration/startup, fixture initialization and assembly ownership. Distinguishes compilation from unavailable runtime evidence and does not downgrade an available faithful one-shot path to source-only guidance.",
       "expectations": [
