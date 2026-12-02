@@ -1,3 +1,4 @@
+using Agentic.Tooling.Execution;
 using Agentic.Tooling.Measurement;
 using Codebelt.Extensions.Xunit;
 using Xunit;
@@ -78,5 +79,30 @@ public class MeasuredProcessTest : Test
 
         Assert.NotEmpty(observations);
         Assert.All(observations, o => Assert.Equal(0, o.OutputLines));
+    }
+
+    [Fact]
+    public async Task ChildProcess_ShouldPropagateOutputReaderFailures()
+    {
+        using var workspace = new TempDirectory();
+        var request = new ChildProcessRequest(FakeProcess.Executable, ["--stdout", "line-one", "--stdout", "line-two"], workspace.Path, Timeout: TimeSpan.FromSeconds(30));
+
+        var error = await Assert.ThrowsAsync<IOException>(() =>
+            ChildProcess.RunAsync(request, (_, _) => throw new IOException("simulated log write failure"), null, TestContext.Current.CancellationToken));
+
+        Assert.Equal("simulated log write failure", error.Message);
+    }
+
+    [Fact]
+    public async Task EnvironmentSnapshot_ShouldTerminateTreeOnTimeoutAndCancellation()
+    {
+        using var workspace = new TempDirectory();
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            EnvironmentSnapshot.RunCommandAsync(FakeProcess.Executable, ["--spawn-sleeper", "60000", "--sleep", "60000"], workspace.Path, TestContext.Current.CancellationToken, TimeSpan.FromSeconds(1)));
+
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        cancellation.CancelAfter(TimeSpan.FromMilliseconds(300));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            EnvironmentSnapshot.RunCommandAsync(FakeProcess.Executable, ["--spawn-sleeper", "60000", "--sleep", "60000"], workspace.Path, cancellation.Token, TimeSpan.FromSeconds(30)));
     }
 }

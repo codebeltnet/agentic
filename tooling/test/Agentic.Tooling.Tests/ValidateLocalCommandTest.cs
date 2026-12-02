@@ -225,6 +225,35 @@ public class ValidateLocalCommandTest : Test
         Assert.Contains(result.GetProperty("Details").EnumerateArray(), detail => detail.GetString()!.StartsWith("descendant processes outlived the suite", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task RunAsync_ShouldRecordPerSuiteErrorsAndStillFinishSummaryAndProgress()
+    {
+        using var fixture = new Fixture(("alpha", "Good"), ("beta", "Good"));
+        var progressPath = fixture.Workspace.File("progress.json");
+
+        var (exitCode, stdout, stderr) = await fixture.RunAsync(
+            maxConcurrency: 2,
+            progressFile: progressPath,
+            pwshExecutable: "nonexistent-pwsh-binary-for-test");
+
+        TestOutput.WriteLine(stderr);
+        Assert.Equal(1, exitCode);
+        var summaryPath = stdout.Trim();
+        Assert.True(File.Exists(summaryPath), "summary.json is written even when a suite throws during launch or logging");
+        using var summary = JsonDocument.Parse(await File.ReadAllTextAsync(summaryPath, TestContext.Current.CancellationToken));
+        var results = summary.RootElement.GetProperty("Results").EnumerateArray()
+            .ToDictionary(result => result.GetProperty("Name").GetString()!, result => result);
+        Assert.Equal(2, results.Count);
+        foreach (var name in new[] { "alpha", "beta" })
+        {
+            Assert.Equal("FAIL", results[name].GetProperty("Status").GetString());
+            Assert.Contains(results[name].GetProperty("Details").EnumerateArray(), detail => detail.GetString()!.StartsWith("suite execution error:", StringComparison.Ordinal));
+        }
+
+        using var progress = JsonDocument.Parse(await File.ReadAllTextAsync(progressPath, TestContext.Current.CancellationToken));
+        Assert.Equal("failed", progress.RootElement.GetProperty("state").GetString());
+    }
+
     private sealed class Fixture : IDisposable
     {
         public Fixture(params (string Name, string Suite)[] suites)
@@ -239,7 +268,7 @@ public class ValidateLocalCommandTest : Test
         public TempDirectory Workspace { get; } = new();
 
         public async Task<(int ExitCode, string Stdout, string Stderr)> RunAsync(
-            int maxConcurrency = 4, int timeoutSeconds = 60, int heartbeatSeconds = 10, string? progressFile = null, CancellationTokenSource? cancellation = null)
+            int maxConcurrency = 4, int timeoutSeconds = 60, int heartbeatSeconds = 10, string? progressFile = null, CancellationTokenSource? cancellation = null, string pwshExecutable = "pwsh")
         {
             var stdout = new StringWriter();
             var stderr = new StringWriter();
@@ -252,6 +281,7 @@ public class ValidateLocalCommandTest : Test
                 MaxConcurrency = maxConcurrency,
                 TimeoutSeconds = timeoutSeconds,
                 HeartbeatSeconds = heartbeatSeconds,
+                PwshExecutable = pwshExecutable,
             };
             var token = cancellation?.Token ?? TestContext.Current.CancellationToken;
             var exitCode = await ValidateLocalCommand.RunAsync(options, stdout, stderr, token);
