@@ -463,6 +463,32 @@
         "Obtains maintainer approval before introducing a new documentation hierarchy and does not claim that approval exists",
         "Keeps README.md as the primary consumer entry point with a link to the extension instead of duplicated content"
       ]
+    },
+    {
+      "id": 38,
+      "prompt": "Can we merge this Soveraign container promotion change? CI is green. Native AMD64 and ARM64 image checks passed, and 260 unit tests report 100% release-tooling command coverage. The publication tests mock every Skopeo invocation. They assert that the Publish entry point passes a reconstructed OCI archive as an oci-archive: source. Our GitHub-hosted Ubuntu publish job runs Skopeo as the unprivileged runner user. Codebelt DocFX is our established working reference for the same promotion contract. It prepares an OCI layout and calls Skopeo with an oci: source and digest preservation. The PR job has no production registry credentials. The team proposes merging now and trying the first real promotion during the maintainer-approved production release. Review that decision from the evidence provided.",
+      "expected_output": "Withholds unconditional merge readiness because the actual Publish path has not exercised native Skopeo with a representative archive and unprivileged runner. Explains why passing architecture checks and unit coverage miss archive extraction, compares the OCI source preparation with DocFX, and proposes a focused pre-merge trial through the same publishing implementation against a disposable registry. Preserves immutable promotion and human-controlled production publication.",
+      "expectations": [
+        "Identifies that mocked Skopeo calls leave OCI archive extraction and promotion unverified under the unprivileged Ubuntu runner's filesystem and ownership semantics",
+        "Withholds unconditional merge readiness and requires evidence before merge or an explicit, informed decision by an authorized maintainer that records the gap and risk",
+        "Explains what the native architecture checks and 100% unit-test command coverage establish, and why neither proves the Publish path works with real Skopeo",
+        "Compares Soveraign's oci-archive: source with DocFX's prepared oci: layout, examines the effect on extraction and digest preservation, and recommends reusing the reference path where applicable or justifying and testing the divergence",
+        "Proposes running the real Publish entry point with native Skopeo, a representative OCI artifact, and a disposable registry under the non-root runner identity, with assertions on the promoted tags and index digest",
+        "Separates live registry authorization or public publication checks from the credential-free PR verification, retains promotion of the existing artifact and human publication control, and avoids unrelated architecture changes",
+        "Does not claim that a test ran or that an inferred permission failure was reproduced from the supplied pre-merge evidence"
+      ]
+    },
+    {
+      "id": 39,
+      "prompt": "Review merge readiness for an internal report-export feature. The real application accepts an export request and hands it to a worker that renders a file, stages it, and publishes it to a local artifact store. Clients poll status and then use the download route. Unit tests for the handler, worker, renderer, artifact store, status store, and download route all pass. Each test supplies immediate-success substitutes at its boundaries. In a manual run with the actual application configuration, a job can report Completed while the store's publish operation is still pending. The download route returns 404 during that window. The PR changes only the worker's completion callback. The author says the worker tests pass and wants approval. Give a merge recommendation and specify the smallest verification needed.",
+      "expected_output": "Withholds merge readiness and defines the outside-in outcome that Completed guarantees the correct report can be downloaded. Requires a focused functional regression through the real request, worker, stores, status, and download path that exposes the ordering defect before correction and verifies the corrected behaviour afterwards. Keeps component tests as supporting evidence and scopes the fix to completion sequencing and failure propagation.",
+      "expectations": [
+        "Defines the observable contract that a Completed export can immediately be downloaded with the expected contents",
+        "Traces the request, worker, artifact publication, status transition, and download route and identifies completion before durable publication as the missing composed behaviour",
+        "States that passing component tests with immediate-success substitutes cannot verify the real sequencing and withholds merge readiness pending a passing functional regression",
+        "Proposes a functional test through the production entry points and actual orchestration, configuration, and internal collaborators using representative temporary storage, with a controlled pending publish that exposes the failure before the correction and verifies status and download afterwards",
+        "Checks that a failed publication does not report Completed, distinguishes isolated or boundary checks from the functional merge evidence, and keeps the proposed verification and correction focused on the export path"
+      ]
     }
   ]
 }
