@@ -2236,11 +2236,17 @@ Add-ValidationResult -Results $results -Name 'Skill evaluation prepares portable
 
         # Claude Code has no model-free listing command: discovery presents the reference catalog, accepts an explicit
         # well-formed full id verbatim, and rejects moving aliases instead of resolving them to another model.
-        $claudeCatalogOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'claude' -CatalogPath (Join-Path $repoRoot 'scripts/eval-runners/claude/reference.json') -RequireModel 'claude-opus-5-5' 2>&1
-        if ($LASTEXITCODE -ne 0 -or ([string]::Join([Environment]::NewLine, @($claudeCatalogOutput)) | ConvertFrom-Json).runner -ne 'claude') { throw "Claude Code discovery must present the reference catalog: $($claudeCatalogOutput -join [Environment]::NewLine)" }
-        $claudeExplicitOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'claude' -CatalogPath (Join-Path $repoRoot 'scripts/eval-runners/claude/reference.json') -RequireModel 'claude-sonnet-4-6' 2>&1
+        $claudeReferencePath = Join-Path $repoRoot 'scripts/eval-runners/claude/reference.json'
+        $claudeReference = [System.IO.File]::ReadAllText($claudeReferencePath, $utf8NoBom) | ConvertFrom-Json
+        $claudeCatalogOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'claude' -CatalogPath $claudeReferencePath 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "Claude Code discovery failed: $($claudeCatalogOutput -join [Environment]::NewLine)" }
+        $claudeCatalog = ($claudeCatalogOutput -join [Environment]::NewLine) | ConvertFrom-Json
+        if ($claudeCatalog.runner -ne 'claude' -or $claudeCatalog.models.id -cnotcontains $claudeReference.model) {
+            throw "Claude Code discovery must include the configured reference model '$($claudeReference.model)' in its catalog."
+        }
+        $claudeExplicitOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'claude' -CatalogPath $claudeReferencePath -RequireModel 'claude-sonnet-4-6' 2>&1
         if ($LASTEXITCODE -ne 0 -or @(([string]::Join([Environment]::NewLine, @($claudeExplicitOutput)) | ConvertFrom-Json).models | Where-Object { $_.id -eq 'claude-sonnet-4-6' }).Count -ne 1) { throw 'Claude Code discovery must preserve an explicit well-formed model id verbatim.' }
-        $claudeAliasOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'claude' -CatalogPath (Join-Path $repoRoot 'scripts/eval-runners/claude/reference.json') -RequireModel 'opus' 2>&1
+        $claudeAliasOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'claude' -CatalogPath $claudeReferencePath -RequireModel 'opus' 2>&1
         if ($LASTEXITCODE -eq 0 -or ($claudeAliasOutput -join ' ') -notmatch 'not a full Claude model id') { throw 'Claude Code discovery must reject a moving alias instead of substituting a model.' }
 
         $codexDiscovery = (& pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'codex' -CatalogPath $catalogPath 2>&1)
@@ -2388,7 +2394,6 @@ $argumentsPath = Join-Path $PSScriptRoot 'arguments.txt'
             throw "prepare-skill-evals.ps1 -CodebeltReference failed against the fake current catalog: $($referencePrepareOutput -join [Environment]::NewLine)"
         }
         $referenceProfile = [System.IO.File]::ReadAllText((Join-Path $referencePackageRoot 'iteration-1\execution-profile.json'), $utf8NoBom) | ConvertFrom-Json
-        $claudeReference = [System.IO.File]::ReadAllText((Join-Path $repoRoot 'scripts/eval-runners/claude/reference.json'), $utf8NoBom) | ConvertFrom-Json
         if ([string]$claudeReference.runner -ne 'claude' -or [string]$claudeReference.preset -ne 'Codebelt Reference') {
             throw 'scripts/eval-runners/claude/reference.json must declare the Claude Code Codebelt Reference.'
         }
