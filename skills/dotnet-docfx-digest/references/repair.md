@@ -28,11 +28,15 @@ Expensive checks belong at the final gate: the packet commands need no build-bac
 | `review` | Review the packet. Changed examples come first, and unchanged examples follow. Stale evidence returns here by itself. |
 | `repair-findings` | Every example was reviewed. Fix the open findings in the packet. |
 | `repair-diagnostics` | Fix the listed documentation problems, then run `commands.refresh`. |
-| `retry-blocked` | Try again to remove each blocker. |
+| `retry-blocked` | Try something other than the listed attempts to remove each blocker, and capture the output. |
 | `ledger-issues` | A removed example still has an open finding. Settle it. |
-| `blocked` | Only blockers remain, and each was tried at least twice. Run `commands.finalGate` and fix everything else it reports. Then an incomplete report is allowed. |
+| `blocked` | Only blockers remain, and at least two different attempts to remove each one failed. Run `commands.finalGate` if anything changed since its last run, and fix everything else it reports. Then an incomplete report is allowed. |
 | `final-gate` | Every example has current evidence. Run `commands.finalGate`. Only its report can say that the work is complete. |
 | `command-error` | Nothing was changed. Correct the input that `errors` names. |
+
+A blocked review needs a `recoveryAttempt` with the `action`, the exact `command`, its failing `exitCode`, and the `evidencePath` of the captured output. An attempt counts once. The same command, an old capture, or a capture that was changed or deleted later does not count, and the example stays in the queue.
+
+A packet names only the first consumer APIs of an example. When it says that there are more, run `commands.consumerApis` with the `exampleId`. It lists all of them for that one example and changes nothing, so the ledger does not have to be opened.
 
 The packet size adapts to the code and is at most 15 examples. Use `--packet-size <1-15>` for smaller or larger packets and `--retry-blocked` to return to blocked examples early. By default the ledger lives in an existing Git-ignored `.bot/` directory, or else in the temp directory, under a name that belongs to this repository, operation and scope.
 
