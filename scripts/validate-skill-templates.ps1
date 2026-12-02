@@ -3815,6 +3815,12 @@ Add-ValidationResult -Results $results -Name 'Git keep a changelog skill updates
     Assert-Contains -Name 'git-keep-a-changelog/evals/evals.json' -Content $evals -Needle 'Reviews the final written text against inspected evidence rather than treating valid section placement as factual validation'
     Assert-Contains -Name 'README.md' -Content (Get-FileText -RepoRoot $repoRoot -RelativePath 'README.md' -GitRef $Ref) -Needle '**Trigger isolation**'
 
+    $releaseLifecycle = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-keep-a-changelog/references/release-lifecycle.md' -GitRef $Ref
+    Assert-Contains -Name 'git-keep-a-changelog/SKILL.md' -Content $skill -Needle 'A Git tag identifies a revision; it does not, by itself, establish that a release has been published.'
+    Assert-Contains -Name 'git-keep-a-changelog/SKILL.md' -Content $skill -Needle 'A `blocked` or `conflict` scope (resolver exit code 2) stops every mode before any edit.'
+    Assert-Contains -Name 'git-keep-a-changelog/SKILL.md' -Content $skill -Needle '`references/release-lifecycle.md`'
+    Assert-Contains -Name 'git-keep-a-changelog/references/release-lifecycle.md' -Content $releaseLifecycle -Needle '`published` and `unknown` protect the changelog in every mode.'
+    Assert-Contains -Name 'git-keep-a-changelog/evals/evals.json' -Content $evals -Needle 'Does not create a Fixed section'
     if ([string]::IsNullOrWhiteSpace($Ref)) {
         & (Join-Path $repoRoot 'skills/git-keep-a-changelog/scripts/test-resolve-release-scope.ps1') | Out-Null
         & (Join-Path $repoRoot 'skills/git-keep-a-changelog/scripts/test-resolve-release-entity.ps1') | Out-Null
