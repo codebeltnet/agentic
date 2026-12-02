@@ -175,10 +175,12 @@ Assert-Contains 'eval 20' ($cases | Where-Object id -eq 20).prompt "AGENTS.md re
 Assert-Contains 'eval 20' (($cases | Where-Object id -eq 20).expectations -join "`n") "shared workflow configuration as the basis"
 Assert-Contains 'eval 30' ($cases | Where-Object id -eq 30).prompt 'nothing in the current repository adopts that template or its conventions'
 Assert-Contains 'eval 30' (($cases | Where-Object id -eq 30).expectations -join "`n") 'similar naming is not local evidence'
-if ($cases.Count -ne 37 -or @($cases.id | Sort-Object -Unique).Count -ne 37) {
-    throw 'Expected 14 preserved regression cases plus 23 judgement scenarios with unique IDs.'
+# Older refs can predate the merge-readiness scenarios.
+$expectedCaseCount = if ($Ref -and -not $core.Contains('Merge readiness requires positive evidence')) { 37 } else { 39 }
+if ($cases.Count -ne $expectedCaseCount -or @($cases.id | Sort-Object -Unique).Count -ne $expectedCaseCount) {
+    throw "Expected $expectedCaseCount Agent Smith evaluation cases with unique IDs."
 }
-foreach ($id in 1..37) {
+foreach ($id in 1..$expectedCaseCount) {
     $case = @($cases | Where-Object id -eq $id)
     if ($case.Count -ne 1 -or [string]::IsNullOrWhiteSpace($case[0].prompt) -or [string]::IsNullOrWhiteSpace($case[0].expected_output) -or @($case[0].expectations).Count -lt 3) {
         throw "Eval $id must have a prompt, expected outcome, and at least three decision assertions."
