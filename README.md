@@ -44,7 +44,7 @@ Local skill synchronization is verified efficiently and mechanically: run determ
 
 Resumed DocFX audits preserve every tracked and untracked documentation edit, regenerate the assessment work queue and example inventory, and process that queue in batches with a fast rerun after each batch. Encoding checks focus on actual damage: valid BOM-less UTF-8 is accepted, `ENCODING_BOM_MISSING` is not emitted, and audits do not create BOM-only or line-ending-only diffs.
 
-DocFX guidance now also preserves working external links during prose rewrites unless a direct HTTP 404 justifies removal, keeps assessment/manifests/captured output/helper scripts in temp or session storage instead of the target repository, treats unexpected new repo-root or DocFX-workspace files that are not known skill deliverables as blocking cleanup work, and prefers inline or small sibling-batch prose repairs over slow per-page worker fan-out.
+DocFX guidance now also preserves working external links during prose rewrites unless a direct HTTP 404 justifies removal, keeps assessment/manifests/captured output/helper scripts in temp or session storage instead of the target repository, treats unexpected new repo-root or DocFX-workspace files that are not known skill deliverables as blocking cleanup work while accepting run-action source (such as `run-actions.settings.json`) before and after the first successful generation, and prefers inline or small sibling-batch prose repairs over slow per-page worker fan-out.
 
 The DocFX validator now fails compiler-generated C# extension-block overwrite filenames at the layout gate and collapses literal, percent-encoded, and DocFX private-use `<G>$...` containers back to their authored outer static class in both YAML and reflection-backed API discovery. That prevents agents from creating or chasing unreadable synthetic files such as `EndpointConventionBuilderExtensions.G$6D0D8037DBBD61D10816ECA5F93B896F.md` after the readable declaring-class page already exists.
 
@@ -700,7 +700,7 @@ Dependency updates look simple until a repository encodes compatibility in its p
 A bare invocation audits and repairs public API documentation across the repository. An explicit target limits the work to its affected pages. Host re-entry resumes the active audit.
 
 - `dotnet-docfx-digest repair` inspects existing examples, including green builds with no review comments. It uses project packets to reconcile diagnostics, changes, findings and missing or stale behavioral evidence.
-- `dotnet-docfx-digest csrun` (alias `generate-run-actions`) preserves consumer scenarios during conversion and generates synchronized execution assets.
+- `dotnet-docfx-digest csrun` (alias `generate-run-actions`) preserves consumer scenarios during conversion and generates synchronized execution assets. Their source is committed, the run scripts are created at DocFX build time, and broken recipes or an incomplete delivery are reported separately from leftover scratch files.
 - `dotnet-docfx-digest repair csrun` (also `csrun repair`) discovers and repairs examples, regenerates affected assets, verifies supported transports independently and runs the documentation gates in one invocation.
 
 Large repositories are handled in small packets. `docfx.cs --next-packet` hands out the next examples to review, saves the results, and continues until everything in scope has current evidence. An interrupted run resumes where it stopped, a blocked example does not hold up the others, and only the final verification can report completion.
