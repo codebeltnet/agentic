@@ -2,7 +2,7 @@
     [string]$Ref,
     [switch]$Full,
     [switch]$MetadataOnly,
-    [ValidateSet('All', 'Templates', 'Pr', 'Preparation', 'Runners', 'Conformance', 'Integrity', 'Docfx')]
+    [ValidateSet('All', 'Templates', 'Pr', 'Preparation', 'Runners', 'Conformance', 'Integrity', 'Docfx', 'Tooling')]
     [string]$Suite = 'All'
 )
 
@@ -512,7 +512,7 @@ function Invoke-PrepareEvalPackageBatch {
     $items = @(foreach ($request in $Requests) {
         [pscustomobject]@{
             Name       = [string]$request.Name
-            ScriptPath = $ScriptPath
+            ScriptPath = if ($request.PSObject.Properties.Name -contains 'ScriptPath') { [string]$request.ScriptPath } else { $ScriptPath }
             Arguments  = @($request.Arguments)
         }
     })
@@ -774,6 +774,11 @@ Add-ValidationResult -Results $results -Name 'All repo-managed skills include va
                     if (($normalizedFixturePath -split '/') -contains '..') {
                         throw "$relativeEvalPath contains a parent-directory files entry '$fixturePath'"
                     }
+                    # Same rule as scripts/prepare-skill-evals.ps1, checked here so a misplaced fixture fails on every
+                    # run instead of only when preparation happens to select the skill.
+                    if ($normalizedFixturePath -notmatch '^evals/files/.+') {
+                        throw "$relativeEvalPath eval $($eval.id) lists fixture '$fixturePath' outside evals/files/, which eval preparation rejects"
+                    }
 
                     $skillRelativeFixturePath = 'skills/{0}/{1}' -f $skillDir.Name, $normalizedFixturePath
                     [void](Get-FileText -RepoRoot $repoRoot -RelativePath $skillRelativeFixturePath -GitRef $Ref)
@@ -1010,7 +1015,7 @@ Add-ValidationResult -Results $results -Name 'Repository docs define the local s
     $agents = Get-FileText -RepoRoot $repoRoot -RelativePath 'AGENTS.md' -GitRef $Ref
     $contributing = Get-FileText -RepoRoot $repoRoot -RelativePath 'CONTRIBUTING.md' -GitRef $Ref
 
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle '## Local Shell Execution'
+    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle '### Local Shell Execution'
     Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Agents may use any appropriate local shell.'
     Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'use PowerShell 7+ through `pwsh`; never invoke `powershell` or `powershell.exe`'
     Assert-Contains -Name 'CONTRIBUTING.md' -Content $contributing -Needle 'pwsh -NoProfile -File ./scripts/validate-skill-templates.ps1'
@@ -1634,6 +1639,9 @@ $parallelNestedScripts = @(
     'scripts/eval-runners/tests/test-preflight-summary.ps1'
     'scripts/eval-runners/tests/test-progress-coalescing.ps1'
     'scripts/tests/test-validate-local.ps1'
+    'scripts/eval-runners/tests/test-mixed-terminal-regression.ps1'
+    'scripts/eval-runners/tests/test-opencode-timedout-regression.ps1'
+    'scripts/eval-runners/tests/test-eval-readiness.ps1'
 )
 if (-not [string]::IsNullOrWhiteSpace($Ref) -and $Suite -in @('All', 'Runners')) {
     Write-Host '[SKIP] runner regression batch (history mode does not execute nested suites)'
@@ -1859,6 +1867,173 @@ Add-ValidationResult -Results $results -Name 'Local full-validation scheduling, 
     }
     if (@($schedulerOutput -join [Environment]::NewLine) -notmatch 'Local validation scheduler:\s+PASS') {
         throw 'Local validation scheduler regressions did not report PASS.'
+    }
+}
+
+# Runner regression suites from the nested batch; each must exit zero and print its terminal PASS marker.
+foreach ($runnerRegression in @(
+        @{ Path = 'scripts/eval-runners/tests/test-mixed-terminal-regression.ps1'; Name = 'Mixed terminal arm outcomes keep per-arm evidence validation'; Marker = 'MIXED-TERMINAL REGRESSION:\s+PASS' }
+        @{ Path = 'scripts/eval-runners/tests/test-opencode-timedout-regression.ps1'; Name = 'OpenCode timed-out arms stay terminal and fail closed'; Marker = 'OPENCODE TIMED-OUT REGRESSION:\s+PASS' }
+        @{ Path = 'scripts/eval-runners/tests/test-eval-readiness.ps1'; Name = 'Evaluation readiness checks stay deterministic without a native harness'; Marker = 'Evaluation readiness regression:\s+PASS' }
+    )) {
+    Add-ValidationResult -Results $results -Name $runnerRegression.Name -Group 'Runners' -Action {
+        if (-not [string]::IsNullOrWhiteSpace($Ref)) {
+            return
+        }
+        $nestedResult = Get-ParallelNestedScriptResult -RelativePath $runnerRegression.Path -RepoRoot $repoRoot
+        $nestedOutput = $nestedResult.Output -join [Environment]::NewLine
+        if ($nestedResult.ExitCode -ne 0) {
+            throw "$($runnerRegression.Path) failed with exit code $($nestedResult.ExitCode): $nestedOutput"
+        }
+        if ($nestedOutput -notmatch $runnerRegression.Marker) {
+            throw "$($runnerRegression.Path) did not report its terminal PASS marker."
+        }
+    }
+}
+
+# A -Changed check against the caller's working tree proves nothing in CI, where that tree is clean. This check
+# builds its own committed repository, so it prepares the same evals with and without an uncommitted skill change on
+# every machine. evals.json is reduced to the fixture-bearing evals there; preparing all ~120 DocFX evals takes minutes.
+Add-ValidationResult -Results $results -Name 'Eval fixtures prepare identically for both arms from a controlled repository, including uncommitted skill changes' -Group 'Preparation' -Action {
+    if (-not [string]::IsNullOrWhiteSpace($Ref)) {
+        return
+    }
+    $encoding = [System.Text.UTF8Encoding]::new($false)
+    $skillName = 'dotnet-docfx-digest'
+    $architectureEvals = @(115, 121)
+    $fixtureSource = Join-Path $repoRoot "skills/$skillName/evals/files/example-architecture"
+    $workRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('agentic-fixture-preparation-' + [Guid]::NewGuid().ToString('N'))
+    $controlled = Join-Path $workRoot 'repo'
+    $catalogPath = Join-Path $workRoot 'model-catalog.json'
+    $prepare = Join-Path $controlled 'scripts/prepare-skill-evals.ps1'
+
+    function Invoke-ControlledGit {
+        param([string[]]$Arguments)
+        $output = & git -C $controlled -c core.autocrlf=false -c core.safecrlf=false -c user.name=agentic-fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false @Arguments 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "git $($Arguments -join ' ') failed in the controlled repository: $($output -join [Environment]::NewLine)"
+        }
+        return $output
+    }
+
+    function Get-RelativeFiles {
+        param([string]$Root)
+        return @(Get-ChildItem -LiteralPath $Root -Recurse -File -Force |
+            ForEach-Object { [System.IO.Path]::GetRelativePath($Root, $_.FullName) -replace '\\', '/' } |
+            Sort-Object)
+    }
+
+    # Both arms must stage the same repository, and every listed fixture must arrive byte-for-byte at its path below the
+    # scenario directory, which preparation strips.
+    function Assert-ArchitectureArms {
+        param([string]$IterationDirectory, [int[]]$EvalIds, [string]$Label)
+        foreach ($evalId in $EvalIds) {
+            $evalDirectory = @(Get-ChildItem -LiteralPath $IterationDirectory -Directory -Filter 'eval-*' | Where-Object {
+                    $metadataPath = Join-Path $_.FullName 'eval-metadata.json'
+                    (Test-Path -LiteralPath $metadataPath) -and [int]([System.IO.File]::ReadAllText($metadataPath, $encoding) | ConvertFrom-Json).eval_id -eq $evalId
+                })
+            if ($evalDirectory.Count -ne 1) {
+                throw "${Label}: expected one prepared directory for eval $evalId, found $($evalDirectory.Count)."
+            }
+            $withRepo = Join-Path $evalDirectory[0].FullName 'with_skill/repo'
+            $withoutRepo = Join-Path $evalDirectory[0].FullName 'without_skill/repo'
+            $withFiles = Get-RelativeFiles -Root $withRepo
+            $withoutFiles = Get-RelativeFiles -Root $withoutRepo
+            if (($withFiles -join '|') -ne ($withoutFiles -join '|')) {
+                throw "${Label}: eval $evalId arms stage different files. with_skill: $($withFiles -join ', '); without_skill: $($withoutFiles -join ', ')."
+            }
+            foreach ($file in $withFiles) {
+                $withHash = (Get-FileHash -LiteralPath (Join-Path $withRepo $file) -Algorithm SHA256).Hash
+                $withoutHash = (Get-FileHash -LiteralPath (Join-Path $withoutRepo $file) -Algorithm SHA256).Hash
+                if ($withHash -ne $withoutHash) {
+                    throw "${Label}: eval $evalId arms stage different bytes for $file."
+                }
+            }
+            foreach ($expected in @('app/InventoryWorker/InventoryWorker.csproj', 'app/InventoryWorker/Program.cs', 'test/InventoryWorker.Tests/InventoryWorker.Tests.csproj', 'test/InventoryWorker.Tests/InventoryWorkerTest.cs', 'evidence.md')) {
+                $staged = Join-Path $withRepo $expected
+                if (-not (Test-Path -LiteralPath $staged -PathType Leaf)) {
+                    throw "${Label}: eval $evalId did not stage $expected at the repository root."
+                }
+                if ((Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $fixtureSource $expected) -Algorithm SHA256).Hash) {
+                    throw "${Label}: eval $evalId staged $expected with content that differs from the maintained fixture."
+                }
+            }
+        }
+    }
+
+    try {
+        New-Item -ItemType Directory -Path (Join-Path $controlled 'skills') -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $repoRoot 'scripts') -Destination (Join-Path $controlled 'scripts') -Recurse
+        Copy-Item -LiteralPath (Join-Path $repoRoot "skills/$skillName") -Destination (Join-Path $controlled "skills/$skillName") -Recurse
+        [System.IO.File]::WriteAllText($catalogPath, '{"models":[{"id":"gpt-6-luna","display_name":"GPT-6 Luna","availability":"paid","operation":"language"}]}', $encoding)
+
+        $evalsPath = Join-Path $controlled "skills/$skillName/evals/evals.json"
+        $evalsDocument = [System.IO.File]::ReadAllText($evalsPath, $encoding) | ConvertFrom-Json
+        $evalsDocument.evals = @($evalsDocument.evals | Where-Object { $architectureEvals -contains [int]$_.id })
+        if ($evalsDocument.evals.Count -ne $architectureEvals.Count) {
+            throw "$skillName must keep the fixture-bearing architecture evals $($architectureEvals -join ' and ')."
+        }
+        [System.IO.File]::WriteAllText($evalsPath, ($evalsDocument | ConvertTo-Json -Depth 64), $encoding)
+
+        [void](Invoke-ControlledGit -Arguments @('init', '--quiet'))
+        [void](Invoke-ControlledGit -Arguments @('add', '-A'))
+        [void](Invoke-ControlledGit -Arguments @('commit', '--quiet', '-m', 'fixture'))
+
+        # An uncommitted skill change selects the skill through -Changed and stages the working-tree revision.
+        $marker = '// agentic fixture-preparation regression: uncommitted change'
+        $docfxPath = Join-Path $controlled "skills/$skillName/scripts/docfx.cs"
+        [System.IO.File]::AppendAllText($docfxPath, "`n$marker`n", $encoding)
+        $status = Invoke-ControlledGit -Arguments @('status', '--porcelain', '--', 'skills')
+        if (($status -join ' ') -notmatch [regex]::Escape("skills/$skillName/scripts/docfx.cs")) {
+            throw 'The controlled repository must report the uncommitted skill change.'
+        }
+
+        # -Skill preparation never consults git state, so the clean cases prepare the maintained skill in place and run
+        # alongside the controlled -Changed case; each request writes only its own output root.
+        $changedRoot = Join-Path $workRoot 'changed'
+        $requests = @(foreach ($evalId in $architectureEvals) {
+                [pscustomobject]@{ Name = "clean-$evalId"; ScriptPath = (Join-Path $repoRoot 'scripts/prepare-skill-evals.ps1'); Arguments = @('-Skill', $skillName, '-Eval', [string]$evalId, '-OutputRoot', (Join-Path $workRoot "clean-$evalId"), '-Runner', 'codex', '-ModelCatalogPath', $catalogPath) }
+            }) + @([pscustomobject]@{ Name = 'changed'; Arguments = @('-Changed', '-Base', 'HEAD', '-OutputRoot', $changedRoot, '-Runner', 'codex', '-ModelCatalogPath', $catalogPath) })
+        $batch = Invoke-PrepareEvalPackageBatch -ScriptPath $prepare -Requests $requests
+        foreach ($evalId in $architectureEvals) {
+            if ($batch["clean-$evalId"].ExitCode -ne 0) {
+                throw "Preparing $skillName eval $evalId from the maintained skill failed: $($batch["clean-$evalId"].Output -join [Environment]::NewLine)"
+            }
+            Assert-ArchitectureArms -IterationDirectory (Join-Path $workRoot "clean-$evalId/iteration-1") -EvalIds @($evalId) -Label 'clean preparation'
+        }
+
+        if ($batch['changed'].ExitCode -ne 0) {
+            throw "prepare-skill-evals.ps1 -Changed failed with an uncommitted $skillName change: $($batch['changed'].Output -join [Environment]::NewLine)"
+        }
+        $changedText = $batch['changed'].Output -join [Environment]::NewLine
+        if ($changedText -notmatch 'Changed repo-managed skills in' -or $changedText -notmatch "(?m)^\s+$([regex]::Escape($skillName))\s*$") {
+            throw "prepare-skill-evals.ps1 -Changed must report its scope and select $skillName. Output: $changedText"
+        }
+        $changedIteration = Join-Path $changedRoot 'iteration-1'
+        Assert-ArchitectureArms -IterationDirectory $changedIteration -EvalIds $architectureEvals -Label 'uncommitted-change preparation'
+        $stagedDocfx = @(Get-ChildItem -LiteralPath $changedIteration -Recurse -File -Filter 'docfx.cs' | Where-Object { $_.FullName -match '[\\/]with_skill[\\/]skill[\\/]' })
+        if ($stagedDocfx.Count -eq 0 -or @($stagedDocfx | Where-Object { -not [System.IO.File]::ReadAllText($_.FullName, $encoding).Contains($marker) }).Count -gt 0) {
+            throw 'The with_skill arm must stage the uncommitted candidate skill revision.'
+        }
+        if (@(Get-ChildItem -LiteralPath $changedIteration -Recurse -File -Filter 'docfx.cs' | Where-Object { $_.FullName -match '[\\/]without_skill[\\/]' }).Count -gt 0) {
+            throw 'The without_skill arm must not receive the candidate skill.'
+        }
+
+        # A skill-relative fixture outside evals/files/ is still refused before a package is written.
+        $evalsDocument.evals[0].files = @("scripts/docfx.cs") + @($evalsDocument.evals[0].files)
+        [System.IO.File]::WriteAllText($evalsPath, ($evalsDocument | ConvertTo-Json -Depth 64), $encoding)
+        $invalidRoot = Join-Path $workRoot 'invalid'
+        $invalidOutput = & pwsh -NoProfile -NonInteractive -File $prepare -Skill $skillName -OutputRoot $invalidRoot -Runner 'codex' -ModelCatalogPath $catalogPath 2>&1
+        if ($LASTEXITCODE -eq 0 -or ($invalidOutput -join ' ') -notmatch "Fixture 'scripts/docfx\.cs' must live under evals/files/") {
+            throw "Preparation must reject a fixture outside evals/files/. Exit $LASTEXITCODE; output: $($invalidOutput -join [Environment]::NewLine)"
+        }
+        if (Test-Path -LiteralPath (Join-Path $invalidRoot 'iteration-1/manifest.json')) {
+            throw 'Preparation must not write a package manifest after rejecting a fixture path.'
+        }
+    } finally {
+        if (Test-Path -LiteralPath $workRoot) {
+            Remove-Item -LiteralPath $workRoot -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
 }
 
@@ -2888,13 +3063,8 @@ $argumentsPath = Join-Path $PSScriptRoot 'arguments.txt'
             throw "benchmark.json must preserve recorded token metrics through the upstream skill-creator aggregation (with_skill=$($benchmark.run_summary.with_skill.tokens.mean), without_skill=$($benchmark.run_summary.without_skill.tokens.mean))."
         }
 
-        $changedOutput = & pwsh -NoProfile -NonInteractive -File $scriptPath -Changed -Base 'HEAD' -OutputRoot $packageRoot -CodebeltReference -ModelCatalogPath $catalogPath 2>&1
-        if ($LASTEXITCODE -ne 0) {
-            throw "prepare-skill-evals.ps1 -Changed failed: $($changedOutput -join [Environment]::NewLine)"
-        }
-        if (($changedOutput -join ' ') -notmatch 'Changed repo-managed skills in') {
-            throw 'prepare-skill-evals.ps1 -Changed must report the scope it resolved.'
-        }
+        # -Changed is covered from a controlled repository by the fixture-preparation check above, so the result does
+        # not depend on which skills the caller's working tree happens to have modified.
 
         $insideRepo = Join-Path $repoRoot 'agentic-eval-isolation-check'
         $isolationOutput = & pwsh -NoProfile -NonInteractive -File $scriptPath -Skill 'dotnet-strong-name-signing' -OutputRoot $insideRepo -Runner 'codex' -ModelCatalogPath $catalogPath 2>&1
@@ -3053,6 +3223,59 @@ Add-ValidationResult -Results $results -Name 'dotnet-test encodes role-specific 
         & pwsh -NoProfile -NonInteractive -File (Join-Path $repoRoot 'skills/dotnet-test/scripts/validate-skill.ps1')
         if ($LASTEXITCODE -ne 0) {
             throw "dotnet-test skill validation failed with exit code $LASTEXITCODE."
+        }
+    }
+}
+
+# The .NET repository tooling and the black-box characterization tests of distributed skill tools.
+# `dotnet test --project` needs tooling/global.json, which selects Microsoft Testing Platform, so it runs from tooling/.
+Add-ValidationResult -Results $results -Name '.NET tooling and skill characterization tests pass' -Group 'Tooling' -Action {
+    if (-not [string]::IsNullOrWhiteSpace($Ref)) {
+        return
+    }
+    Push-Location (Join-Path $repoRoot 'tooling')
+    try {
+        $testOutput = & dotnet test --project test/Agentic.Tooling.Tests --configuration Release 2>&1
+        $testExitCode = $LASTEXITCODE
+    } finally {
+        Pop-Location
+    }
+    $testText = ($testOutput | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+    if ($testExitCode -ne 0) {
+        throw "dotnet test failed with exit code ${testExitCode}: $testText"
+    }
+    if ($testText -notmatch 'Test run summary: Passed!') {
+        throw 'dotnet test did not report a passing test run summary.'
+    }
+}
+
+# Skill validators that run deterministic regression suites. They are independent of each other, so they run once as
+# one bounded batch.
+$skillValidators = @(
+    @{ Path = 'skills/dotnet-benchmark/scripts/validate-skill.ps1'; Name = 'dotnet-benchmark skill validator passes'; Marker = '\[PASS\] dotnet-benchmark skill structure' }
+    @{ Path = 'skills/dotnet-nuget-update/scripts/validate-skill.ps1'; Name = 'dotnet-nuget-update skill validator and regression tests pass'; Marker = 'dotnet-nuget-update skill validation:\s+PASS' }
+    @{ Path = 'skills/dotnet-remote-testing/scripts/validate-skill.ps1'; Name = 'dotnet-remote-testing skill validator and regression tests pass'; Marker = 'dotnet-remote-testing skill validation:\s+PASS' }
+    @{ Path = 'skills/dotnet-segregated-assets/scripts/validate-skill.ps1'; Name = 'dotnet-segregated-assets skill validator and regression tests pass'; Marker = 'dotnet-segregated-assets skill validation:\s+PASS' }
+)
+$script:SkillValidatorResults = @{}
+if ([string]::IsNullOrWhiteSpace($Ref) -and $Suite -in @('All', 'Templates')) {
+    $script:SkillValidatorResults = Invoke-ParallelNestedScripts -Scripts @($skillValidators | ForEach-Object { $_.Path }) -RepoRoot $repoRoot
+}
+foreach ($skillValidator in $skillValidators) {
+    Add-ValidationResult -Results $results -Name $skillValidator.Name -Action {
+        if (-not [string]::IsNullOrWhiteSpace($Ref)) {
+            return
+        }
+        $validatorResult = $script:SkillValidatorResults[$skillValidator.Path]
+        if ($null -eq $validatorResult) {
+            throw "$($skillValidator.Path) was not executed."
+        }
+        $validatorOutput = $validatorResult.Output -join [Environment]::NewLine
+        if ($validatorResult.ExitCode -ne 0) {
+            throw "$($skillValidator.Path) failed with exit code $($validatorResult.ExitCode): $validatorOutput"
+        }
+        if ($validatorOutput -notmatch $skillValidator.Marker) {
+            throw "$($skillValidator.Path) did not report its terminal PASS marker."
         }
     }
 }
