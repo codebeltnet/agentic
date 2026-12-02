@@ -41,6 +41,7 @@
 #:include docfx-unit/ScopeTestSupport.cs
 #:include docfx-unit/SymbolOwnershipTests.cs
 #:include docfx-unit/UidSelectorTests.cs
+#:include docfx-unit/WorkPacketTests.cs
 
 using System.Collections;
 using System.Globalization;
@@ -58,6 +59,7 @@ var host = new DocfxTestHost(app);
 host.RunSuite("ReportModels", ReportModelsTests.Run);
 host.RunSuite("CliOptions", CliOptionsTests.Run);
 host.RunSuite("CompletionAndAssessmentQueue", CompletionAndAssessmentQueueTests.Run);
+host.RunSuite("WorkPackets", WorkPacketTests.Run);
 host.RunSuite("MarkdownParsing", MarkdownParsingTests.Run);
 host.RunSuite("ApiNamingAndYaml", ApiNamingAndYamlTests.Run);
 host.RunSuite("DocfxConfigLayout", DocfxConfigLayoutTests.Run);
