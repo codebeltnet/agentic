@@ -80,7 +80,9 @@ if ([string]::IsNullOrWhiteSpace($normalizedPath) -or [IO.Path]::IsPathRooted($E
     throw "EntityPath must be a non-empty repository-relative path without parent traversal: $EntityPath"
 }
 
-$resolvedBase = Resolve-Commit -Ref $BaseCommit
+# A first release without an excluded commit uses the empty tree as its base (see resolve-release-scope.ps1).
+$emptyTrees = @('4b825dc642cb6eb9a060e54bf8d69288fbee4904', '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321')
+$resolvedBase = if ($BaseCommit -in $emptyTrees) { $BaseCommit } else { Resolve-Commit -Ref $BaseCommit }
 $resolvedHead = Resolve-Commit -Ref $HeadCommit
 $baseExists = Test-CommitPath -Commit $resolvedBase -Path $normalizedPath
 $headExists = Test-CommitPath -Commit $resolvedHead -Path $normalizedPath
