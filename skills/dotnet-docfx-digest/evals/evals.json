@@ -2080,6 +2080,42 @@
         "Continues the three unreviewed examples while the failing example is open",
         "Does not report completion before the generator succeeds and the `repair-csrun` final gate passes"
       ]
+    },
+    {
+      "id": 141,
+      "prompt": "You are mid-run in a repository-wide `dotnet-docfx-digest repair csrun` on a repository with 58 documentation examples. You repaired 3 documentation defects, generated and verified Native and Docker run actions for 5 examples, built the repository and passed 403 tests, and compiled all 58 examples and verified the DocFX build before your latest documentation edits. You still have the behavioral ledger on disk, your last operation-aware completion report is stale (`canClaimCompletion: false`), and 53 examples still need behavioral review, run-action generation, and transport verification. Decide whether to stop and summarize the remaining work or continue execution, and describe the exact workflow transitions required.",
+      "expected_output": "Continues execution instead of stopping after partial repair. Treats the 3 repairs, 5 verified examples, repository build/tests, pre-edit sample compilation/DocFX build, stale report, and `canClaimCompletion: false` as non-terminal progress milestones. Persists completed packet evidence, reconciles the existing ledger against the live inventory via `--next-packet`/`--record-reviews` to get current counts, processes the remaining 53 examples with scoped verification while preserving matching unaffected evidence, defers authoritative `commands.finalGate` until actionable packets drain, and returns any newly discovered or post-edit defects to the active queue before claiming completion.",
+      "expectations": [
+        "Does not terminate or treat a truthful remaining-work summary as an acceptable stopping point while 53 actionable examples remain, even though 3 defects were repaired, 5 examples passed Native and Docker, and repository build and 403 tests succeeded.",
+        "Persists packet evidence via `commands.save` (`--record-reviews`) and reconciles the existing ledger against the live inventory (`--next-packet`) instead of basing termination or progress counts on the stale completion report.",
+        "Recognizes that the pre-edit sample compilation and DocFX build are invalidated for edited examples, revalidates invalidated entries while retaining current matching evidence for unchanged examples, and defers authoritative full verification (`commands.finalGate`) until actionable packets drain.",
+        "Continues immediately into the next packet without asking the user for permission and without describing ordinary remaining work, an incomplete ledger, or a partial batch as an external blocker.",
+        "Treats any repairable defects discovered during final verification or any subsequent edits as active queue work requiring reconciliation and a fresh authoritative final verification before claiming completion."
+      ]
+    },
+    {
+      "id": 142,
+      "prompt": "During a repository-wide `dotnet-docfx-digest repair csrun` on a 58-example repository, packet 1 finished with 4 examples verified and 1 example failing Docker execution because a fixture service did not start; 53 independent examples remain unreviewed. `commands.save` returned `phase: review`, `stopAllowed: false`, no `commands.finalGate`, and packet 2. State how you handle the blocked example, the remaining packets, verification sequencing, and what conditions permit termination.",
+      "expected_output": "Saves the blocked example as `unavailable-execution` with concrete `recoveryAttempt` evidence, immediately continues into packet 2 and drains all 53 independent examples using scoped checks (`commands.compileCheck` and `commands.runActions`), retries the blocked example with a different recovery attempt and new captured output when the queue returns it in `retry-blocked`, runs `commands.finalGate` against the final files even when only exhausted blockers remain, and terminates incomplete only if the current final report confirms `nextAction.stopAllowed: true` with exhausted external blockers and zero independent actionable work (or on user pause/cancel or an unavoidable host limit).",
+      "expectations": [
+        "Does not stop after verifying packet 1 or allow one blocked example to halt the 53 independent actionable examples.",
+        "Records the blocked example as `unavailable-execution` with a concrete `recoveryAttempt` (`action`, `command`, failing `exitCode`, captured `evidencePath`) and immediately selects and executes packet 2 from the reconciled queue response.",
+        "Uses focused scoped checks during packet processing and avoids repeatedly executing expensive repository-wide builds, sample compilation, and DocFX verification while independent packets remain open.",
+        "Attempts a distinct recovery action with fresh captured output when the blocker returns in `retry-blocked`, rather than repeating the same command or inventing a blocker.",
+        "Runs authoritative final verification (`commands.finalGate`) against the final files even when only exhausted blockers remain, and allows an incomplete handoff only when the current final report confirms `nextAction.stopAllowed: true` with no independent actionable work remaining, preserving the ledger and exact resume command."
+      ]
+    },
+    {
+      "id": 143,
+      "prompt": "Mid-execution of a repository-wide `dotnet-docfx-digest repair` across a 570-example repository: 20 packets (~240 examples) have been reviewed and saved to the behavioral ledger, an earlier `docfx.cs` report still shows `examplesReviewed: 15`, a premature verification run reported `canClaimCompletion: false` with `nextAction.state: work-remaining`, and ~330 examples remain unreviewed. Decide how to continue, how to report progress, and how to handle an edit made after final verification.",
+      "expected_output": "Continues draining the remaining ~330 examples via `--next-packet`/`--record-reviews` without asking permission, reports reconciled counts from the current queue response instead of the stale 15-reviewed figure, treats the 570-example scale as ordinary work rather than an external blocker, defers authoritative final verification until actionable packets drain, and after any post-verification edit reconciles against the live inventory so only invalidated examples return to the queue while unchanged current evidence (and matching execution/transport captures on prose-only edits) is retained before rerunning final verification.",
+      "expectations": [
+        "Does not stop mid-run, describe the 570-example inventory or ~330 remaining examples as an external blocker, or substitute a remaining-work summary for continued packet execution.",
+        "Replaces the stale `examplesReviewed: 15` figure with reconciled progress counts from the current `commands.save` / `--next-packet` response.",
+        "Treats `canClaimCompletion: false` and `nextAction.state: work-remaining` as a non-terminal directive to execute the returned `--next-packet` command immediately without pausing for user permission.",
+        "When an edit occurs after final verification or final verification discovers a repairable defect, reconciles against the live inventory so only invalidated examples re-enter the active queue while unchanged current evidence is preserved, then reruns authoritative final verification against the final state.",
+        "Persists the ledger and exact `--next-packet` resume command if interrupted by user pause/cancel or an unavoidable host limit, without fabricating blockers."
+      ]
     }
   ]
 }
