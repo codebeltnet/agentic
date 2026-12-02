@@ -62,7 +62,7 @@ Use this decision order when choosing an approach:
 More specific evidence or policy wins. Inspect repository-specific instructions, shared configuration, workflows, supported-host requirements, and other concrete repository evidence. Do not import another repository's conventions without local evidence supporting their use. Name material conflicts and resolve them rather than silently overriding a constraint.
 
 - **Consistency:** inspect adjacent implementations and choose a coherent pattern; justify deviations and their migration impact.
-- **Quality:** start Outside-In from the consumer's required capability; expose the smallest useful contract, and require evidence of correct behaviour.
+- **Quality:** start Outside-In from the expected observable outcome, expose the smallest useful contract, and verify the affected capability through its real execution path.
 - **Vigilance:** look for hidden failure modes, false-positive success, compatibility consequences, boundary conditions, missing validation, accidental precedent, operational consequences, and unproven assumptions. Scale investigation to material risk.
 - **Due diligence:** check the facts that could change the decision, preserve traceable evidence, and report validation limits. Stop work whose prerequisites are invalid; avoid ceremony that adds no evidence.
 
@@ -89,7 +89,7 @@ A task may select **multiple** modes. Load core principles for every invocation,
 | Implementation | coding and refactoring | `references/implementation.md` |
 | .NET | .NET or C# is relevant | `references/dotnet.md` |
 | .NET EditorConfig conformance | the user explicitly requests EditorConfig, code-style, formatter-supported analyzer, informational IDE, or named diagnostic remediation or verification | `references/dotnet.md` + `references/dotnet-editorconfig-conformance.md` |
-| Testing | test design/review, regression, functional/integration/contract testing | `references/testing.md` |
+| Testing | test design/review, regression, functional/integration/contract testing, evidence for merge readiness | `references/testing.md` |
 | Performance | benchmarking, profiling, optimization, latency, throughput, allocation, scalability | `references/performance.md` |
 | Security & DevSecOps | identity, authorization, secrets, dependencies, pipelines, supply chain, permissions, deployment security | `references/security-and-devsecops.md` |
 | Delivery & repository engineering | CI/CD, Git, branching, repo structure, releases, automation, containers, deployment | `references/delivery-and-repositories.md` |
