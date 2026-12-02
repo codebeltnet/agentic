@@ -23,6 +23,7 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 . (Join-Path $runnerRoot 'manifest-paths.ps1')
 . (Join-Path $runnerRoot 'execution-freeze.ps1')
 . (Join-Path $runnerRoot 'package-integrity.ps1')
+. (Join-Path $PSScriptRoot 'fixtures/readiness-cases.ps1')
 
 function Assert-True {
     param([bool]$Condition, [string]$Message)
@@ -171,6 +172,9 @@ try {
 param([Parameter(ValueFromRemainingArguments = $true)][string[]]$RemainingArguments)
 $harness = [System.IO.Path]::GetFileNameWithoutExtension($MyInvocation.MyCommand.Path)
 $logPath = Join-Path (Get-Location).Path ("{0}-fake-cli-log.jsonl" -f $harness)
+if ($env:HOME -and (Test-Path -LiteralPath (Join-Path $env:HOME 'readiness-fixture'))) {
+    $logPath = Join-Path $env:HOME "$harness-fake-cli-log.jsonl"
+}
 $arguments = @($RemainingArguments | ForEach-Object { [string]$_ })
 $fixtureRoot = [Environment]::GetEnvironmentVariable('AGENTIC_RECORDED_FIXTURES')
 if ([string]::IsNullOrWhiteSpace($fixtureRoot)) { $fixtureRoot = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'fixtures' }
@@ -565,6 +569,40 @@ if ($harness -eq 'codex' -and $arguments -contains 'app-server') {
     Write-AppServerMessage ([ordered]@{ jsonrpc = '2.0'; id = $initialize.id; result = [ordered]@{ serverInfo = [ordered]@{ name = 'recorded-codex'; version = '9.1' } } })
     $initialized = Read-AppServerMessage
     $skillsList = Read-AppServerMessage
+    if ($skillsList.method -eq 'command/exec') {
+        if ($env:OPENAI_API_KEY -or (Test-Path -LiteralPath (Join-Path $env:CODEX_HOME 'auth.json'))) { throw 'Readiness App Server was authenticated.' }
+        if ('shell_environment_policy.inherit=none' -notin $arguments) { throw 'Readiness shell inherits ambient variables.' }
+        $policy = $arguments | Where-Object { $_ -like 'shell_environment_policy.set=*' }
+        $environment = [ordered]@{}
+        foreach ($pair in [regex]::Matches($policy, '("([^"\\]|\\.)*")=("([^"\\]|\\.)*")')) {
+            $environment[(ConvertFrom-Json $pair.Groups[1].Value)] = ConvertFrom-Json $pair.Groups[3].Value
+        }
+        $request = $skillsList
+        while ($null -ne $request) {
+            if ($request.method -ne 'command/exec') { throw "Readiness called $($request.method)." }
+            $start = [Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = $request.params.command[0]
+            $start.WorkingDirectory = $request.params.cwd
+            $start.UseShellExecute = $false
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            foreach ($argument in ($request.params.command | Select-Object -Skip 1)) { $start.ArgumentList.Add($argument) }
+            $start.Environment.Clear()
+            foreach ($key in $environment.Keys) { $start.Environment[$key] = $environment[$key] }
+            $child = [Diagnostics.Process]::Start($start)
+            try {
+                $stdout = $child.StandardOutput.ReadToEndAsync()
+                $stderr = $child.StandardError.ReadToEndAsync()
+                if (-not $child.WaitForExit($request.params.timeoutMs)) {
+                    $child.Kill($true)
+                    throw 'Readiness fixture child timed out.'
+                }
+                Write-AppServerMessage @{ jsonrpc = '2.0'; id = $request.id; result = @{ exitCode = $child.ExitCode; stdout = $stdout.GetAwaiter().GetResult(); stderr = $stderr.GetAwaiter().GetResult() } }
+            } finally { $child.Dispose() }
+            $request = Read-AppServerMessage -AllowEndOfStream
+        }
+        exit 0
+    }
     $skillConfigArgs = @($arguments | Where-Object { [string]$_ -like 'skills.config=*' })
     $candidateName = 'candidate'
     $includeInstructionsDisabled = @($arguments | Where-Object { [string]$_ -eq 'skills.include_instructions=false' }).Count -eq 1
@@ -1831,6 +1869,26 @@ if ($harness -eq 'codex') {
     $env:CODEX_HOME = $recordedOldCodexHome
     }
 
+    if ($Suite -in @('All', 'OpenCode', 'CodexAppServer', 'CodexCli')) {
+        Add-ReadinessFixtureExecutables -Bin $fakeBin
+        $readinessRunners = @(if ($Suite -in @('All', 'OpenCode')) { 'opencode' }; if ($Suite -in @('All', 'CodexAppServer', 'CodexCli')) { 'codex' })
+        foreach ($runnerName in $readinessRunners) {
+            $useAppServer = $runnerName -eq 'codex' -and $Suite -ne 'CodexCli'
+            if ($useAppServer) {
+                $env:OPENAI_API_KEY = $null
+                $env:CODEX_HOME = $fileAuthHome
+            }
+            $arms = @(foreach ($mode in 'with_skill', 'without_skill') {
+                $case = New-TestRun -IterationDirectory (Join-Path $recordedRoot "ready-$runnerName") -Configuration $mode
+                [IO.File]::WriteAllText((Join-Path $case.Root 'home/readiness-fixture'), 'redirect fixture logs')
+                New-ReadinessFixtureRun -TestRun $case -EvalId 139
+            })
+            $readinessRunnerPath = Join-Path $runnerRoot "$runnerName/runner.ps1"
+            $probe = { param($path) Invoke-AdapterJson -RunnerPath $readinessRunnerPath -Command preflight -RunPath $path -ProfilePath $recordedProfiles[$runnerName] }
+            $transport = if ($useAppServer) { 'codex-command-exec' } else { 'runner-process' }
+            Assert-ReadinessFixturePreflights -Arms $arms -Preflight $probe -Transport $transport
+        }
+    }
     Write-Output "Real runner deterministic adapter conformance ($Suite): PASS"
 } finally {
     $env:PATH = $recordedOldPath

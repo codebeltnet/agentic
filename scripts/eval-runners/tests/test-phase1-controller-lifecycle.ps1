@@ -219,12 +219,18 @@ try {
     Assert-True (-not (Test-Path -LiteralPath $interruptedLog -PathType Leaf)) 'foreground Phase 1 interrupted-state refusal starts zero executions'
 
     $preflightGate = New-ForegroundPackage -IterationDirectory (Join-Path $testRoot 'preflight-gate') -EvalCount 2 -Concurrency 2
-    [System.IO.File]::WriteAllText((Join-Path $preflightGate.IterationDirectory 'foreground-eval-02\with_skill\home\preflight-incompatible'), 'fixture', [System.Text.UTF8Encoding]::new($false))
+    foreach ($configuration in 'with_skill', 'without_skill') {
+        $gateRunPath = Join-Path $preflightGate.IterationDirectory "foreground-eval-02/$configuration/run.json"
+        $gateRun = Get-Content -LiteralPath $gateRunPath -Raw | ConvertFrom-Json -AsHashtable
+        $gateRun.prerequisites = @{ executables = @('agentic-nonexistent-prerequisite') }
+        Write-TestJson -Path $gateRunPath -Value $gateRun
+    }
     [Environment]::SetEnvironmentVariable('AGENTIC_RUNNER_FIXTURE_LOG', $preflightGate.LogPath)
     $gate = Invoke-ForegroundPhaseOne -IterationDirectory $preflightGate.IterationDirectory
     Assert-Equal 2 $gate.ExitCode 'foreground Phase 1 exits non-zero for incompatible preflight'
-    Assert-Equal 'preflight' ([string]$gate.Document.phase) 'foreground Phase 1 reports preflight phase failure'
+    Assert-Equal 'preflight' ([string]$gate.Document.phase) "foreground Phase 1 reports preflight phase failure: $($gate.Text)"
     Assert-Equal 'preflight_incompatible' ([string]$gate.Document.status) 'foreground Phase 1 reports incompatible preflight'
+    Assert-Equal 2 ([int]$gate.Document.infrastructure_blocked_eval_ids[0]) 'foreground Phase 1 identifies the prerequisite-blocked eval'
     Assert-Equal 4 ([int]$gate.Document.preflight_count) 'foreground Phase 1 still probes every arm'
     Assert-True (-not [bool]$gate.Document.execution_started) 'foreground Phase 1 starts zero executions when any preflight is incompatible'
     $gateEvents = @(Get-Content -LiteralPath $preflightGate.LogPath | ForEach-Object { $_ | ConvertFrom-Json })
