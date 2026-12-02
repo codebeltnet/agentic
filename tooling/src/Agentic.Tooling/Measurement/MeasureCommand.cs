@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -13,6 +14,8 @@ internal sealed record MeasureOptions
 
     public required string OutputDirectory { get; init; }
 
+    public string? ProgressFile { get; init; }
+
     public int Runs { get; init; } = 3;
 
     public string[] Only { get; init; } = [];
@@ -20,6 +23,8 @@ internal sealed record MeasureOptions
     public bool Quiet { get; init; }
 
     public bool NoHeartbeat { get; init; }
+
+    public int HeartbeatSeconds { get; init; } = (int)ProgressWriter.DefaultHeartbeatInterval.TotalSeconds;
 }
 
 /// <summary>
@@ -46,59 +51,120 @@ internal static class MeasureCommand
             return 2;
         }
 
-        Directory.CreateDirectory(options.OutputDirectory);
         var runsPath = Path.Combine(options.OutputDirectory, "runs.jsonl");
-
-        // A fresh temp directory per session, so run 1 starts with empty temp-based build caches.
-        var sessionTemp = Path.Combine(Path.GetTempPath(), "agentic-measure-" + Guid.NewGuid().ToString("N")[..12]);
-        Directory.CreateDirectory(sessionTemp);
-        var environment = new Dictionary<string, string>(set.Environment, StringComparer.Ordinal)
+        var environmentPath = Path.Combine(options.OutputDirectory, "environment.json");
+        var logsDirectory = Path.Combine(options.OutputDirectory, "logs");
+        if (HasExistingSession(runsPath, environmentPath, logsDirectory))
         {
-            ["TEMP"] = sessionTemp,
-            ["TMP"] = sessionTemp,
-            ["TMPDIR"] = sessionTemp,
-        };
-
-        await File.WriteAllTextAsync(
-            Path.Combine(options.OutputDirectory, "environment.json"),
-            JsonSerializer.Serialize(await EnvironmentSnapshot.CaptureAsync(options, sessionTemp, cancellationToken).ConfigureAwait(false), MeasurementJson.Indented),
-            cancellationToken).ConfigureAwait(false);
-
-        var total = workloads.Length * options.Runs;
-        var progress = new ProgressWriter(stderr, "measure", options.Quiet, !options.NoHeartbeat, ProgressWriter.DefaultHeartbeatInterval);
-        progress.Start($"{workloads.Length} workload(s) x {options.Runs} run(s) | sequential | output: {options.OutputDirectory}");
-        var completed = 0;
-        var failed = 0;
-        foreach (var run in Enumerable.Range(1, options.Runs))
-        {
-            foreach (var workload in workloads)
-            {
-                var label = $"{workload.Name} run {run}/{options.Runs}";
-                var logPath = Path.Combine(options.OutputDirectory, "logs", $"{workload.Name}.{run}.log");
-                var result = await MeasuredProcess.RunAsync(
-                    workload, run, options.RepositoryRoot, environment, logPath,
-                    (liveness, token) => progress.HeartbeatUntilCancelledAsync(() =>
-                    {
-                        var state = liveness();
-                        return $"{completed}/{total} completed | running {label} | child output lines: {state.OutputLines}, last {state.SecondsSinceLastOutput.ToString("0", CultureInfo.InvariantCulture)}s ago (liveness only)";
-                    }, token),
-                    cancellationToken).ConfigureAwait(false);
-
-                await AppendLineAsync(runsPath, JsonSerializer.Serialize(result, MeasurementJson.Options), cancellationToken).ConfigureAwait(false);
-                completed++;
-                var outcome = result.TimedOut ? "TIMEOUT" : $"exit {result.ExitCode}";
-                if (result.TimedOut || result.ExitCode != 0)
-                {
-                    failed++;
-                }
-
-                progress.Progress($"{completed}/{total} completed | {failed} non-zero | {label}: {outcome}, {result.WallSeconds.ToString("0.00", CultureInfo.InvariantCulture)}s");
-            }
+            stderr.WriteLine($"[FAILED] measure | Output directory '{options.OutputDirectory}' already contains a measurement session. Choose a new --out directory so sessions are not mixed.");
+            return 2;
         }
 
-        progress.Complete($"{completed}/{total} runs measured | {failed} non-zero or timed out | {runsPath}");
-        stdout.WriteLine(runsPath);
-        return 0;
+        Directory.CreateDirectory(options.OutputDirectory);
+
+        var total = workloads.Length * options.Runs;
+        var progress = new ProgressWriter(stderr, "measure", options.Quiet, !options.NoHeartbeat, TimeSpan.FromSeconds(options.HeartbeatSeconds));
+        var progressFile = new ProgressFile(options.ProgressFile ?? Path.Combine(options.OutputDirectory, "progress.json"), "measure", progress.HeartbeatInterval, progress.Warning);
+        progress.Start($"{workloads.Length} workload(s) x {options.Runs} run(s) | sequential | output: {options.OutputDirectory} | progress file: {progressFile.Path}");
+
+        var completed = 0;
+        var failed = 0;
+        try
+        {
+            // A fresh temp directory per session, so run 1 starts with empty temp-based build caches.
+            var sessionTemp = Path.Combine(Path.GetTempPath(), "agentic-measure-" + Guid.NewGuid().ToString("N")[..12]);
+            Directory.CreateDirectory(sessionTemp);
+            var environment = new Dictionary<string, string>(set.Environment, StringComparer.Ordinal)
+            {
+                ["TEMP"] = sessionTemp,
+                ["TMP"] = sessionTemp,
+                ["TMPDIR"] = sessionTemp,
+            };
+
+            var environmentClock = Stopwatch.StartNew();
+            progressFile.Running(new ProgressCounts(total, 0, 0, 0, total), [new ActiveWork("environment-snapshot", 0, null)], "capturing environment");
+            Dictionary<string, object?> snapshot;
+            using (var envHeartbeatStop = new CancellationTokenSource())
+            {
+                var envHeartbeat = HeartbeatAsync(
+                    progress,
+                    progressFile,
+                    () => $"0/{total} completed | capturing environment (liveness only)",
+                    () => (new ProgressCounts(total, 0, 0, 0, total), [new ActiveWork("environment-snapshot", Math.Round(environmentClock.Elapsed.TotalSeconds, 1), null)]),
+                    envHeartbeatStop.Token);
+                try
+                {
+                    snapshot = await EnvironmentSnapshot.CaptureAsync(options, sessionTemp, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    await envHeartbeatStop.CancelAsync().ConfigureAwait(false);
+                    await envHeartbeat.ConfigureAwait(false);
+                }
+            }
+
+            await File.WriteAllTextAsync(
+                environmentPath,
+                JsonSerializer.Serialize(snapshot, MeasurementJson.Indented),
+                cancellationToken).ConfigureAwait(false);
+
+            foreach (var run in Enumerable.Range(1, options.Runs))
+            {
+                foreach (var workload in workloads)
+                {
+                    var label = $"{workload.Name} run {run}/{options.Runs}";
+                    var logPath = Path.Combine(logsDirectory, $"{workload.Name}.{run}.log");
+                    progressFile.Running(new ProgressCounts(total, completed, failed, 1, total - completed - 1), [new ActiveWork(label, 0, 0)], $"started {label}");
+                    var result = await MeasuredProcess.RunAsync(
+                        workload, run, options.RepositoryRoot, environment, logPath,
+                        (liveness, token) => HeartbeatAsync(
+                            progress,
+                            progressFile,
+                            () =>
+                            {
+                                var state = liveness();
+                                return $"{completed}/{total} completed | running {label} | child output lines: {state.OutputLines}, last {state.SecondsSinceLastOutput.ToString("0", CultureInfo.InvariantCulture)}s ago (liveness only)";
+                            },
+                            () =>
+                            {
+                                var state = liveness();
+                                return (
+                                    new ProgressCounts(total, completed, failed, 1, total - completed - 1),
+                                    [new ActiveWork(label, Math.Round(state.ElapsedSeconds, 1), Math.Round(state.SecondsSinceLastOutput, 1))]);
+                            },
+                            token),
+                        cancellationToken).ConfigureAwait(false);
+
+                    await AppendLineAsync(runsPath, JsonSerializer.Serialize(result, MeasurementJson.Options), cancellationToken).ConfigureAwait(false);
+                    completed++;
+                    var outcome = result.TimedOut ? "TIMEOUT" : $"exit {result.ExitCode}";
+                    if (result.TimedOut || result.ExitCode != 0)
+                    {
+                        failed++;
+                    }
+
+                    progress.Progress($"{completed}/{total} completed | {failed} non-zero | {label}: {outcome}, {result.WallSeconds.ToString("0.00", CultureInfo.InvariantCulture)}s");
+                    progressFile.Running(new ProgressCounts(total, completed, failed, 0, total - completed), [], $"{label}: {outcome}");
+                }
+            }
+
+            var summary = $"{completed}/{total} runs measured | {failed} non-zero or timed out | {runsPath}";
+            progressFile.Terminal("succeeded", new ProgressCounts(total, completed, failed, 0, 0), summary, new { exitCode = 0, runsPath, completed, failed });
+            progress.Complete(summary);
+            stdout.WriteLine(runsPath);
+            return 0;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            progressFile.Terminal("cancelled", new ProgressCounts(total, completed, failed, 0, total - completed), "cancelled by user", new { exitCode = 130, runsPath, completed, failed });
+            throw;
+        }
+        catch (Exception exception)
+        {
+            progressFile.Terminal("failed", new ProgressCounts(total, completed, failed, 0, total - completed), exception.Message, new { exitCode = 1, runsPath, completed, failed, error = exception.Message });
+            progress.Failed(exception.Message);
+            return 1;
+        }
     }
 
     /// <summary>
@@ -111,6 +177,33 @@ internal static class MeasureCommand
             : set.Workloads.Where(w => only.Contains(w.Name, StringComparer.Ordinal)))
         .Where(w => w.AppliesToCurrentPlatform())
         .ToArray();
+
+    private static bool HasExistingSession(string runsPath, string environmentPath, string logsDirectory) =>
+        File.Exists(runsPath) ||
+        File.Exists(environmentPath) ||
+        (Directory.Exists(logsDirectory) && Directory.EnumerateFileSystemEntries(logsDirectory).Any());
+
+    private static async Task HeartbeatAsync(
+        ProgressWriter progress,
+        ProgressFile progressFile,
+        Func<string> describeStderr,
+        Func<(ProgressCounts Counts, IReadOnlyList<ActiveWork> Active)> describeFile,
+        CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(progress.HeartbeatInterval);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+            {
+                progress.Heartbeat(describeStderr());
+                var (counts, active) = describeFile();
+                progressFile.Running(counts, active, "heartbeat");
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+    }
 
     private static async Task AppendLineAsync(string path, string line, CancellationToken cancellationToken)
     {

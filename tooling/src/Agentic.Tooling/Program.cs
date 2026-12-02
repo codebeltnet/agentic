@@ -7,14 +7,15 @@ internal static class Program
 {
     private const string Usage = """
         Usage:
-          agentic-tooling measure --workloads <file> --repo-root <dir> --out <dir> [--runs <n>] [--only <name>]... [--quiet] [--no-heartbeat]
+          agentic-tooling measure --workloads <file> --repo-root <dir> --out <dir> [--runs <n>] [--only <name>]...
+                                  [--progress-file <file>] [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
           agentic-tooling summarize --runs-file <runs.jsonl> [--json]
           agentic-tooling validate-local [--max-concurrency <n>] [--timeout-seconds <n>] [--deadline-seconds <n>] [--output-root <dir>]
                                          [--workflow-path <file>] [--repository-root <dir>] [--progress-file <file>] [--list-suites] [--json]
                                          [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
 
         measure     Runs workloads sequentially and records one JSON line per run (runs.jsonl), per-run logs and environment.json.
-                    Progress and heartbeats go to stderr; stdout receives only the runs.jsonl path.
+                    Progress and heartbeats go to stderr and to a progress file (default <out>/progress.json); stdout receives only the runs.jsonl path.
                     Every session gives its workloads a fresh temp directory, so run 1 starts with empty temp-based caches.
                     Workload file:
                       { "schema": "codebeltnet/agentic/workloads/1", "environment": { "NAME": "value" },
@@ -75,10 +76,12 @@ internal static class Program
             WorkloadsPath = arguments.Required("--workloads"),
             RepositoryRoot = Path.GetFullPath(arguments.Required("--repo-root")),
             OutputDirectory = Path.GetFullPath(arguments.Required("--out")),
+            ProgressFile = arguments.Optional("--progress-file"),
             Runs = int.Parse(arguments.Optional("--runs") ?? "3", System.Globalization.CultureInfo.InvariantCulture),
             Only = arguments.Many("--only"),
             Quiet = arguments.Flag("--quiet"),
             NoHeartbeat = arguments.Flag("--no-heartbeat"),
+            HeartbeatSeconds = Integer(arguments, "--heartbeat-seconds", 10, 1, 300),
         }.Validate(arguments);
     }
 

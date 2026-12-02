@@ -1,5 +1,5 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using Agentic.Tooling.Execution;
 
 namespace Agentic.Tooling.Measurement;
@@ -13,7 +13,7 @@ internal static class EnvironmentSnapshot
         {
             try
             {
-                return await RunAsync(file, arguments, options.RepositoryRoot, cancellationToken).ConfigureAwait(false);
+                return await RunCommandAsync(file, arguments, options.RepositoryRoot, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is FileNotFoundException or System.ComponentModel.Win32Exception or TimeoutException)
             {
@@ -47,36 +47,37 @@ internal static class EnvironmentSnapshot
         };
     }
 
-    private static async Task<string> RunAsync(string file, string[] arguments, string workingDirectory, CancellationToken cancellationToken)
+    internal static async Task<string> RunCommandAsync(string file, string[] arguments, string workingDirectory, CancellationToken cancellationToken, TimeSpan? timeout = null)
     {
-        var startInfo = new ProcessStartInfo(ExecutableResolver.Resolve(file))
+        cancellationToken.ThrowIfCancellationRequested();
+        var limit = timeout ?? TimeSpan.FromSeconds(30);
+        var stdout = new StringBuilder();
+        var gate = new Lock();
+        var outcome = await ChildProcess.RunAsync(
+            new ChildProcessRequest(file, arguments, workingDirectory, Timeout: limit),
+            (line, isStderr) =>
+            {
+                if (!isStderr)
+                {
+                    lock (gate)
+                    {
+                        stdout.AppendLine(line);
+                    }
+                }
+            },
+            onStarted: null,
+            cancellationToken).ConfigureAwait(false);
+
+        if (outcome.Cancelled)
         {
-            WorkingDirectory = workingDirectory,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        };
-        foreach (var argument in arguments)
-        {
-            startInfo.ArgumentList.Add(argument);
+            throw new OperationCanceledException(cancellationToken);
         }
 
-        using var process = Process.Start(startInfo) ?? throw new InvalidOperationException($"Could not start '{file}'.");
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(30));
-        var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
-        var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
-        try
+        if (outcome.TimedOut)
         {
-            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            process.Kill(entireProcessTree: true);
-            throw new TimeoutException($"'{file}' did not finish within 30 seconds.");
+            throw new TimeoutException($"'{file}' did not finish within {(int)limit.TotalSeconds} seconds.");
         }
 
-        await stderr.ConfigureAwait(false);
-        return (await stdout.ConfigureAwait(false)).Trim();
+        return stdout.ToString().Trim();
     }
 }
