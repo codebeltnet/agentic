@@ -868,7 +868,7 @@ internal static class DocfxValidator
             if (options.WorkQueueRequested && !hasScopeSelectorErrors)
             {
                 var typeTargets = DocfxBehavioralInventory.BuildTypeTargets(inventoryInputs);
-                var result = DocfxWorkPackets.Advance(new WorkPacketContext
+                var workContext = new WorkPacketContext
                 {
                     Options = options,
                     RepoRoot = repoRoot,
@@ -879,7 +879,10 @@ internal static class DocfxValidator
                     Diagnostics = report.Errors,
                     LedgerJsonOptions = JsonOptions,
                     ReportProgress = workProgress!.Report
-                }, options.BehavioralLedgerPath!);
+                };
+                var result = options.ConsumerApisExampleId is { } exampleId
+                    ? DocfxWorkPackets.DescribeConsumerApis(workContext, exampleId)
+                    : DocfxWorkPackets.Advance(workContext, options.BehavioralLedgerPath!);
                 Console.WriteLine(DocfxWorkPackets.Serialize(result.Response));
                 if (result.ExitCode == (int)ExitCode.Success)
                 {

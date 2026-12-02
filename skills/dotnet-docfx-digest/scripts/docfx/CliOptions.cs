@@ -50,7 +50,8 @@ internal sealed class Options
     public string? RecordReviewsPath { get; set; }
     public int? PacketSize { get; set; }
     public bool RetryBlocked { get; set; }
-    public bool WorkQueueRequested => NextPacket || RecordReviewsPath is not null;
+    public string? ConsumerApisExampleId { get; set; }
+    public bool WorkQueueRequested => NextPacket || RecordReviewsPath is not null || ConsumerApisExampleId is not null;
     public bool RequiresBehavioralReview =>
         Operation is "audit" or "repair" or "repair-csrun" ||
         !string.IsNullOrWhiteSpace(InitBehavioralLedgerPath) ||
@@ -206,6 +207,10 @@ internal static class DocfxCliOptions
                     if (!Next(args, ref i, out var rrv)) { error = "--record-reviews requires a review JSON path."; return false; }
                     options.RecordReviewsPath = rrv;
                     break;
+                case "--consumer-apis":
+                    if (!Next(args, ref i, out var cav)) { error = "--consumer-apis requires an example id (uid#ordinal)."; return false; }
+                    options.ConsumerApisExampleId = cav;
+                    break;
                 case "--packet-size":
                     if (!Next(args, ref i, out var ps)) { error = "--packet-size requires a count."; return false; }
                     if (!int.TryParse(ps, out var psv) || psv is < 1 or > DocfxWorkPackets.MaxPacketSize) { error = $"--packet-size must be between 1 and {DocfxWorkPackets.MaxPacketSize}."; return false; }
@@ -310,6 +315,11 @@ internal static class DocfxCliOptions
                         options.RecordReviewsPath = v23;
                         break;
                     }
+                    if (TrySplit(arg, "--consumer-apis", out var v25) && !string.IsNullOrWhiteSpace(v25))
+                    {
+                        options.ConsumerApisExampleId = v25;
+                        break;
+                    }
                     if (TrySplit(arg, "--packet-size", out var v24) &&
                         int.TryParse(v24, out var psvInline) && psvInline is >= 1 and <= DocfxWorkPackets.MaxPacketSize)
                     {
@@ -360,6 +370,10 @@ internal static class DocfxCliOptions
         else if (options.DryRun || options.ResumeProjectManifestPath is not null)
         {
             error = "--next-packet and --record-reviews cannot be combined with --dry-run or --resume-project-manifest.";
+        }
+        else if (options.ConsumerApisExampleId is not null && (options.NextPacket || options.RecordReviewsPath is not null))
+        {
+            error = "--consumer-apis only reads. Run it without --next-packet and --record-reviews.";
         }
         else if (options.InitBehavioralLedgerPath is not null)
         {
@@ -482,6 +496,7 @@ internal static class DocfxCliOptions
                                       the command worked; it never means the work is complete.
               --record-reviews <path>  Save the reviews in a JSON file to the ledger, then print the next packet.
                                       Exit code 1 means at least one review was rejected and not saved.
+              --consumer-apis <id>    Print every consumer API that was found for one example. Changes nothing.
               --packet-size <n>       Force the number of examples in the packet (1-15). Default: adaptive.
               --retry-blocked         Put blocked examples back into the packet after their prerequisite is available.
               --write-overwrite <path> Safe structured overwrite writer. Reads a JSON request with

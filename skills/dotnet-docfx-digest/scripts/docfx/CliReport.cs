@@ -27,7 +27,7 @@ internal static class DocfxCliReport
         if (candidates > MaxConsumerApiCandidates && (options.RequiresBehavioralReview || report.ConsumerApiCandidates!.Count > 1))
         {
             report.ConsumerApiCandidates = null;
-            omitted.Add($"consumerApiCandidates: {candidates} candidate(s). They are listed per example in the ledger and in work packets.");
+            omitted.Add($"consumerApiCandidates: {candidates} candidate(s). List the ones of one example with --consumer-apis <uid#ordinal>.");
         }
 
         if (report.Scope is { } scope)

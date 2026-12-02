@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -56,7 +57,9 @@ internal static class DocfxWorkPackets
     ];
 
     private static readonly string[] ReviewFields =
-        ["exampleId", "revision", "disposition", "transportStatus", "findings", .. ReviewTextFields];
+        ["exampleId", "revision", "disposition", "transportStatus", "findings", "recoveryAttempt", .. ReviewTextFields];
+
+    private static readonly string[] RecoveryFields = ["action", "command", "exitCode", "evidencePath"];
 
     private static readonly string[] Dispositions =
         ["verified-behavior", "source-reviewed-only", "unresolved-finding", "unavailable-execution"];
@@ -162,12 +165,13 @@ internal static class DocfxWorkPackets
         ctx.ReportProgress?.Invoke("refreshing the ledger");
         EvaluateCandidates(active.ExampleIds.Concat(reviews.Select(r => ReadString(r, "exampleId") ?? string.Empty)));
         var ledger = Refresh(ctx, fullPath, inventory, before?.RootElement, reentered);
-        var results = ApplyReviews(reviews, ledger, inventory, indexById);
+        var recovery = new RecoveryLog(Path.GetDirectoryName(fullPath)!, ctx.RepoRoot, previousSession is null ? null : ReadUtc(previousSession, "startedUtc"));
+        var results = ApplyReviews(reviews, ledger, inventory, indexById, recovery);
         Save(fullPath, ledger, ctx.LedgerJsonOptions);
 
         var accounting = new Report();
         var states = Reconcile(ctx, fullPath, inventory, accounting);
-        var selection = Select(states, ledger, active, ctx.Options);
+        var selection = Select(states, ledger, active, ctx.Options, recovery);
         if (selection is null)
         {
             // The queue looks empty. Confirm that with complete consumer API discovery, exactly as the
@@ -175,14 +179,14 @@ internal static class DocfxWorkPackets
             ctx.ReportProgress?.Invoke($"confirming that {inventory.Count} example(s) have current evidence");
             EvaluateCandidates(inventory.Select(i => i.ExampleId).ToList());
             (ledger, states, accounting) = RefreshAndReconcile(ctx, fullPath, inventory, reentered);
-            selection = Select(states, ledger, active, ctx.Options);
+            selection = Select(states, ledger, active, ctx.Options, recovery);
         }
 
         var blocked = states.Where(s => s.State == BehavioralState.Blocked).ToList();
         if (selection is null && ctx.Diagnostics.Count == 0)
         {
-            var retry = blocked.Where(s => BlockedAttempts(ledger, s.Item.ExampleId) < AttemptsBeforeHandoff).ToList();
-            selection = retry.Count == 0 ? null : new Selection("retry-blocked", Compose(retry, ledger, ctx.Options.PacketSize));
+            var retry = blocked.Where(s => recovery.Count(FindEntry(ledger, s.Item.ExampleId)) < AttemptsBeforeHandoff).ToList();
+            selection = retry.Count == 0 ? null : new Selection("retry-blocked", Compose(retry, ledger, ctx.Options.PacketSize, recovery));
         }
 
         if (selection is not null)
@@ -361,7 +365,8 @@ internal static class DocfxWorkPackets
         return true;
     }
 
-    private static List<ReviewResult> ApplyReviews(List<JsonObject> reviews, JsonObject ledger, List<BehavioralInventoryItem> inventory, Dictionary<string, int> indexById)
+    private static List<ReviewResult> ApplyReviews(List<JsonObject> reviews, JsonObject ledger, List<BehavioralInventoryItem> inventory,
+        Dictionary<string, int> indexById, RecoveryLog recovery)
     {
         var examples = ledger["examples"]!.AsArray();
         var entries = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
@@ -379,7 +384,7 @@ internal static class DocfxWorkPackets
             entries.TryGetValue(id, out var entry);
             var problem = !seen.Add(id) ? "The review file contains this example more than once."
                 : entry is null ? "This example is not in the active scope."
-                : ValidateReview(review, item);
+                : ValidateReview(review, item) ?? recovery.Validate(review, entry);
             if (problem is not null)
             {
                 results.Add(new ReviewResult(id, false, problem));
@@ -389,7 +394,7 @@ internal static class DocfxWorkPackets
             MergeFindings(entry!, review["findings"] as JsonArray);
             if (item is not null)
             {
-                ApplyReview(entry!, review);
+                ApplyReview(entry!, review, recovery);
             }
 
             results.Add(new ReviewResult(id, true, string.Empty));
@@ -460,7 +465,7 @@ internal static class DocfxWorkPackets
             : $"'transportStatus' may only contain text values for: {string.Join(", ", item.ApplicableTransports)}.";
     }
 
-    private static void ApplyReview(JsonObject entry, JsonObject review)
+    private static void ApplyReview(JsonObject entry, JsonObject review, RecoveryLog recovery)
     {
         foreach (var field in ReviewTextFields)
         {
@@ -484,13 +489,107 @@ internal static class DocfxWorkPackets
         entry["disposition"] = disposition;
         if (disposition == "unavailable-execution")
         {
-            entry["blockedAttempts"] = ReadInt(entry, "blockedAttempts") + 1;
+            recovery.Record(entry, review);
         }
         else
         {
-            entry.Remove("blockedAttempts");
+            entry.Remove("recoveryAttempts");
             entry.Remove("unavailabilityReason");
         }
+    }
+
+    // A blocker may be handed over only after different attempts to remove it failed. An attempt counts while its
+    // captured output is unchanged on disk, so sending the same review again never brings the hand-over closer.
+    private sealed class RecoveryLog(string ledgerDirectory, string repoRoot, DateTime? sessionStartedUtc)
+    {
+        public int Count(JsonObject? entry) => Attempts(entry).Count();
+
+        public IEnumerable<JsonObject> Attempts(JsonObject? entry) =>
+            (entry?["recoveryAttempts"] as JsonArray)?.OfType<JsonObject>().Where(IsIntact) ?? [];
+
+        public string? Validate(JsonObject review, JsonObject? entry)
+        {
+            if (ReadString(review, "disposition") != "unavailable-execution")
+            {
+                return review["recoveryAttempt"] is null ? null : "'recoveryAttempt' is only for unavailable-execution.";
+            }
+
+            if (review["recoveryAttempt"] is not JsonObject attempt)
+            {
+                return "'unavailable-execution' needs a 'recoveryAttempt': try to remove the blocker, save the output to a file, and describe the attempt.";
+            }
+
+            var unknown = attempt.Select(p => p.Key).Where(k => !RecoveryFields.Contains(k, StringComparer.Ordinal)).ToList();
+            if (unknown.Count > 0)
+            {
+                return $"Unknown 'recoveryAttempt' field(s): {string.Join(", ", unknown)}. Allowed: {string.Join(", ", RecoveryFields)}.";
+            }
+
+            var command = ReadString(attempt, "command");
+            if (!IsSubstantiveBehavioralText(ReadString(attempt, "action"), 8) || string.IsNullOrWhiteSpace(command))
+            {
+                return "'recoveryAttempt' needs an 'action' (what you changed or started) and the exact 'command'.";
+            }
+
+            if (attempt["exitCode"] is not JsonValue code || !code.TryGetValue<int>(out var exitCode) || exitCode == 0)
+            {
+                return "'recoveryAttempt.exitCode' must be the failing exit code. If the attempt worked, run the example instead.";
+            }
+
+            var location = ReadString(attempt, "evidencePath");
+            var path = string.IsNullOrWhiteSpace(location) ? null : ResolveEvidencePath(location.Trim(), ledgerDirectory, repoRoot);
+            if (path is null || !File.Exists(path) || new FileInfo(path).Length == 0)
+            {
+                return "'recoveryAttempt.evidencePath' must name a file with the captured output of the attempt.";
+            }
+
+            var earlier = Attempts(entry).ToList();
+            if (earlier.Any(a => string.Equals(Normalize(ReadString(a, "command")), Normalize(command), StringComparison.OrdinalIgnoreCase)))
+            {
+                return "This attempt was already recorded, and repeating it does not count. Try a different way to remove the blocker. The example stays in the queue.";
+            }
+
+            var notBefore = earlier.Select(a => ReadUtc(a, "recordedUtc")).Append(sessionStartedUtc).Max();
+            return notBefore is { } limit && File.GetLastWriteTimeUtc(path) < limit
+                ? "'recoveryAttempt.evidencePath' is older than this session or than the previous attempt. Run a new attempt and capture its output."
+                : null;
+        }
+
+        public void Record(JsonObject entry, JsonObject review)
+        {
+            var attempt = review["recoveryAttempt"]!.AsObject();
+            var path = ResolveEvidencePath(ReadString(attempt, "evidencePath")!.Trim(), ledgerDirectory, repoRoot);
+            entry["recoveryAttempts"] = new JsonArray([.. Attempts(entry).Select(a => a.DeepClone()), new JsonObject
+            {
+                ["action"] = ReadString(attempt, "action")!.Trim(),
+                ["command"] = ReadString(attempt, "command")!.Trim(),
+                ["exitCode"] = ReadInt(attempt, "exitCode"),
+                ["evidencePath"] = ShellPath(path),
+                ["evidenceSha256"] = HashFile(path),
+                ["recordedUtc"] = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture)
+            }]);
+        }
+
+        private static bool IsIntact(JsonObject attempt)
+        {
+            try
+            {
+                return ReadString(attempt, "evidencePath") is { } path && File.Exists(path) && ReadString(attempt, "evidenceSha256") == HashFile(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        private static string HashFile(string path)
+        {
+            using var stream = File.OpenRead(path);
+            return Convert.ToHexString(SHA256.HashData(stream));
+        }
+
+        private static string Normalize(string? command) =>
+            string.Join(' ', (command ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
     }
 
     // Submitted findings update the recorded ones with the same identity. Findings that the review does not mention stay.
@@ -563,11 +662,11 @@ internal static class DocfxWorkPackets
         };
     }
 
-    private static Selection? Select(List<BehavioralExampleState> states, JsonObject ledger, ActivePacket active, Options options)
+    private static Selection? Select(List<BehavioralExampleState> states, JsonObject ledger, ActivePacket active, Options options, RecoveryLog recovery)
     {
         if (options.RetryBlocked && states.Where(s => s.State == BehavioralState.Blocked).ToList() is { Count: > 0 } blocked)
         {
-            return new Selection("retry-blocked", Compose(blocked, ledger, options.PacketSize));
+            return new Selection("retry-blocked", Compose(blocked, ledger, options.PacketSize, recovery));
         }
 
         foreach (var (kind, pool) in new[]
@@ -583,7 +682,7 @@ internal static class DocfxWorkPackets
 
             // An unfinished packet comes back first, so a resumed session continues where it stopped.
             var unfinished = pool.Where(s => active.ExampleIds.Contains(s.Item.ExampleId, StringComparer.OrdinalIgnoreCase)).ToList();
-            return new Selection(kind, unfinished.Count > 0 ? unfinished : Compose(pool, ledger, options.PacketSize));
+            return new Selection(kind, unfinished.Count > 0 ? unfinished : Compose(pool, ledger, options.PacketSize, recovery));
         }
 
         return null;
@@ -591,10 +690,10 @@ internal static class DocfxWorkPackets
 
     // One packet stays inside one owning project and prefers changed pages, then neighbouring pages that
     // execute the same way. Bigger examples make smaller packets.
-    private static List<BehavioralExampleState> Compose(List<BehavioralExampleState> pool, JsonObject ledger, int? packetSize)
+    private static List<BehavioralExampleState> Compose(List<BehavioralExampleState> pool, JsonObject ledger, int? packetSize, RecoveryLog recovery)
     {
         var ordered = pool
-            .OrderBy(s => BlockedAttempts(ledger, s.Item.ExampleId))
+            .OrderBy(s => s.State == BehavioralState.Blocked ? recovery.Count(FindEntry(ledger, s.Item.ExampleId)) : 0)
             .ThenBy(s => s.Item.ChangedPriority ? 0 : 1)
             .ThenBy(s => OwnerProject(s.Item), StringComparer.OrdinalIgnoreCase)
             .ThenBy(s => s.Item.ExecutionTopology, StringComparer.Ordinal)
@@ -623,9 +722,6 @@ internal static class DocfxWorkPackets
         1 + item.Code.Count(c => c == '\n') / 40d + (item.ExecutionTopology is "host" or "repository" or "project-bound" ? 1 : 0);
 
     private static string OwnerProject(BehavioralInventoryItem item) => item.OwnerProjects.Count > 0 ? item.OwnerProjects[0] : string.Empty;
-
-    private static int BlockedAttempts(JsonObject ledger, string exampleId) =>
-        FindEntry(ledger, exampleId) is { } entry ? ReadInt(entry, "blockedAttempts") : 0;
 
     private static JsonObject? FindEntry(JsonObject ledger, string exampleId) =>
         ledger["examples"]!.AsArray().OfType<JsonObject>().FirstOrDefault(e => string.Equals(ReadString(e, "exampleId"), exampleId, StringComparison.OrdinalIgnoreCase));
@@ -668,9 +764,7 @@ internal static class DocfxWorkPackets
             ["scope"] = ctx.Scope.HasUidScope ? string.Join(", ", ctx.Scope.CanonicalSelectors) : ctx.Scope.ScopeKind,
             ["resumed"] = resumed,
             ["ledger"] = ShellPath(fullPath),
-            ["elapsedSecondsSinceStart"] = DateTime.TryParse(ReadString(session, "startedUtc"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var started)
-                ? Math.Round((DateTime.UtcNow - started.ToUniversalTime()).TotalSeconds)
-                : null
+            ["elapsedSecondsSinceStart"] = ReadUtc(session, "startedUtc") is { } started ? Math.Round((DateTime.UtcNow - started).TotalSeconds) : null
         };
 
         if (results.Count > 0)
@@ -731,6 +825,7 @@ internal static class DocfxWorkPackets
                     {
                         ["reason"] = g.Key,
                         ["count"] = g.Count(),
+                        ["attempts"] = DescribeAttempts(FindEntry(ledger, g.First().Item.ExampleId)),
                         ["examples"] = new JsonArray(g.Take(3).Select(b => (JsonNode)JsonValue.Create(b.Item.ExampleId)!).ToArray())
                     }).ToArray())
             };
@@ -744,6 +839,11 @@ internal static class DocfxWorkPackets
         {
             commands["reviewFile"] = ShellPath(reviewFile);
             commands["save"] = DocfxWorkCommands.RecordReviews(ctx.Options, ctx.RepoRoot, fullPath, reviewFile);
+            if (selection.States.Any(s => s.Item.ConsumerApiCandidates.Count > 0))
+            {
+                commands["consumerApis"] = DocfxWorkCommands.ConsumerApis(ctx.Options, ctx.RepoRoot, "<exampleId>");
+            }
+
             var selectors = selection.States.Where(s => s.Item.HasOwnerUid).Select(s => s.Item.ExampleId).ToList();
             if (selectors.Count > 0)
             {
@@ -779,10 +879,10 @@ internal static class DocfxWorkPackets
         {
             "review" => $"Review the {selection!.States.Count} example(s) in packet {packet.Number}, fix what is wrong, and run commands.save. It saves the reviews and prints the next packet. This is not a stopping point: {open} example(s) still need work.",
             "repair-findings" => $"Every other example is reviewed. Fix the open findings of the {selection!.States.Count} example(s) in packet {packet.Number}, then run commands.save. This is not a stopping point: {open} example(s) still need work.",
-            "retry-blocked" => $"Try to remove the blocker of each example in packet {packet.Number} (start the service, install the tool, or choose another supported way to run it). Finish what now works, save the rest as still blocked, and run commands.save.",
+            "retry-blocked" => $"Try to remove the blocker of each example in packet {packet.Number} (start the service, install the tool, or choose another supported way to run it). Try something other than the listed attempts and capture its output. Finish what now works, save the rest with the new 'recoveryAttempt', and run commands.save. Sending the same attempt again does not count.",
             "ledger-issues" => "A removed example still has an open finding. Check whether the finding applies to the new version of that example, then save its result under the removed exampleId with 'findings' only.",
             "repair-diagnostics" => $"The example reviews are done or blocked. Fix the {diagnostics} documentation problem(s) in 'diagnostics', then run commands.refresh.",
-            "blocked" => $"Every remaining example ({blocked}) is blocked and each blocker was tried at least {AttemptsBeforeHandoff} times. Run commands.finalGate, fix everything else it reports, and only then report the blockers listed here with their evidence.",
+            "blocked" => $"Every remaining example ({blocked}) is blocked, and at least {AttemptsBeforeHandoff} different attempts to remove each blocker failed. Run commands.finalGate if anything changed since its last run, and fix everything else it reports. When only these blockers are left, report them with their evidence. The work is not complete.",
             _ => "Every example has current evidence. Run commands.finalGate. Work is complete only when that report says so; fix whatever it reports and run it again."
         };
 
@@ -857,6 +957,11 @@ internal static class DocfxWorkPackets
             }
         }
 
+        if (entry["recoveryAttempts"] is JsonArray { Count: > 0 })
+        {
+            example["attempts"] = DescribeAttempts(entry);
+        }
+
         if (entry["findings"] is JsonArray { Count: > 0 } findings)
         {
             example["findings"] = findings.DeepClone();
@@ -874,12 +979,60 @@ internal static class DocfxWorkPackets
         return example;
     }
 
+    private static JsonArray DescribeAttempts(JsonObject? entry) => new((entry?["recoveryAttempts"] as JsonArray ?? []).OfType<JsonObject>()
+        .Select(a => (JsonNode)new JsonObject
+        {
+            ["action"] = ReadString(a, "action"),
+            ["command"] = ReadString(a, "command"),
+            ["exitCode"] = ReadInt(a, "exitCode"),
+            ["evidencePath"] = ReadString(a, "evidencePath")
+        }).ToArray());
+
+    // Every consumer API of one example, grouped by declaring type so that overloads take one line.
+    public static WorkPacketResult DescribeConsumerApis(WorkPacketContext ctx, string exampleId)
+    {
+        var match = ctx.Inventory.FirstOrDefault(i => string.Equals(i.ExampleId, exampleId, StringComparison.OrdinalIgnoreCase));
+        if (match is null)
+        {
+            return Failure("Use an exampleId from the packet and the same scope flags.",
+                [new Diagnostic("BEHAVIORAL_EXAMPLE_NOT_FOUND", null, null, $"Example '{exampleId}' is not in the active scope.")]);
+        }
+
+        var item = ctx.EvaluateCandidates(match);
+        JsonObject Group(string relationship)
+        {
+            var result = new JsonObject();
+            foreach (var type in item.ConsumerApiCandidates.Where(c => c.RelationshipScope == relationship)
+                         .GroupBy(c => c.DeclaringType, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
+            {
+                result[type.Key] = string.Join("; ", type.GroupBy(c => SourceFile(c.SourceLocation), StringComparer.Ordinal)
+                    .Select(file => $"{file.Key} -> " + string.Join(", ", file.GroupBy(c => (c.MethodName, c.RelationshipKind)).OrderBy(g => g.Key.MethodName, StringComparer.Ordinal)
+                        .Select(g => $"{g.Key.MethodName} ({g.Key.RelationshipKind}{string.Concat(g.Select(c => c.SourceLocation[file.Key.Length..]).Distinct(StringComparer.Ordinal))})"))));
+            }
+
+            return result;
+        }
+
+        var response = new JsonObject
+        {
+            ["schemaVersion"] = 1,
+            ["exampleId"] = item.ExampleId,
+            ["count"] = item.ConsumerApiCandidates.Count,
+            ["direct"] = Group("direct"),
+            ["related"] = Group("related"),
+            ["nextAction"] = "Use a suitable API in the example, or name the ones you assessed in 'authoritativeEvidence' and say why they do not fit. Then continue with the packet."
+        };
+        return new WorkPacketResult((int)ExitCode.Success, "consumer-apis", $"example={item.ExampleId} candidates={item.ConsumerApiCandidates.Count}", response);
+
+        static string SourceFile(string location) => location.LastIndexOf(':') is > 1 and var colon ? location[..colon] : location;
+    }
+
     private static string DescribeCandidates(BehavioralInventoryItem item, string relationship)
     {
         var all = item.ConsumerApiCandidates.Where(c => c.RelationshipScope == relationship).ToList();
         var names = all.Select(c => $"{c.DeclaringType}.{c.MethodName} ({c.SourceLocation})").Distinct(StringComparer.Ordinal).ToList();
         var more = names.Count - MaxCandidatesListed;
-        return names.Count == 0 ? "none" : string.Join("; ", names.Take(MaxCandidatesListed)) + (more > 0 ? $"; and {more} more in the ledger entry" : string.Empty);
+        return names.Count == 0 ? "none" : string.Join("; ", names.Take(MaxCandidatesListed)) + (more > 0 ? $"; and {more} more, listed by commands.consumerApis" : string.Empty);
     }
 
     private static JsonObject DescribeDiagnostics(IReadOnlyList<Diagnostic> diagnostics)
@@ -916,7 +1069,7 @@ internal static class DocfxWorkPackets
 
         yield return "If a file changed, run commands.refresh: it returns this packet with new revisions.";
         yield return "Write commands.reviewFile in the reviewFormat shape and run commands.save.";
-        yield return "If one example cannot run, save it as unavailable-execution with the concrete reason and finish the others.";
+        yield return "If one example cannot run, try to remove the blocker and capture the output. If that fails, save it as unavailable-execution with that attempt and finish the others.";
     }
 
     private static JsonObject ReviewFormat(BehavioralInventoryItem item)
@@ -945,7 +1098,14 @@ internal static class DocfxWorkPackets
             review["transportStatus"] = transports;
         }
 
-        review["unavailabilityReason"] = "only for unavailable-execution: what is missing and what you tried";
+        review["unavailabilityReason"] = "only for unavailable-execution: what is missing";
+        review["recoveryAttempt"] = new JsonObject
+        {
+            ["action"] = "only for unavailable-execution: what you changed or started to remove the blocker",
+            ["command"] = "exact command, different from every earlier attempt",
+            ["exitCode"] = "failing exit code as a number",
+            ["evidencePath"] = "file with the captured output of this attempt"
+        };
         return new JsonObject { ["reviews"] = new JsonArray(review) };
     }
 
@@ -971,6 +1131,9 @@ internal static class DocfxWorkPackets
     private static int ReadInt(JsonObject node, string name) =>
         node[name] is JsonValue value && value.TryGetValue<int>(out var number) ? number : 0;
 
+    private static DateTime? ReadUtc(JsonObject node, string name) =>
+        DateTime.TryParse(ReadString(node, name), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var value) ? value.ToUniversalTime() : null;
+
     private static string ShortHash(string text, int length) => ComputeSha256Hex(text)[..length].ToLowerInvariant();
 }
 
@@ -983,6 +1146,9 @@ internal static class DocfxWorkCommands
 
     public static string RecordReviews(Options options, string repoRoot, string ledgerPath, string reviewFile) =>
         Docfx(repoRoot, [.. Operation(options), .. Scope(options), .. Ledger(ledgerPath), "--record-reviews", DocfxWorkPackets.ShellPath(reviewFile)]);
+
+    public static string ConsumerApis(Options options, string repoRoot, string exampleId) =>
+        Docfx(repoRoot, [.. Operation(options), .. Scope(options), "--consumer-apis", exampleId]);
 
     public static string FinalGate(Options options, string repoRoot, string? ledgerPath) =>
         Docfx(repoRoot, [.. Operation(options), .. Scope(options), .. Ledger(ledgerPath), "--build-api-model", "--validate-samples", "--verify-docfx-build", "--json"]);
@@ -1056,19 +1222,37 @@ internal static class DocfxNextAction
             return new NextActionReport("complete", true, "All gates for this scope passed. Report the result.", null);
         }
 
-        var behavioralOpen = report.Errors.Any(e => e.Code.StartsWith("BEHAVIORAL_", StringComparison.Ordinal)) ||
-                             (summary.ExamplesUnreviewed ?? 0) > 0 || (summary.BehavioralEvidenceMissing ?? 0) > 0 ||
-                             (summary.BehavioralEvidenceStale ?? 0) > 0 || (summary.BehavioralFindingsRemaining ?? 0) > 0;
+        // An invalid repository root leaves nothing to run a command against.
+        var nextPacket = report.RepoRoot.Length == 0 ? null : DocfxWorkCommands.NextPacket(options, report.RepoRoot, ledgerPath);
+        if (code != ExitCode.Success && report.Errors.Count == 0)
+        {
+            return new NextActionReport("repair-diagnostics", false,
+                $"The command stopped early ({code}, exit code {(int)code}). Correct the cause, then run the command.", nextPacket);
+        }
+
+        var behavioral = report.Errors.Where(e => e.Code.StartsWith("BEHAVIORAL_", StringComparison.Ordinal)).ToList();
+        var onlyBlocked = behavioral.Count > 0 && behavioral.All(e => e.Code == "BEHAVIORAL_EVIDENCE_UNAVAILABLE") &&
+                          (summary.ExamplesUnreviewed ?? 0) == 0 && (summary.BehavioralEvidenceStale ?? 0) == 0 &&
+                          (summary.BehavioralFindingsRemaining ?? 0) == 0 && (summary.BehavioralEvidenceMissing ?? 0) == behavioral.Count;
+        if (onlyBlocked && report.Errors.Count == behavioral.Count)
+        {
+            return new NextActionReport("blocked", false,
+                "Only blocked examples are left in this report. Run the command. It returns a blocker to try again, or 'stopAllowed: true' when the blockers may be reported.", nextPacket);
+        }
+
+        var behavioralOpen = !onlyBlocked &&
+                             (behavioral.Count > 0 || (summary.ExamplesUnreviewed ?? 0) > 0 || (summary.BehavioralEvidenceMissing ?? 0) > 0 ||
+                              (summary.BehavioralEvidenceStale ?? 0) > 0 || (summary.BehavioralFindingsRemaining ?? 0) > 0);
         if (behavioralOpen)
         {
             return new NextActionReport("work-remaining", false,
                 "Example reviews are still open. This is work to do now, not a result to report. Run the command to get the next small packet, and keep going until it returns phase 'final-gate' or 'blocked'.",
-                DocfxWorkCommands.NextPacket(options, report.RepoRoot, ledgerPath));
+                nextPacket);
         }
 
         return report.Errors.Count > 0 || code != ExitCode.Success
-            ? new NextActionReport("repair-diagnostics", false, "Fix the reported errors, then run the command again.",
-                DocfxWorkCommands.FinalGate(options, report.RepoRoot, ledgerPath))
+            ? new NextActionReport("repair-diagnostics", false, "Fix the reported errors, then run the command. It returns the examples that your fixes changed, and then the final check.",
+                nextPacket)
             : new NextActionReport("final-gate", false, "The remaining gates have not run yet. Run the command.",
                 DocfxWorkCommands.FinalGate(options, report.RepoRoot, ledgerPath));
     }

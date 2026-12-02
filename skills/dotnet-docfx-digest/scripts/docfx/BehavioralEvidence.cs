@@ -27,6 +27,13 @@ internal static class DocfxBehavioralEvidence
         return list;
     }
 
+    public static string ResolveEvidencePath(string location, string ledgerDirectory, string repoRoot) =>
+        Path.IsPathRooted(location)
+            ? location
+            : File.Exists(Path.GetFullPath(location, ledgerDirectory))
+                ? Path.GetFullPath(location, ledgerDirectory)
+                : Path.GetFullPath(location, repoRoot);
+
     public static string ComputeSha256Hex(string text)
         => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 

@@ -758,12 +758,7 @@ internal static class DocfxBehavioralLedger
         var executionCommand = ReadJsonString(entry, "executionCommand")?.Trim();
         if (!string.IsNullOrWhiteSpace(evidenceLocation))
         {
-            var resolvedEvidence = Path.IsPathRooted(evidenceLocation)
-                ? evidenceLocation
-                : File.Exists(Path.GetFullPath(evidenceLocation, ledgerDirectory))
-                    ? Path.GetFullPath(evidenceLocation, ledgerDirectory)
-                    : Path.GetFullPath(evidenceLocation, repoRoot);
-
+            var resolvedEvidence = ResolveEvidencePath(evidenceLocation, ledgerDirectory, repoRoot);
             if (!File.Exists(resolvedEvidence) || new FileInfo(resolvedEvidence).Length == 0)
             {
                 report.Errors.Add(new Diagnostic("BEHAVIORAL_EVIDENCE_MISSING", inv.File, NamespaceFromUid(inv.Uid),
