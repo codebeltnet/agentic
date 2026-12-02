@@ -2,7 +2,7 @@
 
 ## Targeted authoring
 
-Start from the selected public symbol, its owning project and package, related namespace pages, XML comments and existing overwrites. Scope validator, assessment queue, behavioral ledger, sample compilation, and run-action runs to the exact requested targets with repeatable `--uid <uid-or-uid#ordinal>` arguments (explicitly selected unchanged examples stay in scope; never substitute `--changed-only` for `--uid`). Inspect affected siblings when the change alters a shared entry point, extension family or framework availability. For a member change, limit edits to documentation surfaces whose claims or coverage changed.
+Start from the selected public symbol, its owning project and package, related namespace pages, XML comments and existing overwrites. Scope validator, assessment queue, work packets, behavioral ledger, sample compilation, and run-action runs to the exact requested targets with repeatable `--uid <uid-or-uid#ordinal>` arguments (explicitly selected unchanged examples stay in scope; never substitute `--changed-only` for `--uid`). Inspect affected siblings when the change alters a shared entry point, extension family or framework availability. For a member change, limit edits to documentation surfaces whose claims or coverage changed.
 
 ## Key entry-point and upstream comparison pass
 

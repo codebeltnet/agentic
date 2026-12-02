@@ -76,7 +76,9 @@ internal static class AgentsScript
         dotnet test
         # Ordinary non-repair validation only (never an alternative completion path for audit, repair, or repair-csrun):
         dotnet run --file <resolved-skill-dir>/scripts/docfx.cs -- --repo-root . --operation validate --build-api-model --validate-samples --verify-docfx-build --json
-        # Audit, repair, and repair-csrun (initialize --init-behavioral-ledger before edits, then reconcile with the exact same operation and scope):
+        # Audit, repair, and repair-csrun: get the next small packet of work, save its reviews, and repeat until phase is final-gate (the same command resumes an interrupted run):
+        dotnet run --file <resolved-skill-dir>/scripts/docfx.cs -- --repo-root . --operation <audit|repair|repair-csrun> [<scope>] --next-packet
+        # Then run the final gate with the exact same operation, scope, and ledger:
         dotnet run --file <resolved-skill-dir>/scripts/docfx.cs -- --repo-root . --operation <audit|repair|repair-csrun> [<scope>] --behavioral-ledger <temp-ledger> --build-api-model --validate-samples --verify-docfx-build --json
         ```
 
