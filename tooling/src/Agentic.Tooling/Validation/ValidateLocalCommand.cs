@@ -32,6 +32,8 @@ internal sealed class ValidateLocalOptions
     public bool NoHeartbeat { get; init; }
 
     public int HeartbeatSeconds { get; init; } = (int)ProgressWriter.DefaultHeartbeatInterval.TotalSeconds;
+
+    internal string PwshExecutable { get; init; } = "pwsh";
 }
 
 /// <summary>One row of <c>summary.json</c> (schema <c>codebeltnet/agentic/local-validation/1</c>).</summary>
@@ -88,7 +90,7 @@ internal static class ValidateLocalCommand
         var activeLimit = Math.Max(1, Math.Min(options.MaxConcurrency, matrix.Count));
         var progress = new ProgressWriter(stderr, "validate-local", options.Quiet, !options.NoHeartbeat, TimeSpan.FromSeconds(options.HeartbeatSeconds));
         var progressFile = new ProgressFile(options.ProgressFile ?? Path.Combine(outputRoot, "progress.json"), "validate-local", progress.HeartbeatInterval, progress.Warning);
-        var run = new MatrixRun(matrix, repositoryRoot, logRoot, options.TimeoutSeconds, progress, progressFile);
+        var run = new MatrixRun(matrix, repositoryRoot, logRoot, options.TimeoutSeconds, options.PwshExecutable, progress, progressFile);
 
         progress.Start($"{matrix.Count} CI-matrix suites | concurrency: {activeLimit} | per-suite timeout: {Describe(options.TimeoutSeconds)} | logs: {logRoot} | progress file: {progressFile.Path}");
         run.Publish("started");
@@ -107,21 +109,42 @@ internal static class ValidateLocalCommand
 
         var pending = new Queue<SuiteEntry>(matrix);
         var running = new List<Task<SuiteResult>>();
-        while (pending.Count > 0 || running.Count > 0)
+        try
         {
-            while (pending.Count > 0 && running.Count < activeLimit && !stop.IsCancellationRequested)
+            while (pending.Count > 0 || running.Count > 0)
             {
-                running.Add(run.RunSuiteAsync(pending.Dequeue(), stop.Token));
+                while (pending.Count > 0 && running.Count < activeLimit && !stop.IsCancellationRequested)
+                {
+                    running.Add(run.RunSuiteAsync(pending.Dequeue(), stop.Token));
+                }
+
+                if (running.Count == 0)
+                {
+                    break;
+                }
+
+                var finished = await Task.WhenAny(running).ConfigureAwait(false);
+                running.Remove(finished);
+                run.Record(await finished.ConfigureAwait(false));
+            }
+        }
+        finally
+        {
+            if (running.Count > 0)
+            {
+                await stop.CancelAsync().ConfigureAwait(false);
+                try
+                {
+                    await Task.WhenAll(running).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Every started suite has now terminated and drained; let the original failure propagate.
+                }
             }
 
-            if (running.Count == 0)
-            {
-                break;
-            }
-
-            var finished = await Task.WhenAny(running).ConfigureAwait(false);
-            running.Remove(finished);
-            run.Record(await finished.ConfigureAwait(false));
+            await heartbeatStop.CancelAsync().ConfigureAwait(false);
+            await Task.WhenAll(heartbeat, heartbeatFile).ConfigureAwait(false);
         }
 
         var interrupted = stop.IsCancellationRequested;
@@ -136,9 +159,6 @@ internal static class ValidateLocalCommand
         {
             run.Record(new SuiteResult(entry.Name, entry.Script, entry.Suite, "NOT RUN", null, 0, null, false, ["suite did not start"]));
         }
-
-        await heartbeatStop.CancelAsync().ConfigureAwait(false);
-        await Task.WhenAll(heartbeat, heartbeatFile).ConfigureAwait(false);
 
         var results = run.Results.OrderBy(result => result.Name, StringComparer.Ordinal).ToArray();
         var passed = results.Count(result => result.Status == "PASS");
@@ -214,7 +234,7 @@ internal static class ValidateLocalCommand
 
     /// <summary>Shared state of one matrix run: completed results, live suites, and progress reporting.</summary>
     private sealed class MatrixRun(
-        IReadOnlyList<SuiteEntry> matrix, string repositoryRoot, string logRoot, int timeoutSeconds, ProgressWriter progress, ProgressFile progressFile)
+        IReadOnlyList<SuiteEntry> matrix, string repositoryRoot, string logRoot, int timeoutSeconds, string pwshExecutable, ProgressWriter progress, ProgressFile progressFile)
     {
         private readonly Lock gate = new();
         private readonly List<SuiteResult> results = [];
@@ -240,55 +260,73 @@ internal static class ValidateLocalCommand
                 live[entry.Name] = suite;
             }
 
-            progress.Progress($"{Completed()}/{matrix.Count} completed | started {entry.Name} ({entry.Script} -Suite {entry.Suite})");
-            Publish($"started {entry.Name}");
-
-            var arguments = new List<string> { "-NoProfile", "-NonInteractive", "-File", Path.Combine(repositoryRoot, entry.Script), "-Suite", entry.Suite };
-            if (entry.Suite == "Docfx")
+            try
             {
-                arguments.Add("-Full");
-            }
+                progress.Progress($"{Completed()}/{matrix.Count} completed | started {entry.Name} ({entry.Script} -Suite {entry.Suite})");
+                Publish($"started {entry.Name}");
 
-            ChildProcessOutcome outcome;
-            await using (var log = new StreamWriter(logPath, append: false, new UTF8Encoding(false)) { AutoFlush = true })
-            {
-                var logGate = new Lock();
-                outcome = await ChildProcess.RunAsync(
-                    new ChildProcessRequest("pwsh", arguments, repositoryRoot, Timeout: timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : null),
-                    (line, _) =>
-                    {
-                        lock (logGate)
+                var arguments = new List<string> { "-NoProfile", "-NonInteractive", "-File", Path.Combine(repositoryRoot, entry.Script), "-Suite", entry.Suite };
+                if (entry.Suite == "Docfx")
+                {
+                    arguments.Add("-Full");
+                }
+
+                ChildProcessOutcome outcome;
+                await using (var log = new StreamWriter(logPath, append: false, new UTF8Encoding(false)) { AutoFlush = true })
+                {
+                    var logGate = new Lock();
+                    outcome = await ChildProcess.RunAsync(
+                        new ChildProcessRequest(pwshExecutable, arguments, repositoryRoot, Timeout: timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : null),
+                        (line, _) =>
                         {
-                            log.WriteLine(line);
-                        }
+                            lock (logGate)
+                            {
+                                log.WriteLine(line);
+                            }
 
-                        suite.Touch();
-                    },
-                    onStarted: null,
-                    stop).ConfigureAwait(false);
+                            suite.Touch();
+                        },
+                        onStarted: null,
+                        stop).ConfigureAwait(false);
+                }
+
+                var status = outcome.Cancelled ? "ABORTED" : outcome.TimedOut ? "TIMEOUT" : outcome.ExitCode != 0 ? "FAIL" : "PASS";
+                var (verified, verificationDetails) = SuiteLogVerifier.Verify(entry.Script, File.ReadAllText(logPath, Encoding.UTF8));
+                var details = verificationDetails.ToList();
+                if (outcome.LingeringProcesses)
+                {
+                    details.Add(outcome.Ownership == ChildProcess.WindowsOwnership
+                        ? "descendant processes outlived the suite and were terminated with its job"
+                        : "descendant processes outlived the suite and still held its output pipes");
+                }
+
+                if (status == "PASS" && !verified)
+                {
+                    status = "FAIL";
+                }
+
+                return new SuiteResult(entry.Name, entry.Script, entry.Suite, status, outcome.ExitCode, Math.Round(outcome.Elapsed.TotalSeconds, 2), logPath, verified, details);
             }
-
-            var status = outcome.Cancelled ? "ABORTED" : outcome.TimedOut ? "TIMEOUT" : outcome.ExitCode != 0 ? "FAIL" : "PASS";
-            var (verified, verificationDetails) = SuiteLogVerifier.Verify(entry.Script, File.ReadAllText(logPath, Encoding.UTF8));
-            var details = verificationDetails.ToList();
-            if (outcome.LingeringProcesses)
+            catch (Exception exception)
             {
-                details.Add(outcome.Ownership == ChildProcess.WindowsOwnership
-                    ? "descendant processes outlived the suite and were terminated with its job"
-                    : "descendant processes outlived the suite and still held its output pipes");
+                return new SuiteResult(
+                    entry.Name,
+                    entry.Script,
+                    entry.Suite,
+                    "FAIL",
+                    null,
+                    Math.Round(suite.Elapsed.TotalSeconds, 2),
+                    File.Exists(logPath) ? logPath : null,
+                    false,
+                    [$"suite execution error: {exception.Message}"]);
             }
-
-            if (status == "PASS" && !verified)
+            finally
             {
-                status = "FAIL";
+                lock (gate)
+                {
+                    live.Remove(entry.Name);
+                }
             }
-
-            lock (gate)
-            {
-                live.Remove(entry.Name);
-            }
-
-            return new SuiteResult(entry.Name, entry.Script, entry.Suite, status, outcome.ExitCode, Math.Round(outcome.Elapsed.TotalSeconds, 2), logPath, verified, details);
         }
 
         public void Record(SuiteResult result)

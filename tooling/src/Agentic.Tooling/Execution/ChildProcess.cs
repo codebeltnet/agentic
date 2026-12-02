@@ -86,7 +86,8 @@ internal static class ChildProcess
         using var process = new WindowsOwnedProcess { StartInfo = startInfo };
         process.Start();
         process.StandardInput.Close();
-        var pumps = Task.WhenAll(PumpAsync(process.StandardOutput, onLine, false), PumpAsync(process.StandardError, onLine, true));
+        var stdoutPump = PumpAsync(process.StandardOutput, onLine, false);
+        var stderrPump = PumpAsync(process.StandardError, onLine, true);
         onStarted?.Invoke();
 
         var killed = false;
@@ -101,7 +102,7 @@ internal static class ChildProcess
         }
 
         var elapsed = clock.Elapsed;
-        var lingering = !await DrainAsync(pumps).ConfigureAwait(false);
+        var lingering = !await DrainAsync(stdoutPump, stderrPump).ConfigureAwait(false);
         var accounting = process.QueryAccounting();
         lingering |= accounting.ActiveProcesses > 0;
         return new ChildProcessOutcome(
@@ -125,7 +126,8 @@ internal static class ChildProcess
         using var process = new Process { StartInfo = startInfo };
         process.Start();
         process.StandardInput.Close();
-        var pumps = Task.WhenAll(PumpAsync(process.StandardOutput, onLine, false), PumpAsync(process.StandardError, onLine, true));
+        var stdoutPump = PumpAsync(process.StandardOutput, onLine, false);
+        var stderrPump = PumpAsync(process.StandardError, onLine, true);
         onStarted?.Invoke();
 
         var killed = false;
@@ -141,7 +143,7 @@ internal static class ChildProcess
         }
 
         var elapsed = clock.Elapsed;
-        var lingering = !await DrainAsync(pumps).ConfigureAwait(false);
+        var lingering = !await DrainAsync(stdoutPump, stderrPump).ConfigureAwait(false);
         return new ChildProcessOutcome(
             killed ? null : process.ExitCode,
             TimedOut: killed && !cancellation.IsCancellationRequested,
@@ -188,9 +190,26 @@ internal static class ChildProcess
     }
 
     /// <summary>Waits for both pipes to close. False means a surviving descendant still holds them open.</summary>
-    private static async Task<bool> DrainAsync(Task pumps)
+    private static async Task<bool> DrainAsync(Task stdoutPump, Task stderrPump)
     {
+        var pumps = Task.WhenAll(stdoutPump, stderrPump);
         var finished = await Task.WhenAny(pumps, Task.Delay(DrainGrace)).ConfigureAwait(false);
-        return finished == pumps;
+        if (finished == pumps)
+        {
+            await pumps.ConfigureAwait(false);
+            return true;
+        }
+
+        if (stdoutPump.IsFaulted)
+        {
+            await stdoutPump.ConfigureAwait(false);
+        }
+
+        if (stderrPump.IsFaulted)
+        {
+            await stderrPump.ConfigureAwait(false);
+        }
+
+        return false;
     }
 }

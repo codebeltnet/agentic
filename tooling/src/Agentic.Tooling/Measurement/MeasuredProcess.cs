@@ -41,14 +41,20 @@ internal static class MeasuredProcess
         var cpuBefore = OperatingSystem.IsWindows() ? null : CgroupCpuSeconds();
 
         clock.Start();
-        var outcome = await ChildProcess.RunAsync(
-            request,
-            timeline.Record,
-            () => observer = onStarted?.Invoke(() => Liveness(clock, timeline), liveness.Token) ?? Task.CompletedTask,
-            cancellationToken).ConfigureAwait(false);
-
-        await liveness.CancelAsync().ConfigureAwait(false);
-        await observer.ConfigureAwait(false);
+        ChildProcessOutcome outcome;
+        try
+        {
+            outcome = await ChildProcess.RunAsync(
+                request,
+                timeline.Record,
+                () => observer = onStarted?.Invoke(() => Liveness(clock, timeline), liveness.Token) ?? Task.CompletedTask,
+                cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            await liveness.CancelAsync().ConfigureAwait(false);
+            await observer.ConfigureAwait(false);
+        }
         if (outcome.Cancelled)
         {
             throw new OperationCanceledException(cancellationToken);
