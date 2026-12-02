@@ -77,8 +77,10 @@ public class MeasuredProcessTest : Test
             },
             TestContext.Current.CancellationToken);
 
-        Assert.NotEmpty(observations);
-        Assert.All(observations, o => Assert.Equal(0, o.OutputLines));
+        // The child prints after 1.2 seconds. On a busy machine a later observation can see that line before the child exits.
+        var whileSilent = observations.Where(o => o.ElapsedSeconds < 1.2).ToList();
+        Assert.NotEmpty(whileSilent);
+        Assert.All(whileSilent, o => Assert.Equal(0, o.OutputLines));
     }
 
     [Fact]
