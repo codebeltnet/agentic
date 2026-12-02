@@ -1452,6 +1452,14 @@ function Invoke-PrepareMode {
         throw "No evals selected for '$Skill'."
     }
 
+    foreach ($evalEntry in $selectedEvals) {
+        $requirements = Get-JsonProperty -Object $evalEntry -Name 'prerequisites'
+        if ($null -ne $requirements) {
+            try { Assert-EvalReadinessDeclarations -Requirements $requirements }
+            catch { throw "Eval $($evalEntry.id) cannot be prepared. $($_.Exception.Message)" }
+        }
+    }
+
     $executionSelection = Resolve-ExecutionSelection -RepoRoot $repoRoot
     $effectiveConcurrency = Resolve-EffectiveConcurrency -RunnerName ([string]$executionSelection.Runner) -RequestedConcurrency $Concurrency -ConcurrencyWasExplicit ($scriptBoundParameters.ContainsKey('Concurrency'))
 
@@ -1692,6 +1700,7 @@ function Invoke-PrepareMode {
             skill_hash = $skillHash
             git_workspace = $workspaceOption.Git
             input_files = @($repoFiles)
+            has_prerequisites = $null -ne $stagedPrerequisites
             runs = [ordered]@{
                 with_skill = [ordered]@{
                     mode = 'with_skill'
@@ -1700,7 +1709,7 @@ function Invoke-PrepareMode {
                     prompt = "$evalName/with_skill/$($runDirectoryNames.Prompt)"
                     working_directory = "$evalName/with_skill/$($runDirectoryNames.Working)"
                     home_directory = "$evalName/with_skill/$($runDirectoryNames.Home)"
-                    skill_directory = "$evalName/with_skill/$($runDirectoryNames.Skill)/$Skill"
+                    skill_directory = "$evalName/with_skill/$candidateRoot"
                     result = "$evalName/results/with-skill.result.json"
                     execution_result = "$evalName/results/with-skill.execution-result.json"
                 }
@@ -1870,10 +1879,12 @@ function New-RunnerPrompt {
     $executionBatches = [Math]::Max(1, [int][Math]::Ceiling($armCount / [double]$effectiveConcurrency))
     $preflightTimeoutSeconds = Get-RunnerPreflightTimeoutSeconds
     $serialPreflightAllowanceSeconds = $armCount * $preflightTimeoutSeconds
-    $startupAllowance = Get-RunnerExecutionOverheadAllowanceSeconds -Runner ([string]$ExecutionSelection.Runner)
+    $hasPrerequisites = @($ManifestEvals | Where-Object { Get-JsonProperty -Object $_ -Name 'has_prerequisites' -Default $false }).Count -gt 0
+    $startupAllowance = Get-RunnerExecutionOverheadAllowanceSeconds -Runner ([string]$ExecutionSelection.Runner) -HasPrerequisites:$hasPrerequisites
     $startupDetail = switch ([string]$ExecutionSelection.Runner) {
         'codex' { " + $startupAllowance seconds Codex preflight/discovery/startup" }
         'claude' { " + $startupAllowance seconds Claude Code preflight/projection/session purge" }
+        'opencode' { if ($startupAllowance -gt 0) { " + $startupAllowance seconds OpenCode preflight and projection readiness" } else { '' } }
         default { '' }
     }
     $longestChildAllowanceSeconds = ([Math]::Max(1, $maxScriptedUserTurns) * [Math]::Max(1, $PerArmTimeoutSeconds)) + $startupAllowance + [Math]::Max(0, $RunnerGraceSeconds)
@@ -1945,7 +1956,8 @@ function New-PackageReadme {
     $runnerGraceSeconds = 30
     $preflightTimeoutSeconds = Get-RunnerPreflightTimeoutSeconds
     $serialPreflightAllowanceSeconds = $armCount * $preflightTimeoutSeconds
-    $longestChildAllowanceSeconds = ([Math]::Max(1, $maxScriptedUserTurns) * [Math]::Max(1, $TimeoutSeconds)) + (Get-RunnerExecutionOverheadAllowanceSeconds -Runner ([string]$ExecutionSelection.Runner)) + $runnerGraceSeconds
+    $hasPrerequisites = @($ManifestEvals | Where-Object { Get-JsonProperty -Object $_ -Name 'has_prerequisites' -Default $false }).Count -gt 0
+    $longestChildAllowanceSeconds = ([Math]::Max(1, $maxScriptedUserTurns) * [Math]::Max(1, $TimeoutSeconds)) + (Get-RunnerExecutionOverheadAllowanceSeconds -Runner ([string]$ExecutionSelection.Runner) -HasPrerequisites:$hasPrerequisites) + $runnerGraceSeconds
     $executionAllowanceSeconds = $executionBatches * $longestChildAllowanceSeconds
     $orchestrationGraceSeconds = $runnerGraceSeconds
     $phaseOneAllowanceSeconds = $serialPreflightAllowanceSeconds + $executionAllowanceSeconds + $orchestrationGraceSeconds

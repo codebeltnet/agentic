@@ -4,11 +4,11 @@ function Invoke-EvalPreparationCommand {
     $command = Resolve-ExternalCommand -Name $Executable
     if ($null -eq $command) { throw "Infrastructure blocked: install '$Executable' or make it discoverable before preparing this evaluation." }
     $process = Invoke-RunnerProcess -FileName $command.FileName -ArgumentList (@($command.Prefix) + $Arguments) `
-        -WorkingDirectory $Run.WorkingDirectoryPath -Environment (New-RunnerShellEnvironment -Run $Run) -TimeoutSeconds $TimeoutSeconds
+        -WorkingDirectory $Run.WorkingDirectoryPath -Environment (New-RunnerShellEnvironment -Run $Run) -TimeoutSeconds $TimeoutSeconds -OwnWindowsProcessTree
     if ($process.ExitCode -ne 0) {
         $detail = ([string]$process.Stderr).Trim()
         $exit = if ($null -eq $process.ExitCode) { 'timeout or launch failure' } else { $process.ExitCode }
-        throw "Infrastructure blocked: $Executable $($Arguments -join ' ') (exit $exit). $detail"
+        throw "Infrastructure blocked: $Executable $($Arguments -join ' ') (exit $exit). $detail Verify the tool and any declared public source on the preparation host."
     }
     return ([string]$process.Stdout).Trim()
 }
@@ -26,6 +26,7 @@ function Initialize-EvalPrerequisites {
     param([object]$Requirements, [string]$RunRoot, [string]$CandidateName)
 
     if ($null -eq $Requirements) { return }
+    Assert-EvalReadinessDeclarations -Requirements $Requirements
     $run = [pscustomobject]@{
         RunRoot = $RunRoot
         WorkingDirectoryPath = Join-Path $RunRoot 'repo'
@@ -39,6 +40,7 @@ function Initialize-EvalPrerequisites {
         skills = @()
         downloads = @()
         dotnetTools = @()
+        stagedHome = @()
         repository = $null
     }
     foreach ($name in @(Get-JsonProperty -Object $Requirements -Name 'skills' -Default @())) {
@@ -70,7 +72,7 @@ function Initialize-EvalPrerequisites {
         $installed = Get-Command $tool.executable -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         $supported = $false
         if ($null -ne $installed) {
-            $versionCheck = Invoke-RunnerProcess -FileName $installed.Source -ArgumentList @('--version') -WorkingDirectory $run.WorkingDirectoryPath -Environment (New-RunnerShellEnvironment -Run $run) -TimeoutSeconds 15
+            $versionCheck = Invoke-RunnerProcess -FileName $installed.Source -ArgumentList @('--version') -WorkingDirectory $run.WorkingDirectoryPath -Environment (New-RunnerShellEnvironment -Run $run) -TimeoutSeconds 15 -OwnWindowsProcessTree
             $supported = $versionCheck.ExitCode -eq 0 -and $versionCheck.Stdout -match ('^' + [regex]::Escape($tool.version) + '(?:\+|\s|$)')
         }
         if ($supported) {
@@ -90,7 +92,7 @@ function Initialize-EvalPrerequisites {
             if ($package.id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or $package.version -notmatch '^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$') {
                 throw 'Restore prerequisite package IDs and versions must be exact.'
             }
-            "<PackageReference Include='$($package.id)' Version='$($package.version)'/>"
+            "<PackageReference Include='$($package.id)' Version='[$($package.version)]'/>"
         }
         $restoreRoot = Join-Path $run.HomeDirectoryPath 'restore-probe'
         New-Item -ItemType Directory -Path $restoreRoot -Force | Out-Null
@@ -111,6 +113,7 @@ function Initialize-EvalPrerequisites {
     }
     $repository = Get-JsonProperty -Object $Requirements -Name 'repository'
     if ($null -ne $repository) {
+        if ('git' -notin $staged.executables) { throw 'A repository prerequisite requires the git executable.' }
         Assert-EvalPublicHttpsSource -Source $repository.url
         if ($repository.commit -notmatch '^[0-9a-f]{40}$' -or $repository.directory -notmatch '^[A-Za-z0-9][A-Za-z0-9_-]*$') {
             throw 'A repository prerequisite requires a full commit SHA and a directory name under repo/.'
@@ -129,5 +132,13 @@ function Initialize-EvalPrerequisites {
             outputPattern = '^' + $actual + '\s*$'
         }
     }
+    foreach ($relative in @('home/tools', 'home/restore-probe')) {
+        $path = Join-Path $RunRoot $relative
+        if ($relative -eq 'home/tools' -and @($staged.dotnetTools | Where-Object source -eq 'run-local').Count -eq 0) { continue }
+        if (Test-Path -LiteralPath $path -PathType Container) {
+            $staged.stagedHome += [ordered]@{ path = $relative; sha256 = Get-EvalDependencyTreeHash -Root $path }
+        }
+    }
+    Assert-EvalReadinessDeclarations -Requirements $staged
     return $staged
 }
