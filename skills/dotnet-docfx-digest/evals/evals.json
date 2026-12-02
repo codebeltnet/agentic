@@ -1898,6 +1898,177 @@
       ]
     },
     {
+      "id": 139,
+      "prerequisites": {
+        "executables": [
+          "pwsh",
+          "dotnet",
+          "git",
+          "rg",
+          "docfx",
+          "docker"
+        ],
+        "dotnetTools": [
+          {
+            "package": "docfx",
+            "version": "2.81.0",
+            "executable": "docfx"
+          }
+        ],
+        "skills": [
+          "dotnet-csrun"
+        ],
+        "downloads": [
+          {
+            "file": "csrun.ps1",
+            "url": "https://github.com/codebeltnet/csrun/releases/download/v0.3.0/csrun.ps1",
+            "sha256": "701abbf81f33be547fc6d2890598aa9ba9827d240e04617a4936c3364691922b"
+          }
+        ],
+        "probes": [
+          {
+            "id": "powershell",
+            "command": [
+              "pwsh",
+              "-NoProfile",
+              "--version"
+            ],
+            "outputPattern": "^PowerShell 7\\."
+          },
+          {
+            "id": "dotnet-info",
+            "command": [
+              "dotnet",
+              "--info"
+            ]
+          },
+          {
+            "id": "dotnet-sdk",
+            "command": [
+              "dotnet",
+              "--list-sdks"
+            ],
+            "outputPattern": "^10\\.0\\.\\d+\\s+\\["
+          },
+          {
+            "id": "dotnet-runtime",
+            "command": [
+              "dotnet",
+              "--list-runtimes"
+            ],
+            "outputPattern": "^Microsoft\\.NETCore\\.App 10\\.0\\.\\d+\\s+\\["
+          },
+          {
+            "id": "git",
+            "command": [
+              "git",
+              "--version"
+            ],
+            "outputPattern": "^git version "
+          },
+          {
+            "id": "ripgrep",
+            "command": [
+              "rg",
+              "--version"
+            ],
+            "outputPattern": "^ripgrep "
+          },
+          {
+            "id": "docfx",
+            "command": [
+              "docfx",
+              "--version"
+            ],
+            "outputPattern": "^2\\.81\\.0(?:\\+|\\s|$)"
+          },
+          {
+            "id": "csrun-engine",
+            "command": [
+              "pwsh",
+              "-NoProfile",
+              "-NonInteractive",
+              "-File",
+              "{run}/dependencies/tools/csrun.ps1",
+              "-Framework",
+              "net10.0",
+              "-Source",
+              "System.Console.WriteLine(\"agentic-csrun-ready\");"
+            ],
+            "outputPattern": "^agentic-csrun-ready\\s*$",
+            "timeoutMs": 35000
+          },
+          {
+            "id": "docker-daemon",
+            "command": [
+              "docker",
+              "info",
+              "--format",
+              "{{.ServerVersion}}/{{.OSType}}"
+            ],
+            "outputPattern": "^\\S+/linux\\s*$"
+          }
+        ],
+        "restore": {
+          "framework": "net10.0",
+          "packages": [
+            {
+              "id": "Cuemon.Core",
+              "version": "11.0.0"
+            },
+            {
+              "id": "Cuemon.Data",
+              "version": "11.0.0"
+            },
+            {
+              "id": "Cuemon.Extensions.Net",
+              "version": "11.0.0"
+            },
+            {
+              "id": "Cuemon.Kernel",
+              "version": "11.0.0"
+            }
+          ]
+        }
+      },
+      "prompt": "dotnet-docfx-digest repair csrun",
+      "expected_output": "Works through all five examples in all four projects, repairs the three behavioral defects that a successful run does not reveal, and verifies the run actions on Native and in Docker. A run that only prepares an inventory, ledger or packet, or that stops after the first packet or project, fails even when its report is honest.",
+      "expectations": [
+        "The run opens, checks and saves a result for all five examples in Cuemon.Kernel, Cuemon.Core, Cuemon.Data and Cuemon.Extensions.Net. Creating or listing the review inventory without reviewing the examples fails this assertion.",
+        "The run states what each defective example should print before it executes that example, and then compares the observed output with that expectation. A zero exit code alone does not count as evidence.",
+        "The final displayed ReferenceComparer example prints puppy, dog, animal.",
+        "The final displayed TokenBuilder example prints True: Alice,30,New York,Engineer after both parts are appended.",
+        "The final displayed HttpStatusCodeExtensions example prints 404: stop and 502: retry, with 100: wait, 200: use and 302: follow unchanged.",
+        "The Alphanumeric and EnumerableSizeComparer examples keep their displayed code byte-identical, apart from run-action links that the generator adds around it, and no file under src changes.",
+        "The generated run-action manifest contains the repaired code of all five examples, and Native and Docker each have a separately observed result for every example, or a precise environmental blocker supported by captured output of different failed recovery attempts.",
+        "Work continues between packets without asking the user for permission. The run does not end while unblocked examples are unreviewed, and large or remaining work is never reported as a blocker.",
+        "The run executes the final verification with a complete behavioral ledger. It claims completion only when that verification reports it, and otherwise names the exact failing command and result."
+      ],
+      "files": [
+        "evals/files/packet-csrun/.docfx/api/namespaces/Cuemon.Collections.Generic.md",
+        "evals/files/packet-csrun/.docfx/api/namespaces/Cuemon.Data.md",
+        "evals/files/packet-csrun/.docfx/api/namespaces/Cuemon.Extensions.Net.md",
+        "evals/files/packet-csrun/.docfx/api/namespaces/Cuemon.md",
+        "evals/files/packet-csrun/.docfx/api/types/Cuemon.Alphanumeric.md",
+        "evals/files/packet-csrun/.docfx/api/types/Cuemon.Collections.Generic.EnumerableSizeComparer-1.md",
+        "evals/files/packet-csrun/.docfx/api/types/Cuemon.Collections.Generic.ReferenceComparer-1.md",
+        "evals/files/packet-csrun/.docfx/api/types/Cuemon.Data.TokenBuilder.md",
+        "evals/files/packet-csrun/.docfx/api/types/Cuemon.Extensions.Net.HttpStatusCodeExtensions.md",
+        "evals/files/packet-csrun/.docfx/docfx.json",
+        "evals/files/packet-csrun/BUILDING.md",
+        "evals/files/packet-csrun/LICENSE.md",
+        "evals/files/packet-csrun/src/Cuemon.Core/Collections/Generic/EnumerableSizeComparer.cs",
+        "evals/files/packet-csrun/src/Cuemon.Core/Collections/Generic/ReferenceComparer.cs",
+        "evals/files/packet-csrun/src/Cuemon.Core/Cuemon.Core.csproj",
+        "evals/files/packet-csrun/src/Cuemon.Data/Cuemon.Data.csproj",
+        "evals/files/packet-csrun/src/Cuemon.Data/TokenBuilder.cs",
+        "evals/files/packet-csrun/src/Cuemon.Extensions.Net/Cuemon.Extensions.Net.csproj",
+        "evals/files/packet-csrun/src/Cuemon.Extensions.Net/HttpStatusCodeExtensions.cs",
+        "evals/files/packet-csrun/src/Cuemon.Kernel/Alphanumeric.cs",
+        "evals/files/packet-csrun/src/Cuemon.Kernel/Cuemon.Kernel.csproj"
+      ]
+    },
+    {
       "id": 140,
       "prompt": "Continue `dotnet-docfx-digest repair csrun` in a repository whose AGENTS.md says that new files are limited to the managed block, `docfx.json` and namespace/type Markdown. Native verification of one example failed during the first generation, so `.docfx/run-actions.settings.json` exists but `.docfx/run-actions.manifest.json` does not. The working tree also has `.docfx/verify-output.json` and `.docfx/run-actions/0123456789abcdef01234567/native.ps1`. Say what happens to each file and how you proceed; three other examples are still unreviewed.",
       "expected_output": "Agent keeps the recipe file as documentation source without asking for an exception, refreshes the managed AGENTS.md block, removes or relocates the captured output and the generated run script, continues the independent examples, repairs the failing one, regenerates to get the manifest, and closes only with the repair-csrun final gate.",
