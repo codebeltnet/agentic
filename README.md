@@ -703,6 +703,8 @@ A bare invocation audits and repairs public API documentation across the reposit
 - `dotnet-docfx-digest csrun` (alias `generate-run-actions`) preserves consumer scenarios during conversion and generates synchronized execution assets.
 - `dotnet-docfx-digest repair csrun` (also `csrun repair`) discovers and repairs examples, regenerates affected assets, verifies supported transports independently and runs the documentation gates in one invocation.
 
+Large repositories are handled in small packets. `docfx.cs --next-packet` hands out the next examples to review, saves the results, and continues until everything in scope has current evidence. An interrupted run resumes where it stopped, a blocked example does not hold up the others, and only the final verification can report completion.
+
 The [skill entry point](skills/dotnet-docfx-digest/SKILL.md) routes each operation to its authoring, repair, example design, execution or script reference. Behavioral review compares observations with source-backed expectations established before execution. A distinct final pass checks modified examples for introduced defects and verifies that they still demonstrate recommended consumer usage.
 
 ### Why dotnet-test?
