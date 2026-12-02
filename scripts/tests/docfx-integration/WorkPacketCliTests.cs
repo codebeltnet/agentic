@@ -173,7 +173,7 @@ internal static class WorkPacketCliTests
 
     private static int Number(JsonObject response, string name) => response["progress"]![name]!.GetValue<int>();
 
-    private static void CreateRepository(string repo, int projects, int examplesPerProject)
+    internal static void CreateRepository(string repo, int projects, int examplesPerProject)
     {
         void Write(string path, string content)
         {

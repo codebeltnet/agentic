@@ -239,6 +239,10 @@ Console.WriteLine($"Total={total}");
         )
     } | ConvertTo-Json -Depth 10)
 
+    # Enrich the fixture: repair-csrun completion requires the generated run-action source, not only a ledger.
+    $null = & pwsh -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'generate-run-actions.ps1') -RepoRoot $repo
+    if ($LASTEXITCODE -notin @(0, 2)) { throw "Run-action generation failed on behavioral test repo (exit=$LASTEXITCODE)." }
+
     # Seed AGENTS.md via bundled agents.cs
     & $agentsApp.Executable @($agentsApp.ArgumentPrefix + @('--repo-root', $repo)) | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "agents.cs failed on behavioral test repo (exit=$LASTEXITCODE)." }

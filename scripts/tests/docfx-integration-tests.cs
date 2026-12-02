@@ -11,6 +11,7 @@
 #:include docfx-unit/ScopeTestSupport.cs
 #:include docfx-integration/ApiModelIntegrationTests.cs
 #:include docfx-integration/ProcessIntegrationTests.cs
+#:include docfx-integration/RunActionDeliverableCliTests.cs
 #:include docfx-integration/SampleCompilationIntegrationTests.cs
 #:include docfx-integration/WorkPacketCliTests.cs
 
@@ -33,6 +34,7 @@ host.RunSuite("ProcessIntegration", ProcessIntegrationTests.Run);
 host.RunSuite("ApiModelIntegration", ApiModelIntegrationTests.Run);
 host.RunSuite("SampleCompilationIntegration", SampleCompilationIntegrationTests.Run);
 host.RunSuite("WorkPacketCli", WorkPacketCliTests.Run);
+host.RunSuite("RunActionDeliverableCli", RunActionDeliverableCliTests.Run);
 
 Console.WriteLine($"DocFX integration tests passed ({host.Assertions} assertions across {host.Suites} suite(s)).");
 return 0;
