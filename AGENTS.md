@@ -2,15 +2,15 @@
 
 Repository-level rules for AI agents working in this codebase.
 
-## Local Shell Execution
-
-Agents may use any appropriate local shell. When using PowerShell syntax or executing a `.ps1` script locally, use PowerShell 7+ through `pwsh`; never invoke `powershell` or `powershell.exe`. This does not prescribe GitHub Actions shell choices.
-
 ## Scratch File Isolation
 
 All scratch files and temporary artifacts must stay outside this repository or under its ignored `.bot/` directory. This applies to API responses, investigation notes, intermediate JSON/text files, logs, draft outputs, downloads, caches, and temporary test or build workspaces, not just evals. Never write them elsewhere in the working tree, even briefly or with the intention of cleaning up later.
 
 Prefer a task-specific directory in the operating system's configured temporary location, resolved with `[System.IO.Path]::GetTempPath()` or the language/runtime equivalent. Use `.bot/<task>-workspace/` when proximity to the repository is needed or existing tooling defaults there, and verify that Git ignores the destination before writing. Do not add ignore rules elsewhere to make scratch files appear acceptable. Intentional source files and maintained test fixtures belong in their normal repository locations; generated investigation data does not become a fixture merely by moving it under `evals/`.
+
+Source control holds maintained product capabilities, executable source code, deterministic tests, intentional fixtures, reusable tooling, configuration, consumer documentation and permanent engineering standards. Plans, PRDs, migration ledgers, agent handover records, investigations, audit inventories, raw measurements, environment snapshots, progress logs and intermediate reports are working files: they belong under `.bot/` or in an external temporary location, also when they must survive several agent sessions. Needing a file later does not authorize committing it, and internal agent work never gets a release-specific documentation directory. Promote a finding into permanent documentation only when it has lasting value for consumers or maintainers.
+
+`.bot/` is local: a new clone or another machine does not have it. When a working file must move between machines, package it for a backup or transfer that the maintainer controls instead of adding it to Git.
 
 ## Eval Isolation
 
@@ -189,13 +189,13 @@ Every repo-managed skill must include its own `evals/evals.json` file at `skills
 
 - Treat this as a required artifact for every first-party skill in this repo
 - Eval entries may include an optional `files` array of skill-relative fixture paths such as `evals/files/example.md`
-- When `files` is present, keep the paths relative to `skills/<name>/` and validate that every fixture exists
+- When `files` is present, keep the paths relative to `skills/<name>/` and under `evals/files/`, and validate that every fixture exists; eval preparation rejects any other location, and a fixture that deterministic test drivers also use is still owned by `evals/files/`
 - Treat eval prompts, expected outcomes, and assertions as versioned review specifications; their presence never authorizes automated model execution
 - Start with `pwsh -NoProfile -File ./scripts/validate-skill-templates.ps1 -MetadataOnly` for a sub-second repository-wide metadata and fixture check
 - Run only the changed skill's deterministic validator and focused regression scripts during iteration; run independent checks concurrently with bounded local parallelism, while shared-file mutations stay sequential.
-- Full local validation requires explicit human approval for that specific run. A request to create, fix, test, validate, finalize, or release a skill, including `auto` or `yolo`, does not authorize the full matrix. Default to focused deterministic checks for the changed skill or component. Complete that work before proposing a full run, explain its scope and cost, and wait for approval. Without approval, focused checks satisfy the local completion gate; state that the full matrix was not run. After approval, run the complete CI matrix locally with the permanent parallel scheduler: `pwsh -NoProfile -File ./scripts/validate-local.ps1`. It derives every suite from `.github/workflows/validate-skill-templates.yml`, so local and CI coverage stay aligned, and that matrix remains the source of truth for script paths and `-Suite` values, including the transport-specific conformance suites and phase-specific integrity suites. The scheduler runs each suite in a separate PowerShell 7 process with bounded concurrency, streams a log per suite, kills timed-out process trees, isolates temporary fixtures, and exits non-zero unless every suite passed and printed its terminal success marker. It writes `summary.json` beside the logs with per-suite status, exit codes, timings, and coverage counts. The DocFX suite always receives `-Full`. A timeout or a skipped check is a failure, never a pass.
+- Full local validation requires explicit human approval for that specific run. A request to create, fix, test, validate, finalize, or release a skill, including `auto` or `yolo`, does not authorize the full matrix. Default to focused deterministic checks for the changed skill or component. Complete that work before proposing a full run, explain its scope and cost, and wait for approval. Without approval, focused checks satisfy the local completion gate; state that the full matrix was not run. After approval, run the complete CI matrix locally with the permanent parallel scheduler: `pwsh -NoProfile -File ./scripts/validate-local.ps1`. It derives every suite from `.github/workflows/validate-skill-templates.yml`, so local and CI coverage stay aligned, and that matrix remains the source of truth for script paths and `-Suite` values, including the transport-specific conformance suites and phase-specific integrity suites. The scheduler (implemented in .NET as `agentic-tooling validate-local`; the script forwards to it) runs each suite in a separate PowerShell 7 process with bounded concurrency, streams a log per suite, kills timed-out process trees, isolates temporary fixtures, and exits non-zero unless every suite passed and printed its terminal success marker. It reports progress and heartbeats on stderr and in `progress.json` under the output root, and writes `summary.json` beside the logs with per-suite status, exit codes, timings, and coverage counts. The DocFX suite always receives `-Full`. A timeout or a skipped check is a failure, never a pass.
 - `scripts/validate-local.ps1` is the only sanctioned local full-run entry point. Do not hand-roll process fan-out, and do not rely on ad hoc, under-parallelized dispatch. For focused iteration, run a single suite or group directly (`-Suite Templates`, `-Suite Preparation`, `-Suite Runners`, `-Full -Suite Docfx`, plus the conformance and integrity `-Suite` values), and use `-MetadataOnly` for the sub-second metadata and fixture check. Do not invoke the sequential aggregate `scripts/validate-skill-templates.ps1` with no `-Suite` or with `-Suite All` for agent-driven validation, and do not run the CI suite matrix in a sequential loop. If concurrent execution is unavailable, report the limitation instead of silently falling back to sequential execution.
-- `scripts/validate-local.ps1` is covered by `scripts/tests/test-validate-local.ps1`, which asserts scheduling, concurrency bounding, failure propagation, silent-skip detection, timeout and process-tree teardown, deadline cancellation, coverage parity, and output-root safety against fixture workflows. Update those tests when the scheduler's contract changes.
+- `scripts/validate-local.ps1` is covered by `scripts/tests/test-validate-local.ps1` (black-box) and `tooling/test/Agentic.Tooling.Tests`, which assert scheduling, concurrency bounding, failure propagation, silent-skip detection, timeout and process-tree teardown, deadline cancellation, coverage parity, and output-root safety against fixture workflows. Update those tests when the scheduler's contract changes.
 - An explicit user instruction to skip or stop testing overrides these validation gates for that session. Stop any tests you started, run no further validation, and report the unvalidated work.
 - Follow the top-level **AI/LLM Evaluation Automation Prohibition** for every eval. No per-skill or third-party requirement overrides it.
 - To compare a skill against a baseline, prepare a package with **Portable Eval Handoff** and hand `RUN-THIS.prompt.md` to the user; the repository agent never runs the prompts, while the user-directed external executor runs, grades, and reports the paired comparison
@@ -300,23 +300,62 @@ When a skill needs time-sensitive or environment-sensitive values, prefer comput
 - When a dynamic default exists, describe both the source and the fallback behavior in `FORMS.md` / `SKILL.md`
 - If a value changes over time (supported frameworks, current versions, generated paths, repo-derived names), assume hardcoding will drift and design for refreshable computation
 
-## File-Based App Invocation
+## Executable Tooling Standards
 
-A .NET file-based app (`dotnet run --file <app>.cs`) re-runs SDK, restore, and MSBuild evaluation on every call. On current hardware that fixed cost is several seconds even when the built output is already up to date, and the deterministic suites invoke the same app dozens of times per run.
+These standards apply to every first-party executable in this repository and in its distributed skills: validators, generators, verifiers, audit and update runners, test drivers, CI logic and other bundled tools. They are permanent requirements.
 
-- Test code that invokes a file-based app must resolve the built assembly once with `scripts/file-based-app.ps1` (`Get-FileBasedAppCommand`) and execute that assembly, instead of calling `dotnet run --file` per invocation.
-- The helper caches a build artifact keyed by source hash and SDK version under the user temp directory and outside the repository. It never caches a validation result: every assertion still runs on every execution.
-- When the helper cannot prepare or locate a cached build it falls back to `dotnet run --file`, so behavior is never worse than the unoptimized path, only slower.
-- Do not reintroduce per-call `dotnet run --file` in a deterministic suite. Measure the suite before and after any change to how it invokes a file-based app.
+### .NET first
 
-## Complementary Tool Observability and Concurrency
+- First-party executable automation is implemented in C# on .NET. Do not add new PowerShell or Python implementations; the existing ones are being migrated.
+- Distributed skill tools are single file-based apps inside the skill (`dotnet run --file`), so every skill stays self-contained. Repository infrastructure lives in the `tooling/` solution, with central package management and the Codebelt test conventions. Its `Directory.Build.props`, `Directory.Packages.props` and `global.json` stay inside `tooling/`, because root-level MSBuild files would become ambient configuration for every skill app and eval fixture.
+- Agentic's own tools target .NET 10 (LTS) and roll forward to newer major runtimes, so that a machine with only .NET 11 (STS) can run them: file-based apps declare `#:property TargetFramework=net10.0` together with `#:property RollForward=Major`, and `tooling/Directory.Build.props` sets `RollForward`. This governs Agentic's tooling only; it never narrows the target frameworks of projects that skills create or modify.
+- Code that several skills need is vendored into each of them from one canonical source and checked for drift deterministically. Reuse the established process and ownership code, and consolidate only responsibilities that more than one tool demonstrably needs; do not build a generic framework ahead of its consumers.
+- Exceptions are explicit and recorded: unmodified third-party code such as Anthropic's `skill-creator` and its runtime dependencies, browser-native JavaScript, minimal platform-required command sequences and declarative configuration, and historical evaluation packages, which keep the toolchain they were prepared with.
 
-Repository and skill complementary tools (validators, generators, verifiers, audit/update runners, and other bundled scripts) must be observable during long runs and optimized for bounded concurrency wherever independent work would otherwise run slowly in sequence.
+### Local Shell Execution
 
-- **Append-only `stderr` progress and heartbeats:** Emit append-only, plain-text progress lines (such as `[12/425] ... -> Verified (1.8s)`) and/or periodic heartbeats (for example every 10 seconds when an item or phase is still running) to `stderr` without cursor rewriting or ANSI-dependent formatting. Keep `stdout` strictly reserved for clean, parseable structured output (`--json`, `--summary-json`) so pipelines never break. Support `--quiet` and/or `--no-heartbeat` when callers need reduced `stderr` output.
-- **Bounded concurrency by default:** Where work items are independent (multi-example verification, package/feed lookups, isolated builds, or multi-target audits), execute them concurrently with bounded parallelism rather than slow sequential loops. Derive sensible CPU-aware defaults with a hard upper bound (configurable via flags such as `--max-parallel`), and keep heavier shared resources such as Docker containers or external APIs conservatively capped (or separately configurable).
-- **Thread-safe aggregation and atomic writes:** Isolate per-worker temp files and logs, collect results deterministically, and write shared outputs or manifests atomically (temp file + rename) once workers finish, preserving the last good state on failure.
-- **Deterministic test coverage:** Cover bounded parallel execution, cache reuse where applicable, and clean `stdout` vs append-only `stderr` progress output in the tool's deterministic test suite.
+Agents may use any appropriate local shell. When using PowerShell syntax or executing a `.ps1` script locally, use PowerShell 7+ through `pwsh`; never invoke `powershell` or `powershell.exe`. This does not prescribe GitHub Actions shell choices.
+
+### Process lifecycle
+
+- Own the whole process tree. On Windows, create the child suspended and assign it to a Job Object before it runs (`scripts/eval-runners/windows-owned-process.cs`); elsewhere, kill it as a tree. Timeouts and cancellation terminate the whole tree, and a timeout is a failure, never a pass.
+- Drain stdout and stderr concurrently, bound the wait for the pipes after the process exits, and report descendants that outlive it.
+- Give each run its own temporary directory, keep diagnostics when an operation fails, and report a deterministic terminal state.
+
+### Observability
+
+Every potentially long-running operation reports what it is doing, truthfully, while it runs.
+
+- **Streams.** stdout carries only the established machine-readable result (`--json`, `--summary-json`, a result path). Progress, heartbeats and diagnostics go to stderr as append-only plain text, flushed promptly, without cursor movement, colour or other ANSI sequences.
+- **Shape.** A `[START]` line as soon as the tool's own code runs, naming the operation and its scope; `[PROGRESS]` lines with known totals and completed, failed and active counts; a terminal `[COMPLETE]` or `[FAILED]` line with duration and the relevant diagnostics. Every line carries the elapsed time.
+- **Heartbeats.** When no substantive event has occurred, a `[HEARTBEAT]` line about every 10 seconds (configurable) names the active work and its elapsed time. Heartbeats run on a timer, not on work-item completion, so a long silent build still produces them. A heartbeat states liveness, not progress, and never implies that work advanced.
+- **Honesty.** Never fabricate percentages or completion estimates, and never print credentials or secrets.
+- **Hosts that buffer output.** A long-running tool also writes a small JSON progress file, atomically: correlated to the operation (operation id and process id), with the time after which a `running` snapshot counts as stale, and a truthful terminal state once the outcome is known.
+- **Options.** `--quiet` reduces stderr to warnings and the terminal line; `--no-heartbeat` turns heartbeats off. Neither changes stdout.
+- Observability works out of the box: no daemon, server, database, collector or subscription.
+
+### Performance and concurrency
+
+- Remove unnecessary work before parallelizing what remains.
+- Run independent work items with bounded concurrency: CPU-aware defaults with a hard upper bound, configurable (for example `--max-parallel`), and conservative, separate limits for heavy shared resources such as Docker or external APIs. Choose defaults from measurements; more parallelism is not automatically faster.
+- Isolate per-worker temporary files and logs, aggregate results deterministically, and write shared outputs atomically (temporary file and rename), preserving the last good state on failure.
+
+### File-based apps
+
+A file-based app (`dotnet run --file <app>.cs`) evaluates the SDK, restore and MSBuild on every call. When the app is already built that costs a fraction of a second; the first build of a path costs seconds.
+
+- Test code that invokes the same file-based app repeatedly builds it once and executes the built assembly. Until those drivers move to .NET, that is `scripts/file-based-app.ps1` (`Get-FileBasedAppCommand`): it caches the build artifact by source hash and SDK version under the user temp directory, never caches a validation result, and falls back to `dotnet run --file` when it cannot prepare a build, so behavior is never worse than the direct path, only slower.
+- Do not reintroduce per-call `dotnet run --file` in a deterministic suite. Measure the suite end to end before and after any change to how it invokes a file-based app.
+
+### Measurement
+
+Measure a change to how a tool executes with the repository harness (`agentic-tooling measure` in `tooling/src/Agentic.Tooling`) before and after, on identical workloads, and report the median, the range and the sample count. Investigate every material regression; a regression that cannot be explained needs explicit maintainer acceptance. Report maintainer-facing (test and CI) and consumer-facing results separately. Workload files and results of one investigation are working files (see [Scratch File Isolation](#scratch-file-isolation)).
+
+### Tests
+
+Cover each tool's bounded parallel execution, cache reuse where it applies, clean stdout and append-only stderr progress, heartbeats, cancellation and timeout in its deterministic tests. Distributed tools keep black-box command-line tests; in-process tests may complement them but never replace them.
+
+These standards change nothing in the [AI/LLM Evaluation Automation Prohibition](#aillm-evaluation-automation-prohibition): no tool, test or CI step invokes a model.
 
 ## Scaffold Invariants
 
@@ -345,7 +384,9 @@ Do not hard-wrap prose to a fixed column width. Keep paragraphs and Markdown lis
 
 After modifying any skill (`SKILL.md`, `FORMS.md`) or repo-level config (`AGENTS.md`), **always update `README.md` before considering the task done**. This is a mandatory gate — not a nice-to-have. The README's "Available Skills" table, install examples, and "Why" sections must reflect the current state of all skills. A new skill without a README entry is incomplete work.
 
-## Blocking Completion Gates
+## Completion and Progress Reporting
+
+### Blocking Completion Gates
 
 When repository guidance, an active skill, or a conversation summary identifies required follow-up work as pending, critical, blocking, or equivalent, treat those items as the active completion checklist for the current task rather than as background context. Do not call `task_complete`, describe the task as complete, or claim verification succeeded until every blocking item has either run successfully or been reported with the exact command, exit code, and remaining blocker.
 
@@ -354,6 +395,20 @@ Before any completion message, reread the skill instructions and the current con
 For script-backed workflows, creating or editing files is not enough on its own. If a skill requires deterministic maintenance or verification commands, run them before completion and report their concrete outcome. For `dotnet-docfx-digest`, `scripts/agents.cs` and `scripts/docfx.cs --build-api-model --validate-samples --verify-docfx-build` are blocking completion gates whenever the skill or task summary says they are required.
 
 When a repo-managed skill was edited, `scripts/sync-skill-install.ps1` runs last, because every other step can still change a file. Report its actual output; an earlier run in the same session satisfies neither. If the user explicitly requested an eval, prepare the package before handing it over as described in [Optional eval preparation](#optional-eval-preparation), but do not treat that preparation as a completion gate. See [Local Install Sync](#local-install-sync).
+
+### Reporting long-running work
+
+- Run long operations so their feedback can be read while they execute. When the host shows a foreground command's output only after it exits, run the command in the background and read its stderr log or progress file.
+- Treat heartbeats as liveness. A silent child process is not evidence of failure, and a healthy operation is not stopped merely because it takes time. A stale progress file, a timeout or a `[FAILED]` line is evidence; report it promptly.
+- Never report completion before the operation's terminal result exists and has been checked.
+
+### Status Update Hygiene
+
+Interim progress updates should describe user-relevant progress, evidence, blockers, and next steps. Do not narrate runner internals, sandbox mechanics, approved command paths, or retry plumbing unless that detail affects user approval, reproducibility, validation, or the final outcome.
+
+- Say what changed in the task state, not how the host executed the command
+- Mention tool/runtime failures only when they block progress, require approval, or change the planned validation
+- Prefer concise phrasing such as "The first read attempt failed before returning file content; I'm retrying and will report only if that changes the result"
 
 ## User Input UX
 
@@ -382,14 +437,6 @@ Presentation rules (enforced in every `FORMS.md`):
 - After all fields are collected, present a summary and ask for confirmation
 
 This applies to all skills that collect user input, not just scaffolding skills.
-
-## Status Update Hygiene
-
-Interim progress updates should describe user-relevant progress, evidence, blockers, and next steps. Do not narrate runner internals, sandbox mechanics, approved command paths, or retry plumbing unless that detail affects user approval, reproducibility, validation, or the final outcome.
-
-- Say what changed in the task state, not how the host executed the command
-- Mention tool/runtime failures only when they block progress, require approval, or change the planned validation
-- Prefer concise phrasing such as "The first read attempt failed before returning file content; I'm retrying and will report only if that changes the result"
 
 ## Skill Authoring
 
