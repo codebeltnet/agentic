@@ -13,6 +13,8 @@ internal static class WorkPacketCliTests
         try
         {
             RepairLoopContinuesThroughEveryProject(h, Path.Combine(root, "loop"));
+            KilledCommandsResume(h, Path.Combine(root, "killed"));
+            EveryConsumerApiIsListedForOneExample(h, Path.Combine(root, "consumers"));
             LargeRepositoryStartsWithBoundedOutput(h, Path.Combine(root, "large"));
         }
         finally
@@ -28,6 +30,20 @@ internal static class WorkPacketCliTests
 
     private static CliResult Invoke(DocfxTestHost h, string repo, params string[] args)
     {
+        using var process = Start(h, repo, args);
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(TimeSpan.FromMinutes(3)))
+        {
+            process.Kill(entireProcessTree: true);
+            throw new InvalidOperationException("The validator did not finish within 3 minutes.");
+        }
+
+        return new CliResult(process.ExitCode, stdout.GetAwaiter().GetResult(), stderr.GetAwaiter().GetResult());
+    }
+
+    private static Process Start(DocfxTestHost h, string repo, string[] args)
+    {
         var start = new ProcessStartInfo("dotnet")
         {
             RedirectStandardOutput = true,
@@ -41,16 +57,64 @@ internal static class WorkPacketCliTests
             start.ArgumentList.Add(argument);
         }
 
-        using var process = Process.Start(start)!;
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(TimeSpan.FromMinutes(3)))
+        return Process.Start(start)!;
+    }
+
+    // Kills real commands at different moments. The saved reviews must survive, and the next command must resume.
+    private static void KilledCommandsResume(DocfxTestHost h, string repo)
+    {
+        CreateRepository(repo, projects: 3, examplesPerProject: 4);
+        var ledger = Path.Combine(repo, "..", "killed-session", "ledger.json");
+        string[] queue = ["--operation", "repair", "--behavioral-ledger", ledger, "--quiet"];
+        var first = Invoke(h, repo, [.. queue, "--next-packet"]).Json;
+        var expected = Save(h, repo, queue, [.. Examples(first).Take(2)]).Json;
+        foreach (var delay in new[] { 50, 300, 600, 900, 1200 })
         {
-            process.Kill(entireProcessTree: true);
-            throw new InvalidOperationException("The validator did not finish within 3 minutes.");
+            using var process = Start(h, repo, [.. queue, "--next-packet"]);
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            process.WaitForExit(delay);
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+
+            process.WaitForExit();
+            Task.WaitAll(stdout, stderr);
         }
 
-        return new CliResult(process.ExitCode, stdout.GetAwaiter().GetResult(), stderr.GetAwaiter().GetResult());
+        var resumed = Invoke(h, repo, [.. queue, "--next-packet"]);
+        h.Equal(0, resumed.ExitCode, "the queue resumes after its commands were killed: " + resumed.StdErr);
+        h.Equal(2, Number(resumed.Json, "behaviorVerified"), "saved reviews survive");
+        h.Equal(string.Join('|', Examples(expected).Select(e => Text(e, "exampleId"))), string.Join('|', Examples(resumed.Json).Select(e => Text(e, "exampleId"))), "the same packet comes back");
+        h.True(Text(resumed.Json, "nextAction").Length > 0 && Text(resumed.Json["commands"]!, "save").Length > 0, "the resumed packet has a next step");
+    }
+
+    private static void EveryConsumerApiIsListedForOneExample(DocfxTestHost h, string repo)
+    {
+        CreateRepository(repo, projects: 1, examplesPerProject: 2);
+        var methods = string.Join("\n", Enumerable.Range(0, 40).Select(i =>
+            $"    /// <summary>Reads a value.</summary>\n    public static int Read{i:00}(int value) => new Box00().Read(value);"));
+        File.WriteAllText(Path.Combine(repo, "src", "Acme.P00", "Readers.cs"),
+            "namespace Acme.P00;\n\n/// <summary>Reads values.</summary>\npublic static class Readers\n{\n" + methods + "\n}\n");
+        var ledger = Path.Combine(repo, "..", "consumers-session", "ledger.json");
+        var packet = Invoke(h, repo, "--operation", "repair", "--behavioral-ledger", ledger, "--next-packet", "--quiet").Json;
+        var direct = Text(Examples(packet).Single(e => Text(e, "exampleId") == "Acme.P00.Box00#1")["consumerApis"]!, "direct");
+        h.Contains("36 more, listed by commands.consumerApis", direct, "the packet says that more APIs exist");
+        h.Contains("--consumer-apis '<exampleId>'", Text(packet["commands"]!, "consumerApis"), "the packet names the command that lists them");
+
+        var before = File.ReadAllText(ledger);
+        var all = Invoke(h, repo, "--operation", "repair", "--consumer-apis", "Acme.P00.Box00#1", "--quiet");
+        h.Equal(0, all.ExitCode, "consumer APIs can be listed: " + all.StdErr);
+        h.Equal(40, all.Json["count"]!.GetValue<int>(), "every consumer API is counted");
+        for (var i = 0; i < 40; i++)
+        {
+            h.Contains($"Read{i:00} (", all.StdOut, "every consumer API is listed");
+        }
+
+        h.True(all.StdOut.Length < 8_000, $"the list stays compact ({all.StdOut.Length})");
+        h.Equal(before, File.ReadAllText(ledger), "listing consumer APIs changes nothing");
+        h.Equal(1, Invoke(h, repo, "--operation", "repair", "--consumer-apis", "Acme.P00.Nope#1", "--quiet").ExitCode, "an unknown example is refused");
     }
 
     private static void RepairLoopContinuesThroughEveryProject(DocfxTestHost h, string repo)
@@ -118,6 +182,9 @@ internal static class WorkPacketCliTests
 
         // New work reopens the queue.
         File.WriteAllText(page, File.ReadAllText(page).Replace("the stored value", "the saved value", StringComparison.Ordinal));
+        var failedGate = Invoke(h, repo, [.. queue, "--json", "--quiet"]).Json;
+        h.Equal("work-remaining", failedGate["nextAction"]!["state"]!.GetValue<string>(), "a gate that finds stale evidence sends the work back to the queue");
+        h.Contains("loop-session/ledger.json --next-packet", failedGate["nextAction"]!["command"]!.GetValue<string>(), "the gate keeps the same ledger");
         var reopened = Invoke(h, repo, [.. queue, "--next-packet", "--quiet"]).Json;
         h.Equal("review", Text(reopened, "phase"), "an edited example re-enters the queue");
         h.Equal(1, Examples(reopened).Count, "only the edited example re-enters");

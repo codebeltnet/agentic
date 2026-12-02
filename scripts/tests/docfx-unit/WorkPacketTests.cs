@@ -18,6 +18,8 @@ internal static class WorkPacketTests
             UnfinishedPacketResumesAndFinishedPacketAdvances(h, root);
             StaleEvidenceReenters(h, root);
             BlockedWorkDoesNotStopIndependentWork(h, root);
+            RepeatedBlockersNeverAllowStopping(h, root);
+            ReportsNameTheNextStep(h, root);
             FindingsCannotBeDropped(h, root);
             InvalidReviewsAreRejected(h, root);
             UnusableLedgersAreNeverOverwritten(h, root);
@@ -168,8 +170,23 @@ internal static class WorkPacketTests
         return review;
     }
 
-    private static JsonObject Blocked(JsonObject example) =>
-        With(With(Verified(example), "disposition", "unavailable-execution"), "unavailabilityReason", "Synthetic: the required service is not installed");
+    // Writes a new capture, because an attempt counts only with output that was captured for it.
+    private static JsonObject Blocked(Queue queue, JsonObject example, string command)
+    {
+        Thread.Sleep(50);
+        var capture = Path.Combine(queue.Root, $"capture-{Guid.NewGuid():N}.txt");
+        File.WriteAllText(capture, "Synthetic output of " + command);
+        return BlockedBy(example, new JsonObject
+        {
+            ["action"] = "Synthetic attempt to start the service",
+            ["command"] = command,
+            ["exitCode"] = 1,
+            ["evidencePath"] = capture
+        });
+    }
+
+    private static JsonObject BlockedBy(JsonObject example, JsonNode? attempt) =>
+        With(With(With(Verified(example), "disposition", "unavailable-execution"), "unavailabilityReason", "Synthetic: the required service is not installed"), "recoveryAttempt", attempt);
 
     private static JsonObject Finding(JsonObject example, string status) =>
         With(With(Verified(example), "disposition", status == "open" ? "unresolved-finding" : "verified-behavior"), "findings",
@@ -274,7 +291,7 @@ internal static class WorkPacketTests
         queue.Add("Demo.A", 2);
         queue.Add("Demo.B", 2);
         var first = Examples(queue.Next().Response);
-        var next = queue.Save(Blocked(first[0]), Verified(first[1])).Response;
+        var next = queue.Save(Blocked(queue, first[0], "start service"), Verified(first[1])).Response;
         h.Equal("review", Text(next, "phase"), "independent work continues past a blocker");
         h.Equal("Demo.B.Type000#1", Ids(next)[0], "the next project is issued");
         h.Equal(1, Number(next, "blocked"), "the blocker is counted separately");
@@ -284,8 +301,10 @@ internal static class WorkPacketTests
         var retry = queue.Save(VerifyAll(next)).Response;
         h.Equal("retry-blocked", Text(retry, "phase"), "a blocker is tried again before it can be handed over");
         h.False(Flag(retry, "stopAllowed"), "a blocker that was tried once does not allow stopping");
-        var exhausted = queue.Save(Blocked(Examples(retry)[0])).Response;
-        h.Equal("blocked", Text(exhausted, "phase"), "only blockers that were tried twice remain");
+        h.Equal("start service", Text(Examples(retry)[0]["attempts"]![0]!, "command"), "the earlier attempt is shown");
+        var exhausted = queue.Save(Blocked(queue, Examples(retry)[0], "install service")).Response;
+        h.Equal("blocked", Text(exhausted, "phase"), "only blockers with two different failed attempts remain");
+        h.Equal(2, exhausted["blocked"]!["reasons"]![0]!["attempts"]!.AsArray().Count, "both attempts are reported");
         h.True(Flag(exhausted, "stopAllowed"), "a real blocker allows an incomplete handoff");
         h.False(Flag(exhausted, "canClaimCompletion"), "a blocker never permits a completion claim");
         h.Contains("Run commands.finalGate", Text(exhausted, "nextAction"), "a handoff still needs the final gate");
@@ -304,6 +323,127 @@ internal static class WorkPacketTests
         h.Equal("review", Text(unexecuted, "phase"), "an unverified transport is still active work");
         h.Equal(1, Number(unexecuted, "evidenceMissing"), "an unverified transport counts as missing evidence");
         h.Equal(0, Number(unexecuted, "blocked"), "an unverified transport is not a blocker");
+    }
+
+    private static void RepeatedBlockersNeverAllowStopping(DocfxTestHost h, string root)
+    {
+        var queue = new Queue(h, root, "repeated");
+        queue.Add("Demo.A", 1);
+        var example = Examples(queue.Next().Response)[0];
+
+        void Refused(JsonObject review, string expected, string context)
+        {
+            var (exit, response) = queue.Save(review);
+            h.Equal(1, exit, context + " is refused");
+            h.Contains(expected, Text(response["saved"]![0]!, "detail"), context + " explains why");
+            h.False(Flag(response, "stopAllowed"), context + " does not allow stopping");
+        }
+
+        JsonObject Changed(string name, JsonNode? value)
+        {
+            var review = Blocked(queue, example, "start service");
+            review["recoveryAttempt"]!.AsObject()[name] = value;
+            return review;
+        }
+
+        Refused(BlockedBy(example, null), "needs a 'recoveryAttempt'", "a blocker without an attempt");
+        Refused(Changed("action", "tried"), "needs an 'action'", "a vague action");
+        Refused(Changed("command", " "), "needs an 'action'", "a missing command");
+        Refused(Changed("exitCode", 0), "failing exit code", "a successful attempt");
+        Refused(Changed("exitCode", "1"), "failing exit code", "a textual exit code");
+        Refused(Changed("evidencePath", "absent.txt"), "captured output", "a missing capture");
+        Refused(Changed("note", "x"), "Unknown 'recoveryAttempt' field", "an unknown attempt field");
+        Refused(With(Verified(example), "recoveryAttempt", new JsonObject()), "only for unavailable-execution", "an attempt on a verified example");
+        var old = Blocked(queue, example, "start service");
+        File.SetLastWriteTimeUtc(Text(old["recoveryAttempt"]!, "evidencePath"), DateTime.UtcNow.AddHours(-1));
+        Refused(old, "is older than", "a capture from before the session");
+
+        var first = Blocked(queue, example, "start service");
+        var capture = Text(first["recoveryAttempt"]!, "evidencePath");
+        h.Equal("retry-blocked", Text(queue.Save(first).Response, "phase"), "one attempt is not enough");
+        for (var i = 0; i < 5; i++)
+        {
+            Refused(first, "already recorded", "sending the same review again");
+            Refused(Blocked(queue, example, "START   service"), "already recorded", "sending the same command again");
+        }
+
+        var recycled = Blocked(queue, example, "install service");
+        recycled["recoveryAttempt"]!["evidencePath"] = capture;
+        Refused(recycled, "is older than", "reusing the capture of an earlier attempt");
+        h.Equal("retry-blocked", Text(queue.Next().Response, "phase"), "the example stays in the queue");
+        h.Equal("blocked", Text(queue.Save(Blocked(queue, example, "install service")).Response, "phase"), "a second, different attempt counts");
+
+        // An attempt counts only while its captured output is intact.
+        File.AppendAllText(capture, "changed");
+        h.Equal("retry-blocked", Text(queue.Next().Response, "phase"), "an altered capture no longer counts");
+        File.Delete(capture);
+        h.False(Flag(queue.Next().Response, "stopAllowed"), "a deleted capture no longer counts");
+
+        // A changed example starts over, because the old attempts belong to the old code.
+        h.Equal("blocked", Text(queue.Save(Blocked(queue, example, "start service")).Response, "phase"), "a new attempt replaces the lost one");
+        queue.Edit("Demo.A.Type000#1");
+        var restarted = queue.Next().Response;
+        h.Equal("review", Text(restarted, "phase"), "a changed example is reviewed again");
+        h.True(Examples(restarted)[0]["attempts"] is null, "old attempts do not carry over");
+    }
+
+    private static void ReportsNameTheNextStep(DocfxTestHost h, string root)
+    {
+        (string State, bool StopAllowed, string? Command) Describe(string exitCode, Action<object> configure, params string[] errors)
+        {
+            var options = h.New(h.Type("Options"));
+            h.Set(options, "Operation", "repair-csrun");
+            h.Set(options, "BehavioralLedgerPath", "session/ledger.json");
+            var report = h.New(h.Type("Report"));
+            h.Set(report, "RepoRoot", root);
+            var list = (IList)h.GetObj(report, "Errors")!;
+            foreach (var error in errors)
+            {
+                list.Add(h.New(h.Type("Diagnostic"), error, "page.md", null, "synthetic", null, null));
+            }
+
+            configure(report);
+            var next = h.InvokeStatic(h.Type("DocfxNextAction"), "Describe", options, report, Enum.Parse(h.Type("ExitCode"), exitCode))!;
+            return (h.Get<string>(next, "State"), h.Get<bool>(next, "StopAllowed"), h.GetObj(next, "Command") as string);
+        }
+
+        void Summary(object report, string name, object value) => h.Set(h.GetObj(report, "Summary")!, name, value);
+
+        var stale = Describe("ValidationFailed", r => Summary(r, "BehavioralEvidenceStale", 1), "BEHAVIORAL_EVIDENCE_STALE");
+        h.Equal("work-remaining", stale.State, "stale evidence at the final gate is work");
+        h.Contains("session/ledger.json --next-packet", stale.Command!, "the next step keeps the same ledger");
+
+        var unverified = Describe("ValidationFailed", r => Summary(r, "BehavioralEvidenceMissing", 1), "BEHAVIORAL_TRANSPORT_UNVERIFIED");
+        h.Equal("work-remaining", unverified.State, "an unverified transport at the final gate is work");
+
+        foreach (var exitCode in new[] { "ValidationFailed", "SampleCompilationFailed" })
+        {
+            var failed = Describe(exitCode, _ => { }, "SAMPLE_COMPILE_FAILED");
+            h.Equal("repair-diagnostics", failed.State, "a failed final gate is repair work");
+            h.False(failed.StopAllowed, "a failed final gate is not a stopping point");
+            h.Contains("--next-packet", failed.Command!, "fixed examples go back through the queue");
+        }
+
+        var early = Describe("BuildFailed", _ => { });
+        h.Equal("repair-diagnostics", early.State, "an early stop still has a next step");
+        h.Contains("--next-packet", early.Command!, "an early stop names its command");
+        h.Equal<string?>(null, Describe("RepoRootMissing", r => h.Set(r, "RepoRoot", string.Empty)).Command, "an invalid root has no command to run");
+
+        var blocked = Describe("ValidationFailed", r => Summary(r, "BehavioralEvidenceMissing", 1), "BEHAVIORAL_EVIDENCE_UNAVAILABLE");
+        h.Equal("blocked", blocked.State, "only blocked examples are left");
+        h.False(blocked.StopAllowed, "only the queue decides whether blockers may be reported");
+        h.Contains("--next-packet", blocked.Command!, "the queue checks the attempts");
+        h.Equal("repair-diagnostics", Describe("ValidationFailed", r => Summary(r, "BehavioralEvidenceMissing", 1), "BEHAVIORAL_EVIDENCE_UNAVAILABLE", "SAMPLE_COMPILE_FAILED").State,
+            "a blocker does not hide other repairs");
+        h.Equal("work-remaining", Describe("ValidationFailed", r => Summary(r, "BehavioralEvidenceMissing", 2), "BEHAVIORAL_EVIDENCE_UNAVAILABLE", "BEHAVIORAL_EVIDENCE_MISSING").State,
+            "a blocker does not hide other reviews");
+
+        var gates = Describe("Success", _ => { });
+        h.Equal("final-gate", gates.State, "missing gates are the next step");
+        h.Contains("--verify-docfx-build", gates.Command!, "the final gate runs every check");
+        var done = Describe("Success", r => Summary(r, "CanClaimCompletion", true));
+        h.Equal("complete", done.State, "only the completion flag ends the work");
+        h.True(done.StopAllowed, "completed work may stop");
     }
 
     private static void FindingsCannotBeDropped(DocfxTestHost h, string root)
@@ -356,7 +496,7 @@ internal static class WorkPacketTests
         Rejected(With(Verified(examples[0]), "expectedObservation", 42), "must be text", "a non-text field");
         Rejected(With(Verified(examples[0]), "transportStatus", new JsonObject { ["wsl"] = "Verified" }), "'transportStatus' may only", "an unknown transport");
         Rejected(With(Verified(examples[0]), "findings", "none"), "'findings' must be", "malformed findings");
-        Rejected(With(Verified(examples[0]), "disposition", "unavailable-execution"), "needs a concrete", "a blocker without a reason");
+        Rejected(With(BlockedBy(examples[0], null), "unavailabilityReason", null), "needs a concrete", "a blocker without a reason");
 
         var mixed = queue.Save(Verified(examples[0]), With(Verified(examples[1]), "revision", "bad"), Verified(examples[0]));
         h.Equal(1, mixed.ExitCode, "a partly rejected file exits 1");
@@ -528,6 +668,7 @@ internal static class WorkPacketTests
         h.Equal("repair", h.Get<string>(parsed.Options, "Operation"), "the work queue defaults to repair");
         h.True(h.Get<bool>(parsed.Options, "Json"), "the work queue always prints JSON");
         h.True(Parse("--operation", "audit", "--record-reviews", "r.json").Ok, "audits use the same queue");
+        h.True(Parse("--operation", "repair", "--consumer-apis", "Demo.Type#1").Ok, "the consumer APIs of one example can be listed");
         foreach (var rejected in new[]
                  {
                      new[] { "--next-packet", "--operation", "validate" },
@@ -538,6 +679,9 @@ internal static class WorkPacketTests
                      ["--next-packet", "--dry-run"],
                      ["--next-packet", "--init-behavioral-ledger", "l.json"],
                      ["--retry-blocked"],
+                     ["--consumer-apis"],
+                     ["--consumer-apis", "Demo.Type#1", "--next-packet"],
+                     ["--consumer-apis", "Demo.Type#1", "--operation", "validate"],
                      ["--record-reviews"]
                  })
         {
