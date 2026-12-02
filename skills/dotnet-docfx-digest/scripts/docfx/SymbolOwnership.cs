@@ -157,7 +157,7 @@ internal static class DocfxSymbolOwnership
 
     public static bool HasReceiverMethodInvocation(string code, string methodDisplayName, string declaringTypeUid)
     {
-        var stripped = StripCodeCommentsAndStrings(code);
+        var stripped = KeepExecutableCode(code);
         var methodName = MethodBaseName(methodDisplayName);
         var declaringTypeName = SimpleNameFromUid(declaringTypeUid);
         var staticReceivers = new HashSet<string>(StringComparer.Ordinal)

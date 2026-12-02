@@ -134,6 +134,8 @@ internal static class DocfxExampleQualityValidator
             }
         }
         var codeWithoutCommentsOrStrings = StripCodeCommentsAndStrings(combinedCode);
+        // Only the question "does this example use the API?" looks inside interpolation holes.
+        var executableCode = KeepExecutableCode(combinedCode);
         if (Regex.IsMatch(codeWithoutCommentsOrStrings,
                 @"\.\s*GetType\s*\(\s*\)\s*\.\s*(?:Name|FullName)\b"))
         {
@@ -163,7 +165,7 @@ internal static class DocfxExampleQualityValidator
 
         if (target.Kind == ApiTargetKind.ExtensionMethod)
         {
-            if (!HasMethodInvocation(codeWithoutCommentsOrStrings, target.DisplayName))
+            if (!HasMethodInvocation(executableCode, target.DisplayName))
             {
                 if (hasReflectionLookup)
                 {
@@ -190,11 +192,11 @@ internal static class DocfxExampleQualityValidator
             return ExampleQualityResult.Success;
         }
 
-        var usesTargetType = Regex.IsMatch(codeWithoutCommentsOrStrings,
+        var usesTargetType = Regex.IsMatch(executableCode,
             $@"\b{Regex.Escape(target.DisplayName)}\b");
         var invokesRelatedExtension = relatedExtensionMethods.Any(method =>
-            HasMethodInvocation(codeWithoutCommentsOrStrings, method));
-        var metadataOnly = Regex.Replace(codeWithoutCommentsOrStrings,
+            HasMethodInvocation(executableCode, method));
+        var metadataOnly = Regex.Replace(executableCode,
             $@"\b(?:typeof|nameof)\s*\(\s*{Regex.Escape(target.DisplayName)}(?:<[^>]+>)?\s*\)", string.Empty);
         var hasDirectNonMetadataUse = usesTargetType && Regex.IsMatch(metadataOnly, $@"\b{Regex.Escape(target.DisplayName)}\b");
 
@@ -547,6 +549,71 @@ internal static class DocfxExampleQualityValidator
     {
         var lines = code.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
         return string.Join("\n", StripCommentsAndStrings(lines));
+    }
+
+    // Blanks comments, literals, and the text of interpolated strings, but keeps the expressions inside
+    // interpolation holes: `$"{Limit.Between(1, 2, 3)}"` runs that call, `"Limit.Between(1, 2, 3)"` does not.
+    public static string KeepExecutableCode(string code)
+    {
+        var options = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.Preview);
+        var builder = new StringBuilder(code.Length);
+        foreach (var token in CSharpSyntaxTree.ParseText(code, options).GetRoot().DescendantTokens())
+        {
+            AppendExecutableToken(builder, token);
+        }
+
+        return builder.ToString().Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+    }
+
+    private static void AppendExecutableToken(StringBuilder builder, SyntaxToken token)
+    {
+        AppendExecutableTrivia(builder, token.LeadingTrivia);
+        builder.Append(token.Kind() switch
+        {
+            SyntaxKind.StringLiteralToken or SyntaxKind.Utf8StringLiteralToken or
+                SyntaxKind.SingleLineRawStringLiteralToken or SyntaxKind.MultiLineRawStringLiteralToken or
+                SyntaxKind.Utf8SingleLineRawStringLiteralToken or SyntaxKind.Utf8MultiLineRawStringLiteralToken => "\"\"",
+            SyntaxKind.CharacterLiteralToken => "' '",
+            SyntaxKind.InterpolatedStringTextToken => string.Empty,
+            SyntaxKind.InterpolatedStringStartToken or SyntaxKind.InterpolatedVerbatimStringStartToken or
+                SyntaxKind.InterpolatedSingleLineRawStringStartToken or SyntaxKind.InterpolatedMultiLineRawStringStartToken => "$\"",
+            SyntaxKind.InterpolatedStringEndToken or SyntaxKind.InterpolatedRawStringEndToken => "\"",
+            // The parentheses keep a hole from looking like an object initializer or a statement body.
+            SyntaxKind.OpenBraceToken when token.Parent is InterpolationSyntax => "{(",
+            SyntaxKind.CloseBraceToken when token.Parent is InterpolationSyntax => ")}",
+            _ => token.Text
+        });
+        AppendExecutableTrivia(builder, token.TrailingTrivia);
+    }
+
+    private static void AppendExecutableTrivia(StringBuilder builder, SyntaxTriviaList trivia)
+    {
+        foreach (var item in trivia)
+        {
+            switch (item.Kind())
+            {
+                case SyntaxKind.SingleLineCommentTrivia:
+                case SyntaxKind.SingleLineDocumentationCommentTrivia:
+                case SyntaxKind.MultiLineCommentTrivia:
+                case SyntaxKind.MultiLineDocumentationCommentTrivia:
+                    builder.Append(item.ToFullString().Contains('\n', StringComparison.Ordinal) ? "\n" : " ");
+                    break;
+                case SyntaxKind.SkippedTokensTrivia:
+                    foreach (var skipped in item.GetStructure()!.DescendantTokens())
+                    {
+                        AppendExecutableToken(builder, skipped);
+                    }
+
+                    break;
+                case SyntaxKind.DisabledTextTrivia:
+                    // The snippet does not say which symbols are defined, so both branches count, as before.
+                    builder.Append(KeepExecutableCode(item.ToFullString()));
+                    break;
+                default:
+                    builder.Append(item.ToFullString());
+                    break;
+            }
+        }
     }
 
     public static bool HasMethodInvocation(string code, string methodName)
