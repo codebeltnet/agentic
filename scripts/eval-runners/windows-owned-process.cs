@@ -1,3 +1,4 @@
+#nullable disable
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -52,6 +53,8 @@ namespace Agentic.Evals
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool QueryInformationJobObject(SafeFileHandle job, int kind, byte[] value, int size, IntPtr returned);
         [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool QueryInformationJobObject(SafeFileHandle job, int kind, out JobLimits value, int size, IntPtr returned);
+        [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool TerminateJobObject(SafeFileHandle job, uint exitCode);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool AssignProcessToJobObject(SafeFileHandle job, SafeFileHandle process);
@@ -80,6 +83,7 @@ namespace Agentic.Evals
         public bool HasExited => process.HasExited;
         public int ExitCode => process.ExitCode;
         public bool WaitForExit(int milliseconds) => process.WaitForExit(milliseconds);
+        public System.Threading.Tasks.Task WaitForExitAsync(CancellationToken cancellationToken) => process.WaitForExitAsync(cancellationToken);
 
         private static void Check(bool success, string operation)
         {
@@ -193,6 +197,20 @@ namespace Agentic.Evals
             throw new TimeoutException("Windows job termination grace expired before all owned processes exited.");
         }
 
+        // Read-only accounting for the whole owned tree, used by measurement tooling. PeakJobMemory is the
+        // peak committed (private) memory of all live job processes combined, not a working-set figure.
+        public JobAccounting QueryAccounting()
+        {
+            var accounting = new byte[48];
+            Check(QueryInformationJobObject(job, 1, accounting, accounting.Length, IntPtr.Zero), "QueryInformationJobObject");
+            Check(QueryInformationJobObject(job, 9, out JobLimits limits, Marshal.SizeOf<JobLimits>(), IntPtr.Zero), "QueryInformationJobObject");
+            return new JobAccounting(
+                (ulong)limits.PeakJobMemory,
+                BitConverter.ToUInt32(accounting, 36),
+                BitConverter.ToUInt32(accounting, 40),
+                TimeSpan.FromTicks(BitConverter.ToInt64(accounting, 0) + BitConverter.ToInt64(accounting, 8)));
+        }
+
         public void Dispose()
         {
             job?.Dispose();
@@ -201,5 +219,21 @@ namespace Agentic.Evals
             StandardError?.Dispose();
             process?.Dispose();
         }
+    }
+
+    public readonly struct JobAccounting
+    {
+        public JobAccounting(ulong peakJobCommitBytes, uint totalProcesses, uint activeProcesses, TimeSpan totalCpuTime)
+        {
+            PeakJobCommitBytes = peakJobCommitBytes;
+            TotalProcesses = totalProcesses;
+            ActiveProcesses = activeProcesses;
+            TotalCpuTime = totalCpuTime;
+        }
+
+        public ulong PeakJobCommitBytes { get; }
+        public uint TotalProcesses { get; }
+        public uint ActiveProcesses { get; }
+        public TimeSpan TotalCpuTime { get; }
     }
 }
