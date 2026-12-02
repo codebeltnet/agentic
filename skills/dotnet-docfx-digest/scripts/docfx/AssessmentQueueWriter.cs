@@ -159,7 +159,8 @@ internal static class DocfxAssessmentQueueWriter
         sb.AppendLine("- Before deleting generated artifacts, list the exact paths and verify they are generated metadata, generated site output, or build artifacts.");
         sb.AppendLine("- Preserve authored `.md` and `.mdoc` files, including files created earlier in the run.");
         sb.AppendLine("- Treat uncommitted documentation changes as user work; stop and report them if they cannot be preserved.");
-        sb.AppendLine("- Keep captured validator output, manifests, queues, progress notes, and one-off helper scripts in temp/session storage instead of the repository.");
+        sb.AppendLine("- Keep captured validator output, project manifests, ledgers, queues, progress notes, and one-off helper scripts in temp/session storage instead of the repository. Run-action source such as `run-actions.settings.json` and `run-actions.manifest.json` beside `docfx.json` belongs in the repository.");
+        sb.AppendLine("- An interim artifact or a problem with one gate is a repair item. Continue independent review, repair, and verification while it is open.");
         sb.AppendLine("- Treat `Extension Members` tables as incomplete until required examples exist.");
         sb.AppendLine("- Repair related namespace pages together; do not update only the first page that exposes a shared issue.");
         sb.AppendLine("- After edits, inspect `git diff` for the touched documentation paths before final verification.");
@@ -171,6 +172,8 @@ internal static class DocfxAssessmentQueueWriter
 
         AppendDiagnostics(sb, "Repository Guidance", report.Errors.Where(e => e.Code is "AGENTS_BLOCK_MISSING"));
         AppendDiagnostics(sb, "Interim Scratch Cleanup", report.Errors.Where(e => e.Code is "INTERIM_ARTIFACT_IN_WORKTREE"));
+        AppendDiagnostics(sb, "Run-Action Delivery Repairs", report.Errors.Where(e =>
+            e.Code.StartsWith("RUN_ACTION_", StringComparison.Ordinal)));
         AppendDiagnostics(sb, "Encoding Repairs", report.Errors.Where(e =>
             e.Code.StartsWith("ENCODING_", StringComparison.Ordinal)));
         AppendDiagnostics(sb, "Symbol Ownership Repairs", report.Errors.Where(e =>
@@ -190,6 +193,7 @@ internal static class DocfxAssessmentQueueWriter
         AppendDiagnostics(sb, "Other Errors", report.Errors.Where(e =>
             e.Code is not "AGENTS_BLOCK_MISSING" &&
             e.Code is not "INTERIM_ARTIFACT_IN_WORKTREE" &&
+            !e.Code.StartsWith("RUN_ACTION_", StringComparison.Ordinal) &&
             !e.Code.StartsWith("ENCODING_", StringComparison.Ordinal) &&
             !e.Code.StartsWith("NAMESPACE_", StringComparison.Ordinal) &&
             !e.Code.StartsWith("EXTENSION_", StringComparison.Ordinal) &&

@@ -348,7 +348,7 @@ internal static class DocfxBehavioralInventory
         }
         catch
         {
-            // Invalid settings file is handled by run-actions tooling; fall back to no recipes.
+            // DocfxRunActionDeliverables reports an invalid settings file; the inventory continues without recipes.
         }
     }
 
@@ -385,7 +385,7 @@ internal static class DocfxBehavioralInventory
         }
         catch
         {
-            // Ignore unreadable manifest.
+            // DocfxRunActionDeliverables reports an unreadable manifest.
             return null;
         }
     }

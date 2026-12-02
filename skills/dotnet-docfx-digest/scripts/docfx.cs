@@ -33,6 +33,7 @@
 #:include docfx/ReferenceAssemblyResolution.cs
 #:include docfx/ReportModels.cs
 #:include docfx/RunActionClassification.cs
+#:include docfx/RunActionDeliverables.cs
 #:include docfx/RunActionDependencies.cs
 #:include docfx/RunActionInventory.cs
 #:include docfx/SampleValidation.cs
@@ -579,6 +580,7 @@ internal static class DocfxValidator
         EnsureNamespaceProjectMap(workspace);
         var gitState = GetGitState(repoRoot, processRunner);
         ValidateInterimArtifacts(repoRoot, docfxPath, docfxWorkspace, workspace, api, gitState, report);
+        ValidateTrackedRunActionWrappers(repoRoot, docfxWorkspace, gitState, report, processRunner);
         var resumeScope = options.ResumeProjectManifestPath is null
             ? null
             : LoadResumeProjectManifest(options.ResumeProjectManifestPath, repoRoot, report);
@@ -857,6 +859,8 @@ internal static class DocfxValidator
                 workspace, docfxWorkspace, repoRoot, scope, packets, gitState,
                 options.ChangedOnly ? changedFiles : null, api, consumerApiSession, options.WorkQueueRequested);
             var behavioralInventory = DocfxBehavioralInventory.Build(inventoryInputs);
+            DocfxRunActionDeliverables.Validate(repoRoot, docfxPath, docfxWorkspace, markdownFiles, workspace.ReadMarkdown,
+                scope, options.CsrunRequested, behavioralInventory, report);
             var ledgerScope = ToBehavioralLedgerScope(scope);
             ResolveAutoLedgerPaths(options, repoRoot, docfxPath, ledgerScope, processRunner);
             var hasScopeSelectorErrors = report.Errors.Any(e => e.Code is "UID_SELECTOR_NOT_FOUND" or "UID_SELECTOR_AMBIGUOUS" or
@@ -914,6 +918,8 @@ internal static class DocfxValidator
         {
             report.Summary.Operation = options.Operation;
             report.Summary.BehaviorReviewRequired = false;
+            DocfxRunActionDeliverables.Validate(repoRoot, docfxPath, docfxWorkspace, markdownFiles, workspace.ReadMarkdown,
+                scope, csrunRequested: false, inventory: [], report);
         }
 
         report.Scope = BuildScopeReport(scope, options, packets, metadataGroups, gitState, families, repoRoot, report);
@@ -1601,10 +1607,13 @@ internal static class DocfxValidator
     private static void ValidateInterimArtifacts(string repoRoot, string docfxPath, string docfxWorkspace,
         ValidationWorkspace ws, ApiModel api, GitState gitState, Report report)
     {
+        var buildOutputDirectories = ResolveBuildOutputDestinations(docfxPath, docfxWorkspace, new Report())
+            .Where(directory => IsPathUnderDirectory(directory, repoRoot) && !IsPathUnderDirectory(docfxWorkspace, directory) && !PathsEqual(docfxWorkspace, directory))
+            .ToList();
         var candidates = gitState.Added
             .Concat(gitState.Untracked)
             .Where(candidate => !gitState.Deleted.Contains(candidate))
-            .Where(candidate => IsInterimArtifactScopeCandidate(repoRoot, docfxWorkspace, candidate))
+            .Where(candidate => IsInterimArtifactScopeCandidate(repoRoot, docfxWorkspace, buildOutputDirectories, candidate))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -1641,13 +1650,36 @@ internal static class DocfxValidator
             }
 
             report.Errors.Add(new Diagnostic("INTERIM_ARTIFACT_IN_WORKTREE", Rel(repoRoot, candidate), null,
-                "Unexpected new file in the repository working tree. dotnet-docfx-digest deliverables are limited to the managed AGENTS.md block, the active docfx.json, and DocFX-authored namespace/type Markdown that maps to real public API. Move everything else to temp/session storage or delete it before claiming completion."));
+                DocfxRunActionDeliverables.IsMaterializedOutput(docfxWorkspace, candidate)
+                    ? $"Generated run script in the repository working tree. {DocfxRunActionDeliverables.MaterializerFileName} creates these at DocFX build time. Delete the file, and ignore `/{NormalizeDocfxPath(Rel(repoRoot, DocfxRunActionDeliverables.MaterializedDirectory(docfxWorkspace)))}/`."
+                    : "Unexpected new file in the repository working tree. New files may only be documentation source: the managed AGENTS.md block, the active docfx.json, skip-compile-allowlist.json, namespace/type Markdown that maps to real public API, and run-action source (run-actions.settings.json, run-actions.manifest.json, BuildRunActions.ps1, the run-action template files, and ignore rules for run-actions/). Move every other file to temp/session storage or delete it before claiming completion, and continue independent work meanwhile."));
         }
     }
 
-    private static bool IsInterimArtifactScopeCandidate(string repoRoot, string docfxWorkspace, string candidate)
+    private static void ValidateTrackedRunActionWrappers(string repoRoot, string docfxWorkspace, GitState gitState, Report report,
+        DocfxProcessRunner processRunner)
     {
-        if (IsRepoRootTopLevelFile(repoRoot, candidate))
+        var directory = NormalizeDocfxPath(Rel(repoRoot, DocfxRunActionDeliverables.MaterializedDirectory(docfxWorkspace)));
+        var tracked = processRunner.Run("git", $"ls-files -- \"{directory}\"", repoRoot, permission: ProcessPermission.Git);
+        if (tracked.ExitCode != 0)
+        {
+            return;
+        }
+
+        // New and deleted files are already covered by the new-file check.
+        var files = tracked.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(file => Path.GetFullPath(Path.Combine(repoRoot, file)))
+            .Where(file => !gitState.Added.Contains(file) && !gitState.Deleted.Contains(file))
+            .ToList();
+        DocfxRunActionDeliverables.ValidateTrackedWrappers(repoRoot, docfxWorkspace, files, report);
+    }
+
+    private static bool IsInterimArtifactScopeCandidate(string repoRoot, string docfxWorkspace,
+        IReadOnlyCollection<string> buildOutputDirectories, string candidate)
+    {
+        if (IsRepoRootTopLevelFile(repoRoot, candidate) ||
+            DocfxRunActionDeliverables.IsMaterializedOutput(docfxWorkspace, candidate) ||
+            buildOutputDirectories.Any(directory => IsPathUnderDirectory(candidate, directory)))
         {
             return true;
         }
@@ -1666,24 +1698,10 @@ internal static class DocfxValidator
     {
         if (PathsEqual(candidate, Path.Combine(repoRoot, "AGENTS.md")) ||
             PathsEqual(candidate, docfxPath) ||
-            PathsEqual(candidate, Path.Combine(docfxWorkspace, SkipAllowlistFileName)))
+            PathsEqual(candidate, Path.Combine(docfxWorkspace, SkipAllowlistFileName)) ||
+            DocfxRunActionDeliverables.IsSource(repoRoot, docfxPath, docfxWorkspace, candidate))
         {
             return true;
-        }
-
-        // Only repositories enriched by the explicit run-action command have these deliverables.
-        // This is a path check, never generation or runtime verification on the fast path.
-        if (File.Exists(Path.Combine(docfxWorkspace, "run-actions", "index.json")) ||
-            File.Exists(Path.Combine(docfxWorkspace, "run-actions.manifest.json")))
-        {
-            var relative = Path.GetRelativePath(docfxWorkspace, candidate).Replace('\\', '/');
-            if (relative is "run-actions/index.json" or "run-actions.settings.json" or "run-actions.manifest.json" or "BuildRunActions.ps1" ||
-                Regex.IsMatch(relative, @"^run-actions/[a-f0-9]{24}/(?:native|docker)\.ps1$")) { return true; }
-            using var config = JsonDocument.Parse(File.ReadAllText(docfxPath));
-            if (config.RootElement.TryGetProperty("build", out var build) && build.TryGetProperty("template", out var templates) &&
-                templates.ValueKind == JsonValueKind.Array && templates.EnumerateArray().Any(t => t.ValueKind == JsonValueKind.String &&
-                    (PathsEqual(candidate, Path.Combine(docfxWorkspace, t.GetString()!, "public", "run-actions.js")) ||
-                     (t.GetString() == "templates/modern" && PathsEqual(candidate, Path.Combine(docfxWorkspace, "templates/modern", "public", "main.js")))))) { return true; }
         }
 
         return IsKnownNamespaceMarkdown(candidate, docfxWorkspace, ws, knownNamespaces) ||
