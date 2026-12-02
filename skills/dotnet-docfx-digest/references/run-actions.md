@@ -41,6 +41,39 @@ When `manifest.framework` or `hostHarness.framework` matches `^net4\d+$`, `gener
 
 For classification categories, command examples, dependency and validation diagnostics, see the [generator command reference](scripts.md#run-action-command-reference).
 
+## What belongs in the repository
+
+A clean checkout must be able to reproduce the run actions, so their source is part of the documentation. It needs no separate approval, also before the first successful generation.
+
+| Keep in the repository | Never commit |
+| --- | --- |
+| `run-actions.settings.json` beside `docfx.json`, when examples need recipes | Assessment queues, project manifests, behavioral ledgers and review reports |
+| `run-actions.manifest.json` and `BuildRunActions.ps1` beside `docfx.json`, written by the generator | Captured output, verification logs and progress notes |
+| `public/run-actions.js` and its import in `public/main.js` of the effective template | One-off helper scripts |
+| Run-action links in Markdown, and the edits to `docfx.json` and existing build scripts | `run-actions/**`, including `native.ps1` and `docker.ps1`, which are created at DocFX build time |
+| An ignore rule for the `run-actions/` folder beside `docfx.json` | Generated DocFX site output |
+
+A `-Settings` file anywhere else is temporary input. A new ignore file is accepted only when all its rules are for the `run-actions/` folder.
+
+The validator asks two separate questions:
+
+- **Does the file belong here?** `INTERIM_ARTIFACT_IN_WORKTREE` depends only on the exact path and, for ignore files and `main.js`, on what the file contains. It never depends on whether generation succeeded, so never create an empty or hand-written manifest to clear it.
+- **Is the content right?** `RUN_ACTION_*` diagnostics report broken recipes and an incomplete delivery. Correct the file or run the generator again; do not delete recipes to clear a diagnostic.
+
+| Diagnostic | Meaning | Severity |
+| --- | --- | --- |
+| `RUN_ACTION_SETTINGS_INVALID` | A recipe cannot be read or is contradictory. | Error |
+| `RUN_ACTION_MANIFEST_INVALID` | The manifest cannot be read. | Error |
+| `RUN_ACTION_ASSOCIATION_STALE` | A page links to an example that is not in the manifest. | Error |
+| `RUN_ACTION_ENTRY_MISSING`, `RUN_ACTION_ENTRY_STALE` | A runnable example has no entry, or its entry was generated from different C#. | Error, `repair-csrun` only |
+| `RUN_ACTION_MANIFEST_MISSING` | Recipes or runnable examples exist, but nothing was generated yet. | Error for `repair-csrun`, otherwise a warning |
+| `RUN_ACTION_SOURCE_MISSING` | A file that a clean checkout needs is missing. | Error for `repair-csrun`, otherwise a warning |
+| `RUN_ACTION_WRAPPER_COMMITTED` | Git tracks generated run scripts. | Error, but a warning for an older layout without a manifest |
+
+When verification fails during the first generation, the recipes stay and no manifest is written. Keep the recipes, continue with independent examples, and generate again after the repair. `repair-csrun` cannot complete before that.
+
+An older layout that committed `run-actions/` without a manifest keeps working until it is regenerated. New files in `run-actions/` are always rejected.
+
 ## Host harness (`mode: host` / `hostHarness`)
 
 Use a `mode: host` / `hostHarness` recipe for blocking ASP.NET Core or Generic Host examples (such as `WebApplication.CreateBuilder` + `app.Run()`) instead of marking them `intrinsicLimitation`. Reserve `intrinsicLimitation` strictly for code with no observable runtime behavior at all. A host recipe stays outside csrun manifest v1 (using `strategy: "host"` in `run-actions.manifest.json` and `BuildRunActions.ps1`), keeps the visible C# unchanged, binds an ephemeral loopback port, starts the host, executes the configured probe/action within `timeoutSeconds`, captures output/assertions, and cleanly shuts down the host process tree on both Native and Docker transports:
@@ -77,6 +110,8 @@ Compare the skill asset with that generated template module, rebuild the active 
 2. Work in small batches grouped by owner project and execution context. Run `--resolve-dependencies <uid>` to verify exact assembly/type ownership and catch `missing-package` / `ambiguous-type` issues before building.
 3. For convertible examples, run `--validate-run-action <uid>` and then `--apply-run-action <uid>`. For blocking host examples, author a `mode: host` / `hostHarness` recipe. For examples requiring the original application assembly/runner, use a pinned `repository` recipe. For `no-entry` or `host-parameterized` examples, inspect the source/tests and author a concrete driver or manual harness.
 4. Regenerate and verify with `--summary-json` (and `--verify-changed` or `--verify --id <uid>` with `--engine-path <csrun.ps1>`). Continue until every example is paired or has a demonstrated limitation with no observable behavior.
+
+An example that needs files from another build, such as an assembly in an output folder, is not broken. Keep its scenario. Run it through a pinned `repository` recipe with a maintained test. If there is no such test, save the review as `unavailable-execution` and name the missing files; this is not an `intrinsicLimitation`.
 
 For repository-backed execution, the generalized `New-RepositoryExamplePair` accepts a commit-pinned GitHub repository, project, exact xUnit v3/MTP method, framework and official SDK image. It downloads the original graph and requires an XML report proving exactly that method passed. It never synthesizes an application or test host. The inspected ManagedApplicationFixture source fingerprint has a bundled recipe for the original pinned worker functional test. A changed assertion invalidates that recipe, preserving the C# and source links while removing stale controls.
 
