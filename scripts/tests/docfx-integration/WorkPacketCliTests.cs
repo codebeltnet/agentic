@@ -136,6 +136,7 @@ internal static class WorkPacketCliTests
         var first = Invoke(h, repo, [.. queue, "--next-packet"]);
         h.Equal(0, first.ExitCode, "issuing work succeeds: " + first.StdErr);
         h.Equal("review", Text(first.Json, "phase"), "the queue starts with reviews");
+        h.True(first.Json["commands"]!["finalGate"] is null, "active review packets do not advertise the expensive final gate");
         h.Contains("[START]", first.StdErr, "progress starts on stderr");
         h.Contains("[COMPLETE]", first.StdErr, "progress ends on stderr");
         h.Equal(6, Number(first.Json, "examples"), "the whole repository is in scope");

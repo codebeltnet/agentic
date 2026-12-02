@@ -485,6 +485,11 @@ Console.WriteLine($"Total={total}");
             $afterCalc.disposition -ne 'unreviewed' -or $afterCalc.actualObservation) {
             throw 'A prose-only edit must reset the comparison while keeping the source identity.'
         }
+        if ($afterCalc.observationEvidencePath -cne $beforeCalc.observationEvidencePath -or
+            $afterCalc.executionCommand -cne $beforeCalc.executionCommand -or
+            $afterCalc.transportStatus.native -ne 'Verified' -or $afterCalc.transportStatus.docker -ne 'Verified') {
+            throw 'A prose-only edit must retain the matching capture and transport results for the new comparison.'
+        }
         $unchanged = @($before | Where-Object disposition -eq 'source-reviewed-only')
         if ($unchanged.Count -eq 0) { throw 'Expected an unchanged reviewed example as a control.' }
         foreach ($entry in $unchanged) {

@@ -24,6 +24,7 @@ internal static class WorkPacketTests
             InvalidReviewsAreRejected(h, root);
             UnusableLedgersAreNeverOverwritten(h, root);
             DiagnosticsComeBeforeTheFinalGate(h, root);
+            PartialRepairReconcilesBeforeFinalVerification(h, root);
             LargeInventoryDrainsCompletely(h, root);
             AutoLedgerPathsAreScopeSpecific(h, root);
             ProgressIsAppendOnlyAndHeartbeats(h);
@@ -85,6 +86,40 @@ internal static class WorkPacketTests
 
         public (int ExitCode, JsonObject Response) Advance(string? reviewPath)
         {
+            var context = CreateContext(reviewPath);
+            var result = _h.InvokeStatic(_h.Type("DocfxWorkPackets"), "Advance", context, Ledger)!;
+            return (_h.Get<int>(result, "ExitCode"), _h.Get<JsonObject>(result, "Response"));
+        }
+
+        public (object Summary, object? NextAction) EvaluateFullVerification(params string[] extraDiagnosticCodes)
+        {
+            var context = CreateContext(null);
+            var options = _h.GetObj(context, "Options")!;
+            _h.Set(options, "BehavioralLedgerPath", Ledger);
+            foreach (var gate in new[] { "BuildApiModel", "ValidateSamples", "VerifyDocfxBuild" })
+            {
+                _h.Set(options, gate, true);
+            }
+
+            var report = _h.New(_h.Type("Report"));
+            _h.Set(report, "RepoRoot", Root);
+            _h.InvokeStatic(_h.Type("DocfxBehavioralLedger"), "Reconcile", Ledger, options, Root,
+                _h.GetObj(context, "DocfxPath"), _h.GetObj(context, "Scope"), _h.GetObj(context, "Inventory"), report);
+            var errors = (IList)_h.GetObj(report, "Errors")!;
+            var diagnosticType = _h.Type("Diagnostic");
+            foreach (var code in extraDiagnosticCodes)
+            {
+                errors.Add(_h.New(diagnosticType, code, "page.md", null, "synthetic final verification diagnostic", null, null));
+            }
+
+            var exitCode = Enum.Parse(_h.Type("ExitCode"), errors.Count == 0 ? "Success" : "ValidationFailed");
+            _h.InvokeStatic(_h.Type("DocfxCompletionEvaluator"), "Evaluate", options, report, exitCode);
+            var nextAction = _h.InvokeStatic(_h.Type("DocfxNextAction"), "Describe", options, report, exitCode);
+            return (_h.GetObj(report, "Summary")!, nextAction);
+        }
+
+        private object CreateContext(string? reviewPath)
+        {
             var options = _h.New(_h.Type("Options"));
             _h.Set(options, "Operation", Operation);
             _h.Set(options, "OperationExplicitlySpecified", true);
@@ -123,8 +158,7 @@ internal static class WorkPacketTests
                 PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase
             });
 
-            var result = _h.InvokeStatic(_h.Type("DocfxWorkPackets"), "Advance", context, Ledger)!;
-            return (_h.Get<int>(result, "ExitCode"), _h.Get<JsonObject>(result, "Response"));
+            return context;
         }
 
         private object MakeItem((string Id, string Project, string Source, bool Changed, string Topology, int Lines) item)
@@ -305,7 +339,7 @@ internal static class WorkPacketTests
         var exhausted = queue.Save(Blocked(queue, Examples(retry)[0], "install service")).Response;
         h.Equal("blocked", Text(exhausted, "phase"), "only blockers with two different failed attempts remain");
         h.Equal(2, exhausted["blocked"]!["reasons"]![0]!["attempts"]!.AsArray().Count, "both attempts are reported");
-        h.True(Flag(exhausted, "stopAllowed"), "a real blocker allows an incomplete handoff");
+        h.False(Flag(exhausted, "stopAllowed"), "exhausted blockers still require final verification");
         h.False(Flag(exhausted, "canClaimCompletion"), "a blocker never permits a completion claim");
         h.Contains("Run commands.finalGate", Text(exhausted, "nextAction"), "a handoff still needs the final gate");
 
@@ -431,8 +465,16 @@ internal static class WorkPacketTests
 
         var blocked = Describe("ValidationFailed", r => Summary(r, "BehavioralEvidenceMissing", 1), "BEHAVIORAL_EVIDENCE_UNAVAILABLE");
         h.Equal("blocked", blocked.State, "only blocked examples are left");
-        h.False(blocked.StopAllowed, "only the queue decides whether blockers may be reported");
+        h.False(blocked.StopAllowed, "unconfirmed blocker recovery cannot authorize stopping");
         h.Contains("--next-packet", blocked.Command!, "the queue checks the attempts");
+        var terminalBlocker = Describe("ValidationFailed", r =>
+        {
+            Summary(r, "BehavioralEvidenceMissing", 1);
+            Summary(r, "FullVerificationRan", true);
+            h.Set(r, "BehavioralBlockersExhausted", true);
+        }, "BEHAVIORAL_EVIDENCE_UNAVAILABLE");
+        h.True(terminalBlocker.StopAllowed, "final verification and exhausted recovery allow an incomplete handoff");
+        h.Equal<string?>(null, terminalBlocker.Command, "an exhausted blocker after final verification has no automatic retry");
         h.Equal("repair-diagnostics", Describe("ValidationFailed", r => Summary(r, "BehavioralEvidenceMissing", 1), "BEHAVIORAL_EVIDENCE_UNAVAILABLE", "SAMPLE_COMPILE_FAILED").State,
             "a blocker does not hide other repairs");
         h.Equal("work-remaining", Describe("ValidationFailed", r => Summary(r, "BehavioralEvidenceMissing", 2), "BEHAVIORAL_EVIDENCE_UNAVAILABLE", "BEHAVIORAL_EVIDENCE_MISSING").State,
@@ -464,7 +506,9 @@ internal static class WorkPacketTests
         examples = Examples(removed.Next().Response);
         removed.Save(Finding(examples[0], "open"), Verified(examples[1]));
         removed.Items.RemoveAt(0);
-        h.Equal("ledger-issues", Text(removed.Next().Response, "phase"), "removing an example does not close its finding");
+        var orphaned = removed.Next().Response;
+        h.Equal("ledger-issues", Text(orphaned, "phase"), "removing an example does not close its finding");
+        h.Contains("--record-reviews", Text(orphaned["commands"]!, "save"), "a removed finding has a command for recording its disposition");
         var settled = removed.Save(new JsonObject
         {
             ["exampleId"] = "Demo.A.Type000#1",
@@ -566,6 +610,7 @@ internal static class WorkPacketTests
         var response = queue.Next().Response;
         h.Equal("src/Demo.P41/Demo.P41.csproj", Text(response["packet"]!, "project"), "changed work starts a large run");
         var packets = 0;
+        string? blockedId = null;
         while (Text(response, "phase") == "review")
         {
             packets++;
@@ -576,15 +621,125 @@ internal static class WorkPacketTests
             h.Equal(570, Number(response, "examples"), "the repository-wide scope stays intact");
             h.Equal(570 - issued.Count + examples.Count, Number(response, "unreviewed"), "remaining work is exact");
             h.False(Flag(response, "stopAllowed"), "no packet is a stopping point");
+            h.True(response["commands"]!["finalGate"] is null, "full verification is offered only after actionable work drains");
+            if (packets == 20)
+            {
+                var resumed = queue.Next().Response;
+                h.True(Ids(response).SequenceEqual(Ids(resumed)), "a mid-run interruption resumes the next unsaved packet");
+                h.Equal(Number(response, "behaviorVerified"), Number(resumed, "behaviorVerified"), "a resumed large run keeps its current counts");
+                var (premature, prematureAction) = queue.EvaluateFullVerification();
+                h.True(h.Get<bool>(premature, "DeterministicGatesPassed"), "mid-run deterministic checks can be green in a large inventory");
+                h.False(h.Get<bool>(premature, "CanClaimCompletion"), "mid-run green checks cannot close a 570-example inventory");
+                h.Equal("work-remaining", h.Get<string>(prematureAction!, "State"), "mid-run full verification returns the work-remaining state");
+                h.False(h.Get<bool>(prematureAction!, "StopAllowed"), "mid-run full verification does not authorize stopping");
+                h.Contains("--next-packet", h.Get<string>(prematureAction!, "Command"), "mid-run full verification points back to the queue");
+            }
             h.True(((string)h.InvokeStatic(h.Type("DocfxWorkPackets"), "Serialize", response)!).Length < 32_000, "every packet response stays small");
-            response = queue.Save(VerifyAll(response)).Response;
+            if (packets == 1)
+            {
+                blockedId = Text(examples[0], "exampleId");
+                response = queue.Save([Blocked(queue, examples[0], "start fixture service"), .. examples.Skip(1).Select(Verified)]).Response;
+                h.Equal(1, Number(response, "blocked"), "one blocked example does not halt a large run");
+                h.Equal("review", Text(response, "phase"), "independent work continues across a large inventory");
+            }
+            else
+            {
+                var reviewedBefore = Number(response, "behaviorVerified");
+                response = queue.Save(VerifyAll(response)).Response;
+                h.True(Number(response, "behaviorVerified") > reviewedBefore, "saving a packet advances the reconciled completion count");
+            }
         }
 
         h.Equal(570, issued.Count, "every example was issued exactly once");
-        h.Equal("final-gate", Text(response, "phase"), "the drained queue leads to the final gate");
+        h.Equal("retry-blocked", Text(response, "phase"), "the large queue returns to the blocked example after independent work drains");
+        h.Equal(569, Number(response, "behaviorVerified"), "all 569 independent examples have current evidence");
+        response = queue.Save(VerifyAll(response)).Response;
+        h.Equal("final-gate", Text(response, "phase"), "the drained large queue leads to the final gate");
         h.Equal(570, Number(response, "behaviorVerified"), "the synthetic dispositions are all recorded");
+        var (largeFinal, largeFinalAction) = queue.EvaluateFullVerification();
+        h.True(h.Get<bool>(largeFinal, "CanClaimCompletion"), "final verification closes the 570-example inventory");
+        h.True(h.Get<bool>(largeFinalAction!, "StopAllowed"), "completed 570-example verification authorizes stopping");
+
+        queue.Edit(blockedId!);
+        var (largeAfterEdit, largeEditAction) = queue.EvaluateFullVerification();
+        h.Equal<int?>(1, h.Get<int?>(largeAfterEdit, "BehavioralEvidenceStale"), "post-verification edit invalidates only the edited example at 570 scale");
+        h.False(h.Get<bool>(largeAfterEdit, "CanClaimCompletion"), "a stale 570-example verification report cannot claim completion");
+        h.False(h.Get<bool>(largeEditAction!, "StopAllowed"), "a post-verification edit reopens execution");
+        var largeReopened = queue.Next().Response;
+        h.Equal(blockedId!, Ids(largeReopened).Single(), "only the edited example re-enters the 570-example queue");
+        h.Equal(569, Number(largeReopened, "behaviorVerified"), "the 569 unchanged examples keep current evidence");
         h.True(packets is >= 42 and <= 130, $"the packet count is reasonable ({packets})");
         h.True(elapsed.Elapsed < TimeSpan.FromMinutes(2), $"draining stays fast ({elapsed.Elapsed})");
+    }
+
+    private static void PartialRepairReconcilesBeforeFinalVerification(DocfxTestHost h, string root)
+    {
+        var queue = new Queue(h, root, "moderate");
+        queue.Add("Demo.A", 5, changed: true);
+        queue.Add("Demo.B", 13);
+        queue.Add("Demo.C", 13);
+        queue.Add("Demo.D", 13);
+        queue.Add("Demo.E", 14);
+
+        var first = Examples(queue.Next().Response);
+        var next = queue.Save(Finding(first[0], "repaired"), Finding(first[1], "repaired"), Finding(first[2], "repaired"),
+            Verified(first[3]), Blocked(queue, first[4], "start fixture service")).Response;
+        h.Equal(58, Number(next, "examples"), "the entire moderate inventory is still in scope");
+        h.Equal(3, Number(next, "repaired"), "the first packet supplies three repairs");
+        h.Equal(53, Number(next, "unreviewed"), "the independent work remains actionable");
+        h.Equal(1, Number(next, "blocked"), "the first packet has one blocked example");
+        h.Equal("review", Text(next, "phase"), "a successful packet exposes the next work immediately");
+        h.False(Flag(next, "stopAllowed"), "the blocked example does not authorize stopping");
+        h.True(next["commands"]!["finalGate"] is null, "the next packet has no expensive verification command");
+
+        var (premature, prematureAction) = queue.EvaluateFullVerification();
+        h.True(h.Get<bool>(premature, "DeterministicGatesPassed"), "simulated deterministic checks can be green mid-run");
+        h.False(h.Get<bool>(premature, "CanClaimCompletion"), "green deterministic checks cannot close a partial repair");
+        h.Equal<int?>(5, h.Get<int?>(premature, "ExamplesReviewed"), "reconciled report reflects current five reviewed examples");
+        h.Equal<int?>(53, h.Get<int?>(premature, "ExamplesUnreviewed"), "reconciled report reflects remaining unreviewed examples");
+        h.Equal("work-remaining", h.Get<string>(prematureAction!, "State"), "premature full verification points back to remaining work");
+        h.False(h.Get<bool>(prematureAction!, "StopAllowed"), "remaining work never authorizes stopping");
+        h.Contains("--next-packet", h.Get<string>(prematureAction!, "Command"), "remaining work returns the next-packet command");
+
+        next = queue.Save(VerifyAll(queue.Next().Response)).Response;
+        h.True(Number(next, "unreviewed") < 53, "resuming after a saved packet updates the reviewed count");
+        var (afterMoreReview, _) = queue.EvaluateFullVerification();
+        h.True(h.Get<int?>(afterMoreReview, "ExamplesReviewed") > 5, "additional behavioral review advances the reconciled report counts");
+        h.Equal(Number(next, "unreviewed"), h.Get<int?>(afterMoreReview, "ExamplesUnreviewed"), "reconciled report matches the live queue count");
+        while (Text(next, "phase") == "review")
+        {
+            next = queue.Save(VerifyAll(next)).Response;
+        }
+
+        h.Equal("retry-blocked", Text(next, "phase"), "the queue returns to the blocker after independent work");
+        h.Equal(57, Number(next, "behaviorVerified"), "all other examples have current evidence");
+        next = queue.Save(VerifyAll(next)).Response;
+        h.Equal("final-gate", Text(next, "phase"), "resolving the last blocker makes final verification eligible");
+
+        var (finalDefect, finalDefectAction) = queue.EvaluateFullVerification("SAMPLE_COMPILE_FAILED");
+        h.False(h.Get<bool>(finalDefect, "CanClaimCompletion"), "a defect discovered during final verification prevents completion");
+        h.Equal("repair-diagnostics", h.Get<string>(finalDefectAction!, "State"), "final verification defects return to active repair");
+        h.False(h.Get<bool>(finalDefectAction!, "StopAllowed"), "final verification defects do not authorize stopping");
+        h.Contains("--next-packet", h.Get<string>(finalDefectAction!, "Command"), "final verification defects point back to the queue");
+
+        var (finalClean, finalCleanAction) = queue.EvaluateFullVerification();
+        h.True(h.Get<bool>(finalClean, "CanClaimCompletion"), "the final checks can close the reconciled scope");
+        h.Equal("complete", h.Get<string>(finalCleanAction!, "State"), "clean final verification enters the complete state");
+        h.True(h.Get<bool>(finalCleanAction!, "StopAllowed"), "clean final verification authorizes stopping");
+
+        var editedId = Text(first[0], "exampleId");
+        queue.Edit(editedId);
+        var (afterEdit, afterEditAction) = queue.EvaluateFullVerification();
+        h.Equal<int?>(1, h.Get<int?>(afterEdit, "BehavioralEvidenceStale"), "an edit after the last verification makes that comparison stale");
+        h.False(h.Get<bool>(afterEdit, "CanClaimCompletion"), "the prior green report cannot close the edited scope");
+        h.Equal("work-remaining", h.Get<string>(afterEditAction!, "State"), "an edit after final verification reopens work-remaining");
+        h.False(h.Get<bool>(afterEditAction!, "StopAllowed"), "stale final verification does not authorize stopping");
+        next = queue.Next().Response;
+        h.Equal(editedId, Ids(next).Single(), "only the edited example returns to the queue");
+        h.Equal(57, Number(next, "behaviorVerified"), "current behavioral evidence is retained");
+        h.Equal(57, Number(next, "nativeVerified"), "current Native evidence is retained");
+        h.Equal(57, Number(next, "dockerVerified"), "current Docker evidence is retained");
+        h.Equal("final-gate", Text(queue.Save(VerifyAll(next)).Response, "phase"), "the edit requires a new final verification");
     }
 
     private static void AutoLedgerPathsAreScopeSpecific(DocfxTestHost h, string root)
