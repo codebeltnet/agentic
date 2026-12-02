@@ -157,6 +157,10 @@ Use the same model, model version, configuration, tools, and limits for every wo
 
 An `output` is the model's own message in full, including questions, caveats, explanations, or a refusal. Where a run invoked a tool, that tool's stdout is evidence rather than a replacement for the response. Record the full worker transcript, duration, token usage, and tool-call count when the harness exposes them; omit unavailable metrics rather than estimating them.
 
+### Prerequisite readiness
+
+Preparation validates prerequisite declarations and stages identical shared inputs for each pair. The runner verifies them on the execution host before Phase 1 dispatch. A suitable model-free native command transport may verify readiness. A runner-owned deterministic process can also verify readiness when it uses the execution projection, tool environment, and applicable filesystem sandbox. Record which transport produced the evidence. Native session, model, and isolation guarantees still require their own evidence. Prerequisite processes must use credential-free environments and receive only the staged inputs and commands needed for readiness.
+
 ### Same model on both sides
 
 A fresh context is fresh of memory as well as of transcript. A harness with persistent memory, saved project instructions, or cross-session recall can carry into a nominally new session what it learned while running the previous one, which makes that session a continuation wearing a new name. Runs made under such a harness need that memory disabled, or a profile without it.
