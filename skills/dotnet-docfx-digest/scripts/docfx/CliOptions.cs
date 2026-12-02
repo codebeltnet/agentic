@@ -46,6 +46,11 @@ internal sealed class Options
     public bool OperationExplicitlySpecified { get; set; }
     public string? InitBehavioralLedgerPath { get; set; }
     public string? BehavioralLedgerPath { get; set; }
+    public bool NextPacket { get; set; }
+    public string? RecordReviewsPath { get; set; }
+    public int? PacketSize { get; set; }
+    public bool RetryBlocked { get; set; }
+    public bool WorkQueueRequested => NextPacket || RecordReviewsPath is not null;
     public bool RequiresBehavioralReview =>
         Operation is "audit" or "repair" or "repair-csrun" ||
         !string.IsNullOrWhiteSpace(InitBehavioralLedgerPath) ||
@@ -194,6 +199,21 @@ internal static class DocfxCliOptions
                     options.BehavioralLedgerPath = bl;
                     if (!options.OperationExplicitlySpecified) { options.Operation = "repair"; }
                     break;
+                case "--next-packet":
+                    options.NextPacket = true;
+                    break;
+                case "--record-reviews":
+                    if (!Next(args, ref i, out var rrv)) { error = "--record-reviews requires a review JSON path."; return false; }
+                    options.RecordReviewsPath = rrv;
+                    break;
+                case "--packet-size":
+                    if (!Next(args, ref i, out var ps)) { error = "--packet-size requires a count."; return false; }
+                    if (!int.TryParse(ps, out var psv) || psv is < 1 or > DocfxWorkPackets.MaxPacketSize) { error = $"--packet-size must be between 1 and {DocfxWorkPackets.MaxPacketSize}."; return false; }
+                    options.PacketSize = psv;
+                    break;
+                case "--retry-blocked":
+                    options.RetryBlocked = true;
+                    break;
                 case "--write-overwrite":
                     if (!Next(args, ref i, out var wo)) { error = "--write-overwrite requires a request JSON path."; return false; }
                     options.WriteOverwriteRequestPath = wo;
@@ -285,6 +305,17 @@ internal static class DocfxCliOptions
                         if (!options.OperationExplicitlySpecified) { options.Operation = "repair"; }
                         break;
                     }
+                    if (TrySplit(arg, "--record-reviews", out var v23) && !string.IsNullOrWhiteSpace(v23))
+                    {
+                        options.RecordReviewsPath = v23;
+                        break;
+                    }
+                    if (TrySplit(arg, "--packet-size", out var v24) &&
+                        int.TryParse(v24, out var psvInline) && psvInline is >= 1 and <= DocfxWorkPackets.MaxPacketSize)
+                    {
+                        options.PacketSize = psvInline;
+                        break;
+                    }
                     if (TrySplit(arg, "--write-overwrite", out var v14) && !string.IsNullOrWhiteSpace(v14))
                     {
                         options.WriteOverwriteRequestPath = v14;
@@ -295,7 +326,47 @@ internal static class DocfxCliOptions
             }
         }
 
-        return true;
+        return TryValidateWorkQueue(options, out error);
+    }
+
+    private static bool TryValidateWorkQueue(Options options, out string error)
+    {
+        error = string.Empty;
+        if (!options.WorkQueueRequested)
+        {
+            if (options.PacketSize is not null || options.RetryBlocked)
+            {
+                error = "--packet-size and --retry-blocked require --next-packet or --record-reviews.";
+            }
+
+            return error.Length == 0;
+        }
+
+        // The packet is the only thing this command prints on stdout.
+        options.Json = true;
+        if (!options.OperationExplicitlySpecified)
+        {
+            options.Operation = "repair";
+        }
+
+        if (options.Operation == "validate")
+        {
+            error = "--next-packet and --record-reviews require --operation audit, repair, or repair-csrun.";
+        }
+        else if (options.BuildApiModel || options.ValidateSamples || options.VerifyDocfxBuild)
+        {
+            error = "--next-packet and --record-reviews cannot be combined with --build-api-model, --validate-samples, or --verify-docfx-build. Run the final gate as a separate command.";
+        }
+        else if (options.DryRun || options.ResumeProjectManifestPath is not null)
+        {
+            error = "--next-packet and --record-reviews cannot be combined with --dry-run or --resume-project-manifest.";
+        }
+        else if (options.InitBehavioralLedgerPath is not null)
+        {
+            error = "--next-packet and --record-reviews create or resume the ledger themselves. Pass --behavioral-ledger instead of --init-behavioral-ledger.";
+        }
+
+        return error.Length == 0;
     }
 
     public static void PrintUsage(string scriptId)
@@ -403,6 +474,16 @@ internal static class DocfxCliOptions
               --behavioral-ledger <path>
                                       Reconcile the behavioral evidence ledger against the authoritative in-scope
                                       example inventory before permitting completion.
+                                      Both ledger arguments accept 'auto': a stable per-repository, per-operation,
+                                      per-scope path in a git-ignored .bot directory when one exists, else in temp.
+              --next-packet           Start or resume an audit/repair/repair-csrun work queue. Prints one compact
+                                      JSON packet of examples to review, the progress so far, and the next command.
+                                      Creates the ledger when it is missing (default path: auto). Exit code 0 means
+                                      the command worked; it never means the work is complete.
+              --record-reviews <path>  Save the reviews in a JSON file to the ledger, then print the next packet.
+                                      Exit code 1 means at least one review was rejected and not saved.
+              --packet-size <n>       Force the number of examples in the packet (1-15). Default: adaptive.
+              --retry-blocked         Put blocked examples back into the packet after their prerequisite is available.
               --write-overwrite <path> Safe structured overwrite writer. Reads a JSON request with
                                       file/uid/mapping/prose/fence fields, validates it, preserves BOM/line
                                       endings, refuses to replace dirty or duplicate-UID files, and exits.
