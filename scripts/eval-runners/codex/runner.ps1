@@ -87,7 +87,7 @@ function Resolve-CodexInputs {
         throw 'preflight and execute require -Run and -Profile.'
     }
     return [pscustomobject]@{
-        Run = Resolve-RunContract -RunPath $Run
+        Run = Resolve-RunContract -RunPath $Run -DeferStagedDependencyValidation
         Profile = Resolve-ExecutionProfile -ProfilePath $Profile
     }
 }
@@ -1400,7 +1400,7 @@ function Invoke-CodexAppServer {
         $null = & $waitForResponse $initializeRequest 'initialize'
         & $writeMessage ([ordered]@{ jsonrpc = '2.0'; method = 'initialized' })
 
-        if ($ReadinessOnly -or (Test-JsonProperty -Object $Inputs.Run.Contract -Name 'prerequisites')) {
+        if ($ReadinessOnly) {
             $shell = (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
             $readiness = @(foreach ($probe in Get-EvalReadinessProbes -Run $Inputs.Run) {
                 $request = [ordered]@{
@@ -1418,15 +1418,13 @@ function Invoke-CodexAppServer {
                     $reply = & $waitForResponse 900 "readiness probe $($probe.id)" -AllowError
                     $observation = New-EvalReadinessObservation -Probe $probe -Response $reply
                 } catch {
-                    $observation = [ordered]@{ id = $probe.id; command = @($probe.command); exit_code = $null; status = 'infrastructure_blocked'; diagnostic = $_.Exception.Message }
+                    $observation = New-EvalReadinessObservation -Probe $probe -Response @{ result = @{ stderr = $_.Exception.Message } }
                 }
                 $observation
                 if ($observation.status -ne 'ready') { break }
             })
-            if ($ReadinessOnly -or @($readiness | Where-Object status -ne 'ready').Count -gt 0) {
-                $readinessResult = [pscustomobject]@{ Readiness = $readiness; ProcessCleanupError = $null }
-                return $readinessResult
-            }
+            $readinessResult = [pscustomobject]@{ Readiness = $readiness; ProcessCleanupError = $null }
+            return $readinessResult
         }
 
         $skillsListRequestId = 2
@@ -2315,7 +2313,7 @@ function Get-CodexCapabilityMap {
 }
 
 function Get-CodexPreflight {
-    param([Parameter(Mandatory = $true)][object]$Inputs)
+    param([Parameter(Mandatory = $true)][object]$Inputs, [switch]$Execution)
 
     $checks = [System.Collections.Generic.List[object]]::new()
     $reasons = [System.Collections.Generic.List[string]]::new()
@@ -2496,38 +2494,23 @@ function Get-CodexPreflight {
         foreach ($mechanism in @('--ask-for-approval never', 'codex exec --ephemeral compatibility transport', '--strict-config', '--ignore-user-config', '--ignore-rules', '--sandbox danger-full-access', 'shell_environment_policy.inherit=none', 'session skills.include_instructions=false', 'session skills.bundled.enabled=false', 'session skills.config ambient path disables', 'pre-turn debug prompt-input native-skill suppression proof', 'pre-turn skills/list ambient-state verification', 'isolated CODEX_HOME', 'prompt on stdin', 'no session continuation')) { $mechanisms.Add($mechanism) }
     }
     if ($hardConfinement) { $mechanisms.Add("external $sandboxName filesystem sandbox") } else { $mechanisms.Add('pragmatic process/environment isolation without hard filesystem confinement') }
-    if ($reasons.Count -eq 0 -and (Test-JsonProperty -Object $run.Contract -Name 'prerequisites')) {
-        if ($auth.Kind -eq 'subscription_file') {
-            $projection = New-CodexExecutionProjection -Inputs $Inputs
-            $probeRun = $null
-            try {
-                $projectedInputs = [pscustomobject]@{ Run = $projection.Run; Profile = $profile }
-                $probeRun = Invoke-CodexAppServer -CommandInfo $commandInfo -Inputs $projectedInputs -Auth $auth -ReadinessOnly -TimeoutSeconds 85
-                $processCleanupError = Get-JsonProperty -Object $probeRun -Name 'ProcessCleanupError'
-                if ($processCleanupError) { throw $processCleanupError }
-                $readiness = @(Get-JsonProperty -Object $probeRun -Name 'Readiness' -Default @())
-            } finally {
-                if (-not (Get-JsonProperty -Object $probeRun -Name 'ProcessCleanupError')) {
-                    $cleanupWarning = Remove-CodexExecutionProjection -Projection $projection
-                    if ($cleanupWarning) { $warnings.Add($cleanupWarning) }
-                } else {
-                    [Console]::Error.WriteLine("Retained projection '$($projection.Root)' because process exit was not observed.")
-                }
+    $readiness = @(Get-EvalStagedReadinessFailure -Run $run -VerifyFixture)
+    if ($readiness.Count -eq 0 -and $reasons.Count -eq 0 -and -not $Execution -and (Test-JsonProperty -Object $run.Contract -Name 'prerequisites')) {
+        $projection = New-CodexExecutionProjection -Inputs $Inputs
+        $probeState = @{ CleanupError = $null }
+        try {
+            $projectedInputs = [pscustomobject]@{ Run = $projection.Run; Profile = $profile }
+            $readiness = @(Invoke-CodexReadiness -Inputs $projectedInputs -CommandInfo $commandInfo -Auth $auth -Sandbox $(if ($hardConfinement) { $sandboxInfo }) -ProcessState $probeState)
+        } finally {
+            if (-not $probeState.CleanupError) {
+                $cleanupWarning = Remove-CodexExecutionProjection -Projection $projection
+                if ($cleanupWarning) { $warnings.Add($cleanupWarning) }
+            } else {
+                [Console]::Error.WriteLine("Retained projection '$($projection.Root)' because process exit was not observed.")
             }
-            if ($readiness.Count -eq 0) {
-                $probeFailure = [string](Get-JsonProperty -Object $probeRun -Name 'TransportFailure' -Default '')
-                if ($probeFailure) {
-                    $readiness = @(@{ id = 'native-command-transport'; command = @('command/exec'); exit_code = $null; status = 'infrastructure_blocked'; diagnostic = $probeFailure })
-                }
-            }
-        }
-        if ($readiness.Count -eq 0) {
-            $readiness = @(@{ id = 'native-command-transport'; command = @('command/exec'); exit_code = $null; status = 'infrastructure_blocked'; diagnostic = 'Declare prerequisites with a supported Codex App Server transport. Runner availability does not prove shell readiness.' })
-        }
-        foreach ($observation in $readiness) {
-            if ($observation.status -ne 'ready') { $reasons.Add("Infrastructure blocked at '$($observation.id)': $($observation.diagnostic)") }
         }
     }
+    Add-EvalReadinessFailureReasons -Readiness $readiness -Reasons $reasons
     $document = New-PreflightDocument -Descriptor $descriptorCopy -Profile $profile -Run $run -Compatible ($reasons.Count -eq 0) -Checks @($checks) -Mechanisms @($mechanisms) -ResolvedCapabilities $capabilities -Warnings @($warnings) -Reasons @($reasons)
     if ($readiness.Count -gt 0) { $document.readiness = $readiness }
     if ($null -ne $nativeWorkerObservation -and $nativeWorkerObservation.Available) {
@@ -2544,6 +2527,27 @@ function Get-CodexPreflight {
         $document.native_skill_isolation = $nativeSkillConfigObservation.Evidence
     }
     return $document
+}
+
+function Invoke-CodexReadiness {
+    param($Inputs, $CommandInfo, $Auth, $Sandbox, [hashtable]$ProcessState)
+
+    if (-not (Test-JsonProperty -Object $Inputs.Run.Contract -Name 'prerequisites')) { return }
+    if ($Auth.Kind -eq 'subscription_file') {
+        $stagedFailure = Get-EvalStagedReadinessFailure -Run $Inputs.Run
+        if ($null -ne $stagedFailure) { return $stagedFailure }
+        # An empty CODEX_HOME keeps authentication out of the model-free App Server.
+        $probe = Invoke-CodexAppServer -CommandInfo $CommandInfo -Inputs $Inputs -Auth $Auth -ReadinessOnly -TimeoutSeconds (Get-EvalReadinessTimeoutSeconds)
+        $ProcessState.CleanupError = Get-JsonProperty -Object $probe -Name 'ProcessCleanupError'
+        if ($ProcessState.CleanupError) { throw $ProcessState.CleanupError }
+        $checks = @(Get-JsonProperty -Object $probe -Name 'Readiness' -Default @())
+        if ($checks.Count -gt 0) { return $checks }
+        $failure = Get-JsonProperty -Object $probe -Name 'TransportFailure'
+        return New-EvalReadinessObservation -Probe @{ id = 'native-command-transport'; command = @('command/exec') } -Response @{ result = @{ stderr = $failure } }
+    }
+
+    $profilePath = if ($Sandbox -and $IsMacOS) { New-CodexMacosSandboxProfile -Inputs $Inputs -CommandInfo $CommandInfo }
+    Invoke-EvalProjectedReadiness -Run $Inputs.Run -Sandbox $Sandbox -SandboxCommand $CommandInfo -SandboxProfile $profilePath
 }
 
 function New-CodexEnvironment {
@@ -2697,10 +2701,16 @@ function Invoke-CodexProjectedTransport {
     $projectionCleanup = [ordered]@{ status = 'pending'; diagnostic = $null }
     $captureArtifacts = [System.Collections.Generic.List[object]]::new()
     $evidenceSynced = $false
+    $readinessBlocked = $false
     if ($env:AGENTIC_RUNNER_PROGRESS -eq '1') {
         [Console]::Error.WriteLine("Codex execution projection: '$($projection.Root)'.")
     }
     try {
+        $readiness = @(Invoke-CodexReadiness -Inputs $executionInputs -CommandInfo $CommandInfo -Auth $Auth -Sandbox $(if ($HardFilesystem) { $SandboxInfo }) -ProcessState @{})
+        if (@($readiness | Where-Object status -ne 'ready').Count -gt 0) {
+            $readinessBlocked = $true
+            return [pscustomobject]@{ Readiness = $readiness }
+        }
         $physicalLastResponsePath = Join-Path $projection.Root ($LastResponseRelativePath -replace '/', [System.IO.Path]::DirectorySeparatorChar)
         New-Item -ItemType Directory -Path (Split-Path -Parent $physicalLastResponsePath) -Force | Out-Null
         $environment = if ($Auth.Kind -eq 'environment') { New-CodexEnvironment -Inputs $executionInputs -Auth $Auth } else { $null }
@@ -2794,6 +2804,7 @@ function Invoke-CodexProjectedTransport {
         $evidenceSynced = $true
         return [pscustomobject]@{
             Process = $process
+            Readiness = $readiness
             ProjectedFinalResponse = $projectedFinalResponse
             ExecutionPaths = [ordered]@{
                 projection = 'physical_temp_outside_logical_package'
@@ -2811,7 +2822,7 @@ function Invoke-CodexProjectedTransport {
             CaptureArtifacts = $captureArtifacts.ToArray()
         }
     } finally {
-        if ($evidenceSynced) {
+        if ($evidenceSynced -or $readinessBlocked) {
             $projectionCleanup.diagnostic = Remove-CodexExecutionProjection -Projection $projection
             $projectionCleanup.status = if ($projectionCleanup.diagnostic) { 'retained' } else { 'removed' }
         } else {
@@ -2825,7 +2836,7 @@ function Invoke-CodexProjectedTransport {
 function Invoke-CodexExecute {
     param([Parameter(Mandatory = $true)][object]$Inputs)
 
-    $preflight = Get-CodexPreflight -Inputs $Inputs
+    $preflight = Get-CodexPreflight -Inputs $Inputs -Execution
     $started = [DateTime]::UtcNow
     $sessionId = [Guid]::NewGuid().ToString('D')
     $executionDescriptor = [ordered]@{}
@@ -2848,10 +2859,9 @@ function Invoke-CodexExecute {
     $protocolObservations = Get-JsonProperty -Object $preflight -Name 'protocol_observations' -Default $null
     $supportsProviderModelFallback = [bool](Get-JsonProperty -Object $protocolObservations -Name 'allow_provider_model_fallback' -Default $false)
     $transport = Invoke-CodexProjectedTransport -CommandInfo $commandInfo -Inputs $Inputs -Auth $auth -Platform $platform -SandboxInfo $sandboxInfo -HardFilesystem $hardFilesystem -VisiblePlatform $visiblePlatform -LastResponseRelativePath $lastResponsePath -SupportsProviderModelFallback $supportsProviderModelFallback
-    $runtimeReadiness = @(Get-JsonProperty -Object $transport.Process -Name 'Readiness' -Default @())
+    $runtimeReadiness = @(Get-JsonProperty -Object $transport -Name 'Readiness' -Default @())
     if (@($runtimeReadiness | Where-Object status -ne 'ready').Count -gt 0) {
-        $timestamp = [DateTime]::UtcNow.ToString('o')
-        return New-ExecutionResult -Descriptor $executionDescriptor -Profile $Inputs.Profile -Run $Inputs.Run -Status incompatible -FinalResponseReason 'infrastructure_blocked' -StartedUtc $started.ToString('o') -FinishedUtc $timestamp -Failure (New-ExecutionFailure -Code 'infrastructure_blocked' -Message 'A declared prerequisite failed in the execution projection before the first model turn.') -SessionId $sessionId -IsolationCapabilities ([ordered]@{}) -IsolationMechanisms @('preflight-only') -Evidence ([ordered]@{ readiness = $runtimeReadiness; resume = $false }) -AttemptCount 1
+        return New-EvalReadinessFailureResult -Descriptor $executionDescriptor -Inputs $Inputs -Readiness $runtimeReadiness -SessionId $sessionId -Started $started
     }
     $process = $transport.Process
     $artifacts = [System.Collections.Generic.List[object]]::new()

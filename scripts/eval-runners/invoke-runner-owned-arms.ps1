@@ -144,7 +144,8 @@ function Get-RunnerChildTimeoutSeconds {
     )
 
     $turnCount = Get-RunnerRunTurnCount -RunPath $RunPath
-    $startupAllowance = Get-RunnerExecutionOverheadAllowanceSeconds -Runner $Runner
+    $contract = Read-RunnerJson -Path $RunPath
+    $startupAllowance = Get-RunnerExecutionOverheadAllowanceSeconds -Runner $Runner -HasPrerequisites:(Test-JsonProperty -Object $contract -Name 'prerequisites')
     return [pscustomobject]@{
         TurnCount = $turnCount
         RunnerGraceSeconds = Get-RunnerGraceSeconds

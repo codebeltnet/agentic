@@ -121,7 +121,7 @@ function Resolve-ClaudeInputs {
         throw 'preflight and execute require -Run and -Profile.'
     }
     return [pscustomobject]@{
-        Run = Resolve-RunContract -RunPath $Run
+        Run = Resolve-RunContract -RunPath $Run -DeferStagedDependencyValidation
         Profile = Resolve-ExecutionProfile -ProfilePath $Profile
     }
 }
@@ -233,7 +233,7 @@ function Get-ClaudeCapabilityMap {
 }
 
 function Get-ClaudePreflight {
-    param([Parameter(Mandatory = $true)][object]$Inputs)
+    param([Parameter(Mandatory = $true)][object]$Inputs, [switch]$Execution)
 
     $checks = [System.Collections.Generic.List[object]]::new()
     $reasons = [System.Collections.Generic.List[string]]::new()
@@ -271,10 +271,6 @@ function Get-ClaudePreflight {
             }
         }
     }
-    if (Test-JsonProperty -Object $run.Contract -Name 'prerequisites') {
-        $reasons.Add('Infrastructure blocked: the Claude Code transport does not currently expose a verified model-free execution probe for declared prerequisites.')
-    }
-
     $commandInfo = Resolve-ExternalCommand -Name 'claude'
     if ($null -eq $commandInfo) {
         $reasons.Add('Claude Code CLI (claude) is not available on PATH.')
@@ -311,7 +307,16 @@ function Get-ClaudePreflight {
     $checks.Add((New-PreflightCheck -Name 'candidate_skill_boundary' -Status passed -Detail "candidate_skill_exposed=$($run.CandidateSkillExposed); --safe-mode disables every native skill, so the candidate reaches only the with_skill prompt and staged skill/ copy."))
     $warnings.Add('Filesystem isolation is pragmatic: Claude Code runs with bypassPermissions inside the projection without an outer hard sandbox.')
 
-    return New-PreflightDocument -Descriptor $effectiveDescriptor -Profile $profile -Run $run -Compatible ($reasons.Count -eq 0) -Checks @($checks) -Mechanisms @('claude -p --output-format stream-json', 'runner-assigned --session-id', 'harness Claude Code login', '--safe-mode', '--setting-sources project,local', '--strict-mcp-config', 'fresh projection outside the source repository', 'claude purge of per-arm session state', 'prompt on stdin') -ResolvedCapabilities (Get-ClaudeCapabilityMap -Inputs $Inputs) -Warnings @($warnings) -Reasons @($reasons)
+    $readiness = @(Get-EvalStagedReadinessFailure -Run $run -VerifyFixture)
+    if ($readiness.Count -eq 0 -and $reasons.Count -eq 0 -and -not $Execution -and (Test-JsonProperty -Object $run.Contract -Name 'prerequisites')) {
+        $projection = New-ClaudeProjection -Inputs $Inputs
+        try { $readiness = @(Invoke-EvalProjectedReadiness -Run $projection.Run) }
+        finally { Remove-ClaudeProjection -Projection $projection }
+    }
+    Add-EvalReadinessFailureReasons -Readiness $readiness -Reasons $reasons
+    $document = New-PreflightDocument -Descriptor $effectiveDescriptor -Profile $profile -Run $run -Compatible ($reasons.Count -eq 0) -Checks @($checks) -Mechanisms @('claude -p --output-format stream-json', 'runner-assigned --session-id', 'harness Claude Code login', '--safe-mode', '--setting-sources project,local', '--strict-mcp-config', 'fresh projection outside the source repository', 'claude purge of per-arm session state', 'prompt on stdin') -ResolvedCapabilities (Get-ClaudeCapabilityMap -Inputs $Inputs) -Warnings @($warnings) -Reasons @($reasons)
+    if ($readiness.Count -gt 0) { $document.readiness = $readiness }
+    return $document
 }
 
 function Copy-ClaudeTree {
@@ -347,9 +352,12 @@ function New-ClaudeProjection {
         $homeDirectory = Join-Path $root 'home'
         Copy-ClaudeTree -Source $Inputs.Run.WorkingDirectoryPath -Destination $repo
         Copy-ClaudeTree -Source $Inputs.Run.HomeDirectoryPath -Destination $homeDirectory
+        $dependencies = Join-Path $Inputs.Run.RunRoot 'dependencies'
+        if (Test-Path -LiteralPath $dependencies -PathType Container) {
+            Copy-ClaudeTree -Source $dependencies -Destination (Join-Path $root 'dependencies')
+        }
         $skillName = Get-ClaudeCandidateSkillName -Run $Inputs.Run
-        if ($null -ne $skillName) {
-            # Keeps the prompt's references to skill/<name>/ valid; with_skill only.
+        if ($null -ne $skillName -and -not (Test-PathInside -BasePath $dependencies -CandidatePath $Inputs.Run.SkillDirectoryPath)) {
             Copy-ClaudeTree -Source $Inputs.Run.SkillDirectoryPath -Destination (Join-Path $root ([System.IO.Path]::GetRelativePath($Inputs.Run.RunRoot, $Inputs.Run.SkillDirectoryPath)))
         }
         return [pscustomobject]@{
@@ -525,7 +533,7 @@ function New-ClaudeTokenTelemetry {
 function Invoke-ClaudeExecute {
     param([Parameter(Mandatory = $true)][object]$Inputs)
 
-    $preflight = Get-ClaudePreflight -Inputs $Inputs
+    $preflight = Get-ClaudePreflight -Inputs $Inputs -Execution
     $started = [DateTime]::UtcNow
     $sessionId = [Guid]::NewGuid().ToString('D')
     $executionDescriptor = [ordered]@{}
@@ -541,6 +549,10 @@ function Invoke-ClaudeExecute {
     $result = $null
     try {
         $projection = New-ClaudeProjection -Inputs $Inputs
+        $readiness = @(Invoke-EvalProjectedReadiness -Run $projection.Run)
+        if (@($readiness | Where-Object status -ne 'ready').Count -gt 0) {
+            return New-EvalReadinessFailureResult -Descriptor $executionDescriptor -Inputs $Inputs -Readiness $readiness -SessionId $sessionId -Started $started
+        }
         $environment = New-ClaudeEnvironment -Projection $projection -Inputs $Inputs
         $commandInfo = Resolve-ExternalCommand -Name 'claude'
         $utf8 = [System.Text.UTF8Encoding]::new($false)
@@ -736,11 +748,12 @@ function Invoke-ClaudeExecute {
         $startedUtc = $firstProcess.StartedUtc
         $finishedUtc = $process.FinishedUtc
         $mechanisms = @('claude -p --output-format stream-json', 'runner-assigned --session-id', 'harness Claude Code login', '--safe-mode (no CLAUDE.md, skills, plugins, hooks, MCP, agents)', '--setting-sources project,local', '--strict-mcp-config', 'fresh projection outside the source repository', 'isolated HOME and tool environment', 'claude purge of per-arm session state', 'CLAUDE_CODE_SUBAGENT_MODEL pinned to the requested model', 'prompt on stdin', 'pragmatic process/environment isolation without hard filesystem confinement')
+        if ($readiness.Count -gt 0) { $evidence.readiness = $readiness }
         $result = New-ExecutionResult -Descriptor $executionDescriptor -Profile $Inputs.Profile -Run $Inputs.Run -Status $status -FinalResponse $finalText -FinalResponseReason $reason -StartedUtc $startedUtc.ToString('o') -FinishedUtc $finishedUtc.ToString('o') -DurationSeconds ($finishedUtc - $startedUtc).TotalSeconds -ExitStatus $exitStatus -Failure $failure -SessionId $sessionId -IsolationCapabilities (Get-ClaudeCapabilityMap -Inputs $Inputs) -IsolationMechanisms $mechanisms -ResolvedConfiguration $(if ([string]::IsNullOrWhiteSpace($initModel)) { [ordered]@{ status = 'unavailable'; reason = 'Claude Code did not emit an init event reporting the executed model.' } } else { [ordered]@{ status = 'resolved'; reason = 'Claude Code reported the executed model in its stream-json init event.'; model = $initModel; reasoning_effort = $Inputs.Profile.ReasoningEffort } }) -Telemetry $telemetry -Artifacts $artifacts -Warnings @($warnings) -Evidence $evidence -AttemptCount 1
         return $result
     } finally {
         if ($null -ne $projection) {
-            try { Sync-ClaudeProjection -Projection $projection -LogicalRepository $Inputs.Run.WorkingDirectoryPath }
+            try { if ($null -ne $environment) { Sync-ClaudeProjection -Projection $projection -LogicalRepository $Inputs.Run.WorkingDirectoryPath } }
             finally {
                 if ($null -ne $environment) {
                     $purge = Invoke-ClaudeSessionPurge -Projection $projection -Environment $environment

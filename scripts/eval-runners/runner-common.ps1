@@ -35,6 +35,10 @@ function Get-RunnerPreflightTimeoutSeconds {
     return 120
 }
 
+function Get-EvalReadinessTimeoutSeconds {
+    return 85
+}
+
 function Get-CodexExecutionStartupAllowanceSeconds {
     # Execute rechecks compatibility, then performs discovery and startup in
     # the behavioral projection before the first turn has a model deadline.
@@ -56,11 +60,12 @@ function Get-ClaudeExecutionOverheadAllowanceSeconds {
 function Get-RunnerExecutionOverheadAllowanceSeconds {
     # Model-free execute work outside the per-turn model deadlines, budgeted by
     # the runner-child watchdog and the generated Phase 1 allowance.
-    param([string]$Runner)
+    param([string]$Runner, [switch]$HasPrerequisites)
 
     switch ($Runner) {
-        'codex' { return Get-CodexExecutionStartupAllowanceSeconds }
-        'claude' { return Get-ClaudeExecutionOverheadAllowanceSeconds }
+        'codex' { return (Get-CodexExecutionStartupAllowanceSeconds) + $(if ($HasPrerequisites) { Get-EvalReadinessTimeoutSeconds } else { 0 }) }
+        'claude' { return (Get-ClaudeExecutionOverheadAllowanceSeconds) + $(if ($HasPrerequisites) { Get-EvalReadinessTimeoutSeconds } else { 0 }) }
+        'opencode' { if ($HasPrerequisites) { return (Get-RunnerPreflightTimeoutSeconds) + (Get-EvalReadinessTimeoutSeconds) }; return 0 }
         default { return 0 }
     }
 }
@@ -1032,7 +1037,7 @@ function Assert-NativeTerminalCaptureArtifact {
 }
 
 function Resolve-RunContract {
-    param([Parameter(Mandatory = $true)][string]$RunPath)
+    param([Parameter(Mandatory = $true)][string]$RunPath, [switch]$DeferStagedDependencyValidation)
 
     $resolvedRunPath = (Resolve-Path -LiteralPath $RunPath -ErrorAction Stop).Path
     $runRoot = Split-Path -Parent $resolvedRunPath
@@ -1129,7 +1134,7 @@ function Resolve-RunContract {
     }
 
     $promptBytes = [System.IO.File]::ReadAllBytes($promptPath)
-    Assert-EvalStagedDependencies -RunRoot $runRoot -Contract $run
+    if (-not $DeferStagedDependencyValidation) { Assert-EvalStagedDependencies -RunRoot $runRoot -Contract $run }
     $fixtureHash = [string](Get-JsonProperty -Object $run -Name 'fixtureHash' -Default '')
     if (-not (Test-Sha256 -Value $fixtureHash)) {
         throw 'run.json fixtureHash must be a SHA-256 value.'
@@ -1833,12 +1838,12 @@ function Assert-ExecutionResult {
 
 function New-RunnerShellEnvironment {
     <#
-      Builds the MODEL-BACKED eval isolation environment. This is deliberately
-      NOT the model-free probe environment (New-RunnerProbeEnvironment): here
+      Builds the shell environment for an isolated eval and its prerequisite
+      probes. Harness discovery uses New-RunnerProbeEnvironment instead. Here
       HOME, USERPROFILE, XDG_*, and TEMP/TMP are all pinned INSIDE the per-run
       isolated home so the harness cannot consult the real user profile, ambient
-      config, or ambient skill roots. A model-free --version/--help/describe probe
-      must never be routed through this environment, and this environment must
+      config, or ambient skill roots. Harness discovery with --version, --help,
+      or describe uses the probe environment, and the eval environment must
       never be reduced to the probe environment: the probe carries OS scratch
       TEMP/TMP but no isolated home, and the eval carries an isolated home but
       never the host profile.
@@ -1952,7 +1957,8 @@ function Get-LinuxEvalSandboxArguments {
         [Parameter(Mandatory = $true)][object]$Inputs,
         [Parameter(Mandatory = $true)][object]$CommandInfo,
         [Parameter(Mandatory = $true)][System.Collections.IDictionary]$InsideEnvironment,
-        [string[]]$ReadOnlyRoots = @('/usr', '/usr/local', '/bin', '/sbin', '/lib', '/lib64', '/libexec', '/etc', '/opt')
+        [string[]]$ReadOnlyRoots = @('/usr', '/usr/local', '/bin', '/sbin', '/lib', '/lib64', '/libexec', '/etc', '/opt'),
+        [string[]]$Command = @()
     )
 
     $arguments = [System.Collections.Generic.List[string]]::new()
@@ -1978,9 +1984,21 @@ function Get-LinuxEvalSandboxArguments {
         $arguments.Add('--setenv'); $arguments.Add([string]$key); $arguments.Add([string]$InsideEnvironment[$key])
     }
     $arguments.Add('--')
-    $arguments.Add($CommandInfo.FileName)
-    foreach ($prefix in @($CommandInfo.Prefix)) { $arguments.Add($prefix) }
+    if ($Command.Count -eq 0) { $Command = @($CommandInfo.FileName) + @($CommandInfo.Prefix) }
+    foreach ($argument in $Command) { $arguments.Add($argument) }
     return @($arguments)
+}
+
+function ConvertTo-LinuxEvalSandboxEnvironment {
+    param([System.Collections.IDictionary]$Environment, [string]$RunRoot)
+
+    $inside = [ordered]@{}
+    foreach ($name in $Environment.Keys) {
+        $inside[$name] = if ($name -in @('PATH', 'DOTNET_ROOT', 'HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'TEMP', 'TMP', 'TMPDIR', 'APPDATA', 'LOCALAPPDATA', 'DOTNET_CLI_HOME', 'NUGET_PACKAGES', 'NUGET_HTTP_CACHE_PATH', 'GIT_CONFIG_GLOBAL', 'OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG')) {
+            ([string]$Environment[$name]).Replace($RunRoot, '/run')
+        } else { $Environment[$name] }
+    }
+    return $inside
 }
 
 function New-MacosEvalSandboxProfile {
@@ -2077,6 +2095,7 @@ function Invoke-RunnerProcess {
         [System.Collections.IDictionary]$Environment = @{},
         [AllowEmptyCollection()][byte[]]$InputBytes = @(),
         [int]$TimeoutSeconds = 900,
+        [int]$TimeoutMilliseconds = 0,
         [hashtable]$ProgressContext = $null,
         [switch]$OwnWindowsProcessTree
     )
@@ -2109,7 +2128,7 @@ function Invoke-RunnerProcess {
     $terminationObserved = $false
     $stdoutDrainCompleted = $false
     $stderrDrainCompleted = $false
-    $timeoutValue = [Math]::Max(1, $TimeoutSeconds)
+    $timeoutValue = if ($TimeoutMilliseconds -gt 0) { $TimeoutMilliseconds / 1000.0 } else { [Math]::Max(1, $TimeoutSeconds) }
     $deadline = $start.AddSeconds($timeoutValue)
 
     # Opt-in live observability for the model process this primitive runs. When a
