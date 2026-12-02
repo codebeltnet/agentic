@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Deterministic child process for tooling tests: scripted output, delays, grandchildren and exit codes. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>agentic-fake-process</AssemblyName>
+  </PropertyGroup>
+</Project>

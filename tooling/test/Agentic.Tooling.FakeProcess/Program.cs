@@ -1,0 +1,43 @@
+using System.Diagnostics;
+
+// Executes a scripted sequence in argument order, so tests can produce exact output timing, exit codes and descendants:
+//   --stdout <text>   --stderr <text>   --sleep <ms>   --spawn-sleeper <ms> (detached grandchild that sleeps)   --exit <code>
+var exitCode = 0;
+for (var i = 0; i < args.Length; i++)
+{
+    var value = i + 1 < args.Length ? args[i + 1] : string.Empty;
+    switch (args[i])
+    {
+        case "--stdout":
+            Console.Out.WriteLine(value);
+            Console.Out.Flush();
+            i++;
+            break;
+        case "--stderr":
+            Console.Error.WriteLine(value);
+            Console.Error.Flush();
+            i++;
+            break;
+        case "--sleep":
+            Thread.Sleep(int.Parse(value, System.Globalization.CultureInfo.InvariantCulture));
+            i++;
+            break;
+        case "--spawn-sleeper":
+            var self = Environment.ProcessPath ?? throw new InvalidOperationException("Process path is unknown.");
+            var child = new ProcessStartInfo(self) { UseShellExecute = false };
+            child.ArgumentList.Add("--sleep");
+            child.ArgumentList.Add(value);
+            Process.Start(child)!.Dispose();
+            i++;
+            break;
+        case "--exit":
+            exitCode = int.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
+            i++;
+            break;
+        default:
+            Console.Error.WriteLine($"Unknown fake-process instruction: {args[i]}");
+            return 64;
+    }
+}
+
+return exitCode;

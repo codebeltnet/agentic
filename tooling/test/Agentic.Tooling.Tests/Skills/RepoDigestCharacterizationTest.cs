@@ -1,0 +1,168 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Codebelt.Extensions.Xunit;
+using Xunit;
+
+namespace Agentic.Tooling.Tests.Skills;
+
+/// <summary>
+/// Characterization of <c>skills/git-repo-digest/scripts/digest.cs</c>.
+/// The repository URL is rewritten to a local fixture repository through <c>GIT_CONFIG_*</c> environment variables (no
+/// git configuration is written), and documentation URLs are validated against a loopback HTTP server, so the tests are
+/// offline. Tests in one class run sequentially, which keeps concurrent <c>dotnet run --file</c> builds of the same app apart.
+/// </summary>
+public partial class RepoDigestCharacterizationTest : Test
+{
+    private const string Digest = "skills/git-repo-digest/scripts/digest.cs";
+    private const string RepositoryUrl = "https://example.invalid/acme/demo-repo";
+
+    public RepoDigestCharacterizationTest(ITestOutputHelper output) : base(output)
+    {
+    }
+
+    [Fact]
+    public async Task Help_ShouldPrintUsageOnStdoutAndExitZero()
+    {
+        using var workspace = new TempDirectory();
+
+        var result = await RunAsync(workspace.Path, null, "--help");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("git-repo-digest deterministic evidence generator", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("--validate-results", result.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task UnsupportedUrlScheme_ShouldFailOnStderrWithExitCodeOne()
+    {
+        using var workspace = new TempDirectory();
+
+        var result = await RunAsync(workspace.Path, null, "--repo-url", "file:///tmp/repo", "--output-root", workspace.File("out"));
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("Error: --repo-url must use the http, https, ssh, or git scheme.", result.Stderr, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(workspace.File("out")), "nothing is written for rejected input");
+    }
+
+    [Fact]
+    public async Task UnknownOption_ShouldFailOnStderrWithExitCodeOne()
+    {
+        using var workspace = new TempDirectory();
+
+        var result = await RunAsync(workspace.Path, null, "--repo-url", RepositoryUrl, "--output-root", workspace.File("out"), "--unknown", "x");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.StartsWith("Error: ", result.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Prepare_ShouldWriteTheDeterministicWorkspaceAndLeaveResultsToTheAgent()
+    {
+        using var workspace = new TempDirectory();
+        await using var docs = DocumentationServer();
+        await CreateFixtureRepositoryAsync(workspace.File("fixture"), docs.BaseUrl, withProduct: true);
+
+        var result = await RunAsync(workspace.Path, workspace.File("fixture"), "--repo-url", RepositoryUrl, "--output-root", workspace.File("out"));
+
+        TestOutput.WriteLine(result.Stdout + result.Stderr);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("[digest] discovered 1 package(s)", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("[digest] result files are agent-authored and were not overwritten.", result.Stdout, StringComparison.Ordinal);
+        var run = Assert.Single(Directory.GetDirectories(Path.Combine(workspace.File("out"), "demo-repo")));
+        Assert.Matches(RunId(), Path.GetFileName(run));
+        foreach (var file in new[] { "instructions.md", "manifest.json", "prompts/Demo.Core.prompt.md", "prompts/overview.prompt.md", "evidence/Demo.Core/source.xml", "evidence/Demo.Core/api-summary.md" })
+        {
+            Assert.True(File.Exists(Path.Combine(run, file)), $"{file} is written");
+        }
+
+        Assert.False(Directory.Exists(Path.Combine(run, "result")) && Directory.EnumerateFileSystemEntries(Path.Combine(run, "result")).Any(), "result files are not generated");
+        using var manifest = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(run, "manifest.json"), TestContext.Current.CancellationToken));
+        Assert.Equal(1, manifest.RootElement.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal("demo-repo", manifest.RootElement.GetProperty("repository").GetProperty("id").GetString());
+        Assert.Equal(RepositoryUrl, manifest.RootElement.GetProperty("repository").GetProperty("url").GetString());
+        Assert.Contains("\"Demo.Core\"", manifest.RootElement.GetProperty("phases").GetRawText(), StringComparison.Ordinal);
+        Assert.Contains("/Demo.Core", docs.Requests);
+
+        // Baseline behavior: a freshly prepared workspace without any authored result validates successfully.
+        var validation = await RunAsync(workspace.Path, null, "--validate-results", "--workspace", run);
+        Assert.Equal(0, validation.ExitCode);
+        Assert.Contains("[digest] result validation passed.", validation.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Prepare_ShouldFailWhenTheRepositoryDeclaresNoProduct()
+    {
+        using var workspace = new TempDirectory();
+        await using var docs = DocumentationServer();
+        await CreateFixtureRepositoryAsync(workspace.File("fixture"), docs.BaseUrl, withProduct: false);
+
+        var result = await RunAsync(workspace.Path, workspace.File("fixture"), "--repo-url", RepositoryUrl, "--output-root", workspace.File("out"));
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("Error: Could not resolve repository Product for result/Index.md.", result.Stderr, StringComparison.Ordinal);
+    }
+
+    private static LoopbackHttpServer DocumentationServer() => new(new Dictionary<string, byte[]>
+    {
+        ["/"] = "docs"u8.ToArray(),
+        ["/Demo.Core"] = "docs"u8.ToArray(),
+    });
+
+    private static Task<SkillScriptResult> RunAsync(string workingDirectory, string? fixtureRepository, params string[] arguments)
+    {
+        var environment = new Dictionary<string, string>
+        {
+            ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
+            ["DOTNET_NOLOGO"] = "1",
+        };
+        if (fixtureRepository is not null)
+        {
+            environment["GIT_CONFIG_COUNT"] = "1";
+            environment["GIT_CONFIG_KEY_0"] = "url." + new Uri(fixtureRepository).AbsoluteUri + ".insteadOf";
+            environment["GIT_CONFIG_VALUE_0"] = RepositoryUrl;
+        }
+
+        return SkillScript.RunAsync("dotnet", ["run", "--file", SkillScript.Path(Digest), "--", .. arguments], workingDirectory, environment, TestContext.Current.CancellationToken);
+    }
+
+    private static async Task CreateFixtureRepositoryAsync(string path, string documentationRoot, bool withProduct)
+    {
+        var project = Path.Combine(path, "src", "Demo.Core");
+        Directory.CreateDirectory(project);
+        var product = withProduct ? "\n    <Product>Demo</Product>" : string.Empty;
+        await File.WriteAllTextAsync(Path.Combine(project, "Demo.Core.csproj"), $"""
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <PackageId>Demo.Core</PackageId>{product}
+                <Description>Demo core library.</Description>
+                <PackageProjectUrl>{documentationRoot}/Demo.Core</PackageProjectUrl>
+              </PropertyGroup>
+            </Project>
+            """, TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(project, "Widget.cs"), """
+            namespace Demo.Core;
+
+            /// <summary>A widget.</summary>
+            public sealed class Widget
+            {
+                /// <summary>Gets the widget name.</summary>
+                public string Name { get; init; } = "widget";
+            }
+            """, TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(path, "README.md"), "# Demo\n", TestContext.Current.CancellationToken);
+        foreach (var arguments in new[]
+                 {
+                     new[] { "init", "-q", "-b", "main" },
+                     ["add", "-A"],
+                     ["-c", "user.email=fixture@example.invalid", "-c", "user.name=Fixture", "-c", "commit.gpgsign=false", "commit", "-qm", "init"],
+                 })
+        {
+            var git = await SkillScript.RunAsync("git", arguments, path, null, TestContext.Current.CancellationToken);
+            Assert.True(git.ExitCode == 0, $"git {string.Join(' ', arguments)} failed: {git.Stderr}");
+        }
+    }
+
+    [GeneratedRegex(@"^\d{8}-\d{6}Z$")]
+    private static partial Regex RunId();
+}
