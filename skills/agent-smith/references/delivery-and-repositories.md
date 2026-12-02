@@ -53,7 +53,7 @@ For automation runtime decisions, load `automation.md`; use its proportional com
 
 - AVOID editor-specific files such as `.vscode/` unless the repository explicitly standardizes them.
 - DO NOT commit generated output, build artifacts, or large binary assets without a justified source-control strategy (e.g. deliberate, documented, or via LFS).
-- Keep interim/work artifacts out of the tracked tree; use temp or session storage.
+- Keep interim/work artifacts out of source control, even when they must survive several agent sessions; use an ignored `.bot/` workspace or external temporary storage (see `documentation.md`).
 - Match existing file layout and naming; a new top-level directory is a convention change - justify it.
 
 ## Containers and deployment

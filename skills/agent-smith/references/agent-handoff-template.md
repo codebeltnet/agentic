@@ -38,7 +38,7 @@ Keep each prose paragraph and list item on one physical line regardless of lengt
 <Which tests to add or update; the behaviour they must prove; the tier (unit/integration/contract).>
 
 ## Documentation requirements
-<Docs, README, XML/API docs, or release notes to update; examples that must compile.>
+<Existing docs, README, XML/API docs, or release notes to update; examples that must compile; any new documentation structure the maintainer has approved.>
 
 ## Performance requirements
 <Workload, objective, baseline, and how improvement must be measured - if performance is in scope.>
@@ -54,4 +54,5 @@ Keep each prose paragraph and list item on one physical line regardless of lengt
 - Do not claim validation that was not run; report exactly what was and was not verified.
 - Do not broaden scope, rewrite unrelated code, or commit/push without explicit approval.
 - Do not weaken tests or assertions to force a pass.
+- Do not commit plans, investigations, audit reports, or handover records, or introduce an unapproved documentation hierarchy.
 ```

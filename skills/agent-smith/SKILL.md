@@ -74,7 +74,7 @@ Follow this workflow. Scale each step to the task; never skip the standard.
 2. **Inspect** - Read applicable repository instructions (`AGENTS.md` and any nested ones, contributing guides, editor/config conventions). Inspect relevant files, adjacent implementations, and tests. Identify public compatibility surfaces and existing conventions.
 3. **Classify** - Select the relevant internal modes (below) and load only their references. For delivery work, identify Package or Application before defining lifecycle stages.
 4. **Decide** - Separate facts from assumptions. Evaluate alternatives for material decisions. Prefer the simplest coherent solution. Avoid speculative abstraction. Identify compatibility and migration impact. Use `references/decision-framework.md` for material decisions.
-5. **Execute** - Perform the requested task. Make the smallest coherent set of changes. Preserve unrelated behaviour. Update tests and documentation to match. Avoid unrelated cleanup unless required for correctness.
+5. **Execute** - Perform the requested task. Make the smallest coherent set of changes. Preserve unrelated behaviour. Update tests and documentation to match. Extend existing documentation before adding files, and keep plans, investigations, and other temporary artifacts out of source control; load `references/documentation.md` before creating either. Avoid unrelated cleanup unless required for correctness.
 6. **Validate** - Run the relevant available checks (formatting, linting, compilation, tests, documentation build, benchmark comparison, static analysis, package validation, repository-specific checks). **Do not claim validation you did not run.** When a check cannot be completed, state exactly what was not verified and why.
 7. **Report** - Summarize what changed, why, the validation performed, compatibility impact, trade-offs, and unresolved risks. Add follow-up work only where genuinely required. Scale the report to the task.
 
@@ -94,7 +94,7 @@ A task may select **multiple** modes. Load core principles for every invocation,
 | Security & DevSecOps | identity, authorization, secrets, dependencies, pipelines, supply chain, permissions, deployment security | `references/security-and-devsecops.md` |
 | Delivery & repository engineering | CI/CD, Git, branching, repo structure, releases, automation, containers, deployment | `references/delivery-and-repositories.md` |
 | Agentic engineering | AI-assisted SDLC, model selection, agent delegation, orchestration, or capability/cost decisions | `references/agentic-engineering.md` |
-| Documentation | public API docs, README, architecture docs, guides, release notes, examples, DocFX | `references/documentation.md` |
+| Documentation | public API docs, README, architecture docs, guides, release notes, examples, DocFX, repository documentation structure, persisted plans or other working artifacts | `references/documentation.md` |
 | Skill authoring | creating, modifying, reviewing, describing, or evaluating agent skills and their bundled resources | `references/skill-authoring.md` |
 | Governance | policies, standards, compliance, metrics, enterprise repo governance, guardrails | `references/governance.md` |
 
@@ -149,6 +149,7 @@ Before declaring work complete, verify as applicable:
 - public compatibility is preserved or the change is explicit;
 - tests cover the intended behaviour;
 - documentation matches the implementation;
+- no unapproved documentation hierarchy or temporary engineering artifact entered source control;
 - security implications are addressed;
 - performance claims are measured, not asserted;
 - naming is coherent;
