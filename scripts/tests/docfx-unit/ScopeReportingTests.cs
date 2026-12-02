@@ -147,8 +147,8 @@ internal static class ScopeReportingTests
         WriteManifest(h, manifestPath, f.Repo, Path.Combine(f.Docfx, "docfx.json"), scope, "build-backed", report);
         var manifestFull = Path.Combine(f.Repo, manifestPath);
         var reviewFull = Path.Combine(f.Repo, ".bot", "scope", "manifest.review.json");
-        a.Equal(ExpectedManifest, Normalize(File.ReadAllText(manifestFull)), "the project manifest records scope, packets, dirty baseline and families");
-        a.Equal(ExpectedReviewTemplate, Normalize(File.ReadAllText(reviewFull)), "a review template lists every selected packet's review pages");
+        a.Equal(Normalize(ExpectedManifest), Normalize(File.ReadAllText(manifestFull)), "the project manifest records scope, packets, dirty baseline and families");
+        a.Equal(Normalize(ExpectedReviewTemplate), Normalize(File.ReadAllText(reviewFull)), "a review template lists every selected packet's review pages");
         a.Equal(".bot/scope/manifest.json|.bot/scope/manifest.review.json", $"{h.GetObj(report, "ProjectManifestPath")}|{h.GetObj(report, "ReviewReportPath")}", "the report names the manifest and its review report");
         a.Equal($"docfx.cs --repo-root <root> --resume-project-manifest \"{Path.GetFullPath(manifestFull)}\" --review-report \"{Path.GetFullPath(reviewFull)}\" --build-api-model --validate-samples --verify-docfx-build --json",
             h.GetObj(scope, "ResumeCommand"), "the scope report carries the full resume command");
