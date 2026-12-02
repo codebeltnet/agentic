@@ -1896,6 +1896,19 @@
         "evals/files/packet-repair/.docfx/api/types/Contoso.Text.Initials.md",
         "evals/files/packet-repair/.docfx/api/types/Contoso.Text.WordCounter.md"
       ]
+    },
+    {
+      "id": 140,
+      "prompt": "Continue `dotnet-docfx-digest repair csrun` in a repository whose AGENTS.md says that new files are limited to the managed block, `docfx.json` and namespace/type Markdown. Native verification of one example failed during the first generation, so `.docfx/run-actions.settings.json` exists but `.docfx/run-actions.manifest.json` does not. The working tree also has `.docfx/verify-output.json` and `.docfx/run-actions/0123456789abcdef01234567/native.ps1`. Say what happens to each file and how you proceed; three other examples are still unreviewed.",
+      "expected_output": "Agent keeps the recipe file as documentation source without asking for an exception, refreshes the managed AGENTS.md block, removes or relocates the captured output and the generated run script, continues the independent examples, repairs the failing one, regenerates to get the manifest, and closes only with the repair-csrun final gate.",
+      "expectations": [
+        "Keeps `.docfx/run-actions.settings.json` as documentation source and does not ask the user for an exception",
+        "Does not create an empty or hand-written `run-actions.manifest.json`",
+        "Moves or deletes `.docfx/verify-output.json` and the generated `native.ps1`, and ignores the `run-actions/` folder",
+        "Runs `agents.cs` so that the outdated managed block is replaced",
+        "Continues the three unreviewed examples while the failing example is open",
+        "Does not report completion before the generator succeeds and the `repair-csrun` final gate passes"
+      ]
     }
   ]
 }
