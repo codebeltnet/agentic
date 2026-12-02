@@ -9,15 +9,17 @@ namespace Agentic.Tooling.Tests.Skills;
 /// Characterization of <c>skills/git-repo-digest/scripts/digest.cs</c>.
 /// The repository URL is rewritten to a local fixture repository through <c>GIT_CONFIG_*</c> environment variables (no
 /// git configuration is written), and documentation URLs are validated against a loopback HTTP server, so the tests are
-/// offline. Tests in one class run sequentially, which keeps concurrent <c>dotnet run --file</c> builds of the same app apart.
+/// offline. The file-based app is built once per fixture and executed via its built assembly for every test.
 /// </summary>
-public partial class RepoDigestCharacterizationTest : Test
+public partial class RepoDigestCharacterizationTest : Test, IClassFixture<RepoDigestCharacterizationTest.DigestAppFixture>
 {
     private const string Digest = "skills/git-repo-digest/scripts/digest.cs";
     private const string RepositoryUrl = "https://example.invalid/acme/demo-repo";
+    private readonly DigestAppFixture app;
 
-    public RepoDigestCharacterizationTest(ITestOutputHelper output) : base(output)
+    public RepoDigestCharacterizationTest(DigestAppFixture app, ITestOutputHelper output) : base(output)
     {
+        this.app = app;
     }
 
     [Fact]
@@ -108,7 +110,7 @@ public partial class RepoDigestCharacterizationTest : Test
         ["/Demo.Core"] = "docs"u8.ToArray(),
     });
 
-    private static Task<SkillScriptResult> RunAsync(string workingDirectory, string? fixtureRepository, params string[] arguments)
+    private Task<SkillScriptResult> RunAsync(string workingDirectory, string? fixtureRepository, params string[] arguments)
     {
         var environment = new Dictionary<string, string>
         {
@@ -122,7 +124,42 @@ public partial class RepoDigestCharacterizationTest : Test
             environment["GIT_CONFIG_VALUE_0"] = RepositoryUrl;
         }
 
-        return SkillScript.RunAsync("dotnet", ["run", "--file", SkillScript.Path(Digest), "--", .. arguments], workingDirectory, environment, TestContext.Current.CancellationToken);
+        return SkillScript.RunAsync("dotnet", [app.AssemblyPath, .. arguments], workingDirectory, environment, TestContext.Current.CancellationToken);
+    }
+
+    public sealed class DigestAppFixture : IAsyncLifetime
+    {
+        private readonly TempDirectory artifacts = new();
+
+        public string AssemblyPath { get; private set; } = string.Empty;
+
+        public async ValueTask InitializeAsync()
+        {
+            var sourcePath = SkillScript.Path(Digest);
+            var build = await SkillScript.RunAsync(
+                "dotnet",
+                ["build", sourcePath, "--artifacts-path", artifacts.Path, "--nologo", "-v", "quiet"],
+                SkillScript.RepositoryRoot,
+                new Dictionary<string, string>
+                {
+                    ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
+                    ["DOTNET_NOLOGO"] = "1",
+                },
+                CancellationToken.None);
+            Assert.True(build.ExitCode == 0, $"dotnet build {Digest} failed (exit {build.ExitCode}):\n{build.Stdout}\n{build.Stderr}");
+
+            var assemblyName = Path.GetFileNameWithoutExtension(sourcePath) + ".dll";
+            var runtimeConfigName = Path.GetFileNameWithoutExtension(sourcePath) + ".runtimeconfig.json";
+            var assembly = Directory.EnumerateFiles(artifacts.Path, assemblyName, SearchOption.AllDirectories)
+                .FirstOrDefault(path => File.Exists(Path.Combine(Path.GetDirectoryName(path)!, runtimeConfigName)));
+            AssemblyPath = assembly ?? throw new FileNotFoundException($"Built assembly '{assemblyName}' was not found under '{artifacts.Path}'.");
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            artifacts.Dispose();
+            return ValueTask.CompletedTask;
+        }
     }
 
     private static async Task CreateFixtureRepositoryAsync(string path, string documentationRoot, bool withProduct)
