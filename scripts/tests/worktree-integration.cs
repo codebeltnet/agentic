@@ -233,12 +233,42 @@ static async Task MachineOutput(Fixture f)
     await f.Git(f.Target, "worktree", "add", "--detach", "--", detached, await f.Ref("agent/path"));
     var detachedSource = Source(await f.Inspect(detached + Path.DirectorySeparatorChar));
     Check(detachedSource.GetProperty("branch").ValueKind == JsonValueKind.Null && detachedSource.GetProperty("state").GetProperty("clean").GetBoolean(), "explicit detached paths resolve without inventing a source branch");
-    var command = await f.Tool("inspect", f.Target, "--no-heartbeat");
+    var progressPath = Path.Combine(f.Root, "inspect-progress.json");
+    var command = await f.Tool("inspect", f.Target, "--no-heartbeat", "--progress-file", progressPath);
     using var document = JsonDocument.Parse(command.Output);
     Check(command.Error.Contains("[START]", StringComparison.Ordinal) && command.Error.Contains("[COMPLETE]", StringComparison.Ordinal), "progress is append-only on stderr and stdout is JSON");
-    var invalid = await f.Tool("cleanup-check", f.Target, "--quiet");
+    Check(command.Error.Contains($"progressFile={progressPath}", StringComparison.Ordinal), "start line advertises the progress file path");
+    using (var progress = JsonDocument.Parse(File.ReadAllText(progressPath)))
+    {
+        var root = progress.RootElement;
+        Check(root.GetProperty("schema").GetString() == "codebeltnet/agentic/progress/1", "progress file uses repository progress schema");
+        Check(root.GetProperty("operation").GetString() == "worktree-state:inspect", "progress file records operation name");
+        Check(!string.IsNullOrWhiteSpace(root.GetProperty("operationId").GetString()), "progress file records operation id");
+        Check(root.GetProperty("pid").GetInt32() > 0, "progress file records process id");
+        Check(root.GetProperty("state").GetString() == "succeeded", "progress file records terminal succeeded state");
+        Check(!root.TryGetProperty("staleAfterUtc", out _), "terminal snapshot clears staleAfterUtc");
+        Check(root.GetProperty("outcome").GetProperty("exitCode").GetInt32() == 0, "terminal snapshot records outcome exit code");
+    }
+    var failProgressPath = Path.Combine(f.Root, "fail-progress.json");
+    var invalid = await f.Tool("cleanup-check", f.Target, "--quiet", "--progress-file", failProgressPath);
     using var error = JsonDocument.Parse(invalid.Output);
     Check(invalid.Code == 2 && error.RootElement.TryGetProperty("error", out _) && invalid.Error.Contains("[FAILED]", StringComparison.Ordinal), "verification errors have a distinct exit and JSON outcome");
+    using (var failProgress = JsonDocument.Parse(File.ReadAllText(failProgressPath)))
+    {
+        var root = failProgress.RootElement;
+        Check(root.GetProperty("state").GetString() == "failed" && root.GetProperty("outcome").GetProperty("exitCode").GetInt32() == 2, "failed verification writes terminal failed snapshot");
+    }
+    var foreignFile = Path.Combine(f.Root, "do-not-overwrite.txt");
+    File.WriteAllText(foreignFile, "keep-me");
+    var conflict = await f.Tool("inspect", f.Target, "--quiet", "--progress-file", foreignFile);
+    Check(conflict.Code == 2 && File.ReadAllText(foreignFile) == "keep-me", "progress file refuses to overwrite an existing non-progress file");
+    var defaultRun = await f.Tool("inspect", f.Target, "--no-heartbeat");
+    var marker = "progressFile=";
+    var markerIndex = defaultRun.Error.IndexOf(marker, StringComparison.Ordinal);
+    Check(markerIndex >= 0, "default run advertises generated temp progress file");
+    var defaultProgressPath = defaultRun.Error[(markerIndex + marker.Length)..].Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)[0].Trim();
+    Check(File.Exists(defaultProgressPath), "default temp progress file exists");
+    File.Delete(defaultProgressPath);
 }
 
 static async Task ExecutionBounds(Fixture f)
