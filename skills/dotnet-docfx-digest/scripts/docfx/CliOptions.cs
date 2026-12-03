@@ -33,6 +33,7 @@ internal sealed class Options
     public int? BuildParallelism { get; set; }
     public int? ProcessTimeoutMinutes { get; set; }
     public bool QuietProgress { get; set; }
+    public string? ProgressFilePath { get; set; }
     public string? ExecutionProfile { get; set; }
     public string SampleReferenceMode { get; set; } = "project";
     public List<string> ProjectHints { get; } = new();
@@ -144,6 +145,10 @@ internal static class DocfxCliOptions
                 case "--quiet":
                 case "--no-heartbeat":
                     options.QuietProgress = true;
+                    break;
+                case "--progress-file":
+                    if (!Next(args, ref i, out var pf)) { error = "--progress-file requires a path."; return false; }
+                    options.ProgressFilePath = pf;
                     break;
                 case "--execution-profile":
                     if (!Next(args, ref i, out var ep)) { error = "--execution-profile requires auto, conservative, or high-capacity."; return false; }
@@ -259,6 +264,11 @@ internal static class DocfxCliOptions
                     if (TrySplit(arg, "--execution-profile", out var v10) && IsValidExecutionProfile(v10))
                     {
                         options.ExecutionProfile = v10.ToLowerInvariant();
+                        break;
+                    }
+                    if (TrySplit(arg, "--progress-file", out var v10p) && !string.IsNullOrWhiteSpace(v10p))
+                    {
+                        options.ProgressFilePath = v10p;
                         break;
                     }
                     if (TrySplit(arg, "--project", out var v11) && !string.IsNullOrWhiteSpace(v11))
@@ -439,6 +449,9 @@ internal static class DocfxCliOptions
               --quiet, --no-heartbeat
                                       Suppress start/heartbeat progress chatter on stderr for long-running
                                       child processes while keeping final [✓]/[x] phase markers.
+              --progress-file <path>  Write atomic JSON progress snapshots for work-packet commands
+                                      (operation id, pid, stale time, and terminal outcome). Default:
+                                      temp storage under dotnet-docfx-digest/progress/.
               --build-api-model        Reflection-backed API discovery (opt-in). Default: no-build discovery.
               --changed-only           Validate only files changed according to git (git is read-only and allowed).
               --verify-docfx-build     Run DocFX against a temp copy of the repository (opt-in).

@@ -316,7 +316,7 @@ internal static class DocfxValidator
         using var workProgress = options.WorkQueueRequested
             ? new DocfxWorkProgress(options.Operation,
                 options.UidSelectors.Count + options.ProjectHints.Count == 0 ? "repository" : string.Join(',', options.UidSelectors.Concat(options.ProjectHints)),
-                options.QuietProgress, Console.Error, TimeSpan.FromSeconds(10))
+                options.QuietProgress, Console.Error, TimeSpan.FromSeconds(10), options.ProgressFilePath)
             : null;
         workProgress?.Report("discovering projects, pages, and API");
 
@@ -890,7 +890,7 @@ internal static class DocfxValidator
                 }
                 else
                 {
-                    workProgress.Fail(result.Summary);
+                    workProgress.Fail(result.Summary, result.ExitCode);
                 }
 
                 return result.ExitCode;

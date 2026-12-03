@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using static DocfxBehavioralEvidence;
 using static DocfxConfigLayout;
 
@@ -1304,52 +1305,192 @@ internal static class DocfxNextAction
     }
 }
 
-// Append-only stderr progress for the work queue. Heartbeats run on a timer and state liveness only.
+// Append-only stderr progress and atomic JSON progress snapshots for the work queue.
+// Heartbeats run on a timer and state liveness only.
 internal sealed class DocfxWorkProgress : IDisposable
 {
+    public const string ProgressSchema = "codebeltnet/agentic/progress/1";
+
+    private static readonly JsonSerializerOptions SnapshotJsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
+    private static readonly TimeSpan RunningWriteBudget = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan TerminalWriteBudget = TimeSpan.FromSeconds(5);
+
     private readonly Stopwatch _elapsed = Stopwatch.StartNew();
+    private readonly DateTime _startedUtc = DateTime.UtcNow;
+    private readonly Lock _gate = new();
+    private readonly string _operation;
+    private readonly string _scope;
     private readonly TextWriter _writer;
     private readonly bool _quiet;
-    private readonly Timer? _heartbeat;
-    private volatile string _active = "starting";
+    private readonly TimeSpan _heartbeatInterval;
+    private readonly Timer _heartbeat;
+    private string _active = "starting";
     private bool _finished;
 
+    public string OperationId { get; } = Guid.NewGuid().ToString("N");
+
+    public string ProgressFilePath { get; }
+
     public DocfxWorkProgress(string operation, string scope, bool quiet, TextWriter writer, TimeSpan heartbeatInterval)
+        : this(operation, scope, quiet, writer, heartbeatInterval, progressFilePath: null)
     {
+    }
+
+    public DocfxWorkProgress(string operation, string scope, bool quiet, TextWriter writer, TimeSpan heartbeatInterval, string? progressFilePath)
+    {
+        _operation = operation;
+        _scope = scope;
         _writer = writer;
         _quiet = quiet;
+        _heartbeatInterval = heartbeatInterval > TimeSpan.Zero ? heartbeatInterval : TimeSpan.FromSeconds(10);
+        ProgressFilePath = string.IsNullOrWhiteSpace(progressFilePath)
+            ? Path.Combine(Path.GetTempPath(), "dotnet-docfx-digest", "progress", $"work-packet-{OperationId}.json")
+            : Path.GetFullPath(progressFilePath);
+
+        lock (_gate)
+        {
+            WriteSnapshotLocked("running", "started", outcome: null, RunningWriteBudget);
+        }
+
         if (!quiet)
         {
-            Write("START", $"operation={operation} scope={scope}");
-            _heartbeat = new Timer(_ => Write("HEARTBEAT", $"still {_active}"), null, heartbeatInterval, heartbeatInterval);
+            Write("START", $"operation={operation} scope={scope} progressFile={ProgressFilePath}");
         }
+
+        _heartbeat = new Timer(_ => OnHeartbeat(), null, _heartbeatInterval, _heartbeatInterval);
     }
 
     public void Report(string activity)
     {
-        _active = activity;
+        lock (_gate)
+        {
+            if (_finished)
+            {
+                return;
+            }
+
+            _active = activity;
+            WriteSnapshotLocked("running", activity, outcome: null, RunningWriteBudget);
+        }
+
         if (!_quiet)
         {
             Write("PROGRESS", activity);
         }
     }
 
-    public void Complete(string detail) => Finish("COMPLETE", detail);
+    public void Complete(string detail) => Finish("COMPLETE", "succeeded", (int)ExitCode.Success, detail);
 
-    public void Fail(string detail) => Finish("FAILED", detail);
+    public void Fail(string detail) => Fail(detail, (int)ExitCode.ValidationFailed);
 
-    public void Dispose() => Finish("FAILED", "the command ended before it produced a packet; see its report");
+    public void Fail(string detail, int exitCode) => Finish("FAILED", "failed", exitCode, detail);
 
-    private void Finish(string marker, string detail)
+    public void Dispose() => Finish("FAILED", "failed", (int)ExitCode.InternalError, "the command ended before it produced a packet; see its report");
+
+    private void OnHeartbeat()
     {
-        if (_finished)
+        string active;
+        lock (_gate)
         {
-            return;
+            if (_finished)
+            {
+                return;
+            }
+
+            active = _active;
+            WriteSnapshotLocked("running", "heartbeat", outcome: null, RunningWriteBudget);
         }
 
-        _finished = true;
-        _heartbeat?.Dispose();
+        if (!_quiet)
+        {
+            Write("HEARTBEAT", $"still {active}");
+        }
+    }
+
+    private void Finish(string marker, string state, int exitCode, string detail)
+    {
+        lock (_gate)
+        {
+            if (_finished)
+            {
+                return;
+            }
+
+            _finished = true;
+            _heartbeat.Dispose();
+            WriteSnapshotLocked(state, detail, new { exitCode, summary = detail }, TerminalWriteBudget);
+        }
+
         Write(marker, detail);
+    }
+
+    private void WriteSnapshotLocked(string state, string lastEvent, object? outcome, TimeSpan budget)
+    {
+        var now = DateTime.UtcNow;
+        var elapsedSeconds = Math.Round((now - _startedUtc).TotalSeconds, 1);
+        var snapshot = new
+        {
+            schema = ProgressSchema,
+            operation = $"work-packet:{_operation}",
+            scope = _scope,
+            operationId = OperationId,
+            pid = Environment.ProcessId,
+            state,
+            startedUtc = _startedUtc.ToString("o", CultureInfo.InvariantCulture),
+            updatedUtc = now.ToString("o", CultureInfo.InvariantCulture),
+            staleAfterUtc = state == "running" ? (now + (_heartbeatInterval * 3)).ToString("o", CultureInfo.InvariantCulture) : null,
+            heartbeatSeconds = Math.Round(_heartbeatInterval.TotalSeconds, 3),
+            elapsedSeconds,
+            active = state == "running" ? new[] { new { name = _active, elapsedSeconds } } : Array.Empty<object>(),
+            lastEvent,
+            outcome
+        };
+
+        var text = JsonSerializer.Serialize(snapshot, SnapshotJsonOptions);
+        var temporary = ProgressFilePath + "." + OperationId + ".tmp";
+        var clock = Stopwatch.StartNew();
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                var directory = Path.GetDirectoryName(ProgressFilePath);
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
+
+                File.WriteAllText(temporary, text, new UTF8Encoding(false));
+                File.Move(temporary, ProgressFilePath, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (clock.Elapsed >= budget)
+                {
+                    TryDeleteTemporary(temporary);
+                    Write("WARNING", $"progress file {ProgressFilePath} kept its previous snapshot; writing the {state} snapshot failed: {ex.Message}");
+                    return;
+                }
+
+                Thread.Sleep(Math.Min(50, 5 << Math.Min(attempt, 4)));
+            }
+        }
+    }
+
+    private static void TryDeleteTemporary(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 
     private void Write(string marker, string detail)
