@@ -837,7 +837,7 @@ if ($MetadataOnly) {
 
 if ($Ref -and $Suite -eq 'Worktrees') { throw 'Run -Suite Worktrees from a checkout of the revision under test.' }
 if (-not $Ref -and $Suite -in @('All', 'Worktrees')) {
-    Add-ValidationResult -Results $results -Name 'Git worktree state and cleanup gates pass against real Git repositories' -Group 'Worktrees' -Action {
+    Add-ValidationResult -Results $results -Name 'Git worktree gates and simulated host coordination pass against real Git repositories' -Group 'Worktrees' -Action {
         $skillRoot = 'skills/git-worktree-merge'
         foreach ($pair in @(
             @{ Canonical = 'scripts/eval-runners/windows-owned-process.cs'; Name = 'windows-owned-process.cs' },
@@ -847,22 +847,34 @@ if (-not $Ref -and $Suite -in @('All', 'Worktrees')) {
             $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "$skillRoot/scripts/$($pair.Name)"
             if ($canonical -cne $bundled) { throw "Git worktree verifier process support drifted from '$($pair.Canonical)'." }
         }
+        foreach ($name in @('GitProcess.cs', 'ExecutableResolver.cs', 'windows-owned-process.cs')) {
+            $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "$skillRoot/scripts/$name"
+            $fixture = Get-FileText -RepoRoot $repoRoot -RelativePath "$skillRoot/evals/files/coordination/runtime/$name"
+            if ($fixture -cne $bundled) { throw "Workspace runtime fixture process support drifted from '$name'." }
+        }
 
         . (Join-Path $PSScriptRoot 'file-based-app.ps1')
-        $source = Join-Path $repoRoot "$skillRoot/scripts/worktree-state.cs"
-        $assembly = (Get-FileBasedAppCommand -SourcePath $source).Assembly
         $artifacts = $null
         try {
-            if (-not $assembly) {
-                # The cache can be unavailable with ambient MSBuild configuration. Still build once per suite.
-                $artifacts = [IO.Directory]::CreateTempSubdirectory('agentic-worktree-build-').FullName
-                & dotnet build $source --artifacts-path $artifacts --nologo -v quiet
-                if ($LASTEXITCODE -ne 0) { throw "Git worktree verifier build exited $LASTEXITCODE." }
-                $assembly = Find-FileBasedAppAssembly -Root $artifacts -AssemblyName 'worktree-state.dll'
-                if (-not $assembly) { throw 'Git worktree verifier build did not produce its assembly.' }
+            $assemblies = @{}
+            foreach ($tool in @('scripts/worktree-state.cs', 'evals/files/coordination/runtime/workspace-host.cs')) {
+                $source = Join-Path $repoRoot "$skillRoot/$tool"
+                $assemblyName = [IO.Path]::GetFileNameWithoutExtension($source) + '.dll'
+                $assembly = (Get-FileBasedAppCommand -SourcePath $source).Assembly
+                if (-not $assembly) {
+                    # The cache can be unavailable with ambient MSBuild configuration. Still build each app once per suite.
+                    if (-not $artifacts) { $artifacts = [IO.Directory]::CreateTempSubdirectory('agentic-worktree-build-').FullName }
+                    & dotnet build $source --artifacts-path $artifacts --nologo -v quiet
+                    if ($LASTEXITCODE -ne 0) { throw "$tool build exited $LASTEXITCODE." }
+                    $assembly = Find-FileBasedAppAssembly -Root $artifacts -AssemblyName $assemblyName
+                    if (-not $assembly) { throw "$tool build did not produce $assemblyName." }
+                }
+                $assemblies[$assemblyName] = $assembly
             }
-            & dotnet run --file (Join-Path $PSScriptRoot 'tests/worktree-integration.cs') -- $assembly
+            & dotnet run --file (Join-Path $PSScriptRoot 'tests/worktree-integration.cs') -- $assemblies['worktree-state.dll']
             if ($LASTEXITCODE -ne 0) { throw "Git worktree functional tests exited $LASTEXITCODE." }
+            & dotnet run --file (Join-Path $PSScriptRoot 'tests/worktree-coordination.cs') -- $assemblies['workspace-host.dll'] $assemblies['worktree-state.dll']
+            if ($LASTEXITCODE -ne 0) { throw "Simulated worktree coordination tests exited $LASTEXITCODE." }
         } finally {
             if ($artifacts) { [IO.Directory]::Delete($artifacts, $true) }
         }
