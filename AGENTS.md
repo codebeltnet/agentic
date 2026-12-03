@@ -213,23 +213,26 @@ Never set or override `git user.name`, `git user.email`, or `alias.bot` in the *
 
 ## Git Operations Safeguards
 
-Agents must never commit code changes or push to remote repositories without explicit authorization: either approval for the current request, or a task-scoped grant under [Local Commit Authorization](#local-commit-authorization). A direct commit request that includes `yolo` or `auto` is explicit approval for the current commit request; it authorizes the agent to complete that commit workflow in the same turn after the required checks pass.
+Agents must never commit code changes or push to remote repositories without explicit authorization: either approval for the current request, a task-scoped grant under [Local Commit Authorization](#local-commit-authorization), or `yolo` or `auto` attached to an explicit lifecycle request under [Lifecycle Authorization](#lifecycle-authorization). A direct commit request that includes `yolo` or `auto` is explicit approval for the current commit request; it authorizes the agent to complete that commit workflow in the same turn after the required checks pass.
 
-- **Commits**: Request confirmation from the user before staging and committing code unless the same explicit commit request includes `yolo` or `auto`, or an applicable task-scoped grant covers the commit. In an auto-approved case, present the plan as status information and continue directly to staging and committing; do not ask a second confirmation question or end with a pending plan. Required review, scope, identity, message-validation, and post-commit checks still apply.
+- **Commits**: Request confirmation from the user before staging and committing code unless the same explicit commit request includes `yolo` or `auto`, or an applicable task-scoped grant or lifecycle authorization covers the commit. In an auto-approved case, present the plan as status information and continue directly to staging and committing; do not ask a second confirmation question or end with a pending plan. Required review, scope, identity, message-validation, and post-commit checks still apply.
 - **Remote Operations**: Do not push, pull, fetch, or interact with `origin` or any remote repository without explicit user instruction. Local authorization never reaches remote operations; see [Remote Governance](#remote-governance). An explicit PR request authorizes read-only remote preparation; PR writes follow the PR Skill Routing approval boundary below.
 
-**Why:** Automatic commits can pollute history with incomplete work, debugging code, or unintended changes. Unexpected remote operations can overwrite or lose commits on shared branches. Never treat silence, urgency, or momentum as approval; `yolo` or `auto` counts as approval only when attached to the same explicit commit request. A grant applies only to the scope it states and is never inferred from the task itself.
+**Why:** Automatic commits can pollute history with incomplete work, debugging code, or unintended changes. Unexpected remote operations can overwrite or lose commits on shared branches. Never treat silence, urgency, or momentum as approval; `yolo` or `auto` counts as approval only when attached to the same explicit commit request. A grant applies only to the delivery scope it names and is never extended by inference.
 
 ### Local Commit Authorization
 
-An explicit grant to execute a delegated implementation, orchestration, or worktree merge lifecycle may include the local commits that lifecycle needs, provided the grant names its scope: the task, the worktrees or branches, and the changes it covers. A request only to implement, review, or investigate does not authorize commits by itself. Where a grant covers commits:
+An explicit grant to execute a delegated implementation, orchestration, or worktree merge lifecycle may include the local commits that lifecycle needs. A request only to implement, review, or investigate does not authorize commits by itself.
+
+A grant names its **delivery scope** by a task, feature, delivery, workspace, delegated contribution, or clearly defined set of child worktrees. It never needs to enumerate worktree identifiers, branch names, or changed paths. Within that scope, worktrees, branches, and changed paths may be discovered or created dynamically. The orchestrator ensures that every discovered resource and change belongs to the authorized delivery; unrelated changes remain outside the grant. Where a grant covers commits:
 
 - An implementation agent may commit its assigned and validated changes on its own task branch, within the granted scope.
 - An orchestrator may relay the grant to implementation agents. A relayed grant never exceeds the scope the orchestrator received.
 - An orchestrator may create merge and conflict-resolution commits within the integration scope.
 - No per-commit approval is needed while the grant applies.
-- Commit only the paths in scope. Unrelated changes, including another agent's uncommitted files, stay uncommitted and untouched unless separately authorized.
-- Commit message, attribution, change-scope, identity, and validation requirements still apply. Commit workflows still route through `git-visual-commits`; the grant supplies approval, not the message or scope rules.
+- Commit only changes that belong to the delivery. Unrelated changes, including another agent's uncommitted files, stay uncommitted and untouched unless separately authorized.
+- Commit workflows still route through `git-visual-commits`. Under a grant or lifecycle authorization, that skill runs in auto-approval mode: the authorization supplies the approval, while its classification, validation, identity, and post-commit checks still apply.
+- Merge and conflict-resolution commits are commits. They follow the same message, identity, and post-commit checks and need no separate plan approval once the authorization covers them.
 
 Without an applicable grant, the explicit approval requirement above applies unchanged.
 
@@ -237,7 +240,7 @@ Without an applicable grant, the explicit approval requirement above applies unc
 
 Concurrent agentic development follows a single-writer principle:
 
-- Give each concurrent implementation agent its own Git worktree and task branch. Multiple agent sessions sharing one worktree are not implementation isolation.
+- Give each concurrent implementation agent its own Git worktree and task branch, created within the delivery scope when needed. Multiple agent sessions sharing one worktree are not implementation isolation.
 - The designated orchestrator owns the integration worktree during integration. Before any merge or other mutating integration operation, coordinate exclusive write ownership of that worktree, then revalidate its state immediately before mutating it.
 - Never silently stash, commit, discard, or overwrite another agent's outstanding changes. Report a conflicting change to its owner and coordinate.
 - Coordinate directly with other agents through available native capabilities. Route routine coordination through agents rather than back to the user; involve the user only for decisions outside the grant or for remote or destructive actions.
@@ -247,9 +250,9 @@ Concurrent agentic development follows a single-writer principle:
 
 ### Lifecycle Authorization
 
-When explicitly authorized to execute a complete worktree merge lifecycle, agents may perform the scoped coordination, commits, merges, conflict resolution, validation, and safe cleanup without requesting redundant approval. That authorization covers only the named scope.
+A complete worktree merge or orchestration lifecycle may be authorized in either of two ways: by a grant that names its delivery scope, or by `yolo` or `auto` attached to an explicit lifecycle request, such as `/git-worktree-merge Fix docfx progress ledger yolo` or `/git-worktree-merge all children auto`. Bare `yolo` or `auto` does not start a lifecycle. Either way, the authorization covers the scoped local operations the lifecycle needs: agent coordination, implementation finalization, local commits, merges, conflict resolution, validation, and safe cleanup. Covered operations proceed without redundant approval. The orchestrator may relay the authorization to participating implementation agents within the same delivery scope.
 
-Cleanup proceeds only after verifying ownership, that the worktree is inactive, that its working directory is clean, that integration succeeded, and that functional validation passed. Never force-delete worktrees or branches, discard outstanding work, or remove unrelated resources. Commits made in any worktree use the global Git identity; never set local identity config there either (see [Git Identity](#git-identity)).
+Lifecycle authorization never bypasses review, validation, ownership, integration, or cleanup safety gates. An unresolved gate is reported as a blocker, not passed over. Cleanup proceeds only after verifying ownership, that the worktree is inactive, that its working directory is clean, that integration succeeded, and that functional validation passed. Never force-delete worktrees or branches, discard outstanding work, or remove unrelated resources. Lifecycle authorization, including `yolo` and `auto`, never implicitly authorizes force deletion, other destructive operations, remote interaction, protected-branch modification, PR publication, releases, or deployment; those need their own explicit authorization under [Remote Governance](#remote-governance). Commits made in any worktree use the global Git identity; never set local identity config there either (see [Git Identity](#git-identity)).
 
 ### Remote Governance
 
@@ -261,7 +264,7 @@ Local development authorization never implicitly authorizes:
 - Publishing releases.
 - Deploying software.
 
-Our PR-based Scaled Trunk-Based Development practice and its remote publication approvals stay in force. Integration into shared or protected branches follows the PR route.
+Our PR-based Scaled Trunk-Based Development practice and its remote publication approvals stay in force. Integration into shared or protected branches follows the PR route. Task-scoped grants and lifecycle `yolo` or `auto` never change this list.
 
 ### Commit Skill Routing
 
@@ -275,7 +278,7 @@ When the user asks to create, open, make, or refresh a GitHub pull request, invo
 
 ### Worktree Merge Skill Routing
 
-When the user asks to merge contributions from Git worktrees or agent sessions into a feature branch, invoke `git-worktree-merge`. The workflow covers discovery, coordination, readiness, dependency ordering, conflict resolution, integrated validation, scoped cleanup, and reporting. Apply the commit, lifecycle, and PR safeguards above. A grant covering the full merge lifecycle is the authorization described under [Lifecycle Authorization](#lifecycle-authorization). `/git-worktree-merge` can force selection where supported.
+When the user asks to merge contributions from Git worktrees or agent sessions into a feature branch, invoke `git-worktree-merge`. The workflow covers discovery, coordination, readiness, dependency ordering, conflict resolution, integrated validation, scoped cleanup, and reporting. Apply the commit, lifecycle, and PR safeguards above. A grant naming a delivery scope, or `yolo` or `auto` attached to the explicit lifecycle request, is the authorization described under [Lifecycle Authorization](#lifecycle-authorization). `/git-worktree-merge` can force selection where supported.
 
 ## Skill Creation
 
