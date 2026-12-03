@@ -311,6 +311,12 @@ internal static class DocfxValidator
 
     private static int Validate(Options options)
     {
+        if (options.WorkQueueRequested && DocfxWorkProgress.FindProgressFileConflict(options) is { } conflict)
+        {
+            Console.Error.WriteLine($"[FAILED] work-packet {conflict}");
+            return (int)ExitCode.InvalidArguments;
+        }
+
         var report = new Report { Script = ScriptId };
         var phaseTimer = new Stopwatch();
         using var workProgress = options.WorkQueueRequested

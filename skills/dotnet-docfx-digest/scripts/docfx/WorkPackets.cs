@@ -1365,6 +1365,58 @@ internal sealed class DocfxWorkProgress : IDisposable
         _heartbeat = new Timer(_ => OnHeartbeat(), null, _heartbeatInterval, _heartbeatInterval);
     }
 
+    // The first snapshot is written before the queue reads anything, so an overlap must be found earlier.
+    public static string? FindProgressFileConflict(Options options)
+    {
+        if (string.IsNullOrWhiteSpace(options.ProgressFilePath))
+        {
+            return null;
+        }
+
+        var progressPath = Path.GetFullPath(options.ProgressFilePath);
+        var repoRoot = Path.GetFullPath(string.IsNullOrWhiteSpace(options.RepoRoot) ? "." : options.RepoRoot);
+        var ledger = options.BehavioralLedgerPath == DocfxWorkPackets.AutoLedger ? null : options.BehavioralLedgerPath;
+        foreach (var (name, path) in new[] { ("--behavioral-ledger", ledger), ("--record-reviews", options.RecordReviewsPath) })
+        {
+            if (!string.IsNullOrWhiteSpace(path) && PathsEqual(progressPath, Path.GetFullPath(path, repoRoot)))
+            {
+                return $"--progress-file '{progressPath}' is also the {name} file. Choose a separate --progress-file path; nothing was written.";
+            }
+        }
+
+        // The automatic ledger path is not known yet, and a link can give one file two paths. Replacing only earlier
+        // progress snapshots protects the recorded reviews in both cases.
+        return IsReplaceable(progressPath)
+            ? null
+            : $"--progress-file '{progressPath}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.";
+    }
+
+    private static bool IsReplaceable(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.Length == 0)
+            {
+                return true;
+            }
+
+            using var document = JsonDocument.Parse(stream);
+            return document.RootElement.ValueKind == JsonValueKind.Object &&
+                   document.RootElement.TryGetProperty("schema", out var schema) &&
+                   schema.ValueKind == JsonValueKind.String &&
+                   schema.GetString() == ProgressSchema;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return false;
+        }
+    }
+
     public void Report(string activity)
     {
         lock (_gate)

@@ -451,7 +451,8 @@ internal static class DocfxCliOptions
                                       child processes while keeping final [✓]/[x] phase markers.
               --progress-file <path>  Write atomic JSON progress snapshots for work-packet commands
                                       (operation id, pid, stale time, and terminal outcome). Default:
-                                      temp storage under dotnet-docfx-digest/progress/.
+                                      temp storage under dotnet-docfx-digest/progress/. Must not be the
+                                      ledger or review file; only an earlier snapshot is replaced.
               --build-api-model        Reflection-backed API discovery (opt-in). Default: no-build discovery.
               --changed-only           Validate only files changed according to git (git is read-only and allowed).
               --verify-docfx-build     Run DocFX against a temp copy of the repository (opt-in).
