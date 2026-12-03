@@ -23,7 +23,9 @@ internal static class RunActionDeliverableCliTests
         {
             FirstRunFailureAndResume(h, Path.Combine(root, "first-run"), Path.Combine(root, "clone"));
             UidScopeKeepsOtherEntries(h, Path.Combine(root, "uid"));
+            UidExampleScopeIgnoresSiblingStaleAssociation(h, Path.Combine(root, "uid-sibling"));
             ExistingTemplateIsReused(h, Path.Combine(root, "template"));
+            TemplateOutsideDocfxFolderIsReused(h, Path.Combine(root, "repo-template"));
             RootWorkspace(h, Path.Combine(root, "root-workspace"));
             ManagedBlockIsRefreshed(h, Path.Combine(root, "agents"), BuildAgents(h, Path.Combine(root, "agents-build")));
         }
@@ -234,6 +236,80 @@ internal static class RunActionDeliverableCliTests
         h.Equal("", RunActionCodes(report), "the scoped delivery is complete");
     }
 
+    private static void UidExampleScopeIgnoresSiblingStaleAssociation(DocfxTestHost h, string repo)
+    {
+        CreateRepository(repo);
+        Write(repo, FirstPage, """
+            ---
+            uid: Acme.P00.Box00
+            example:
+            - *content
+            ---
+            The following program creates a `Box00`, reads `3`, and prints the value to standard output.
+
+            ```csharp
+            // Program.cs
+            using System;
+            using Acme.P00;
+
+            var box = new Box00();
+            Console.WriteLine($"Value={box.Read(3)}");
+            ```
+
+            A second example reads `7` from `Box00`.
+
+            ```csharp
+            // Program.cs
+            using System;
+            using Acme.P00;
+
+            var box = new Box00();
+            Console.WriteLine($"Value={box.Read(7)}");
+            ```
+            """);
+        var pageText = File.ReadAllText(Full(repo, FirstPage)).Replace("\r\n", "\n", StringComparison.Ordinal);
+        var firstStart = pageText.IndexOf("```csharp\n", StringComparison.Ordinal) + "```csharp\n".Length;
+        var firstCode = pageText[firstStart..pageText.IndexOf("\n```", firstStart, StringComparison.Ordinal)];
+        var secondStart = pageText.IndexOf("```csharp\n", firstStart, StringComparison.Ordinal) + "```csharp\n".Length;
+        var secondCode = pageText[secondStart..pageText.IndexOf("\n```", secondStart, StringComparison.Ordinal)];
+        var box01Page = File.ReadAllText(Full(repo, ".docfx/api/types/Acme.P00.Box01.md")).Replace("\r\n", "\n", StringComparison.Ordinal);
+        var box01Start = box01Page.IndexOf("```csharp\n", StringComparison.Ordinal) + "```csharp\n".Length;
+        var box01Code = box01Page[box01Start..box01Page.IndexOf("\n```", box01Start, StringComparison.Ordinal)];
+        File.WriteAllText(Full(repo, Settings), new JsonObject
+        {
+            ["examples"] = new JsonArray(
+                Recipe("Acme.P00.Box00", 1, firstCode, "1.0.0"),
+                Recipe("Acme.P00.Box00", 2, secondCode, "1.0.0"),
+                Recipe("Acme.P00.Box01", 1, box01Code, "1.0.0"))
+        }.ToJsonString());
+        Commit(repo);
+        var enriched = Generate(repo);
+        h.Equal(0, enriched.ExitCode, "both examples on the page are enriched: " + enriched.StdErr + enriched.StdOut);
+        Commit(repo);
+
+        // Corrupt only the second example's association link on the shared page.
+        var enrichedPage = File.ReadAllText(Full(repo, FirstPage));
+        var secondAttr = enrichedPage.LastIndexOf("data-example-id=\"", StringComparison.Ordinal);
+        var secondValueStart = secondAttr + "data-example-id=\"".Length;
+        var secondValueEnd = enrichedPage.IndexOf('"', secondValueStart);
+        var staleId = "deadbeefdeadbeefdeadbeef";
+        var mutated = enrichedPage[..secondValueStart] + staleId + enrichedPage[secondValueEnd..];
+        File.WriteAllText(Full(repo, FirstPage), mutated);
+
+        // Scoped generation for #1 preserves #2, so #1 validation must not fail on #2's stale link.
+        var scopedGen = Generate(repo, "--uid=Acme.P00.Box00#1");
+        h.Equal(0, scopedGen.ExitCode, "scoped generation for #1 succeeds: " + scopedGen.StdErr + scopedGen.StdOut);
+        var scopedFirst = Validate(h, repo, [.. Csrun, "--uid", "Acme.P00.Box00#1"]);
+        h.Equal("", Paths(scopedFirst, "RUN_ACTION_ASSOCIATION_STALE"), "scoped #1 validation ignores sibling #2 stale link");
+        h.Equal("", RunActionCodes(scopedFirst), "scoped #1 delivery has no run-action errors");
+
+        // Selecting #2 or the whole type must still report #2's stale link.
+        h.Equal(FirstPage, Paths(Validate(h, repo, [.. Csrun, "--uid", "Acme.P00.Box00#2"]), "RUN_ACTION_ASSOCIATION_STALE"),
+            "scoped #2 validation reports its own stale link");
+        h.Equal(FirstPage, Paths(Validate(h, repo, [.. Csrun, "--uid", "Acme.P00.Box00"]), "RUN_ACTION_ASSOCIATION_STALE"),
+            "whole-type validation reports #2 stale link");
+    }
+
     // 5. The toolbar goes into the consumer's own template when it already has a main.js.
     private static void ExistingTemplateIsReused(DocfxTestHost h, string repo)
     {
@@ -248,6 +324,23 @@ internal static class RunActionDeliverableCliTests
         h.Equal("", RunActionCodes(report), "the configured template is complete");
         Write(repo, ".docfx/templates/modern/public/main.js", "import './run-actions.js';\n");
         h.Equal(".docfx/templates/modern/public/main.js", Paths(Validate(h, repo), Interim), "an overlay nobody configured is scratch");
+    }
+
+    private static void TemplateOutsideDocfxFolderIsReused(DocfxTestHost h, string repo)
+    {
+        CreateRepository(repo, "../templates/brand");
+        Write(repo, "templates/brand/public/main.js", "export default { start() {} };\n");
+        Commit(repo);
+        WriteSettings(repo, "Box00", "Box01");
+        h.Equal(0, Generate(repo).ExitCode, "generation reuses a template outside .docfx within the repo");
+        h.True(File.Exists(Full(repo, "templates/brand/public/run-actions.js")), "the toolbar joins the repo-level template");
+        var report = Validate(h, repo, Csrun);
+        h.Equal("", Paths(report, Interim), "repo-level template assets are accepted");
+        h.Equal("", RunActionCodes(report), "the repo-level template satisfies repair-csrun");
+
+        File.Delete(Full(repo, "templates/brand/public/run-actions.js"));
+        h.Equal("templates/brand/public/run-actions.js", Paths(Validate(h, repo, Csrun), "RUN_ACTION_SOURCE_MISSING"),
+            "missing toolbar in the repo-level template is reported at its real path");
     }
 
     private static void RootWorkspace(DocfxTestHost h, string repo)
@@ -386,23 +479,25 @@ internal static class RunActionDeliverableCliTests
             var page = File.ReadAllText(Full(repo, $".docfx/api/types/Acme.P00.{type}.md"));
             var start = page.IndexOf("```csharp\n", StringComparison.Ordinal) + "```csharp\n".Length;
             var code = page[start..page.IndexOf("\n```", start, StringComparison.Ordinal)];
-            return (JsonNode)new JsonObject
-            {
-                ["uid"] = $"Acme.P00.{type}",
-                ["exampleId"] = $"Acme.P00.{type}#1",
-                ["fenceOrdinal"] = 1,
-                ["sourceSha256"] = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(code))),
-                ["manifest"] = new JsonObject
-                {
-                    ["schemaVersion"] = 1,
-                    ["mode"] = "console",
-                    ["framework"] = "net10.0",
-                    ["dependsOn"] = new JsonArray($"Acme.P00@{version}")
-                }
-            };
+            return Recipe($"Acme.P00.{type}", 1, code, version);
         }).ToArray();
         File.WriteAllText(Full(repo, Settings), new JsonObject { ["examples"] = new JsonArray(recipes) }.ToJsonString());
     }
+
+    private static JsonNode Recipe(string uid, int ordinal, string code, string version) => new JsonObject
+    {
+        ["uid"] = uid,
+        ["exampleId"] = $"{uid}#{ordinal}",
+        ["fenceOrdinal"] = ordinal,
+        ["sourceSha256"] = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(code))),
+        ["manifest"] = new JsonObject
+        {
+            ["schemaVersion"] = 1,
+            ["mode"] = "console",
+            ["framework"] = "net10.0",
+            ["dependsOn"] = new JsonArray($"Acme.P00@{version}")
+        }
+    };
 
     private static string Entry(string repo, string type) =>
         JsonNode.Parse(File.ReadAllText(Full(repo, Manifest)))!["examples"]!.AsArray().Single(e => Text(e!, "uid") == $"Acme.P00.{type}")!.ToJsonString();

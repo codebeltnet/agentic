@@ -133,13 +133,22 @@ internal static class WorkPacketCliTests
         var console = Invoke(h, repo, "--operation", "repair", "--quiet");
         h.Contains("[next] work-remaining", console.StdOut, "the console report names the next action");
 
-        var first = Invoke(h, repo, [.. queue, "--next-packet"]);
+        var progressFile = Path.Combine(repo, "..", "loop-session", "progress.json");
+        var first = Invoke(h, repo, [.. queue, "--next-packet", "--progress-file", progressFile]);
         h.Equal(0, first.ExitCode, "issuing work succeeds: " + first.StdErr);
         h.Equal("review", Text(first.Json, "phase"), "the queue starts with reviews");
         h.True(first.Json["commands"]!["finalGate"] is null, "active review packets do not advertise the expensive final gate");
         h.Contains("[START]", first.StdErr, "progress starts on stderr");
         h.Contains("[COMPLETE]", first.StdErr, "progress ends on stderr");
         h.Equal(6, Number(first.Json, "examples"), "the whole repository is in scope");
+        h.True(File.Exists(progressFile), "work-packet command writes an atomic JSON progress file");
+        var progressDoc = JsonNode.Parse(File.ReadAllText(progressFile))!.AsObject();
+        h.Equal("codebeltnet/agentic/progress/1", Text(progressDoc, "schema"), "CLI progress file uses repository progress schema");
+        h.Equal("succeeded", Text(progressDoc, "state"), "CLI progress file records terminal succeeded state");
+        h.True(progressDoc["pid"]!.GetValue<int>() > 0, "CLI progress file records pid");
+        h.True(!string.IsNullOrWhiteSpace(Text(progressDoc, "operationId")), "CLI progress file records operationId");
+        h.True(progressDoc["staleAfterUtc"] is null, "CLI terminal progress file clears staleAfterUtc");
+        h.Equal(0, progressDoc["outcome"]!["exitCode"]!.GetValue<int>(), "CLI terminal progress file records exitCode");
 
         var quiet = Invoke(h, repo, [.. queue, "--next-packet", "--quiet"]);
         h.False(quiet.StdErr.Contains("[START]", StringComparison.Ordinal), "--quiet removes the start line");

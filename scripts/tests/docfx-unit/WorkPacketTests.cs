@@ -27,7 +27,8 @@ internal static class WorkPacketTests
             PartialRepairReconcilesBeforeFinalVerification(h, root);
             LargeInventoryDrainsCompletely(h, root);
             AutoLedgerPathsAreScopeSpecific(h, root);
-            ProgressIsAppendOnlyAndHeartbeats(h);
+            ProgressIsAppendOnlyAndHeartbeats(h, root);
+            CommandQuotingHandlesApostrophes(h);
             CommandLineContract(h);
         }
         finally
@@ -763,10 +764,25 @@ internal static class WorkPacketTests
             "otherwise the ledger lives in a repository-specific temp directory");
     }
 
-    private static void ProgressIsAppendOnlyAndHeartbeats(DocfxTestHost h)
+    private static void ProgressIsAppendOnlyAndHeartbeats(DocfxTestHost h, string root)
     {
         var writer = new StringWriter();
-        var progress = h.New(h.Type("DocfxWorkProgress"), "repair", "repository", false, writer, TimeSpan.FromMilliseconds(50));
+        var progressPath = Path.Combine(root, "progress", "run.json");
+        var progress = h.New(h.Type("DocfxWorkProgress"), "repair", "repository", false, writer, TimeSpan.FromMilliseconds(50), progressPath);
+        var operationId = h.Get<string>(progress, "OperationId");
+        h.True(!string.IsNullOrWhiteSpace(operationId), "progress exposes an operationId");
+        h.Equal(Path.GetFullPath(progressPath), h.Get<string>(progress, "ProgressFilePath"), "progress records the requested progress file path");
+        h.True(File.Exists(progressPath), "progress file is written immediately at start");
+
+        var runningDoc = JsonNode.Parse(File.ReadAllText(progressPath))!.AsObject();
+        h.Equal("codebeltnet/agentic/progress/1", Text(runningDoc, "schema"), "progress schema matches repository contract");
+        h.Equal(operationId, Text(runningDoc, "operationId"), "running snapshot carries operationId");
+        h.Equal(Environment.ProcessId, runningDoc["pid"]!.GetValue<int>(), "running snapshot carries pid");
+        h.Equal("running", Text(runningDoc, "state"), "initial state is running");
+        h.True(runningDoc["staleAfterUtc"] is not null, "running snapshot includes staleAfterUtc");
+        h.True(runningDoc["outcome"] is null, "running snapshot omits outcome");
+
+        h.InvokeInstance(progress, "Report", "scanning examples");
         var deadline = Stopwatch.StartNew();
         while (deadline.Elapsed < TimeSpan.FromSeconds(10))
         {
@@ -795,15 +811,61 @@ internal static class WorkPacketTests
             h.Contains(marker, text, "progress lines");
         }
 
+        h.Contains($"progressFile={Path.GetFullPath(progressPath)}", text, "start line announces progress file path");
         h.False(text.Contains("[FAILED]", StringComparison.Ordinal), "only one terminal line is written");
         h.False(text.Replace("\r\n", "\n").Contains('\r') || text.Contains('\u001b'), "progress is plain append-only text");
 
+        var completeDoc = JsonNode.Parse(File.ReadAllText(progressPath))!.AsObject();
+        h.Equal(operationId, Text(completeDoc, "operationId"), "terminal snapshot keeps operationId");
+        h.Equal("succeeded", Text(completeDoc, "state"), "completed state is succeeded");
+        h.True(completeDoc["staleAfterUtc"] is null, "terminal snapshot clears staleAfterUtc");
+        h.Equal(0, completeDoc["outcome"]!["exitCode"]!.GetValue<int>(), "completed outcome records exitCode 0");
+        h.Equal("done", Text(completeDoc["outcome"]!, "summary"), "completed outcome records summary");
+        h.Equal(0, Directory.GetFiles(Path.GetDirectoryName(progressPath)!, "*.tmp").Length, "atomic writes leave no temp files");
+
         var quiet = new StringWriter();
-        var quietProgress = h.New(h.Type("DocfxWorkProgress"), "repair", "repository", true, quiet, TimeSpan.FromMilliseconds(5));
+        var quietProgressPath = Path.Combine(root, "progress", "quiet.json");
+        var quietProgress = h.New(h.Type("DocfxWorkProgress"), "repair", "repository", true, quiet, TimeSpan.FromMilliseconds(5), quietProgressPath);
         h.InvokeInstance(quietProgress, "Report", "working");
         ((IDisposable)quietProgress).Dispose();
         h.Equal(1, quiet.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Length, "--quiet keeps only the terminal line");
         h.Contains("[FAILED]", quiet.ToString(), "an unfinished command reports failure");
+        var failedDoc = JsonNode.Parse(File.ReadAllText(quietProgressPath))!.AsObject();
+        h.Equal("failed", Text(failedDoc, "state"), "disposed unfinished progress records failed state");
+        h.True(failedDoc["staleAfterUtc"] is null, "failed snapshot clears staleAfterUtc");
+        h.True(failedDoc["outcome"]!["exitCode"]!.GetValue<int>() != 0, "failed outcome records non-zero exitCode");
+    }
+
+    private static void CommandQuotingHandlesApostrophes(DocfxTestHost h)
+    {
+        var commandsType = h.Type("DocfxWorkCommands");
+        var quotePlatform = commandsType.GetMethod("Quote", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public, [typeof(string), typeof(bool)])!;
+
+        string Quote(string arg, bool powerShell) => (string)quotePlatform.Invoke(null, [arg, powerShell])!;
+
+        // Paths with apostrophes only use double quotes so the same command works in both PowerShell and POSIX shells.
+        h.Equal("\"/home/O'Brien/repo\"", Quote("/home/O'Brien/repo", powerShell: false), "POSIX apostrophe path is safely quoted");
+        h.Equal("\"/home/O'Brien/repo\"", Quote("/home/O'Brien/repo", powerShell: true), "PowerShell apostrophe path is safely quoted");
+        h.Equal("'Demo.Box`1#1'", Quote("Demo.Box`1#1", powerShell: true), "UIDs with backticks stay single-quoted");
+        h.Equal("'/home/O''Brien/$work'", Quote("/home/O'Brien/$work", powerShell: true), "PowerShell escapes embedded single quotes when double quotes are unsafe");
+        h.Equal("'/home/O'\\''Brien/$work'", Quote("/home/O'Brien/$work", powerShell: false), "POSIX escapes embedded single quotes when double quotes are unsafe");
+
+        var options = h.New(h.Type("Options"));
+        h.Set(options, "Operation", "repair");
+        var repo = Path.Combine(Path.GetTempPath(), "O'Brien", "repo");
+        var ledger = Path.Combine(repo, ".bot", "ledger.json");
+        var review = Path.Combine(repo, ".bot", "reviews.json");
+        var shellRepo = Path.GetFullPath(repo).Replace('\\', '/');
+        foreach (var command in new[]
+                 {
+                     (string)h.InvokeStatic(commandsType, "NextPacket", options, repo, ledger)!,
+                     (string)h.InvokeStatic(commandsType, "RecordReviews", options, repo, ledger, review)!,
+                     (string)h.InvokeStatic(commandsType, "FinalGate", options, repo, ledger)!
+                 })
+        {
+            h.Contains($"\"{shellRepo}\"", command, "command quotes apostrophe repo path safely");
+            h.False(command.Contains($"'{shellRepo}'", StringComparison.Ordinal), "command never emits unescaped single quotes");
+        }
     }
 
     private static void CommandLineContract(DocfxTestHost h)
@@ -818,10 +880,13 @@ internal static class WorkPacketTests
             return (ok, values[1]!, values[2] as string ?? string.Empty);
         }
 
-        var parsed = Parse("--next-packet", "--packet-size", "7");
+        var parsed = Parse("--next-packet", "--packet-size", "7", "--progress-file", "progress.json");
         h.True(parsed.Ok, "--next-packet parses: " + parsed.Error);
         h.Equal("repair", h.Get<string>(parsed.Options, "Operation"), "the work queue defaults to repair");
         h.True(h.Get<bool>(parsed.Options, "Json"), "the work queue always prints JSON");
+        h.Equal("progress.json", h.Get<string>(parsed.Options, "ProgressFilePath"), "--progress-file is parsed");
+        h.True(Parse("--next-packet", "--progress-file=inline.json").Ok, "--progress-file=value parses");
+        h.False(Parse("--next-packet", "--progress-file").Ok, "--progress-file requires a path");
         h.True(Parse("--operation", "audit", "--record-reviews", "r.json").Ok, "audits use the same queue");
         h.True(Parse("--operation", "repair", "--consumer-apis", "Demo.Type#1").Ok, "the consumer APIs of one example can be listed");
         foreach (var rejected in new[]
