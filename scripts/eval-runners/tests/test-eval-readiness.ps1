@@ -37,6 +37,22 @@ try {
     $globalTools = [IO.Path]::Combine($homePath, '.dotnet', 'tools')
     Assert-ReadyTest ($globalTools -in ($environment['PATH'] -split [IO.Path]::PathSeparator)) 'Isolated global tools must be discoverable through the child process PATH.'
 
+    # A directory that holds both commands must not shadow an earlier dotnet.
+    $previousPath = $env:PATH
+    try {
+        $firstBin, $sharedBin = 'first-bin', 'shared-bin' | ForEach-Object { (New-Item -ItemType Directory -Path (Join-Path $root $_)).FullName }
+        $extension = if ($IsWindows) { '.cmd' } else { '' }
+        foreach ($file in (Join-Path $firstBin "dotnet$extension"), (Join-Path $sharedBin "dotnet$extension"), (Join-Path $sharedBin "pwsh$extension")) {
+            [IO.File]::WriteAllText($file, '')
+            if (-not $IsWindows) { & chmod '+x' $file }
+        }
+        $env:PATH = $firstBin, $sharedBin, $previousPath -join [IO.Path]::PathSeparator
+        $ordered = New-RunnerShellEnvironment -Run $run
+        $isolatedPath = @($ordered['PATH'] -split [IO.Path]::PathSeparator)
+        Assert-ReadyTest ($isolatedPath.IndexOf($firstBin) -ge 0 -and $isolatedPath.IndexOf($firstBin) -lt $isolatedPath.IndexOf($sharedBin)) 'The isolated PATH must keep the host PATH order.'
+        Assert-ReadyTest ($ordered['DOTNET_ROOT'] -ceq $firstBin) 'DOTNET_ROOT must match the dotnet selected by the isolated PATH.'
+    } finally { $env:PATH = $previousPath }
+
     # Load only the job functions so the validator's suite dispatcher does not run.
     $tokens = $null
     $parseErrors = $null

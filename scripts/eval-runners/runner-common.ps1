@@ -1865,11 +1865,12 @@ function New-RunnerShellEnvironment {
     $pathDirectories = @($toolPath, [IO.Path]::Combine($Run.HomeDirectoryPath, '.dotnet', 'tools'))
     $requirements = Get-JsonProperty -Object (Get-JsonProperty -Object $Run -Name 'Contract') -Name 'prerequisites'
     $commands = @('pwsh', 'git', 'rg', 'dotnet', 'node') + @(Get-JsonProperty -Object $requirements -Name 'executables' -Default @() | ForEach-Object { [string]$_ })
+    $commandDirectories = @()
     foreach ($command in ($commands | Select-Object -Unique)) {
         if ($command -notmatch '^[A-Za-z0-9][A-Za-z0-9._+-]*$') { throw "Invalid evaluation executable name '$command'." }
         $application = Get-Command -Name $command -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($null -ne $application) {
-            $pathDirectories += Split-Path -Parent $application.Source
+            $commandDirectories += Split-Path -Parent $application.Source
             if ($command -eq 'dotnet') {
                 $dotnet = [IO.FileInfo]::new($application.Source)
                 $target = $dotnet.ResolveLinkTarget($true)
@@ -1877,6 +1878,14 @@ function New-RunnerShellEnvironment {
             }
         }
     }
+    # Keep the host PATH order. Lookup order would let a directory found for one
+    # command (pwsh in /usr/bin) shadow the selected copy of another (dotnet).
+    $hostPath = @($env:PATH -split [IO.Path]::PathSeparator | ForEach-Object { [IO.Path]::TrimEndingDirectorySeparator($_) })
+    $pathDirectories += @($commandDirectories | Select-Object -Unique | Sort-Object -Stable {
+        $directory = [IO.Path]::TrimEndingDirectorySeparator($_)
+        for ($index = 0; $index -lt $hostPath.Count -and $hostPath[$index] -ne $directory; $index++) { }
+        $index
+    })
     if ($IsWindows) {
         $windows = [Environment]::GetFolderPath([Environment+SpecialFolder]::Windows)
         $system = [Environment]::SystemDirectory
