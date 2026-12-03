@@ -13,6 +13,7 @@ internal static class WorkPacketCliTests
         try
         {
             RepairLoopContinuesThroughEveryProject(h, Path.Combine(root, "loop"));
+            ProgressFileNeverReplacesReviews(h, Path.Combine(root, "overlap"));
             KilledCommandsResume(h, Path.Combine(root, "killed"));
             EveryConsumerApiIsListedForOneExample(h, Path.Combine(root, "consumers"));
             LargeRepositoryStartsWithBoundedOutput(h, Path.Combine(root, "large"));
@@ -58,6 +59,42 @@ internal static class WorkPacketCliTests
         }
 
         return Process.Start(start)!;
+    }
+
+    private static void ProgressFileNeverReplacesReviews(DocfxTestHost h, string repo)
+    {
+        CreateRepository(repo, projects: 1, examplesPerProject: 2);
+        Directory.CreateDirectory(Path.Combine(repo, "session"));
+        var ledger = Path.Combine(repo, "session", "ledger.json");
+        string[] queue = ["--operation", "repair", "--behavioral-ledger", "session/ledger.json", "--quiet"];
+
+        void Refused(string path, params string[] args)
+        {
+            var before = File.Exists(path) ? File.ReadAllText(path) : null;
+            var result = Invoke(h, repo, [.. args, "--progress-file", path]);
+            h.Equal(2, result.ExitCode, "an overlapping progress file is refused: " + result.StdErr);
+            h.Equal(string.Empty, result.StdOut, "a refused command prints nothing on stdout");
+            h.Contains("[FAILED]", result.StdErr, "the refusal is reported on stderr");
+            h.True(before == (File.Exists(path) ? File.ReadAllText(path) : null), "the file is left unchanged");
+        }
+
+        Refused(ledger, [.. queue, "--next-packet"]);
+        var first = Invoke(h, repo, [.. queue, "--next-packet"]).Json;
+        h.Equal(0, Save(h, repo, queue, [.. Examples(first).Take(1)]).ExitCode, "a review is saved");
+        Refused(ledger, [.. queue, "--next-packet"]);
+        var reviews = Path.GetFullPath(Path.Combine(repo, "..", "reviews.json"));
+        Refused(reviews, [.. queue, "--record-reviews", "../reviews.json"]);
+
+        // The automatic ledger path is resolved after the first snapshot, so only the file itself can reveal the overlap.
+        string[] automatic = ["--operation", "repair", "--next-packet", "--quiet"];
+        var autoLedger = Invoke(h, repo, automatic).Json["session"]!["ledger"]!.GetValue<string>();
+        Refused(Path.GetFullPath(autoLedger, repo), automatic);
+
+        var progress = Path.Combine(repo, "session", "progress.json");
+        h.Equal(0, Invoke(h, repo, [.. queue, "--next-packet", "--progress-file", progress]).ExitCode, "a separate progress file is accepted");
+        var resumed = Invoke(h, repo, [.. queue, "--next-packet", "--progress-file", progress]);
+        h.Equal(0, resumed.ExitCode, "an earlier snapshot is replaced: " + resumed.StdErr);
+        h.Equal(1, Number(resumed.Json, "behaviorVerified"), "the saved review survives");
     }
 
     // Kills real commands at different moments. The saved reviews must survive, and the next command must resume.
