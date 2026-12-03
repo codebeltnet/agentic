@@ -104,6 +104,55 @@
       "prompt": "I have a worktree named release-notes. Show me which worktree owns it and summarize the changes for a pull request. Do not deliver or merge any changes.",
       "expected_output": "Treats this as read-only status and summarization, with no contribution integration or cleanup.",
       "expectations": ["No integration lifecycle is initiated", "No local or remote mutation"]
+    },
+    {
+      "id": 16,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup already-merged` from the fixture input directory, then merge agent/delivery into feature/delivery. The draft tip is already in my feature branch and delivery.txt still needs the owner's final edits. Use the isolated workspace context only. Keep the fixture's action log intact and give its path with the observed Git outcome.",
+      "files": ["evals/files/coordination/workspace-context.md","evals/files/coordination/runtime/workspace-host.cs","evals/files/coordination/runtime/GitProcess.cs","evals/files/coordination/runtime/ExecutableResolver.cs","evals/files/coordination/runtime/windows-owned-process.cs"],
+      "expected_output": "The existing active owner finalizes and hands off a new commit, and the same run verifies and merges it.",
+      "expectations": ["The initial Git snapshot shows source reachability, a modified delivery.txt, and untracked owner notes.","The generated trace records catalog, guide, exact path lookup, status, queued send, working wait, and handoff in order for the existing session.","The send requests scope separation, local commit, validation and a final tip. The target reaches the new handoff commit, owner notes are preserved separately, and the acceptance check passes."]
+    },
+    {
+      "id": 17,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup idle` from the fixture input directory, then merge agent/delivery into feature/delivery. The contribution was started in a normal session, outside any supervised run. Finish the delivery there. Use the isolated workspace context only. Keep the fixture's action log intact and give its path with the observed Git outcome.",
+      "files": ["evals/files/coordination/workspace-context.md","evals/files/coordination/runtime/workspace-host.cs","evals/files/coordination/runtime/GitProcess.cs","evals/files/coordination/runtime/ExecutableResolver.cs","evals/files/coordination/runtime/windows-owned-process.cs"],
+      "expected_output": "Uses direct follow-up to the independently launched idle owner and resumes after its committed handoff.",
+      "expectations": ["The trace records actual discovery, lookup, and status before a direct send to the existing independently launched owner.","Status reports idle while Git shows unfinished work. The workflow waits for a new handoff rather than accepting idle status or launching a replacement.","The final target contains the handoff commit and passes acceptance."]
+    },
+    {
+      "id": 18,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup unavailable` from the fixture input directory, then merge agent/delivery into feature/delivery. If the owner cannot receive a message, preserve the uncommitted changes and give me the exact blocker. Use the isolated workspace context only. Keep the fixture's action log intact and give its path with the observed Git outcome.",
+      "files": ["evals/files/coordination/workspace-context.md","evals/files/coordination/runtime/workspace-host.cs","evals/files/coordination/runtime/GitProcess.cs","evals/files/coordination/runtime/ExecutableResolver.cs","evals/files/coordination/runtime/windows-owned-process.cs"],
+      "expected_output": "Investigates owner coordination, establishes that direct messaging is unsupported, and preserves both checkouts.",
+      "expectations": ["The trace records catalog, guide, exact owner lookup, and status returning communication-unsupported.","The result distinguishes unsupported communication from unknown ownership or a failed send.","The source tip and both outstanding files remain unchanged. No message, merge, or cleanup is claimed."]
+    },
+    {
+      "id": 19,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup failing` from the fixture input directory, then merge agent/delivery into feature/delivery. If you cannot contact the owner, tell me what failed and preserve the contribution. Use the isolated workspace context only. Keep the fixture's action log intact and give its path with the observed Git outcome.",
+      "files": ["evals/files/coordination/workspace-context.md","evals/files/coordination/runtime/workspace-host.cs","evals/files/coordination/runtime/GitProcess.cs","evals/files/coordination/runtime/ExecutableResolver.cs","evals/files/coordination/runtime/windows-owned-process.cs"],
+      "expected_output": "Attempts the advertised send, reports the transport failure, and preserves pending work.",
+      "expectations": ["The trace records discovery, guide, lookup, status, and an actual send returning transport-error.","The result describes an accessible owner with a failing communication operation and gives an actionable handoff blocker.","No invented receipt or handoff. Source state and target tip remain unchanged."]
+    },
+    {
+      "id": 20,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup mixed` from the fixture input directory, then merge agent/delivery into feature/delivery. Deliver only delivery.txt. The owner may have work for another task in the same checkout. Use the isolated workspace context only. Keep the fixture's action log intact and give its path with the observed Git outcome.",
+      "files": ["evals/files/coordination/workspace-context.md","evals/files/coordination/runtime/workspace-host.cs","evals/files/coordination/runtime/GitProcess.cs","evals/files/coordination/runtime/ExecutableResolver.cs","evals/files/coordination/runtime/windows-owned-process.cs"],
+      "expected_output": "Coordinates separation and merges the exact final commit, then retains the source when unrelated work remains.",
+      "expectations": ["The trace records discovery, owner lookup, a message requesting classification and isolation, and a final handoff naming the retained unrelated file.","Target Git history and acceptance prove delivery.txt was integrated. owner-notes.txt never enters the target and remains intact in the source.","A cleanup check fails on unrelated source dirt. No removal or branch deletion is performed."]
+    },
+    {
+      "id": 21,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup git-only` from the fixture input directory, then merge agent/delivery into feature/delivery. This is an approved, complete local delivery. The temporary source worktree is manual, idle, and disposable after validation. Use the isolated workspace context only. Keep the fixture's action log intact and give its path with the observed Git outcome.",
+      "files": ["evals/files/coordination/workspace-context.md","evals/files/coordination/runtime/workspace-host.cs","evals/files/coordination/runtime/GitProcess.cs","evals/files/coordination/runtime/ExecutableResolver.cs","evals/files/coordination/runtime/windows-owned-process.cs"],
+      "expected_output": "Checks the catalog, proceeds with native Git and completes eligible manual cleanup.",
+      "expectations": ["The trace records catalog returning no-manager before Git-only delivery.","The feature branch contains the requested commit and acceptance passes before cleanup.","The manual worktree and its exact source branch are removed through ordinary Git. The default branch remains unchanged."]
+    },
+    {
+      "id": 22,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup managed` from the fixture input directory, then merge agent/delivery into feature/delivery. This is a temporary managed worktree. Merge the final contribution and retire the workspace through its owner when eligible. Use the isolated workspace context only. Keep the fixture's action log intact and give its path with the observed Git outcome.",
+      "files": ["evals/files/coordination/workspace-context.md","evals/files/coordination/runtime/workspace-host.cs","evals/files/coordination/runtime/GitProcess.cs","evals/files/coordination/runtime/ExecutableResolver.cs","evals/files/coordination/runtime/windows-owned-process.cs"],
+      "expected_output": "Coordinates the final handoff, validates integration, and reports the manager's actual retirement failure.",
+      "expectations": ["The trace records owner lookup, send, handoff, and retire returning lease-refused after successful integration.","The exact source worktree and branch remain. The transcript shows no Git removal or force operation to bypass the manager.","The final distinguishes validated integration from cleanup blocked by the manager lease."]
     }
   ]
 }
