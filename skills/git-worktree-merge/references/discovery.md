@@ -1,6 +1,6 @@
 # Discover the delivery
 
-Read repository and checkout instructions first. Use Git to verify the current top level, common Git directory, symbolic `HEAD`, exact local refs, and registered worktrees. Treat detached or unborn targets, competing target checkouts, and unverified feature targets as blockers. Establish the default and other protected refs from repository policy, authoritative host metadata already available, or relevant local remote `HEAD` symrefs. Resolve disagreements before mutations. The first worktree is the main repository worktree and cannot be removed through this workflow. Its path alone does not identify the default branch. Respect explicit opt-in rules for remote reads as well as writes.
+Read repository and checkout instructions first. Use Git to verify the current top level, common Git directory, symbolic `HEAD`, exact local refs, and registered worktrees. Detached, unborn, competing, inaccessible, or unverified targets block target writes. Continue authorized source-side work when the requested source and delivery scope can be verified independently. Establish the default and other protected refs from repository policy, authoritative host metadata already available, or relevant local remote `HEAD` symrefs. Resolve disagreements before target mutations. The first worktree is the main repository worktree and cannot be removed through this workflow. Its path alone does not identify the default branch. Respect explicit opt-in rules for remote reads as well as writes.
 
 ## Required host probes
 
