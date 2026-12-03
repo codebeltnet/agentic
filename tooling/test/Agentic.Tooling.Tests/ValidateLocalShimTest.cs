@@ -63,6 +63,7 @@ public class ValidateLocalShimTest : Test
     [InlineData("tooling/Directory.Packages.props")]
     [InlineData("tooling/global.json")]
     [InlineData("scripts/eval-runners/windows-owned-process.cs")]
+    [InlineData("scripts/eval-runners/eval-readiness.cs")]
     public async Task Shim_ShouldRebuildWhenProjectPackageOrSdkConfigurationChanges(string relativePath)
     {
         using var shim = await ShimFixture.BuiltAsync();
@@ -126,6 +127,7 @@ public class ValidateLocalShimTest : Test
             Directory.CreateDirectory(PathOf("scripts/eval-runners"));
             File.Copy(SkillScript.Path("scripts/validate-local.ps1"), PathOf("scripts/validate-local.ps1"));
             Write("scripts/eval-runners/windows-owned-process.cs", "// owned process");
+            Write("scripts/eval-runners/eval-readiness.cs", "// readiness");
             Write("tooling/Directory.Build.props", "<Project />");
             Write("tooling/Directory.Packages.props", "<Project />");
             Write("tooling/global.json", "{}");
