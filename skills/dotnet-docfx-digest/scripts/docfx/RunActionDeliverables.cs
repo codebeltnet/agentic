@@ -3,6 +3,8 @@ using System.Text.RegularExpressions;
 using static DocfxBehavioralEvidence;
 using static DocfxConfigLayout;
 using static DocfxConsumerApiDiscovery;
+using static DocfxMarkdownParser;
+using static DocfxValidationWorkspaces;
 
 // Two separate questions about run-action files:
 //   1. Classification: is this path maintained documentation source, or generated output?
@@ -48,7 +50,7 @@ internal static class DocfxRunActionDeliverables
             return IgnoresOnlyMaterializedOutput(docfxWorkspace, candidate);
         }
 
-        var publicDirectory = EffectiveTemplatePublicDirectory(docfxPath, docfxWorkspace);
+        var publicDirectory = EffectiveTemplatePublicDirectory(repoRoot, docfxPath, docfxWorkspace);
         if (PathsEqual(candidate, Path.Combine(publicDirectory, ToolbarFileName)))
         {
             return true;
@@ -67,8 +69,7 @@ internal static class DocfxRunActionDeliverables
         string repoRoot,
         string docfxPath,
         string docfxWorkspace,
-        IEnumerable<string> markdownFiles,
-        Func<string, string> readMarkdown,
+        ValidationWorkspace workspace,
         ScopePlan scope,
         bool csrunRequested,
         IReadOnlyCollection<BehavioralInventoryItem> inventory,
@@ -104,7 +105,7 @@ internal static class DocfxRunActionDeliverables
                 $"Run actions are not generated yet: there are recipes or runnable examples, but no {ManifestFileName}. {RunGenerator} Never create this file by hand."));
         }
 
-        ValidateAssociations(repoRoot, markdownFiles, readMarkdown, scope, entries, report);
+        ValidateAssociations(repoRoot, workspace, scope, entries, report);
     }
 
     // Wrappers that are already tracked are invisible to the new-file check, so they are reported here.
@@ -124,14 +125,15 @@ internal static class DocfxRunActionDeliverables
             $"Git tracks {trackedFiles.Count} generated file(s) under {directory}. Run scripts are created at DocFX build time. {remedy}"));
     }
 
-    // Mirrors generate-run-actions.ps1: the last configured template with public/main.js, otherwise the overlay it creates.
-    private static string EffectiveTemplatePublicDirectory(string docfxPath, string docfxWorkspace)
+    // Mirrors generate-run-actions.ps1: the last configured template within the repository with public/main.js,
+    // otherwise the overlay it creates.
+    private static string EffectiveTemplatePublicDirectory(string repoRoot, string docfxPath, string docfxWorkspace)
     {
         var effective = Path.GetFullPath(Path.Combine(docfxWorkspace, OverlayTemplate, "public"));
         foreach (var template in ReadTemplates(docfxPath))
         {
             var directory = Path.GetFullPath(Path.Combine(docfxWorkspace, template, "public"));
-            if (IsPathUnderDirectory(directory, docfxWorkspace) && File.Exists(Path.Combine(directory, "main.js")))
+            if (IsPathUnderDirectory(directory, repoRoot) && File.Exists(Path.Combine(directory, "main.js")))
             {
                 effective = directory;
             }
@@ -317,7 +319,7 @@ internal static class DocfxRunActionDeliverables
             Missing(materializer, "the build-time script that writes the run scripts is missing");
         }
 
-        var publicDirectory = EffectiveTemplatePublicDirectory(docfxPath, docfxWorkspace);
+        var publicDirectory = EffectiveTemplatePublicDirectory(repoRoot, docfxPath, docfxWorkspace);
         var toolbar = Path.Combine(publicDirectory, ToolbarFileName);
         if (!File.Exists(toolbar))
         {
@@ -336,14 +338,30 @@ internal static class DocfxRunActionDeliverables
         }
     }
 
-    private static void ValidateAssociations(string repoRoot, IEnumerable<string> markdownFiles, Func<string, string> readMarkdown,
-        ScopePlan scope, List<ManifestEntry> entries, Report report)
+    private static void ValidateAssociations(string repoRoot, ValidationWorkspace workspace, ScopePlan scope,
+        List<ManifestEntry> entries, Report report)
     {
         var knownIds = entries.Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
-        foreach (var file in markdownFiles.Where(f => !scope.HasUidScope || scope.IncludesMarkdownFile(f)))
+        foreach (var file in workspace.MarkdownFiles.Where(f => !scope.HasUidScope || scope.IncludesMarkdownFile(f)))
         {
-            var staleIds = Regex.Matches(readMarkdown(file),
-                    "<!-- docfx-run-actions:start -->(?<block>.*?)<!-- docfx-run-actions:end -->", RegexOptions.Singleline)
+            var normalized = workspace.ReadMarkdown(file).Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+            var blocks = Regex.Matches(normalized,
+                "<!-- docfx-run-actions:start -->(?<block>.*?)<!-- docfx-run-actions:end -->", RegexOptions.Singleline);
+            if (blocks.Count == 0)
+            {
+                continue;
+            }
+
+            List<OverwriteSection>? sections = null;
+            List<(int ClosingEndOffset, bool InScope)>? fencedExamples = null;
+            if (scope.HasUidScope)
+            {
+                sections = ExtractOverwriteSections(file, normalized);
+                fencedExamples = MapFenceScopes(repoRoot, workspace, scope, file, normalized, sections);
+            }
+
+            var staleIds = blocks
+                .Where(block => !scope.HasUidScope || IsBlockInScope(normalized, block.Index, scope, sections!, fencedExamples!))
                 .SelectMany(block => Regex.Matches(block.Groups["block"].Value, "data-example-id=\"(?<id>[^\"]+)\""))
                 .Select(match => match.Groups["id"].Value)
                 .Where(id => !knownIds.Contains(id))
@@ -354,6 +372,87 @@ internal static class DocfxRunActionDeliverables
                     $"The run-action links for '{id}' have no entry in {ManifestFileName}, so the linked scripts will not exist. {RunGenerator}"));
             }
         }
+    }
+
+    private static List<(int ClosingEndOffset, bool InScope)> MapFenceScopes(
+        string repoRoot,
+        ValidationWorkspace workspace,
+        ScopePlan scope,
+        string file,
+        string normalized,
+        List<OverwriteSection> sections)
+    {
+        var fences = ExtractFences(file, normalized);
+        if (fences.Count == 0)
+        {
+            return [];
+        }
+
+        var lines = normalized.Split('\n');
+        var lineStarts = new int[lines.Length];
+        var offset = 0;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            lineStarts[i] = offset;
+            offset += lines[i].Length + 1;
+        }
+
+        var relFile = NormalizeDocfxPath(Rel(repoRoot, file));
+        var seenByUid = new Dictionary<string, int>(StringComparer.Ordinal);
+        var mapped = new List<(int ClosingEndOffset, bool InScope)>(fences.Count);
+        foreach (var sample in fences)
+        {
+            var owner = ResolveSampleOwner(sections, sample);
+            var uidKey = owner.Uid ?? relFile;
+            seenByUid.TryGetValue(uidKey, out var ordinal);
+            ordinal++;
+            seenByUid[uidKey] = ordinal;
+            var exampleId = $"{uidKey}#{ordinal}";
+            var ns = LongestNamespacePrefix(owner.Uid ?? Path.GetFileNameWithoutExtension(file), workspace);
+            var inScope = scope.IncludesExample(uidKey, exampleId, ns);
+
+            var end = sample.StartLine;
+            while (end < lines.Length && !lines[end].TrimStart().StartsWith("```", StringComparison.Ordinal))
+            {
+                end++;
+            }
+
+            var closingEndOffset = end < lines.Length ? lineStarts[end] + lines[end].Length : normalized.Length;
+            mapped.Add((closingEndOffset, inScope));
+        }
+
+        return mapped;
+    }
+
+    private static bool IsBlockInScope(
+        string normalized,
+        int blockIndex,
+        ScopePlan scope,
+        List<OverwriteSection> sections,
+        List<(int ClosingEndOffset, bool InScope)> fencedExamples)
+    {
+        for (var i = fencedExamples.Count - 1; i >= 0; i--)
+        {
+            if (fencedExamples[i].ClosingEndOffset <= blockIndex)
+            {
+                if (string.IsNullOrWhiteSpace(normalized[fencedExamples[i].ClosingEndOffset..blockIndex]))
+                {
+                    return fencedExamples[i].InScope;
+                }
+
+                break;
+            }
+        }
+
+        // Unattached blocks are skipped for unselected sections and partial-page example scopes (where scoped generation preserves sibling blocks).
+        var blockLine = GetLineNumberForIndex(normalized, blockIndex);
+        var section = sections.FirstOrDefault(s => blockLine >= s.BodyStartLine && blockLine <= s.BodyEndLine);
+        if (section is not null && !scope.IncludesUid(section.Uid))
+        {
+            return false;
+        }
+
+        return fencedExamples.All(f => f.InScope);
     }
 
     private static bool Runs(string? source, string code) =>

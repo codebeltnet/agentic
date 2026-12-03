@@ -859,7 +859,7 @@ internal static class DocfxValidator
                 workspace, docfxWorkspace, repoRoot, scope, packets, gitState,
                 options.ChangedOnly ? changedFiles : null, api, consumerApiSession, options.WorkQueueRequested);
             var behavioralInventory = DocfxBehavioralInventory.Build(inventoryInputs);
-            DocfxRunActionDeliverables.Validate(repoRoot, docfxPath, docfxWorkspace, markdownFiles, workspace.ReadMarkdown,
+            DocfxRunActionDeliverables.Validate(repoRoot, docfxPath, docfxWorkspace, workspace,
                 scope, options.CsrunRequested, behavioralInventory, report);
             var ledgerScope = ToBehavioralLedgerScope(scope);
             ResolveAutoLedgerPaths(options, repoRoot, docfxPath, ledgerScope, processRunner);
@@ -921,7 +921,7 @@ internal static class DocfxValidator
         {
             report.Summary.Operation = options.Operation;
             report.Summary.BehaviorReviewRequired = false;
-            DocfxRunActionDeliverables.Validate(repoRoot, docfxPath, docfxWorkspace, markdownFiles, workspace.ReadMarkdown,
+            DocfxRunActionDeliverables.Validate(repoRoot, docfxPath, docfxWorkspace, workspace,
                 scope, csrunRequested: false, inventory: [], report);
         }
 
