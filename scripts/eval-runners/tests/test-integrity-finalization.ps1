@@ -76,14 +76,16 @@ function Invoke-TestTool {
     $started = $script:TestClock.Elapsed.TotalSeconds
     $output = & pwsh -NoProfile -NonInteractive -File $Path @Arguments 2>&1
     $exitCode = $LASTEXITCODE
-    # Relay child tools' own progress lines (their stderr) without changing the captured result.
+    # Relay child tools' progress lines, and keep them out of the captured result
+    # so machine-readable stdout (JSON) and assertion text stay exactly as before.
+    $kept = [System.Collections.Generic.List[string]]::new()
     foreach ($line in @($output | ForEach-Object { [string]$_ })) {
-        if ($line -match '^\[(START|COMPLETE|PROGRESS|HEARTBEAT)\]') { Write-TestProgress "  child: $line" }
+        if ($line -match '^\[(START|COMPLETE|PROGRESS|HEARTBEAT)\]') { Write-TestProgress "  child: $line" } else { $kept.Add($line) }
     }
     Write-TestProgress ('[COMPLETE] {0} exit={1} took={2:N1}s' -f $label, $exitCode, ($script:TestClock.Elapsed.TotalSeconds - $started))
     return [pscustomobject]@{
         ExitCode = $exitCode
-        Text = [string]::Join([Environment]::NewLine, @($output | ForEach-Object { [string]$_ }))
+        Text = [string]::Join([Environment]::NewLine, @($kept))
     }
 }
 
