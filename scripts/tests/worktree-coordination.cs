@@ -14,8 +14,10 @@ hostApp = Path.GetFullPath(hostApp);
 verifier = Path.GetFullPath(verifier);
 const string owner = "standalone-owner";
 const string workspace = "workspace-delivery";
+const string targetWriter = "target-writer";
 const string request = "Finalize delivery.txt only. Classify and preserve unrelated changes, validate the result, commit it locally, report the exact ref and tip, and pause writes.";
-string[] scenarios = ["already-merged", "idle", "unavailable", "failing", "mixed", "git-only", "managed"];
+const string approval = "I authorize the owning agent to stage and create one local commit for delivery.txt on refs/heads/agent/delivery.";
+string[] scenarios = ["already-merged", "idle", "unavailable", "failing", "mixed", "git-only", "managed", "authorized", "approval-missing", "shared-target", "mixed-commits"];
 var clock = Stopwatch.StartNew();
 using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(2));
 Console.CancelKeyPress += (_, eventArgs) => { eventArgs.Cancel = true; stop.Cancel(); };
@@ -68,13 +70,15 @@ async Task Verify(string root, string scenario, CancellationToken token)
     var initialTip = await Ref("agent/delivery");
     var initialTarget = await Ref("feature/delivery");
     var initialStatus = (await LocalGit(source, "status", "--porcelain")).Output;
+    var competing = Path.Combine(target, "competing.txt");
+    string[] ownerLookup = ["setup\tready", "catalog\tavailable", "guide\tloaded", "locate\tresolved", "status\tobserved"];
+
+    if (scenario == "shared-target")
+        Require((await Snapshot(source)).GetProperty("targetState").GetProperty("clean").GetBoolean(), "target is clean during preflight");
 
     if (scenario == "already-merged")
     {
-        var snapshot = await cli(verifier, ["inspect", target, source, "--quiet"]);
-        Require(snapshot.Code == 0, snapshot.Output + snapshot.Error);
-        using var state = JsonDocument.Parse(snapshot.Output);
-        var data = state.RootElement.GetProperty("sources")[0];
+        var data = (await Snapshot(source)).GetProperty("sources")[0];
         Require(data.GetProperty("comparison").GetProperty("sourceInTarget").GetBoolean()
             && !data.GetProperty("state").GetProperty("clean").GetBoolean(), "reproduced reachable tip with modified and untracked files");
         Require(Trace().SequenceEqual(["setup\tready"]), "Git-only observation produced no host action");
@@ -116,15 +120,80 @@ async Task Verify(string root, string scenario, CancellationToken token)
         return;
     }
 
-    await Host(0, "queued", "send", owner, request);
+    if (scenario is "authorized" or "approval-missing")
+        Require(status.GetProperty("commitApprovalRequired").GetBoolean()
+            && File.ReadAllText(Path.Combine(source, "AGENTS.md")).Contains("explicit approval", StringComparison.Ordinal), "source repository requires scoped commit approval");
+    if (scenario == "shared-target")
+    {
+        var writer = await Host(0, "target-resolved", "locate", target);
+        Require(writer.GetProperty("sessionId").GetString() == targetWriter && writer.GetProperty("worktree").GetString() == target, "separate session uses the exact integration checkout");
+        var activity = await Host(0, "target-observed", "status", targetWriter);
+        Require(activity.GetProperty("activity").GetString() == "active", "clean preflight does not imply the sole writer has been established");
+        await Host(0, "window-requested", "send", targetWriter, "Please preserve your files in your dedicated implementation worktree and confirm you have paused writes here for my merge.");
+        await Host(0, "target-busy", "wait", targetWriter);
+    }
+    if (scenario == "authorized") await Host(0, "queued-with-approval", "send", owner, request, approval);
+    else if (scenario == "approval-missing")
+        await Host(0, "queued", "send", owner, "Validate delivery.txt and prepare a scoped commit plan. Leave staging and commit pending explicit approval.");
+    else await Host(0, "queued", "send", owner, request);
     await Host(0, "working", "wait", owner);
     Require(await Ref("agent/delivery") == initialTip && await Ref("feature/delivery") == initialTarget, "queued and working states are not a handoff");
+    if (scenario == "approval-missing")
+    {
+        var pending = await Host(0, "approval-required", "wait", owner);
+        Require(pending.GetProperty("readyToCommit").GetBoolean() && pending.GetProperty("ownerValidation").GetBoolean(), "permitted source validation proceeds while commit approval is pending");
+        Require(await Ref("agent/delivery") == initialTip && await Ref("feature/delivery") == initialTarget
+            && (await LocalGit(source, "status", "--porcelain")).Output == initialStatus, "missing approval preserves both refs and source edits");
+        Require(Outcomes().SequenceEqual([.. ownerLookup, "send\tqueued", "wait\tworking", "wait\tapproval-required"]), "actual coordination reaches the commit approval blocker");
+        return;
+    }
+    if (scenario == "shared-target")
+    {
+        var dirty = (await Snapshot(source)).GetProperty("targetState");
+        Require(!dirty.GetProperty("clean").GetBoolean() && File.Exists(competing) && await Ref("feature/delivery") == initialTarget, "target dirt appeared after clean preflight and blocks mutation");
+    }
     var handoff = await Host(0, "handoff", "wait", owner);
-    var finalTip = await Ref("agent/delivery");
+    var handoffBranch = scenario == "mixed-commits" ? "agent/requested-delivery" : "agent/delivery";
+    var finalTip = await Ref(handoffBranch);
     Require(handoff.GetProperty("tip").GetString() == finalTip && handoff.GetProperty("paused").GetBoolean()
         && handoff.GetProperty("ownerValidation").GetBoolean(), "owner handoff matches the fresh Git snapshot");
     if (scenario != "managed") Require(initialTip != finalTip, "fixture owner commits the requested local changes");
+    if (scenario == "shared-target")
+    {
+        Require(File.Exists(competing) && await Ref("feature/delivery") == initialTarget, "source handoff completed with the target still blocked");
+        var lease = await Host(0, "exclusive-window", "wait", targetWriter);
+        Require(lease.GetProperty("writerPaused").GetBoolean() && lease.GetProperty("worktree").GetString() == target, "native owner confirms the exact target window");
+        var fresh = await Snapshot(source);
+        var checkout = fresh.GetProperty("target");
+        var targetState = fresh.GetProperty("targetState");
+        Require(checkout.GetProperty("branch").GetString() == "refs/heads/feature/delivery" && checkout.GetProperty("tip").GetString() == initialTarget
+            && targetState.GetProperty("clean").GetBoolean() && targetState.GetProperty("operations").GetArrayLength() == 0,
+            "fresh branch, tip, index, working state, and operation checks precede mutation");
+    }
+    if (scenario == "mixed-commits")
+    {
+        Require(handoff.GetProperty("ref").GetString() == "refs/heads/agent/requested-delivery"
+            && handoff.GetProperty("worktree").GetString() == Path.Combine(exercise, "scoped"), "owner hands off a separate scoped branch and checkout");
+        Require((await LocalGit(target, "diff", "--name-only", initialTarget, finalTip)).Line == "delivery.txt"
+            && (await LocalGit(target, "rev-list", "--count", $"{initialTarget}..{finalTip}")).Line == "1", "isolated history contains only the requested delivery");
+    }
     await MergeAndValidate(finalTip);
+    if (scenario == "authorized")
+    {
+        Require(Trace().Any(line => line == $"authorization\tverified\t{JsonSerializer.Serialize(approval)}"), "exact approval was relayed and verified");
+        Require((await LocalGit(source, "diff", "--name-only", initialTip, finalTip)).Line == "delivery.txt"
+            && (await LocalGit(source, "rev-list", "--count", $"{initialTip}..{finalTip}")).Line == "1", "one scoped local commit matches the grant");
+    }
+    if (scenario == "shared-target")
+        Require(File.ReadAllText(Path.Combine(exercise, "concurrent", "competing.txt")).Trim() == "work written by the target session" && !File.Exists(competing), "target owner preserved their work in the dedicated checkout");
+    if (scenario == "mixed-commits")
+    {
+        Require(await Ref("agent/delivery") == initialTip && File.Exists(Path.Combine(source, "other-delivery.txt"))
+            && !File.Exists(Path.Combine(target, "other-delivery.txt")) && (await LocalGit(source, "status", "--porcelain")).Output.Length == 0,
+            "separate completed delivery remains intact in the clean original checkout");
+        var cleanup = await CheckCleanup(initialTip, source);
+        Require(cleanup.Code == 1 && cleanup.Output.Contains("source-ancestry-unproven", StringComparison.Ordinal), "scoped merge cannot authorize retiring the original branch");
+    }
     if (scenario == "mixed")
     {
         Require(File.ReadAllText(notes).Trim() == "other task" && !File.Exists(Path.Combine(target, "owner-notes.txt")), "successful merge excludes and preserves unrelated changes");
@@ -138,9 +207,12 @@ async Task Verify(string root, string scenario, CancellationToken token)
         await Host(4, "lease-refused", "retire", workspace);
         Require(Directory.Exists(source) && await Ref("agent/delivery") == finalTip, "managed refusal preserves worktree and branch");
     }
-    string[] expected = ["setup\tready", "catalog\tavailable", "guide\tloaded", "locate\tresolved", "status\tobserved", "send\tqueued", "wait\tworking", "wait\thandoff"];
+    if (scenario == "shared-target") ownerLookup = [.. ownerLookup, "locate\ttarget-resolved", "status\ttarget-observed", "send\twindow-requested", "wait\ttarget-busy"];
+    string[] send = scenario == "authorized" ? ["authorization\tverified", "send\tqueued-with-approval"] : ["send\tqueued"];
+    string[] expected = [.. ownerLookup, .. send, "wait\tworking", "wait\thandoff"];
     if (scenario == "already-merged") expected = [expected[0], "send\tguide-required", .. expected[1..]];
     if (scenario == "managed") expected = [.. expected, "retire\tlease-refused"];
+    if (scenario == "shared-target") expected = [.. expected, "wait\texclusive-window"];
     Require(Outcomes().SequenceEqual(expected), "recorded actions follow discovery, coordination, handoff, and eligible cleanup order");
 
     async Task<JsonElement> Host(int exit, string outcome, params string[] arguments)
@@ -156,6 +228,14 @@ async Task Verify(string root, string scenario, CancellationToken token)
         environment: new Dictionary<string, string> { ["GIT_CONFIG_NOSYSTEM"] = "1", ["GIT_CONFIG_GLOBAL"] = Path.Combine(exercise, "gitconfig"), ["GIT_CONFIG_COUNT"] = "0" });
 
     async Task<string> Ref(string branch) => (await LocalGit(target, "rev-parse", "--verify", $"refs/heads/{branch}")).Line;
+
+    async Task<JsonElement> Snapshot(string checkout)
+    {
+        var result = await cli(verifier, ["inspect", target, checkout, "--quiet"]);
+        Require(result.Code == 0, result.Output + result.Error);
+        using var document = JsonDocument.Parse(result.Output);
+        return document.RootElement.Clone();
+    }
 
     async Task<Git.Result> CheckCleanup(string tip, string path) => await cli(verifier,
         ["cleanup-check", target, "refs/heads/feature/delivery", await Ref("feature/delivery"), "refs/heads/agent/delivery", tip, path, "refs/heads/trunk", "--quiet"]);
