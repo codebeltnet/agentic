@@ -57,14 +57,30 @@ function Read-TestJson {
     return [System.IO.File]::ReadAllText($Path, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json -Depth 100
 }
 
+$script:TestClock = [System.Diagnostics.Stopwatch]::StartNew()
+
+# STDERR carries live progress only; STDOUT stays reserved for the tool protocol.
+function Write-TestProgress {
+    param([Parameter(Mandatory = $true)][string]$Line)
+    [Console]::Error.WriteLine(('[{0}] {1}' -f ('+{0:N1}s' -f $script:TestClock.Elapsed.TotalSeconds), $Line))
+}
+
 function Invoke-TestTool {
     param(
         [Parameter(Mandatory = $true)][string]$Path,
         [Parameter(Mandatory = $true)][string[]]$Arguments
     )
 
+    $label = '{0} {1}' -f (Split-Path -Leaf $Path), (($Arguments | Select-Object -First 2) -join ' ')
+    Write-TestProgress "[START] $label"
+    $started = $script:TestClock.Elapsed.TotalSeconds
     $output = & pwsh -NoProfile -NonInteractive -File $Path @Arguments 2>&1
     $exitCode = $LASTEXITCODE
+    # Relay child tools' own progress lines (their stderr) without changing the captured result.
+    foreach ($line in @($output | ForEach-Object { [string]$_ })) {
+        if ($line -match '^\[(START|COMPLETE|PROGRESS|HEARTBEAT)\]') { Write-TestProgress "  child: $line" }
+    }
+    Write-TestProgress ('[COMPLETE] {0} exit={1} took={2:N1}s' -f $label, $exitCode, ($script:TestClock.Elapsed.TotalSeconds - $started))
     return [pscustomobject]@{
         ExitCode = $exitCode
         Text = [string]::Join([Environment]::NewLine, @($output | ForEach-Object { [string]$_ }))
@@ -77,9 +93,12 @@ function Invoke-ForegroundPhaseOne {
     # STDOUT is the machine protocol; STDERR is live observability. Capture them
     # separately so relayed heartbeats never contaminate the terminal JSON.
     $stderrPath = Join-Path ([System.IO.Path]::GetTempPath()) ('phase1-stderr-' + [Guid]::NewGuid().ToString('N') + '.log')
+    Write-TestProgress "[START] Phase 1 fan-out $(Split-Path -Leaf $Path)"
+    $started = $script:TestClock.Elapsed.TotalSeconds
     try {
         $output = & pwsh -NoProfile -NonInteractive -File $Path -IterationDirectory $IterationDirectory 2>$stderrPath
         $exitCode = $LASTEXITCODE
+        Write-TestProgress ('[COMPLETE] Phase 1 fan-out exit={0} took={1:N1}s' -f $exitCode, ($script:TestClock.Elapsed.TotalSeconds - $started))
         $text = [string]::Join([Environment]::NewLine, @($output | ForEach-Object { [string]$_ }))
         $stderr = if (Test-Path -LiteralPath $stderrPath -PathType Leaf) { [System.IO.File]::ReadAllText($stderrPath, [System.Text.UTF8Encoding]::new($false)) } else { '' }
     } finally {
