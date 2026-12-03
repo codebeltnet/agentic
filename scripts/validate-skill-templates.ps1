@@ -841,7 +841,8 @@ if (-not $Ref -and $Suite -in @('All', 'Worktrees')) {
         $skillRoot = 'skills/git-worktree-merge'
         foreach ($pair in @(
             @{ Canonical = 'scripts/eval-runners/windows-owned-process.cs'; Name = 'windows-owned-process.cs' },
-            @{ Canonical = 'tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs'; Name = 'ExecutableResolver.cs' }
+            @{ Canonical = 'tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs'; Name = 'ExecutableResolver.cs' },
+            @{ Canonical = 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs'; Name = 'ProgressFile.cs' }
         )) {
             $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath $pair.Canonical
             $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "$skillRoot/scripts/$($pair.Name)"
@@ -3759,6 +3760,7 @@ Add-ValidationResult -Results $results -Name 'Git keep a changelog skill updates
     $forms = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-keep-a-changelog/FORMS.md' -GitRef $Ref
     $evals = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-keep-a-changelog/evals/evals.json' -GitRef $Ref
     $scopeResolver = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-keep-a-changelog/scripts/resolve-release-scope.ps1' -GitRef $Ref
+    $scopeResolverApp = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-keep-a-changelog/scripts/resolve-release-scope.cs' -GitRef $Ref
     $scopeResolverTests = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-keep-a-changelog/scripts/test-resolve-release-scope.ps1' -GitRef $Ref
     $entityResolver = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-keep-a-changelog/scripts/resolve-release-entity.ps1' -GitRef $Ref
     $entityResolverTests = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-keep-a-changelog/scripts/test-resolve-release-entity.ps1' -GitRef $Ref
@@ -3817,9 +3819,20 @@ Add-ValidationResult -Results $results -Name 'Git keep a changelog skill updates
     Assert-Contains -Name 'git-keep-a-changelog/FORMS.md' -Content $forms -Needle 'I found pending changes not yet committed for release `{release_label}`: `{staged_count}` staged, `{unstaged_count}` unstaged, `{untracked_count}` untracked. Include them in the changelog draft? Yes / No / Custom'
     Assert-Contains -Name 'git-keep-a-changelog/FORMS.md' -Content $forms -Needle 'Do not skip this gate when the target is a concrete release'
 
-    Assert-Contains -Name 'git-keep-a-changelog/scripts/resolve-release-scope.ps1' -Content $scopeResolver -Needle '$historyRange = "$baseCommit..$headCommit"'
-    Assert-Contains -Name 'git-keep-a-changelog/scripts/resolve-release-scope.ps1' -Content $scopeResolver -Needle '$diffRange = "$mergeBase..$headCommit"'
-    Assert-Contains -Name 'git-keep-a-changelog/scripts/resolve-release-scope.ps1' -Content $scopeResolver -Needle 'base_history_bleed = $false'
+    Assert-Contains -Name 'git-keep-a-changelog/scripts/resolve-release-scope.ps1' -Content $scopeResolver -Needle 'resolve-release-scope.cs'
+    Assert-Contains -Name 'git-keep-a-changelog/scripts/resolve-release-scope.cs' -Content $scopeResolverApp -Needle '#:property RollForward=Major'
+    Assert-Contains -Name 'git-keep-a-changelog/scripts/resolve-release-scope.cs' -Content $scopeResolverApp -Needle 'historyRange = $"{baseCommit}..{headCommit}"'
+    Assert-Contains -Name 'git-keep-a-changelog/scripts/resolve-release-scope.cs' -Content $scopeResolverApp -Needle 'diffRange = $"{mergeBase}..{headCommit}"'
+    Assert-Contains -Name 'git-keep-a-changelog/scripts/resolve-release-scope.cs' -Content $scopeResolverApp -Needle 'BaseHistoryBleed: scopeStatus == "blocked" ? null : false'
+    foreach ($pair in @(
+        @{ Canonical = 'scripts/eval-runners/windows-owned-process.cs'; Name = 'windows-owned-process.cs' },
+        @{ Canonical = 'tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs'; Name = 'ExecutableResolver.cs' },
+        @{ Canonical = 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs'; Name = 'ProgressFile.cs' }
+    )) {
+        $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath $pair.Canonical -GitRef $Ref
+        $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "skills/git-keep-a-changelog/scripts/$($pair.Name)" -GitRef $Ref
+        if ($canonical -cne $bundled) { throw "git-keep-a-changelog release scope support drifted from '$($pair.Canonical)'." }
+    }
     Assert-Contains -Name 'git-keep-a-changelog/scripts/test-resolve-release-scope.ps1' -Content $scopeResolverTests -Needle 'the tagged previous release bled into the new release scope'
     Assert-Contains -Name 'git-keep-a-changelog/SKILL.md' -Content $skill -Needle 'run `scripts/resolve-release-entity.ps1` with the emitted `merge_base` and `head_commit`'
     Assert-Contains -Name 'git-keep-a-changelog/scripts/resolve-release-entity.ps1' -Content $entityResolver -Needle "'Added'"
