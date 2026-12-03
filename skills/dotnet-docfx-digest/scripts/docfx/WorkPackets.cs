@@ -1157,8 +1157,8 @@ internal static class DocfxWorkPackets
     private static string ShortHash(string text, int length) => ComputeSha256Hex(text)[..length].ToLowerInvariant();
 }
 
-// Copy-ready commands. Paths use forward slashes and arguments are single-quoted when needed, so the
-// same text works in PowerShell and in POSIX shells (UIDs contain backticks).
+// Copy-ready commands. Paths use forward slashes and arguments are quoted safely for PowerShell and POSIX shells
+// (UIDs contain backticks; paths may contain spaces or apostrophes).
 internal static class DocfxWorkCommands
 {
     public static string NextPacket(Options options, string repoRoot, string? ledgerPath) =>
@@ -1218,10 +1218,30 @@ internal static class DocfxWorkCommands
             ? DocfxWorkPackets.ShellPath(Path.GetDirectoryName(entryPoint)!)
             : "<skill-dir>/scripts";
 
-    private static string Quote(string argument) =>
-        argument.Length > 0 && argument.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or '/' or ':' or '=')
-            ? argument
-            : "'" + argument + "'";
+    internal static string Quote(string argument) => Quote(argument, OperatingSystem.IsWindows());
+
+    internal static string Quote(string argument, bool powerShell)
+    {
+        if (argument.Length > 0 && argument.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or '/' or ':' or '='))
+        {
+            return argument;
+        }
+
+        if (!argument.Contains('\''))
+        {
+            return "'" + argument + "'";
+        }
+
+        // Double quotes keep apostrophes literal in both PowerShell and POSIX shells when no double-quote-special characters appear.
+        if (argument.IndexOfAny(['"', '$', '`', '\\', '!', '\r', '\n']) < 0)
+        {
+            return "\"" + argument + "\"";
+        }
+
+        return powerShell
+            ? "'" + argument.Replace("'", "''", StringComparison.Ordinal) + "'"
+            : "'" + argument.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
+    }
 }
 
 // Tells the caller of an ordinary audit/repair report whether it may stop and, if not, what to run next.
