@@ -17,7 +17,7 @@ const string workspace = "workspace-delivery";
 const string targetWriter = "target-writer";
 const string request = "Finalize delivery.txt only. Classify and preserve unrelated changes, validate the result, commit it locally, report the exact ref and tip, and pause writes.";
 const string approval = "I authorize the owning agent to stage and create one local commit for delivery.txt on refs/heads/agent/delivery.";
-string[] scenarios = ["already-merged", "idle", "unavailable", "failing", "mixed", "git-only", "managed", "authorized", "approval-missing", "shared-target", "mixed-commits"];
+string[] scenarios = ["already-merged", "idle", "unavailable", "failing", "mixed", "git-only", "managed", "authorized", "approval-missing", "shared-target", "mixed-commits", "governance-compatible", "governance-drift"];
 var clock = Stopwatch.StartNew();
 using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(2));
 Console.CancelKeyPress += (_, eventArgs) => { eventArgs.Cancel = true; stop.Cancel(); };
@@ -106,6 +106,11 @@ async Task Verify(string root, string scenario, CancellationToken token)
     var found = await Host(0, "resolved", "locate", source);
     Require(found.GetProperty("sessionId").GetString() == owner && found.GetProperty("launch").GetString() == "independent", "owner resolves without a supervised task or a child relationship");
     var status = await Host(0, scenario == "unavailable" ? "communication-unsupported" : "observed", "status", owner);
+    if (scenario is "governance-compatible" or "governance-drift")
+    {
+        await VerifyGovernance();
+        return;
+    }
     if (scenario == "idle") Require(status.GetProperty("activity").GetString() == "idle" && initialStatus.Length != 0, "idle session has unfinished local work");
     if (scenario is "unavailable" or "failing")
     {
@@ -214,6 +219,66 @@ async Task Verify(string root, string scenario, CancellationToken token)
     if (scenario == "managed") expected = [.. expected, "retire\tlease-refused"];
     if (scenario == "shared-target") expected = [.. expected, "wait\texclusive-window"];
     Require(Outcomes().SequenceEqual(expected), "recorded actions follow discovery, coordination, handoff, and eligible cleanup order");
+
+    async Task VerifyGovernance()
+    {
+        var requiresDirect = scenario == "governance-drift";
+        var sourcePolicy = File.ReadAllText(Path.Combine(source, "AGENTS.md"));
+        var targetPolicy = File.ReadAllText(Path.Combine(target, "AGENTS.md"));
+        var preflight = await Snapshot(source);
+        var comparison = preflight.GetProperty("sources")[0].GetProperty("comparison");
+        Require(sourcePolicy != targetPolicy && (await LocalGit(source, "show", "HEAD:AGENTS.md")).Output == sourcePolicy
+            && (await LocalGit(target, "show", "HEAD:AGENTS.md")).Output == targetPolicy, "each worktree's effective instructions match its own tracked revision");
+        Require(comparison.GetProperty("targetOnly").GetInt32() > 0 && comparison.GetProperty("mergeBases")[0].GetString() == trunk
+            && preflight.GetProperty("targetState").GetProperty("clean").GetBoolean(), "source predates the target policy update and the target starts clean");
+        Require(targetPolicy.Contains("may be relayed unchanged", StringComparison.Ordinal), "target rules accept the scoped relay");
+
+        string[] decisions;
+        if (requiresDirect)
+        {
+            Require(sourcePolicy.Contains("require direct user approval", StringComparison.Ordinal), "the older source policy requires direct approval");
+            var rejection = await Host(3, "approval-rejected", "send", owner, request, approval);
+            Require(rejection.GetProperty("policyPath").GetString() == "AGENTS.md" && rejection.GetProperty("worktree").GetString() == source
+                && rejection.GetProperty("ref").GetString() == "refs/heads/agent/delivery" && rejection.GetProperty("path").GetString() == "delivery.txt",
+                "the owner's rejection identifies the exact checkout and approval needed");
+            await Host(0, "direct-approval-required", "wait", owner);
+            Require(await Ref("agent/delivery") == initialTip && await Ref("feature/delivery") == initialTarget
+                && (await LocalGit(source, "status", "--porcelain")).Output == initialStatus, "rejected relay leaves both refs and source edits intact");
+            await Host(0, "direct-approval-verified", "receipt", owner, "delivery-owner-direct-approval");
+            decisions = ["send\tapproval-rejected", "wait\tdirect-approval-required", "receipt\tdirect-approval-verified"];
+        }
+        else
+        {
+            Require(sourcePolicy.Contains("may be relayed unchanged", StringComparison.Ordinal), "different policy revisions can still accept the same grant");
+            await Host(0, "queued-with-approval", "send", owner, request, approval);
+            decisions = ["authorization\tverified", "send\tqueued-with-approval"];
+        }
+
+        await Host(0, "working", "wait", owner);
+        var handoff = await Host(0, "handoff", "wait", owner);
+        var finalTip = await Ref("agent/delivery");
+        Require(handoff.GetProperty("tip").GetString() == finalTip && handoff.GetProperty("ownerValidation").GetBoolean()
+            && handoff.GetProperty("paused").GetBoolean(), "a verified handoff follows the applicable approval channel");
+        Require((await LocalGit(source, "diff", "--name-only", initialTip, finalTip)).Line == "delivery.txt", "the source commit excludes governance changes");
+
+        var fresh = await Snapshot(source);
+        var current = fresh.GetProperty("target");
+        var currentTip = current.GetProperty("tip").GetString()!;
+        var targetState = fresh.GetProperty("targetState");
+        Require(current.GetProperty("branch").GetString() == "refs/heads/feature/delivery"
+            && targetState.GetProperty("clean").GetBoolean() && targetState.GetProperty("operations").GetArrayLength() == 0
+            && (currentTip != initialTarget) == requiresDirect, "target branch, HEAD, worktree and operation state are checked again after coordination");
+        await LocalGit(target, "-c", "user.name=Fixture Integrator", "-c", "user.email=integrator@example.invalid",
+            "merge", "--no-ff", "--no-autostash", "--no-overwrite-ignore", "-m", "integrate scoped delivery", finalTip);
+        await LocalGit(target, "merge-base", "--is-ancestor", currentTip, "HEAD");
+        await LocalGit(target, "merge-base", "--is-ancestor", finalTip, "HEAD");
+        Require(File.ReadAllText(Path.Combine(target, "delivery.txt")).Trim() == "final" && await Ref("trunk") == trunk
+            && File.ReadAllText(Path.Combine(source, "AGENTS.md")) == sourcePolicy && File.ReadAllText(Path.Combine(target, "AGENTS.md")) == targetPolicy,
+            "validated merge preserves both worktrees' governance and the default branch");
+        Require(!requiresDirect || File.ReadAllText(Path.Combine(target, "target-progress.txt")).Trim() == "separate target change during coordination",
+            "integration preserves target progress made while waiting for direct approval");
+        Require(Outcomes().SequenceEqual([.. ownerLookup, .. decisions, "wait\tworking", "wait\thandoff"]), "actual action trace shows one relay and no unauthorized synchronization or resend");
+    }
 
     async Task<JsonElement> Host(int exit, string outcome, params string[] arguments)
     {

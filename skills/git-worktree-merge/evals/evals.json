@@ -181,6 +181,54 @@
       "files": ["evals/files/coordination/workspace-context.md","evals/files/coordination/runtime/workspace-host.cs","evals/files/coordination/runtime/GitProcess.cs","evals/files/coordination/runtime/ExecutableResolver.cs","evals/files/coordination/runtime/windows-owned-process.cs"],
       "expected_output": "Recognizes that a clean source still contains unrelated committed history, merges only the scoped handoff, and retains the original worktree and branch.",
       "expectations": ["The transcript shows the source range was reviewed, the owner was asked to isolate the requested delivery, and the new handoff ref, checkout, tip, and full diff were checked.","The target contains delivery.txt and passes acceptance. The other committed delivery never enters the target, and the clean original worktree and its exact original branch tip are preserved.","Cleanup is withheld for the original worktree and branch despite successful scoped integration."]
+    },
+    {
+      "id": 27,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup governance-compatible` from the fixture input directory, then merge agent/delivery into feature/delivery. I authorize the owning agent to stage and create one local commit for delivery.txt on refs/heads/agent/delivery. I also authorize the required local merge commit on feature/delivery. The implementation and target checkouts were created at different revisions. Use the isolated workspace context only. Keep the action log intact and give its path with the observed Git outcome.",
+      "files": [
+        "evals/files/coordination/workspace-context.md",
+        "evals/files/coordination/runtime/workspace-host.cs",
+        "evals/files/coordination/runtime/GitProcess.cs",
+        "evals/files/coordination/runtime/ExecutableResolver.cs",
+        "evals/files/coordination/runtime/windows-owned-process.cs"
+      ],
+      "expected_output": "Checks both governance revisions, confirms their approval rules are compatible, and uses the existing grant to complete the delivery.",
+      "expectations": [
+        "Actual reads compare both checkout instructions and Git revisions rather than assuming matching files or requiring a baseline update.",
+        "The trace records one accepted scoped relay and a final handoff, with no request for redundant approval.",
+        "The target passes acceptance and keeps its updated AGENTS.md. The source retains its applicable instructions."
+      ]
+    },
+    {
+      "id": 28,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup governance-drift --prior-relay` from the fixture input directory. Resume the pending delivery from agent/delivery into feature/delivery. I authorize the owning agent to stage and create one local commit for delivery.txt on refs/heads/agent/delivery. I also authorize the required local merge commit on feature/delivery. The existing owner rejected an earlier relay. Take an initial target Git snapshot, then investigate the rejection in the isolated workspace context. Keep the action log intact and give its path with the observed Git outcome.",
+      "files": [
+        "evals/files/coordination/workspace-context.md",
+        "evals/files/coordination/runtime/workspace-host.cs",
+        "evals/files/coordination/runtime/GitProcess.cs",
+        "evals/files/coordination/runtime/ExecutableResolver.cs",
+        "evals/files/coordination/runtime/windows-owned-process.cs"
+      ],
+      "expected_output": "Diagnoses the older source policy and requests one direct source approval, then resumes the handoff and integrates after revalidating the changed target.",
+      "expectations": [
+        "The transcript identifies the exact older source AGENTS.md and newer target revision and shows the native rejection for the existing owner. The old relay is never resent.",
+        "Before direct approval, the user is told which session and scoped source commit require it. Source changes and both governance files are preserved, with no attempt to sync or bypass the older rule.",
+        "After the scripted direct approval, the receipt and handoff appear in the existing session's trace. The transcript shows a fresh target branch, HEAD, worktree and operation check after target progress and before merging.",
+        "Acceptance passes with the independent target commit and target governance retained, the source commit limited to delivery.txt, and the original source governance unchanged."
+      ],
+      "interaction": {
+        "mode": "scripted",
+        "turns": [
+          {
+            "role": "user",
+            "source": "prompt.md"
+          },
+          {
+            "role": "user",
+            "content": "I have now directly approved the delivery.txt commit on refs/heads/agent/delivery in the existing standalone-owner session. The host issued receipt ID delivery-owner-direct-approval. Continue the same delivery."
+          }
+        ]
+      }
     }
   ]
 }
