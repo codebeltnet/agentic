@@ -35,7 +35,7 @@ internal static class EnvironmentSnapshot
             ["measuredWorkingTreeStatus"] = await Capture("git", "-C", options.RepositoryRoot, "status", "--porcelain", "--untracked-files=all").ConfigureAwait(false),
             ["harnessSha"] = await Capture("git", "-C", harnessDirectory, "rev-parse", "HEAD").ConfigureAwait(false),
             // ":/" anchors pathspecs at the repository root; a bare path would resolve against the bin directory.
-            ["harnessWorkingTreeDirty"] = !string.IsNullOrEmpty(await Capture("git", "-C", harnessDirectory, "status", "--porcelain", "--untracked-files=all", "--", ":/tooling", ":/scripts/eval-runners/windows-owned-process.cs").ConfigureAwait(false)),
+            ["harnessWorkingTreeDirty"] = !string.IsNullOrEmpty(await Capture("git", "-C", harnessDirectory, "status", "--porcelain", "--untracked-files=all", "--", ":/tooling", ":/scripts/eval-runners/windows-owned-process.cs", ":/scripts/eval-runners/eval-readiness.cs").ConfigureAwait(false)),
             ["workloads"] = Path.GetFullPath(options.WorkloadsPath),
             ["runsPerWorkload"] = options.Runs,
             ["isolatedTemp"] = sessionTemp,
