@@ -90,6 +90,50 @@ public class MeasureCommandTest : Test
         Assert.False(progress.RootElement.TryGetProperty("staleAfterUtc", out _));
     }
 
+    [Fact]
+    public async Task RunAsync_ShouldRejectProgressFileOverlappingMeasurementArtifacts()
+    {
+        using var workspace = new TempDirectory();
+        var workloadsPath = WriteWorkloads(workspace, FakeProcess.Workload("fast", "--stdout", "ok"));
+        var originalWorkloads = await File.ReadAllTextAsync(workloadsPath, TestContext.Current.CancellationToken);
+        var outDir = workspace.File("overlap-session");
+
+        var overlappingPaths = new[]
+        {
+            workloadsPath,
+            Path.Combine(outDir, "runs.jsonl"),
+            Path.Combine(outDir, "sub", "..", "runs.jsonl"),
+            Path.Combine(outDir, "environment.json"),
+            Path.Combine(outDir, "logs"),
+            Path.Combine(outDir, "logs", "fast.1.log"),
+            outDir,
+        };
+
+        foreach (var progressPath in overlappingPaths)
+        {
+            var stdout = new StringWriter();
+            var stderr = new StringWriter();
+            var options = new MeasureOptions
+            {
+                WorkloadsPath = workloadsPath,
+                RepositoryRoot = workspace.Path,
+                OutputDirectory = outDir,
+                ProgressFile = progressPath,
+                Runs = 1,
+                HeartbeatSeconds = 1,
+            };
+
+            var exitCode = await MeasureCommand.RunAsync(options, stdout, stderr, TestContext.Current.CancellationToken);
+
+            Assert.Equal(2, exitCode);
+            Assert.Equal(string.Empty, stdout.ToString());
+            Assert.Contains("overlaps", stderr.ToString(), StringComparison.Ordinal);
+            Assert.False(Directory.Exists(outDir));
+        }
+
+        Assert.Equal(originalWorkloads, await File.ReadAllTextAsync(workloadsPath, TestContext.Current.CancellationToken));
+    }
+
     private static string WriteWorkloads(TempDirectory workspace, params Workload[] workloads)
     {
         var path = workspace.File("workloads.json");
