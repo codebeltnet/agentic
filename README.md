@@ -675,9 +675,9 @@ Its bundled Python collector uses authenticated `gh` REST reads and read-only Gr
 
 ### Why git-worktree-merge?
 
-Use `/git-worktree-merge agent/refactoring`, a workspace or session name, or a request such as “merge all completed agents’ changes.” The skill covers the contribution lifecycle from discovering the worktrees and verifying readiness through resolving conflicts, validating combined behavior, and retiring eligible resources. It uses Git as the source of truth and discovers native host capabilities for coordination and workspace lifecycle. The optional .NET verifier checks exact tips, worktree state, ancestry, and Git cleanup conditions. Cleanup requires positive evidence of inactivity and ownership, and its outcome is reported independently from integration.
+Use `/git-worktree-merge agent/refactoring`, a workspace or session name, or a request such as “merge all completed agents’ changes.” The skill covers the contribution lifecycle from discovering the worktrees and verifying readiness through resolving conflicts, validating combined behavior, and retiring eligible resources. It probes the available host capabilities before falling back to Git and can contact independently launched owners directly for a validated commit handoff. The optional .NET verifier checks exact tips, worktree state, ancestry, and Git cleanup conditions. Unrelated local changes block cleanup even when the requested changes have merged successfully.
 
-The deterministic CI suite creates real temporary repositories and worktrees. Portable eval cases cover agent coordination and managed workspace behavior with clearly marked simulated host inputs.
+The deterministic Worktrees suite creates real temporary repositories and worktrees. Its simulated workspace runtime records actual catalog, guide, lookup, status, messaging, monitoring, and retirement calls. Portable eval cases use those action logs and the resulting Git state to assess coordination.
 
 ### Why dotnet-change-impact?
 
