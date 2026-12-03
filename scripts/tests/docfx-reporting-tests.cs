@@ -1,4 +1,5 @@
 #:property TargetFramework=net10.0
+#:property RollForward=Major
 #:property Nullable=enable
 #:property PublishAot=false
 

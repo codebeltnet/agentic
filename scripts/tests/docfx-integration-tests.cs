@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property TargetFramework=net10.0
+#:property RollForward=Major
 #:property Nullable=enable
 #:property LangVersion=latest
 #:property PublishAot=false
