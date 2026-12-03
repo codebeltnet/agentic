@@ -1,8 +1,13 @@
+# Readiness starts owned processes, so both files are compiled into one assembly.
+function Import-EvalRunnerTypes {
+    if (-not ('Agentic.Evals.EvalReadiness' -as [type])) {
+        Add-Type -Path @((Join-Path $PSScriptRoot 'windows-owned-process.cs'), (Join-Path $PSScriptRoot 'eval-readiness.cs'))
+    }
+}
+
 function New-EvalOwnedProcess {
     if (-not $IsWindows) { return [System.Diagnostics.Process]::new() }
-    if (-not ('Agentic.Evals.WindowsOwnedProcess' -as [type])) {
-        Add-Type -Path (Join-Path $PSScriptRoot 'windows-owned-process.cs')
-    }
+    Import-EvalRunnerTypes
     return [Agentic.Evals.WindowsOwnedProcess]::new()
 }
 
