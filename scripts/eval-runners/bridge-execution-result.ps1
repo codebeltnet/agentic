@@ -33,8 +33,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-. (Join-Path $PSScriptRoot 'runner-common.ps1')
-. (Join-Path $PSScriptRoot 'execution-freeze.ps1')
+# When the manifest bridge runs this script in-process, the same libraries are
+# already loaded in the caller's scope; reparsing them for every arm costs seconds.
+if (-not (Get-Command Resolve-RunContract -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'runner-common.ps1') }
+if (-not (Get-Command Assert-ExecutionFreeze -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'execution-freeze.ps1') }
 
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
