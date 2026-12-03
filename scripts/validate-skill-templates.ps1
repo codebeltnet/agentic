@@ -2,7 +2,7 @@
     [string]$Ref,
     [switch]$Full,
     [switch]$MetadataOnly,
-    [ValidateSet('All', 'Templates', 'Pr', 'Preparation', 'Runners', 'Conformance', 'Integrity', 'Docfx', 'Tooling')]
+    [ValidateSet('All', 'Templates', 'Pr', 'Preparation', 'Runners', 'Conformance', 'Integrity', 'Docfx', 'Tooling', 'Worktrees')]
     [string]$Suite = 'All'
 )
 
@@ -833,6 +833,40 @@ if ($MetadataOnly) {
         exit 1
     }
     exit 0
+}
+
+if ($Ref -and $Suite -eq 'Worktrees') { throw 'Run -Suite Worktrees from a checkout of the revision under test.' }
+if (-not $Ref -and $Suite -in @('All', 'Worktrees')) {
+    Add-ValidationResult -Results $results -Name 'Git worktree state and cleanup gates pass against real Git repositories' -Group 'Worktrees' -Action {
+        $skillRoot = 'skills/git-worktree-merge'
+        foreach ($pair in @(
+            @{ Canonical = 'scripts/eval-runners/windows-owned-process.cs'; Name = 'windows-owned-process.cs' },
+            @{ Canonical = 'tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs'; Name = 'ExecutableResolver.cs' }
+        )) {
+            $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath $pair.Canonical
+            $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "$skillRoot/scripts/$($pair.Name)"
+            if ($canonical -cne $bundled) { throw "Git worktree verifier process support drifted from '$($pair.Canonical)'." }
+        }
+
+        . (Join-Path $PSScriptRoot 'file-based-app.ps1')
+        $source = Join-Path $repoRoot "$skillRoot/scripts/worktree-state.cs"
+        $assembly = (Get-FileBasedAppCommand -SourcePath $source).Assembly
+        $artifacts = $null
+        try {
+            if (-not $assembly) {
+                # The cache can be unavailable with ambient MSBuild configuration. Still build once per suite.
+                $artifacts = [IO.Directory]::CreateTempSubdirectory('agentic-worktree-build-').FullName
+                & dotnet build $source --artifacts-path $artifacts --nologo -v quiet
+                if ($LASTEXITCODE -ne 0) { throw "Git worktree verifier build exited $LASTEXITCODE." }
+                $assembly = Find-FileBasedAppAssembly -Root $artifacts -AssemblyName 'worktree-state.dll'
+                if (-not $assembly) { throw 'Git worktree verifier build did not produce its assembly.' }
+            }
+            & dotnet run --file (Join-Path $PSScriptRoot 'tests/worktree-integration.cs') -- $assembly
+            if ($LASTEXITCODE -ne 0) { throw "Git worktree functional tests exited $LASTEXITCODE." }
+        } finally {
+            if ($artifacts) { [IO.Directory]::Delete($artifacts, $true) }
+        }
+    }
 }
 
 Add-ValidationResult -Results $results -Name 'dotnet-csrun source fixtures and published example stay coherent' -Group 'Templates' -Action {
