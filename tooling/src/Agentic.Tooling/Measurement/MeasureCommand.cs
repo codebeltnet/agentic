@@ -54,6 +54,13 @@ internal static class MeasureCommand
         var runsPath = Path.Combine(options.OutputDirectory, "runs.jsonl");
         var environmentPath = Path.Combine(options.OutputDirectory, "environment.json");
         var logsDirectory = Path.Combine(options.OutputDirectory, "logs");
+        var progressPath = Path.GetFullPath(options.ProgressFile ?? Path.Combine(options.OutputDirectory, "progress.json"));
+        if (FindProgressPathConflict(progressPath, options.WorkloadsPath, options.OutputDirectory, runsPath, environmentPath, logsDirectory) is { } conflict)
+        {
+            stderr.WriteLine($"[FAILED] measure | Progress file '{progressPath}' overlaps {conflict}. Choose a separate --progress-file path.");
+            return 2;
+        }
+
         if (HasExistingSession(runsPath, environmentPath, logsDirectory))
         {
             stderr.WriteLine($"[FAILED] measure | Output directory '{options.OutputDirectory}' already contains a measurement session. Choose a new --out directory so sessions are not mixed.");
@@ -64,7 +71,7 @@ internal static class MeasureCommand
 
         var total = workloads.Length * options.Runs;
         var progress = new ProgressWriter(stderr, "measure", options.Quiet, !options.NoHeartbeat, TimeSpan.FromSeconds(options.HeartbeatSeconds));
-        var progressFile = new ProgressFile(options.ProgressFile ?? Path.Combine(options.OutputDirectory, "progress.json"), "measure", progress.HeartbeatInterval, progress.Warning);
+        var progressFile = new ProgressFile(progressPath, "measure", progress.HeartbeatInterval, progress.Warning);
         progress.Start($"{workloads.Length} workload(s) x {options.Runs} run(s) | sequential | output: {options.OutputDirectory} | progress file: {progressFile.Path}");
 
         var completed = 0;
@@ -177,6 +184,60 @@ internal static class MeasureCommand
             : set.Workloads.Where(w => only.Contains(w.Name, StringComparer.Ordinal)))
         .Where(w => w.AppliesToCurrentPlatform())
         .ToArray();
+
+    private static string? FindProgressPathConflict(
+        string progressPath,
+        string workloadsPath,
+        string outputDirectory,
+        string runsPath,
+        string environmentPath,
+        string logsDirectory)
+    {
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
+        if (IsSamePath(progressPath, workloadsPath, comparison))
+        {
+            return $"the workload file '{Path.GetFullPath(workloadsPath)}'";
+        }
+
+        if (IsSamePath(progressPath, runsPath, comparison))
+        {
+            return $"the results file '{Path.GetFullPath(runsPath)}'";
+        }
+
+        if (IsSamePath(progressPath, environmentPath, comparison))
+        {
+            return $"the environment snapshot '{Path.GetFullPath(environmentPath)}'";
+        }
+
+        if (IsSamePath(progressPath, outputDirectory, comparison))
+        {
+            return $"the output directory '{Path.GetFullPath(outputDirectory)}'";
+        }
+
+        if (IsSameOrUnderDirectory(progressPath, logsDirectory, comparison))
+        {
+            return $"the per-run logs directory '{Path.GetFullPath(logsDirectory)}'";
+        }
+
+        return null;
+    }
+
+    private static bool IsSamePath(string left, string right, StringComparison comparison) =>
+        string.Equals(
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(left)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(right)),
+            comparison);
+
+    private static bool IsSameOrUnderDirectory(string candidate, string directory, StringComparison comparison)
+    {
+        var fullCandidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate));
+        var fullDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        return fullCandidate.Equals(fullDirectory, comparison) ||
+               fullCandidate.StartsWith(fullDirectory + Path.DirectorySeparatorChar, comparison);
+    }
 
     private static bool HasExistingSession(string runsPath, string environmentPath, string logsDirectory) =>
         File.Exists(runsPath) ||
