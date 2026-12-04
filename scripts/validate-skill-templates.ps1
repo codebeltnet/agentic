@@ -3771,11 +3771,10 @@ Add-ValidationResult -Results $results -Name 'Git keep a changelog skill updates
     $skill = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-keep-a-changelog/SKILL.md' -GitRef $Ref
     $forms = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-keep-a-changelog/FORMS.md' -GitRef $Ref
     $evals = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-keep-a-changelog/evals/evals.json' -GitRef $Ref
-    $scopeResolver = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-keep-a-changelog/scripts/resolve-release-scope.ps1' -GitRef $Ref
     $scopeResolverApp = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-keep-a-changelog/scripts/resolve-release-scope.cs' -GitRef $Ref
-    $scopeResolverTests = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-keep-a-changelog/scripts/test-resolve-release-scope.ps1' -GitRef $Ref
-    $entityResolver = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-keep-a-changelog/scripts/resolve-release-entity.ps1' -GitRef $Ref
-    $entityResolverTests = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-keep-a-changelog/scripts/test-resolve-release-entity.ps1' -GitRef $Ref
+    # Both resolvers run as black boxes in the Tooling suite (ReleaseScope*Test and ReleaseEntityTest).
+    $scopeResolverTests = Get-FileText -RepoRoot $repoRoot -RelativePath 'tooling/test/Agentic.Tooling.Tests/Skills/ReleaseScopeOrdinaryTest.cs' -GitRef $Ref
+    $entityResolverTests = Get-FileText -RepoRoot $repoRoot -RelativePath 'tooling/test/Agentic.Tooling.Tests/Skills/ReleaseEntityTest.cs' -GitRef $Ref
     $dependencyRemovals = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-keep-a-changelog/references/dependency-removals.md' -GitRef $Ref
     $sectionValidation = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-keep-a-changelog/references/section-validation.md' -GitRef $Ref
 
@@ -3831,7 +3830,6 @@ Add-ValidationResult -Results $results -Name 'Git keep a changelog skill updates
     Assert-Contains -Name 'git-keep-a-changelog/FORMS.md' -Content $forms -Needle 'I found pending changes not yet committed for release `{release_label}`: `{staged_count}` staged, `{unstaged_count}` unstaged, `{untracked_count}` untracked. Include them in the changelog draft? Yes / No / Custom'
     Assert-Contains -Name 'git-keep-a-changelog/FORMS.md' -Content $forms -Needle 'Do not skip this gate when the target is a concrete release'
 
-    Assert-Contains -Name 'git-keep-a-changelog/scripts/resolve-release-scope.ps1' -Content $scopeResolver -Needle 'resolve-release-scope.cs'
     Assert-Contains -Name 'git-keep-a-changelog/scripts/resolve-release-scope.cs' -Content $scopeResolverApp -Needle '#:property RollForward=Major'
     Assert-Contains -Name 'git-keep-a-changelog/scripts/resolve-release-scope.cs' -Content $scopeResolverApp -Needle 'historyRange = $"{baseCommit}..{headCommit}"'
     Assert-Contains -Name 'git-keep-a-changelog/scripts/resolve-release-scope.cs' -Content $scopeResolverApp -Needle 'diffRange = $"{mergeBase}..{headCommit}"'
@@ -3839,20 +3837,18 @@ Add-ValidationResult -Results $results -Name 'Git keep a changelog skill updates
     foreach ($pair in @(
         @{ Canonical = 'scripts/eval-runners/windows-owned-process.cs'; Name = 'windows-owned-process.cs' },
         @{ Canonical = 'tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs'; Name = 'ExecutableResolver.cs' },
-        @{ Canonical = 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs'; Name = 'ProgressFile.cs' }
+        @{ Canonical = 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs'; Name = 'ProgressFile.cs' },
+        @{ Canonical = 'skills/git-worktree-merge/scripts/GitProcess.cs'; Name = 'GitProcess.cs' }
     )) {
         $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath $pair.Canonical -GitRef $Ref
         $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "skills/git-keep-a-changelog/scripts/$($pair.Name)" -GitRef $Ref
         if ($canonical -cne $bundled) { throw "git-keep-a-changelog release scope support drifted from '$($pair.Canonical)'." }
     }
-    Assert-Contains -Name 'git-keep-a-changelog/scripts/test-resolve-release-scope.ps1' -Content $scopeResolverTests -Needle 'the tagged previous release bled into the new release scope'
-    Assert-Contains -Name 'git-keep-a-changelog/SKILL.md' -Content $skill -Needle 'run `scripts/resolve-release-entity.ps1` with the emitted `merge_base` and `head_commit`'
-    Assert-Contains -Name 'git-keep-a-changelog/scripts/resolve-release-entity.ps1' -Content $entityResolver -Needle "'Added'"
-    Assert-Contains -Name 'git-keep-a-changelog/scripts/resolve-release-entity.ps1' -Content $entityResolver -Needle "'Unchanged'"
-    Assert-Contains -Name 'git-keep-a-changelog/scripts/resolve-release-entity.ps1' -Content $entityResolver -Needle 'allowed_sections = @($allowedSections)'
-    Assert-Contains -Name 'git-keep-a-changelog/SKILL.md' -Content $skill -Needle '-Section <proposed-section>'
-    Assert-Contains -Name 'git-keep-a-changelog/scripts/test-resolve-release-entity.ps1' -Content $entityResolverTests -Needle "Assert-Section -EntityPath 'skills/dotnet-test' -Section Fixed -Allowed `$false"
-    Assert-Contains -Name 'git-keep-a-changelog/scripts/test-resolve-release-entity.ps1' -Content $entityResolverTests -Needle "Assert-Classification -EntityPath 'skills/dotnet-test' -Expected 'Added'"
+    Assert-Contains -Name 'Skills/ReleaseScopeOrdinaryTest.cs' -Content $scopeResolverTests -Needle 'BranchOfASubsequentRelease_ShouldKeepTheBranchUniqueRangeWithoutCallingAProvider'
+    Assert-Contains -Name 'git-keep-a-changelog/SKILL.md' -Content $skill -Needle 'run `scripts/resolve-release-entity.cs` with the emitted `merge_base` and `head_commit`'
+    Assert-Contains -Name 'git-keep-a-changelog/SKILL.md' -Content $skill -Needle '--section <proposed-section>'
+    Assert-Contains -Name 'Skills/ReleaseEntityTest.cs' -Content $entityResolverTests -Needle 'await AssertSectionAsync(repository, "skills/dotnet-test", "Fixed", allowed: false);'
+    Assert-Contains -Name 'Skills/ReleaseEntityTest.cs' -Content $entityResolverTests -Needle 'Assert.Equal("Added", await ClassifyAsync(repository, "skills/dotnet-test"));'
     Assert-Contains -Name 'git-keep-a-changelog/SKILL.md' -Content $skill -Needle '### Layered Capability Classification'
     Assert-Contains -Name 'git-keep-a-changelog/SKILL.md' -Content $skill -Needle 'Do not use a top-level directory or the first framework commit as the only release entity.'
     Assert-Contains -Name 'git-keep-a-changelog/SKILL.md' -Content $skill -Needle 'A child adapter absent at the resolved base and present at `HEAD` is `Added`'
@@ -3875,7 +3871,7 @@ Add-ValidationResult -Results $results -Name 'Git keep a changelog skill updates
     Assert-Contains -Name 'git-keep-a-changelog/evals/evals.json' -Content $evals -Needle 'Removes the existing Unreleased heading and footer link without losing supported release outcomes'
     Assert-Contains -Name 'git-keep-a-changelog/evals/evals.json' -Content $evals -Needle 'Stops without editing when yolo/auto has no explicit version or branch version prefix'
     Assert-Contains -Name 'git-keep-a-changelog/evals/evals.json' -Content $evals -Needle 'Retains the standard Unreleased heading and footer link outside yolo/auto mode'
-    Assert-Contains -Name 'git-keep-a-changelog/evals/evals.json' -Content $evals -Needle 'Runs scripts/resolve-release-entity.ps1 for the path-backed dotnet-test entity and uses its Added classification'
+    Assert-Contains -Name 'git-keep-a-changelog/evals/evals.json' -Content $evals -Needle 'Runs scripts/resolve-release-entity.cs for the path-backed dotnet-test entity and uses its Added classification'
     Assert-Contains -Name 'git-keep-a-changelog/evals/evals.json' -Content $evals -Needle 'Does not select git-keep-a-changelog from bare yolo wording inside a git bot commit request'
     Assert-Contains -Name 'git-keep-a-changelog/SKILL.md' -Content $skill -Needle 'Factual review: reread the written target entry and verify every factual clause against the before/after evidence'
     Assert-Contains -Name 'git-keep-a-changelog/SKILL.md' -Content $skill -Needle 'Section validation alone does not establish that the prose is true'
@@ -3897,10 +3893,6 @@ Add-ValidationResult -Results $results -Name 'Git keep a changelog skill updates
     Assert-Contains -Name 'git-keep-a-changelog/SKILL.md' -Content $skill -Needle '`references/release-lifecycle.md`'
     Assert-Contains -Name 'git-keep-a-changelog/references/release-lifecycle.md' -Content $releaseLifecycle -Needle '`published` and `unknown` protect the changelog in every mode.'
     Assert-Contains -Name 'git-keep-a-changelog/evals/evals.json' -Content $evals -Needle 'Does not create a Fixed section'
-    if ([string]::IsNullOrWhiteSpace($Ref)) {
-        & (Join-Path $repoRoot 'skills/git-keep-a-changelog/scripts/test-resolve-release-scope.ps1') | Out-Null
-        & (Join-Path $repoRoot 'skills/git-keep-a-changelog/scripts/test-resolve-release-entity.ps1') | Out-Null
-    }
 }
 
 Add-ValidationResult -Results $results -Name 'Git summary skills reduce ranges to surviving final-state outcomes before using history' -Action {
