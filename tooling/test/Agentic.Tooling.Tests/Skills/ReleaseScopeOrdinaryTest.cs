@@ -24,7 +24,7 @@ public class ReleaseScopeOrdinaryTest : Test
         var second = fixture.Commit(branch, "b.txt", "b", from: first);
         await fixture.ImportAsync(branch);
 
-        var scope = await fixture.ResolveAsync("-CheckPublication");
+        var scope = await fixture.ResolveAsync("-CheckPublication", "-ProgressFile", fixture.ProgressFile);
 
         Assert.Equal(0, scope.ExitCode);
         Assert.Equal("origin/main", scope.Text("comparison_ref"));
@@ -40,7 +40,9 @@ public class ReleaseScopeOrdinaryTest : Test
         Assert.Equal(state, scope.Text("release_state"));
         Assert.Empty(scope.SupersededTags);
         Assert.False(fixture.ProviderWasCalled);
-        Assert.Equal(string.Empty, scope.Stderr);
+        Assert.StartsWith("[START]", scope.Stderr, StringComparison.Ordinal);
+        Assert.Contains("[COMPLETE]", scope.Stderr, StringComparison.Ordinal);
+        ReleaseScopePublicationTest.AssertProgress(fixture, "succeeded", 0);
     }
 
     [Fact]

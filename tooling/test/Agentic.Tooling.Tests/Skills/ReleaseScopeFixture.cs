@@ -36,6 +36,8 @@ internal sealed class ReleaseScopeFixture : IDisposable
 
     public string Repository => workspace.File("repository");
 
+    public string ProgressFile => workspace.File("progress.json");
+
     public bool ProviderWasCalled => File.Exists(Path.Combine(ProviderDirectory, "called"));
 
     private string ProviderDirectory => workspace.File("provider");

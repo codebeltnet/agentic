@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Codebelt.Extensions.Xunit;
 using Xunit;
 
@@ -27,6 +28,24 @@ public class ReleaseScopePublicationTest : Test
         Assert.Equal("0.1.0", scope.Text("target_version"));
         Assert.Contains("released history", scope.Text("required_input"), StringComparison.Ordinal);
         Assert.Empty(scope.SupersededTags);
+    }
+
+    [Theory]
+    [InlineData("v0.1.0", 2)]
+    [InlineData("v9.9.9", 1)]
+    public async Task FailedResolution_ShouldRecordATerminalProgressState(string release, int exitCode)
+    {
+        using var fixture = await ArrangeAsync();
+        fixture.GitHub(releases: (release, false));
+        string[] head = exitCode == 1 ? ["-HeadRef", "refs/heads/missing"] : [];
+
+        var scope = await fixture.ResolveAsync(["-CheckPublication", "-ProgressFile", fixture.ProgressFile, .. head]);
+
+        Assert.Equal(exitCode, scope.ExitCode);
+        Assert.StartsWith("[START]", scope.Stderr, StringComparison.Ordinal);
+        Assert.Contains("[FAILED]", scope.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("[COMPLETE]", scope.Stderr, StringComparison.Ordinal);
+        AssertProgress(fixture, "failed", exitCode);
     }
 
     [Fact]
@@ -206,6 +225,13 @@ public class ReleaseScopePublicationTest : Test
 
         Assert.Equal(1, scope.ExitCode);
         Assert.Contains(message, scope.Stderr, StringComparison.Ordinal);
+    }
+
+    internal static void AssertProgress(ReleaseScopeFixture fixture, string state, int exitCode)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(fixture.ProgressFile));
+        Assert.Equal(state, document.RootElement.GetProperty("state").GetString());
+        Assert.Equal(exitCode, document.RootElement.GetProperty("outcome").GetProperty("exitCode").GetInt32());
     }
 
     private static async Task<ReleaseScopeFixture> ArrangeAsync(string remote = "https://github.com/example/demo.git")
