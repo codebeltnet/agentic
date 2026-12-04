@@ -907,11 +907,36 @@ Add-ValidationResult -Results $results -Name 'Git remote PR routing and determin
     Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle '### PR Skill Routing'
     Assert-Contains -Name 'README.md' -Content $readme -Needle '| [git-remote-pr](skills/git-remote-pr/SKILL.md) |'
     Assert-Contains -Name 'git-remote-pr/SKILL.md' -Content $prSkill -Needle '**Body ownership policy:**'
-    Assert-Contains -Name 'git-remote-pr/SKILL.md' -Content $prSkill -Needle 'prepare-pr.ps1'
-    Assert-Contains -Name 'git-remote-pr/SKILL.md' -Content $prSkill -Needle 'make-plan.ps1'
-    Assert-Contains -Name 'git-remote-pr/SKILL.md' -Content $prSkill -Needle 'execute-pr.ps1'
-    & pwsh -NoProfile -NonInteractive -File (Join-Path $repoRoot 'skills/git-remote-pr/scripts/test-pr.ps1')
-    if ($LASTEXITCODE -ne 0) { throw 'git-remote-pr deterministic regressions failed.' }
+    foreach ($command in @('prepare', 'themes', 'plan', 'execute')) {
+        Assert-Contains -Name 'git-remote-pr/SKILL.md' -Content $prSkill -Needle "scripts/git-remote-pr.cs -- $command "
+    }
+    foreach ($pair in @(
+        @{ Canonical = 'scripts/eval-runners/windows-owned-process.cs'; Name = 'windows-owned-process.cs' },
+        @{ Canonical = 'tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs'; Name = 'ExecutableResolver.cs' },
+        @{ Canonical = 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs'; Name = 'ProgressFile.cs' },
+        @{ Canonical = 'skills/git-worktree-merge/scripts/GitProcess.cs'; Name = 'GitProcess.cs' }
+    )) {
+        $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath $pair.Canonical
+        $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "skills/git-remote-pr/scripts/$($pair.Name)"
+        if ($canonical -cne $bundled) { throw "git-remote-pr process support drifted from '$($pair.Canonical)'." }
+    }
+    . (Join-Path $PSScriptRoot 'file-based-app.ps1')
+    $source = Join-Path $repoRoot 'skills/git-remote-pr/scripts/git-remote-pr.cs'
+    $artifacts = $null
+    try {
+        $assembly = (Get-FileBasedAppCommand -SourcePath $source).Assembly
+        if (-not $assembly) {
+            $artifacts = [IO.Directory]::CreateTempSubdirectory('agentic-pr-build-').FullName
+            & dotnet build $source --artifacts-path $artifacts --nologo -v quiet
+            if ($LASTEXITCODE -ne 0) { throw "git-remote-pr.cs build exited $LASTEXITCODE." }
+            $assembly = Find-FileBasedAppAssembly -Root $artifacts -AssemblyName 'git-remote-pr.dll'
+            if (-not $assembly) { throw 'git-remote-pr.cs build did not produce git-remote-pr.dll.' }
+        }
+        & dotnet run --file (Join-Path $PSScriptRoot 'tests/git-remote-pr-tests.cs') -- $assembly
+        if ($LASTEXITCODE -ne 0) { throw 'git-remote-pr deterministic regressions failed.' }
+    } finally {
+        if ($artifacts) { [IO.Directory]::Delete($artifacts, $true) }
+    }
 }
 
 Add-ValidationResult -Results $results -Name 'Release evidence collection preserves squash contributors and rejects incomplete sources' -Action {
