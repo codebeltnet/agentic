@@ -985,6 +985,47 @@ Add-ValidationResult -Results $results -Name 'Release evidence collection preser
     }
 }
 
+Add-ValidationResult -Results $results -Name 'dotnet-nuget-update tool audits, updates and reports feed reads as a black box' -Action {
+    $nugetSkill = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-nuget-update/SKILL.md' -GitRef $Ref
+    Assert-Contains -Name 'dotnet-nuget-update/SKILL.md' -Content $nugetSkill -Needle 'dotnet run --file "<skill-root>/scripts/nuget-update.cs" -- audit "<repo-root>"'
+    Assert-NotContains -Name 'dotnet-nuget-update/SKILL.md' -Content $nugetSkill -Needle '.ps1'
+
+    # The tool and its tests are built and run as black boxes; feeds are local folders or a loopback HTTP server.
+    $scripts = 'skills/dotnet-nuget-update/scripts'
+    $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs' -GitRef $Ref
+    $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "$scripts/ProgressFile.cs" -GitRef $Ref
+    if ($canonical -cne $bundled) { throw "dotnet-nuget-update/scripts/ProgressFile.cs drifted from tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs." }
+    $tree = $repoRoot
+    $work = [IO.Directory]::CreateTempSubdirectory('agentic-nuget-update-').FullName
+    try {
+        if (-not [string]::IsNullOrWhiteSpace($Ref)) {
+            # Rebuild the tool and its tests from the named commit, not from the working tree.
+            $tree = Join-Path $work 'tree'
+            $fixtures = @(& git -C $repoRoot ls-tree -r --name-only $Ref -- 'skills/dotnet-nuget-update/evals/files/scoped-frameworks')
+            foreach ($rel in @("$scripts/nuget-update.cs", "$scripts/NuGetCore.cs", "$scripts/NuGetCommands.cs", "$scripts/ProgressFile.cs", 'scripts/tests/dotnet-nuget-update-tests.cs',
+                'skills/git-remote-pr/scripts/GitProcess.cs', 'skills/git-remote-pr/scripts/ExecutableResolver.cs', 'scripts/eval-runners/windows-owned-process.cs') + $fixtures) {
+                Write-Utf8File -Path (Join-Path $tree $rel) -Content (Get-FileText -RepoRoot $repoRoot -RelativePath $rel -GitRef $Ref)
+            }
+        }
+        & dotnet build (Join-Path $tree "$scripts/nuget-update.cs") --artifacts-path (Join-Path $work 'build') --nologo -v quiet | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "nuget-update.cs build exited $LASTEXITCODE." }
+        $assembly = Get-ChildItem -LiteralPath (Join-Path $work 'build') -Recurse -Filter 'nuget-update.dll' | Where-Object { $_.FullName -match '[\\/]bin[\\/]' } | Select-Object -First 1
+        if (-not $assembly) { throw 'nuget-update.cs build did not produce nuget-update.dll.' }
+        Push-Location $tree
+        try {
+            $output = & dotnet run --file (Join-Path $tree 'scripts/tests/dotnet-nuget-update-tests.cs') -- $assembly.FullName 2>&1
+            $exitCode = $LASTEXITCODE
+        } finally {
+            Pop-Location
+        }
+        $text = ($output | Out-String).Trim()
+        if ($exitCode -ne 0) { throw "dotnet-nuget-update regression checks failed:`n$text" }
+        if ($text -notmatch 'PASS dotnet-nuget-update deterministic tests') { throw "dotnet-nuget-update tests did not report their terminal PASS line:`n$text" }
+    } finally {
+        [IO.Directory]::Delete($work, $true)
+    }
+}
+
 Add-ValidationResult -Results $results -Name 'Active local shell guidance rejects only legacy PowerShell executable use' -Action {
     $findings = @(Get-LocalShellPolicyFindings -RepoRoot $repoRoot -GitRef $Ref)
 
@@ -3347,7 +3388,6 @@ Add-ValidationResult -Results $results -Name '.NET tooling and skill characteriz
 # one bounded batch.
 $skillValidators = @(
     @{ Path = 'skills/dotnet-benchmark/scripts/validate-skill.ps1'; Name = 'dotnet-benchmark skill validator passes'; Marker = '\[PASS\] dotnet-benchmark skill structure' }
-    @{ Path = 'skills/dotnet-nuget-update/scripts/validate-skill.ps1'; Name = 'dotnet-nuget-update skill validator and regression tests pass'; Marker = 'dotnet-nuget-update skill validation:\s+PASS' }
     @{ Path = 'skills/dotnet-remote-testing/scripts/validate-skill.ps1'; Name = 'dotnet-remote-testing skill validator and regression tests pass'; Marker = 'dotnet-remote-testing skill validation:\s+PASS' }
     @{ Path = 'skills/dotnet-segregated-assets/scripts/validate-skill.ps1'; Name = 'dotnet-segregated-assets skill validator and regression tests pass'; Marker = 'dotnet-segregated-assets skill validation:\s+PASS' }
 )
