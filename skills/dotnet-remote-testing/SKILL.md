@@ -3,7 +3,7 @@ name: dotnet-remote-testing
 description: >
   Use when the user wants to run, list, or plan .NET tests in Docker remote-test environments, including `testenvironments.json` or a requested SDK/container. Do not use to write or refactor tests, create Dockerfiles, use WSL/SSH, or run tests on the host.
 compatibility: >
-  Requires the .NET 10 SDK or later (`dotnet run --file`), a running Docker daemon, and PowerShell 7+. Zero-config discovery needs network access; a cache enables offline reuse.
+  Requires the .NET 10 SDK or later (`dotnet run --file`) and a running Docker daemon. Zero-config discovery needs network access; a cache enables offline reuse.
 ---
 
 # .NET Remote Testing
@@ -160,6 +160,7 @@ Two diagnostic options exist for when a result needs explaining, not for routine
 
 - `--show-log` — print the container's full restore/build/test log. Use it when the summarized failure detail is not enough, never by default.
 - `--no-git-metadata` — skip staging `.git` (see [The staged workspace is still a repository](#the-staged-workspace-is-still-a-repository)). Only for a repository whose `.git` is large enough that copying it dominates the run, and only when the developer accepts the fidelity loss.
+- `--progress-file <path>`, `--quiet`, `--no-heartbeat`, `--heartbeat-seconds <n>` — control stderr phase progress, periodic heartbeats, and atomic JSON progress snapshots while keeping stdout (`--json` or human summary) clean.
 
 ### The staged workspace is still a repository
 
