@@ -644,6 +644,49 @@ Case("progress goes to stderr and stdout stays pure JSON", async token =>
     Must(silent.Code == 0 && !silent.Error.Contains("[HEARTBEAT]") && silent.Output == quiet.Output, $"no heartbeat: {silent.Error}");
 });
 
+Case("progress file rejects overlaps with inputs and repository source files", async token =>
+{
+    var originalCentral = Central("""<PackageVersion Include="Example.Pkg" Version="1.0.0" />""");
+    var originalProject = """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Example.Pkg" /></ItemGroup></Project>""";
+    var repo = Repo(new()
+    {
+        ["Directory.Packages.props"] = originalCentral,
+        ["src/App/App.csproj"] = originalProject,
+    });
+    var updatesPath = Path.Combine(repo, "..", Path.GetFileName(repo) + "-updates.json");
+    var originalUpdates = """[{"id":"Example.Pkg","from":"1.0.0","to":"1.1.0"}]""";
+    File.WriteAllText(updatesPath, originalUpdates);
+    var localFeed = Path.Combine(repo, "..", Path.GetFileName(repo) + "-feed");
+    Directory.CreateDirectory(Path.Combine(localFeed, "example.pkg"));
+    var feedIndex = Path.Combine(localFeed, "example.pkg", "index.json");
+    var originalFeed = """{"versions":["1.0.0","1.1.0"]}""";
+    File.WriteAllText(feedIndex, originalFeed);
+    var foreignFile = Path.Combine(repo, "..", Path.GetFileName(repo) + "-foreign.json");
+    File.WriteAllText(foreignFile, """{"mine":true}""");
+
+    var applyOverlap = await ToolAsync(["apply", repo, "--updates-file", updatesPath, "--progress-file", updatesPath], token);
+    Must(applyOverlap.Code == 2 && applyOverlap.Output.Length == 0 && applyOverlap.Error.Contains("overlaps"), $"apply overlap: {applyOverlap.Code} {applyOverlap.Error}");
+    Must(File.ReadAllText(updatesPath) == originalUpdates, "updates file was overwritten");
+
+    var propsPath = Path.Combine(repo, "Directory.Packages.props");
+    var propsOverlap = await ToolAsync(["audit", repo, "--source", localFeed, "--progress-file", propsPath], token);
+    Must(propsOverlap.Code == 2 && propsOverlap.Output.Length == 0 && propsOverlap.Error.Contains("overlaps"), $"props overlap: {propsOverlap.Code} {propsOverlap.Error}");
+    Must(File.ReadAllText(propsPath) == originalCentral, "Directory.Packages.props was overwritten");
+
+    var csprojPath = Path.Combine(repo, "src", "App", "App.csproj");
+    var csprojOverlap = await ToolAsync(["audit", repo, "--source", localFeed, "--progress-file", csprojPath], token);
+    Must(csprojOverlap.Code == 2 && csprojOverlap.Output.Length == 0 && csprojOverlap.Error.Contains("overlaps"), $"csproj overlap: {csprojOverlap.Code} {csprojOverlap.Error}");
+    Must(File.ReadAllText(csprojPath) == originalProject, "App.csproj was overwritten");
+
+    var feedOverlap = await ToolAsync(["audit", repo, "--source", localFeed, "--progress-file", feedIndex], token);
+    Must(feedOverlap.Code == 2 && feedOverlap.Output.Length == 0 && feedOverlap.Error.Contains("overlaps"), $"feed overlap: {feedOverlap.Code} {feedOverlap.Error}");
+    Must(File.ReadAllText(feedIndex) == originalFeed, "local feed file was overwritten");
+
+    var foreignOverlap = await ToolAsync(["audit", repo, "--source", localFeed, "--progress-file", foreignFile], token);
+    Must(foreignOverlap.Code == 2 && foreignOverlap.Output.Length == 0 && foreignOverlap.Error.Contains("not a progress snapshot"), $"foreign overlap: {foreignOverlap.Code} {foreignOverlap.Error}");
+    Must(File.ReadAllText(foreignFile) == """{"mine":true}""", "foreign file was overwritten");
+});
+
 Case("failures and usage errors have clear exit codes", async token =>
 {
     var missing = await ToolAsync(["graph", Path.Combine(root, "no-such-folder")], token);

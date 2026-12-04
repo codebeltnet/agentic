@@ -77,7 +77,9 @@ try
 {
     var scope = command is "resolve" or "compare" ? string.Join(' ', positional.Concat(values.GetValueOrDefault("id") ?? []).Concat(values.GetValueOrDefault("a") ?? []).Concat(values.GetValueOrDefault("b") ?? []))
         : Single("reporoot") ?? positional.FirstOrDefault() ?? ".";
-    var progressPath = Single("progressfile") ?? (networkCommands.Contains(command)
+    var requestedProgressPath = Single("progressfile");
+    if (requestedProgressPath is not null) ValidateProgressPath(requestedProgressPath);
+    var progressPath = requestedProgressPath ?? (networkCommands.Contains(command)
         ? Path.Combine(Path.GetTempPath(), "dotnet-nuget-update", "progress", $"{command}-{Guid.NewGuid():N}.json") : null);
     var heartbeat = TimeSpan.FromSeconds(Number("heartbeatseconds", 10, 1, 3600));
     reporter = new Reporter(command, scope, progressPath, heartbeat, quiet, switches.Contains("noheartbeat"));
@@ -182,6 +184,117 @@ int Number(string name, int fallback, int minimum, int maximum)
     var text = Single(name);
     if (text is null) return fallback;
     return int.TryParse(text, out var number) && number >= minimum && number <= maximum ? number : throw new UsageException($"--{name} must be a whole number from {minimum} to {maximum}.");
+}
+
+void ValidateProgressPath(string requested)
+{
+    if (string.IsNullOrWhiteSpace(requested)) throw new UsageException("--progress-file cannot be empty.");
+    var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+    var full = NormalizePath(requested);
+    if (Directory.Exists(full))
+    {
+        throw new UsageException($"--progress-file '{full}' points to a directory. Choose a separate --progress-file path; nothing was written.");
+    }
+
+    if (Single("updatesfile") is { } updatesFile && !string.IsNullOrWhiteSpace(updatesFile) && SamePath(full, updatesFile))
+    {
+        throw new UsageException($"--progress-file '{full}' overlaps --updates-file '{NormalizePath(updatesFile)}'. Choose a separate --progress-file path; nothing was written.");
+    }
+
+    foreach (var source in values.GetValueOrDefault("source") ?? [])
+    {
+        foreach (var part in source.Split(';').Select(item => item.Trim()).Where(item => item.Length > 0))
+        {
+            if (part.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || part.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) continue;
+            if (SameOrUnder(full, part))
+            {
+                throw new UsageException($"--progress-file '{full}' overlaps local --source '{NormalizePath(part)}'. Choose a separate --progress-file path; nothing was written.");
+            }
+        }
+    }
+
+    var rawRoot = command is "resolve" or "compare" ? null : Single("reporoot") ?? positional.FirstOrDefault();
+    if (!string.IsNullOrWhiteSpace(rawRoot))
+    {
+        var repoFull = NormalizePath(rawRoot);
+        if (SamePath(full, repoFull))
+        {
+            throw new UsageException($"--progress-file '{full}' overlaps the repository root '{repoFull}'. Choose a separate --progress-file path; nothing was written.");
+        }
+
+        if (SameOrUnder(full, repoFull))
+        {
+            var name = Path.GetFileName(full);
+            var extension = Path.GetExtension(full);
+            if (name.Equals("Directory.Packages.props", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("NuGet.Config", StringComparison.OrdinalIgnoreCase)
+                || extension.ToLowerInvariant() is ".props" or ".targets" or ".csproj" or ".fsproj" or ".vbproj" or ".sln" or ".slnx" or ".config" or ".cs" or ".fs" or ".vb")
+            {
+                throw new UsageException($"--progress-file '{full}' overlaps a repository source file under '{repoFull}'. Choose a separate --progress-file path; nothing was written.");
+            }
+
+            if (File.Exists(full) && !IsReplaceableProgressFile(full, allowEmpty: false))
+            {
+                throw new UsageException($"--progress-file '{full}' overlaps an existing repository file that is not a progress snapshot. Choose a separate --progress-file path; nothing was written.");
+            }
+        }
+    }
+
+    if (command == "sources")
+    {
+        var userConfig = OperatingSystem.IsWindows()
+            ? Path.Combine(Environment.GetEnvironmentVariable("APPDATA") ?? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NuGet", "NuGet.Config")
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "NuGet", "NuGet.Config");
+        if (SamePath(full, userConfig))
+        {
+            throw new UsageException($"--progress-file '{full}' overlaps user NuGet.Config '{NormalizePath(userConfig)}'. Choose a separate --progress-file path; nothing was written.");
+        }
+    }
+
+    if (!IsReplaceableProgressFile(full, allowEmpty: true))
+    {
+        throw new UsageException($"--progress-file '{full}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.");
+    }
+
+    string NormalizePath(string path)
+    {
+        var expanded = Path.GetFullPath(path);
+        var trimmed = expanded.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return trimmed.Length == 0 || trimmed.EndsWith(':') ? expanded : trimmed;
+    }
+
+    bool SamePath(string left, string right) => string.Equals(NormalizePath(left), NormalizePath(right), comparison);
+
+    bool SameOrUnder(string candidate, string directory)
+    {
+        var fullCandidate = NormalizePath(candidate);
+        var fullDirectory = NormalizePath(directory);
+        var prefix = fullDirectory.EndsWith(Path.DirectorySeparatorChar) ? fullDirectory : fullDirectory + Path.DirectorySeparatorChar;
+        return fullCandidate.Equals(fullDirectory, comparison)
+            || fullCandidate.StartsWith(prefix, comparison);
+    }
+
+    static bool IsReplaceableProgressFile(string path, bool allowEmpty)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.Length == 0) return allowEmpty;
+            using var document = JsonDocument.Parse(stream);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("schema", out var schema)
+                && schema.ValueKind == JsonValueKind.String
+                && schema.GetString() == ProgressFile.Schema;
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return false;
+        }
+    }
 }
 
 string Summary(JsonObject result) => command switch
