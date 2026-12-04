@@ -74,7 +74,7 @@ public class ReleaseScopeContinuationTest : Test
         fixture.Ref("refs/remotes/origin/main", fix);
         await fixture.ImportAsync("main");
 
-        var scope = await fixture.ResolveAsync(["-TargetVersion", "0.1.0", .. fixture.OperatorSaysUnpublished("0.1.0")]);
+        var scope = await fixture.ResolveAsync(["--target-version", "0.1.0", .. fixture.OperatorSaysUnpublished("0.1.0")]);
 
         Assert.Equal(0, scope.ExitCode);
         Assert.Equal(fixture.Shas(work, fix), scope.Commits);
@@ -97,7 +97,7 @@ public class ReleaseScopeContinuationTest : Test
         await fixture.ImportAsync("v1.1.0/three");
         await fixture.GitAsync("config", "grep.lineNumber", "true");
         await fixture.GitAsync("config", "color.ui", "always");
-        string[] intent = documented ? [] : ["-ContinueRelease"];
+        string[] intent = documented ? [] : ["--continue-release"];
 
         var scope = await fixture.ResolveAsync([.. intent, .. fixture.Evidence(Package, ("1.1.0", "nuget:demo", "unpublished", "observed"), ("1.0.0", "nuget:demo", "published", "observed"))]);
 
@@ -160,7 +160,7 @@ public class ReleaseScopeContinuationTest : Test
         using var fixture = new ReleaseScopeFixture();
         var marks = await ImportTagChainAsync(fixture, ReleaseScopeFixture.Changelog("1.2.0", "1.0.0"));
 
-        var scope = await fixture.ResolveAsync(["-BaseRef", "v1.1.0", .. fixture.OperatorSaysUnpublished("1.2.0")]);
+        var scope = await fixture.ResolveAsync(["--base-ref", "v1.1.0", .. fixture.OperatorSaysUnpublished("1.2.0")]);
 
         Assert.Equal(0, scope.ExitCode);
         Assert.Equal("explicit-base", scope.Text("base_source"));
@@ -230,7 +230,7 @@ public class ReleaseScopeContinuationTest : Test
         fixture.Commit("v0.1.0/fix", "fix.txt", "fix", from: seed);
         await fixture.ImportAsync("v0.1.0/fix");
 
-        var scope = await fixture.ResolveAsync(["-BaseRef", "origin/main", .. fixture.OperatorSaysUnpublished("0.1.0")]);
+        var scope = await fixture.ResolveAsync(["--base-ref", "origin/main", .. fixture.OperatorSaysUnpublished("0.1.0")]);
 
         AssertBlocked(scope);
         Assert.Contains("v0.1.0 is not an ancestor", scope.Text("decision_reason"), StringComparison.Ordinal);
@@ -289,7 +289,7 @@ public class ReleaseScopeContinuationTest : Test
         using var fixture = new ReleaseScopeFixture();
         var work = await ImportSimpleContinuationAsync(fixture);
 
-        var scope = await fixture.ResolveAsync(["-BaseRef", "origin/main", .. fixture.OperatorSaysUnpublished("0.1.0")]);
+        var scope = await fixture.ResolveAsync(["--base-ref", "origin/main", .. fixture.OperatorSaysUnpublished("0.1.0")]);
 
         Assert.Equal(2, scope.ExitCode);
         Assert.Equal("conflict", scope.Text("scope_status"));
@@ -304,7 +304,7 @@ public class ReleaseScopeContinuationTest : Test
         using var fixture = new ReleaseScopeFixture();
         var marks = await ImportTagChainAsync(fixture, ReleaseScopeFixture.Changelog("1.2.0", "1.0.0"));
 
-        var scope = await fixture.ResolveAsync(["-BaseRef", fixture.Sha(marks[0]), .. fixture.Evidence(Package, ("1.2.0", "nuget:demo", "unpublished", "observed"), ("1.1.0", "nuget:demo", "published", "observed"))]);
+        var scope = await fixture.ResolveAsync(["--base-ref", fixture.Sha(marks[0]), .. fixture.Evidence(Package, ("1.2.0", "nuget:demo", "unpublished", "observed"), ("1.1.0", "nuget:demo", "published", "observed"))]);
 
         AssertBlocked(scope);
         Assert.Contains("earlier release", scope.Text("decision_reason"), StringComparison.Ordinal);

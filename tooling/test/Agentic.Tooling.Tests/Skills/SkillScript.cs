@@ -115,3 +115,57 @@ internal sealed class LoopbackHttpServer : IAsyncDisposable
         }
     }
 }
+
+/// <summary>
+/// Builds a distributed file-based app once per test run and returns its assembly, so tests start it with
+/// <c>dotnet &lt;assembly&gt;</c> instead of paying for <c>dotnet run --file</c> on every call.
+/// </summary>
+internal static class BuiltSkillApp
+{
+    private static readonly SemaphoreSlim Gate = new(1, 1);
+    private static readonly Dictionary<string, string> Built = new(StringComparer.Ordinal);
+    private static readonly TempDirectory Artifacts = CreateArtifacts();
+
+    public static async Task<string> GetAsync(string relativeSource)
+    {
+        await Gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (Built.TryGetValue(relativeSource, out var known))
+            {
+                return known;
+            }
+
+            var source = SkillScript.Path(relativeSource);
+            var name = System.IO.Path.GetFileNameWithoutExtension(source);
+            var output = System.IO.Path.Combine(Artifacts.Path, name);
+            var build = await SkillScript.RunAsync(
+                "dotnet",
+                ["build", source, "--artifacts-path", output, "--nologo", "-v", "quiet"],
+                SkillScript.RepositoryRoot,
+                new Dictionary<string, string> { ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1", ["DOTNET_NOLOGO"] = "1" },
+                CancellationToken.None).ConfigureAwait(false);
+            if (build.ExitCode != 0)
+            {
+                throw new InvalidOperationException($"dotnet build {relativeSource} failed (exit {build.ExitCode}):\n{build.Stdout}\n{build.Stderr}");
+            }
+
+            var assembly = Directory.EnumerateFiles(output, name + ".dll", SearchOption.AllDirectories)
+                .FirstOrDefault(path => File.Exists(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path)!, name + ".runtimeconfig.json")))
+                ?? throw new FileNotFoundException($"Built assembly '{name}.dll' was not found under '{output}'.");
+            Built[relativeSource] = assembly;
+            return assembly;
+        }
+        finally
+        {
+            Gate.Release();
+        }
+    }
+
+    private static TempDirectory CreateArtifacts()
+    {
+        var directory = new TempDirectory();
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => directory.Dispose();
+        return directory;
+    }
+}

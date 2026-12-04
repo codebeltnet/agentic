@@ -21,7 +21,7 @@ public class ReleaseScopePublicationTest : Test
         using var fixture = await ArrangeAsync();
         fixture.GitHub(releases: ("v0.1.0", false));
 
-        var scope = await fixture.ResolveAsync("-CheckPublication");
+        var scope = await fixture.ResolveAsync("--check-publication");
 
         ReleaseScopeContinuationTest.AssertBlocked(scope);
         Assert.Equal("published", scope.Text("release_state"));
@@ -37,9 +37,9 @@ public class ReleaseScopePublicationTest : Test
     {
         using var fixture = await ArrangeAsync();
         fixture.GitHub(releases: (release, false));
-        string[] head = exitCode == 1 ? ["-HeadRef", "refs/heads/missing"] : [];
+        string[] head = exitCode == 1 ? ["--head-ref", "refs/heads/missing"] : [];
 
-        var scope = await fixture.ResolveAsync(["-CheckPublication", "-ProgressFile", fixture.ProgressFile, .. head]);
+        var scope = await fixture.ResolveAsync(["--check-publication", "--progress-file", fixture.ProgressFile, .. head]);
 
         Assert.Equal(exitCode, scope.ExitCode);
         Assert.StartsWith("[START]", scope.Stderr, StringComparison.Ordinal);
@@ -54,7 +54,7 @@ public class ReleaseScopePublicationTest : Test
         using var fixture = await ArrangeAsync();
         fixture.GitHub(releases: ("v0.1.0", true));
 
-        var scope = await fixture.ResolveAsync(["-CheckPublication", .. fixture.Evidence(GitHubOnly)]);
+        var scope = await fixture.ResolveAsync(["--check-publication", .. fixture.Evidence(GitHubOnly)]);
 
         Assert.Equal(0, scope.ExitCode);
         Assert.Equal("prepared", scope.Text("release_state"));
@@ -70,8 +70,8 @@ public class ReleaseScopePublicationTest : Test
         using var fixture = await ArrangeAsync();
         fixture.GitHub();
 
-        var undeclared = await fixture.ResolveAsync("-CheckPublication");
-        var declared = await fixture.ResolveAsync(["-CheckPublication", .. fixture.Evidence(GitHubOnly)]);
+        var undeclared = await fixture.ResolveAsync("--check-publication");
+        var declared = await fixture.ResolveAsync(["--check-publication", .. fixture.Evidence(GitHubOnly)]);
 
         ReleaseScopeContinuationTest.AssertBlocked(undeclared);
         Assert.Equal("unknown", undeclared.Text("release_state"));
@@ -86,7 +86,7 @@ public class ReleaseScopePublicationTest : Test
         using var fixture = await ArrangeAsync();
         fixture.GitHub();
 
-        var scope = await fixture.ResolveAsync(["-CheckPublication", .. fixture.Evidence(["github-release", channel], ("0.1.0", channel, "published", "observed"))]);
+        var scope = await fixture.ResolveAsync(["--check-publication", .. fixture.Evidence(["github-release", channel], ("0.1.0", channel, "published", "observed"))]);
 
         ReleaseScopeContinuationTest.AssertBlocked(scope);
         Assert.Equal("published", scope.Text("release_state"));
@@ -98,8 +98,8 @@ public class ReleaseScopePublicationTest : Test
         using var fixture = await ArrangeAsync();
         fixture.GitHub();
 
-        var silent = await fixture.ResolveAsync(["-CheckPublication", .. fixture.Evidence(GitHubAndImage)]);
-        var doubtful = await fixture.ResolveAsync(["-CheckPublication", .. fixture.Evidence(GitHubAndImage, ("0.1.0", "docker.io/example/demo", "unknown", "observed"), ("0.1.0", "docker.io/example/demo", "unpublished", "observed"))]);
+        var silent = await fixture.ResolveAsync(["--check-publication", .. fixture.Evidence(GitHubAndImage)]);
+        var doubtful = await fixture.ResolveAsync(["--check-publication", .. fixture.Evidence(GitHubAndImage, ("0.1.0", "docker.io/example/demo", "unknown", "observed"), ("0.1.0", "docker.io/example/demo", "unpublished", "observed"))]);
 
         foreach (var scope in new[] { silent, doubtful })
         {
@@ -133,7 +133,7 @@ public class ReleaseScopePublicationTest : Test
         using var fixture = await ArrangeAsync();
         fixture.GitHub(exitCode, stderr);
 
-        var scope = await fixture.ResolveAsync(["-CheckPublication", .. fixture.Evidence(GitHubOnly)]);
+        var scope = await fixture.ResolveAsync(["--check-publication", .. fixture.Evidence(GitHubOnly)]);
 
         ReleaseScopeContinuationTest.AssertBlocked(scope);
         Assert.Equal("unknown", scope.Text("release_state"));
@@ -148,7 +148,7 @@ public class ReleaseScopePublicationTest : Test
         using var fixture = await ArrangeAsync("https://git.example.invalid/example/demo.git");
         fixture.GitHub();
 
-        var scope = await fixture.ResolveAsync(["-CheckPublication", .. fixture.Evidence(GitHubOnly)]);
+        var scope = await fixture.ResolveAsync(["--check-publication", .. fixture.Evidence(GitHubOnly)]);
 
         ReleaseScopeContinuationTest.AssertBlocked(scope);
         Assert.False(fixture.ProviderWasCalled);
@@ -160,7 +160,7 @@ public class ReleaseScopePublicationTest : Test
     {
         using var fixture = await ArrangeAsync();
 
-        var scope = await fixture.ResolveAsync(["-CheckPublication", .. fixture.OperatorSaysUnpublished("0.1.0")]);
+        var scope = await fixture.ResolveAsync(["--check-publication", .. fixture.OperatorSaysUnpublished("0.1.0")]);
 
         Assert.Equal(0, scope.ExitCode);
         Assert.Equal("corrective-continuation", scope.Text("scope_mode"));
@@ -173,7 +173,7 @@ public class ReleaseScopePublicationTest : Test
         using var fixture = await ArrangeAsync();
         fixture.GitHub(releases: ("v0.1.0", false));
 
-        var scope = await fixture.ResolveAsync(["-CheckPublication", .. fixture.OperatorSaysUnpublished("0.1.0")]);
+        var scope = await fixture.ResolveAsync(["--check-publication", .. fixture.OperatorSaysUnpublished("0.1.0")]);
 
         ReleaseScopeContinuationTest.AssertBlocked(scope);
         Assert.Equal("unknown", scope.Text("release_state"));
@@ -208,7 +208,7 @@ public class ReleaseScopePublicationTest : Test
         using var fixture = await ArrangeAsync();
         fixture.GitHub(releases: [("v0.1.0", true), ("v0.0.9", false)]);
 
-        var scope = await fixture.ResolveAsync(["-CheckPublication", .. fixture.Evidence(GitHubOnly)]);
+        var scope = await fixture.ResolveAsync(["--check-publication", .. fixture.Evidence(GitHubOnly)]);
 
         ReleaseScopeContinuationTest.AssertBlocked(scope);
         Assert.Contains("published releases have no local tag: 0.0.9", scope.Text("decision_reason"), StringComparison.Ordinal);

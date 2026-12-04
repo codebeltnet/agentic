@@ -24,7 +24,7 @@ public class ReleaseScopeOrdinaryTest : Test
         var second = fixture.Commit(branch, "b.txt", "b", from: first);
         await fixture.ImportAsync(branch);
 
-        var scope = await fixture.ResolveAsync("-CheckPublication", "-ProgressFile", fixture.ProgressFile);
+        var scope = await fixture.ResolveAsync("--check-publication", "--progress-file", fixture.ProgressFile);
 
         Assert.Equal(0, scope.ExitCode);
         Assert.Equal("origin/main", scope.Text("comparison_ref"));
@@ -87,7 +87,7 @@ public class ReleaseScopeOrdinaryTest : Test
         var change = fixture.Commit("v1.0.1/fix", "c.txt", "c", from: maintenance);
         await fixture.ImportAsync("v1.0.1/fix");
 
-        var scope = await fixture.ResolveAsync("-BaseRef", "release/1.x");
+        var scope = await fixture.ResolveAsync("--base-ref", "release/1.x");
 
         Assert.Equal(0, scope.ExitCode);
         Assert.Equal("explicit-base", scope.Text("base_source"));
@@ -104,7 +104,7 @@ public class ReleaseScopeOrdinaryTest : Test
         fixture.Commit("v1.0.0/post-release-fix", "a.txt", "a", from: release);
         await fixture.ImportAsync("v1.0.0/post-release-fix");
 
-        var scope = await fixture.ResolveAsync("-TargetVersion", "v1.0.1");
+        var scope = await fixture.ResolveAsync("--target-version", "v1.0.1");
 
         Assert.Equal(0, scope.ExitCode);
         Assert.Equal("1.0.1", scope.Text("target_version"));
@@ -118,10 +118,12 @@ public class ReleaseScopeOrdinaryTest : Test
         fixture.Commit("main", "src/app.txt", "a");
         await fixture.ImportAsync("main");
 
-        var result = await SkillScript.RunPwshAsync(
-            "skills/git-keep-a-changelog/scripts/resolve-release-entity.ps1",
-            ["-Repository", fixture.Repository, "-BaseCommit", "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "-EntityPath", "src/app.txt", "-Section", "Added"],
+        var result = await SkillScript.RunAsync(
+            "dotnet",
+            [await BuiltSkillApp.GetAsync("skills/git-keep-a-changelog/scripts/resolve-release-entity.cs"),
+                "--repository", fixture.Repository, "--base-commit", "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "--entity-path", "src/app.txt", "--section", "Added"],
             fixture.Repository,
+            null,
             TestContext.Current.CancellationToken);
 
         Assert.True(result.ExitCode == 0, result.Stderr);
