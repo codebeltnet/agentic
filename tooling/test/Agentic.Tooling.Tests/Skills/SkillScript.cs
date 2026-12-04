@@ -138,7 +138,8 @@ internal static class BuiltSkillApp
 
             var source = SkillScript.Path(relativeSource);
             var name = System.IO.Path.GetFileNameWithoutExtension(source);
-            var output = System.IO.Path.Combine(Artifacts.Path, name);
+            var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(relativeSource)))[..8];
+            var output = System.IO.Path.Combine(Artifacts.Path, $"{name}-{key}");
             var build = await SkillScript.RunAsync(
                 "dotnet",
                 ["build", source, "--artifacts-path", output, "--nologo", "-v", "quiet"],

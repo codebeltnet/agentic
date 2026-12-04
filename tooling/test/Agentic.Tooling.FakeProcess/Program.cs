@@ -1,7 +1,10 @@
 using System.Diagnostics;
 
 // Executes a scripted sequence in argument order, so tests can produce exact output timing, exit codes and descendants:
-//   --stdout <text>   --stderr <text>   --sleep <ms>   --spawn-sleeper <ms> (detached grandchild that sleeps)   --exit <code>
+//   --stdout <text>   --stderr <text>   --sleep <ms>   --write-pid <path>
+//   --spawn-sleeper <ms> (detached grandchild that sleeps)
+//   --spawn-sleeper-pid <path> <ms> (grandchild that records its PID, inherits stdio pipes and sleeps)
+//   --exit <code>
 var exitCode = 0;
 for (var i = 0; i < args.Length; i++)
 {
@@ -22,6 +25,10 @@ for (var i = 0; i < args.Length; i++)
             Thread.Sleep(int.Parse(value, System.Globalization.CultureInfo.InvariantCulture));
             i++;
             break;
+        case "--write-pid":
+            File.WriteAllText(value, Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            i++;
+            break;
         case "--spawn-sleeper":
             var self = Environment.ProcessPath ?? throw new InvalidOperationException("Process path is unknown.");
             var child = new ProcessStartInfo(self) { UseShellExecute = false };
@@ -29,6 +36,18 @@ for (var i = 0; i < args.Length; i++)
             child.ArgumentList.Add(value);
             Process.Start(child)!.Dispose();
             i++;
+            break;
+        case "--spawn-sleeper-pid":
+            var selfPath = Environment.ProcessPath ?? throw new InvalidOperationException("Process path is unknown.");
+            var sleepMs = i + 2 < args.Length ? args[i + 2] : "30000";
+            var grandchild = new ProcessStartInfo(selfPath) { UseShellExecute = false };
+            grandchild.ArgumentList.Add("--sleep");
+            grandchild.ArgumentList.Add(sleepMs);
+            using (var spawned = Process.Start(grandchild)!)
+            {
+                File.WriteAllText(value, spawned.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+            i += 2;
             break;
         case "--exit":
             exitCode = int.Parse(value, System.Globalization.CultureInfo.InvariantCulture);

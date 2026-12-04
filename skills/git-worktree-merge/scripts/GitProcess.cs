@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using Agentic.Evals;
 using Agentic.Tooling.Execution;
@@ -6,7 +8,9 @@ using Agentic.Tooling.Execution;
 internal static class Git
 {
     private static readonly Lazy<string> Executable = new(() => ExecutableResolver.Resolve(OperatingSystem.IsWindows() ? "git.exe" : "git"));
+    private static readonly Lazy<string?> SetsidExecutable = new(ResolveSetsid);
     private static readonly UTF8Encoding Utf8 = new(false, true);
+    private const int SigKill = 9;
 
     public static async Task<Result> RunAsync(string directory, CancellationToken token, string[] arguments,
         bool allowOne = false, string? input = null, bool probe = false, IReadOnlyDictionary<string, string>? environment = null)
@@ -51,15 +55,17 @@ internal static class Git
         return startInfo;
     }
 
-    internal static async Task<Result> RunProcessAsync(ProcessStartInfo startInfo, CancellationToken token, string? input = null)
+    internal static async Task<Result> RunProcessAsync(ProcessStartInfo startInfo, CancellationToken token, string? input = null,
+        TimeSpan? drainTimeout = null)
     {
         token.ThrowIfCancellationRequested();
+        var effectiveDrainTimeout = drainTimeout ?? TimeSpan.FromSeconds(5);
         if (OperatingSystem.IsWindows())
         {
             using var process = new WindowsOwnedProcess { StartInfo = startInfo };
             process.Start();
             var result = await CaptureAsync(process.StandardInput, process.StandardOutput, process.StandardError,
-                process.WaitForExitAsync, () => process.ExitCode, () => process.StopOwnedProcesses(5000), input, token);
+                process.WaitForExitAsync, () => process.ExitCode, () => process.StopOwnedProcesses(5000), input, token, effectiveDrainTimeout);
             var teardown = Stopwatch.StartNew();
             while (process.QueryAccounting().ActiveProcesses > 0)
             {
@@ -69,16 +75,105 @@ internal static class Git
             return result;
         }
 
-        using var root = Process.Start(startInfo) ?? throw new InvalidOperationException("Process could not be started.");
-        return await CaptureAsync(root.StandardInput, root.StandardOutput, root.StandardError,
-            root.WaitForExitAsync, () => root.ExitCode, () =>
+        var setsid = SetsidExecutable.Value;
+        var launchInfo = setsid is null ? startInfo : WrapWithSetsid(startInfo, setsid);
+        using var root = Process.Start(launchInfo) ?? throw new InvalidOperationException("Process could not be started.");
+        var pgid = root.Id;
+        var isolatedProcessGroup = setsid is not null;
+        void StopUnix()
+        {
+            // Kill the tree even when the root has already exited, and signal the isolated process group
+            // so descendants reparented to PID 1 while holding inherited pipes are still terminated.
+            try
             {
-                if (!root.HasExited) root.Kill(entireProcessTree: true);
-            }, input, token);
+                root.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException)
+            {
+            }
+            catch (Win32Exception)
+            {
+            }
+
+            if (isolatedProcessGroup)
+            {
+                _ = PosixKill(-pgid, SigKill);
+            }
+        }
+
+        var unixResult = await CaptureAsync(root.StandardInput, root.StandardOutput, root.StandardError,
+            root.WaitForExitAsync, () => root.ExitCode, StopUnix, input, token, effectiveDrainTimeout);
+        if (isolatedProcessGroup)
+        {
+            try
+            {
+                var teardown = Stopwatch.StartNew();
+                while (PosixKill(-pgid, 0) == 0)
+                {
+                    if (teardown.Elapsed >= TimeSpan.FromSeconds(2))
+                    {
+                        _ = PosixKill(-pgid, SigKill);
+                        throw new InvalidOperationException("Git left a running descendant.");
+                    }
+                    await Task.Delay(20, token);
+                }
+            }
+            catch
+            {
+                _ = PosixKill(-pgid, SigKill);
+                throw;
+            }
+        }
+        return unixResult;
     }
 
+    private static string? ResolveSetsid()
+    {
+        if (OperatingSystem.IsWindows()) return null;
+        foreach (var candidate in new[] { "/usr/bin/setsid", "/bin/setsid" })
+        {
+            if (File.Exists(candidate)) return candidate;
+        }
+        var path = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        foreach (var directory in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var candidate = Path.Combine(directory.Trim(), "setsid");
+            if (File.Exists(candidate)) return candidate;
+        }
+        return null;
+    }
+
+    private static ProcessStartInfo WrapWithSetsid(ProcessStartInfo original, string setsid)
+    {
+        var wrapped = new ProcessStartInfo
+        {
+            FileName = setsid,
+            WorkingDirectory = original.WorkingDirectory,
+            RedirectStandardInput = original.RedirectStandardInput,
+            RedirectStandardOutput = original.RedirectStandardOutput,
+            RedirectStandardError = original.RedirectStandardError,
+            StandardInputEncoding = original.StandardInputEncoding,
+            StandardOutputEncoding = original.StandardOutputEncoding,
+            StandardErrorEncoding = original.StandardErrorEncoding,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        wrapped.ArgumentList.Add(original.FileName);
+        foreach (var argument in original.ArgumentList) wrapped.ArgumentList.Add(argument);
+        wrapped.Environment.Clear();
+        foreach (var pair in original.Environment)
+        {
+            if (pair.Value is not null) wrapped.Environment[pair.Key] = pair.Value;
+        }
+        return wrapped;
+    }
+
+    [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
+    private static extern int PosixKill(int pid, int sig);
+
     private static async Task<Result> CaptureAsync(StreamWriter stdin, StreamReader stdout, StreamReader stderr,
-        Func<CancellationToken, Task> wait, Func<int> exitCode, Action stop, string? input, CancellationToken token)
+        Func<CancellationToken, Task> wait, Func<int> exitCode, Action stop, string? input, CancellationToken token,
+        TimeSpan drainTimeout)
     {
         // Job Object pipes use synchronous handles. Dedicated pumps keep Git output and the heartbeat independent.
         var readOutput = Pump(stdout.ReadToEnd);
@@ -92,7 +187,7 @@ internal static class Git
         {
             if (input is null) stdin.Close();
             await wait(token);
-            await Task.WhenAll(readOutput, readError, writeInput).WaitAsync(TimeSpan.FromSeconds(5), token);
+            await Task.WhenAll(readOutput, readError, writeInput).WaitAsync(drainTimeout, token);
             return new(exitCode(), await readOutput, await readError);
         }
         catch

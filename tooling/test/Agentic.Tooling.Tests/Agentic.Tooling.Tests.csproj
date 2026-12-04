@@ -16,5 +16,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Agentic.Tooling/Agentic.Tooling.csproj" />
     <ProjectReference Include="../Agentic.Tooling.FakeProcess/Agentic.Tooling.FakeProcess.csproj" ReferenceOutputAssembly="false" />
+    <!-- Compile the canonical GitProcess source directly so process-lifecycle regressions are covered on both Windows and Linux. -->
+    <Compile Include="../../../skills/git-worktree-merge/scripts/GitProcess.cs" Link="Skills/GitProcess.cs" />
   </ItemGroup>
 </Project>
