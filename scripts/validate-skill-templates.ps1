@@ -3742,7 +3742,8 @@ Add-ValidationResult -Results $results -Name 'Git visual commits deterministic s
             # Rebuild the tool and its tests from the named commit, not from the working tree.
             foreach ($rel in @('skills/git-visual-commits/scripts/validate-commit.cs', 'skills/git-visual-commits/scripts/CommitRules.cs',
                 'skills/git-visual-commits/scripts/GitProcess.cs', 'skills/git-visual-commits/scripts/ExecutableResolver.cs',
-                'skills/git-visual-commits/scripts/windows-owned-process.cs', 'skills/git-visual-commits/references/unicode-emoji-ranges.json',
+                'skills/git-visual-commits/scripts/windows-owned-process.cs', 'skills/git-visual-commits/scripts/ProgressFile.cs',
+                'skills/git-visual-commits/references/unicode-emoji-ranges.json',
                 'scripts/tests/git-visual-commits-tests.cs', 'scripts/eval-runners/windows-owned-process.cs')) {
                 Write-Utf8File -Path (Join-Path $work "tree/$rel") -Content (Get-FileText -RepoRoot $repoRoot -RelativePath $rel -GitRef $Ref)
             }
@@ -3754,6 +3755,9 @@ Add-ValidationResult -Results $results -Name 'Git visual commits deterministic s
             $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "skills/git-visual-commits/scripts/$name" -GitRef $Ref
             if ($canonical -cne $bundled) { throw "git-visual-commits/scripts/$name drifted from the copy in git-remote-pr, which the PR suite checks against its canonical source." }
         }
+        $canonicalProgress = Get-FileText -RepoRoot $repoRoot -RelativePath 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs' -GitRef $Ref
+        $bundledProgress = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-visual-commits/scripts/ProgressFile.cs' -GitRef $Ref
+        if ($canonicalProgress -cne $bundledProgress) { throw 'git-visual-commits/scripts/ProgressFile.cs drifted from tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs.' }
         & dotnet build $source --artifacts-path (Join-Path $work 'build') --nologo -v quiet | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "validate-commit.cs build exited $LASTEXITCODE." }
         $assembly = Get-ChildItem -LiteralPath (Join-Path $work 'build') -Recurse -Filter 'validate-commit.dll' | Where-Object { $_.FullName -match '[\\/]bin[\\/]' } | Select-Object -First 1
