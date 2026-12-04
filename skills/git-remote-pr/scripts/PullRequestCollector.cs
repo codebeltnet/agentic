@@ -1,0 +1,379 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+/// <summary>Runs Git and the GitHub CLI without prompts. Only stdout is data; stderr is used in failures.</summary>
+internal sealed class Tools(string directory, CancellationToken token)
+{
+    public async Task<string> GitAsync(params string[] arguments)
+    {
+        var result = await TryAsync("git", ["-c", "core.fsmonitor=false", .. arguments]);
+        return result.Code == 0 ? result.Output : throw Failure("git", arguments[0], result);
+    }
+
+    public Task<Git.Result> TryGitAsync(params string[] arguments) => TryAsync("git", arguments);
+
+    public async Task<string> GhAsync(params string[] arguments)
+    {
+        var result = await TryAsync("gh", arguments);
+        return result.Code == 0 ? result.Output : throw Failure("gh", arguments[0], result);
+    }
+
+    public Task<Git.Result> TryGhAsync(params string[] arguments) => TryAsync("gh", arguments);
+
+    public async Task<JsonObject> GetAsync(string endpoint)
+    {
+        var text = await GhAsync("api", endpoint);
+        return (string.IsNullOrWhiteSpace(text) ? null : JsonNode.Parse(text)) as JsonObject ?? [];
+    }
+
+    public async Task<JsonObject[]> GetPagesAsync(string endpoint)
+    {
+        var pages = JsonNode.Parse(await GhAsync("api", "--paginate", "--slurp", endpoint)) as JsonArray ?? [];
+        return [.. pages.OfType<JsonArray>().SelectMany(page => page.OfType<JsonObject>())];
+    }
+
+    public async Task<string?> GetRemoteShaAsync(string remote, string branch)
+    {
+        var text = await GitAsync("ls-remote", "--heads", remote, $"refs/heads/{branch}");
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var match = Regex.Match(text, @"^([0-9a-f]{40,64})\s+refs/heads/");
+        return match.Success ? match.Groups[1].Value : throw new InvalidOperationException($"Cannot parse remote head for {remote}/{branch}.");
+    }
+
+    public async Task<string> GetScratchPathAsync(string path, string repositoryRoot)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var target = Path.GetFullPath(path, directory);
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(repositoryRoot));
+        if (target.Equals(root, comparison) || target.StartsWith(root + Path.DirectorySeparatorChar, comparison))
+        {
+            if (!Path.GetRelativePath(root, target).Replace('\\', '/').StartsWith(".bot/", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("PR scratch output must be outside the repository or beneath ignored .bot/.");
+            }
+
+            if ((await TryAsync("git", ["-C", root, "check-ignore", "-q", ".bot/__git_remote_pr_probe__"])).Code != 0)
+            {
+                throw new InvalidOperationException(".bot/ is not ignored; choose an operating-system temporary directory.");
+            }
+        }
+
+        return target;
+    }
+
+    private async Task<Git.Result> TryAsync(string name, string[] arguments)
+    {
+        System.Diagnostics.ProcessStartInfo startInfo;
+        try
+        {
+            startInfo = Git.CreateStartInfo(name, directory, arguments);
+        }
+        catch (FileNotFoundException)
+        {
+            throw new InvalidOperationException($"Required command '{name}' is unavailable. Install it and retry.");
+        }
+
+        // Changed files can hold any bytes, so invalid UTF-8 must not stop the collection.
+        startInfo.StandardOutputEncoding = Encoding.UTF8;
+        startInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        startInfo.Environment["GH_PROMPT_DISABLED"] = "1";
+        return await Git.RunProcessAsync(startInfo, token);
+    }
+
+    private static InvalidOperationException Failure(string name, string argument, Git.Result result) =>
+        new($"{name} {argument} failed (exit {result.Code}): {string.Join('\n', new[] { result.Output.Trim(), result.Error.Trim() }.Where(text => text.Length > 0))}");
+}
+
+/// <summary>Collects the complete committed comparison. It reads GitHub and the remotes, and never writes to either.</summary>
+internal sealed partial class Collector(Tools tools, Action<string> step)
+{
+    private static readonly string[] DefaultTemplates =
+        [".github/PULL_REQUEST_TEMPLATE.md", ".github/pull_request_template.md", "PULL_REQUEST_TEMPLATE.md", "docs/PULL_REQUEST_TEMPLATE.md", "docs/pull_request_template.md"];
+
+    /// <param name="writeArtifacts">
+    /// Writes <c>final.patch</c> and <c>template.md</c>. A recheck compares the snapshot only, so it skips that work.
+    /// </param>
+    public async Task<(JsonObject Evidence, string Directory)> CollectAsync(string? repository, string? baseName, string? output, bool writeArtifacts)
+    {
+        step("reading the local repository");
+        if ((await tools.GitAsync("rev-parse", "--is-inside-work-tree")).Trim() != "true") throw new InvalidOperationException("The current directory is not a Git working repository.");
+        var locations = (await tools.GitAsync("rev-parse", "--show-toplevel", "HEAD")).Split('\n');
+        var root = locations[0].TrimEnd('\r');
+        var headSha = locations[1].Trim();
+        var symbolic = await tools.TryGitAsync("symbolic-ref", "--quiet", "--short", "HEAD");
+        var branch = symbolic.Output.Trim();
+        if (symbolic.Code != 0 || branch.Length == 0) throw new InvalidOperationException("Detached HEAD cannot be used as a PR head.");
+        var dirty = (await tools.GitAsync("status", "--porcelain=v1", "--untracked-files=all")).TrimEnd();
+        if (dirty.Length > 0)
+        {
+            throw new InvalidOperationException($"Working tree contains uncommitted or untracked files. Commit them in a separate workflow before opening or updating a PR. No files were staged, committed, stashed, or discarded.\n{dirty}");
+        }
+
+        var directory = string.Empty;
+        if (writeArtifacts)
+        {
+            directory = await tools.GetScratchPathAsync(string.IsNullOrEmpty(output) ? Path.Combine(Path.GetTempPath(), $"git-remote-pr-{Guid.NewGuid():N}") : output, root);
+            Directory.CreateDirectory(directory);
+        }
+
+        var (headRemote, remoteBranch, setUpstream, remotes) = await ResolveHeadAsync(branch);
+
+        step("reading GitHub repository details");
+        await tools.GhAsync("auth", "status");
+        var viewer = Text((await tools.GetAsync("user"))["login"]);
+        if (string.IsNullOrEmpty(viewer)) throw new InvalidOperationException("GitHub authentication did not return an account. Run gh auth login.");
+        var headRepository = remotes[headRemote];
+        var (baseRepository, baseBranch) = await ResolveBaseAsync(headRepository, repository, baseName, viewer);
+        if (baseRepository.Equals(headRepository, StringComparison.OrdinalIgnoreCase) && baseBranch.Equals(remoteBranch, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("The current branch is the resolved base branch.");
+        }
+
+        var assignable = await tools.TryGhAsync("api", $"repos/{baseRepository}/assignees/{viewer}");
+        if (assignable.Code != 0)
+        {
+            throw new InvalidOperationException($"Authenticated account {viewer} is not assignable in {baseRepository}. GitHub assignee preflight failed: {(assignable.Output + assignable.Error).Trim()}");
+        }
+
+        step($"fetching {baseRepository} {baseBranch}");
+        var baseRemote = remotes.Where(pair => pair.Value.Equals(baseRepository, StringComparison.OrdinalIgnoreCase)).Select(pair => pair.Key).Order(StringComparer.OrdinalIgnoreCase).FirstOrDefault()
+            ?? $"https://github.com/{baseRepository}.git";
+        var baseSha = await FetchAsync(baseRemote, baseBranch);
+        var mergeBase = (await tools.GitAsync("merge-base", baseSha, headSha)).Trim();
+
+        step("reading the committed comparison");
+        var commits = await ReadCommitsAsync(mergeBase, headSha);
+        var files = await ReadFilesAsync(mergeBase, headSha);
+        if (files.Count == 0) throw new InvalidOperationException($"The {baseBranch}...{remoteBranch} comparison has no changed files. No PR will be written.");
+        if (writeArtifacts)
+        {
+            // Encoded binary payloads add no reviewer-readable evidence. Git keeps binary change markers.
+            var patch = await tools.GitAsync("diff", "--no-ext-diff", "--no-textconv", "--full-index", "-M", mergeBase, headSha);
+            await File.WriteAllTextAsync(Path.Combine(directory, "final.patch"), patch, PullRequestRules.Utf8);
+        }
+
+        step("comparing with the remote branch");
+        var remoteSha = await tools.GetRemoteShaAsync(headRemote, remoteBranch);
+        if (remoteSha is not null && remoteSha != headSha)
+        {
+            var remoteCommit = await FetchAsync(headRemote, remoteBranch);
+            if (remoteCommit != remoteSha || (await tools.TryGitAsync("merge-base", "--is-ancestor", remoteCommit, headSha)).Code != 0)
+            {
+                throw new InvalidOperationException($"Remote branch {headRemote}/{remoteBranch} has diverged or is not a fast-forward ancestor of local HEAD. Resolve it separately; this skill never force pushes.");
+            }
+        }
+
+        step("looking for an open pull request");
+        var existing = await FindExistingAsync(baseRepository, baseBranch, headRepository, remoteBranch);
+        var template = await FindTemplateAsync(baseSha);
+        if (template is not null && writeArtifacts)
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "template.md"), await tools.GitAsync("show", $"{baseSha}:{template}"), PullRequestRules.Utf8);
+        }
+
+        var evidence = new JsonObject
+        {
+            ["schema"] = "codebeltnet/git-remote-pr/evidence/1",
+            ["repository"] = baseRepository,
+            ["head_repository"] = headRepository,
+            ["head_remote"] = headRemote,
+            ["remote_branch"] = remoteBranch,
+            ["base"] = baseBranch,
+            ["head"] = branch,
+            ["base_sha"] = baseSha,
+            ["head_sha"] = headSha,
+            ["remote_sha"] = remoteSha,
+            ["merge_base"] = mergeBase,
+            ["push_required"] = remoteSha != headSha || setUpstream,
+            ["set_upstream_required"] = setUpstream,
+            ["assignee"] = viewer,
+            ["title"] = PullRequestRules.GetTitle(remoteBranch),
+            ["action"] = existing is null ? "CREATE" : "UPDATE",
+            ["existing_pr"] = existing,
+            ["template_path"] = template,
+            ["commits"] = commits,
+            ["files"] = files,
+            ["commit_count"] = commits.Count,
+            ["changed_file_count"] = files.Count,
+        };
+        return (evidence, directory);
+    }
+
+    private async Task<(string Remote, string Branch, bool SetUpstream, Dictionary<string, string> Remotes)> ResolveHeadAsync(string branch)
+    {
+        // One call reads every remote URL and all tracking settings. The last value of a key wins, as in `git config --get`.
+        var settings = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entry in (await tools.TryGitAsync("config", "-z", "--get-regexp", @"^(remote\..*\.url|branch\..*\.(remote|merge))$")).Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var split = entry.IndexOf('\n');
+            if (split > 0) settings[entry[..split]] = entry[(split + 1)..].Trim();
+        }
+
+        var remotes = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (key, url) in settings)
+        {
+            if (key.StartsWith("remote.", StringComparison.Ordinal) && key.EndsWith(".url", StringComparison.Ordinal) && PullRequestRules.GetGitHubRepository(url) is { } parsed)
+            {
+                remotes[key["remote.".Length..^".url".Length]] = parsed;
+            }
+        }
+
+        var remote = settings.GetValueOrDefault($"branch.{branch}.remote", string.Empty);
+        var merge = settings.GetValueOrDefault($"branch.{branch}.merge", string.Empty);
+        if (remote.Length == 0 && merge.Length == 0)
+        {
+            var publish = remotes.ContainsKey("origin") ? "origin" : remotes.Count == 1 ? remotes.Keys.Single() : null;
+            return publish is null
+                ? throw new InvalidOperationException("No unambiguous GitHub publication remote. Configure a GitHub origin or explicit branch tracking before retrying.")
+                : (publish, branch, true, remotes);
+        }
+
+        if (remote.Length == 0 || merge.Length == 0) throw new InvalidOperationException($"Current branch '{branch}' has incomplete upstream tracking configuration. Repair tracking before retrying.");
+        const string heads = "refs/heads/";
+        if (!merge.StartsWith(heads, StringComparison.OrdinalIgnoreCase) || merge.Length == heads.Length)
+        {
+            throw new InvalidOperationException($"Current branch '{branch}' has a configured merge ref '{merge}' that is not a GitHub branch under refs/heads/. Update the upstream before retrying.");
+        }
+
+        var remoteBranch = merge[heads.Length..];
+        if (!remotes.ContainsKey(remote))
+        {
+            var target = remotes.ContainsKey("origin") ? "origin" : remotes.Keys.Order(StringComparer.OrdinalIgnoreCase).FirstOrDefault() ?? "<remote>";
+            throw new InvalidOperationException($"Current branch '{branch}' tracks '{remote}/{remoteBranch}', but remote '{remote}' is not a GitHub remote the skill can use. Point the branch at the intended GitHub remote with: git branch --set-upstream-to={target}/{branch}");
+        }
+
+        if (branch != remoteBranch)
+        {
+            throw new InvalidOperationException($"Local branch '{branch}' does not match upstream tracking branch '{remote}/{remoteBranch}'. This usually means a local rename left tracking stale or the remote branch still uses the old name. Update tracking with: git branch --set-upstream-to={remote}/{branch} after the remote branch name is corrected. If the remote still needs the renamed branch, publish it first with: git push {remote} HEAD:refs/heads/{branch}");
+        }
+
+        return (remote, remoteBranch, false, remotes);
+    }
+
+    private async Task<(string Repository, string Branch)> ResolveBaseAsync(string headRepository, string? repository, string? baseName, string viewer)
+    {
+        var head = await tools.GetAsync($"repos/{headRepository}");
+        if (Text(head["full_name"]) is null) throw new InvalidOperationException($"Cannot resolve GitHub head repository {headRepository}.");
+        if (IsFalse(head["permissions"]?["push"])) throw new InvalidOperationException($"Authenticated account {viewer} cannot push to {headRepository}.");
+        var fork = PullRequestRules.Flag(head["fork"]);
+        var parent = Text((head["parent"] as JsonObject)?["full_name"]);
+        if (string.IsNullOrEmpty(repository) && fork && string.IsNullOrEmpty(parent))
+        {
+            throw new InvalidOperationException($"Fork parent for {headRepository} is ambiguous. Supply the canonical base repository with -Repository owner/repo.");
+        }
+
+        var requested = !string.IsNullOrEmpty(repository) ? repository : fork ? parent! : headRepository;
+        var meta = requested.Equals(headRepository, StringComparison.OrdinalIgnoreCase) ? head : await tools.GetAsync($"repos/{requested}");
+        var resolved = Text(meta["full_name"]) ?? throw new InvalidOperationException($"Cannot resolve GitHub base repository {requested}.");
+        if (IsFalse(meta["permissions"]?["pull"])) throw new InvalidOperationException($"Authenticated account {viewer} cannot read {requested} or create a PR against it.");
+        var branch = !string.IsNullOrEmpty(baseName) ? baseName : Text(meta["default_branch"]);
+        return string.IsNullOrEmpty(branch)
+            ? throw new InvalidOperationException("GitHub did not identify the repository default branch. Supply an explicit base branch.")
+            : (resolved, branch);
+    }
+
+    private async Task<string> FetchAsync(string remote, string branch)
+    {
+        await tools.GitAsync("fetch", "--no-tags", "--no-auto-maintenance", "--quiet", remote, $"refs/heads/{branch}");
+        return (await tools.GitAsync("rev-parse", "FETCH_HEAD")).Trim();
+    }
+
+    private async Task<JsonArray> ReadCommitsAsync(string mergeBase, string headSha)
+    {
+        var commits = new JsonArray();
+        foreach (var record in (await tools.GitAsync("log", "--reverse", "--format=%H%x00%B%x1e", $"{mergeBase}..{headSha}")).Split('\x1e'))
+        {
+            if (record.Trim().Length == 0) continue;
+            var parts = record.Trim('\r', '\n').Split('\0', 2);
+            commits.Add(new JsonObject { ["sha"] = parts[0], ["message"] = parts.Length > 1 ? parts[1].TrimEnd() : string.Empty });
+        }
+
+        return commits;
+    }
+
+    /// <summary>One diff supplies the status, the paths and the line counts, so rename detection runs once.</summary>
+    private async Task<JsonArray> ReadFilesAsync(string mergeBase, string headSha)
+    {
+        var fields = (await tools.GitAsync("diff", "--no-ext-diff", "--raw", "--numstat", "-z", "-M", mergeBase, headSha)).Split('\0');
+        var files = new JsonArray();
+        var byPath = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        for (var index = 0; index < fields.Length && fields[index].Length > 0;)
+        {
+            var field = fields[index++];
+            if (field[0] == ':')
+            {
+                var status = field[(field.LastIndexOf(' ') + 1)..];
+                var oldPath = status[0] is 'R' or 'C' ? fields[index++] : null;
+                var path = fields[index++];
+                var file = new JsonObject { ["status"] = status, ["path"] = path, ["old_path"] = oldPath, ["binary"] = false, ["additions"] = null, ["deletions"] = null, ["theme"] = null };
+                byPath.TryAdd(path, file);
+                files.Add(file);
+                continue;
+            }
+
+            var counts = field.Split('\t', 3);
+            if (counts.Length < 3) throw new InvalidOperationException("Cannot parse Git diff --numstat output.");
+            var changed = counts[2];
+            if (changed.Length == 0)
+            {
+                index++;
+                changed = fields[index++];
+            }
+
+            if (!byPath.TryGetValue(changed, out var target)) continue;
+            if (counts[0] == "-")
+            {
+                target["binary"] = true;
+            }
+            else
+            {
+                target["additions"] = int.Parse(counts[0], CultureInfo.InvariantCulture);
+                target["deletions"] = int.Parse(counts[1], CultureInfo.InvariantCulture);
+            }
+        }
+
+        return files;
+    }
+
+    private async Task<JsonObject?> FindExistingAsync(string baseRepository, string baseBranch, string headRepository, string remoteBranch)
+    {
+        var matches = (await tools.GetPagesAsync($"repos/{baseRepository}/pulls?state=open&per_page=100"))
+            .Where(pr => Text(pr["base"]?["ref"]) == baseBranch
+                && Text(pr["head"]?["ref"]) == remoteBranch
+                && headRepository.Equals(Text((pr["head"]?["repo"] as JsonObject)?["full_name"]), StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        if (matches.Length > 1) throw new InvalidOperationException("Multiple matching open PRs exist; resolve the ambiguity before writing.");
+        if (matches.Length == 0) return null;
+        var match = matches[0];
+        return new JsonObject
+        {
+            ["number"] = match["number"]?.DeepClone(),
+            ["url"] = match["html_url"]?.DeepClone(),
+            ["state"] = match["state"]?.DeepClone(),
+            ["title"] = match["title"]?.DeepClone(),
+            ["body"] = match["body"]?.DeepClone(),
+            ["draft"] = match["draft"]?.DeepClone(),
+            ["head_sha"] = match["head"]?["sha"]?.DeepClone(),
+            ["base_sha"] = match["base"]?["sha"]?.DeepClone(),
+            ["assignees"] = new JsonArray([.. (match["assignees"] as JsonArray ?? []).Select(user => (JsonNode?)Text(user?["login"]))]),
+        };
+    }
+
+    private async Task<string?> FindTemplateAsync(string baseSha)
+    {
+        var templates = (await tools.GitAsync("ls-tree", "-r", "-z", "--name-only", baseSha)).Split('\0').Where(path => TemplatePath().IsMatch(path)).ToArray();
+        var chosen = DefaultTemplates.FirstOrDefault(templates.Contains) ?? (templates.Length == 1 ? templates[0] : null);
+        return chosen is null && templates.Length > 1
+            ? throw new InvalidOperationException($"Multiple PR templates exist without a default: {string.Join(", ", templates)}. Ask which PR type to use.")
+            : chosen;
+    }
+
+    private static string? Text(JsonNode? node) => PullRequestRules.Text(node);
+
+    private static bool IsFalse(JsonNode? node) => node is JsonValue value && value.TryGetValue<bool>(out var flag) && !flag;
+
+    [GeneratedRegex(@"^(?:\.github/|docs/)?pull_request_template(?:/.*|\.md)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TemplatePath();
+}
