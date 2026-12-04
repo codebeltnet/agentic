@@ -104,6 +104,86 @@ public partial class RepoDigestCharacterizationTest : Test, IClassFixture<RepoDi
         Assert.Contains("Error: Could not resolve repository Product for result/Index.md.", result.Stderr, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task PrepareAndValidate_ShouldEmitObservabilityWriteProgressAndRejectOverlaps()
+    {
+        using var workspace = new TempDirectory();
+        await using var docs = DocumentationServer();
+        await CreateFixtureRepositoryAsync(workspace.File("fixture"), docs.BaseUrl, withProduct: true);
+        var progressPath = workspace.File("digest-progress.json");
+
+        var result = await RunAsync(
+            workspace.Path,
+            workspace.File("fixture"),
+            "--repo-url", RepositoryUrl,
+            "--output-root", workspace.File("out"),
+            "--max-parallel", "2",
+            "--heartbeat-seconds", "5",
+            "--progress-file", progressPath);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("[START]", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("[PROGRESS]", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("[COMPLETE]", result.Stderr, StringComparison.Ordinal);
+        Assert.True(File.Exists(progressPath), "progress file is written");
+        using (var progress = JsonDocument.Parse(await File.ReadAllTextAsync(progressPath, TestContext.Current.CancellationToken)))
+        {
+            Assert.Equal("codebeltnet/agentic/progress/1", progress.RootElement.GetProperty("schema").GetString());
+            Assert.Equal("succeeded", progress.RootElement.GetProperty("state").GetString());
+        }
+
+        var run = Assert.Single(Directory.GetDirectories(Path.Combine(workspace.File("out"), "demo-repo")));
+
+        // Regression test: boolean flags (--validate-results, --quiet, --no-heartbeat) must not consume following options.
+        var validateProgress = workspace.File("validate-progress.json");
+        var validation = await RunAsync(
+            workspace.Path,
+            null,
+            "--validate-results",
+            "--quiet",
+            "--no-heartbeat",
+            "--workspace", run,
+            "--progress-file", validateProgress);
+
+        Assert.Equal(0, validation.ExitCode);
+        Assert.Contains("[digest] result validation passed.", validation.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("[START]", validation.Stderr, StringComparison.Ordinal);
+        Assert.Contains("[COMPLETE]", validation.Stderr, StringComparison.Ordinal);
+        Assert.True(File.Exists(validateProgress));
+
+        // Overlap guard: refuse --progress-file inside --output-root, inside --workspace, or over a foreign file.
+        var overlapOut = await RunAsync(
+            workspace.Path,
+            workspace.File("fixture"),
+            "--repo-url", RepositoryUrl,
+            "--output-root", workspace.File("out2"),
+            "--progress-file", Path.Combine(workspace.File("out2"), "nested.json"));
+        Assert.Equal(1, overlapOut.ExitCode);
+        Assert.StartsWith("Error: ", overlapOut.Stderr, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(workspace.File("out2")));
+
+        var overlapWorkspace = await RunAsync(
+            workspace.Path,
+            null,
+            "--validate-results",
+            "--workspace", run,
+            "--progress-file", Path.Combine(run, "nested.json"));
+        Assert.Equal(1, overlapWorkspace.ExitCode);
+        Assert.StartsWith("Error: ", overlapWorkspace.Stderr, StringComparison.Ordinal);
+
+        var foreign = workspace.File("foreign.json");
+        await File.WriteAllTextAsync(foreign, """{"hello":"world"}""", TestContext.Current.CancellationToken);
+        var foreignOverlap = await RunAsync(
+            workspace.Path,
+            null,
+            "--validate-results",
+            "--workspace", run,
+            "--progress-file", foreign);
+        Assert.Equal(1, foreignOverlap.ExitCode);
+        Assert.StartsWith("Error: ", foreignOverlap.Stderr, StringComparison.Ordinal);
+        Assert.Equal("""{"hello":"world"}""", await File.ReadAllTextAsync(foreign, TestContext.Current.CancellationToken));
+    }
+
     private static LoopbackHttpServer DocumentationServer() => new(new Dictionary<string, byte[]>
     {
         ["/"] = "docs"u8.ToArray(),
