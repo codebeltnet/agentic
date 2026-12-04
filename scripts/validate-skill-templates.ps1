@@ -223,6 +223,15 @@ function Assert-Contains {
     }
 }
 
+function Test-NormalizedEqual {
+    param(
+        [string]$Left,
+        [string]$Right
+    )
+
+    return ($Left -replace "`r`n", "`n") -ceq ($Right -replace "`r`n", "`n")
+}
+
 function Assert-NotContains {
     param(
         [string]$Name,
@@ -846,12 +855,12 @@ if (-not $Ref -and $Suite -in @('All', 'Worktrees')) {
         )) {
             $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath $pair.Canonical
             $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "$skillRoot/scripts/$($pair.Name)"
-            if ($canonical -cne $bundled) { throw "Git worktree verifier process support drifted from '$($pair.Canonical)'." }
+            if (-not (Test-NormalizedEqual $canonical $bundled)) { throw "Git worktree verifier process support drifted from '$($pair.Canonical)'." }
         }
         foreach ($name in @('GitProcess.cs', 'ExecutableResolver.cs', 'windows-owned-process.cs')) {
             $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "$skillRoot/scripts/$name"
             $fixture = Get-FileText -RepoRoot $repoRoot -RelativePath "$skillRoot/evals/files/coordination/runtime/$name"
-            if ($fixture -cne $bundled) { throw "Workspace runtime fixture process support drifted from '$name'." }
+            if (-not (Test-NormalizedEqual $fixture $bundled)) { throw "Workspace runtime fixture process support drifted from '$name'." }
         }
 
         . (Join-Path $PSScriptRoot 'file-based-app.ps1')
@@ -893,9 +902,24 @@ Add-ValidationResult -Results $results -Name 'dotnet-csrun source fixtures and p
         $path = $link.Groups[1].Value
         if ($path -notmatch '://') { [void](Get-FileText -RepoRoot $repoRoot -RelativePath "skills/dotnet-csrun/$path" -GitRef $Ref) }
     }
+    $canonicalProgress = Get-FileText -RepoRoot $repoRoot -RelativePath 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs' -GitRef $Ref
+    $bundledProgress = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-csrun/scripts/ProgressFile.cs' -GitRef $Ref
+    if (-not (Test-NormalizedEqual $canonicalProgress $bundledProgress)) { throw 'dotnet-csrun/scripts/ProgressFile.cs drifted from tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs.' }
     if ([string]::IsNullOrWhiteSpace($Ref)) {
-        & pwsh -NoProfile -NonInteractive -File (Join-Path $repoRoot 'skills/dotnet-csrun/scripts/test-sample-tools.ps1')
-        if ($LASTEXITCODE -ne 0) { throw 'dotnet-csrun sample tool regressions failed.' }
+        $work = [IO.Directory]::CreateTempSubdirectory('agentic-csrun-').FullName
+        try {
+            & dotnet build (Join-Path $repoRoot 'skills/dotnet-csrun/scripts/sample-tools.cs') --artifacts-path (Join-Path $work 'sample-tools') --nologo -v quiet | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "sample-tools.cs build exited $LASTEXITCODE." }
+            & dotnet build (Join-Path $repoRoot 'skills/dotnet-csrun/scripts/validate.cs') --artifacts-path (Join-Path $work 'validate') --nologo -v quiet | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "validate.cs build exited $LASTEXITCODE." }
+            $sampleToolsDll = Get-ChildItem -LiteralPath (Join-Path $work 'sample-tools') -Recurse -Filter 'sample-tools.dll' | Where-Object { $_.FullName -match '[\\/]bin[\\/]' } | Select-Object -First 1
+            $validateDll = Get-ChildItem -LiteralPath (Join-Path $work 'validate') -Recurse -Filter 'validate.dll' | Where-Object { $_.FullName -match '[\\/]bin[\\/]' } | Select-Object -First 1
+            if (-not $sampleToolsDll -or -not $validateDll) { throw 'dotnet-csrun build did not produce sample-tools.dll and validate.dll.' }
+            $output = & dotnet run --file (Join-Path $repoRoot 'scripts/tests/dotnet-csrun-tests.cs') -- $sampleToolsDll.FullName $validateDll.FullName (Join-Path $repoRoot 'skills/dotnet-csrun') 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "dotnet-csrun sample tool regressions failed: $($output -join [Environment]::NewLine)" }
+        } finally {
+            if (Test-Path -LiteralPath $work) { [IO.Directory]::Delete($work, $true) }
+        }
     }
 }
 
@@ -918,7 +942,7 @@ Add-ValidationResult -Results $results -Name 'Git remote PR routing and determin
     )) {
         $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath $pair.Canonical
         $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "skills/git-remote-pr/scripts/$($pair.Name)"
-        if ($canonical -cne $bundled) { throw "git-remote-pr process support drifted from '$($pair.Canonical)'." }
+        if (-not (Test-NormalizedEqual $canonical $bundled)) { throw "git-remote-pr process support drifted from '$($pair.Canonical)'." }
     }
     . (Join-Path $PSScriptRoot 'file-based-app.ps1')
     $source = Join-Path $repoRoot 'skills/git-remote-pr/scripts/git-remote-pr.cs'
@@ -959,7 +983,7 @@ Add-ValidationResult -Results $results -Name 'Release evidence collection preser
     )) {
         $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath $pair.Canonical -GitRef $Ref
         $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "$scripts/$($pair.Name)" -GitRef $Ref
-        if ($canonical -cne $bundled) { throw "git-remote-release/scripts/$($pair.Name) drifted from $($pair.Canonical)." }
+        if (-not (Test-NormalizedEqual $canonical $bundled)) { throw "git-remote-release/scripts/$($pair.Name) drifted from $($pair.Canonical)." }
     }
     $source = Join-Path $repoRoot "$scripts/collect-release-evidence.cs"
     $tests = Join-Path $repoRoot 'scripts/tests/git-remote-release-tests.cs'
@@ -994,7 +1018,7 @@ Add-ValidationResult -Results $results -Name 'dotnet-nuget-update tool audits, u
     $scripts = 'skills/dotnet-nuget-update/scripts'
     $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs' -GitRef $Ref
     $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "$scripts/ProgressFile.cs" -GitRef $Ref
-    if ($canonical -cne $bundled) { throw "dotnet-nuget-update/scripts/ProgressFile.cs drifted from tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs." }
+    if (-not (Test-NormalizedEqual $canonical $bundled)) { throw "dotnet-nuget-update/scripts/ProgressFile.cs drifted from tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs." }
     $tree = $repoRoot
     $work = [IO.Directory]::CreateTempSubdirectory('agentic-nuget-update-').FullName
     try {
@@ -1204,9 +1228,9 @@ Add-ValidationResult -Results $results -Name 'App skill documents web-family App
     Assert-Contains -Name 'dotnet-new-app-slnx/SKILL.md' -Content $skill -Needle 'If you cannot generate any required artifact from the documented templates and rules, halt and report the mismatch instead of improvising'
     Assert-Contains -Name 'dotnet-new-app-slnx/SKILL.md' -Content $skill -Needle 'Treat the scaffold as a fidelity copy of the documented template set, not a "best effort" approximation.'
     Assert-Contains -Name 'dotnet-new-app-slnx/SKILL.md' -Content $skill -Needle '## Step 3: Resolve Dynamic Dependency Versions'
-    Assert-Contains -Name 'dotnet-new-app-slnx/SKILL.md' -Content $skill -Needle 'scripts/resolve-package-versions.ps1'
-    Assert-Contains -Name 'dotnet-new-app-slnx/SKILL.md' -Content $skill -Needle 'pwsh -NoProfile -File "<skill-root>/scripts/resolve-package-versions.ps1" -TargetFramework <TargetFramework>'
-    Assert-Contains -Name 'dotnet-new-app-slnx/SKILL.md' -Content $skill -Needle 'pwsh -NoProfile -File "<skill-root>/scripts/restore-missing-shared-assets.ps1"'
+    Assert-Contains -Name 'dotnet-new-app-slnx/SKILL.md' -Content $skill -Needle 'scripts/resolve-package-versions.cs'
+    Assert-Contains -Name 'dotnet-new-app-slnx/SKILL.md' -Content $skill -Needle 'dotnet run --file "<skill-root>/scripts/resolve-package-versions.cs" -- --target-framework <TargetFramework>'
+    Assert-Contains -Name 'dotnet-new-app-slnx/SKILL.md' -Content $skill -Needle 'dotnet run --file "<skill-root>/scripts/restore-missing-shared-assets.cs"'
     Assert-Contains -Name 'dotnet-new-app-slnx/SKILL.md' -Content $skill -Needle 'current working directory'
     Assert-Contains -Name 'dotnet-new-app-slnx/SKILL.md' -Content $skill -Needle 'If the host does not render native form controls, follow the deterministic plain-text fallback defined in `FORMS.md` instead of improvising your own questioning style.'
     Assert-Contains -Name 'dotnet-new-app-slnx/SKILL.md' -Content $skill -Needle 'Consistency matters more than creativity during parameter collection.'
@@ -1359,8 +1383,8 @@ Add-ValidationResult -Results $results -Name 'App reference guide uses ROOT_NAME
     Assert-Contains -Name 'dotnet-new-app-slnx/references/app.md' -Content $guide -Needle 'Even when there is only one host type, still generate the `.slnx` file'
     Assert-Contains -Name 'dotnet-new-app-slnx/references/app.md' -Content $guide -Needle 'Directory.Packages.props` is the authoritative version source for app scaffolds.'
     Assert-Contains -Name 'dotnet-new-app-slnx/references/app.md' -Content $guide -Needle 'Do **not** duplicate `<TargetFramework>` inside the generated app or test `.csproj` files as a workaround.'
-    Assert-Contains -Name 'dotnet-new-app-slnx/references/app.md' -Content $guide -Needle 'scripts/resolve-package-versions.ps1'
-    Assert-Contains -Name 'dotnet-new-app-slnx/references/app.md' -Content $guide -Needle 'pwsh -NoProfile -File "<skill-root>/scripts/resolve-package-versions.ps1" -TargetFramework {TARGET_FRAMEWORK}'
+    Assert-Contains -Name 'dotnet-new-app-slnx/references/app.md' -Content $guide -Needle 'scripts/resolve-package-versions.cs'
+    Assert-Contains -Name 'dotnet-new-app-slnx/references/app.md' -Content $guide -Needle 'dotnet run --file "<skill-root>/scripts/resolve-package-versions.cs" -- --target-framework {TARGET_FRAMEWORK}'
     Assert-Contains -Name 'dotnet-new-app-slnx/references/app.md' -Content $guide -Needle '`testenvironments.json` is required output for the scaffold.'
     Assert-Contains -Name 'dotnet-new-app-slnx/references/app.md' -Content $guide -Needle 'MinVer may report a bootstrap pre-release such as `0.0.0-alpha.0`'
     Assert-Contains -Name 'dotnet-new-app-slnx/references/app.md' -Content $guide -Needle 'Where `{AppType}` maps to the emitted project suffix:'
@@ -1370,14 +1394,21 @@ Add-ValidationResult -Results $results -Name 'App reference guide uses ROOT_NAME
     Assert-Contains -Name 'dotnet-new-app-slnx/references/app.md' -Content $guide -Needle 'Verify framework assets, ASP.NET Core runtime requirements, dependency ranges, restore, and build for the selected TFM'
 }
 
-Add-ValidationResult -Results $results -Name 'App skill ships deterministic package version resolver script' -Action {
-    $script = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-new-app-slnx/scripts/resolve-package-versions.ps1' -GitRef $Ref
-    Assert-Contains -Name 'resolve-package-versions.ps1' -Content $script -Needle 'https://api.nuget.org/v3/index.json'
-    Assert-Contains -Name 'resolve-package-versions.ps1' -Content $script -Needle 'RegistrationsBaseUrl/3.6.0'
-    Assert-Contains -Name 'resolve-package-versions.ps1' -Content $script -Needle 'TargetFramework'
-    Assert-Contains -Name 'resolve-package-versions.ps1' -Content $script -Needle 'if ([string]::IsNullOrWhiteSpace($TemplatePath))'
-    Assert-Contains -Name 'resolve-package-versions.ps1' -Content $script -Needle "Directory.Packages.props'"
-    Assert-Contains -Name 'resolve-package-versions.ps1' -Content $script -Needle 'ConvertTo-Json'
+Add-ValidationResult -Results $results -Name 'App skill ships deterministic package version resolver and drift-checked scaffold tools' -Action {
+    $script = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-new-app-slnx/scripts/resolve-package-versions.cs' -GitRef $Ref
+    Assert-Contains -Name 'resolve-package-versions.cs' -Content $script -Needle 'https://api.nuget.org/v3/index.json'
+    Assert-Contains -Name 'resolve-package-versions.cs' -Content $script -Needle 'RegistrationsBaseUrl/3.6.0'
+    Assert-Contains -Name 'resolve-package-versions.cs' -Content $script -Needle 'targetframework'
+    Assert-Contains -Name 'resolve-package-versions.cs' -Content $script -Needle 'Directory.Packages.props'
+    Assert-Contains -Name 'resolve-package-versions.cs' -Content $script -Needle 'compatibility_status'
+    $canonicalProgress = Get-FileText -RepoRoot $repoRoot -RelativePath 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs' -GitRef $Ref
+    foreach ($skill in @('dotnet-new-app-slnx', 'dotnet-new-lib-slnx')) {
+        $bundledProgress = Get-FileText -RepoRoot $repoRoot -RelativePath "skills/$skill/scripts/ProgressFile.cs" -GitRef $Ref
+        if (-not (Test-NormalizedEqual $canonicalProgress $bundledProgress)) { throw "$skill/scripts/ProgressFile.cs drifted from tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs." }
+    }
+    $appRestore = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-new-app-slnx/scripts/restore-missing-shared-assets.cs' -GitRef $Ref
+    $libRestore = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-new-lib-slnx/scripts/restore-missing-shared-assets.cs' -GitRef $Ref
+    if (-not (Test-NormalizedEqual $appRestore $libRestore)) { throw 'dotnet-new-lib-slnx/scripts/restore-missing-shared-assets.cs drifted from dotnet-new-app-slnx/scripts/restore-missing-shared-assets.cs.' }
 }
 
 Add-ValidationResult -Results $results -Name 'App web and worker scaffold files exist and README points to real project path' -Action {
@@ -1610,7 +1641,7 @@ Add-ValidationResult -Results $results -Name 'Library skill documents PROJECT_NA
     Assert-Contains -Name 'dotnet-new-lib-slnx/SKILL.md' -Content $skill -Needle 'current working directory'
     Assert-Contains -Name 'dotnet-new-lib-slnx/SKILL.md' -Content $skill -Needle '{PROJECT_NAME}'
     Assert-Contains -Name 'dotnet-new-lib-slnx/SKILL.md' -Content $skill -Needle '{DOCFX_TARGET_FRAMEWORK}'
-    Assert-Contains -Name 'dotnet-new-lib-slnx/SKILL.md' -Content $skill -Needle 'pwsh -NoProfile -File "<skill-root>/scripts/restore-missing-shared-assets.ps1"'
+    Assert-Contains -Name 'dotnet-new-lib-slnx/SKILL.md' -Content $skill -Needle 'dotnet run --file "<skill-root>/scripts/restore-missing-shared-assets.cs"'
     Assert-Contains -Name 'dotnet-new-lib-slnx/SKILL.md' -Content $skill -Needle 'In PowerShell, prefer .NET file APIs'
     Assert-Contains -Name 'dotnet-new-lib-slnx/SKILL.md' -Content $skill -Needle 'If the host does not render native form controls, follow the deterministic plain-text fallback defined in `FORMS.md` instead of improvising your own questioning style.'
     Assert-Contains -Name 'dotnet-new-lib-slnx/SKILL.md' -Content $skill -Needle 'Consistency matters more than creativity during parameter collection.'
@@ -3245,9 +3276,10 @@ Add-ValidationResult -Results $results -Name 'dotnet-test encodes role-specific 
     $bootstrapper = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-test/references/bootstrapper-hosts.md' -GitRef $Ref
     $modernization = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-test/references/xunit-v3-modernization.md' -GitRef $Ref
     $migration = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-test/references/migration-invariants.md' -GitRef $Ref
-    $inspect = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-test/scripts/inspect-dotnet-tests.ps1' -GitRef $Ref
-    $resolve = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-test/scripts/resolve-test-package-versions.ps1' -GitRef $Ref
-    $resolveTest = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-test/scripts/test-resolve-test-package-versions.ps1' -GitRef $Ref
+    $inspect = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-test/scripts/TestInspection.cs' -GitRef $Ref
+    $resolve = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-test/scripts/PackageResolution.cs' -GitRef $Ref
+    $verify = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-test/scripts/MigrationVerification.cs' -GitRef $Ref
+    $dotnetTestSuite = Get-FileText -RepoRoot $repoRoot -RelativePath 'scripts/tests/dotnet-test-tests.cs' -GitRef $Ref
     $evals = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-test/evals/evals.json' -GitRef $Ref
     $fixtureFiles = Get-RepoFileList -RepoRoot $repoRoot -RelativePath 'skills/dotnet-test/evals/files' -GitRef $Ref
 
@@ -3260,20 +3292,18 @@ Add-ValidationResult -Results $results -Name 'dotnet-test encodes role-specific 
     Assert-Contains -Name 'dotnet-test/SKILL.md' -Content $skill -Needle 'ApplicationTest<TEntryPoint, ManagedApplicationFixture<TEntryPoint>>'
     Assert-Contains -Name 'dotnet-test/SKILL.md' -Content $skill -Needle 'Never emit them in generated or refactored code.'
     Assert-Contains -Name 'dotnet-test/SKILL.md' -Content $skill -Needle 'Never add a process-launching fallback'
-    Assert-Contains -Name 'dotnet-test/SKILL.md' -Content $skill -Needle 'verify-dotnet-test-migration.ps1'
+    Assert-Contains -Name 'dotnet-test/SKILL.md' -Content $skill -Needle 'scripts/dotnet-test.cs'
     # A wrapped, renamed, or repackaged factory once shipped as a completed migration. The named failure
     # modes and the script-produced verdict are what stop that from reading as success again.
     foreach ($needle in @('What finishing looks like', 'Wrapping the factory', 'Renaming the seam', 'Bumping packages instead', 'a verdict a script produces rather than a summary you write')) {
         Assert-Contains -Name 'dotnet-test/SKILL.md' -Content $skill -Needle $needle
     }
-    $verify = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-test/scripts/verify-dotnet-test-migration.ps1' -GitRef $Ref
-    $verifyTest = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-test/scripts/test-verify-dotnet-test-migration.ps1' -GitRef $Ref
     foreach ($needle in @('LAUNDERED-FACADE', 'LEGACY-PACKAGE-RETAINED', 'XUNIT-ANCHOR-BREACH', 'CHURN-WITHOUT-CONVERSION', 'project.assets.json')) {
-        Assert-Contains -Name 'verify-dotnet-test-migration.ps1' -Content $verify -Needle $needle
+        Assert-Contains -Name 'MigrationVerification.cs' -Content $verify -Needle $needle
     }
     # A gate that only ever fails is noise, so the positive control is part of the contract.
-    Assert-Contains -Name 'test-verify-dotnet-test-migration.ps1' -Content $verifyTest -Needle 'Positive control'
-    Assert-Contains -Name 'test-verify-dotnet-test-migration.ps1' -Content $verifyTest -Needle 'completed migration'
+    Assert-Contains -Name 'dotnet-test-tests.cs' -Content $dotnetTestSuite -Needle 'Positive control'
+    Assert-Contains -Name 'dotnet-test-tests.cs' -Content $dotnetTestSuite -Needle 'completed migration'
     Assert-Contains -Name 'dotnet-test/SKILL.md' -Content $skill -Needle 'Do not invent an endpoint, service, configuration key, or expected result.'
     Assert-Contains -Name 'dotnet-test/SKILL.md' -Content $skill -Needle 'An MTP executable run may supplement that gate but never replaces it'
     # The skill once answered a bare invocation with a capability menu and inspected nothing; these lock the evidence-first contract.
@@ -3283,7 +3313,7 @@ Add-ValidationResult -Results $results -Name 'dotnet-test encodes role-specific 
     Assert-Contains -Name 'dotnet-test/SKILL.md' -Content $skill -Needle 'it is the fallback for genuine ambiguity, not an intake wizard'
     Assert-Contains -Name 'dotnet-test/SKILL.md' -Content $skill -Needle 'do not exist below Codebelt xUnit **11.1.0**'
     Assert-Contains -Name 'dotnet-test/FORMS.md' -Content $forms -Needle 'This form is a fallback for genuine ambiguity, not an intake step.'
-    Assert-Contains -Name 'inspect-dotnet-tests.ps1' -Content $inspect -Needle '$managedFixtureFloor = [version]'
+    Assert-Contains -Name 'TestInspection.cs' -Content $inspect -Needle 'ManagedFixtureFloor = new(11, 1, 0)'
     Assert-Contains -Name 'dotnet-test/web-functional-tests.md' -Content $web -Needle 'Probing with `if (_application is IAsyncDisposable d)` is dead defensive code'
     Assert-Contains -Name 'dotnet-test/FORMS.md' -Content $forms -Needle '### project_selection'
     Assert-Contains -Name 'dotnet-test/FORMS.md' -Content $forms -Needle '### operation_mode'
@@ -3295,29 +3325,29 @@ Add-ValidationResult -Results $results -Name 'dotnet-test encodes role-specific 
     Assert-Contains -Name 'dotnet-test/application-functional-tests.md' -Content $application -Needle 'Do not introduce `Process.Start`'
     foreach ($program in @('MinimalConsoleProgram', 'MinimalWorkerProgram', 'MinimalWebProgram')) {
         Assert-Contains -Name 'dotnet-test/bootstrapper-hosts.md' -Content $bootstrapper -Needle $program
-        Assert-Contains -Name 'inspect-dotnet-tests.ps1' -Content $inspect -Needle $program
+        Assert-Contains -Name 'TestInspection.cs' -Content $inspect -Needle $program
     }
     Assert-Contains -Name 'dotnet-test/xunit-v3-modernization.md' -Content $modernization -Needle '<UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>'
     Assert-Contains -Name 'dotnet-test/xunit-v3-modernization.md' -Content $modernization -Needle 'A zero-discovery test command is not a successful test run'
     Assert-Contains -Name 'dotnet-test/migration-invariants.md' -Content $migration -Needle 'lazy until `CreateClient`, `Server`, or `Services`'
-    Assert-Contains -Name 'inspect-dotnet-tests.ps1' -Content $inspect -Needle '-getProperty:TargetFramework,TargetFrameworks,IsTestProject,OutputType,ManagePackageVersionsCentrally,UseMicrosoftTestingPlatformRunner,RootNamespace'
-    Assert-Contains -Name 'inspect-dotnet-tests.ps1' -Content $inspect -Needle 'webApplicationFactoryUsages'
-    Assert-Contains -Name 'inspect-dotnet-tests.ps1' -Content $inspect -Needle 'expectedApplicationPattern'
-    Assert-Contains -Name 'inspect-dotnet-tests.ps1' -Content $inspect -Needle 'hostTestOwnerships'
-    Assert-Contains -Name 'inspect-dotnet-tests.ps1' -Content $inspect -Needle 'packageOwnership'
-    Assert-Contains -Name 'resolve-test-package-versions.ps1' -Content $resolve -Needle 'https://api.nuget.org/v3/index.json'
-    Assert-Contains -Name 'resolve-test-package-versions.ps1' -Content $resolve -Needle 'Test-PackageCompatibility -Packages $trial'
-    Assert-Contains -Name 'resolve-test-package-versions.ps1' -Content $resolve -Needle 'combined restore passed'
+    Assert-Contains -Name 'TestInspection.cs' -Content $inspect -Needle '-getProperty:TargetFramework,TargetFrameworks,IsTestProject,OutputType,ManagePackageVersionsCentrally,UseMicrosoftTestingPlatformRunner,RootNamespace'
+    Assert-Contains -Name 'TestInspection.cs' -Content $inspect -Needle 'webApplicationFactoryUsages'
+    Assert-Contains -Name 'TestInspection.cs' -Content $inspect -Needle 'expectedApplicationPattern'
+    Assert-Contains -Name 'TestInspection.cs' -Content $inspect -Needle 'hostTestOwnerships'
+    Assert-Contains -Name 'TestInspection.cs' -Content $inspect -Needle 'packageOwnership'
+    Assert-Contains -Name 'PackageResolution.cs' -Content $resolve -Needle 'https://api.nuget.org/v3/index.json'
+    Assert-Contains -Name 'PackageResolution.cs' -Content $resolve -Needle 'TestPackageCompatibilityAsync(trial'
+    Assert-Contains -Name 'PackageResolution.cs' -Content $resolve -Needle 'combined restore passed'
     # xunit.v3 and xunit.runner.visualstudio shipped stable 4.0.0 releases ahead of Codebelt xUnit; "newest stable" must
     # never be allowed to outrun the Codebelt package the skill targets.
-    Assert-Contains -Name 'resolve-test-package-versions.ps1' -Content $resolve -Needle 'Resolve-XunitAnchor -BaseAddress'
-    Assert-Contains -Name 'resolve-test-package-versions.ps1' -Content $resolve -Needle 'Select-AnchoredCandidate -PackageId'
-    Assert-Contains -Name 'resolve-test-package-versions.ps1' -Content $resolve -Needle 'at or below major'
+    Assert-Contains -Name 'PackageResolution.cs' -Content $resolve -Needle 'ResolveXunitAnchorAsync('
+    Assert-Contains -Name 'PackageResolution.cs' -Content $resolve -Needle 'SelectAnchoredCandidates('
+    Assert-Contains -Name 'PackageResolution.cs' -Content $resolve -Needle 'at or below major'
     Assert-Contains -Name 'dotnet-test/SKILL.md' -Content $skill -Needle 'Newest is not the ceiling for `xunit*`.'
-    Assert-Contains -Name 'test-resolve-test-package-versions.ps1' -Content $resolveTest -Needle 'no candidate above the anchored major may reach a restore'
-    Assert-Contains -Name 'test-resolve-test-package-versions.ps1' -Content $resolveTest -Needle 'stable candidate resolution should succeed'
-    Assert-Contains -Name 'test-resolve-test-package-versions.ps1' -Content $resolveTest -Needle 'combined package set'
-    Assert-Contains -Name 'test-resolve-test-package-versions.ps1' -Content $resolveTest -Needle 'restore evidence'
+    Assert-Contains -Name 'dotnet-test-tests.cs' -Content $dotnetTestSuite -Needle 'no candidate above the anchored major may reach a restore'
+    Assert-Contains -Name 'dotnet-test-tests.cs' -Content $dotnetTestSuite -Needle 'stable candidate resolution should succeed'
+    Assert-Contains -Name 'dotnet-test-tests.cs' -Content $dotnetTestSuite -Needle 'combined package set'
+    Assert-Contains -Name 'dotnet-test-tests.cs' -Content $dotnetTestSuite -Needle 'restore evidence'
 
     $evalObject = $evals | ConvertFrom-Json
     if (@($evalObject.evals).Count -lt 8) {
@@ -3327,12 +3357,12 @@ Add-ValidationResult -Results $results -Name 'dotnet-test encodes role-specific 
         Assert-Contains -Name 'dotnet-test/evals/evals.json' -Content $evals -Needle $needle
     }
     # A bare invocation must act on inspector evidence instead of answering with a menu; that regression shipped once, so it stays covered.
-    foreach ($needle in @('Does not present a numbered menu of modes', 'Runs inspect-dotnet-tests.ps1 as the first action')) {
+    foreach ($needle in @('Does not present a numbered menu of modes', 'Runs scripts/dotnet-test.cs inspect as the first action')) {
         Assert-Contains -Name 'dotnet-test/evals/evals.json' -Content $evals -Needle $needle
     }
     # A run once wrapped WebApplicationFactory in a private nested class and reported the migration done;
     # the recovery scenario keeps that exact outcome in the eval set rather than only in a postmortem.
-    foreach ($needle in @('nested private CdnOriginApplicationFactory', 'including nested, private, and renamed facades', 'verify-dotnet-test-migration.ps1')) {
+    foreach ($needle in @('nested private CdnOriginApplicationFactory', 'including nested, private, and renamed facades', 'scripts/dotnet-test.cs verify')) {
         Assert-Contains -Name 'dotnet-test/evals/evals.json' -Content $evals -Needle $needle
     }
     if (@($fixtureFiles | Where-Object { $_ -match '(^|[\\/])(bin|obj)([\\/]|$)' }).Count -gt 0) {
@@ -3354,10 +3384,31 @@ Add-ValidationResult -Results $results -Name 'dotnet-test encodes role-specific 
         [void](Get-FileText -RepoRoot $repoRoot -RelativePath $asset -GitRef $Ref)
     }
 
+    foreach ($pair in @(
+        @{ Canonical = 'scripts/eval-runners/windows-owned-process.cs'; Name = 'windows-owned-process.cs' },
+        @{ Canonical = 'tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs'; Name = 'ExecutableResolver.cs' },
+        @{ Canonical = 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs'; Name = 'ProgressFile.cs' },
+        @{ Canonical = 'skills/git-worktree-merge/scripts/GitProcess.cs'; Name = 'GitProcess.cs' }
+    )) {
+        $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath $pair.Canonical -GitRef $Ref
+        $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "skills/dotnet-test/scripts/$($pair.Name)" -GitRef $Ref
+        if (-not (Test-NormalizedEqual $canonical $bundled)) { throw "dotnet-test/scripts/$($pair.Name) drifted from $($pair.Canonical)." }
+    }
+
     if ([string]::IsNullOrWhiteSpace($Ref)) {
-        & pwsh -NoProfile -NonInteractive -File (Join-Path $repoRoot 'skills/dotnet-test/scripts/validate-skill.ps1')
-        if ($LASTEXITCODE -ne 0) {
-            throw "dotnet-test skill validation failed with exit code $LASTEXITCODE."
+        $work = [IO.Directory]::CreateTempSubdirectory('agentic-dotnet-test-').FullName
+        try {
+            $source = Join-Path $repoRoot 'skills/dotnet-test/scripts/dotnet-test.cs'
+            & dotnet build $source --artifacts-path (Join-Path $work 'build') --nologo -v quiet | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "dotnet-test.cs build exited $LASTEXITCODE." }
+            $assembly = Get-ChildItem -LiteralPath (Join-Path $work 'build') -Recurse -Filter 'dotnet-test.dll' | Where-Object { $_.FullName -match '[\\/]bin[\\/]' } | Select-Object -First 1
+            if (-not $assembly) { throw 'dotnet-test.cs build did not produce dotnet-test.dll.' }
+            $output = & dotnet run --file (Join-Path $repoRoot 'scripts/tests/dotnet-test-tests.cs') -- $assembly.FullName (Join-Path $repoRoot 'skills/dotnet-test') 2>&1
+            $text = ($output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+            if ($LASTEXITCODE -ne 0) { throw "dotnet-test-tests.cs failed (exit $LASTEXITCODE): $text" }
+            if ($text -notmatch 'dotnet-test skill validation:\s+PASS') { throw "dotnet-test-tests.cs did not report its terminal PASS marker: $text" }
+        } finally {
+            if (Test-Path -LiteralPath $work) { [IO.Directory]::Delete($work, $true) }
         }
     }
 }
@@ -3384,33 +3435,106 @@ Add-ValidationResult -Results $results -Name '.NET tooling and skill characteriz
     }
 }
 
-# Skill validators that run deterministic regression suites. They are independent of each other, so they run once as
-# one bounded batch.
-$skillValidators = @(
-    @{ Path = 'skills/dotnet-benchmark/scripts/validate-skill.ps1'; Name = 'dotnet-benchmark skill validator passes'; Marker = '\[PASS\] dotnet-benchmark skill structure' }
-    @{ Path = 'skills/dotnet-remote-testing/scripts/validate-skill.ps1'; Name = 'dotnet-remote-testing skill validator and regression tests pass'; Marker = 'dotnet-remote-testing skill validation:\s+PASS' }
-    @{ Path = 'skills/dotnet-segregated-assets/scripts/validate-skill.ps1'; Name = 'dotnet-segregated-assets skill validator and regression tests pass'; Marker = 'dotnet-segregated-assets skill validation:\s+PASS' }
-)
-$script:SkillValidatorResults = @{}
-if ([string]::IsNullOrWhiteSpace($Ref) -and $Suite -in @('All', 'Templates')) {
-    $script:SkillValidatorResults = Invoke-ParallelNestedScripts -Scripts @($skillValidators | ForEach-Object { $_.Path }) -RepoRoot $repoRoot
+Add-ValidationResult -Results $results -Name 'dotnet-remote-testing skill validator and regression tests pass' -Action {
+    foreach ($pair in @(
+        @{ Canonical = 'scripts/eval-runners/windows-owned-process.cs'; Name = 'windows-owned-process.cs' },
+        @{ Canonical = 'tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs'; Name = 'ExecutableResolver.cs' },
+        @{ Canonical = 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs'; Name = 'ProgressFile.cs' },
+        @{ Canonical = 'skills/git-worktree-merge/scripts/GitProcess.cs'; Name = 'GitProcess.cs' }
+    )) {
+        $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath $pair.Canonical -GitRef $Ref
+        $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "skills/dotnet-remote-testing/scripts/$($pair.Name)" -GitRef $Ref
+        if (-not (Test-NormalizedEqual $canonical $bundled)) { throw "dotnet-remote-testing/scripts/$($pair.Name) drifted from $($pair.Canonical)." }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($Ref)) {
+        return
+    }
+    $work = [IO.Directory]::CreateTempSubdirectory('agentic-remote-testing-').FullName
+    try {
+        $source = Join-Path $repoRoot 'skills/dotnet-remote-testing/scripts/remote-test.cs'
+        & dotnet build $source --artifacts-path (Join-Path $work 'build') --nologo -v quiet | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "remote-test.cs build exited $LASTEXITCODE." }
+        $assembly = Get-ChildItem -LiteralPath (Join-Path $work 'build') -Recurse -Filter 'remote-test.dll' | Where-Object { $_.FullName -match '[\\/]bin[\\/]' } | Select-Object -First 1
+        if (-not $assembly) { throw 'remote-test.cs build did not produce remote-test.dll.' }
+        $output = & dotnet run --file (Join-Path $repoRoot 'scripts/tests/dotnet-remote-testing-tests.cs') -- $assembly.FullName (Join-Path $repoRoot 'skills/dotnet-remote-testing') 2>&1
+        $text = ($output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+        if ($LASTEXITCODE -ne 0) { throw "dotnet-remote-testing-tests.cs failed (exit $LASTEXITCODE): $text" }
+        if ($text -notmatch 'dotnet-remote-testing skill validation:\s+PASS') { throw "dotnet-remote-testing-tests.cs did not report its terminal PASS marker: $text" }
+    } finally {
+        if (Test-Path -LiteralPath $work) { [IO.Directory]::Delete($work, $true) }
+    }
 }
-foreach ($skillValidator in $skillValidators) {
-    Add-ValidationResult -Results $results -Name $skillValidator.Name -Action {
-        if (-not [string]::IsNullOrWhiteSpace($Ref)) {
-            return
-        }
-        $validatorResult = $script:SkillValidatorResults[$skillValidator.Path]
-        if ($null -eq $validatorResult) {
-            throw "$($skillValidator.Path) was not executed."
-        }
-        $validatorOutput = $validatorResult.Output -join [Environment]::NewLine
-        if ($validatorResult.ExitCode -ne 0) {
-            throw "$($skillValidator.Path) failed with exit code $($validatorResult.ExitCode): $validatorOutput"
-        }
-        if ($validatorOutput -notmatch $skillValidator.Marker) {
-            throw "$($skillValidator.Path) did not report its terminal PASS marker."
-        }
+
+Add-ValidationResult -Results $results -Name 'dotnet-segregated-assets skill validator and regression tests pass' -Action {
+    foreach ($pair in @(
+        @{ Canonical = 'scripts/eval-runners/windows-owned-process.cs'; Name = 'windows-owned-process.cs' },
+        @{ Canonical = 'tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs'; Name = 'ExecutableResolver.cs' },
+        @{ Canonical = 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs'; Name = 'ProgressFile.cs' },
+        @{ Canonical = 'skills/git-worktree-merge/scripts/GitProcess.cs'; Name = 'GitProcess.cs' }
+    )) {
+        $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath $pair.Canonical -GitRef $Ref
+        $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "skills/dotnet-segregated-assets/scripts/$($pair.Name)" -GitRef $Ref
+        if (-not (Test-NormalizedEqual $canonical $bundled)) { throw "dotnet-segregated-assets/scripts/$($pair.Name) drifted from $($pair.Canonical)." }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($Ref)) {
+        return
+    }
+    $work = [IO.Directory]::CreateTempSubdirectory('agentic-segregated-assets-').FullName
+    try {
+        $source = Join-Path $repoRoot 'skills/dotnet-segregated-assets/scripts/segregate-assets.cs'
+        & dotnet build $source --artifacts-path (Join-Path $work 'build') --nologo -v quiet | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "segregate-assets.cs build exited $LASTEXITCODE." }
+        $assembly = Get-ChildItem -LiteralPath (Join-Path $work 'build') -Recurse -Filter 'segregate-assets.dll' | Where-Object { $_.FullName -match '[\\/]bin[\\/]' } | Select-Object -First 1
+        if (-not $assembly) { throw 'segregate-assets.cs build did not produce segregate-assets.dll.' }
+        $output = & dotnet run --file (Join-Path $repoRoot 'scripts/tests/dotnet-segregated-assets-tests.cs') -- $assembly.FullName (Join-Path $repoRoot 'skills/dotnet-segregated-assets') 2>&1
+        $text = ($output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+        if ($LASTEXITCODE -ne 0) { throw "dotnet-segregated-assets-tests.cs failed (exit $LASTEXITCODE): $text" }
+        if ($text -notmatch 'dotnet-segregated-assets skill validation:\s+PASS') { throw "dotnet-segregated-assets-tests.cs did not report its terminal PASS marker: $text" }
+    } finally {
+        if (Test-Path -LiteralPath $work) { [IO.Directory]::Delete($work, $true) }
+    }
+}
+
+Add-ValidationResult -Results $results -Name 'git-repo-digest vendored runtime helpers stay in sync' -Action {
+    foreach ($pair in @(
+        @{ Canonical = 'scripts/eval-runners/windows-owned-process.cs'; Name = 'windows-owned-process.cs' },
+        @{ Canonical = 'tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs'; Name = 'ExecutableResolver.cs' },
+        @{ Canonical = 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs'; Name = 'ProgressFile.cs' },
+        @{ Canonical = 'skills/git-worktree-merge/scripts/GitProcess.cs'; Name = 'GitProcess.cs' }
+    )) {
+        $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath $pair.Canonical -GitRef $Ref
+        $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "skills/git-repo-digest/scripts/$($pair.Name)" -GitRef $Ref
+        if (-not (Test-NormalizedEqual $canonical $bundled)) { throw "git-repo-digest/scripts/$($pair.Name) drifted from $($pair.Canonical)." }
+    }
+}
+
+Add-ValidationResult -Results $results -Name 'dotnet-benchmark skill validator and .NET harness detector pass' -Action {
+    if (-not [string]::IsNullOrWhiteSpace($Ref)) {
+        return
+    }
+    foreach ($pair in @(
+        @{ Canonical = 'scripts/eval-runners/windows-owned-process.cs'; Name = 'windows-owned-process.cs' },
+        @{ Canonical = 'tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs'; Name = 'ExecutableResolver.cs' },
+        @{ Canonical = 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs'; Name = 'ProgressFile.cs' },
+        @{ Canonical = 'skills/git-worktree-merge/scripts/GitProcess.cs'; Name = 'GitProcess.cs' }
+    )) {
+        $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath $pair.Canonical
+        $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "skills/dotnet-benchmark/scripts/$($pair.Name)"
+        if (-not (Test-NormalizedEqual $canonical $bundled)) { throw "dotnet-benchmark/scripts/$($pair.Name) drifted from $($pair.Canonical)." }
+    }
+    $work = [IO.Directory]::CreateTempSubdirectory('agentic-benchmark-').FullName
+    try {
+        $source = Join-Path $repoRoot 'skills/dotnet-benchmark/scripts/check-benchmark-requirements.cs'
+        & dotnet build $source --artifacts-path (Join-Path $work 'build') --nologo -v quiet | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "check-benchmark-requirements.cs build exited $LASTEXITCODE." }
+        $assembly = Get-ChildItem -LiteralPath (Join-Path $work 'build') -Recurse -Filter 'check-benchmark-requirements.dll' | Where-Object { $_.FullName -match '[\\/]bin[\\/]' } | Select-Object -First 1
+        if (-not $assembly) { throw 'check-benchmark-requirements.cs build did not produce check-benchmark-requirements.dll.' }
+        $output = & dotnet run --file (Join-Path $repoRoot 'scripts/tests/dotnet-benchmark-tests.cs') -- $assembly.FullName (Join-Path $repoRoot 'skills/dotnet-benchmark') 2>&1
+        $text = ($output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+        if ($LASTEXITCODE -ne 0) { throw "dotnet-benchmark-tests.cs failed (exit $LASTEXITCODE): $text" }
+        if ($text -notmatch '\[PASS\] dotnet-benchmark skill structure') { throw "dotnet-benchmark-tests.cs did not report its terminal PASS marker: $text" }
+    } finally {
+        if (Test-Path -LiteralPath $work) { [IO.Directory]::Delete($work, $true) }
     }
 }
 
@@ -3425,7 +3549,7 @@ Add-ValidationResult -Results $results -Name 'dotnet-benchmark enforces valid, p
     $operation = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-benchmark/assets/operation-benchmark.cs' -GitRef $Ref
     $evals = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-benchmark/evals/evals.json' -GitRef $Ref
     $fixtureFiles = Get-RepoFileList -RepoRoot $repoRoot -RelativePath 'skills/dotnet-benchmark/evals/files' -GitRef $Ref
-    $validateSkillScript = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-benchmark/scripts/validate-skill.ps1' -GitRef $Ref
+    $detectorScript = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-benchmark/scripts/check-benchmark-requirements.cs' -GitRef $Ref
 
     Assert-Contains -Name 'dotnet-benchmark/SKILL.md' -Content $skill -Needle 'A microbenchmark measures a suspected cost under a defined workload; it does not prove that the type is an application bottleneck.'
     Assert-Contains -Name 'dotnet-benchmark/SKILL.md' -Content $skill -Needle 'Do not use construction as the baseline for formatting, equality, hashing, parsing, or another unrelated operation.'
@@ -3433,7 +3557,7 @@ Add-ValidationResult -Results $results -Name 'dotnet-benchmark enforces valid, p
     Assert-Contains -Name 'dotnet-benchmark/SKILL.md' -Content $skill -Needle 'Read `references/experiment-design.md`'
     Assert-Contains -Name 'dotnet-benchmark/SKILL.md' -Content $skill -Needle '--list flat'
     Assert-Contains -Name 'dotnet-benchmark/SKILL.md' -Content $skill -Needle '--job dry'
-    Assert-Contains -Name 'dotnet-benchmark/SKILL.md' -Content $skill -Needle 'pwsh -NoProfile -File "<skill-root>/scripts/check-benchmark-requirements.ps1" -RepoRoot "<repo-root>"'
+    Assert-Contains -Name 'dotnet-benchmark/SKILL.md' -Content $skill -Needle 'dotnet run --file "<skill-root>/scripts/check-benchmark-requirements.cs" -- --repo-root "<repo-root>"'
     Assert-Contains -Name 'dotnet-benchmark/SKILL.md' -Content $skill -Needle '#### Yolo mode'
     Assert-Contains -Name 'dotnet-benchmark/SKILL.md' -Content $skill -Needle 'Start a full performance run only after an explicit human instruction to run it now.'
     Assert-Contains -Name 'dotnet-benchmark/SKILL.md' -Content $skill -Needle 'Yolo never authorizes a full performance run.'
@@ -3467,9 +3591,9 @@ Add-ValidationResult -Results $results -Name 'dotnet-benchmark enforces valid, p
     Assert-Contains -Name 'benchmarkdotnet-essentials.md' -Content $benchmarkEssentials -Needle '## Result-validity gate'
     Assert-Contains -Name 'runner-preflight.md' -Content $runnerPreflight -Needle 'SkipBenchmarksWithReports = true'
     Assert-Contains -Name 'runner-preflight.md' -Content $runnerPreflight -Needle 'Anti-thrashing rule'
-    Assert-Contains -Name 'runner-preflight.md' -Content $runnerPreflight -Needle 'pwsh -NoProfile -File "<skill-root>/scripts/check-benchmark-requirements.ps1" -RepoRoot "<repo-root>" -BenchmarkType <Namespace.TypeBenchmark>'
-    Assert-Contains -Name 'validate-skill.ps1' -Content $validateSkillScript -Needle 'if ([string]::IsNullOrWhiteSpace($SkillRoot))'
-    Assert-Contains -Name 'validate-skill.ps1' -Content $validateSkillScript -Needle 'Harness detector validation requires pwsh 7+'
+    Assert-Contains -Name 'runner-preflight.md' -Content $runnerPreflight -Needle 'dotnet run --file "<skill-root>/scripts/check-benchmark-requirements.cs" -- --repo-root "<repo-root>" --benchmark-type <Namespace.TypeBenchmark>'
+    Assert-Contains -Name 'check-benchmark-requirements.cs' -Content $detectorScript -Needle 'wouldSkipRequestedBenchmark'
+    Assert-Contains -Name 'check-benchmark-requirements.cs' -Content $detectorScript -Needle 'ProgressFile'
     Assert-Contains -Name 'comparison-benchmark.cs' -Content $comparison -Needle '{EQUIVALENCE_CHECK}'
     Assert-Contains -Name 'comparison-benchmark.cs' -Content $comparison -Needle 'Baseline = true'
     Assert-Contains -Name 'operation-benchmark.cs' -Content $operation -Needle 'Do not add Baseline = true merely to produce a ratio column.'
@@ -3753,11 +3877,11 @@ Add-ValidationResult -Results $results -Name 'Git visual commits deterministic s
         foreach ($name in @('windows-owned-process.cs', 'ExecutableResolver.cs', 'GitProcess.cs')) {
             $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath "skills/git-remote-pr/scripts/$name" -GitRef $Ref
             $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "skills/git-visual-commits/scripts/$name" -GitRef $Ref
-            if ($canonical -cne $bundled) { throw "git-visual-commits/scripts/$name drifted from the copy in git-remote-pr, which the PR suite checks against its canonical source." }
+            if (-not (Test-NormalizedEqual $canonical $bundled)) { throw "git-visual-commits/scripts/$name drifted from the copy in git-remote-pr, which the PR suite checks against its canonical source." }
         }
         $canonicalProgress = Get-FileText -RepoRoot $repoRoot -RelativePath 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs' -GitRef $Ref
         $bundledProgress = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-visual-commits/scripts/ProgressFile.cs' -GitRef $Ref
-        if ($canonicalProgress -cne $bundledProgress) { throw 'git-visual-commits/scripts/ProgressFile.cs drifted from tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs.' }
+        if (-not (Test-NormalizedEqual $canonicalProgress $bundledProgress)) { throw 'git-visual-commits/scripts/ProgressFile.cs drifted from tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs.' }
         & dotnet build $source --artifacts-path (Join-Path $work 'build') --nologo -v quiet | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "validate-commit.cs build exited $LASTEXITCODE." }
         $assembly = Get-ChildItem -LiteralPath (Join-Path $work 'build') -Recurse -Filter 'validate-commit.dll' | Where-Object { $_.FullName -match '[\\/]bin[\\/]' } | Select-Object -First 1
@@ -3904,7 +4028,7 @@ Add-ValidationResult -Results $results -Name 'Git keep a changelog skill updates
     )) {
         $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath $pair.Canonical -GitRef $Ref
         $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "skills/git-keep-a-changelog/scripts/$($pair.Name)" -GitRef $Ref
-        if ($canonical -cne $bundled) { throw "git-keep-a-changelog release scope support drifted from '$($pair.Canonical)'." }
+        if (-not (Test-NormalizedEqual $canonical $bundled)) { throw "git-keep-a-changelog release scope support drifted from '$($pair.Canonical)'." }
     }
     Assert-Contains -Name 'Skills/ReleaseScopeOrdinaryTest.cs' -Content $scopeResolverTests -Needle 'BranchOfASubsequentRelease_ShouldKeepTheBranchUniqueRangeWithoutCallingAProvider'
     Assert-Contains -Name 'git-keep-a-changelog/SKILL.md' -Content $skill -Needle 'run `scripts/resolve-release-entity.cs` with the emitted `merge_base` and `head_commit`'
