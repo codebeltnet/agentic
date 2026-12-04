@@ -3524,10 +3524,7 @@ Add-ValidationResult -Results $results -Name 'Git visual commits skill enforces 
         $groupingExamples = Get-FileText -RepoRoot $repoRoot -RelativePath "skills/$groupingExamplesName" -GitRef $Ref
         Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '[grouping-examples.md](references/grouping-examples.md)'
     }
-    $subjectValidator = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-visual-commits/scripts/validate-commit-subject.ps1' -GitRef $Ref
-    $subjectTests = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-visual-commits/scripts/test-commit-subject.ps1' -GitRef $Ref
-    $trailerValidator = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-visual-commits/scripts/validate-commit-trailers.ps1' -GitRef $Ref
-    $trailerTests = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-visual-commits/scripts/test-commit-trailers.ps1' -GitRef $Ref
+    $commitTests = Get-FileText -RepoRoot $repoRoot -RelativePath 'scripts/tests/git-visual-commits-tests.cs' -GitRef $Ref
     $readme = Get-FileText -RepoRoot $repoRoot -RelativePath 'README.md' -GitRef $Ref
 
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'automatic trigger for this skill, not as a casual hint.'
@@ -3548,23 +3545,22 @@ Add-ValidationResult -Results $results -Name 'Git visual commits skill enforces 
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'Before running any Git command or composing a subject, read this `SKILL.md` completely from the first line through EOF.'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'If a tool truncates the file, continue from the first unread line until EOF before proceeding.'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'The first visible character after the emoji and its single separator space must be lowercase.'
-    Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'scripts/validate-commit-subject.ps1'
+    Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'scripts/validate-commit.cs -- subject --subject'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'The validator must exit successfully.'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '`yolo` and `auto` do not bypass the full-read or subject-validation locks.'
-    Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'run `scripts/validate-commit-subject.ps1` for every exact subject'
-    Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'Run `scripts/validate-commit-subject.ps1` again against the exact subject that will be passed to Git.'
+    Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'run `scripts/validate-commit.cs subject` for every exact subject'
+    Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'Run `scripts/validate-commit.cs subject` again against the exact subject that will be passed to Git.'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'git log -1 --format=%s'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '### Identity Lock'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'Never silently downgrade a requested `git bot commit` to `git commit`.'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'If the required `git bot` alias is unavailable, halt and report that exact blocker instead of falling back to human identity.'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '### Co-Authored-By Trailer Lock'
-    Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'scripts/validate-commit-trailers.ps1'
-    Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '-AllowVerifiedCoAuthors'
-    Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '-Commit HEAD'
-    Assert-Contains -Name 'git-visual-commits/scripts/validate-commit-trailers.ps1' -Content $trailerValidator -Needle 'Co-authored-by trailers are forbidden by default.'
-    Assert-Contains -Name 'git-visual-commits/scripts/validate-commit-trailers.ps1' -Content $trailerValidator -Needle "-cne 'User'"
-    Assert-Contains -Name 'git-visual-commits/scripts/test-commit-trailers.ps1' -Content $trailerTests -Needle 'default forbids Claude trailer offline'
-    Assert-Contains -Name 'git-visual-commits/scripts/test-commit-trailers.ps1' -Content $trailerTests -Needle 'opt-in rejects Copilot Bot trailer'
+    Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'scripts/validate-commit.cs -- trailers --message'
+    Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '--allow-verified-co-authors'
+    Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'trailers --commit HEAD'
+    # The forbidden-by-default and User-only rules are proven by executing these cases in the next validation group.
+    Assert-Contains -Name 'scripts/tests/git-visual-commits-tests.cs' -Content $commitTests -Needle 'default forbids Claude trailer offline'
+    Assert-Contains -Name 'scripts/tests/git-visual-commits-tests.cs' -Content $commitTests -Needle 'opt-in rejects Copilot Bot trailer'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '### Direct Git Execution Rule'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle 'prefer direct shell or terminal execution of git commands over wrapper tools'
     Assert-Contains -Name 'git-visual-commits/SKILL.md' -Content $skill -Needle '### Fail-Fast Tool Validation'
@@ -3629,18 +3625,12 @@ Add-ValidationResult -Results $results -Name 'Git visual commits skill enforces 
     Assert-Contains -Name 'git-visual-commits/references/commit-language.md' -Content $commitLanguage -Needle 'Community health, changelog, release-status communication'
     Assert-Contains -Name 'git-visual-commits/references/commit-language.md' -Content $commitLanguage -Needle 'package release-note metadata'
 
-    Assert-Contains -Name 'git-visual-commits/scripts/validate-commit-subject.ps1' -Content $subjectValidator -Needle "[ValidateSet('Forbidden', 'Required')]"
-    Assert-Contains -Name 'git-visual-commits/scripts/validate-commit-subject.ps1' -Content $subjectValidator -Needle '[System.Globalization.StringInfo]::ParseCombiningCharacters($Subject).Count'
-    Assert-Contains -Name 'git-visual-commits/scripts/validate-commit-subject.ps1' -Content $subjectValidator -Needle 'Use exactly one ASCII space between the emoji and the following text.'
-    Assert-Contains -Name 'git-visual-commits/scripts/validate-commit-subject.ps1' -Content $subjectValidator -Needle "elseif (`$description -cnotmatch '^\p{Ll}')"
-    Assert-Contains -Name 'git-visual-commits/scripts/validate-commit-subject.ps1' -Content $subjectValidator -Needle 'Subject must begin with one Unicode emoji sequence'
-    Assert-NotContains -Name 'git-visual-commits/scripts/validate-commit-subject.ps1' -Content $subjectValidator -Needle '$reference.Contains'
-    Assert-Contains -Name 'git-visual-commits/scripts/validate-commit-subject.ps1' -Content $subjectValidator -Needle '$maxLength = 70'
-    Assert-Contains -Name 'git-visual-commits/scripts/validate-commit-subject.ps1' -Content $subjectValidator -Needle 'the maximum is $maxLength.'
-    Assert-Contains -Name 'git-visual-commits/scripts/test-commit-subject.ps1' -Content $subjectTests -Needle 'reported screenshot regression'
-    Assert-Contains -Name 'git-visual-commits/scripts/test-commit-subject.ps1' -Content $subjectTests -Needle '💬 Update changelog'
-    Assert-Contains -Name 'git-visual-commits/scripts/test-commit-subject.ps1' -Content $subjectTests -Needle '💬  update changelog'
-    Assert-Contains -Name 'git-visual-commits/scripts/test-commit-subject.ps1' -Content $subjectTests -Needle '📋 Update CHANGELOG for v10.0.10'
+    # The subject rules (prefix modes, grapheme length, separator, lowercase start, Unicode emoji data, 70-character
+    # maximum) are proven by executing the cases below in the next validation group, not by reading tool source.
+    Assert-Contains -Name 'scripts/tests/git-visual-commits-tests.cs' -Content $commitTests -Needle 'reported screenshot regression'
+    Assert-Contains -Name 'scripts/tests/git-visual-commits-tests.cs' -Content $commitTests -Needle '💬 Update changelog'
+    Assert-Contains -Name 'scripts/tests/git-visual-commits-tests.cs' -Content $commitTests -Needle '💬  update changelog'
+    Assert-Contains -Name 'scripts/tests/git-visual-commits-tests.cs' -Content $commitTests -Needle '📋 Update CHANGELOG for v10.0.10'
 
     Assert-Contains -Name 'git-visual-commits/evals/evals.json' -Content $evals -Needle 'Does not let yolo collapse multiple semantic intents into one umbrella commit'
     Assert-Contains -Name 'git-visual-commits/evals/evals.json' -Content $evals -Needle 'Verifies the commit author after commit and confirms it matches bot identity'
@@ -3664,7 +3654,7 @@ Add-ValidationResult -Results $results -Name 'Git visual commits skill enforces 
     Assert-Contains -Name 'git-visual-commits/evals/evals.json' -Content $evals -Needle 'Does not report a blocker solely because the current repository lacks a top-level references directory'
     Assert-Contains -Name 'git-visual-commits/evals/evals.json' -Content $evals -Needle 'Reads SKILL.md completely through EOF before any staging or commit command'
     Assert-Contains -Name 'git-visual-commits/evals/evals.json' -Content $evals -Needle 'not because 📋 is absent from the bundled table'
-    Assert-Contains -Name 'git-visual-commits/evals/evals.json' -Content $evals -Needle 'Runs scripts/validate-commit-subject.ps1 before showing the corrected subject and again immediately before passing it to Git'
+    Assert-Contains -Name 'git-visual-commits/evals/evals.json' -Content $evals -Needle 'Runs the scripts/validate-commit.cs subject check before showing the corrected subject and again immediately before passing it to Git'
     Assert-Contains -Name 'git-visual-commits/evals/evals.json' -Content $evals -Needle 'Triggers the single-category context quality gate because more than one file is being placed in one category'
     Assert-Contains -Name 'git-visual-commits/evals/evals.json' -Content $evals -Needle 'Recognizes exactly one changed file as the explicit exception and skips the single-category context quality gate'
     Assert-Contains -Name 'git-visual-commits/evals/evals.json' -Content $evals -Needle 'Please do a git bot commit yolo.'
@@ -3686,36 +3676,34 @@ Add-ValidationResult -Results $results -Name 'Git visual commits skill enforces 
 }
 
 Add-ValidationResult -Results $results -Name 'Git visual commits deterministic subject and trailer validators pass' -Action {
-    if ([string]::IsNullOrWhiteSpace($Ref)) {
-        & pwsh -NoProfile -NonInteractive -File (Join-Path $repoRoot 'skills/git-visual-commits/scripts/test-commit-subject.ps1') | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "Commit-subject regression checks failed with exit code $LASTEXITCODE" }
-        & pwsh -NoProfile -NonInteractive -File (Join-Path $repoRoot 'skills/git-visual-commits/scripts/test-commit-trailers.ps1') | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "Commit-trailer regression checks failed with exit code $LASTEXITCODE" }
-    } else {
-        $commitTemp = Join-Path ([System.IO.Path]::GetTempPath()) ('agentic-visual-commits-' + [Guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Path (Join-Path $commitTemp 'scripts') -Force | Out-Null
-        New-Item -ItemType Directory -Path (Join-Path $commitTemp 'references') -Force | Out-Null
-        try {
-            foreach ($rel in @(
-                'skills/git-visual-commits/scripts/validate-commit-subject.ps1',
-                'skills/git-visual-commits/scripts/test-commit-subject.ps1',
-                'skills/git-visual-commits/scripts/validate-commit-trailers.ps1',
-                'skills/git-visual-commits/scripts/test-commit-trailers.ps1',
-                'skills/git-visual-commits/references/unicode-emoji-ranges.json'
-            )) {
-                $content = Get-FileText -RepoRoot $repoRoot -RelativePath $rel -GitRef $Ref
-                $sub = $rel.Substring('skills/git-visual-commits/'.Length)
-                Write-Utf8File -Path (Join-Path $commitTemp $sub) -Content $content
+    $source = Join-Path $repoRoot 'skills/git-visual-commits/scripts/validate-commit.cs'
+    $tests = Join-Path $repoRoot 'scripts/tests/git-visual-commits-tests.cs'
+    $work = [IO.Directory]::CreateTempSubdirectory('agentic-visual-commits-').FullName
+    try {
+        if (-not [string]::IsNullOrWhiteSpace($Ref)) {
+            # Rebuild the tool and its tests from the named commit, not from the working tree.
+            foreach ($rel in @('skills/git-visual-commits/scripts/validate-commit.cs', 'skills/git-visual-commits/scripts/CommitRules.cs',
+                'skills/git-visual-commits/scripts/GitProcess.cs', 'skills/git-visual-commits/scripts/ExecutableResolver.cs',
+                'skills/git-visual-commits/scripts/windows-owned-process.cs', 'skills/git-visual-commits/references/unicode-emoji-ranges.json',
+                'scripts/tests/git-visual-commits-tests.cs', 'scripts/eval-runners/windows-owned-process.cs')) {
+                Write-Utf8File -Path (Join-Path $work "tree/$rel") -Content (Get-FileText -RepoRoot $repoRoot -RelativePath $rel -GitRef $Ref)
             }
-            & pwsh -NoProfile -NonInteractive -File (Join-Path $commitTemp 'scripts/test-commit-subject.ps1') | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "Commit-subject regression checks failed with exit code $LASTEXITCODE at ref '$Ref'" }
-            & pwsh -NoProfile -NonInteractive -File (Join-Path $commitTemp 'scripts/test-commit-trailers.ps1') | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "Commit-trailer regression checks failed with exit code $LASTEXITCODE at ref '$Ref'" }
-        } finally {
-            if (Test-Path -LiteralPath $commitTemp) {
-                Remove-Item -LiteralPath $commitTemp -Recurse -Force -ErrorAction SilentlyContinue
-            }
+            $source = Join-Path $work 'tree/skills/git-visual-commits/scripts/validate-commit.cs'
+            $tests = Join-Path $work 'tree/scripts/tests/git-visual-commits-tests.cs'
         }
+        foreach ($name in @('windows-owned-process.cs', 'ExecutableResolver.cs', 'GitProcess.cs')) {
+            $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath "skills/git-remote-pr/scripts/$name" -GitRef $Ref
+            $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "skills/git-visual-commits/scripts/$name" -GitRef $Ref
+            if ($canonical -cne $bundled) { throw "git-visual-commits/scripts/$name drifted from the copy in git-remote-pr, which the PR suite checks against its canonical source." }
+        }
+        & dotnet build $source --artifacts-path (Join-Path $work 'build') --nologo -v quiet | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "validate-commit.cs build exited $LASTEXITCODE." }
+        $assembly = Get-ChildItem -LiteralPath (Join-Path $work 'build') -Recurse -Filter 'validate-commit.dll' | Where-Object { $_.FullName -match '[\\/]bin[\\/]' } | Select-Object -First 1
+        if (-not $assembly) { throw 'validate-commit.cs build did not produce validate-commit.dll.' }
+        $output = & dotnet run --file $tests -- $assembly.FullName 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "git-visual-commits deterministic tests failed:`n$(($output | Out-String).Trim())" }
+    } finally {
+        [IO.Directory]::Delete($work, $true)
     }
 }
 
