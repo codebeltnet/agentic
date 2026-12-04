@@ -1,14 +1,15 @@
 using System.Text;
 using System.Text.Json;
+using Agentic.Tooling.Diagnostics;
 using Codebelt.Extensions.Xunit;
 using Xunit;
 
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>
-/// Characterization of <c>scripts/restore-missing-shared-assets.ps1</c> in both .NET scaffold skills:
-/// what it prints, which exit code it returns and which files it writes. The upstream is a loopback HTTP
-/// server, so the tests are offline and deterministic.
+/// Black-box tests for <c>scripts/restore-missing-shared-assets.cs</c> in both .NET scaffold skills
+/// and <c>scripts/resolve-package-versions.cs</c> in <c>dotnet-new-app-slnx</c>.
+/// All upstream lookups hit a loopback HTTP server so tests are offline and deterministic.
 /// </summary>
 public class RestoreSharedAssetsCharacterizationTest : Test
 {
@@ -30,6 +31,7 @@ public class RestoreSharedAssetsCharacterizationTest : Test
 
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("Manifest not found at:", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("[FAILED]", result.Stderr, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -44,6 +46,8 @@ public class RestoreSharedAssetsCharacterizationTest : Test
 
         Assert.Equal(0, result.ExitCode);
         Assert.Contains("All shared assets present", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("[START]", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("[COMPLETE]", result.Stderr, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -67,9 +71,11 @@ public class RestoreSharedAssetsCharacterizationTest : Test
 
     [Theory]
     [MemberData(nameof(Skills))]
-    public async Task Restore_ShouldDownloadEveryMissingFileFromTheRawUpstreamPath(string skill)
+    public async Task Restore_ShouldDownloadEveryMissingFileFromTheRawUpstreamPathAndWriteProgress(string skill)
     {
         using var skillRoot = new TempDirectory();
+        using var progressRoot = new TempDirectory();
+        var progressPath = progressRoot.File("restore-progress.json");
         var editorConfig = Encoding.UTF8.GetBytes("root = true\r\n[*]\r\nindent_style = space\r\n");
         var workflow = Encoding.UTF8.GetBytes("name: ci\non: push\n");
         await using var upstream = new LoopbackHttpServer(new Dictionary<string, byte[]>
@@ -79,7 +85,7 @@ public class RestoreSharedAssetsCharacterizationTest : Test
         });
         WriteManifest(skillRoot.Path, upstream.BaseUrl + "/acme/agentic", ".editorconfig", ".github/workflows/ci.yml");
 
-        var result = await RunAsync(skill, skillRoot.Path);
+        var result = await RunAsync(skill, skillRoot.Path, "--max-parallel", "2", "--progress-file", progressPath);
 
         TestOutput.WriteLine(result.Stdout);
         Assert.Equal(0, result.ExitCode);
@@ -87,6 +93,10 @@ public class RestoreSharedAssetsCharacterizationTest : Test
         Assert.Equal(editorConfig, await File.ReadAllBytesAsync(SharedPath(skillRoot.Path, ".editorconfig"), TestContext.Current.CancellationToken));
         Assert.Equal(workflow, await File.ReadAllBytesAsync(SharedPath(skillRoot.Path, ".github/workflows/ci.yml"), TestContext.Current.CancellationToken));
         Assert.Equal(2, upstream.Requests.Count);
+        Assert.True(File.Exists(progressPath));
+        using var progressDoc = JsonDocument.Parse(await File.ReadAllTextAsync(progressPath, TestContext.Current.CancellationToken));
+        Assert.Equal(ProgressFile.Schema, progressDoc.RootElement.GetProperty("schema").GetString());
+        Assert.Equal("succeeded", progressDoc.RootElement.GetProperty("state").GetString());
     }
 
     [Theory]
@@ -110,8 +120,158 @@ public class RestoreSharedAssetsCharacterizationTest : Test
         Assert.True(File.Exists(SharedPath(skillRoot.Path, ".editorconfig")));
     }
 
-    private static Task<SkillScriptResult> RunAsync(string skill, string skillRoot, params string[] extra) =>
-        SkillScript.RunPwshAsync($"skills/{skill}/scripts/restore-missing-shared-assets.ps1", ["-SkillRoot", skillRoot, .. extra], skillRoot, TestContext.Current.CancellationToken);
+    [Fact]
+    public async Task ProgressFileOverlap_ShouldBeRejectedBeforeWriting()
+    {
+        using var skillRoot = new TempDirectory();
+        WriteManifest(skillRoot.Path, "http://127.0.0.1:9/acme/agentic", ".editorconfig");
+        var manifestPath = Path.Combine(skillRoot.Path, "assets", "shared.manifest.json");
+        var before = await File.ReadAllTextAsync(manifestPath, TestContext.Current.CancellationToken);
+
+        var result = await RunAsync("dotnet-new-app-slnx", skillRoot.Path, "--progress-file", manifestPath);
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Contains("overlaps", result.Stderr, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(before, await File.ReadAllTextAsync(manifestPath, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task ResolvePackageVersions_ShouldReturnStableListedCandidatesAcrossPagesAndWriteProgress()
+    {
+        using var workspace = new TempDirectory();
+        var templatePath = workspace.File("Directory.Packages.props");
+        await File.WriteAllTextAsync(templatePath, """
+            <Project>
+              <ItemGroup>
+                <PackageVersion Include="Codebelt.Extensions.Xunit.App" Version="{CODEBELT_EXTENSIONS_XUNIT_APP_VERSION}" />
+                <PackageVersion Include="xunit.v3" Version="{XUNIT_V3_VERSION}" />
+                <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="{MICROSOFT_ASPNETCORE_OPENAPI_VERSION}" />
+              </ItemGroup>
+            </Project>
+            """, TestContext.Current.CancellationToken);
+
+        var progressPath = workspace.File("resolve-progress.json");
+        var assembly = await BuiltSkillApp.GetAsync("skills/dotnet-new-app-slnx/scripts/resolve-package-versions.cs");
+        await using var finalFeed = CreateSelfReferencingNuGetServer();
+
+        var result = await SkillScript.RunAsync(
+            "dotnet",
+            [assembly, "--target-framework", "net10.0", "--template-path", templatePath, "--service-index-url", $"{finalFeed.BaseUrl}/v3/index.json", "--max-parallel", "2", "--progress-file", progressPath],
+            workspace.Path,
+            null,
+            TestContext.Current.CancellationToken);
+
+        TestOutput.WriteLine(result.Stderr);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("[START]", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("[COMPLETE]", result.Stderr, StringComparison.Ordinal);
+        using var json = JsonDocument.Parse(result.Stdout);
+        var xunitApp = json.RootElement.GetProperty("{CODEBELT_EXTENSIONS_XUNIT_APP_VERSION}");
+        Assert.Equal("13.0.0+build-1", xunitApp.GetProperty("version").GetString());
+        Assert.Equal("provisional", xunitApp.GetProperty("compatibility_status").GetString());
+        Assert.Equal("net10.0", xunitApp.GetProperty("target_framework").GetString());
+        Assert.Equal(
+            new[] { "13.0.0+build-1", "12.0.10", "12.0.2", "11.2.1" },
+            xunitApp.GetProperty("candidate_versions").EnumerateArray().Select(e => e.GetString()).ToArray());
+        Assert.Equal("5.0.0", json.RootElement.GetProperty("{XUNIT_V3_VERSION}").GetProperty("version").GetString());
+        Assert.Equal("11.0.0", json.RootElement.GetProperty("{MICROSOFT_ASPNETCORE_OPENAPI_VERSION}").GetProperty("version").GetString());
+
+        using var progressDoc = JsonDocument.Parse(await File.ReadAllTextAsync(progressPath, TestContext.Current.CancellationToken));
+        Assert.Equal("succeeded", progressDoc.RootElement.GetProperty("state").GetString());
+
+        // Reject --progress-file overlapping --template-path without altering the template.
+        var overlap = await SkillScript.RunAsync(
+            "dotnet",
+            [assembly, "--target-framework", "net10.0", "--template-path", templatePath, "--progress-file", templatePath],
+            workspace.Path,
+            null,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(2, overlap.ExitCode);
+        Assert.Contains("overlaps", overlap.Stderr, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static LoopbackHttpServer CreateSelfReferencingNuGetServer()
+    {
+        var routes = new Dictionary<string, byte[]>();
+        var server = new LoopbackHttpServer(routes);
+        foreach (var pair in BuildNuGetRoutes(server.BaseUrl))
+        {
+            routes[pair.Key] = pair.Value;
+        }
+        return server;
+    }
+
+    private static Dictionary<string, byte[]> BuildNuGetRoutes(string baseUrl) => new()
+    {
+        ["/v3/index.json"] = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+        {
+            resources = new[]
+            {
+                new Dictionary<string, string> { ["@type"] = "RegistrationsBaseUrl/3.6.0", ["@id"] = $"{baseUrl}/reg/" },
+            },
+        })),
+        ["/reg/codebelt.extensions.xunit.app/index.json"] = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+        {
+            items = new object[]
+            {
+                new
+                {
+                    items = new object[]
+                    {
+                        new { catalogEntry = new { version = "12.0.2", listed = true } },
+                        new { catalogEntry = new { version = "12.0.10", listed = true } },
+                        new { catalogEntry = new { version = "12.1.0-preview.1", listed = true } },
+                        new { catalogEntry = new { version = "13.0.0+build-1", listed = true } },
+                        new { catalogEntry = new { version = "14.0.0", listed = false } },
+                    },
+                },
+                new Dictionary<string, string> { ["@id"] = $"{baseUrl}/reg/older-page.json" },
+            },
+        })),
+        ["/reg/older-page.json"] = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+        {
+            items = new object[]
+            {
+                new { catalogEntry = new { version = "11.2.1", listed = true } },
+            },
+        })),
+        ["/reg/xunit.v3/index.json"] = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+        {
+            items = new object[]
+            {
+                new
+                {
+                    items = new object[]
+                    {
+                        new { catalogEntry = new { version = "3.2.2", listed = true } },
+                        new { catalogEntry = new { version = "4.0.1", listed = true } },
+                        new { catalogEntry = new { version = "4.1.0-preview.1", listed = true } },
+                        new { catalogEntry = new { version = "5.0.0", listed = true } },
+                    },
+                },
+            },
+        })),
+        ["/reg/microsoft.aspnetcore.openapi/index.json"] = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+        {
+            items = new object[]
+            {
+                new
+                {
+                    items = new object[]
+                    {
+                        new { catalogEntry = new { version = "10.0.12", listed = true } },
+                        new { catalogEntry = new { version = "11.0.0", listed = true } },
+                    },
+                },
+            },
+        })),
+    };
+
+    private static async Task<SkillScriptResult> RunAsync(string skill, string skillRoot, params string[] extra)
+    {
+        var assembly = await BuiltSkillApp.GetAsync($"skills/{skill}/scripts/restore-missing-shared-assets.cs");
+        return await SkillScript.RunAsync("dotnet", [assembly, "--skill-root", skillRoot, .. extra], skillRoot, null, TestContext.Current.CancellationToken);
+    }
 
     private static void WriteManifest(string skillRoot, string repository, params string[] files)
     {

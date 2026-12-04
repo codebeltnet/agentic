@@ -40,55 +40,15 @@ function Get-MSBuildProperty {
 
 try {
     [void][System.IO.Directory]::CreateDirectory($workspace)
-    # Verify candidate discovery across major lines, excluding unlisted releases and prereleases.
-    & {
-        function Invoke-RestMethod {
-            param([string]$Uri)
-            if ($Uri.EndsWith('/v3/index.json')) {
-                return @{ resources = @(@{ '@type' = 'RegistrationsBaseUrl/3.6.0'; '@id' = 'https://fixture.invalid/' }) }
-            }
-            if ($Uri.EndsWith('/older-page.json')) {
-                return @{ items = @(@{ catalogEntry = @{ version = '11.2.1'; listed = $true } }) }
-            }
-            $versions = switch -Regex ($Uri) {
-                '/codebelt.extensions.xunit.app/' { @('12.0.2', '12.0.10', '12.1.0-preview.1', '13.0.0+build-1', '14.0.0'); break }
-                '/xunit.v3(?:.runner.console)?/' { @('3.2.2', '4.0.0', '4.0.1', '4.1.0-preview.1', '5.0.0'); break }
-                '/microsoft.aspnetcore.' { @('10.0.12', '11.0.0'); break }
-                default { @('1.0.0', '1.0.1', '2.0.0-preview.1') }
-            }
-            $leaves = @($versions | ForEach-Object {
-                @{ catalogEntry = @{ version = $_; listed = ($_ -ne '14.0.0') } }
-            })
-            $pages = @([pscustomobject]@{ items = $leaves })
-            if ($Uri -like '*/codebelt.extensions.xunit.app/*') {
-                $pages += [pscustomobject]@{ '@id' = 'https://fixture.invalid/older-page.json' }
-            }
-            return @{ items = $pages }
-        }
-        $resolved = & (Join-Path $repoRoot 'skills/dotnet-new-app-slnx/scripts/resolve-package-versions.ps1') -TargetFramework net10.0 | ConvertFrom-Json
-        foreach ($pair in @(
-            @('{CODEBELT_EXTENSIONS_XUNIT_APP_VERSION}', '13.0.0+build-1'),
-            @('{XUNIT_V3_VERSION}', '5.0.0'),
-            @('{XUNIT_V3_RUNNER_CONSOLE_VERSION}', '5.0.0'),
-            @('{MICROSOFT_ASPNETCORE_OPENAPI_VERSION}', '11.0.0')
-        )) {
-            if ($resolved.($pair[0]).version -ne $pair[1]) { throw "Resolver returned the wrong newest candidate for $($pair[0])." }
-        }
-        if (($resolved.'{CODEBELT_EXTENSIONS_XUNIT_APP_VERSION}'.candidate_versions -join ',') -ne '13.0.0+build-1,12.0.10,12.0.2,11.2.1') {
-            throw 'The resolver must return stable listed candidates from all registration pages in descending version order.'
-        }
-        foreach ($entry in $resolved.PSObject.Properties.Value) {
-            if ($entry.compatibility_status -ne 'provisional' -or $entry.target_framework -ne 'net10.0') {
-                throw 'Version-index lookup must not claim verified compatibility.'
-            }
-        }
-        $stsRuntime = & (Join-Path $repoRoot 'skills/dotnet-new-app-slnx/scripts/resolve-package-versions.ps1') -TargetFramework net11.0 | ConvertFrom-Json
-        if ($stsRuntime.'{CODEBELT_EXTENSIONS_XUNIT_APP_VERSION}'.compatibility_status -ne 'provisional' -or
-            $stsRuntime.'{CODEBELT_EXTENSIONS_XUNIT_APP_VERSION}'.target_framework -ne 'net11.0') {
-            throw 'The resolver must preserve provisional status for the requested test runtime.'
-        }
-        Write-Host '[PASS] Resolver returns stable listed candidates across major lines.'
+    # Verify candidate discovery across major lines, excluding unlisted releases and prereleases,
+    # through the .NET black-box suite for resolve-package-versions.cs and restore-missing-shared-assets.cs.
+    Push-Location (Join-Path $repoRoot 'tooling')
+    try {
+        [void](Invoke-DotNet -Arguments @('test', '--project', 'test/Agentic.Tooling.Tests', '--', '--filter-class', 'Agentic.Tooling.Tests.Skills.RestoreSharedAssetsCharacterizationTest'))
+    } finally {
+        Pop-Location
     }
+    Write-Host '[PASS] Resolver returns stable listed candidates across major lines.'
 
     $sdkVersions = @(& dotnet --list-sdks)
     if ($LASTEXITCODE -ne 0) { throw 'Unable to enumerate installed SDKs.' }
