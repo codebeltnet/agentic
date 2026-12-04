@@ -1025,7 +1025,7 @@ internal static class ReleaseScopeApp
 
             if (result.DrainFailed)
             {
-                throw new InvalidOperationException($"git {string.Join(' ', arguments)} left an open output stream.");
+                throw new InvalidOperationException($"git {string.Join(' ', arguments)} output could not be read completely.");
             }
 
             if (result.ExitCode != 0 && !allowFailure)
@@ -1171,13 +1171,16 @@ internal static class ReleaseScopeApp
                 return new ProcessResult(timedOut ? null : exitCode(), string.Empty, string.Empty, timedOut, DrainFailed: true);
             }
 
-            return new ProcessResult(timedOut ? null : exitCode(), await stdoutPump, await stderrPump, timedOut, DrainFailed: false);
+            // Output that could not be read is not empty output: an empty listing counts as publication evidence.
+            var output = await stdoutPump;
+            var error = await stderrPump;
+            return new ProcessResult(timedOut ? null : exitCode(), output ?? string.Empty, error ?? string.Empty, timedOut, DrainFailed: output is null || error is null);
 
-            static Task<string> Pump(Func<string> read) => Task.Factory.StartNew(
+            static Task<string?> Pump(Func<string> read) => Task.Factory.StartNew<string?>(
                 () =>
                 {
                     try { return read(); }
-                    catch (Exception exception) when (exception is IOException or ObjectDisposedException) { return string.Empty; }
+                    catch (Exception exception) when (exception is IOException or ObjectDisposedException) { return null; }
                 },
                 CancellationToken.None,
                 TaskCreationOptions.LongRunning,
