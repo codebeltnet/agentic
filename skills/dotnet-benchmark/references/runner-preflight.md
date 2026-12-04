@@ -50,10 +50,10 @@ For example, `reports/tuning/Acme.Core.ParserBenchmark-report-github.md` causes 
 2. Run the detector with the intended benchmark type:
 
    ```console
-   pwsh -NoProfile -File "<skill-root>/scripts/check-benchmark-requirements.ps1" -RepoRoot "<repo-root>" -BenchmarkType <Namespace.TypeBenchmark>
+   dotnet run --file "<skill-root>/scripts/check-benchmark-requirements.cs" -- --repo-root "<repo-root>" --benchmark-type <Namespace.TypeBenchmark>
    ```
 
-   If `pwsh` 7+ is unavailable, report that blocker instead of invoking legacy Windows PowerShell.
+   If the .NET SDK is unavailable, report that blocker instead of guessing the harness state.
 
 3. Inspect `runner.programPath`, `runner.skipBenchmarksWithReports`, `runner.usesSlimJob`, `runner.configuredRuntimes`, `reports.tuningPath`, `reports.matchingReportFiles`, and `reports.wouldSkipRequestedBenchmark`.
 4. Verify that configured runtime jobs match the repository's supported TFMs. The TFM list is the normal variable; do not rewrite the runner merely to make it look different.

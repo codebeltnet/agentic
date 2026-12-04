@@ -56,14 +56,14 @@ Yolo never authorizes a full performance run. Start the full benchmark only when
 Run the bundled read-only detector before changing files:
 
 ```console
-pwsh -NoProfile -File "<skill-root>/scripts/check-benchmark-requirements.ps1" -RepoRoot "<repo-root>"
+dotnet run --file "<skill-root>/scripts/check-benchmark-requirements.cs" -- --repo-root "<repo-root>"
 ```
 
-If `pwsh` 7+ is unavailable, report that blocker instead of falling back to legacy Windows PowerShell.
+If the .NET SDK is unavailable, report that blocker instead of generating unverified project files. Progress and heartbeats stream to stderr (with optional `--progress-file <path>`), while stdout carries only JSON.
 
 Also inspect applicable `AGENTS.md`, solution/project files, `Directory.Build.props`, `Directory.Packages.props`, existing `tuning/` and `tooling/` projects, and nearby benchmark styles. Reuse an existing runner and benchmark project when they fit. Read `references/onboarding.md` only when the detector finds missing or partial harness infrastructure.
 
-When investigating a benchmark that builds but is not listed or executed, read `references/runner-preflight.md` before inspecting or rewriting the benchmark class. Rerun the detector with `-BenchmarkType <Namespace.TypeBenchmark>` and inspect the reported runner program, `SkipBenchmarksWithReports` setting, slim/runtime jobs, `reports/tuning/` files, and `wouldSkipRequestedBenchmark`. If a matching existing report explains the skip, preserve the runner and benchmark unchanged, report the matching file, and stop diagnostic escalation. Do not add disassembly, rename the class, disable report skipping, or churn through tools to evade the filter.
+When investigating a benchmark that builds but is not listed or executed, read `references/runner-preflight.md` before inspecting or rewriting the benchmark class. Rerun the detector with `--benchmark-type <Namespace.TypeBenchmark>` and inspect the reported runner program, `SkipBenchmarksWithReports` setting, slim/runtime jobs, `reports/tuning/` files, and `wouldSkipRequestedBenchmark`. If a matching existing report explains the skip, preserve the runner and benchmark unchanged, report the matching file, and stop diagnostic escalation. Do not add disassembly, rename the class, disable report skipping, or churn through tools to evade the filter.
 
 The .NET SDK is the only hard harness prerequisite. If detector status is `not-found`, report that blocker instead of generating unverified project files. If the probe is `timed-out`, `start-failed`, or `failed`, report the probe failure distinctly and verify the SDK through a safe direct check before concluding that it is absent.
 
@@ -150,10 +150,10 @@ dotnet build -c Release tuning/{SutProject}.Benchmarks/{SutProject}.Benchmarks.c
 Before interpreting discovery or execution output, run the report-aware preflight for the exact class:
 
 ```console
-pwsh -NoProfile -File "<skill-root>/scripts/check-benchmark-requirements.ps1" -RepoRoot "<repo-root>" -BenchmarkType <Namespace.TypeBenchmark>
+dotnet run --file "<skill-root>/scripts/check-benchmark-requirements.cs" -- --repo-root "<repo-root>" --benchmark-type <Namespace.TypeBenchmark>
 ```
 
-If `pwsh` 7+ is unavailable, report that blocker instead of falling back to legacy Windows PowerShell.
+If the .NET SDK is unavailable, report that blocker instead of guessing the harness state.
 
 If `reports.wouldSkipRequestedBenchmark` is true, the runner is intentionally filtering the type because a prior report exists. Report that as the validation outcome; do not claim the list/dry run exercised the class and do not modify code to force it through. A fresh full run and any report archive/replacement require explicit human direction.
 
