@@ -553,6 +553,45 @@ static async Task CommandLine(Fixture f)
     File.WriteAllText(progressFile, "{\"mine\":true}");
     var overwrite = await f.RunAsync("prepare", "--progress-file", progressFile);
     f.Check(overwrite.Code == 1 && File.ReadAllText(progressFile) == "{\"mine\":true}", "a foreign file is never replaced by progress");
+
+    // Fresh output paths and command inputs must never be replaced by progress snapshots.
+    var freshOutput = Path.Combine(f.Root, "fresh-overlap");
+    foreach (var candidate in new[]
+    {
+        Path.Combine(freshOutput, "evidence.json"),
+        Path.Combine(freshOutput, "sub", "..", "evidence.json"),
+        Path.Combine(freshOutput, "final.patch"),
+        Path.Combine(freshOutput, "template.md"),
+        freshOutput,
+    })
+    {
+        var overlap = await f.RunAsync("prepare", "--output-directory", freshOutput, "--progress-file", candidate);
+        f.Check(overlap.Code == 1 && overlap.Stdout.Contains("overlaps") && !Directory.Exists(freshOutput) && !File.Exists(candidate), $"prepare rejects overlapping progress path '{candidate}': {overlap.Stdout}");
+    }
+
+    var evidenceFile = Path.Combine(output, "evidence.json");
+    var originalEvidence = File.ReadAllText(evidenceFile);
+    var themesOverlap = await f.RunAsync("themes", "--evidence-file", evidenceFile, "--progress-file", evidenceFile);
+    f.Check(themesOverlap.Code == 1 && themesOverlap.Stdout.Contains("overlaps") && File.ReadAllText(evidenceFile) == originalEvidence, "themes rejects progress overlapping evidence.json");
+
+    var bodyFile = Path.Combine(output, "body.md");
+    const string originalBody = "## Summary\n\nBody content.\n";
+    File.WriteAllText(bodyFile, originalBody);
+    foreach (var candidate in new[]
+    {
+        evidenceFile,
+        bodyFile,
+        Path.Combine(output, "plan.json"),
+        Path.Combine(output, "preview.md"),
+        Path.Combine(output, "approval-invalidated.json"),
+    })
+    {
+        var planOverlap = await f.RunAsync("plan", "--evidence-file", evidenceFile, "--body-file", bodyFile, "--title", "Overlap check", "--progress-file", candidate);
+        f.Check(planOverlap.Code == 1 && planOverlap.Stdout.Contains("overlaps"), $"plan rejects overlapping progress path '{candidate}': {planOverlap.Stdout}");
+    }
+    f.Check(File.ReadAllText(evidenceFile) == originalEvidence && File.ReadAllText(bodyFile) == originalBody
+        && !File.Exists(Path.Combine(output, "plan.json")) && !File.Exists(Path.Combine(output, "preview.md")), "plan overlap leaves inputs intact and writes no artifacts");
+
     foreach (var arguments in new string[][] { ["unknown"], ["prepare", "--nope"], ["plan", "--title", "x"], ["prepare", "--timeout-seconds", "0"] })
     {
         var bad = await f.RunAsync(arguments);

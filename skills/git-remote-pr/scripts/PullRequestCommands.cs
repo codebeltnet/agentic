@@ -51,9 +51,9 @@ internal static class PullRequestApp
                 if (!values.ContainsKey(required)) throw new InvalidOperationException($"{command} requires {required}.\n{Usage}");
             }
 
-            if (values.TryGetValue("progressfile", out var requested) && !OperationProgress.IsReplaceable(requested))
+            if (values.TryGetValue("progressfile", out var requested))
             {
-                throw new InvalidOperationException($"--progress-file '{Path.GetFullPath(requested)}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.");
+                ValidateProgressPath(command, values, requested);
             }
         }
         catch (InvalidOperationException exception)
@@ -127,6 +127,95 @@ internal static class PullRequestApp
         }
 
         return (values, switches);
+    }
+
+    private static void ValidateProgressPath(string command, Dictionary<string, string> values, string requested)
+    {
+        if (string.IsNullOrWhiteSpace(requested)) throw new InvalidOperationException("--progress-file cannot be empty.");
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var full = NormalizePath(requested);
+        if (Directory.Exists(full))
+        {
+            throw new InvalidOperationException($"--progress-file '{full}' points to a directory. Choose a separate --progress-file path; nothing was written.");
+        }
+
+        foreach (var (label, path) in ReservedPaths(command, values))
+        {
+            if (string.IsNullOrWhiteSpace(path)) continue;
+            var reserved = NormalizePath(path);
+            if (string.Equals(full, reserved, comparison))
+            {
+                throw new InvalidOperationException($"--progress-file '{full}' overlaps {label} '{reserved}'. Choose a separate --progress-file path; nothing was written.");
+            }
+        }
+
+        if (!OperationProgress.IsReplaceable(full))
+        {
+            throw new InvalidOperationException($"--progress-file '{full}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.");
+        }
+    }
+
+    private static IEnumerable<(string Label, string Path)> ReservedPaths(string command, Dictionary<string, string> values)
+    {
+        if (command == "prepare" && values.TryGetValue("outputdirectory", out var outputDirectory) && !string.IsNullOrWhiteSpace(outputDirectory))
+        {
+            var fullOutput = NormalizePath(outputDirectory);
+            yield return ("--output-directory", fullOutput);
+            yield return ("prepare output evidence.json", Path.Combine(fullOutput, "evidence.json"));
+            yield return ("prepare output final.patch", Path.Combine(fullOutput, "final.patch"));
+            yield return ("prepare output template.md", Path.Combine(fullOutput, "template.md"));
+        }
+        else if (command == "themes")
+        {
+            yield return ("--evidence-file", values["evidencefile"]);
+        }
+        else if (command == "plan")
+        {
+            var evidencePath = NormalizePath(values["evidencefile"]);
+            var directory = Path.GetDirectoryName(evidencePath)!;
+            yield return ("--evidence-file", evidencePath);
+            yield return ("--body-file", values["bodyfile"]);
+            yield return ("plan output plan.json", Path.Combine(directory, "plan.json"));
+            yield return ("plan output preview.md", Path.Combine(directory, "preview.md"));
+            yield return ("invalidation marker approval-invalidated.json", Path.Combine(directory, "approval-invalidated.json"));
+        }
+        else if (command == "execute")
+        {
+            var planPath = NormalizePath(values["planfile"]);
+            var directory = Path.GetDirectoryName(planPath)!;
+            yield return ("--plan-file", planPath);
+            yield return ("invalidation marker approval-invalidated.json", Path.Combine(directory, "approval-invalidated.json"));
+            foreach (var referenced in ReferencedPlanInputs(planPath))
+            {
+                yield return referenced;
+            }
+        }
+    }
+
+    private static IEnumerable<(string Label, string Path)> ReferencedPlanInputs(string planPath)
+    {
+        if (!File.Exists(planPath)) return [];
+        try
+        {
+            if (JsonNode.Parse(File.ReadAllText(planPath)) is not JsonObject plan) return [];
+            var paths = new List<(string Label, string Path)>();
+            foreach (var (key, label) in new[] { ("evidence_file", "plan evidence_file"), ("body_file", "plan body_file"), ("preview_file", "plan preview_file") })
+            {
+                if (PullRequestRules.Text(plan[key]) is { Length: > 0 } path) paths.Add((label, path));
+            }
+            return paths;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static string NormalizePath(string path)
+    {
+        var expanded = Path.GetFullPath(path);
+        var trimmed = expanded.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return trimmed.Length == 0 || trimmed.EndsWith(':') ? expanded : trimmed;
     }
 
     private static int Number(Dictionary<string, string> values, string name, int fallback, int maximum) =>
