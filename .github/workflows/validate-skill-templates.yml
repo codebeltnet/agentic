@@ -21,6 +21,7 @@ jobs:
           - { name: pr, script: scripts/validate-skill-templates.ps1, suite: Pr }
           - { name: preparation, script: scripts/validate-skill-templates.ps1, suite: Preparation }
           - { name: runners, script: scripts/validate-skill-templates.ps1, suite: Runners }
+          - { name: claude-runner, script: scripts/validate-skill-templates.ps1, suite: ClaudeRunner }
           - { name: docfx, script: scripts/validate-skill-templates.ps1, suite: Docfx }
           - { name: protocol, script: scripts/eval-runners/tests/test-runner-conformance.ps1, suite: Protocol }
           - { name: codex-cli, script: scripts/eval-runners/tests/test-runner-conformance.ps1, suite: CodexCli }
@@ -38,13 +39,13 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install .NET LTS and STS SDKs
-        if: matrix.name == 'templates' || matrix.name == 'runners' || matrix.name == 'docfx' || matrix.name == 'tooling' || matrix.name == 'worktrees'
+        if: matrix.name == 'templates' || matrix.name == 'runners' || matrix.name == 'claude-runner' || matrix.name == 'docfx' || matrix.name == 'tooling' || matrix.name == 'worktrees'
         uses: codebeltnet/install-dotnet@v3
         with:
           versionPrecision: 'patch'
 
       - name: Verify .NET SDK selection
-        if: matrix.name == 'templates' || matrix.name == 'runners' || matrix.name == 'docfx' || matrix.name == 'tooling' || matrix.name == 'worktrees'
+        if: matrix.name == 'templates' || matrix.name == 'runners' || matrix.name == 'claude-runner' || matrix.name == 'docfx' || matrix.name == 'tooling' || matrix.name == 'worktrees'
         shell: pwsh
         run: |
           dotnet --list-sdks
@@ -64,7 +65,7 @@ jobs:
           docfx --version
 
       - name: Install Anthropic skill-creator eval assets
-        if: matrix.name == 'preparation' || matrix.name == 'runners'
+        if: matrix.name == 'preparation' || matrix.name == 'runners' || matrix.name == 'claude-runner'
         shell: pwsh
         run: |
           $sourceRoot = Join-Path $env:RUNNER_TEMP 'anthropic-skills'

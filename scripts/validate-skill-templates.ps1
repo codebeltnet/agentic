@@ -2,7 +2,7 @@
     [string]$Ref,
     [switch]$Full,
     [switch]$MetadataOnly,
-    [ValidateSet('All', 'Templates', 'Pr', 'Preparation', 'Runners', 'Conformance', 'Integrity', 'Docfx', 'Tooling', 'Worktrees')]
+    [ValidateSet('All', 'Templates', 'Pr', 'Preparation', 'Runners', 'ClaudeRunner', 'Conformance', 'Integrity', 'Docfx', 'Tooling', 'Worktrees')]
     [string]$Suite = 'All'
 )
 
@@ -1703,11 +1703,10 @@ Add-ValidationResult -Results $results -Name 'Codex ambient path isolation is pl
     if ($nestedResult.ExitCode -ne 0) { throw "Codex path isolation failed: $($output -join [Environment]::NewLine)" }
 }
 
-Add-ValidationResult -Results $results -Name 'Claude Code runner conformance remains deterministic and model-free' -Group 'Runners' -Action {
+Add-ValidationResult -Results $results -Name 'Claude Code runner conformance remains deterministic and model-free' -Group 'ClaudeRunner' -Action {
     if (-not [string]::IsNullOrWhiteSpace($Ref)) { return }
-    $nestedResult = Get-ParallelNestedScriptResult -RelativePath 'scripts/eval-runners/tests/test-claude-runner.ps1' -RepoRoot $repoRoot
-    $output = $nestedResult.Output
-    if ($nestedResult.ExitCode -ne 0) { throw "Claude Code runner conformance failed: $($output -join [Environment]::NewLine)" }
+    $output = & pwsh -NoProfile -NonInteractive -File (Join-Path $repoRoot 'scripts/eval-runners/tests/test-claude-runner.ps1') 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "Claude Code runner conformance failed: $($output -join [Environment]::NewLine)" }
     if (@($output -join [Environment]::NewLine) -notmatch 'Claude Code runner conformance:\s+PASS') { throw 'Claude Code runner conformance did not report PASS.' }
 }
 
