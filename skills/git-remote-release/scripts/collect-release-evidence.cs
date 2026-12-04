@@ -107,6 +107,11 @@ if (!TryNumber("--max-parallel", 4, 1, 8, out var maxParallel)
     return 2;
 }
 
+if (options.TryGetValue("--progress-file", out var requestedProgress) && ValidateProgressPath(requestedProgress) is { } progressError)
+{
+    return UsageError(progressError);
+}
+
 var quiet = flags.Contains("--quiet");
 using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, eventArgs) =>
@@ -164,6 +169,68 @@ bool TryNumber(string name, int fallback, int minimum, int maximum, out int valu
     if (int.TryParse(text, out value) && value >= minimum && value <= maximum) return true;
     UsageError($"{name} must be a whole number from {minimum} to {maximum}.");
     return false;
+}
+
+string? ValidateProgressPath(string requested)
+{
+    if (string.IsNullOrWhiteSpace(requested)) return "--progress-file cannot be empty.";
+    var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+    var full = NormalizePath(requested);
+    if (Directory.Exists(full))
+    {
+        return $"--progress-file '{full}' points to a directory. Choose a separate --progress-file path; nothing was written.";
+    }
+
+    var fullOutput = NormalizePath(output);
+    if (string.Equals(full, fullOutput, comparison))
+    {
+        return $"--progress-file '{full}' overlaps --output '{fullOutput}'. Choose a separate --progress-file path; nothing was written.";
+    }
+
+    if (options.TryGetValue("--generated-notes", out var notesInput) && !string.IsNullOrWhiteSpace(notesInput))
+    {
+        var fullNotes = NormalizePath(notesInput);
+        if (string.Equals(full, fullNotes, comparison))
+        {
+            return $"--progress-file '{full}' overlaps --generated-notes '{fullNotes}'. Choose a separate --progress-file path; nothing was written.";
+        }
+    }
+
+    if (!IsReplaceableProgressFile(full))
+    {
+        return $"--progress-file '{full}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.";
+    }
+
+    return null;
+
+    static string NormalizePath(string path)
+    {
+        var expanded = Path.GetFullPath(path);
+        var trimmed = expanded.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return trimmed.Length == 0 || trimmed.EndsWith(':') ? expanded : trimmed;
+    }
+
+    static bool IsReplaceableProgressFile(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.Length == 0) return true;
+            using var document = JsonDocument.Parse(stream);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("schema", out var schema)
+                && schema.ValueKind == JsonValueKind.String
+                && schema.GetString() == ProgressFile.Schema;
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return false;
+        }
+    }
 }
 
 static void WriteAtomically(string path, string content)

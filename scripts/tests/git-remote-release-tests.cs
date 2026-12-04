@@ -758,6 +758,29 @@ Case("verify reports an unreadable evidence file", async token =>
     Must(run.Code == 1 && run.Output.Length == 0 && run.Error.Contains("missing.json"), $"exit {run.Code}: {run.Output} {run.Error}");
 });
 
+Case("progress file rejects overlaps with output, generated notes and foreign files", async token =>
+{
+    var directory = NewRunDirectory(new Scenario());
+    var output = Path.Combine(directory, "evidence.json");
+    var notesPath = Path.Combine(directory, "generated-notes.json");
+    var originalNotes = Notes().ToJsonString();
+    File.WriteAllText(notesPath, originalNotes);
+    var foreign = Path.Combine(directory, "foreign.json");
+    File.WriteAllText(foreign, """{"mine":true}""");
+
+    var outputOverlap = await RunToolAsync(["collect", "example/widget", "v1", "v2", "--output", output, "--progress-file", output], directory, token: token);
+    Must(outputOverlap.Code == 2 && outputOverlap.Output.Length == 0 && outputOverlap.Calls.Count == 0 && outputOverlap.Error.Contains("overlaps") && !File.Exists(output), $"output overlap: {outputOverlap.Code} {outputOverlap.Error}");
+
+    var dotDotOverlap = await RunToolAsync(["collect", "example/widget", "v1", "v2", "--output", output, "--progress-file", Path.Combine(directory, "sub", "..", "evidence.json")], directory, token: token);
+    Must(dotDotOverlap.Code == 2 && dotDotOverlap.Output.Length == 0 && dotDotOverlap.Calls.Count == 0 && dotDotOverlap.Error.Contains("overlaps") && !File.Exists(output), $"normalized output overlap: {dotDotOverlap.Code} {dotDotOverlap.Error}");
+
+    var notesOverlap = await RunToolAsync(["collect", "example/widget", "v1", "v2", "--output", output, "--generated-notes", notesPath, "--progress-file", notesPath], directory, token: token);
+    Must(notesOverlap.Code == 2 && notesOverlap.Output.Length == 0 && notesOverlap.Calls.Count == 0 && notesOverlap.Error.Contains("overlaps") && File.ReadAllText(notesPath) == originalNotes, $"notes overlap: {notesOverlap.Code} {notesOverlap.Error}");
+
+    var foreignOverlap = await RunToolAsync(["collect", "example/widget", "v1", "v2", "--output", output, "--progress-file", foreign], directory, token: token);
+    Must(foreignOverlap.Code == 2 && foreignOverlap.Output.Length == 0 && foreignOverlap.Calls.Count == 0 && foreignOverlap.Error.Contains("not a progress snapshot") && File.ReadAllText(foreign) == """{"mine":true}""", $"foreign overlap: {foreignOverlap.Code} {foreignOverlap.Error}");
+});
+
 var results = new string?[cases.Count];
 Console.Error.WriteLine($"[START] +0.00s git-remote-release tests ({cases.Count} cases)");
 try
