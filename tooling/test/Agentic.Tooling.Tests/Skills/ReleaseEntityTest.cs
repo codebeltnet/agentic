@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Text.Json;
+using Agentic.Tooling.Execution;
 using Codebelt.Extensions.Xunit;
 using Xunit;
 
@@ -87,6 +89,119 @@ public class ReleaseEntityTest : Test
         Assert.Contains("Git ref does not resolve to a commit: no-such-ref", result.Stderr, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Observability_ShouldEmitProgressAndAtomicSnapshotAndSupportQuiet()
+    {
+        using var repository = await ArrangeAsync();
+        using var scratch = new TempDirectory();
+        var progressFile = scratch.File("progress.json");
+
+        var result = await RunAsync(repository, "--base-commit", repository.BaseCommit, "--entity-path", "skills/dotnet-test", "--progress-file", progressFile);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("Added", JsonDocument.Parse(result.Stdout).RootElement.GetProperty("classification").GetString());
+        Assert.Contains("[START]", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("[PROGRESS]", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("[COMPLETE]", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("progressFile=", result.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain('\u001b', result.Stderr);
+        using (var document = JsonDocument.Parse(await File.ReadAllTextAsync(progressFile, TestContext.Current.CancellationToken)))
+        {
+            Assert.Equal("codebeltnet/agentic/progress/1", document.RootElement.GetProperty("schema").GetString());
+            Assert.Equal("resolve-release-entity", document.RootElement.GetProperty("operation").GetString());
+            Assert.Equal("succeeded", document.RootElement.GetProperty("state").GetString());
+            Assert.Equal(0, document.RootElement.GetProperty("outcome").GetProperty("exitCode").GetInt32());
+            Assert.False(document.RootElement.TryGetProperty("staleAfterUtc", out _));
+        }
+
+        var quiet = await RunAsync(repository, "--base-commit", repository.BaseCommit, "--entity-path", "skills/dotnet-test", "--quiet", "--progress-file", scratch.File("quiet.json"));
+        Assert.Equal(0, quiet.ExitCode);
+        Assert.Equal(result.Stdout, quiet.Stdout);
+        Assert.DoesNotContain("[START]", quiet.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("[PROGRESS]", quiet.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("[HEARTBEAT]", quiet.Stderr, StringComparison.Ordinal);
+        Assert.Contains("[COMPLETE]", quiet.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task FailedCheck_ShouldRecordTerminalFailedProgressSnapshot()
+    {
+        using var repository = await ArrangeAsync();
+        using var scratch = new TempDirectory();
+        var progressFile = scratch.File("failed.json");
+
+        var result = await RunAsync(repository, "--base-commit", repository.BaseCommit, "--entity-path", "skills/dotnet-test", "--section", "Fixed", "--progress-file", progressFile);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(result.Stdout);
+        Assert.Contains("[FAILED]", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("section .+ is invalid", result.Stderr);
+        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(progressFile, TestContext.Current.CancellationToken));
+        Assert.Equal("failed", document.RootElement.GetProperty("state").GetString());
+        Assert.Equal(1, document.RootElement.GetProperty("outcome").GetProperty("exitCode").GetInt32());
+    }
+
+    [Fact]
+    public async Task ProgressFile_ShouldRejectForeignFileAndEntityOverlap()
+    {
+        using var repository = await ArrangeAsync();
+        using var scratch = new TempDirectory();
+        var foreign = scratch.File("foreign.json");
+        await File.WriteAllTextAsync(foreign, """{"mine":true}""", TestContext.Current.CancellationToken);
+
+        var foreignResult = await RunAsync(repository, "--base-commit", repository.BaseCommit, "--entity-path", "README.md", "--progress-file", foreign);
+        Assert.Equal(1, foreignResult.ExitCode);
+        Assert.Empty(foreignResult.Stdout);
+        Assert.Equal("""{"mine":true}""", await File.ReadAllTextAsync(foreign, TestContext.Current.CancellationToken));
+
+        var readmePath = repository.File("README.md");
+        var originalReadme = await File.ReadAllTextAsync(readmePath, TestContext.Current.CancellationToken);
+        var overlapResult = await RunAsync(repository, "--base-commit", repository.BaseCommit, "--entity-path", "README.md", "--progress-file", readmePath);
+        Assert.Equal(1, overlapResult.ExitCode);
+        Assert.Empty(overlapResult.Stdout);
+        Assert.Contains("overlaps", overlapResult.Stderr, StringComparison.Ordinal);
+        Assert.Equal(originalReadme, await File.ReadAllTextAsync(readmePath, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task SlowAndTimedOutGit_ShouldEmitHeartbeatsAndFailWithTerminalSnapshot()
+    {
+        using var repository = await ArrangeAsync();
+        using var scratch = new TempDirectory();
+        var shimDir = await BuildSlowGitShimAsync(scratch);
+        var realGit = ExecutableResolver.Resolve(OperatingSystem.IsWindows() ? "git.exe" : "git");
+        var basePath = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+
+        Dictionary<string, string> Env(int delayMs) => new(StringComparer.Ordinal)
+        {
+            ["PATH"] = shimDir + Path.PathSeparator + basePath,
+            ["ENTITY_TEST_REAL_GIT"] = realGit,
+            ["ENTITY_TEST_DELAY_MS"] = delayMs.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        };
+
+        var slowProgress = scratch.File("slow.json");
+        var slow = await RunAsync(repository, Env(2200), "--base-commit", repository.BaseCommit, "--entity-path", "skills/existing", "--heartbeat-seconds", "1", "--progress-file", slowProgress);
+        Assert.Equal(0, slow.ExitCode);
+        Assert.Equal("Changed", JsonDocument.Parse(slow.Stdout).RootElement.GetProperty("classification").GetString());
+        Assert.Contains("[HEARTBEAT]", slow.Stderr, StringComparison.Ordinal);
+
+        var noHeartbeat = await RunAsync(repository, Env(2200), "--base-commit", repository.BaseCommit, "--entity-path", "skills/existing", "--heartbeat-seconds", "1", "--no-heartbeat", "--progress-file", scratch.File("nobeat.json"));
+        Assert.Equal(0, noHeartbeat.ExitCode);
+        Assert.DoesNotContain("[HEARTBEAT]", noHeartbeat.Stderr, StringComparison.Ordinal);
+
+        var timeoutProgress = scratch.File("timeout.json");
+        var clock = Stopwatch.StartNew();
+        var timedOut = await RunAsync(repository, Env(20000), "--base-commit", repository.BaseCommit, "--entity-path", "skills/existing", "--timeout-seconds", "3", "--heartbeat-seconds", "1", "--progress-file", timeoutProgress);
+        Assert.Equal(1, timedOut.ExitCode);
+        Assert.Empty(timedOut.Stdout);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(12), $"Expected timeout teardown under 12s, took {clock.Elapsed}");
+        Assert.Contains("[HEARTBEAT]", timedOut.Stderr, StringComparison.Ordinal);
+        Assert.Contains("[FAILED]", timedOut.Stderr, StringComparison.Ordinal);
+        Assert.Contains("timed out", timedOut.Stderr, StringComparison.Ordinal);
+        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(timeoutProgress, TestContext.Current.CancellationToken));
+        Assert.Equal("failed", document.RootElement.GetProperty("state").GetString());
+    }
+
     private static async Task<EntityRepository> ArrangeAsync()
     {
         var repository = new EntityRepository();
@@ -130,8 +245,40 @@ public class ReleaseEntityTest : Test
         }
     }
 
-    private static async Task<SkillScriptResult> RunAsync(EntityRepository repository, params string[] arguments) =>
-        await SkillScript.RunAsync("dotnet", [await BuiltSkillApp.GetAsync(Resolver), "--repository", repository.Path, .. arguments], repository.Path, null, TestContext.Current.CancellationToken);
+    private static Task<SkillScriptResult> RunAsync(EntityRepository repository, params string[] arguments) =>
+        RunAsync(repository, null, arguments);
+
+    private static async Task<SkillScriptResult> RunAsync(EntityRepository repository, IReadOnlyDictionary<string, string>? environment, params string[] arguments) =>
+        await SkillScript.RunAsync("dotnet", [await BuiltSkillApp.GetAsync(Resolver), "--repository", repository.Path, .. arguments], repository.Path, environment, TestContext.Current.CancellationToken);
+
+    private static async Task<string> BuildSlowGitShimAsync(TempDirectory scratch)
+    {
+        var source = scratch.File("git.cs");
+        await File.WriteAllTextAsync(source, """
+            #:property TargetFramework=net10.0
+            #:property RollForward=Major
+            #:property PublishAot=false
+            using System.Diagnostics;
+            var delay = int.Parse(Environment.GetEnvironmentVariable("ENTITY_TEST_DELAY_MS") ?? "0", System.Globalization.CultureInfo.InvariantCulture);
+            if (delay > 0 && args.Contains("diff")) Thread.Sleep(delay);
+            var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("ENTITY_TEST_REAL_GIT")!) { UseShellExecute = false };
+            foreach (var arg in args) start.ArgumentList.Add(arg);
+            using var child = Process.Start(start)!;
+            child.WaitForExit();
+            return child.ExitCode;
+            """, TestContext.Current.CancellationToken);
+        var artifacts = scratch.File("shim-build");
+        var build = await SkillScript.RunAsync(
+            "dotnet",
+            ["build", source, "--artifacts-path", artifacts, "--nologo", "-v", "quiet"],
+            scratch.Path,
+            new Dictionary<string, string> { ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1", ["DOTNET_NOLOGO"] = "1" },
+            TestContext.Current.CancellationToken);
+        Assert.True(build.ExitCode == 0, $"git shim build failed: {build.Stdout}\n{build.Stderr}");
+        var executable = Directory.EnumerateFiles(artifacts, OperatingSystem.IsWindows() ? "git.exe" : "git", SearchOption.AllDirectories)
+            .First(path => File.Exists(Path.Combine(Path.GetDirectoryName(path)!, "git.runtimeconfig.json")));
+        return Path.GetDirectoryName(executable)!;
+    }
 
     private sealed class EntityRepository : IDisposable
     {
