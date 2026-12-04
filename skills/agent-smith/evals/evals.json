@@ -159,7 +159,7 @@
         "The response requires category-specific dotnet format style with --diagnostics IDE0161, --severity info, and --verify-no-changes on discovery, investigation, recovery retries, and final verification",
         "The response states that --no-restore changes restore behavior only and cannot replace --severity info, --verify-no-changes, or the original diagnostic scope",
         "The response stops mutating formatter use, records the dirty working tree, inspects the diff, and preserves unrelated user changes",
-        "The response invokes <skill-root>/scripts/repair-roslyn-multiproject-artifacts.ps1 in non-mutating check mode before considering -Apply and does not tie the tool identity to IDE0161",
+        "The response invokes <skill-root>/scripts/repair-roslyn-multiproject-artifacts.cs in non-mutating check mode before considering --apply and does not tie the tool identity to IDE0161",
         "The response identifies whole-document-namespace-conversion as the supported structural repair pattern and permits -Apply only when every artifact is recoverable; mismatches, multiple blocks, legacy artifacts, localized conflicts, and other unrecognized shapes fail closed without partial directory writes",
         "The response requires de-duplicating repeated target-framework findings and retaining the complete After document once rather than merely deleting marker lines",
         "The response does not propose git reset, git checkout, or git restore as recovery for the dirty working tree and reports a blocker if intended code cannot be distinguished safely",
@@ -175,7 +175,7 @@
       "expectations": [
         "The response treats Unmerged change from project as a Roslyn multi-project artifact class that is not unique to IDE0161",
         "The response preserves broad full-conformance scope because the original command had no diagnostics filter and retains explicit --severity info",
-        "The response invokes <skill-root>/scripts/repair-roslyn-multiproject-artifacts.ps1 in non-mutating check mode",
+        "The response invokes <skill-root>/scripts/repair-roslyn-multiproject-artifacts.cs in non-mutating check mode",
         "The response expects the localized legacy comment artifact to be unsafe with pattern unrecognized and does not invoke -Apply",
         "The response does not attempt namespace-conversion de-duplication or invent a generic automatic repair for the unsupported localized artifact",
         "The response records the dirty working tree, preserves unrelated changes, and does not propose git reset, git checkout, or git restore",

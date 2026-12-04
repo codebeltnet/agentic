@@ -36,12 +36,17 @@ function Assert-Validation {
 }
 
 try {
-    $null = New-Item -ItemType Directory -Path (Join-Path $testRoot 'scripts/tests'), (Join-Path $testRoot 'skills') -Force
+    $null = New-Item -ItemType Directory -Path (Join-Path $testRoot 'scripts/tests'), (Join-Path $testRoot 'scripts/eval-runners'), (Join-Path $testRoot 'skills/git-worktree-merge/scripts'), (Join-Path $testRoot 'tooling/src/Agentic.Tooling/Diagnostics'), (Join-Path $testRoot 'tooling/src/Agentic.Tooling/Execution') -Force
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'test-agent-smith.ps1') -Destination (Join-Path $testRoot 'scripts/tests')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'agent-smith-repair-tests.cs') -Destination (Join-Path $testRoot 'scripts/tests')
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'scripts/eval-runners/windows-owned-process.cs') -Destination (Join-Path $testRoot 'scripts/eval-runners')
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'skills/git-worktree-merge/scripts/GitProcess.cs') -Destination (Join-Path $testRoot 'skills/git-worktree-merge/scripts')
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs') -Destination (Join-Path $testRoot 'tooling/src/Agentic.Tooling/Diagnostics')
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs') -Destination (Join-Path $testRoot 'tooling/src/Agentic.Tooling/Execution')
     Copy-Item -LiteralPath (Join-Path $repoRoot 'skills/agent-smith') -Destination (Join-Path $testRoot 'skills') -Recurse
     $scriptsRoot = Join-Path $testRoot 'skills/agent-smith/scripts'
-    $regressionPath = Join-Path $scriptsRoot 'test-repair-roslyn-multiproject-artifacts.ps1'
-    $repairPath = Join-Path $scriptsRoot 'repair-roslyn-multiproject-artifacts.ps1'
+    $regressionPath = Join-Path $testRoot 'scripts/tests/agent-smith-repair-tests.cs'
+    $repairPath = Join-Path $scriptsRoot 'repair-roslyn-multiproject-artifacts.cs'
     $regression = [System.IO.File]::ReadAllText($regressionPath)
     $repair = [System.IO.File]::ReadAllText($repairPath)
     $null = Invoke-FixtureGit @('init', '--quiet')
@@ -50,17 +55,17 @@ try {
     $passingRef = Invoke-FixtureGit @('rev-parse', 'HEAD')
 
     # Keep content assertions intact while making the worktree executable observably different.
-    [System.IO.File]::WriteAllText($regressionPath, $regression + "`nthrow 'WORKTREE REGRESSION SENTINEL'`n")
+    [System.IO.File]::WriteAllText($regressionPath, $regression.Replace('Console.Out.WriteLine("All Roslyn multi-project artifact repair tests passed.");', 'throw new InvalidOperationException("WORKTREE REGRESSION SENTINEL");'))
     Assert-Validation 'Historical regression ignores failing worktree regression' $passingRef $true 'All Roslyn multi-project artifact repair tests passed.'
     Assert-Validation 'No-ref validation executes the worktree regression' '' $false 'WORKTREE REGRESSION SENTINEL'
 
     [System.IO.File]::WriteAllText($regressionPath, $regression)
-    [System.IO.File]::WriteAllText($repairPath, $repair.Replace('Set-StrictMode -Version Latest', "throw 'WORKTREE REPAIR SENTINEL'`nSet-StrictMode -Version Latest"))
+    [System.IO.File]::WriteAllText($repairPath, $repair.Replace('Console.OutputEncoding = new UTF8Encoding(false);', 'throw new InvalidOperationException("WORKTREE REPAIR SENTINEL");'))
     Assert-Validation 'Historical regression ignores failing worktree sibling' $passingRef $true 'All Roslyn multi-project artifact repair tests passed.'
 
     # Store a regression that fails after exercising the real repair cases, then restore a passing worktree.
     [System.IO.File]::WriteAllText($repairPath, $repair)
-    [System.IO.File]::WriteAllText($regressionPath, $regression + "`nthrow 'HISTORICAL REGRESSION SENTINEL'`n")
+    [System.IO.File]::WriteAllText($regressionPath, $regression.Replace('Console.Out.WriteLine("All Roslyn multi-project artifact repair tests passed.");', 'throw new InvalidOperationException("HISTORICAL REGRESSION SENTINEL");'))
     $null = Invoke-FixtureGit @('add', '.')
     $null = Invoke-FixtureGit @('-c', 'user.name=Validation Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '--quiet', '-m', 'Failing historical fixture')
     $failingRef = Invoke-FixtureGit @('rev-parse', 'HEAD')
