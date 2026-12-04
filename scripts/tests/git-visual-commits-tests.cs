@@ -83,8 +83,8 @@ cases.Add(new("bad prefix mode", ["subject", "--subject", "💬 update", "--pref
 cases.Add(new("message and commit together", ["trailers", "--message", "x", "--commit", "HEAD"], false, ["exactly one of --message or --commit"]));
 cases.Add(new("option without value", ["trailers", "--message"], false, ["needs a value"]));
 
-var results = new string?[cases.Count + 1];
-Console.Error.WriteLine($"[START] +0.00s git-visual-commits tests ({cases.Count + 1} cases)");
+var results = new string?[cases.Count + 2];
+Console.Error.WriteLine($"[START] +0.00s git-visual-commits tests ({cases.Count + 2} cases)");
 try
 {
     Directory.CreateDirectory(noGh);
@@ -93,13 +93,15 @@ try
     var extension = OperatingSystem.IsWindows() ? ".exe" : string.Empty;
     File.Move(Path.Combine(shim, "git-visual-commits-tests" + extension), Path.Combine(shim, "gh" + extension));
 
-    var selected = Enumerable.Range(0, cases.Count + 1).Where(index => args.Length == 1 || args.Skip(1).Any(filter => Name(index).Contains(filter, StringComparison.OrdinalIgnoreCase))).ToArray();
+    var selected = Enumerable.Range(0, cases.Count + 2).Where(index => args.Length == 1 || args.Skip(1).Any(filter => Name(index).Contains(filter, StringComparison.OrdinalIgnoreCase))).ToArray();
     var done = 0;
     await Parallel.ForEachAsync(selected, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 1, 8), CancellationToken = stop.Token }, async (index, token) =>
     {
         try
         {
-            results[index] = index == cases.Count ? await CommitHeadAsync(token) : await RunCaseAsync(cases[index], index, token);
+            results[index] = index == cases.Count ? await CommitHeadAsync(token)
+                : index == cases.Count + 1 ? await ObservabilityAsync(token)
+                : await RunCaseAsync(cases[index], index, token);
         }
         catch (Exception exception)
         {
@@ -120,7 +122,9 @@ finally
     try { Directory.Delete(root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
 }
 
-string Name(int index) => index == cases.Count ? "commit HEAD clean and injected trailer" : cases[index].Name;
+string Name(int index) => index == cases.Count ? "commit HEAD clean and injected trailer"
+    : index == cases.Count + 1 ? "trailers observability, heartbeats, timeout and progress file"
+    : cases[index].Name;
 
 async Task<string> RunCaseAsync(Case item, int index, CancellationToken token)
 {
@@ -165,6 +169,60 @@ async Task<string> CommitHeadAsync(CancellationToken token)
     return unknown.Code != 0 && unknown.Error.Contains("Failed to read commit message for 'no-such-ref'", StringComparison.Ordinal)
         ? "PASS commit HEAD clean and injected trailer"
         : $"FAIL an unknown commit was not reported: {unknown.Output} {unknown.Error}";
+}
+
+async Task<string> ObservabilityAsync(CancellationToken token)
+{
+    var state = Path.Combine(root, "observability");
+    Directory.CreateDirectory(state);
+    const string verifiedMessage = "🐛 fix parser\n\nCo-authored-by: Jane Doe <12345+janedoe@users.noreply.github.com>";
+
+    var progressPath = Path.Combine(state, "progress.json");
+    var ok = await RunToolAsync(["trailers", "--message", verifiedMessage, "--allow-verified-co-authors", "--progress-file", progressPath], state, "mock", state, token);
+    if (ok.Code != 0) return $"FAIL trailers observability success exited {ok.Code}: {ok.Error}";
+    if (JsonNode.Parse(ok.Output)?["Valid"]?.GetValue<bool>() != true) return $"FAIL trailers observability stdout: {ok.Output}";
+    foreach (var marker in new[] { "[START]", "[PROGRESS]", "[COMPLETE]", "progressFile=" })
+    {
+        if (!ok.Error.Contains(marker, StringComparison.Ordinal)) return $"FAIL trailers stderr lacks {marker}: {ok.Error}";
+    }
+    if (ok.Error.Contains('\u001b')) return "FAIL trailers stderr contains ANSI escape sequences";
+    var snapshot = JsonNode.Parse(File.ReadAllText(progressPath))!;
+    if ((string?)snapshot["schema"] != "codebeltnet/agentic/progress/1" || (string?)snapshot["state"] != "succeeded" || snapshot["staleAfterUtc"] is not null || (int?)snapshot["counts"]?["completed"] != 1)
+    {
+        return $"FAIL trailers terminal progress snapshot: {snapshot}";
+    }
+
+    var quiet = await RunToolAsync(["trailers", "--message", verifiedMessage, "--allow-verified-co-authors", "--quiet", "--progress-file", Path.Combine(state, "quiet.json")], state, "mock", state, token);
+    if (quiet.Code != 0 || quiet.Output != ok.Output || quiet.Error.Contains("[START]") || quiet.Error.Contains("[PROGRESS]") || quiet.Error.Contains("[HEARTBEAT]") || !quiet.Error.Contains("[COMPLETE]"))
+    {
+        return $"FAIL trailers --quiet behavior: {quiet.Error}";
+    }
+
+    var failPath = Path.Combine(state, "failed.json");
+    var failed = await RunToolAsync(["trailers", "--message", verifiedMessage, "--progress-file", failPath], state, "never", state, token);
+    if (failed.Code == 0 || !failed.Error.Contains("forbidden by default") || !failed.Error.Contains("[FAILED]")) return $"FAIL trailers failure observability: {failed.Error}";
+    if ((string?)JsonNode.Parse(File.ReadAllText(failPath))?["state"] != "failed") return $"FAIL trailers failure progress file: {File.ReadAllText(failPath)}";
+
+    var foreign = Path.Combine(state, "foreign.json");
+    File.WriteAllText(foreign, """{"mine":true}""");
+    var foreignRun = await RunToolAsync(["trailers", "--message", verifiedMessage, "--progress-file", foreign], state, "never", state, token);
+    if (foreignRun.Code == 0 || File.ReadAllText(foreign) != """{"mine":true}""") return $"FAIL foreign progress file was overwritten: {foreignRun.Error}";
+
+    var slow = await RunToolAsync(["trailers", "--message", verifiedMessage, "--allow-verified-co-authors", "--heartbeat-seconds", "1", "--progress-file", Path.Combine(state, "slow.json")], state, "slow", state, token);
+    if (slow.Code != 0 || !slow.Error.Contains("[HEARTBEAT]")) return $"FAIL slow gh did not emit heartbeat: {slow.Error}";
+    var noBeat = await RunToolAsync(["trailers", "--message", verifiedMessage, "--allow-verified-co-authors", "--heartbeat-seconds", "1", "--no-heartbeat", "--progress-file", Path.Combine(state, "nobeat.json")], state, "slow", state, token);
+    if (noBeat.Code != 0 || noBeat.Error.Contains("[HEARTBEAT]")) return $"FAIL --no-heartbeat still emitted heartbeat: {noBeat.Error}";
+
+    var timeoutPath = Path.Combine(state, "timeout.json");
+    var clock = Stopwatch.StartNew();
+    var timedOut = await RunToolAsync(["trailers", "--message", verifiedMessage, "--allow-verified-co-authors", "--timeout-seconds", "3", "--heartbeat-seconds", "1", "--progress-file", timeoutPath], state, "hang", state, token);
+    if (timedOut.Code == 0 || timedOut.Output.Length > 0 || clock.Elapsed >= TimeSpan.FromSeconds(12) || !timedOut.Error.Contains("[HEARTBEAT]") || !timedOut.Error.Contains("[FAILED]") || !timedOut.Error.Contains("timed out"))
+    {
+        return $"FAIL timeout observability ({clock.Elapsed}): exit={timedOut.Code} stdout={timedOut.Output} stderr={timedOut.Error}";
+    }
+    if ((string?)JsonNode.Parse(File.ReadAllText(timeoutPath))?["state"] != "failed") return $"FAIL timeout progress file: {File.ReadAllText(timeoutPath)}";
+
+    return "PASS trailers observability, heartbeats, timeout and progress file";
 }
 
 Task<Git.Result> RunToolAsync(string[] arguments, string directory, string resolver, string state, CancellationToken token) =>
@@ -213,11 +271,14 @@ internal static class FakeGitHub
     {
         var state = Environment.GetEnvironmentVariable("COMMIT_TEST_STATE")!;
         File.AppendAllText(Path.Combine(state, "gh-calls.log"), string.Join(' ', args) + Environment.NewLine);
-        if (Environment.GetEnvironmentVariable("COMMIT_TEST_RESOLVER") == "failing")
+        var resolver = Environment.GetEnvironmentVariable("COMMIT_TEST_RESOLVER");
+        if (resolver == "failing")
         {
             Console.Error.WriteLine("gh: authentication required");
             return 1;
         }
+        if (resolver == "slow") Thread.Sleep(2200);
+        if (resolver == "hang") Thread.Sleep(20000);
 
         if (args is not ["api", "--method", "GET", var endpoint])
         {

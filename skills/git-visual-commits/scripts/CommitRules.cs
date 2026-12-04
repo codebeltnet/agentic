@@ -106,16 +106,28 @@ internal static class CommitRules
     /// Verifies trailers against GitHub through <paramref name="lookup"/>, which returns the parsed <c>gh api</c> response
     /// for an endpoint or throws. Only a GitHub User account that matches the trailer passes.
     /// </summary>
-    public static async Task<(List<string> Errors, JsonArray Verified)> VerifyTrailersAsync(IEnumerable<string> lines, Func<string, Task<JsonNode?>> lookup)
+    public static async Task<(List<string> Errors, JsonArray Verified)> VerifyTrailersAsync(
+        IEnumerable<string> lines,
+        Func<string, Task<JsonNode?>> lookup,
+        Action<int, int, int, int, string>? progress = null)
     {
+        var items = lines as IReadOnlyList<string> ?? [.. lines];
         var errors = new List<string>();
         var verified = new JsonArray();
-        foreach (var line in lines)
+        var completed = 0;
+        var failed = 0;
+        for (var index = 0; index < items.Count; index++)
         {
+            var line = items[index];
+            var step = $"verifying Co-authored-by trailer {index + 1}/{items.Count}";
+            progress?.Invoke(items.Count, completed, failed, 1, step);
             var match = Regex.Match(line, @"^Co-authored-by:\s*(?<name>.+?)\s*<(?<email>[^<>\s]+@[^<>\s]+)>\s*$", RegexOptions.IgnoreCase);
             if (!match.Success)
             {
                 errors.Add($"Malformed Co-authored-by trailer '{line}'; remove this trailer.");
+                completed++;
+                failed++;
+                progress?.Invoke(items.Count, completed, failed, 0, step);
                 continue;
             }
 
@@ -123,12 +135,24 @@ internal static class CommitRules
             try
             {
                 var error = await VerifyOneAsync(line, email, lookup, verified);
-                if (error is not null) errors.Add(error);
+                if (error is not null)
+                {
+                    errors.Add(error);
+                    failed++;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception exception)
             {
                 errors.Add($"Co-authored-by '{line}' could not be verified as a GitHub User ({exception.Message}); remove this trailer.");
+                failed++;
             }
+
+            completed++;
+            progress?.Invoke(items.Count, completed, failed, 0, step);
         }
 
         return (errors, verified);
