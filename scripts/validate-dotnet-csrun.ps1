@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 [CmdletBinding()]
 param(
     [string] $EnginePath,
@@ -12,11 +12,39 @@ $root = Join-Path $PSScriptRoot '../skills/dotnet-csrun'
 $app = Get-FileBasedAppCommand -SourcePath (Join-Path $root 'scripts/validate.cs')
 & $app.Executable @($app.ArgumentPrefix + @($root))
 if ($LASTEXITCODE -ne 0) { throw 'Skill artifact validation failed.' }
-& pwsh -NoProfile -NonInteractive -File (Join-Path $root 'scripts/test-sample-tools.ps1')
+$sampleToolsApp = Get-FileBasedAppCommand -SourcePath (Join-Path $root 'scripts/sample-tools.cs')
+$validateDll = $app.ArgumentPrefix[-1]
+$sampleToolsDll = $sampleToolsApp.ArgumentPrefix[-1]
+if ([IO.Path]::GetExtension($validateDll) -ieq '.dll' -and [IO.Path]::GetExtension($sampleToolsDll) -ieq '.dll') {
+    & dotnet run --file (Join-Path $PSScriptRoot 'tests/dotnet-csrun-tests.cs') -- $sampleToolsDll $validateDll (Resolve-Path $root).Path
+} else {
+    $work = [IO.Directory]::CreateTempSubdirectory('agentic-csrun-').FullName
+    try {
+        & dotnet build (Join-Path $root 'scripts/sample-tools.cs') --artifacts-path (Join-Path $work 'st') --nologo -v quiet | Out-Null
+        & dotnet build (Join-Path $root 'scripts/validate.cs') --artifacts-path (Join-Path $work 'val') --nologo -v quiet | Out-Null
+        $st = (Get-ChildItem (Join-Path $work 'st') -Recurse -Filter 'sample-tools.dll' | Where-Object { $_.FullName -match '[\\/]bin[\\/]' } | Select-Object -First 1).FullName
+        $vl = (Get-ChildItem (Join-Path $work 'val') -Recurse -Filter 'validate.dll' | Where-Object { $_.FullName -match '[\\/]bin[\\/]' } | Select-Object -First 1).FullName
+        & dotnet run --file (Join-Path $PSScriptRoot 'tests/dotnet-csrun-tests.cs') -- $st $vl (Resolve-Path $root).Path
+    } finally {
+        if (Test-Path -LiteralPath $work) { [IO.Directory]::Delete($work, $true) }
+    }
+}
 if ($LASTEXITCODE -ne 0) { throw 'Sample artifact helper regressions failed.' }
 if (-not $EnginePath -and -not $Docker) { return }
 if ($EnginePath) { $EnginePath = (Resolve-Path $EnginePath).Path }
-. (Join-Path $root 'scripts/sample-tools.ps1')
+function Invoke-SampleTools([string[]] $Arguments) {
+    $out = & $sampleToolsApp.Executable @($sampleToolsApp.ArgumentPrefix + $Arguments)
+    if ($LASTEXITCODE -ne 0) { throw "sample-tools $($Arguments[0]) failed with exit code $LASTEXITCODE." }
+    return ($out -join "`n")
+}
+function New-CsrunExecutionPair([string] $ManifestJson, [string] $Image, [string] $EnginePath) {
+    $argsList = @('pair', '--manifest-json', $ManifestJson, '--image', $Image, '--quiet', '--no-heartbeat')
+    if ($EnginePath) { $argsList += @('--engine-path', $EnginePath) }
+    return (Invoke-SampleTools $argsList) | ConvertFrom-Json
+}
+function Set-CsrunSourceRegion([string] $Path, [int] $Start, [string] $ExpectedSource, [string] $ReplacementSource) {
+    $null = Invoke-SampleTools @('replace-region', '--path', $Path, '--start', [string]$Start, '--expected-source', $ExpectedSource, '--replacement-source', $ReplacementSource, '--quiet', '--no-heartbeat')
+}
 $evidence = Join-Path ([IO.Path]::GetTempPath()) ('dotnet-csrun-evidence-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $evidence | Out-Null
 $OutputEncoding = [Text.UTF8Encoding]::new($false)
