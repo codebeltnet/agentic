@@ -20,25 +20,27 @@ Use this skill when a .NET repository needs a complete dependency audit or a con
 
 Your first deterministic step is:
 
-```powershell
-pwsh -NoProfile -File "<skill-root>/scripts/Get-DependencyAudit.ps1" -RepoRoot "<repo-root>" -MaxConcurrency 8 -TimeoutSec 15
+```text
+dotnet run --file "<skill-root>/scripts/nuget-update.cs" -- audit "<repo-root>"
 ```
 
-For yolo runs, keep the default bounded fan-out unless the feed or repository imposes a stricter limit. Do not resolve package IDs one at a time. All independent NuGet index requests should be issued through the audit's batch lookup; only declaration classification and file edits remain ordered.
+The tool needs the .NET 10 SDK or later. Its JSON result is the only thing on stdout; progress, heartbeats and errors go to stderr. Exit code 0 means the command finished, 1 that it failed, and 2 that it was called wrongly.
 
-Use `scripts/Get-DependencyAudit.ps1 -RepoRoot <path>` to enumerate every declaration before touching anything. The skill is complete only when every declared package version is accounted for.
+For yolo runs, keep the default bounded fan-out (`--max-parallel 8`, and `--timeout-seconds 15` for each feed read) unless the feed or repository imposes a stricter limit; for a rate-limited private feed, use `--max-parallel 1`. Do not resolve package IDs one at a time. All independent NuGet index requests should be issued through the audit's batch lookup; only declaration classification and file edits remain ordered.
 
-The bundled scripts do the mechanical work:
+Use the `audit` command to enumerate every declaration before touching anything. The skill is complete only when every declared package version is accounted for.
 
-- `scripts/Get-DependencyAudit.ps1` enumerates and classifies each declaration.
-- `scripts/Get-PackageGraph.ps1` exposes the central-package condition graph.
-- `scripts/Get-TargetFrameworks.ps1` exposes the repository TFM matrix.
-- `scripts/Resolve-NuGetVersion.ps1` and `scripts/Compare-Version.ps1` investigate one package or version pair.
-- `scripts/Apply-PackageUpdates.ps1` performs the minimal structural edit.
-- `scripts/Update-NuGetPackages.ps1` keeps the audit, in-memory safe-update plan, and structural apply in one orchestration command for yolo or attended auto-update runs.
-- `scripts/Get-NuGetSources.ps1` shows configured package feeds without exposing secrets.
+The commands of the bundled tool `scripts/nuget-update.cs` do the mechanical work:
 
-The agent orchestrates. The scripts own the deterministic enumeration, comparison, and file edits. Dependency audits deduplicate package IDs and resolve independent NuGet version indexes with bounded parallel lookups (default concurrency: 8); repeated conditional declarations reuse the same response. Results are merged in declaration/source order, so concurrency changes elapsed time, not audit semantics. Network lookups use a bounded timeout and record failures as unresolved rows rather than retrying indefinitely.
+- `audit <repo-root>` enumerates and classifies each declaration.
+- `graph <repo-root>` exposes the central-package condition graph.
+- `target-frameworks <repo-root>` exposes the repository TFM matrix.
+- `resolve <package-id>` and `compare <version-a> <version-b>` investigate one package or version pair.
+- `apply <repo-root> --updates <json>` performs the minimal structural edit.
+- `update <repo-root> --yolo` (or `--apply-auto`) keeps the audit, in-memory safe-update plan, and structural apply in one command for yolo or attended auto-update runs.
+- `sources [<repo-root>]` shows configured package feeds without exposing secrets.
+
+`--help` lists every option. The agent orchestrates. The tool owns the deterministic enumeration, comparison, and file edits. Dependency audits deduplicate package IDs and resolve independent NuGet version indexes with bounded parallel lookups (default concurrency: 8); repeated conditional declarations reuse the same response. Results are merged in declaration/source order, so concurrency changes elapsed time, not audit semantics. Network lookups use a bounded timeout and record failures as unresolved rows rather than retrying indefinitely.
 
 ## Two modes
 
@@ -104,7 +106,7 @@ Infer package intent from the pin unless the user asks for something else.
 
 - If the pinned version is stable, prefer stable candidates only.
 - If the pinned version is prerelease, allow prerelease candidates for that package.
-- If the caller explicitly requests prerelease review, use `-IncludePrerelease`.
+- If the caller explicitly requests prerelease review, use `--include-prerelease`.
 - Same-major prerelease movement is an `auto` class, not an approval class.
 
 That means `1.0.0-rc.1` → `1.0.0-rc.2` is a `prerelease` bump and may be auto-applied, while `13.0.3` → `14.0.0` remains `approval`.
@@ -124,7 +126,7 @@ A version comparison can tell you what is newer. It cannot tell you why a reposi
 
 NuGet props files and project files are structured XML, so edit them structurally and minimally.
 
-Use `scripts/Update-NuGetPackages.ps1 -RepoRoot <path> -Yolo` for a yolo update pass. It applies only safe auto candidates without prompting, holds note-bearing auto candidates for review, holds majors, and reports unresolved rows. Use `-DryRun` to inspect the structural apply plan without writing. For manual or targeted edits, use `scripts/Apply-PackageUpdates.ps1` to update only the targeted declaration. Preserve:
+Use `update <repo-root> --yolo` for a yolo update pass. It applies only safe auto candidates without prompting, holds note-bearing auto candidates for review, holds majors, and reports unresolved rows. Use `--dry-run` to inspect the structural apply plan without writing. For manual or targeted edits, use `apply` to update only the targeted declaration; pass the audit row's `id`, `condition`, `sourceFile`, `from` and `to` as a JSON list with `--updates`, or in a file with `--updates-file`. Preserve:
 
 - conditions and item-group boundaries,
 - comments and blank lines,
@@ -143,9 +145,9 @@ Handle both repository styles.
 
 When `Directory.Packages.props` exists:
 
-- inspect it with `scripts/Get-PackageGraph.ps1`,
-- audit it with `scripts/Get-DependencyAudit.ps1`,
-- apply updates through `scripts/Apply-PackageUpdates.ps1`.
+- inspect it with `graph`,
+- audit it with `audit`,
+- apply updates through `apply`.
 
 ### Project-level package references
 
@@ -162,7 +164,7 @@ Do not invent central package management for a repository that does not already 
 Treat in-place dependency work as a surgical edit in a potentially dirty repository.
 
 - Do not overwrite a declaration whose current file value no longer matches the audited `from` version.
-- If `scripts/Apply-PackageUpdates.ps1` reports `conflict`, stop and report it instead of guessing.
+- If `apply` reports `conflict`, stop and report it instead of guessing.
 - Leave unrelated dirty files alone.
 - Re-run the audit after applying updates when the repository state changed materially.
 
@@ -172,9 +174,9 @@ A conflict is evidence that the file changed after the audit. Respect that evide
 
 Prefer the smallest deterministic validation that proves the update is safe.
 
-1. Discover target frameworks with `scripts/Get-TargetFrameworks.ps1 -RepoRoot <path>`.
+1. Discover target frameworks with `target-frameworks <repo-root>`.
    The static scanner resolves project properties through the nearest Directory.Build.props/targets and recursive explicit imports. It inventories declarations without evaluating MSBuild conditions or SDK imports; verify conditional results and unresolved tokens with project-specific MSBuild evaluation before selecting validation commands.
-2. If source selection matters, inspect feeds with `scripts/Get-NuGetSources.ps1`.
+2. If source selection matters, inspect feeds with `sources <repo-root>`.
 3. Run the narrowest restore, build, or test command that covers the affected projects and target frameworks.
 4. If the repository already has a targeted test or validation command, use it rather than inventing one.
 
