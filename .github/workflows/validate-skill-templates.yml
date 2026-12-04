@@ -39,13 +39,13 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install .NET LTS and STS SDKs
-        if: matrix.name == 'templates' || matrix.name == 'runners' || matrix.name == 'claude-runner' || matrix.name == 'docfx' || matrix.name == 'tooling' || matrix.name == 'worktrees'
+        if: matrix.name == 'templates' || matrix.name == 'pr' || matrix.name == 'runners' || matrix.name == 'claude-runner' || matrix.name == 'docfx' || matrix.name == 'tooling' || matrix.name == 'worktrees'
         uses: codebeltnet/install-dotnet@v3
         with:
           versionPrecision: 'patch'
 
       - name: Verify .NET SDK selection
-        if: matrix.name == 'templates' || matrix.name == 'runners' || matrix.name == 'claude-runner' || matrix.name == 'docfx' || matrix.name == 'tooling' || matrix.name == 'worktrees'
+        if: matrix.name == 'templates' || matrix.name == 'pr' || matrix.name == 'runners' || matrix.name == 'claude-runner' || matrix.name == 'docfx' || matrix.name == 'tooling' || matrix.name == 'worktrees'
         shell: pwsh
         run: |
           dotnet --list-sdks
