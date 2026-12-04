@@ -36,9 +36,98 @@ $isWindowsHost = $IsWindows
 $NetFrameworkDockerUnsupportedReason = '.NET Framework targets require Windows and cannot execute in the Linux csrun container.'
 function Test-NetFrameworkTfm([string] $Tfm) { return (-not [string]::IsNullOrWhiteSpace($Tfm) -and $Tfm -match '^net4\d+$') }
 . (Join-Path $PSScriptRoot 'integration-example.ps1')
-$helpers = Join-Path $PSScriptRoot '../../dotnet-csrun/scripts/sample-tools.ps1'
-if (-not (Test-Path $helpers)) { throw "Install dotnet-csrun beside this skill: $helpers" }
-. $helpers
+$helpersSource = Join-Path $PSScriptRoot '../../dotnet-csrun/scripts/sample-tools.cs'
+if (-not (Test-Path -LiteralPath $helpersSource)) { throw "Install dotnet-csrun beside this skill: $helpersSource" }
+$script:CsrunTestVerificationTemplate = @'
+function Assert-CsrunTestOutput([string] $Output) {
+    $lines = @($Output -split '\r?\n')
+    $headers = @($lines | Where-Object { $_ -match '^Test run summary: Passed! - .+\)$' })
+    if ($headers.Count -ne 1) { throw 'Expected exactly one completed xUnit test summary.' }
+    $headerIndex = [Array]::IndexOf($lines, $headers[0])
+    $summaryLines = @($lines | Select-Object -Skip ($headerIndex + 1) -First 4)
+    $counts = @{}
+    foreach ($line in $summaryLines) {
+        if ($line -match '^\s*(total|failed|succeeded|skipped):\s*(\d+)\s*$') { $counts[$Matches[1]] = [int]$Matches[2] }
+    }
+    if ($counts.Count -ne 4) { throw 'The xUnit test summary counts are incomplete or ambiguous.' }
+    $failed = $counts.failed
+    $passed = $counts.succeeded
+    $skipped = $counts.skipped
+    $total = $counts.total
+    if ($total -lt 1 -or $passed -lt 1 -or $failed -ne 0 -or $skipped -ne 0 -or $passed -ne $total) {
+        throw 'Tests must execute at least once, all pass, and none fail or skip.'
+    }
+}
+'@
+$script:SampleToolsAssembly = $null
+$script:RealDotNetExe = (Get-Command dotnet -CommandType Application | Select-Object -First 1).Source
+function Get-SampleToolsCommand {
+    if ($script:SampleToolsAssembly -and (Test-Path -LiteralPath $script:SampleToolsAssembly)) { return $script:SampleToolsAssembly }
+    $fileBasedHelper = Join-Path $PSScriptRoot '../../../scripts/file-based-app.ps1'
+    if (Test-Path -LiteralPath $fileBasedHelper) {
+        . $fileBasedHelper
+        $cmd = Get-FileBasedAppCommand -SourcePath $helpersSource
+        if ($cmd.ArgumentPrefix.Count -gt 0 -and [IO.Path]::GetExtension($cmd.ArgumentPrefix[-1]) -ieq '.dll') {
+            $script:SampleToolsAssembly = $cmd.ArgumentPrefix[-1]
+            return $script:SampleToolsAssembly
+        }
+    }
+    $buildDir = Join-Path ([IO.Path]::GetTempPath()) ('csrun-sample-tools-build-' + [guid]::NewGuid().ToString('N'))
+    & $script:RealDotNetExe build $helpersSource --artifacts-path $buildDir --nologo -v quiet | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "sample-tools.cs build exited $LASTEXITCODE." }
+    $dll = Get-ChildItem -LiteralPath $buildDir -Recurse -Filter 'sample-tools.dll' | Where-Object { $_.FullName -match '[\\/]bin[\\/]' } | Select-Object -First 1
+    if (-not $dll) { throw 'sample-tools.cs build did not produce sample-tools.dll.' }
+    $script:SampleToolsAssembly = $dll.FullName
+    return $script:SampleToolsAssembly
+}
+function Invoke-SampleTools([string[]] $Arguments) {
+    $dll = Get-SampleToolsCommand
+    $psi = [System.Diagnostics.ProcessStartInfo]::new($script:RealDotNetExe)
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+    $psi.ArgumentList.Add($dll)
+    foreach ($arg in $Arguments) { $psi.ArgumentList.Add($arg) }
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    try {
+        $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+        $stderrTask = $proc.StandardError.ReadToEndAsync()
+        $proc.WaitForExit()
+        $stdout = $stdoutTask.GetAwaiter().GetResult()
+        $stderr = $stderrTask.GetAwaiter().GetResult()
+        if ($proc.ExitCode -ne 0) {
+            $detail = ($stderr.Trim())
+            if (-not $detail) { $detail = "sample-tools $($Arguments[0]) failed with exit code $($proc.ExitCode)." }
+            throw $detail
+        }
+        return $stdout
+    } finally {
+        $proc.Dispose()
+    }
+}
+function Resolve-CsrunEngine {
+    param([string] $CacheDirectory, [int] $MaxAgeMinutes = 60, [switch] $ForceRefresh, [string] $ReleaseApiUrl)
+    $a = @('resolve-engine', '--max-age-minutes', [string]$MaxAgeMinutes, '--quiet', '--no-heartbeat')
+    if ($CacheDirectory) { $a += @('--cache-directory', $CacheDirectory) }
+    if ($ForceRefresh) { $a += '--force-refresh' }
+    $effectiveUrl = if ($ReleaseApiUrl) { $ReleaseApiUrl } elseif ($env:CSRUN_RELEASE_API_URL) { $env:CSRUN_RELEASE_API_URL } else { $null }
+    if ($effectiveUrl) { $a += @('--release-api-url', $effectiveUrl) }
+    return (Invoke-SampleTools $a) | ConvertFrom-Json
+}
+function New-CsrunExecutionPair {
+    param([Parameter(Mandatory)][string] $ManifestJson, [Parameter(Mandatory)][string] $Image, [string] $EnginePath)
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('csrun-manifest-' + [guid]::NewGuid().ToString('N') + '.json')
+    try {
+        [IO.File]::WriteAllText($tmp, $ManifestJson, [Text.UTF8Encoding]::new($false))
+        $a = @('pair', '--manifest-file', $tmp, '--image', $Image, '--quiet', '--no-heartbeat')
+        if ($EnginePath) { $a += @('--engine-path', $EnginePath) }
+        return (Invoke-SampleTools $a) | ConvertFrom-Json
+    } finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
+    }
+}
 Set-StrictMode -Off
 
 # Parse GNU/CLI-style --flags alongside native PowerShell parameters.
@@ -1785,7 +1874,7 @@ if (Test-Path -LiteralPath $docfxSourceDirectory -PathType Container) {
 $docfxSourceBundle = ($docfxSourceFiles | ForEach-Object {
     [IO.Path]::GetRelativePath($PSScriptRoot, $_).Replace('\', '/') + "`n" + (Get-Content -LiteralPath $_ -Raw)
 }) -join "`n"
-$toolHash = Hash ((Get-Content $PSCommandPath -Raw) + $docfxSourceBundle + (Get-Content (Join-Path $PSScriptRoot 'integration-example.ps1') -Raw) + (Get-Content $helpers -Raw) + $script:Csrun021Asset + $script:Csrun021Sha256 + $script:CsrunTestVerificationTemplate)
+$toolHash = Hash ((Get-Content $PSCommandPath -Raw) + $docfxSourceBundle + (Get-Content (Join-Path $PSScriptRoot 'integration-example.ps1') -Raw) + (Get-Content $helpersSource -Raw) + $script:Csrun021Asset + $script:Csrun021Sha256 + $script:CsrunTestVerificationTemplate)
 $resultMaps = [Collections.Generic.List[object]]::new()
 $pendingVerifications = [Collections.Generic.List[object]]::new()
 $manifestEntries = [Collections.Generic.List[object]]::new()

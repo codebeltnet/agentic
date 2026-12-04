@@ -2,7 +2,19 @@
 param([string] $OutputRoot)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../../../scripts/file-based-app.ps1')
-. (Join-Path $PSScriptRoot '../../dotnet-csrun/scripts/sample-tools.ps1')
+$script:SampleToolsCmd = Get-FileBasedAppCommand -SourcePath (Join-Path $PSScriptRoot '../../dotnet-csrun/scripts/sample-tools.cs')
+$script:RealDotnetExe = (Get-Command $script:SampleToolsCmd.Executable -CommandType Application | Select-Object -First 1).Source
+function Get-CsrunWrapperManifest([Parameter(Mandatory)][string] $Block) {
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('csrun-block-' + [guid]::NewGuid().ToString('N') + '.ps1')
+    try {
+        [IO.File]::WriteAllText($tmp, $Block, [Text.UTF8Encoding]::new($false))
+        $out = & $script:RealDotnetExe @($script:SampleToolsCmd.ArgumentPrefix + @('extract-manifest', '--block-file', $tmp, '--quiet', '--no-heartbeat'))
+        if ($LASTEXITCODE -ne 0) { throw "sample-tools extract-manifest failed with exit code $LASTEXITCODE." }
+        return ($out -join "`n")
+    } finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
+    }
+}
 Set-StrictMode -Off
 $app = Get-FileBasedAppCommand -SourcePath (Join-Path $PSScriptRoot 'docfx.cs')
 function dotnet {
@@ -207,34 +219,90 @@ if (@($second | Where-Object status -eq 'unchanged').Count -ne 5) { throw 'Incre
 foreach ($file in Get-ChildItem $work -Recurse -File) {
     if ($before[$file.FullName][0] -cne (Get-FileHash $file.FullName).Hash -or $before[$file.FullName][1] -ne $file.LastWriteTimeUtc.Ticks) { throw "Second run changed $($file.FullName)" }
 }
-# Mock only the fresh-process result and GitHub HTTP responses to exercise independent status bookkeeping and single-fetch engine caching offline.
+# Mock only the fresh-process result and GitHub HTTP responses (via loopback HTTP server) to exercise independent status bookkeeping and single-fetch engine caching offline.
+function Start-MockCsrunHttpServer {
+    param(
+        [int] $ApiStatus = 200,
+        [string] $AssetContent = '',
+        [string] $AssetSha = ''
+    )
+    $tcp = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $tcp.Start()
+    $port = ([System.Net.IPEndPoint]$tcp.LocalEndpoint).Port
+    $tcp.Stop()
+    $prefix = "http://127.0.0.1:$port/"
+    $listener = [System.Net.HttpListener]::new()
+    $listener.Prefixes.Add($prefix)
+    $listener.Start()
+    $state = [hashtable]::Synchronized(@{ ApiCalls = 0; AssetCalls = 0; Stop = $false })
+    $rs = [runspacefactory]::CreateRunspace()
+    $rs.Open()
+    $ps = [powershell]::Create()
+    $ps.Runspace = $rs
+    $null = $ps.AddScript({
+        param($Listener, $State, $Prefix, $ApiStatus, $AssetContent, $AssetSha)
+        while (-not $State.Stop -and $Listener.IsListening) {
+            try {
+                $ctx = $Listener.GetContext()
+            } catch { break }
+            $path = $ctx.Request.Url.AbsolutePath
+            $res = $ctx.Response
+            try {
+                if ($path -eq '/csrun.ps1') {
+                    $State.AssetCalls++
+                    $bytes = [Text.Encoding]::UTF8.GetBytes($AssetContent)
+                    $res.StatusCode = 200
+                    $res.ContentType = 'text/plain; charset=utf-8'
+                    $res.ContentLength64 = $bytes.Length
+                    $res.OutputStream.Write($bytes, 0, $bytes.Length)
+                } else {
+                    $State.ApiCalls++
+                    $res.StatusCode = $ApiStatus
+                    $res.ContentType = 'application/json; charset=utf-8'
+                    if ($ApiStatus -eq 200) {
+                        $res.Headers.Add('ETag', '"mock-etag"')
+                        $body = @{
+                            tag_name = 'v0.2.1'
+                            assets = @(@{
+                                name = 'csrun.ps1'
+                                digest = "sha256:$AssetSha"
+                                browser_download_url = "${Prefix}csrun.ps1"
+                            })
+                        } | ConvertTo-Json -Depth 5
+                    } else {
+                        $body = '{"message":"API rate limit exceeded"}'
+                    }
+                    $bytes = [Text.Encoding]::UTF8.GetBytes($body)
+                    $res.ContentLength64 = $bytes.Length
+                    $res.OutputStream.Write($bytes, 0, $bytes.Length)
+                }
+            } finally {
+                $res.OutputStream.Close()
+            }
+        }
+    }).AddArgument($listener).AddArgument($state).AddArgument($prefix).AddArgument($ApiStatus).AddArgument($AssetContent).AddArgument($AssetSha)
+    $async = $ps.BeginInvoke()
+    return [pscustomobject]@{
+        Url = "${prefix}releases/latest"
+        State = $state
+        Stop = {
+            $state.Stop = $true
+            try { $listener.Stop(); $listener.Close() } catch {}
+            try { $ps.EndInvoke($async) } catch {}
+            try { $ps.Dispose(); $rs.Dispose() } catch {}
+        }.GetNewClosure()
+    }
+}
 $mockCacheDir = Join-Path $work 'mock-csrun-cache'
 $previousCacheEnv = $env:CSRUN_CACHE_DIR
+$previousApiEnv = $env:CSRUN_RELEASE_API_URL
 $env:CSRUN_CACHE_DIR = $mockCacheDir
 $mockEngineContent = "param([string]`$ManifestJson)`n[Console]::Write(`$ManifestJson)"
 $mockEngineSha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($mockEngineContent))).ToLowerInvariant()
+$mockServer = Start-MockCsrunHttpServer -ApiStatus 200 -AssetContent $mockEngineContent -AssetSha $mockEngineSha
+$env:CSRUN_RELEASE_API_URL = $mockServer.Url
 $mockVerifyState = @{
-    ApiCalls = 0
-    AssetCalls = 0
     StandaloneScripts = [Collections.Generic.List[string]]::new()
-}
-function Invoke-WebRequest {
-    param([string] $Uri, [hashtable] $Headers, [switch] $SkipHttpErrorCheck, [string] $OutFile)
-    if ($OutFile) {
-        $mockVerifyState.AssetCalls++
-        [IO.File]::WriteAllText($OutFile, $mockEngineContent, [Text.UTF8Encoding]::new($false))
-        return
-    }
-    $mockVerifyState.ApiCalls++
-    $body = @{
-        tag_name = 'v0.2.1'
-        assets = @(@{
-            name = 'csrun.ps1'
-            digest = "sha256:$mockEngineSha"
-            browser_download_url = 'https://example.invalid/csrun.ps1'
-        })
-    } | ConvertTo-Json -Depth 5
-    return [pscustomobject]@{ StatusCode = 200; Headers = @{ ETag = @('"mock-etag"') }; Content = $body }
 }
 function pwsh {
     $fileIndex = [Array]::IndexOf($args, '-File')
@@ -250,12 +318,13 @@ try {
 }
 finally {
     Remove-Item Function:\pwsh -ErrorAction SilentlyContinue
-    Remove-Item Function:\Invoke-WebRequest -ErrorAction SilentlyContinue
+    & $mockServer.Stop
+    $env:CSRUN_RELEASE_API_URL = $previousApiEnv
     $env:CSRUN_CACHE_DIR = $previousCacheEnv
     if (Test-Path -LiteralPath $mockCacheDir) { Remove-Item -LiteralPath $mockCacheDir -Recurse -Force }
 }
-if ($mockVerifyState.ApiCalls -ne 1 -or $mockVerifyState.AssetCalls -ne 1) {
-    throw "Expected exactly one GitHub release lookup and one asset download across all standalone examples; got api=$($mockVerifyState.ApiCalls), asset=$($mockVerifyState.AssetCalls)."
+if ($mockServer.State.ApiCalls -ne 1 -or $mockServer.State.AssetCalls -ne 1) {
+    throw "Expected exactly one GitHub release lookup and one asset download across all standalone examples; got api=$($mockServer.State.ApiCalls), asset=$($mockServer.State.AssetCalls)."
 }
 if ($mockVerifyState.StandaloneScripts.Count -lt 3) {
     throw "Expected at least 3 standalone verification executions; got $($mockVerifyState.StandaloneScripts.Count)."
@@ -319,8 +388,9 @@ try {
 # Explicit -EnginePath runs standalone verification with zero GitHub API calls.
 $explicitEnginePath = Join-Path $work 'explicit-csrun.ps1'
 [IO.File]::WriteAllText($explicitEnginePath, $mockEngineContent, [Text.UTF8Encoding]::new($false))
-$explicitVerifyState = @{ ApiCalls = 0 }
-function Invoke-WebRequest { $explicitVerifyState.ApiCalls++; throw 'Explicit -EnginePath must not contact GitHub.' }
+$explicitServer = Start-MockCsrunHttpServer -ApiStatus 500
+$prevExplicitApiEnv = $env:CSRUN_RELEASE_API_URL
+$env:CSRUN_RELEASE_API_URL = $explicitServer.Url
 function pwsh {
     $fileIndex = [Array]::IndexOf($args, '-File')
     $executedText = [IO.File]::ReadAllText([string]$args[$fileIndex + 1])
@@ -334,10 +404,11 @@ try {
 }
 finally {
     Remove-Item Function:\pwsh -ErrorAction SilentlyContinue
-    Remove-Item Function:\Invoke-WebRequest -ErrorAction SilentlyContinue
+    & $explicitServer.Stop
+    $env:CSRUN_RELEASE_API_URL = $prevExplicitApiEnv
     if (Test-Path -LiteralPath $explicitEnginePath) { Remove-Item -LiteralPath $explicitEnginePath -Force }
 }
-if ($explicitVerifyState.ApiCalls -ne 0) { throw 'Explicit -EnginePath contacted GitHub.' }
+if ($explicitServer.State.ApiCalls -ne 0) { throw 'Explicit -EnginePath contacted GitHub.' }
 foreach ($script in Get-ChildItem "$work/run-actions" -Filter '*.ps1' -Recurse -File) {
     if ($before[$script.FullName][0] -cne (Get-FileHash $script.FullName).Hash -or
         $before[$script.FullName][1] -ne $script.LastWriteTimeUtc.Ticks) {
@@ -1273,16 +1344,16 @@ $manifestBefore403 = [IO.File]::ReadAllText("$detRoot/run-actions.manifest.json"
 $pageBefore403 = [IO.File]::ReadAllText("$detRoot/docs/WrapperClean.md")
 $emptyCache403 = Join-Path $work 'empty-cache-403'
 $prevCache403 = $env:CSRUN_CACHE_DIR
+$prevApi403 = $env:CSRUN_RELEASE_API_URL
 $env:CSRUN_CACHE_DIR = $emptyCache403
-function Invoke-WebRequest {
-    param([string] $Uri, [hashtable] $Headers, [switch] $SkipHttpErrorCheck, [string] $OutFile)
-    return [pscustomobject]@{ StatusCode = 403; Headers = @{}; Content = '{"message":"API rate limit exceeded"}' }
-}
+$server403 = Start-MockCsrunHttpServer -ApiStatus 403
+$env:CSRUN_RELEASE_API_URL = $server403.Url
 try {
     $fail403 = (& $generator -RepoRoot $detRoot --verify Native --summary-json) | ConvertFrom-Json
     $exit403 = $LASTEXITCODE
 } finally {
-    Remove-Item Function:\Invoke-WebRequest -ErrorAction SilentlyContinue
+    & $server403.Stop
+    $env:CSRUN_RELEASE_API_URL = $prevApi403
     $env:CSRUN_CACHE_DIR = $prevCache403
     if (Test-Path -LiteralPath $emptyCache403) { Remove-Item -LiteralPath $emptyCache403 -Recurse -Force }
 }
