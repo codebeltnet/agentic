@@ -63,25 +63,34 @@ internal static class ReleaseScopeApp
             return 1;
         }
 
+        using var progress = new ResolutionProgress(options);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-        ConsoleCancelEventHandler cancel = (_, eventArgs) => { eventArgs.Cancel = true; cancellation.Cancel(); };
+        var interrupted = false;
+        ConsoleCancelEventHandler cancel = (_, eventArgs) =>
+        {
+            eventArgs.Cancel = true;
+            Volatile.Write(ref interrupted, true);
+            cancellation.Cancel();
+        };
         Console.CancelKeyPress += cancel;
 
         try
         {
-            var resolver = new ScopeResolver(options, cancellation.Token);
+            var resolver = new ScopeResolver(options, progress, cancellation.Token);
             var (scope, exitCode) = await resolver.ResolveAsync();
             Console.Out.WriteLine(JsonSerializer.Serialize(scope, OutputJsonOptions));
-            if (exitCode != 0)
-            {
-                Console.Error.WriteLine($"[FAILED] release scope {scope.ScopeStatus} | {scope.DecisionReason}");
-            }
-
+            progress.Finish(exitCode == 0 ? "succeeded" : "failed", exitCode, $"{scope.ScopeStatus} | {scope.DecisionReason}");
             return exitCode;
+        }
+        catch (OperationCanceledException)
+        {
+            var cancelled = Volatile.Read(ref interrupted);
+            progress.Finish(cancelled ? "cancelled" : "failed", 1, cancelled ? "cancelled" : "timed out after 2 minutes");
+            return 1;
         }
         catch (Exception exception)
         {
-            Console.Error.WriteLine(exception.Message);
+            progress.Finish("failed", 1, exception.Message);
             return 1;
         }
         finally
@@ -200,7 +209,92 @@ internal static class ReleaseScopeApp
         bool NoHeartbeat,
         bool ShowHelp);
 
-    private sealed class ScopeResolver(Options options, CancellationToken token)
+    /// <summary>Reports one resolution from its first step to its terminal state, on stderr and in the progress file.</summary>
+    private sealed class ResolutionProgress : IDisposable
+    {
+        private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(10);
+        private readonly Options options;
+        private readonly Stopwatch watch = Stopwatch.StartNew();
+        private readonly Lock gate = new();
+        private readonly ProgressFile file;
+        private readonly Timer heartbeat;
+        private string step = "reading Git history";
+        private double stepStarted;
+        private bool finished;
+
+        public ResolutionProgress(Options options)
+        {
+            this.options = options;
+            var path = string.IsNullOrWhiteSpace(options.ProgressFile)
+                ? Path.Combine(Path.GetTempPath(), "git-keep-a-changelog", "progress", $"resolve-release-scope-{Guid.NewGuid():N}.json")
+                : Path.GetFullPath(options.ProgressFile);
+            file = new ProgressFile(path, "resolve-release-scope", HeartbeatInterval, warning => Write("WARNING", warning));
+            if (!options.Quiet)
+            {
+                Write("START", $"{options.HeadRef} in {Path.GetFullPath(options.Repository)} | progressFile={file.Path}");
+            }
+
+            lock (gate)
+            {
+                Publish("started");
+            }
+
+            heartbeat = new Timer(_ => Beat(), null, HeartbeatInterval, HeartbeatInterval);
+        }
+
+        public void Step(string name, string lastEvent)
+        {
+            lock (gate)
+            {
+                step = name;
+                stepStarted = watch.Elapsed.TotalSeconds;
+                Publish(lastEvent);
+                if (!options.Quiet)
+                {
+                    Write("PROGRESS", lastEvent);
+                }
+            }
+        }
+
+        public void Finish(string state, int exitCode, string summary)
+        {
+            lock (gate)
+            {
+                finished = true;
+                file.Terminal(state, new ProgressCounts(1, 1, state == "succeeded" ? 0 : 1, 0, 0), summary, new { exitCode, summary });
+                Write(state == "succeeded" ? "COMPLETE" : "FAILED", summary);
+            }
+        }
+
+        public void Dispose() => heartbeat.Dispose();
+
+        private void Beat()
+        {
+            lock (gate)
+            {
+                if (finished)
+                {
+                    return;
+                }
+
+                Publish("heartbeat");
+                if (!options.NoHeartbeat)
+                {
+                    Write("HEARTBEAT", FormattableString.Invariant($"{step} ({watch.Elapsed.TotalSeconds - stepStarted:0.0}s)"));
+                }
+            }
+        }
+
+        private void Publish(string lastEvent) => file.Running(
+            new ProgressCounts(1, 0, 0, 1, 0),
+            [new ActiveWork(step, Math.Round(watch.Elapsed.TotalSeconds - stepStarted, 1), null)],
+            lastEvent);
+
+        private void Write(string kind, string message) =>
+            Console.Error.WriteLine(FormattableString.Invariant($"[{kind}] {watch.Elapsed.TotalSeconds:0.0}s release scope | {message}"));
+    }
+
+    private sealed class ScopeResolver(Options options, ResolutionProgress progress, CancellationToken token)
     {
         private readonly string gitExecutable = ExecutableResolver.Resolve(OperatingSystem.IsWindows() ? "git.exe" : "git");
         private string trackingRemote = "origin";
@@ -666,45 +760,7 @@ internal static class ReleaseScopeApp
                 ["GH_NO_UPDATE_NOTIFIER"] = "1",
             };
 
-            var heartbeatInterval = TimeSpan.FromSeconds(10);
-            var progressPath = string.IsNullOrWhiteSpace(options.ProgressFile)
-                ? Path.Combine(Path.GetTempPath(), "git-keep-a-changelog", "progress", $"resolve-release-scope-{Guid.NewGuid():N}.json")
-                : Path.GetFullPath(options.ProgressFile);
-            var progressGate = new Lock();
-            var finished = false;
-            var progress = new ProgressFile(progressPath, "resolve-release-scope:publication-check", heartbeatInterval,
-                warning => Console.Error.WriteLine($"[WARNING] publication check | {warning}"));
-
-            var watch = Stopwatch.StartNew();
-            if (!options.Quiet)
-            {
-                Console.Error.WriteLine("[START] 0.0s publication check | GitHub Releases");
-            }
-
-            lock (progressGate)
-            {
-                progress.Running(new ProgressCounts(1, 0, 0, 1, 0), [new ActiveWork("waiting for gh", 0, null)], "started");
-            }
-
-            using var heartbeat = new Timer(_ =>
-            {
-                lock (progressGate)
-                {
-                    if (finished)
-                    {
-                        return;
-                    }
-
-                    var elapsed = Math.Round(watch.Elapsed.TotalSeconds, 1);
-                    progress.Running(new ProgressCounts(1, 0, 0, 1, 0), [new ActiveWork("waiting for gh", elapsed, null)], "heartbeat");
-                }
-
-                if (!options.NoHeartbeat)
-                {
-                    Console.Error.WriteLine(FormattableString.Invariant($"[HEARTBEAT] {Math.Round(watch.Elapsed.TotalSeconds, 1)}s publication check | waiting for gh"));
-                }
-            }, null, heartbeatInterval, heartbeatInterval);
-
+            progress.Step("waiting for gh", "publication check started | GitHub Releases");
             var result = await RunExternalProcessAsync(ghPath, ghArgs, options.Repository, environment, TimeSpan.FromSeconds(30), token);
             string? failure = null;
             if (result.TimedOut)
@@ -738,24 +794,9 @@ internal static class ReleaseScopeApp
                 }
             }
 
-            var elapsedFinal = Math.Round(watch.Elapsed.TotalSeconds, 1);
-            var summary = failure is null
-                ? $"{releases.Count} versioned release(s)"
-                : failure;
-            lock (progressGate)
-            {
-                finished = true;
-                progress.Terminal(
-                    failure is null ? "succeeded" : "failed",
-                    new ProgressCounts(1, 1, failure is null ? 0 : 1, 0, 0),
-                    summary,
-                    new { exitCode = failure is null ? 0 : 1, releaseCount = releases.Count, failure });
-            }
-
-            var outcome = failure is null
-                ? FormattableString.Invariant($"[COMPLETE] {elapsedFinal}s publication check | {summary}")
-                : FormattableString.Invariant($"[FAILED] {elapsedFinal}s publication check | {summary}");
-            Console.Error.WriteLine(outcome);
+            progress.Step("reading Git history", failure is null
+                ? $"publication check finished | {releases.Count} versioned release(s)"
+                : $"publication check failed | {failure}");
             return new GitHubReleaseListing(failure, [.. releases]);
         }
 

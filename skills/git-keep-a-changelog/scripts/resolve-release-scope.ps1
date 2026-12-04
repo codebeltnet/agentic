@@ -24,7 +24,11 @@ param(
 
     # Opt-in GitHub Releases lookup. It runs only when the publication status decides the scope.
     [Parameter()]
-    [switch] $CheckPublication
+    [switch] $CheckPublication,
+
+    # Where the resolver writes its JSON progress snapshots.
+    [Parameter()]
+    [string] $ProgressFile
 )
 
 Set-StrictMode -Version Latest
@@ -92,6 +96,7 @@ if (-not [string]::IsNullOrWhiteSpace($TargetVersion)) { $cliArgs.Add('--target-
 if ($ContinueRelease) { $cliArgs.Add('--continue-release') }
 if (-not [string]::IsNullOrWhiteSpace($PublicationEvidence)) { $cliArgs.Add('--publication-evidence'); $cliArgs.Add($PublicationEvidence) }
 if ($CheckPublication) { $cliArgs.Add('--check-publication') }
+if (-not [string]::IsNullOrWhiteSpace($ProgressFile)) { $cliArgs.Add('--progress-file'); $cliArgs.Add($ProgressFile) }
 
 if ($assembly) {
     & $dotnet $assembly @cliArgs
