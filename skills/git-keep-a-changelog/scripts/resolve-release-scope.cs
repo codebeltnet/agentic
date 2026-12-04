@@ -115,7 +115,7 @@ internal static class ReleaseScopeApp
 
         for (var index = 0; index < args.Length; index++)
         {
-            var arg = args[index];
+            var arg = ToLongOption(args[index]);
             switch (arg)
             {
                 case "-h":
@@ -159,6 +159,12 @@ internal static class ReleaseScopeApp
 
         return new Options(repository, baseRef, headRef, targetVersion, continueRelease, publicationEvidence, checkPublication, progressFile, quiet, noHeartbeat || quiet, showHelp);
     }
+
+    // PowerShell-style names such as -BaseRef still work, so instructions written for the former PowerShell entry point keep working.
+    private static string ToLongOption(string arg) =>
+        arg.Length > 2 && arg[0] == '-' && char.IsAsciiLetterUpper(arg[1])
+            ? "--" + Regex.Replace(arg[1..], "(?<!^)([A-Z])", "-$1", RegexOptions.CultureInvariant).ToLowerInvariant()
+            : arg;
 
     private static string NextValue(string[] args, ref int index, string option)
     {
