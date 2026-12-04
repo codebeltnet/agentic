@@ -320,8 +320,8 @@ Commit messages are the most-read documentation in any codebase — yet they're 
 
 - **Gitmoji-first** — visual commit categories that are scannable at a glance
 - **Read-through-EOF lock first** — the first critical rule requires the agent to finish truncated or partial SKILL.md reads before staging or committing
-- **Deterministic subject gate** — a bundled PowerShell validator blocks unapproved emoji, wrong separator spacing, uppercase description beginnings, and subjects longer than 70 characters before the plan and again before Git
-- **Deterministic trailer gate** — a bundled PowerShell validator forbids `Co-authored-by` trailers by default (catching harness-injected `Claude`, `Copilot`, and `Freebuff` trailers pre-commit and post-commit) and permits them only when explicitly requested by the user and deterministically verified via `gh` as a GitHub `User` account
+- **Deterministic subject gate** — a bundled .NET validator blocks unapproved emoji, wrong separator spacing, uppercase description beginnings, and subjects longer than 70 characters before the plan and again before Git
+- **Deterministic trailer gate** — the same bundled .NET validator forbids `Co-authored-by` trailers by default (catching harness-injected `Claude`, `Copilot`, and `Freebuff` trailers pre-commit and post-commit) and permits them only when explicitly requested by the user and deterministically verified via `gh` as a GitHub `User` account
 - **Emoji-first by default** — the normal subject shape is `<emoji> <description>`, not `<emoji> <prefix>: ...`
 - **Conventional-prefix combo is opt-in** — `init`, `content`, `style`, `fix`, `refactor`, and `docs` are available only when you explicitly ask to combine emoji with conventional-commit prefixes
 - **Three identity modes** — bot, human, or collaborative — the agent does the work either way, you choose who gets credit
