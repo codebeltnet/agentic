@@ -946,24 +946,42 @@ Add-ValidationResult -Results $results -Name 'Release evidence collection preser
     Assert-Contains -Name 'git-remote-release/SKILL.md' -Content $releaseSkill -Needle 'Drop `Co-authored-by` trailers unless GitHub deterministically resolves them to a verified GitHub `User` account (`type: User`)'
     Assert-NotContains -Name 'git-remote-release/SKILL.md' -Content $releaseSkill -Needle 'An unmapped trailer retains its recorded name in Sources'
 
-    if ([string]::IsNullOrWhiteSpace($Ref)) {
-        & python -B (Join-Path $repoRoot 'skills/git-remote-release/scripts/test-release-evidence.py')
-        if ($LASTEXITCODE -ne 0) { throw "Release evidence regression checks failed with exit code $LASTEXITCODE" }
-    } else {
-        $evidenceTemp = Join-Path ([System.IO.Path]::GetTempPath()) ('agentic-release-evidence-' + [Guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Path $evidenceTemp -Force | Out-Null
-        try {
-            $collectorText = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-remote-release/scripts/collect-release-evidence.py' -GitRef $Ref
-            $collectorTestText = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/git-remote-release/scripts/test-release-evidence.py' -GitRef $Ref
-            Write-Utf8File -Path (Join-Path $evidenceTemp 'collect-release-evidence.py') -Content $collectorText
-            Write-Utf8File -Path (Join-Path $evidenceTemp 'test-release-evidence.py') -Content $collectorTestText
-            & python -B (Join-Path $evidenceTemp 'test-release-evidence.py')
-            if ($LASTEXITCODE -ne 0) { throw "Release evidence regression checks failed with exit code $LASTEXITCODE at ref '$Ref'" }
-        } finally {
-            if (Test-Path $evidenceTemp) {
-                Remove-Item -Path $evidenceTemp -Recurse -Force -ErrorAction SilentlyContinue
+    Assert-Contains -Name 'git-remote-release/SKILL.md' -Content $releaseSkill -Needle 'dotnet run --file <skill-directory>/scripts/collect-release-evidence.cs -- collect <owner/repo> <previous-ref> <current-ref>'
+    Assert-Contains -Name 'git-remote-release/SKILL.md' -Content $releaseSkill -Needle 'dotnet run --file <skill-directory>/scripts/collect-release-evidence.cs -- verify'
+
+    # The collector and its tests are built and run as black boxes; the tests put a fake gh first on PATH.
+    $scripts = 'skills/git-remote-release/scripts'
+    foreach ($pair in @(
+        @{ Canonical = 'skills/git-remote-pr/scripts/windows-owned-process.cs'; Name = 'windows-owned-process.cs' },
+        @{ Canonical = 'skills/git-remote-pr/scripts/ExecutableResolver.cs'; Name = 'ExecutableResolver.cs' },
+        @{ Canonical = 'skills/git-remote-pr/scripts/GitProcess.cs'; Name = 'GitProcess.cs' },
+        @{ Canonical = 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs'; Name = 'ProgressFile.cs' }
+    )) {
+        $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath $pair.Canonical -GitRef $Ref
+        $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "$scripts/$($pair.Name)" -GitRef $Ref
+        if ($canonical -cne $bundled) { throw "git-remote-release/scripts/$($pair.Name) drifted from $($pair.Canonical)." }
+    }
+    $source = Join-Path $repoRoot "$scripts/collect-release-evidence.cs"
+    $tests = Join-Path $repoRoot 'scripts/tests/git-remote-release-tests.cs'
+    $work = [IO.Directory]::CreateTempSubdirectory('agentic-release-evidence-').FullName
+    try {
+        if (-not [string]::IsNullOrWhiteSpace($Ref)) {
+            # Rebuild the tool and its tests from the named commit, not from the working tree.
+            foreach ($rel in @("$scripts/collect-release-evidence.cs", "$scripts/ReleaseEvidence.cs", "$scripts/GitProcess.cs", "$scripts/ExecutableResolver.cs",
+                "$scripts/windows-owned-process.cs", "$scripts/ProgressFile.cs", 'scripts/tests/git-remote-release-tests.cs', 'scripts/eval-runners/windows-owned-process.cs')) {
+                Write-Utf8File -Path (Join-Path $work "tree/$rel") -Content (Get-FileText -RepoRoot $repoRoot -RelativePath $rel -GitRef $Ref)
             }
+            $source = Join-Path $work "tree/$scripts/collect-release-evidence.cs"
+            $tests = Join-Path $work 'tree/scripts/tests/git-remote-release-tests.cs'
         }
+        & dotnet build $source --artifacts-path (Join-Path $work 'build') --nologo -v quiet | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "collect-release-evidence.cs build exited $LASTEXITCODE." }
+        $assembly = Get-ChildItem -LiteralPath (Join-Path $work 'build') -Recurse -Filter 'collect-release-evidence.dll' | Where-Object { $_.FullName -match '[\\/]bin[\\/]' } | Select-Object -First 1
+        if (-not $assembly) { throw 'collect-release-evidence.cs build did not produce collect-release-evidence.dll.' }
+        $output = & dotnet run --file $tests -- $assembly.FullName 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "Release evidence regression checks failed:`n$(($output | Out-String).Trim())" }
+    } finally {
+        [IO.Directory]::Delete($work, $true)
     }
 }
 
