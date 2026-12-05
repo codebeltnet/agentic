@@ -403,11 +403,36 @@ A file-based app (`dotnet run --file <app>.cs`) evaluates the SDK, restore and M
 
 ### Measurement
 
-Measure a change to how a tool executes with the repository harness (`agentic-tooling measure` in `tooling/src/Agentic.Tooling`) before and after, on identical workloads, and report the median, the range and the sample count. Investigate every material regression; a regression that cannot be explained needs explicit maintainer acceptance. Report maintainer-facing (test and CI) and consumer-facing results separately. Workload files and results of one investigation are working files (see [Scratch File Isolation](#scratch-file-isolation)).
+Measure a change to how a tool executes with the repository harness (`agentic-tooling measure` in `tooling/src/Agentic.Tooling`) before and after, on identical workloads, and report the median, the range and the sample count. Investigate every material regression; a regression that cannot be explained needs explicit maintainer acceptance. Report maintainer-facing (test and CI) and consumer-facing results separately. For test suites, record cold and warm durations, test execution time apart from compilation and restore, process counts, the slowest tests or scenarios, total suite duration, and CI duration with its remaining timeout headroom. Workload files and results of one investigation are working files (see [Scratch File Isolation](#scratch-file-isolation)).
 
 ### Tests
 
-Cover each tool's bounded parallel execution, cache reuse where it applies, clean stdout and append-only stderr progress, heartbeats, cancellation and timeout in its deterministic tests. Distributed tools keep black-box command-line tests; in-process tests may complement them but never replace them.
+Cover each tool's bounded parallel execution, cache reuse where it applies, clean stdout and append-only stderr progress, heartbeats, cancellation and timeout in its deterministic tests. Preserve the contracts being verified, not the mechanism an earlier test used to verify them.
+
+### Fast tests by design
+
+Test execution performance is a permanent engineering requirement, not an optional optimization. Migrating a test suite to another language never means reproducing its inefficient patterns there.
+
+- Ordinary unit tests execute in milliseconds and normally complete within one second. Lightweight integration tests normally complete within a few seconds. A focused deterministic regression suite targets a few seconds of execution after compilation.
+- A test that runs longer than 30 seconds needs a concrete justification based on the integration or end-to-end boundary it actually exercises. A slow test is engineering debt unless its cost is intrinsic to the behavior it verifies.
+- These are engineering targets, not per-test stopwatch assertions. Measure test execution separately from compilation, restore, environment preparation and orchestration, and also measure the complete developer feedback loop (see [Measurement](#measurement)).
+- A material test-performance regression is a blocking regression: correct it or obtain explicit maintainer acceptance. Never increase timeouts, delete meaningful coverage, weaken assertions, hide slow tests or move required tests out of mandatory CI to get a green result. A genuine exception needs measured evidence and maintainer acceptance.
+
+**Architecture.** Repository-maintained tests are conventional xUnit v3 projects on Microsoft.Testing.Platform that follow the Codebelt testing conventions, inside the `tooling/` solution. Add another project only where isolation or a compilation boundary warrants it, and never build a custom test framework or runner where the .NET ecosystem already provides the capability.
+
+- Exercise deterministic business logic directly in-process, with parameterized tests, isolated fixtures, appropriate shared setup and bounded parallel execution.
+- Reserve out-of-process tests for behavior that genuinely needs a process boundary: command-line argument handling and exit codes, the stdout and stderr contracts, process ownership, cancellation and timeout, runtime compatibility, actual external-tool integration, and representative end-to-end consumer workflows. Keep meaningful black-box command-line coverage of every distributed tool, but do not launch an executable for every behavioral permutation.
+- Classify a test by the boundary it actually verifies, not by the skill it belongs to; a skill's regression suite is not black-box integration testing as a whole.
+- Distributed tools stay self-contained file-based apps; their repository tests need not be file-based apps. Where needed, separate command-line composition from testable C# with the existing source-inclusion mechanisms (`#:include` in the app, `<Compile Include>` in the test project) or an appropriately scoped project. Never maintain a second production implementation for tests.
+
+**Eliminate unnecessary work.**
+
+- Do not launch an external process to test logic that can be invoked directly.
+- Do not restore or build an application repeatedly within a test suite: build once and reuse the exact compiled artifact. Avoid repeated file-based app evaluation, SDK discovery, script compilation, temporary project creation and serialization round-trips.
+- Avoid real network services when deterministic local fixtures are sufficient.
+- Avoid arbitrary sleeps. Use synchronization primitives, controllable clocks, readiness signals and bounded waits; use real time only to test an actual timing or process-lifecycle boundary.
+- Run independent tests and validation workloads concurrently with resource-aware bounds; never parallelize unsafe shared mutations merely to improve timing.
+- Cache build artifacts and immutable setup where appropriate, never test outcomes.
 
 These standards change nothing in the [AI/LLM Evaluation Automation Prohibition](#aillm-evaluation-automation-prohibition): no tool, test or CI step invokes a model.
 
