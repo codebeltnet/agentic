@@ -5,7 +5,8 @@ using Xunit;
 namespace Agentic.Tooling.Tests;
 
 /// <summary>
-/// Build invalidation of the transitional <c>scripts/validate-local.ps1</c> shim. The shim runs the
+/// Build invalidation of the transitional <c>scripts/validate-local.ps1</c> shim and its shared
+/// <c>scripts/agentic-tooling.ps1</c> build helper. The shim runs the
 /// built scheduler and asks MSBuild to build only when a build input changed since the last successful build. The real
 /// shim runs against a copy of its layout with a fake <c>dotnet</c> first on <c>PATH</c> that records each call, so the
 /// tests observe the decision without paying for real builds.
@@ -126,6 +127,7 @@ public class ValidateLocalShimTest : Test
         {
             Directory.CreateDirectory(PathOf("scripts/eval-runners"));
             File.Copy(SkillScript.Path("scripts/validate-local.ps1"), PathOf("scripts/validate-local.ps1"));
+            File.Copy(SkillScript.Path("scripts/agentic-tooling.ps1"), PathOf("scripts/agentic-tooling.ps1"));
             Write("scripts/eval-runners/windows-owned-process.cs", "// owned process");
             Write("scripts/eval-runners/eval-readiness.cs", "// readiness");
             Write("tooling/Directory.Build.props", "<Project />");
