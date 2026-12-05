@@ -26,10 +26,21 @@ Use the lowest-cost check that can establish the required behaviour at each leve
 - **Isolated where appropriate** - independent of other tests' side effects.
 - **Fast enough for its tier** - matched to how often it runs.
 
+## Test execution performance
+
+Test speed is a design requirement, because slow feedback gets skipped. Ordinary unit tests finish in milliseconds and lightweight integration tests in a few seconds; a test that takes longer needs a concrete reason in the boundary it actually exercises.
+
+- Classify a test by the boundary it verifies. Exercise logic directly in-process; launch a process only for behaviour that needs one (command-line parsing, exit codes, stream contracts, process ownership, timeouts, real external tools).
+- Build once and reuse the artifact; do not restore, build, or start the same tool repeatedly inside a suite.
+- Replace sleeps with synchronization: readiness signals, gates the test releases, controllable clocks, and bounded waits. Use real time only when timing itself is the behaviour under test.
+- Run independent tests concurrently within resource-aware bounds, and isolate their state.
+- Measure test execution separately from compilation and environment preparation, cold and warm, and treat a material regression as a defect.
+
 ## Do not
 
 - DO NOT over-mock. Mocking everything tests the mocks, not the system. Mock at real seams (I/O, time, external services), not every collaborator.
 - DO NOT copy implementation logic into the test; assert against expected results, not a re-derivation.
+- DO NOT raise timeouts, delete coverage, hide slow tests, or move them out of mandatory runs to get a green or faster result.
 - DO NOT weaken an assertion just to make a test pass. Change an assertion only when the **prior expectation was actually wrong**, and say so.
 
 ## Regression
