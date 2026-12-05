@@ -37,6 +37,7 @@ function Assert-Validation {
 
 try {
     $null = New-Item -ItemType Directory -Path (Join-Path $testRoot 'scripts/tests'), (Join-Path $testRoot 'scripts/eval-runners'), (Join-Path $testRoot 'skills/git-worktree-merge/scripts'), (Join-Path $testRoot 'tooling/src/Agentic.Tooling/Diagnostics'), (Join-Path $testRoot 'tooling/src/Agentic.Tooling/Execution') -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../file-based-app.ps1') -Destination (Join-Path $testRoot 'scripts')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'test-agent-smith.ps1') -Destination (Join-Path $testRoot 'scripts/tests')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'agent-smith-repair-tests.cs') -Destination (Join-Path $testRoot 'scripts/tests')
     Copy-Item -LiteralPath (Join-Path $repoRoot 'scripts/eval-runners/windows-owned-process.cs') -Destination (Join-Path $testRoot 'scripts/eval-runners')

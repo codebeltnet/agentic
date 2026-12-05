@@ -219,14 +219,32 @@ try {
         $sourcePath = Join-Path $tree "$skillPath/scripts/repair-roslyn-multiproject-artifacts.cs"
         $testsPath = Join-Path $tree 'scripts/tests/agent-smith-repair-tests.cs'
     }
-    $buildDir = Join-Path $workRoot 'build'
-    $buildOut = & dotnet build $sourcePath --artifacts-path $buildDir --nologo -v quiet 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        throw "repair-roslyn-multiproject-artifacts.cs build failed (exit $LASTEXITCODE): $($buildOut -join [Environment]::NewLine)"
+    $fileBasedHelper = Join-Path $repoRoot 'scripts/file-based-app.ps1'
+    $assemblyPath = $null
+    $testsCmd = $null
+    if ([string]::IsNullOrWhiteSpace($Ref) -and (Test-Path -LiteralPath $fileBasedHelper -PathType Leaf)) {
+        . $fileBasedHelper
+        $sourceCmd = Get-FileBasedAppCommand -SourcePath $sourcePath
+        if ($sourceCmd.Mode -eq 'cached-assembly' -and -not [string]::IsNullOrWhiteSpace($sourceCmd.Assembly)) {
+            $assemblyPath = $sourceCmd.Assembly
+        }
+        $testsCmd = Get-FileBasedAppCommand -SourcePath $testsPath
     }
-    $assembly = Get-ChildItem -LiteralPath $buildDir -Recurse -Filter 'repair-roslyn-multiproject-artifacts.dll' | Where-Object { $_.FullName -match '[\\/]bin[\\/]' } | Select-Object -First 1
-    if (-not $assembly) { throw 'repair-roslyn-multiproject-artifacts.cs build did not produce repair-roslyn-multiproject-artifacts.dll.' }
-    & dotnet run --file $testsPath -- $assembly.FullName
+    if ([string]::IsNullOrWhiteSpace($assemblyPath)) {
+        $buildDir = Join-Path $workRoot 'build'
+        $buildOut = & dotnet build $sourcePath --artifacts-path $buildDir --nologo -v quiet 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "repair-roslyn-multiproject-artifacts.cs build failed (exit $LASTEXITCODE): $($buildOut -join [Environment]::NewLine)"
+        }
+        $assembly = Get-ChildItem -LiteralPath $buildDir -Recurse -Filter 'repair-roslyn-multiproject-artifacts.dll' | Where-Object { $_.FullName -match '[\\/]bin[\\/]' } | Select-Object -First 1
+        if (-not $assembly) { throw 'repair-roslyn-multiproject-artifacts.cs build did not produce repair-roslyn-multiproject-artifacts.dll.' }
+        $assemblyPath = $assembly.FullName
+    }
+    if ($null -ne $testsCmd) {
+        & $testsCmd.Executable @($testsCmd.ArgumentPrefix + @($assemblyPath))
+    } else {
+        & dotnet run --file $testsPath -- $assemblyPath
+    }
     if ($LASTEXITCODE -ne 0) { throw "Roslyn artifact recovery regressions failed (exit $LASTEXITCODE; ref '$Ref')." }
 } finally {
     if (Test-Path -LiteralPath $workRoot) {
