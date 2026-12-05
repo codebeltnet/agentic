@@ -18,5 +18,8 @@
     <ProjectReference Include="../Agentic.Tooling.FakeProcess/Agentic.Tooling.FakeProcess.csproj" ReferenceOutputAssembly="false" />
     <!-- Compile the canonical GitProcess source directly so process-lifecycle regressions are covered on both Windows and Linux. -->
     <Compile Include="../../../skills/git-worktree-merge/scripts/GitProcess.cs" Link="Skills/GitProcess.cs" />
+    <!-- The deterministic dotnet-csrun logic that sample-tools.cs includes, tested in-process rather than one process per case. -->
+    <Compile Include="../../../skills/dotnet-csrun/scripts/SampleArtifacts.cs" Link="Skills/Csrun/SampleArtifacts.cs" />
+    <Compile Include="../../../skills/dotnet-csrun/scripts/EngineCache.cs" Link="Skills/Csrun/EngineCache.cs" />
   </ItemGroup>
 </Project>

@@ -122,20 +122,19 @@ internal sealed class LoopbackHttpServer : IAsyncDisposable
 /// </summary>
 internal static class BuiltSkillApp
 {
-    private static readonly SemaphoreSlim Gate = new(1, 1);
-    private static readonly Dictionary<string, string> Built = new(StringComparer.Ordinal);
+    // Each app is built once; different apps build concurrently, bounded because a file-based build is CPU and I/O heavy.
+    private static readonly SemaphoreSlim Builds = new(Math.Clamp(Environment.ProcessorCount / 2, 1, 4));
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<string>>> Built = new(StringComparer.Ordinal);
     private static readonly TempDirectory Artifacts = CreateArtifacts();
 
-    public static async Task<string> GetAsync(string relativeSource)
+    public static Task<string> GetAsync(string relativeSource) =>
+        Built.GetOrAdd(relativeSource, static key => new Lazy<Task<string>>(() => BuildAsync(key))).Value;
+
+    private static async Task<string> BuildAsync(string relativeSource)
     {
-        await Gate.WaitAsync().ConfigureAwait(false);
+        await Builds.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (Built.TryGetValue(relativeSource, out var known))
-            {
-                return known;
-            }
-
             var source = SkillScript.Path(relativeSource);
             var name = System.IO.Path.GetFileNameWithoutExtension(source);
             var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(relativeSource)))[..8];
@@ -151,15 +150,13 @@ internal static class BuiltSkillApp
                 throw new InvalidOperationException($"dotnet build {relativeSource} failed (exit {build.ExitCode}):\n{build.Stdout}\n{build.Stderr}");
             }
 
-            var assembly = Directory.EnumerateFiles(output, name + ".dll", SearchOption.AllDirectories)
+            return Directory.EnumerateFiles(output, name + ".dll", SearchOption.AllDirectories)
                 .FirstOrDefault(path => File.Exists(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path)!, name + ".runtimeconfig.json")))
                 ?? throw new FileNotFoundException($"Built assembly '{name}.dll' was not found under '{output}'.");
-            Built[relativeSource] = assembly;
-            return assembly;
         }
         finally
         {
-            Gate.Release();
+            Builds.Release();
         }
     }
 

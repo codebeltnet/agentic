@@ -8,29 +8,18 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($EnginePath -and $Docker) { throw 'Choose native EnginePath or Docker.' }
 $root = Join-Path $PSScriptRoot '../skills/dotnet-csrun'
-. (Join-Path $PSScriptRoot 'file-based-app.ps1')
-$app = Get-FileBasedAppCommand -SourcePath (Join-Path $root 'scripts/validate.cs')
-& $app.Executable @($app.ArgumentPrefix + @($root))
-if ($LASTEXITCODE -ne 0) { throw 'Skill artifact validation failed.' }
-$sampleToolsApp = Get-FileBasedAppCommand -SourcePath (Join-Path $root 'scripts/sample-tools.cs')
-$validateDll = $app.ArgumentPrefix[-1]
-$sampleToolsDll = $sampleToolsApp.ArgumentPrefix[-1]
-if ([IO.Path]::GetExtension($validateDll) -ieq '.dll' -and [IO.Path]::GetExtension($sampleToolsDll) -ieq '.dll') {
-    & dotnet run --file (Join-Path $PSScriptRoot 'tests/dotnet-csrun-tests.cs') -- $sampleToolsDll $validateDll (Resolve-Path $root).Path
-} else {
-    $work = [IO.Directory]::CreateTempSubdirectory('agentic-csrun-').FullName
-    try {
-        & dotnet build (Join-Path $root 'scripts/sample-tools.cs') --artifacts-path (Join-Path $work 'st') --nologo -v quiet | Out-Null
-        & dotnet build (Join-Path $root 'scripts/validate.cs') --artifacts-path (Join-Path $work 'val') --nologo -v quiet | Out-Null
-        $st = (Get-ChildItem (Join-Path $work 'st') -Recurse -Filter 'sample-tools.dll' | Where-Object { $_.FullName -match '[\\/]bin[\\/]' } | Select-Object -First 1).FullName
-        $vl = (Get-ChildItem (Join-Path $work 'val') -Recurse -Filter 'validate.dll' | Where-Object { $_.FullName -match '[\\/]bin[\\/]' } | Select-Object -First 1).FullName
-        & dotnet run --file (Join-Path $PSScriptRoot 'tests/dotnet-csrun-tests.cs') -- $st $vl (Resolve-Path $root).Path
-    } finally {
-        if (Test-Path -LiteralPath $work) { [IO.Directory]::Delete($work, $true) }
-    }
+# The csrun regressions are xUnit tests in the repository tooling solution: the deterministic artifact logic runs in-process,
+# and the command lines of sample-tools.cs and validate.cs (including validation of this skill tree) run as built black boxes.
+Push-Location (Join-Path $PSScriptRoot '../tooling')
+try {
+    & dotnet test --project test/Agentic.Tooling.Tests --configuration Release -- --filter-class '*.Csrun*'
+    if ($LASTEXITCODE -ne 0) { throw 'dotnet-csrun regression tests failed.' }
+} finally {
+    Pop-Location
 }
-if ($LASTEXITCODE -ne 0) { throw 'Sample artifact helper regressions failed.' }
 if (-not $EnginePath -and -not $Docker) { return }
+. (Join-Path $PSScriptRoot 'file-based-app.ps1')
+$sampleToolsApp = Get-FileBasedAppCommand -SourcePath (Join-Path $root 'scripts/sample-tools.cs')
 if ($EnginePath) { $EnginePath = (Resolve-Path $EnginePath).Path }
 function Invoke-SampleTools([string[]] $Arguments) {
     $out = & $sampleToolsApp.Executable @($sampleToolsApp.ArgumentPrefix + $Arguments)
