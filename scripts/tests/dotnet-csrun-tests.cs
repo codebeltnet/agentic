@@ -39,7 +39,7 @@ Directory.CreateDirectory(workRoot);
 void AssertTrue(bool condition, string message)
 {
     if (!condition) throw new InvalidOperationException(message);
-    checks++;
+    Interlocked.Increment(ref checks);
 }
 
 async Task<Git.Result> RunToolAsync(string appPath, params string[] toolArgs) =>
@@ -109,11 +109,13 @@ try
     AssertTrue(publishedSource.Replace("\r\n", "\n") == hostIdentity.RootElement.GetProperty("Source").GetString()!.Replace("\r\n", "\n"), "Displayed C# differs from executed standalone source.");
 
     // 3. All eval fixtures round-trip identically through pair and extract-manifest.
-    foreach (var file in Directory.EnumerateFiles(Path.Combine(root, "evals", "files"), "*.json"))
+    var fixtureFiles = Directory.EnumerateFiles(Path.Combine(root, "evals", "files"), "*.json").OrderBy(static p => p, StringComparer.Ordinal).ToArray();
+    var maxParallel = Math.Clamp(Environment.ProcessorCount, 2, 4);
+    await Parallel.ForEachAsync(fixtureFiles, new ParallelOptions { MaxDegreeOfParallelism = maxParallel, CancellationToken = stop.Token }, async (file, _) =>
     {
         var json = File.ReadAllText(file);
         using var itemDoc = JsonDocument.Parse(json);
-        if (!itemDoc.RootElement.TryGetProperty("source", out var srcProp)) continue;
+        if (!itemDoc.RootElement.TryGetProperty("source", out var srcProp)) return;
         using var pair = await PairAsync(json, "codebeltnet/csrun:10", fakeEngine);
         var expectedSha = pair.RootElement.GetProperty("ManifestSha256").GetString()!;
         foreach (var transport in new[] { "Native", "Docker" })
@@ -125,7 +127,7 @@ try
             AssertTrue(actual.RootElement.GetProperty("ManifestSha256").GetString() == expectedSha, $"Manifest semantics drifted: {Path.GetFileName(file)}");
             AssertTrue(actual.RootElement.GetProperty("Source").GetString() == srcProp.GetString(), $"Source drifted: {Path.GetFileName(file)}");
         }
-    }
+    });
 
     // 4. Special characters, canonical key ordering, sensitivity, divergence, and literal-only extraction.
     var specialSource = "using System;\r\nConsole.WriteLine(\"\"\"\r\n'@\r\n$value æøå 世界 \"C#\"\r\n\"\"\" );";
@@ -155,11 +157,12 @@ try
         AssertTrue(id.RootElement.GetProperty(property).GetString() != (property == "SourceSha256" ? baseSourceSha : baseManifestSha), message);
     }
 
-    await AssertIdentityChanges(o => o["source"] = specialSource + " ", "SourceSha256", "Changed source reused an identity.");
-    await AssertIdentityChanges(o => o["framework"] = "net11.0", "ManifestSha256", "Changed framework reused an identity.");
-    await AssertIdentityChanges(o => o["dependsOn"] = new JsonArray("xunit.v3@4.0.4"), "ManifestSha256", "Changed dependencies reused an identity.");
-    await AssertIdentityChanges(o => o["sdk"] = "Microsoft.NET.Sdk", "ManifestSha256", "Changed SDK reused an identity.");
-    await AssertIdentityChanges(o => o["frameworkReferences"] = new JsonArray(), "ManifestSha256", "Changed references reused an identity.");
+    await Task.WhenAll(
+        AssertIdentityChanges(o => o["source"] = specialSource + " ", "SourceSha256", "Changed source reused an identity."),
+        AssertIdentityChanges(o => o["framework"] = "net11.0", "ManifestSha256", "Changed framework reused an identity."),
+        AssertIdentityChanges(o => o["dependsOn"] = new JsonArray("xunit.v3@4.0.4"), "ManifestSha256", "Changed dependencies reused an identity."),
+        AssertIdentityChanges(o => o["sdk"] = "Microsoft.NET.Sdk", "ManifestSha256", "Changed SDK reused an identity."),
+        AssertIdentityChanges(o => o["frameworkReferences"] = new JsonArray(), "ManifestSha256", "Changed references reused an identity."));
 
     var consoleJson = File.ReadAllText(Path.Combine(root, "evals", "files", "console.json"));
     using var consolePair = await PairAsync(consoleJson, "codebeltnet/csrun:10", fakeEngine);
@@ -201,7 +204,7 @@ try
 
     // 5. replace-region preserves encoding, BOM, CRLF, and rejects stale regions.
     var repairOriginal = File.ReadAllText(Path.Combine(root, "evals", "files", "repair.md")).Replace("\r\n", "\n").Replace("\n", "\r\n");
-    foreach (var encoding in new Encoding[] { new UTF8Encoding(true), new UTF8Encoding(false), new UnicodeEncoding(false, true), new UnicodeEncoding(true, true) })
+    await Task.WhenAll(new Encoding[] { new UTF8Encoding(true), new UTF8Encoding(false), new UnicodeEncoding(false, true), new UnicodeEncoding(true, true) }.Select(async encoding =>
     {
         var samplePath = Path.Combine(workRoot, $"sample-{Guid.NewGuid():N}.md");
         File.WriteAllText(samplePath, repairOriginal, encoding);
@@ -218,7 +221,7 @@ try
         var stale = await RunToolAsync(sampleToolsApp, "replace-region", "--path", samplePath, "--start", start.ToString(), "--expected-source", "stale source", "--replacement-source", newText);
         AssertTrue(stale.Code != 0, "A stale repair overwrote source.");
         AssertTrue(snapshot.SequenceEqual(File.ReadAllBytes(samplePath)), "Rejected repair modified the document.");
-    }
+    }));
 
     // 6. Offline loopback HTTP tests for resolve-engine: caching, TTL, ETag 304, 403/429 fallback, tamper, bad digest, symlink/ACL checks, progress file & overlap guard.
     var enginePayloadV1 = "param([string]$ManifestJson)\n# v0.2.1\n[Console]::Write($ManifestJson)";
@@ -287,21 +290,11 @@ try
     var linkedCacheDir = Path.Combine(workRoot, "linked-cache");
     if (OperatingSystem.IsWindows())
     {
-        var psi = new ProcessStartInfo
-        {
-            FileName = ExecutableResolver.Resolve("cmd.exe"),
-            Arguments = $"/c mklink /J \"{linkedCacheDir}\" \"{cacheDir}\"",
-            WorkingDirectory = workRoot,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        using var linkProc = Process.Start(psi) ?? throw new InvalidOperationException("Could not start cmd.exe.");
-        var linkOut = await linkProc.StandardOutput.ReadToEndAsync(stop.Token);
-        var linkErr = await linkProc.StandardError.ReadToEndAsync(stop.Token);
-        await linkProc.WaitForExitAsync(stop.Token);
-        AssertTrue(linkProc.ExitCode == 0 && (File.GetAttributes(linkedCacheDir) & FileAttributes.ReparsePoint) != 0, $"Failed to create Windows junction for test: {linkOut} {linkErr}");
+        var linkStart = Git.CreateStartInfo("pwsh", workRoot, ["-NoProfile", "-NonInteractive", "-Command", "New-Item -ItemType Junction -Path $env:CSRUN_LINK_PATH -Target $env:CSRUN_LINK_TARGET | Out-Null"]);
+        linkStart.Environment["CSRUN_LINK_PATH"] = linkedCacheDir;
+        linkStart.Environment["CSRUN_LINK_TARGET"] = cacheDir;
+        var linkRes = await Git.RunProcessAsync(linkStart, stop.Token);
+        AssertTrue(linkRes.Code == 0 && (File.GetAttributes(linkedCacheDir) & FileAttributes.ReparsePoint) != 0, $"Failed to create Windows junction for test: {linkRes.Output} {linkRes.Error}");
     }
     else
     {

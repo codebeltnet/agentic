@@ -5,6 +5,9 @@
 #:property LangVersion=latest
 #:property PublishAot=false
 #:include ProgressFile.cs
+#:include GitProcess.cs
+#:include ExecutableResolver.cs
+#:include windows-owned-process.cs
 
 using System.Diagnostics;
 using System.Globalization;
@@ -616,7 +619,7 @@ async Task<ResolvedEngine> ResolveEngineAsync(
     cacheDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(cacheDirectory));
 
     progress.Phase("verifying private cache directory");
-    EnsureAndValidatePrivateCacheDirectory(cacheDirectory);
+    await EnsureAndValidatePrivateCacheDirectoryAsync(cacheDirectory, token);
 
     var scriptPath = Path.Combine(cacheDirectory, "csrun.ps1");
     var metaPath = Path.Combine(cacheDirectory, "engine.json");
@@ -647,7 +650,7 @@ async Task<ResolvedEngine> ResolveEngineAsync(
     {
         SetPrivateFilePermissions(lockPath);
         var now = DateTimeOffset.UtcNow;
-        var cached = ReadVerifiedCache(scriptPath, metaPath);
+        var cached = await ReadVerifiedCacheAsync(scriptPath, metaPath, token);
         if (cached is not null && !forceRefresh && maxAgeMinutes > 0 && (now - cached.FetchedUtc).TotalMinutes < maxAgeMinutes)
         {
             return new ResolvedEngine(cached.Path, cached.Tag, cached.Sha256, cached.FetchedUtc.ToUniversalTime().ToString("O"), "Cache");
@@ -793,9 +796,9 @@ static void WriteCacheMetadata(string cacheDirectory, string metaPath, string ta
     }
 }
 
-static CachedEngine? ReadVerifiedCache(string scriptPath, string metaPath)
+static async Task<CachedEngine?> ReadVerifiedCacheAsync(string scriptPath, string metaPath, CancellationToken token)
 {
-    if (!TestPrivateCachePath(scriptPath, isDirectory: false) || !TestPrivateCachePath(metaPath, isDirectory: false)) return null;
+    if (!await TestPrivateCachePathAsync(scriptPath, isDirectory: false, token) || !await TestPrivateCachePathAsync(metaPath, isDirectory: false, token)) return null;
     try
     {
         using var doc = JsonDocument.Parse(File.ReadAllText(metaPath));
@@ -819,14 +822,19 @@ static CachedEngine? ReadVerifiedCache(string scriptPath, string metaPath)
             DownloadUrl: root.TryGetProperty("downloadUrl", out var urlProp) ? urlProp.GetString() : null,
             FetchedUtc: fetched);
     }
+    catch (OperationCanceledException) when (token.IsCancellationRequested)
+    {
+        throw;
+    }
     catch
     {
         return null;
     }
 }
 
-static void EnsureAndValidatePrivateCacheDirectory(string cacheDirectory)
+static async Task EnsureAndValidatePrivateCacheDirectoryAsync(string cacheDirectory, CancellationToken token)
 {
+    token.ThrowIfCancellationRequested();
     if (!Directory.Exists(cacheDirectory) && !File.Exists(cacheDirectory))
     {
         if (OperatingSystem.IsWindows())
@@ -840,7 +848,7 @@ static void EnsureAndValidatePrivateCacheDirectory(string cacheDirectory)
         }
     }
 
-    if (!TestPrivateCachePath(cacheDirectory, isDirectory: true))
+    if (!await TestPrivateCachePathAsync(cacheDirectory, isDirectory: true, token))
     {
         throw new InvalidOperationException($"csrun engine cache directory failed ownership, ACL, or symlink checks: {cacheDirectory}");
     }
@@ -858,8 +866,9 @@ static void SetPrivateFilePermissions(string path)
     }
 }
 
-static bool TestPrivateCachePath(string path, bool isDirectory)
+static async Task<bool> TestPrivateCachePathAsync(string path, bool isDirectory, CancellationToken token)
 {
+    token.ThrowIfCancellationRequested();
     FileSystemInfo info = isDirectory ? new DirectoryInfo(path) : new FileInfo(path);
     if (!info.Exists) return false;
     if ((info.Attributes & FileAttributes.Directory) != 0 != isDirectory) return false;
@@ -871,7 +880,7 @@ static bool TestPrivateCachePath(string path, bool isDirectory)
         catch { return false; }
     }
 
-    return TestPrivateUnixPath(path, isDirectory);
+    return await TestPrivateUnixPathAsync(path, isDirectory, token);
 }
 
 [SupportedOSPlatform("windows")]
@@ -951,12 +960,12 @@ static bool TestPrivateWindowsAcl(string path, bool isDirectory)
     return true;
 }
 
-static bool TestPrivateUnixPath(string path, bool isDirectory)
+static async Task<bool> TestPrivateUnixPathAsync(string path, bool isDirectory, CancellationToken token)
 {
-    var uid = RunTinyCommand("id", ["-u"]);
+    var uid = await RunProbeAsync("id", ["-u"], token);
     if (string.IsNullOrWhiteSpace(uid)) return false;
     string[] statArgs = OperatingSystem.IsMacOS() ? ["-f", "%u %l %p", path] : ["-c", "%u %h %f", "--", path];
-    var meta = RunTinyCommand("stat", statArgs);
+    var meta = await RunProbeAsync("stat", statArgs, token);
     if (meta is null) return false;
     var match = Regex.Match(meta, @"\A(\d+) (\d+) ([0-9a-fA-F]+)\z");
     if (!match.Success) return false;
@@ -967,17 +976,20 @@ static bool TestPrivateUnixPath(string path, bool isDirectory)
         && (mode & 63) == 0
         && (isDirectory || ((mode & 0xF000) == 0x8000 && links == 1));
 
-    static string? RunTinyCommand(string exe, string[] args)
+    static async Task<string?> RunProbeAsync(string exe, string[] args, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
+        using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        probeCts.CancelAfter(TimeSpan.FromSeconds(5));
         try
         {
-            var psi = new ProcessStartInfo { FileName = exe, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-            foreach (var a in args) psi.ArgumentList.Add(a);
-            using var p = Process.Start(psi);
-            if (p is null) return null;
-            var outText = p.StandardOutput.ReadToEnd();
-            p.WaitForExit(5000);
-            return p.ExitCode == 0 ? outText.Trim() : null;
+            var startInfo = Git.CreateStartInfo(exe, Path.GetTempPath(), args);
+            var result = await Git.RunProcessAsync(startInfo, probeCts.Token);
+            return result.Code == 0 ? result.Output.Trim() : null;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {
