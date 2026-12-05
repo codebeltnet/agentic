@@ -3,6 +3,50 @@ using System.Reflection;
 
 internal static class ExampleQualityValidationTests
 {
+    // A call inside an interpolation hole runs; the same text anywhere else does not.
+    private static void InterpolatedStringUsage(DocfxTestHost h, Type v, Func<string, string?> codeOf)
+    {
+        foreach (var code in new[]
+                 {
+                     "Console.WriteLine($\"{Limit.Between(1, 2, 3)}\");",
+                     "Console.WriteLine($\"{Limit.Between(1, 2, 3),10:N2} pages\");",
+                     "Console.WriteLine($\"{{literal}} {Limit.Between(1, 2, 3)}\");",
+                     "Console.WriteLine($@\"C:\\{Limit.Between(1, 2, 3)}\");",
+                     "Console.WriteLine($\"{$\"{Limit.Between(1, 2, 3)}\"}\");",
+                     "Console.WriteLine($\"{(true ? Limit.Between(1, 2, 3) : 0)}\");",
+                     "Console.WriteLine($\"\"\"{Limit.Between(1, 2, 3)}\"\"\");",
+                     "Console.WriteLine($$\"\"\"\n    {{Limit.Between(1, 2, 3)}}\n    \"\"\");"
+                 })
+        {
+            h.Equal<string?>(null, codeOf(code), "counts as use: " + code);
+            h.True((bool)h.InvokeStatic(v, "HasMethodInvocation", (string)h.InvokeStatic(v, "KeepExecutableCode", code)!, "Between")!, "counts as a call: " + code);
+        }
+
+        foreach (var code in new[]
+                 {
+                     "Console.WriteLine(\"{Limit.Between(1, 2, 3)}\");",
+                     "Console.WriteLine(@\"{Limit.Between(1, 2, 3)}\");",
+                     "Console.WriteLine(\"\"\"{Limit.Between(1, 2, 3)}\"\"\");",
+                     "Console.WriteLine($\"Limit.Between(1, 2, 3)\");",
+                     "Console.WriteLine($\"{{Limit.Between(1, 2, 3)}}\");",
+                     "Console.WriteLine($$\"\"\"{Limit.Between(1, 2, 3)}\"\"\");",
+                     "Console.WriteLine($\"{\"Limit.Between(1, 2, 3)\"}\");",
+                     "Console.WriteLine($\"{1 /* Limit.Between(1, 2, 3) */}\");",
+                     "Console.WriteLine(1); // $\"{Limit.Between(1, 2, 3)}\"",
+                     "/* $\"{Limit.Between(1, 2, 3)}\" */ Console.WriteLine(1);",
+                     "/// <summary>Limit.Between(1, 2, 3)</summary>\nvoid Run() { Console.WriteLine(1); }",
+                     "Console.WriteLine($\"{DateTime.Now:'Limit.Between('}\");"
+                 })
+        {
+            h.Equal("EXAMPLE_TARGET_NOT_USED", codeOf(code), "does not count as use: " + code);
+            h.False((bool)h.InvokeStatic(v, "HasMethodInvocation", (string)h.InvokeStatic(v, "KeepExecutableCode", code)!, "Between")!, "does not count as a call: " + code);
+        }
+
+        h.Equal("EXAMPLE_TARGET_NOT_USED", codeOf("Console.WriteLine($\"{nameof(Limit)}\");"), "nameof inside a hole only names the type");
+        h.Equal("EXAMPLE_TARGET_NOT_USED", codeOf("Console.WriteLine($\"{typeof(Limit)}\");"), "typeof inside a hole only names the type");
+        h.Equal<string?>(null, codeOf("#if NET10_0_OR_GREATER\nConsole.WriteLine(Limit.Between(1, 2, 3));\n#endif"), "conditional code still counts");
+    }
+
     public static void Run(DocfxTestHost h)
     {
         var v = h.Type("DocfxExampleQualityValidator");
@@ -49,6 +93,11 @@ internal static class ExampleQualityValidationTests
         h.Contains("reflection/metadata lookup instead of a call", stagesDesc, "DescribeExtensionCandidates EXAMPLE_REFLECTION_ONLY");
         h.Contains("(valid)", stagesDesc, "DescribeExtensionCandidates valid");
         h.Contains("(EXAMPLE_PLACEHOLDER)", stagesDesc, "DescribeExtensionCandidates fallback code");
+
+        InterpolatedStringUsage(h, v, code => (string?)h.GetObj(
+            EvalQuality(
+                MakeSection("Demo.Limit", "The following program keeps a requested page size between one and one hundred.\n\n```csharp\n" + code + "\n```"),
+                MakeTarget("Demo.Limit", "Demo", typeKind, "Limit")), "Code"));
 
         // 2. NormalizeExampleStructure
         h.Equal(string.Empty, (string)h.InvokeStatic(v, "NormalizeExampleStructure", "Plain text without code")!, "empty code structure");

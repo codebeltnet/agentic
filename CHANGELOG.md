@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.0] - 2026-12-05
+
+This patch-level change applies to newly prepared Claude Code evals.
+
+### Changed
+
+- Codebelt Reference and `-Runner claude` now default to `claude-haiku-5-5` with `medium` reasoning effort.
+
 ## [0.13.3] - 2026-12-01
 
 This is a minor release that adds a Claude Code eval runner, eval prerequisite provisioning, entrypoint skill exposure, readiness probes with controlled shell environments, and Windows process-tree ownership to the evaluation harness, adds a behavioral review and repair workflow, an operation-aware behavioral review ledger, precise `--uid` scoping, per-TFM `MetadataLoadContext` isolation, consumer API discovery, and MSBuild-evaluated project metadata to `dotnet-docfx-digest`, makes Claude Code the Codebelt Reference harness, splits the DocFX validator into modules, hardens the file-based app build cache, removes the package release notes target from the `dotnet-new-app-slnx` shared build targets, and fixes DocFX default template preservation, example target-usage analysis, static-fallback version reading, xUnit attribute eligibility, skip-marker reconciliation, binary log and process output handling, global tool `PATH` registration in validation jobs, and Codex `multi_agent` probe gating, and tightens `Co-authored-by` handling in the commit and release-note skills.
@@ -930,6 +938,7 @@ This is a minor release that introduces two complementary git workflow skills, e
 
 - Improved scaffold fidelity with hidden `.bot` asset preservation, explicit UTF-8 and BOM handling, and checks aimed at preventing mojibake or incomplete generated output.
 
+[Unreleased]: https://github.com/codebeltnet/agentic/compare/v0.13.3...HEAD
 [0.13.3]: https://github.com/codebeltnet/agentic/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/codebeltnet/agentic/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/codebeltnet/agentic/compare/v0.13.0...v0.13.1

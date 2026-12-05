@@ -1,6 +1,7 @@
 #!/usr/bin/env dotnet
 #:package MSBuild.StructuredLogger@2.3.269
 #:property TargetFramework=net10.0
+#:property RollForward=Major
 #:property Nullable=enable
 #:property LangVersion=latest
 #:property PublishAot=false
@@ -32,6 +33,7 @@
 #:include docfx/ReferenceAssemblyResolution.cs
 #:include docfx/ReportModels.cs
 #:include docfx/RunActionClassification.cs
+#:include docfx/RunActionDeliverables.cs
 #:include docfx/RunActionDependencies.cs
 #:include docfx/RunActionInventory.cs
 #:include docfx/SampleValidation.cs
@@ -40,6 +42,7 @@
 #:include docfx/SymbolOwnership.cs
 #:include docfx/UidSelectors.cs
 #:include docfx/ValidationWorkspace.cs
+#:include docfx/WorkPackets.cs
 
 using System.Diagnostics;
 using System.Globalization;
@@ -308,8 +311,20 @@ internal static class DocfxValidator
 
     private static int Validate(Options options)
     {
+        if (options.WorkQueueRequested && DocfxWorkProgress.FindProgressFileConflict(options) is { } conflict)
+        {
+            Console.Error.WriteLine($"[FAILED] work-packet {conflict}");
+            return (int)ExitCode.InvalidArguments;
+        }
+
         var report = new Report { Script = ScriptId };
         var phaseTimer = new Stopwatch();
+        using var workProgress = options.WorkQueueRequested
+            ? new DocfxWorkProgress(options.Operation,
+                options.UidSelectors.Count + options.ProjectHints.Count == 0 ? "repository" : string.Join(',', options.UidSelectors.Concat(options.ProjectHints)),
+                options.QuietProgress, Console.Error, TimeSpan.FromSeconds(10), options.ProgressFilePath)
+            : null;
+        workProgress?.Report("discovering projects, pages, and API");
 
         var mode = options.BuildApiModel ? ValidationMode.BuildBackedApiModel : ValidationMode.FastMarkdown;
         report.Summary.ValidationMode = mode == ValidationMode.BuildBackedApiModel
@@ -571,6 +586,7 @@ internal static class DocfxValidator
         EnsureNamespaceProjectMap(workspace);
         var gitState = GetGitState(repoRoot, processRunner);
         ValidateInterimArtifacts(repoRoot, docfxPath, docfxWorkspace, workspace, api, gitState, report);
+        ValidateTrackedRunActionWrappers(repoRoot, docfxWorkspace, gitState, report, processRunner);
         var resumeScope = options.ResumeProjectManifestPath is null
             ? null
             : LoadResumeProjectManifest(options.ResumeProjectManifestPath, repoRoot, report);
@@ -634,7 +650,7 @@ internal static class DocfxValidator
         // Append-only packet selection status on stderr keeps the single-document JSON stdout clean
         // while still giving a live view of which project packet is active (Phase 11 heartbeats).
         var selectedPackets = packets.Where(p => p.Selected).ToList();
-        if (!options.QuietProgress)
+        if (!options.QuietProgress && !options.WorkQueueRequested)
         {
             for (var pi = 0; pi < selectedPackets.Count; pi++)
             {
@@ -694,8 +710,10 @@ internal static class DocfxValidator
         DocfxCliReport.WritePhase(options.Json, report, "required example validation", phaseTimer.Elapsed);
 
         // 8b. Expose compact consumer API candidate inventory for in-scope type targets without expanding scope.
-        var eagerCandidateInventory = scope.HasUidScope || scope.ScopeRestricted || options.RequiresBehavioralReview ||
-                                      !string.IsNullOrWhiteSpace(options.AssessmentQueuePath);
+        //     A work packet discovers candidates only for the examples it hands out.
+        var eagerCandidateInventory = !options.WorkQueueRequested &&
+                                      (scope.HasUidScope || scope.ScopeRestricted || options.RequiresBehavioralReview ||
+                                       !string.IsNullOrWhiteSpace(options.AssessmentQueuePath));
         phaseTimer.Restart();
         var discoveredTargetReports = new List<TargetConsumerApiReport>();
         if (eagerCandidateInventory)
@@ -842,12 +860,48 @@ internal static class DocfxValidator
         if (options.RequiresBehavioralReview)
         {
             phaseTimer.Restart();
-            var behavioralInventory = BuildBehavioralExampleInventory(
+            workProgress?.Report("building the example inventory");
+            var inventoryInputs = CreateBehavioralInventoryInputs(
                 workspace, docfxWorkspace, repoRoot, scope, packets, gitState,
-                options.ChangedOnly ? changedFiles : null, api, consumerApiSession);
+                options.ChangedOnly ? changedFiles : null, api, consumerApiSession, options.WorkQueueRequested);
+            var behavioralInventory = DocfxBehavioralInventory.Build(inventoryInputs);
+            DocfxRunActionDeliverables.Validate(repoRoot, docfxPath, docfxWorkspace, workspace,
+                scope, options.CsrunRequested, behavioralInventory, report);
             var ledgerScope = ToBehavioralLedgerScope(scope);
+            ResolveAutoLedgerPaths(options, repoRoot, docfxPath, ledgerScope, processRunner);
             var hasScopeSelectorErrors = report.Errors.Any(e => e.Code is "UID_SELECTOR_NOT_FOUND" or "UID_SELECTOR_AMBIGUOUS" or
                 "PROJECT_HINT_NOT_FOUND" or "PROJECT_HINT_AMBIGUOUS" or "PROJECT_MANIFEST_INVALID");
+            if (options.WorkQueueRequested && !hasScopeSelectorErrors)
+            {
+                var typeTargets = DocfxBehavioralInventory.BuildTypeTargets(inventoryInputs);
+                var workContext = new WorkPacketContext
+                {
+                    Options = options,
+                    RepoRoot = repoRoot,
+                    DocfxPath = docfxPath,
+                    Scope = ledgerScope,
+                    Inventory = behavioralInventory,
+                    EvaluateCandidates = item => DocfxBehavioralInventory.EvaluateConsumerApiCandidates(item, consumerApiSession, typeTargets),
+                    Diagnostics = report.Errors,
+                    LedgerJsonOptions = JsonOptions,
+                    ReportProgress = workProgress!.Report
+                };
+                var result = options.ConsumerApisExampleId is { } exampleId
+                    ? DocfxWorkPackets.DescribeConsumerApis(workContext, exampleId)
+                    : DocfxWorkPackets.Advance(workContext, options.BehavioralLedgerPath!);
+                Console.WriteLine(DocfxWorkPackets.Serialize(result.Response));
+                if (result.ExitCode == (int)ExitCode.Success)
+                {
+                    workProgress.Complete(result.Summary);
+                }
+                else
+                {
+                    workProgress.Fail(result.Summary, result.ExitCode);
+                }
+
+                return result.ExitCode;
+            }
+
             if (!string.IsNullOrWhiteSpace(options.InitBehavioralLedgerPath) && !hasScopeSelectorErrors)
             {
                 DocfxBehavioralLedger.Initialize(
@@ -873,6 +927,8 @@ internal static class DocfxValidator
         {
             report.Summary.Operation = options.Operation;
             report.Summary.BehaviorReviewRequired = false;
+            DocfxRunActionDeliverables.Validate(repoRoot, docfxPath, docfxWorkspace, workspace,
+                scope, csrunRequested: false, inventory: [], report);
         }
 
         report.Scope = BuildScopeReport(scope, options, packets, metadataGroups, gitState, families, repoRoot, report);
@@ -1560,10 +1616,13 @@ internal static class DocfxValidator
     private static void ValidateInterimArtifacts(string repoRoot, string docfxPath, string docfxWorkspace,
         ValidationWorkspace ws, ApiModel api, GitState gitState, Report report)
     {
+        var buildOutputDirectories = ResolveBuildOutputDestinations(docfxPath, docfxWorkspace, new Report())
+            .Where(directory => IsPathUnderDirectory(directory, repoRoot) && !IsPathUnderDirectory(docfxWorkspace, directory) && !PathsEqual(docfxWorkspace, directory))
+            .ToList();
         var candidates = gitState.Added
             .Concat(gitState.Untracked)
             .Where(candidate => !gitState.Deleted.Contains(candidate))
-            .Where(candidate => IsInterimArtifactScopeCandidate(repoRoot, docfxWorkspace, candidate))
+            .Where(candidate => IsInterimArtifactScopeCandidate(repoRoot, docfxWorkspace, buildOutputDirectories, candidate))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -1600,13 +1659,36 @@ internal static class DocfxValidator
             }
 
             report.Errors.Add(new Diagnostic("INTERIM_ARTIFACT_IN_WORKTREE", Rel(repoRoot, candidate), null,
-                "Unexpected new file in the repository working tree. dotnet-docfx-digest deliverables are limited to the managed AGENTS.md block, the active docfx.json, and DocFX-authored namespace/type Markdown that maps to real public API. Move everything else to temp/session storage or delete it before claiming completion."));
+                DocfxRunActionDeliverables.IsMaterializedOutput(docfxWorkspace, candidate)
+                    ? $"Generated run script in the repository working tree. {DocfxRunActionDeliverables.MaterializerFileName} creates these at DocFX build time. Delete the file, and ignore `/{NormalizeDocfxPath(Rel(repoRoot, DocfxRunActionDeliverables.MaterializedDirectory(docfxWorkspace)))}/`."
+                    : "Unexpected new file in the repository working tree. New files may only be documentation source: the managed AGENTS.md block, the active docfx.json, skip-compile-allowlist.json, namespace/type Markdown that maps to real public API, and run-action source (run-actions.settings.json, run-actions.manifest.json, BuildRunActions.ps1, the run-action template files, and ignore rules for run-actions/). Move every other file to temp/session storage or delete it before claiming completion, and continue independent work meanwhile."));
         }
     }
 
-    private static bool IsInterimArtifactScopeCandidate(string repoRoot, string docfxWorkspace, string candidate)
+    private static void ValidateTrackedRunActionWrappers(string repoRoot, string docfxWorkspace, GitState gitState, Report report,
+        DocfxProcessRunner processRunner)
     {
-        if (IsRepoRootTopLevelFile(repoRoot, candidate))
+        var directory = NormalizeDocfxPath(Rel(repoRoot, DocfxRunActionDeliverables.MaterializedDirectory(docfxWorkspace)));
+        var tracked = processRunner.Run("git", $"ls-files -- \"{directory}\"", repoRoot, permission: ProcessPermission.Git);
+        if (tracked.ExitCode != 0)
+        {
+            return;
+        }
+
+        // New and deleted files are already covered by the new-file check.
+        var files = tracked.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(file => Path.GetFullPath(Path.Combine(repoRoot, file)))
+            .Where(file => !gitState.Added.Contains(file) && !gitState.Deleted.Contains(file))
+            .ToList();
+        DocfxRunActionDeliverables.ValidateTrackedWrappers(repoRoot, docfxWorkspace, files, report);
+    }
+
+    private static bool IsInterimArtifactScopeCandidate(string repoRoot, string docfxWorkspace,
+        IReadOnlyCollection<string> buildOutputDirectories, string candidate)
+    {
+        if (IsRepoRootTopLevelFile(repoRoot, candidate) ||
+            DocfxRunActionDeliverables.IsMaterializedOutput(docfxWorkspace, candidate) ||
+            buildOutputDirectories.Any(directory => IsPathUnderDirectory(candidate, directory)))
         {
             return true;
         }
@@ -1625,24 +1707,10 @@ internal static class DocfxValidator
     {
         if (PathsEqual(candidate, Path.Combine(repoRoot, "AGENTS.md")) ||
             PathsEqual(candidate, docfxPath) ||
-            PathsEqual(candidate, Path.Combine(docfxWorkspace, SkipAllowlistFileName)))
+            PathsEqual(candidate, Path.Combine(docfxWorkspace, SkipAllowlistFileName)) ||
+            DocfxRunActionDeliverables.IsSource(repoRoot, docfxPath, docfxWorkspace, candidate))
         {
             return true;
-        }
-
-        // Only repositories enriched by the explicit run-action command have these deliverables.
-        // This is a path check, never generation or runtime verification on the fast path.
-        if (File.Exists(Path.Combine(docfxWorkspace, "run-actions", "index.json")) ||
-            File.Exists(Path.Combine(docfxWorkspace, "run-actions.manifest.json")))
-        {
-            var relative = Path.GetRelativePath(docfxWorkspace, candidate).Replace('\\', '/');
-            if (relative is "run-actions/index.json" or "run-actions.settings.json" or "run-actions.manifest.json" or "BuildRunActions.ps1" ||
-                Regex.IsMatch(relative, @"^run-actions/[a-f0-9]{24}/(?:native|docker)\.ps1$")) { return true; }
-            using var config = JsonDocument.Parse(File.ReadAllText(docfxPath));
-            if (config.RootElement.TryGetProperty("build", out var build) && build.TryGetProperty("template", out var templates) &&
-                templates.ValueKind == JsonValueKind.Array && templates.EnumerateArray().Any(t => t.ValueKind == JsonValueKind.String &&
-                    (PathsEqual(candidate, Path.Combine(docfxWorkspace, t.GetString()!, "public", "run-actions.js")) ||
-                     (t.GetString() == "templates/modern" && PathsEqual(candidate, Path.Combine(docfxWorkspace, "templates/modern", "public", "main.js")))))) { return true; }
         }
 
         return IsKnownNamespaceMarkdown(candidate, docfxWorkspace, ws, knownNamespaces) ||
@@ -1718,7 +1786,30 @@ internal static class DocfxValidator
     // Operation-aware behavioral review accounting and evidence ledger
     // ----------------------------------------------------------------------
 
-    private static List<BehavioralInventoryItem> BuildBehavioralExampleInventory(
+    private static void ResolveAutoLedgerPaths(Options options, string repoRoot, string docfxPath, BehavioralLedgerScope scope, DocfxProcessRunner processRunner)
+    {
+        var automatic = options.WorkQueueRequested && string.IsNullOrWhiteSpace(options.BehavioralLedgerPath);
+        if (!automatic && options.BehavioralLedgerPath != DocfxWorkPackets.AutoLedger && options.InitBehavioralLedgerPath != DocfxWorkPackets.AutoLedger)
+        {
+            return;
+        }
+
+        // Session state may live in the repository only where git already ignores an existing .bot directory.
+        var useBotDirectory = Directory.Exists(Path.Combine(repoRoot, ".bot")) &&
+            processRunner.Run("git", "check-ignore -q .bot/dotnet-docfx-digest/ledger.json", repoRoot, permission: ProcessPermission.Git).ExitCode == 0;
+        var path = DocfxWorkPackets.ResolveAutoLedgerPath(options, repoRoot, docfxPath, scope, useBotDirectory);
+        if (automatic || options.BehavioralLedgerPath == DocfxWorkPackets.AutoLedger)
+        {
+            options.BehavioralLedgerPath = path;
+        }
+
+        if (options.InitBehavioralLedgerPath == DocfxWorkPackets.AutoLedger)
+        {
+            options.InitBehavioralLedgerPath = path;
+        }
+    }
+
+    private static BehavioralInventoryInputs CreateBehavioralInventoryInputs(
         ValidationWorkspace workspace,
         string docfxWorkspace,
         string repoRoot,
@@ -1726,8 +1817,9 @@ internal static class DocfxValidator
         List<ProjectPacket> packets,
         GitState gitState,
         HashSet<string>? changedFiles,
-        ApiModel? api = null,
-        ConsumerApiDiscoverySession? consumerApiSession = null)
+        ApiModel? api,
+        ConsumerApiDiscoverySession? consumerApiSession,
+        bool deferConsumerApiCandidates)
     {
         var nsProjectPaths = workspace.NamespaceProjects.ToDictionary(
             kv => kv.Key,
@@ -1740,7 +1832,7 @@ internal static class DocfxValidator
 
         var dirtyFiles = new HashSet<string>(gitState.AllDirty, StringComparer.OrdinalIgnoreCase);
 
-        var inputs = new BehavioralInventoryInputs
+        return new BehavioralInventoryInputs
         {
             RepoRoot = repoRoot,
             DocfxWorkspace = docfxWorkspace,
@@ -1758,10 +1850,9 @@ internal static class DocfxValidator
                 return context is null ? null : (context.Project, context.Source);
             },
             ApiModel = api,
-            ConsumerApiSession = consumerApiSession
+            ConsumerApiSession = consumerApiSession,
+            DeferConsumerApiCandidates = deferConsumerApiCandidates
         };
-
-        return DocfxBehavioralInventory.Build(inputs);
     }
     // Safe structured overwrite writer: accepts an authored UID, mapping kind, prose, and C# fence,
     // validates them, preserves BOM/line-endings, and refuses to clobber dirty paths it does not own.
@@ -2021,6 +2112,7 @@ internal static class DocfxValidator
     private static int Emit(Options options, Report report, DocfxProcessRunner processRunner, ExitCode code, string consoleMessage)
     {
         DocfxCompletionEvaluator.Evaluate(options, report, code);
+        report.NextAction = DocfxNextAction.Describe(options, report, code);
         DocfxAssessmentQueueWriter.WriteIfRequested(options, report);
 
         // Capture the process tally on every exit path so the result always proves whether the
@@ -2035,6 +2127,7 @@ internal static class DocfxValidator
             ["git"] = processCounts.GetValueOrDefault("git")
         };
 
+        DocfxCliReport.BoundOutput(options, report);
         DocfxCliReport.Write(report, options.Json, ScriptId, consoleMessage, JsonOptions);
 
         return (int)code;

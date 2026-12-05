@@ -2,6 +2,53 @@ using System.Text.Json;
 
 internal static class DocfxCliReport
 {
+    private const int MaxExamplesPerBehavioralCode = 10;
+    private const int MaxConsumerApiCandidates = 100;
+    private const int MaxPacketPaths = 200;
+
+    // A repository-wide report repeats what the ledger and the project manifest already hold. Printing all of
+    // it overflows an agent's context before the first example is reviewed, so the output names the source instead.
+    // Every count in the summary is computed before this runs and stays complete.
+    public static void BoundOutput(Options options, Report report)
+    {
+        var omitted = new List<string>();
+        var excess = report.Errors
+            .Where(e => e.Code.StartsWith("BEHAVIORAL_", StringComparison.Ordinal))
+            .GroupBy(e => e.Code, StringComparer.Ordinal)
+            .SelectMany(g => g.Skip(MaxExamplesPerBehavioralCode))
+            .ToHashSet();
+        if (excess.Count > 0)
+        {
+            report.Errors.RemoveAll(excess.Contains);
+            omitted.Add($"errors: {excess.Count} further behavioral review diagnostic(s), counted in summary.remainingDiagnosticsByCode. Get them as work with nextAction.command.");
+        }
+
+        var candidates = report.ConsumerApiCandidates?.Sum(c => c.Candidates.Count) ?? 0;
+        if (candidates > MaxConsumerApiCandidates && (options.RequiresBehavioralReview || report.ConsumerApiCandidates!.Count > 1))
+        {
+            report.ConsumerApiCandidates = null;
+            omitted.Add($"consumerApiCandidates: {candidates} candidate(s). List the ones of one example with --consumer-apis <uid#ordinal>.");
+        }
+
+        if (report.Scope is { } scope)
+        {
+            var trimmed = scope.Packets.Where(p => scope.Mode == "full" || scope.ScopeKind == "uid" || !p.Selected).ToList();
+            var paths = trimmed.Sum(p => p.OverwritePaths.Count + p.ReviewPaths.Count);
+            if (paths > MaxPacketPaths)
+            {
+                foreach (var packet in trimmed)
+                {
+                    packet.OverwritePaths = [];
+                    packet.ReviewPaths = [];
+                }
+
+                omitted.Add($"scope.packets: {paths} overwrite and review path(s). Pass --project-manifest <path> to write them to a file.");
+            }
+        }
+
+        report.OmittedFromOutput = omitted.Count > 0 ? omitted : null;
+    }
+
     public static void WritePhase(bool json, Report report, string name, TimeSpan elapsed, string? detail = null)
     {
         report.Summary.Phases.Add(new PhaseTiming(name, Math.Round(elapsed.TotalSeconds, 2), detail));
@@ -99,6 +146,16 @@ internal static class DocfxCliReport
                         "  [completion] INCOMPLETE: treat every remaining diagnostic as repair work. " +
                         "Diagnostic age or volume is not a blocker and does not justify stopping after a partial digest.");
                 }
+            }
+
+            foreach (var line in report.OmittedFromOutput ?? [])
+            {
+                Console.WriteLine($"  [omitted] {line}");
+            }
+
+            if (report.NextAction is { } next)
+            {
+                Console.WriteLine($"  [next] {next.State}: {next.Instruction}{(next.Command is null ? string.Empty : $" {next.Command}")}");
             }
         }
     }

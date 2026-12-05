@@ -1,0 +1,469 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using Agentic.Tooling.Diagnostics;
+using Agentic.Tooling.Execution;
+
+namespace Agentic.Tooling.Validation;
+
+internal sealed class ValidateLocalOptions
+{
+    public int MaxConcurrency { get; init; } = Environment.ProcessorCount;
+
+    public int TimeoutSeconds { get; init; } = 900;
+
+    public int DeadlineSeconds { get; init; }
+
+    public string? OutputRoot { get; init; }
+
+    public string? WorkflowPath { get; init; }
+
+    public string? RepositoryRoot { get; init; }
+
+    public string? ProgressFile { get; init; }
+
+    public bool ListSuites { get; init; }
+
+    public bool Json { get; init; }
+
+    public bool Quiet { get; init; }
+
+    public bool NoHeartbeat { get; init; }
+
+    public int HeartbeatSeconds { get; init; } = (int)ProgressWriter.DefaultHeartbeatInterval.TotalSeconds;
+
+    internal string PwshExecutable { get; init; } = "pwsh";
+}
+
+/// <summary>One row of <c>summary.json</c> (schema <c>codebeltnet/agentic/local-validation/1</c>).</summary>
+internal sealed record SuiteResult(
+    string Name, string Script, string Suite, string Status, int? ExitCode, double Seconds, string? Log, bool Verified, IReadOnlyList<string> Details);
+
+/// <summary>
+/// Runs the complete deterministic CI validation matrix locally: one process per suite, bounded concurrency, per-suite
+/// timeouts and a run deadline that kill whole process trees, terminal-marker verification, a per-suite log and an
+/// atomically written <c>summary.json</c>. Progress and heartbeats go to stderr and to a progress file; stdout receives
+/// only the summary path, or the summary itself with <c>--json</c>.
+/// </summary>
+internal static class ValidateLocalCommand
+{
+    public const string SummarySchema = "codebeltnet/agentic/local-validation/1";
+
+    private static readonly JsonSerializerOptions SummaryJson = new() { WriteIndented = true };
+
+    public static async Task<int> RunAsync(ValidateLocalOptions options, TextWriter stdout, TextWriter stderr, CancellationToken cancellationToken)
+    {
+        var repositoryRoot = ResolveRepositoryRoot(options.RepositoryRoot);
+        var workflow = Path.GetFullPath(options.WorkflowPath ?? Path.Combine(repositoryRoot, ".github", "workflows", "validate-skill-templates.yml"));
+        IReadOnlyList<SuiteEntry> matrix;
+        string outputRoot;
+        try
+        {
+            matrix = SuiteMatrix.Load(workflow);
+            if (options.ListSuites)
+            {
+                foreach (var entry in matrix)
+                {
+                    stdout.WriteLine($"{entry.Name} -> {entry.Script} -Suite {entry.Suite}");
+                }
+
+                return 0;
+            }
+
+            var missing = matrix.Where(entry => !File.Exists(Path.Combine(repositoryRoot, entry.Script))).Select(entry => entry.Script).ToArray();
+            if (missing.Length > 0)
+            {
+                throw new ValidationSetupException($"Validation workflow references missing script(s): {string.Join(", ", missing)}.");
+            }
+
+            outputRoot = OutputRootGuard.Resolve(repositoryRoot, options.OutputRoot ?? Path.Combine(repositoryRoot, ".bot", "validation-workspace"));
+        }
+        catch (ValidationSetupException exception)
+        {
+            stderr.WriteLine($"[FAILED] validate-local | {exception.Message}");
+            return 1;
+        }
+
+        var logRoot = Path.Combine(outputRoot, DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(logRoot);
+        var activeLimit = Math.Max(1, Math.Min(options.MaxConcurrency, matrix.Count));
+        var progress = new ProgressWriter(stderr, "validate-local", options.Quiet, !options.NoHeartbeat, TimeSpan.FromSeconds(options.HeartbeatSeconds));
+        var progressFile = new ProgressFile(options.ProgressFile ?? Path.Combine(outputRoot, "progress.json"), "validate-local", progress.HeartbeatInterval, progress.Warning);
+        var run = new MatrixRun(matrix, repositoryRoot, logRoot, options.TimeoutSeconds, options.PwshExecutable, progress, progressFile);
+
+        progress.Start($"{matrix.Count} CI-matrix suites | concurrency: {activeLimit} | per-suite timeout: {Describe(options.TimeoutSeconds)} | logs: {logRoot} | progress file: {progressFile.Path}");
+        run.Publish("started");
+
+        var startedUtc = DateTime.UtcNow;
+        var clock = Stopwatch.StartNew();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (options.DeadlineSeconds > 0)
+        {
+            stop.CancelAfter(TimeSpan.FromSeconds(options.DeadlineSeconds));
+        }
+
+        using var heartbeatStop = new CancellationTokenSource();
+        var heartbeat = progress.HeartbeatUntilCancelledAsync(run.DescribeLiveness, heartbeatStop.Token);
+        var heartbeatFile = run.RefreshProgressFileAsync(progress.HeartbeatInterval, heartbeatStop.Token);
+
+        var pending = new Queue<SuiteEntry>(matrix);
+        var running = new List<Task<SuiteResult>>();
+        try
+        {
+            while (pending.Count > 0 || running.Count > 0)
+            {
+                while (pending.Count > 0 && running.Count < activeLimit && !stop.IsCancellationRequested)
+                {
+                    running.Add(run.RunSuiteAsync(pending.Dequeue(), stop.Token));
+                }
+
+                if (running.Count == 0)
+                {
+                    break;
+                }
+
+                var finished = await Task.WhenAny(running).ConfigureAwait(false);
+                running.Remove(finished);
+                run.Record(await finished.ConfigureAwait(false));
+            }
+        }
+        finally
+        {
+            if (running.Count > 0)
+            {
+                await stop.CancelAsync().ConfigureAwait(false);
+                try
+                {
+                    await Task.WhenAll(running).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Every started suite has now terminated and drained; let the original failure propagate.
+                }
+            }
+
+            await heartbeatStop.CancelAsync().ConfigureAwait(false);
+            await Task.WhenAll(heartbeat, heartbeatFile).ConfigureAwait(false);
+        }
+
+        var interrupted = stop.IsCancellationRequested;
+        if (interrupted)
+        {
+            progress.Warning(cancellationToken.IsCancellationRequested
+                ? "cancelled; running suites were stopped and their process trees terminated"
+                : $"run deadline of {options.DeadlineSeconds}s reached; running suites were stopped and their process trees terminated");
+        }
+
+        foreach (var entry in pending)
+        {
+            run.Record(new SuiteResult(entry.Name, entry.Script, entry.Suite, "NOT RUN", null, 0, null, false, ["suite did not start"]));
+        }
+
+        var results = run.Results.OrderBy(result => result.Name, StringComparer.Ordinal).ToArray();
+        var passed = results.Count(result => result.Status == "PASS");
+        var failed = results.Count(result => result.Status == "FAIL");
+        var timedOut = results.Count(result => result.Status == "TIMEOUT");
+        var notRun = results.Count(result => result.Status == "NOT RUN");
+        var other = results.Count(result => result.Status is not ("PASS" or "FAIL" or "TIMEOUT"));
+        var summary = new
+        {
+            Schema = SummarySchema,
+            StartedUtc = startedUtc.ToString("o", CultureInfo.InvariantCulture),
+            ElapsedSeconds = Math.Round(clock.Elapsed.TotalSeconds, 2),
+            RepositoryRoot = repositoryRoot,
+            Workflow = workflow,
+            MaxConcurrency = activeLimit,
+            PerSuiteTimeoutSeconds = options.TimeoutSeconds,
+            options.DeadlineSeconds,
+            Interrupted = interrupted,
+            Coverage = new
+            {
+                Expected = matrix.Count,
+                Executed = results.Length - notRun,
+                Passed = passed,
+                Failed = failed,
+                TimedOut = timedOut,
+                NotRun = notRun,
+                Verified = results.Count(result => result.Status == "PASS" && result.Verified) == matrix.Count,
+            },
+            Results = results,
+        };
+
+        var summaryPath = Path.Combine(logRoot, "summary.json");
+        var summaryText = JsonSerializer.Serialize(summary, SummaryJson);
+        AtomicFile.WriteAllText(summaryPath, summaryText);
+
+        var unsuccessful = passed != matrix.Count || failed > 0 || timedOut > 0 || other > 0;
+        var outcome = $"Passed: {passed}  Failed: {failed}  Timed out: {timedOut}  Not run: {notRun} | summary: {summaryPath}";
+        var counts = new ProgressCounts(matrix.Count, results.Length - notRun, failed + timedOut + (other - notRun), 0, notRun);
+        var terminalState = interrupted && cancellationToken.IsCancellationRequested ? "cancelled" : interrupted || unsuccessful ? "failed" : "succeeded";
+        progressFile.Terminal(terminalState, counts, outcome, new { exitCode = interrupted || unsuccessful ? 1 : 0, summary = summaryPath, passed, failed, timedOut, notRun });
+        if (interrupted || unsuccessful)
+        {
+            progress.Failed(outcome);
+        }
+        else
+        {
+            progress.Complete(outcome);
+        }
+
+        stdout.WriteLine(options.Json ? summaryText : summaryPath);
+        return interrupted || unsuccessful ? 1 : 0;
+    }
+
+    private static string Describe(int seconds) => seconds > 0 ? seconds.ToString(CultureInfo.InvariantCulture) + "s" : "none";
+
+    private static string ResolveRepositoryRoot(string? explicitRoot)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitRoot))
+        {
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(explicitRoot));
+        }
+
+        for (var directory = new DirectoryInfo(Directory.GetCurrentDirectory()); directory is not null; directory = directory.Parent)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, ".github", "workflows", "validate-skill-templates.yml")))
+            {
+                return directory.FullName;
+            }
+        }
+
+        throw new ValidationSetupException("Run from inside the repository or pass --repository-root.");
+    }
+
+    /// <summary>Shared state of one matrix run: completed results, live suites, and progress reporting.</summary>
+    private sealed class MatrixRun(
+        IReadOnlyList<SuiteEntry> matrix, string repositoryRoot, string logRoot, int timeoutSeconds, string pwshExecutable, ProgressWriter progress, ProgressFile progressFile)
+    {
+        private readonly Lock gate = new();
+        private readonly List<SuiteResult> results = [];
+        private readonly Dictionary<string, LiveSuite> live = new(StringComparer.Ordinal);
+
+        public IReadOnlyList<SuiteResult> Results
+        {
+            get
+            {
+                lock (gate)
+                {
+                    return results.ToArray();
+                }
+            }
+        }
+
+        public async Task<SuiteResult> RunSuiteAsync(SuiteEntry entry, CancellationToken stop)
+        {
+            var logPath = Path.Combine(logRoot, entry.Name + ".log");
+            var suite = new LiveSuite();
+            lock (gate)
+            {
+                live[entry.Name] = suite;
+            }
+
+            try
+            {
+                progress.Progress($"{Completed()}/{matrix.Count} completed | started {entry.Name} ({entry.Script} -Suite {entry.Suite})");
+                Publish($"started {entry.Name}");
+
+                var arguments = new List<string> { "-NoProfile", "-NonInteractive", "-File", Path.Combine(repositoryRoot, entry.Script), "-Suite", entry.Suite };
+                if (entry.Suite == "Docfx")
+                {
+                    arguments.Add("-Full");
+                }
+
+                ChildProcessOutcome outcome;
+                await using (var log = new StreamWriter(logPath, append: false, new UTF8Encoding(false)) { AutoFlush = true })
+                {
+                    var logGate = new Lock();
+                    outcome = await ChildProcess.RunAsync(
+                        new ChildProcessRequest(pwshExecutable, arguments, repositoryRoot, Timeout: timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : null),
+                        (line, _) =>
+                        {
+                            lock (logGate)
+                            {
+                                log.WriteLine(line);
+                            }
+
+                            suite.Touch();
+                        },
+                        onStarted: null,
+                        stop).ConfigureAwait(false);
+                }
+
+                var status = outcome.Cancelled ? "ABORTED" : outcome.TimedOut ? "TIMEOUT" : outcome.ExitCode != 0 ? "FAIL" : "PASS";
+                var (verified, verificationDetails) = SuiteLogVerifier.Verify(entry.Script, File.ReadAllText(logPath, Encoding.UTF8));
+                var details = verificationDetails.ToList();
+                if (outcome.LingeringProcesses)
+                {
+                    details.Add(outcome.Ownership == ChildProcess.WindowsOwnership
+                        ? "descendant processes outlived the suite and were terminated with its job"
+                        : "descendant processes outlived the suite and still held its output pipes");
+                }
+
+                if (status == "PASS" && !verified)
+                {
+                    status = "FAIL";
+                }
+
+                return new SuiteResult(entry.Name, entry.Script, entry.Suite, status, outcome.ExitCode, Math.Round(outcome.Elapsed.TotalSeconds, 2), logPath, verified, details);
+            }
+            catch (Exception exception)
+            {
+                return new SuiteResult(
+                    entry.Name,
+                    entry.Script,
+                    entry.Suite,
+                    "FAIL",
+                    null,
+                    Math.Round(suite.Elapsed.TotalSeconds, 2),
+                    File.Exists(logPath) ? logPath : null,
+                    false,
+                    [$"suite execution error: {exception.Message}"]);
+            }
+            finally
+            {
+                lock (gate)
+                {
+                    live.Remove(entry.Name);
+                }
+            }
+        }
+
+        public void Record(SuiteResult result)
+        {
+            int completed, failed;
+            lock (gate)
+            {
+                results.Add(result);
+                completed = results.Count(r => r.Status != "NOT RUN");
+                failed = results.Count(r => r.Status is not ("PASS" or "NOT RUN"));
+            }
+
+            if (result.Status == "NOT RUN")
+            {
+                return;
+            }
+
+            var exit = result.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? "none";
+            var detail = result.Details.Count > 0 ? " | " + string.Join("; ", result.Details) : string.Empty;
+            progress.Progress($"{completed}/{matrix.Count} completed | {failed} failed | {result.Name} {result.Status} ({result.Seconds:0.0}s, exit {exit}){detail}");
+            Publish($"{result.Name} {result.Status}");
+        }
+
+        public string DescribeLiveness()
+        {
+            var active = Active();
+            var names = string.Join(", ", active.Select(work => $"{work.Name} {ProgressWriter.FormatElapsed(TimeSpan.FromSeconds(work.ElapsedSeconds))}"));
+            return $"{Completed()}/{matrix.Count} completed | {active.Count} running: {names} | liveness only, not progress";
+        }
+
+        public void Publish(string lastEvent)
+        {
+            var active = Active();
+            int completed, failed;
+            lock (gate)
+            {
+                completed = results.Count(r => r.Status != "NOT RUN");
+                failed = results.Count(r => r.Status is not ("PASS" or "NOT RUN"));
+            }
+
+            progressFile.Running(new ProgressCounts(matrix.Count, completed, failed, active.Count, matrix.Count - completed - active.Count), active, lastEvent);
+        }
+
+        public async Task RefreshProgressFileAsync(TimeSpan interval, CancellationToken cancellationToken)
+        {
+            using var timer = new PeriodicTimer(interval);
+            try
+            {
+                while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    Publish("heartbeat");
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+            }
+        }
+
+        private int Completed()
+        {
+            lock (gate)
+            {
+                return results.Count(r => r.Status != "NOT RUN");
+            }
+        }
+
+        private List<ActiveWork> Active()
+        {
+            lock (gate)
+            {
+                return live.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                    .Select(pair => new ActiveWork(pair.Key, Math.Round(pair.Value.Elapsed.TotalSeconds, 1), Math.Round(pair.Value.SinceLastOutput.TotalSeconds, 1)))
+                    .ToList();
+            }
+        }
+    }
+
+    private sealed class LiveSuite
+    {
+        private readonly Stopwatch clock = Stopwatch.StartNew();
+        private long lastOutputTicks;
+
+        public TimeSpan Elapsed => clock.Elapsed;
+
+        public TimeSpan SinceLastOutput => clock.Elapsed - TimeSpan.FromTicks(Interlocked.Read(ref lastOutputTicks));
+
+        public void Touch() => Interlocked.Exchange(ref lastOutputTicks, clock.Elapsed.Ticks);
+    }
+}
+
+/// <summary>Validation output inside the repository must stay under the git-ignored <c>.bot/</c> directory.</summary>
+internal static class OutputRootGuard
+{
+    public static string Resolve(string repositoryRoot, string candidate)
+    {
+        var full = Path.GetFullPath(candidate);
+        var repository = Path.TrimEndingDirectorySeparator(Path.GetFullPath(repositoryRoot));
+        var comparison = StringComparison.OrdinalIgnoreCase;
+        var separator = Path.DirectorySeparatorChar;
+        if (!(full.Equals(repository, comparison) || full.StartsWith(repository + separator, comparison)))
+        {
+            return full;
+        }
+
+        var bot = Path.Combine(repository, ".bot");
+        if (!(full.Equals(bot, comparison) || full.StartsWith(bot + separator, comparison)))
+        {
+            throw new ValidationSetupException($"Validation output inside the repository must stay under '{bot}' (got '{full}').");
+        }
+
+        if (Directory.Exists(Path.Combine(repository, ".git")) || File.Exists(Path.Combine(repository, ".git")))
+        {
+            using var git = Process.Start(new ProcessStartInfo(ExecutableResolver.Resolve("git"))
+            {
+                ArgumentList = { "-C", repository, "check-ignore", "-q", "--", full },
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            })!;
+            git.WaitForExit();
+            if (git.ExitCode != 0)
+            {
+                throw new ValidationSetupException($"Refusing to write validation output to '{full}' because git does not ignore it. Restore the '.bot/*' ignore rule before writing validation logs there.");
+            }
+        }
+
+        return full;
+    }
+}
+
+/// <summary>Writes a file through a temporary sibling and a rename, so readers never observe a partial file.</summary>
+internal static class AtomicFile
+{
+    public static void WriteAllText(string path, string content)
+    {
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        File.WriteAllText(temporary, content, new UTF8Encoding(false));
+        File.Move(temporary, path, overwrite: true);
+    }
+}

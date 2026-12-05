@@ -11,7 +11,7 @@ jobs:
   validate:
     name: Validate (${{ matrix.name }})
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.name == 'docfx' && 15 || 5 }}
+    timeout-minutes: ${{ matrix.name == 'docfx' && 15 || 10 }}
     strategy:
       fail-fast: false
       max-parallel: 14
@@ -21,6 +21,7 @@ jobs:
           - { name: pr, script: scripts/validate-skill-templates.ps1, suite: Pr }
           - { name: preparation, script: scripts/validate-skill-templates.ps1, suite: Preparation }
           - { name: runners, script: scripts/validate-skill-templates.ps1, suite: Runners }
+          - { name: claude-runner, script: scripts/validate-skill-templates.ps1, suite: ClaudeRunner }
           - { name: docfx, script: scripts/validate-skill-templates.ps1, suite: Docfx }
           - { name: protocol, script: scripts/eval-runners/tests/test-runner-conformance.ps1, suite: Protocol }
           - { name: codex-cli, script: scripts/eval-runners/tests/test-runner-conformance.ps1, suite: CodexCli }
@@ -30,19 +31,21 @@ jobs:
           - { name: integrity-grading, script: scripts/eval-runners/tests/test-integrity-finalization.ps1, suite: Grading }
           - { name: integrity-application, script: scripts/eval-runners/tests/test-integrity-finalization.ps1, suite: Application }
           - { name: integrity-finalization, script: scripts/eval-runners/tests/test-integrity-finalization.ps1, suite: Finalization }
+          - { name: tooling, script: scripts/validate-skill-templates.ps1, suite: Tooling }
+          - { name: worktrees, script: scripts/validate-skill-templates.ps1, suite: Worktrees }
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Install .NET LTS and STS SDKs
-        if: matrix.name == 'templates' || matrix.name == 'runners' || matrix.name == 'docfx'
+        if: matrix.name == 'templates' || matrix.name == 'pr' || matrix.name == 'runners' || matrix.name == 'claude-runner' || matrix.name == 'docfx' || matrix.name == 'tooling' || matrix.name == 'worktrees'
         uses: codebeltnet/install-dotnet@v3
         with:
           versionPrecision: 'patch'
 
       - name: Verify .NET SDK selection
-        if: matrix.name == 'templates' || matrix.name == 'runners' || matrix.name == 'docfx'
+        if: matrix.name == 'templates' || matrix.name == 'pr' || matrix.name == 'runners' || matrix.name == 'claude-runner' || matrix.name == 'docfx' || matrix.name == 'tooling' || matrix.name == 'worktrees'
         shell: pwsh
         run: |
           dotnet --list-sdks
@@ -62,7 +65,7 @@ jobs:
           docfx --version
 
       - name: Install Anthropic skill-creator eval assets
-        if: matrix.name == 'preparation' || matrix.name == 'runners'
+        if: matrix.name == 'preparation' || matrix.name == 'runners' || matrix.name == 'claude-runner'
         shell: pwsh
         run: |
           $sourceRoot = Join-Path $env:RUNNER_TEMP 'anthropic-skills'

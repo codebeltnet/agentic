@@ -1,6 +1,6 @@
 # Documentation
 
-Load for public API documentation, README files, architecture documentation, guides, release notes, examples, and DocFX.
+Load for public API documentation, README files, architecture documentation, guides, release notes, examples, and DocFX. Also load before adding a documentation file or directory, or persisting a plan, PRD, investigation, audit, or handover record.
 
 **Documentation is part of the product.** Wrong documentation is worse than none, because it is trusted.
 
@@ -32,6 +32,25 @@ Documentation must be:
 - A README should orient a newcomer: what it is, why they would use it, how to install, and a quick start that works.
 - Guides should follow a real task end to end.
 - Release notes should state what changed and, critically, **what consumers must do** - especially for breaking changes.
+
+## Minimal repository documentation
+
+Prefer a minimal, consistent documentation structure that grows organically with demonstrated consumer and maintainer needs. Every extra file is another place that can go stale, so let the repository earn its complexity.
+
+| File | Role |
+|------|------|
+| `README.md` | Primary consumer-facing documentation |
+| `AGENTS.md` | Authoritative source of repository-specific engineering guidance and agent governance |
+| `CHANGELOG.md` | Meaningful release history |
+| `LICENSE` | Licensing terms |
+| Anything else | Introduced only when a concrete need warrants its existence |
+
+- DO prefer extending existing documentation over creating new files. Avoid fragmentation, duplication, and speculative documentation structures.
+- DO NOT introduce a `docs/` directory, architectural decision record hierarchy, design documentation framework, release-specific documentation hierarchy, or similar structure by default.
+- DO keep temporary engineering artifacts in an ignored `.bot/` workspace or an appropriate external temporary location. These include PRDs, implementation plans, migration ledgers, architectural explorations, investigations, raw measurements, audit reports, and agent handover records. Confirm that Git ignores `.bot/` before writing there; otherwise use the external location.
+- DO NOT commit an artifact because a later agent session needs it. Persistence across agent sessions does not imply persistence in source control.
+- When existing documentation becomes insufficient, explain the concrete need and recommend an appropriate extension. Obtain maintainer approval before introducing a new documentation hierarchy. An explicit maintainer request for that hierarchy is approval for the requested scope.
+- Respect established documentation structures in existing repositories. DO NOT remove intentional documentation, published documentation sources, or consumer-facing assets without explicit authorization. This default is not a reason to migrate or tidy a structure the repository already chose.
 
 ## Consistency
 

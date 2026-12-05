@@ -88,15 +88,18 @@ try {
         # terminal evidence; a status/path match alone cannot prove that the
         # canonical result reflects the current raw file. The one-arm bridge
         # preserves existing grading while revalidating hashes and provenance.
-        # A child script scope isolates each arm's variables and helpers while
-        # reusing the runtime. This is deterministic validation, not a worker
-        # session: every arm still checks the complete freeze and provenance.
+        # The complete freeze was verified once above, in this runtime, and the
+        # one-arm bridge only writes canonical results, which the freeze does not
+        # cover. Each arm still validates its own run contract, raw hashes,
+        # artifact provenance, and grading preservation. This is deterministic
+        # validation, not a worker session.
         try {
             $null = & $oneArmBridge `
                 -Run $record.RunManifestPath `
                 -ExecutionResult $record.ExecutionResultPath `
                 -Result $record.ResultPath `
-                -RequireNativeDelegation:$effectiveRequireNativeDelegation -AsObject
+                -RequireNativeDelegation:$effectiveRequireNativeDelegation `
+                -VerifiedFreeze $freezeValidation -AsObject
         } catch {
             throw "$($record.EvalName)/$($record.Configuration) bridge failed for manifest paths run='$($record.RunManifestRelative)', execution='$($record.ExecutionResultRelative)', result='$($record.ResultRelative)': $($_.Exception.Message)"
         }

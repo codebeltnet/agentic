@@ -97,6 +97,15 @@ try {
 
     if ($Command -eq 'preflight') {
         Write-FixtureEvent -Kind 'preflight'
+        if (Test-JsonProperty -Object $inputs.Run.Contract -Name 'prerequisites') {
+            $readiness = @(Invoke-EvalProjectedReadiness -Run $inputs.Run)
+            $reasons = [System.Collections.Generic.List[string]]::new()
+            Add-EvalReadinessFailureReasons -Readiness $readiness -Reasons $reasons
+            $preflight = New-PreflightDocument -Descriptor $descriptor -Profile $inputs.Profile -Run $inputs.Run -Compatible ($reasons.Count -eq 0) -Reasons @($reasons)
+            $preflight.readiness = $readiness
+            Write-RunnerJson -Value $preflight -AsOutput
+            exit 0
+        }
         if (Test-Path -LiteralPath (Join-Path $inputs.Run.HomeDirectoryPath 'preflight-incompatible') -PathType Leaf) {
             $preflightCapabilities = [ordered]@{}
             foreach ($capabilityName in @(Get-JsonPropertyNames -Object $descriptor.capabilities)) { $preflightCapabilities[$capabilityName] = [string](Get-JsonProperty -Object $descriptor.capabilities -Name $capabilityName) }

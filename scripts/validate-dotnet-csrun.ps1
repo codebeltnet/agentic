@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 [CmdletBinding()]
 param(
     [string] $EnginePath,
@@ -8,15 +8,32 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($EnginePath -and $Docker) { throw 'Choose native EnginePath or Docker.' }
 $root = Join-Path $PSScriptRoot '../skills/dotnet-csrun'
-. (Join-Path $PSScriptRoot 'file-based-app.ps1')
-$app = Get-FileBasedAppCommand -SourcePath (Join-Path $root 'scripts/validate.cs')
-& $app.Executable @($app.ArgumentPrefix + @($root))
-if ($LASTEXITCODE -ne 0) { throw 'Skill artifact validation failed.' }
-& pwsh -NoProfile -NonInteractive -File (Join-Path $root 'scripts/test-sample-tools.ps1')
-if ($LASTEXITCODE -ne 0) { throw 'Sample artifact helper regressions failed.' }
+# The csrun regressions are xUnit tests in the repository tooling solution: the deterministic artifact logic runs in-process,
+# and the command lines of sample-tools.cs and validate.cs (including validation of this skill tree) run as built black boxes.
+Push-Location (Join-Path $PSScriptRoot '../tooling')
+try {
+    & dotnet test --project test/Agentic.Tooling.Tests --configuration Release -- --filter-class '*.Csrun*'
+    if ($LASTEXITCODE -ne 0) { throw 'dotnet-csrun regression tests failed.' }
+} finally {
+    Pop-Location
+}
 if (-not $EnginePath -and -not $Docker) { return }
+. (Join-Path $PSScriptRoot 'file-based-app.ps1')
+$sampleToolsApp = Get-FileBasedAppCommand -SourcePath (Join-Path $root 'scripts/sample-tools.cs')
 if ($EnginePath) { $EnginePath = (Resolve-Path $EnginePath).Path }
-. (Join-Path $root 'scripts/sample-tools.ps1')
+function Invoke-SampleTools([string[]] $Arguments) {
+    $out = & $sampleToolsApp.Executable @($sampleToolsApp.ArgumentPrefix + $Arguments)
+    if ($LASTEXITCODE -ne 0) { throw "sample-tools $($Arguments[0]) failed with exit code $LASTEXITCODE." }
+    return ($out -join "`n")
+}
+function New-CsrunExecutionPair([string] $ManifestJson, [string] $Image, [string] $EnginePath) {
+    $argsList = @('pair', '--manifest-json', $ManifestJson, '--image', $Image, '--quiet', '--no-heartbeat')
+    if ($EnginePath) { $argsList += @('--engine-path', $EnginePath) }
+    return (Invoke-SampleTools $argsList) | ConvertFrom-Json
+}
+function Set-CsrunSourceRegion([string] $Path, [int] $Start, [string] $ExpectedSource, [string] $ReplacementSource) {
+    $null = Invoke-SampleTools @('replace-region', '--path', $Path, '--start', [string]$Start, '--expected-source', $ExpectedSource, '--replacement-source', $ReplacementSource, '--quiet', '--no-heartbeat')
+}
 $evidence = Join-Path ([IO.Path]::GetTempPath()) ('dotnet-csrun-evidence-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $evidence | Out-Null
 $OutputEncoding = [Text.UTF8Encoding]::new($false)

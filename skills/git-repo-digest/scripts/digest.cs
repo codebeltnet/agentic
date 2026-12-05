@@ -1,8 +1,15 @@
+#!/usr/bin/env dotnet
 #:property TargetFramework=net10.0
+#:property RollForward=Major
 #:property Nullable=enable
 #:property LangVersion=latest
 #:property PublishAot=false
+#:include ExecutableResolver.cs
+#:include GitProcess.cs
+#:include ProgressFile.cs
+#:include windows-owned-process.cs
 
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
@@ -10,6 +17,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Agentic.Tooling.Diagnostics;
+using Agentic.Tooling.Execution;
 
 return await DigestScript.RunAsync(args);
 
@@ -31,6 +40,7 @@ internal static class DigestScript
     private const int DefaultExampleValidationParallelism = 2;
 
     private static readonly TimeSpan DefaultProcessTimeout = TimeSpan.FromMinutes(5);
+    private static readonly ConcurrentDictionary<string, IReadOnlyList<PackedFile>> TrackedFilesCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HttpClient HttpClient = new()
     {
         Timeout = TimeSpan.FromSeconds(10)
@@ -234,22 +244,65 @@ internal static class DigestScript
             return 0;
         }
 
+        TrackedFilesCache.Clear();
+
+        using var stop = new CancellationTokenSource();
+        void OnCancel(object? _, ConsoleCancelEventArgs e)
+        {
+            e.Cancel = true;
+            stop.Cancel();
+        }
+        Console.CancelKeyPress += OnCancel;
+
+        DigestReporter? reporter = null;
         try
         {
             if (HasFlag(args, "--validate-results"))
             {
                 var validationOptions = ParseValidationOptions(args);
-                var report = await ValidateResultWorkspaceAsync(validationOptions);
+                if (validationOptions.Runtime.TimeoutSeconds is int validateTimeout)
+                {
+                    stop.CancelAfter(TimeSpan.FromSeconds(validateTimeout));
+                }
+
+                var progressPath = validationOptions.Runtime.ProgressFile
+                    ?? Path.Combine(Path.GetTempPath(), ToolName, "progress", $"validate-{Guid.NewGuid():N}.json");
+                reporter = new DigestReporter(
+                    "validate-results",
+                    validationOptions.Workspace,
+                    progressPath,
+                    TimeSpan.FromSeconds(validationOptions.Runtime.HeartbeatSeconds),
+                    validationOptions.Runtime.Quiet,
+                    validationOptions.Runtime.NoHeartbeat);
+
+                var report = await ValidateResultWorkspaceAsync(validationOptions, reporter, stop.Token);
                 PrintValidationReport(report);
-                return report.Diagnostics.Count == 0 ? 0 : 1;
+                var passed = report.Diagnostics.Count == 0;
+                reporter.Finish(passed, passed ? "validation passed" : $"{report.Diagnostics.Count} diagnostic(s)");
+                return passed ? 0 : 1;
             }
 
             var options = ParseOptions(args);
+            if (options.Runtime.TimeoutSeconds is int runTimeout)
+            {
+                stop.CancelAfter(TimeSpan.FromSeconds(runTimeout));
+            }
+
             var repoId = DeriveRepoId(options.RepoUrl);
             var runId = CreateRunId();
             var workspace = ResolveWorkspacePath(options.OutputRoot, repoId, runId);
             var resultDirectory = Path.Combine(workspace, ResultDirectoryName);
             var tempRoot = Path.Combine(Path.GetTempPath(), ToolName + "-" + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture));
+
+            var genProgressPath = options.Runtime.ProgressFile
+                ?? Path.Combine(Path.GetTempPath(), ToolName, "progress", $"generate-{repoId}-{Guid.NewGuid():N}.json");
+            reporter = new DigestReporter(
+                "generate",
+                repoId,
+                genProgressPath,
+                TimeSpan.FromSeconds(options.Runtime.HeartbeatSeconds),
+                options.Runtime.Quiet,
+                options.Runtime.NoHeartbeat);
 
             Directory.CreateDirectory(workspace);
             Directory.CreateDirectory(resultDirectory);
@@ -261,17 +314,29 @@ internal static class DigestScript
             try
             {
                 var repositoryDirectory = Path.Combine(tempRoot, "repo");
-                await CloneRepositoryAsync(options.RepoUrl, repositoryDirectory);
+                reporter.Phase($"cloning {repoId}");
+                await CloneRepositoryAsync(options.RepoUrl, repositoryDirectory, stop.Token);
 
-                var externalRepositories = await CloneExternalRepositoriesAsync(options, tempRoot);
+                IReadOnlyList<ExternalRepository> externalRepositories = [];
+                if (options.ExternalRepoUrls.Count > 0)
+                {
+                    reporter.Phase($"cloning {options.ExternalRepoUrls.Count} external repo(s)");
+                    externalRepositories = await CloneExternalRepositoriesAsync(options, tempRoot, stop.Token);
+                }
+
+                reporter.Phase("discovering packages");
                 var packages = DiscoverPackages(repositoryDirectory);
                 Console.WriteLine($"[digest] discovered {packages.Count} package(s)");
+                var trackedFiles = await GetPackableTrackedFilesAsync(repositoryDirectory, stop.Token);
 
                 var packageEntries = new List<PackageManifestEntry>(packages.Count);
-                foreach (var package in packages)
+                for (var index = 0; index < packages.Count; index++)
                 {
+                    stop.Token.ThrowIfCancellationRequested();
+                    var package = packages[index];
+                    reporter.Phase($"packing package {index + 1}/{packages.Count}: {package.Name}", index, packages.Count);
                     var resultPath = ToRepositoryPath(ResultDirectoryName, package.Name + ".md");
-                    var packageArtifacts = await WritePackageWorkspaceAsync(workspace, repositoryDirectory, package, packages, externalRepositories, options.RepoUrl);
+                    var packageArtifacts = await WritePackageWorkspaceAsync(workspace, repositoryDirectory, package, packages, externalRepositories, options.RepoUrl, trackedFiles, stop.Token);
 
                     packageEntries.Add(new PackageManifestEntry(
                         Kind: "package",
@@ -282,8 +347,9 @@ internal static class DigestScript
                         FrontmatterHints: packageArtifacts.FrontmatterHints));
                 }
 
+                reporter.Phase("writing overview prompt and manifest", packages.Count, Math.Max(1, packages.Count));
                 var overviewPromptPath = ToRepositoryPath(PromptDirectoryName, "overview.prompt.md");
-                var overviewFrontmatterHints = await BuildOverviewFrontmatterHintsAsync(repositoryDirectory, repoId, options.RepoUrl, packages);
+                var overviewFrontmatterHints = await BuildOverviewFrontmatterHintsAsync(repositoryDirectory, repoId, options.RepoUrl, packages, stop.Token);
                 await WriteUtf8Async(Path.Combine(workspace, overviewPromptPath), BuildOverviewPrompt(packages, overviewFrontmatterHints));
                 await WriteUtf8Async(Path.Combine(workspace, "instructions.md"), BuildInstructions(options.RepoUrl, repoId));
                 await WriteManifestAsync(Path.Combine(workspace, "manifest.json"), options, repoId, runId, workspace, packageEntries, overviewPromptPath, overviewFrontmatterHints);
@@ -292,6 +358,7 @@ internal static class DigestScript
                 Console.WriteLine("[digest] deterministic workspace written:");
                 Console.WriteLine("  " + workspace);
                 Console.WriteLine("[digest] result files are agent-authored and were not overwritten.");
+                reporter.Finish(true, $"wrote workspace for {packages.Count} package(s)");
                 return 0;
             }
             finally
@@ -299,10 +366,22 @@ internal static class DigestScript
                 TryDeleteDirectory(tempRoot);
             }
         }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            reporter?.Finish(false, "cancelled before it finished");
+            Console.Error.WriteLine("Error: Operation cancelled before completion.");
+            return 1;
+        }
         catch (Exception ex)
         {
+            reporter?.Finish(false, ex.Message);
             Console.Error.WriteLine("Error: " + ex.Message);
             return 1;
+        }
+        finally
+        {
+            Console.CancelKeyPress -= OnCancel;
+            reporter?.Dispose();
         }
     }
 
@@ -316,8 +395,11 @@ internal static class DigestScript
             .Where(url => !string.IsNullOrWhiteSpace(url))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+        var runtime = ParseRuntimeOptions(parser, args, guardedDirectories: [outputRoot]);
 
-        parser.ThrowIfUnknownOptions("--repo-url", "--output-root", "--external-repo-url", "--help", "-h");
+        parser.ThrowIfUnknownOptions(
+            knownOptions: ["--repo-url", "--output-root", "--external-repo-url", "--quiet", "--no-heartbeat", "--heartbeat-seconds", "--progress-file", "--max-parallel", "--timeout-seconds", "--help", "-h"],
+            booleanFlags: ["--quiet", "--no-heartbeat", "--help", "-h"]);
 
         ValidateRepositoryUrl(repoUrl, "--repo-url");
         foreach (var externalRepoUrl in externalRepoUrls)
@@ -334,20 +416,117 @@ internal static class DigestScript
             }
         }
 
-        return new DigestOptions(repoUrl, outputRoot, externalRepoUrls);
+        return new DigestOptions(repoUrl, outputRoot, externalRepoUrls, runtime);
     }
 
     private static ResultValidationOptions ParseValidationOptions(string[] args)
     {
         var parser = new OptionReader(args);
         var workspace = Path.GetFullPath(parser.GetRequired("--workspace").Trim());
-        parser.ThrowIfUnknownOptions("--validate-results", "--workspace", "--help", "-h");
+        var runtime = ParseRuntimeOptions(parser, args, guardedDirectories: [workspace]);
+        parser.ThrowIfUnknownOptions(
+            knownOptions: ["--validate-results", "--workspace", "--quiet", "--no-heartbeat", "--heartbeat-seconds", "--progress-file", "--max-parallel", "--timeout-seconds", "--help", "-h"],
+            booleanFlags: ["--validate-results", "--quiet", "--no-heartbeat", "--help", "-h"]);
         if (!Directory.Exists(workspace))
         {
             throw new InvalidOperationException($"Workspace does not exist: {workspace}");
         }
 
-        return new ResultValidationOptions(workspace);
+        return new ResultValidationOptions(workspace, runtime);
+    }
+
+    private static RuntimeOptions ParseRuntimeOptions(OptionReader parser, string[] args, IReadOnlyList<string> guardedDirectories)
+    {
+        var quiet = HasFlag(args, "--quiet");
+        var noHeartbeat = HasFlag(args, "--no-heartbeat");
+        var heartbeatSeconds = ParseOptionalBoundedInt(parser, "--heartbeat-seconds", 1, 300) ?? 10;
+        var maxParallel = ParseOptionalBoundedInt(parser, "--max-parallel", 1, 8);
+        var timeoutSeconds = ParseOptionalBoundedInt(parser, "--timeout-seconds", 1, 1800);
+        var progressFile = parser.GetOptional("--progress-file")?.Trim();
+        if (progressFile is not null)
+        {
+            ValidateProgressPath(progressFile, guardedDirectories);
+        }
+
+        return new RuntimeOptions(quiet, noHeartbeat, heartbeatSeconds, progressFile, maxParallel, timeoutSeconds);
+    }
+
+    private static int? ParseOptionalBoundedInt(OptionReader parser, string optionName, int min, int max)
+    {
+        var raw = parser.GetOptional(optionName);
+        if (raw is null)
+        {
+            return null;
+        }
+
+        if (!int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) || parsed < min || parsed > max)
+        {
+            throw new InvalidOperationException($"Option {optionName} must be an integer between {min} and {max}, got '{raw}'.");
+        }
+
+        return parsed;
+    }
+
+    private static void ValidateProgressPath(string requested, IReadOnlyList<string> guardedDirectories)
+    {
+        if (string.IsNullOrWhiteSpace(requested))
+        {
+            throw new InvalidOperationException("--progress-file cannot be empty.");
+        }
+
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        var full = NormalizePath(requested);
+        if (Directory.Exists(full))
+        {
+            throw new InvalidOperationException($"--progress-file '{full}' points to a directory. Choose a separate --progress-file path; nothing was written.");
+        }
+
+        foreach (var dir in guardedDirectories)
+        {
+            if (string.IsNullOrWhiteSpace(dir)) continue;
+            var fullDir = NormalizePath(dir);
+            var prefix = fullDir.EndsWith(Path.DirectorySeparatorChar) ? fullDir : fullDir + Path.DirectorySeparatorChar;
+            if (full.Equals(fullDir, comparison) || full.StartsWith(prefix, comparison))
+            {
+                throw new InvalidOperationException($"--progress-file '{full}' overlaps '{fullDir}'. Choose a separate --progress-file path; nothing was written.");
+            }
+        }
+
+        if (!IsReplaceableProgressFile(full))
+        {
+            throw new InvalidOperationException($"--progress-file '{full}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.");
+        }
+
+        static string NormalizePath(string path)
+        {
+            var expanded = Path.GetFullPath(path);
+            var trimmed = expanded.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return trimmed.Length == 0 || trimmed.EndsWith(':') ? expanded : trimmed;
+        }
+
+        static bool IsReplaceableProgressFile(string path)
+        {
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (stream.Length == 0) return true;
+                using var document = JsonDocument.Parse(stream);
+                return document.RootElement.ValueKind == JsonValueKind.Object
+                    && document.RootElement.TryGetProperty("schema", out var schema)
+                    && schema.ValueKind == JsonValueKind.String
+                    && schema.GetString() == Agentic.Tooling.Diagnostics.ProgressFile.Schema;
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                return false;
+            }
+        }
     }
 
     private static bool HasFlag(string[] args, string name) => args.Contains(name, StringComparer.Ordinal);
@@ -413,13 +592,13 @@ internal static class DigestScript
         Console.WriteLine();
     }
 
-    private static async Task CloneRepositoryAsync(string repoUrl, string cloneDirectory)
+    private static async Task CloneRepositoryAsync(string repoUrl, string cloneDirectory, CancellationToken ct)
     {
         Console.WriteLine("[digest] cloning repository for discovery...");
-        await RunProcessAsync("git", ["clone", "--depth", "1", repoUrl, cloneDirectory], Directory.GetCurrentDirectory());
+        await RunProcessAsync("git", ["clone", "--depth", "1", repoUrl, cloneDirectory], Directory.GetCurrentDirectory(), ct: ct);
     }
 
-    private static async Task<IReadOnlyList<ExternalRepository>> CloneExternalRepositoriesAsync(DigestOptions options, string tempRoot)
+    private static async Task<IReadOnlyList<ExternalRepository>> CloneExternalRepositoriesAsync(DigestOptions options, string tempRoot, CancellationToken ct)
     {
         if (options.ExternalRepoUrls.Count == 0)
         {
@@ -428,7 +607,7 @@ internal static class DigestScript
 
         Console.WriteLine("[digest] cloning external usage repositories...");
 
-        var repositories = new List<ExternalRepository>();
+        var planned = new List<(int Index, string RepoUrl, string CloneDirectory, RepositoryIdentity Identity)>();
         var seen = new HashSet<RepositoryIdentity>();
         foreach (var repoUrl in options.ExternalRepoUrls)
         {
@@ -438,13 +617,31 @@ internal static class DigestScript
                 continue;
             }
 
-            var cloneDirectory = Path.Combine(tempRoot, "external-" + repositories.Count.ToString("D2", CultureInfo.InvariantCulture));
-            Console.WriteLine($"[digest] external usage clone {repositories.Count + 1}: {repoUrl}");
-            await RunProcessAsync("git", ["clone", "--depth", "1", repoUrl, cloneDirectory], Directory.GetCurrentDirectory());
-            repositories.Add(new ExternalRepository(repoUrl, cloneDirectory, identity));
+            var index = planned.Count;
+            var cloneDirectory = Path.Combine(tempRoot, "external-" + index.ToString("D2", CultureInfo.InvariantCulture));
+            planned.Add((index, repoUrl, cloneDirectory, identity));
         }
 
-        return repositories;
+        var results = new ExternalRepository[planned.Count];
+        var maxParallel = options.Runtime.MaxParallel ?? Math.Min(4, Math.Max(1, Environment.ProcessorCount));
+        using var semaphore = new SemaphoreSlim(maxParallel, maxParallel);
+        var tasks = planned.Select(async item =>
+        {
+            await semaphore.WaitAsync(ct);
+            try
+            {
+                Console.WriteLine($"[digest] external usage clone {item.Index + 1}: {item.RepoUrl}");
+                await RunProcessAsync("git", ["clone", "--depth", "1", item.RepoUrl, item.CloneDirectory], Directory.GetCurrentDirectory(), ct: ct);
+                results[item.Index] = new ExternalRepository(item.RepoUrl, item.CloneDirectory, item.Identity);
+            }
+            finally
+            {
+                semaphore.Release();
+            }
+        });
+        await Task.WhenAll(tasks);
+
+        return results;
     }
 
     private static IReadOnlyList<PackageInfo> DiscoverPackages(string repositoryDirectory)
@@ -677,13 +874,14 @@ internal static class DigestScript
         PackageInfo package,
         IReadOnlyList<PackageInfo> packages,
         IReadOnlyList<ExternalRepository> externalRepositories,
-        string repoUrl)
+        string repoUrl,
+        IReadOnlyList<PackedFile> trackedFiles,
+        CancellationToken ct)
     {
         Console.WriteLine($"[digest] writing evidence for {package.Name}...");
 
         var evidenceRoot = ToRepositoryPath(EvidenceDirectoryName, package.Name);
         var promptPath = ToRepositoryPath(PromptDirectoryName, package.Name + ".prompt.md");
-        var trackedFiles = await GetPackableTrackedFilesAsync(repositoryDirectory);
 
         var sourceArtifacts = await WriteEvidenceArtifactsAsync(
             workspace,
@@ -724,7 +922,7 @@ internal static class DigestScript
             package.Name,
             trackedFiles.Where(file => IsReadmeEvidenceFile(file.RelativePath, package)).ToList());
 
-        var externalUsageFiles = await FindExternalUsageFilesAsync(repositoryDirectory, package, packages, externalRepositories);
+        var externalUsageFiles = await FindExternalUsageFilesAsync(repositoryDirectory, package, packages, externalRepositories, ct);
         var externalUsageNote = externalRepositories.Count == 0
             ? "No external usage repositories were provided."
             : externalUsageFiles.Count == 0
@@ -754,7 +952,7 @@ internal static class DigestScript
             ApiSummary: apiSummaryPath,
             EngineeringSignals: engineeringSignalsPath);
 
-        var frontmatterHints = await BuildPackageFrontmatterHintsAsync(repositoryDirectory, package, repoUrl, packages);
+        var frontmatterHints = await BuildPackageFrontmatterHintsAsync(repositoryDirectory, package, repoUrl, packages, ct);
         await WriteUtf8Async(Path.Combine(workspace, promptPath), BuildPackageDigestPrompt(package, packages, evidence, frontmatterHints));
         return new PackageWorkspaceArtifacts(promptPath, evidence, frontmatterHints);
     }
@@ -1274,7 +1472,8 @@ internal static class DigestScript
         string repositoryDirectory,
         PackageInfo package,
         IReadOnlyList<PackageInfo> packages,
-        IReadOnlyList<ExternalRepository> externalRepositories)
+        IReadOnlyList<ExternalRepository> externalRepositories,
+        CancellationToken ct)
     {
         if (externalRepositories.Count == 0)
         {
@@ -1293,7 +1492,8 @@ internal static class DigestScript
 
         foreach (var externalRepository in externalRepositories)
         {
-            var trackedFiles = await GetPackableTrackedFilesAsync(externalRepository.CloneDir);
+            ct.ThrowIfCancellationRequested();
+            var trackedFiles = await GetPackableTrackedFilesAsync(externalRepository.CloneDir, ct);
             var filesByPath = trackedFiles.ToDictionary(file => file.RelativePath, StringComparer.OrdinalIgnoreCase);
             var projectMatches = trackedFiles
                 .Where(file => file.RelativePath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
@@ -1564,19 +1764,27 @@ internal static class DigestScript
         return new RepositoryIdentity(host, path);
     }
 
-    private static async Task<IReadOnlyList<PackedFile>> GetPackableTrackedFilesAsync(string repositoryDirectory)
+    private static async Task<IReadOnlyList<PackedFile>> GetPackableTrackedFilesAsync(string repositoryDirectory, CancellationToken ct)
     {
-        return (await GetTrackedFilesAsync(repositoryDirectory))
+        var key = Path.GetFullPath(repositoryDirectory);
+        if (TrackedFilesCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        var resolved = (await GetTrackedFilesAsync(repositoryDirectory, ct))
             .Where(file => !IsUnderSkippedDirectory(file.RelativePath))
             .Where(file => !ShouldSkipLowSignalFile(file.RelativePath))
             .Where(file => IsTextFile(file.FullPath))
             .OrderBy(file => file.RelativePath, StringComparer.OrdinalIgnoreCase)
             .ToList();
+        TrackedFilesCache[key] = resolved;
+        return resolved;
     }
 
-    private static async Task<IReadOnlyList<PackedFile>> GetTrackedFilesAsync(string repositoryDirectory)
+    private static async Task<IReadOnlyList<PackedFile>> GetTrackedFilesAsync(string repositoryDirectory, CancellationToken ct)
     {
-        var output = await RunProcessCaptureAsync("git", ["ls-files", "-z"], repositoryDirectory);
+        var output = await RunProcessCaptureAsync("git", ["ls-files", "-z"], repositoryDirectory, ct: ct);
         return output
             .Split('\0', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(ToRepositoryPath)
@@ -1785,19 +1993,24 @@ internal static class DigestScript
         sb.Append("]]>");
     }
 
-    private static async Task RunProcessAsync(string executable, IReadOnlyList<string> arguments, string workingDirectory, TimeSpan timeout = default) =>
-        _ = await RunProcessCaptureAsync(executable, arguments, workingDirectory, timeout);
+    private static async Task RunProcessAsync(string executable, IReadOnlyList<string> arguments, string workingDirectory, TimeSpan timeout = default, CancellationToken ct = default, IReadOnlyDictionary<string, string>? environment = null) =>
+        _ = await RunProcessCaptureAsync(executable, arguments, workingDirectory, timeout, ct, environment);
 
-    private static async Task<string> RunProcessCaptureAsync(string executable, IReadOnlyList<string> arguments, string workingDirectory, TimeSpan timeout = default)
+    private static async Task<string> RunProcessCaptureAsync(string executable, IReadOnlyList<string> arguments, string workingDirectory, TimeSpan timeout = default, CancellationToken ct = default, IReadOnlyDictionary<string, string>? environment = null)
     {
         timeout = timeout == default ? DefaultProcessTimeout : timeout;
+        var resolved = ExecutableResolver.Resolve(executable);
 
-        var startInfo = new ProcessStartInfo(executable)
+        var startInfo = new ProcessStartInfo(resolved)
         {
-            WorkingDirectory = workingDirectory,
+            WorkingDirectory = Path.GetFullPath(workingDirectory),
             UseShellExecute = false,
+            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            StandardInputEncoding = Utf8NoBom,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
             CreateNoWindow = true
         };
 
@@ -1806,44 +2019,33 @@ internal static class DigestScript
             startInfo.ArgumentList.Add(argument);
         }
 
-        using var process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException($"Could not start '{executable}'.");
-
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
+        if (environment is not null)
+        {
+            foreach (var (key, value) in environment)
+            {
+                startInfo.Environment[key] = value;
+            }
+        }
 
         using var timeoutSource = new CancellationTokenSource(timeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutSource.Token);
+        Git.Result result;
         try
         {
-            await process.WaitForExitAsync(timeoutSource.Token);
+            result = await Git.RunProcessAsync(startInfo, linked.Token);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (timeoutSource.IsCancellationRequested && !ct.IsCancellationRequested)
         {
-            TryKillProcessTree(process);
             throw new TimeoutException($"'{executable}' did not complete within {timeout}.");
         }
 
-        var stdout = await stdoutTask;
-        var stderr = await stderrTask;
-        if (process.ExitCode == 0)
+        if (result.Code == 0)
         {
-            return stdout;
+            return result.Output;
         }
 
-        var details = string.Join(Environment.NewLine, new[] { stdout.Trim(), stderr.Trim() }.Where(text => !string.IsNullOrWhiteSpace(text)));
-        throw new InvalidOperationException($"'{executable}' failed with exit code {process.ExitCode}.{Environment.NewLine}{details}".Trim());
-    }
-
-    private static void TryKillProcessTree(Process process)
-    {
-        try
-        {
-            process.Kill(entireProcessTree: true);
-        }
-        catch
-        {
-            // Best-effort cleanup. The timeout exception is the actionable failure.
-        }
+        var details = string.Join(Environment.NewLine, new[] { result.Output.Trim(), result.Error.Trim() }.Where(text => !string.IsNullOrWhiteSpace(text)));
+        throw new InvalidOperationException($"'{executable}' failed with exit code {result.Code}.{Environment.NewLine}{details}".Trim());
     }
 
     private static async Task WriteManifestAsync(
@@ -2084,7 +2286,7 @@ internal static class DigestScript
         - Do not include analysis notes, confidence scores, citations, XML, JSON, or chat commentary unless explicitly requested by the prompt.
         """;
 
-    private static async Task<PageFrontmatterHints> BuildPackageFrontmatterHintsAsync(string repositoryDirectory, PackageInfo package, string repoUrl, IReadOnlyList<PackageInfo> packages)
+    private static async Task<PageFrontmatterHints> BuildPackageFrontmatterHintsAsync(string repositoryDirectory, PackageInfo package, string repoUrl, IReadOnlyList<PackageInfo> packages, CancellationToken ct)
     {
         var packageNugetUrl = BuildNugetPackageUrl(package.Name);
         var repositoryUrl = FirstNonEmptyOrDefault(package.RepositoryUrl, repoUrl);
@@ -2092,7 +2294,7 @@ internal static class DigestScript
             ? ResolveRepositoryPackageProjectUrl(repositoryDirectory, packages)
             : package.ProjectUrl;
         var documentationPackageName = package.IsConveniencePackage ? null : package.Name;
-        var documentationUrl = await ResolveDocumentationUrlAsync(repositoryDirectory, documentationProjectUrl, documentationPackageName);
+        var documentationUrl = await ResolveDocumentationUrlAsync(repositoryDirectory, documentationProjectUrl, documentationPackageName, ct);
         var links = BuildImportantLinks(packageNugetUrl, repositoryUrl, documentationUrl).ToList();
         var familyLinks = BuildFamilyLinks(repositoryDirectory, packages).ToList();
 
@@ -2111,7 +2313,7 @@ internal static class DigestScript
             FamilyLinks: familyLinks);
     }
 
-    private static async Task<PageFrontmatterHints> BuildOverviewFrontmatterHintsAsync(string repositoryDirectory, string repoId, string repoUrl, IReadOnlyList<PackageInfo> packages)
+    private static async Task<PageFrontmatterHints> BuildOverviewFrontmatterHintsAsync(string repositoryDirectory, string repoId, string repoUrl, IReadOnlyList<PackageInfo> packages, CancellationToken ct)
     {
         var targetFrameworkMonikers = packages
             .SelectMany(package => package.TargetFrameworkMonikers)
@@ -2133,7 +2335,7 @@ internal static class DigestScript
         };
         var nugetUrl = BuildNugetQueryUrl(BuildNugetQuery(repoId, packages));
         var projectUrl = ResolveRepositoryPackageProjectUrl(repositoryDirectory, packages);
-        var documentationUrl = await ResolveDocumentationUrlAsync(repositoryDirectory, projectUrl, packageName: null);
+        var documentationUrl = await ResolveDocumentationUrlAsync(repositoryDirectory, projectUrl, packageName: null, ct);
         var links = BuildImportantLinks(nugetUrl, repoUrl, documentationUrl).ToList();
         var familyLinks = BuildFamilyLinks(repositoryDirectory, packages).ToList();
         var title = ResolveRepositoryProductTitle(repositoryDirectory);
@@ -2491,13 +2693,13 @@ internal static class DigestScript
         return projectUrls.Count == 1 ? projectUrls[0] : string.Empty;
     }
 
-    private static async Task<string> ResolveDocumentationUrlAsync(string repositoryDirectory, string projectUrl, string? packageName)
+    private static async Task<string> ResolveDocumentationUrlAsync(string repositoryDirectory, string projectUrl, string? packageName, CancellationToken ct)
     {
         var errors = new List<string>();
 
         foreach (var candidate in BuildDocumentationCandidates(repositoryDirectory, projectUrl, packageName, includeReadmeFallbacks: false))
         {
-            if (await IsHttpOkAsync(candidate))
+            if (await IsHttpOkAsync(candidate, ct))
             {
                 return candidate;
             }
@@ -2512,7 +2714,7 @@ internal static class DigestScript
                 continue;
             }
 
-            if (await IsHttpOkAsync(candidate))
+            if (await IsHttpOkAsync(candidate, ct))
             {
                 return candidate;
             }
@@ -2931,12 +3133,12 @@ internal static class DigestScript
     private static string CombineUrl(string root, string relativePath) =>
         root.TrimEnd('/') + "/" + ToRepositoryPath(relativePath);
 
-    private static async Task<bool> IsHttpOkAsync(string url)
+    private static async Task<bool> IsHttpOkAsync(string url, CancellationToken ct)
     {
         try
         {
             using var headRequest = new HttpRequestMessage(HttpMethod.Head, url);
-            using var headResponse = await HttpClient.SendAsync(headRequest, HttpCompletionOption.ResponseHeadersRead);
+            using var headResponse = await HttpClient.SendAsync(headRequest, HttpCompletionOption.ResponseHeadersRead, ct);
             if (headResponse.StatusCode == HttpStatusCode.OK)
             {
                 return true;
@@ -2951,7 +3153,7 @@ internal static class DigestScript
         {
             return false;
         }
-        catch (TaskCanceledException)
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
         {
             return false;
         }
@@ -2959,14 +3161,14 @@ internal static class DigestScript
         try
         {
             using var getRequest = new HttpRequestMessage(HttpMethod.Get, url);
-            using var getResponse = await HttpClient.SendAsync(getRequest, HttpCompletionOption.ResponseHeadersRead);
+            using var getResponse = await HttpClient.SendAsync(getRequest, HttpCompletionOption.ResponseHeadersRead, ct);
             return getResponse.StatusCode == HttpStatusCode.OK;
         }
         catch (HttpRequestException)
         {
             return false;
         }
-        catch (TaskCanceledException)
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
         {
             return false;
         }
@@ -3379,7 +3581,7 @@ internal static class DigestScript
         """;
     }
 
-    private static async Task<ResultValidationReport> ValidateResultWorkspaceAsync(ResultValidationOptions options)
+    private static async Task<ResultValidationReport> ValidateResultWorkspaceAsync(ResultValidationOptions options, DigestReporter reporter, CancellationToken ct)
     {
         var evidenceDirectory = Path.Combine(options.Workspace, EvidenceDirectoryName);
         var resultDirectory = Path.Combine(options.Workspace, ResultDirectoryName);
@@ -3393,6 +3595,7 @@ internal static class DigestScript
             throw new InvalidOperationException($"Result directory does not exist: {resultDirectory}");
         }
 
+        reporter.Phase("loading evidence api surface");
         var apiSurface = BuildWorkspaceApiSurface(evidenceDirectory);
         var diagnostics = new List<ResultValidationDiagnostic>();
         var resultFiles = Directory.EnumerateFiles(resultDirectory, "*.md", SearchOption.TopDirectoryOnly)
@@ -3400,12 +3603,14 @@ internal static class DigestScript
             .Select(path => new MarkdownResultFile(path, File.ReadAllText(path, Utf8NoBom)))
             .ToList();
 
+        reporter.Phase($"validating {resultFiles.Count} result markdown file(s)");
         foreach (var resultFile in resultFiles)
         {
+            ct.ThrowIfCancellationRequested();
             ValidateResultMarkdown(resultFile.Path, resultFile.Markdown, apiSurface, diagnostics);
         }
 
-        await ValidateExecutableBasicUsageExamplesAsync(options, resultFiles, diagnostics);
+        await ValidateExecutableBasicUsageExamplesAsync(options, resultFiles, diagnostics, reporter, ct);
         return new ResultValidationReport(options.Workspace, diagnostics);
     }
 
@@ -3444,7 +3649,9 @@ internal static class DigestScript
     private static async Task ValidateExecutableBasicUsageExamplesAsync(
         ResultValidationOptions options,
         IReadOnlyList<MarkdownResultFile> resultFiles,
-        List<ResultValidationDiagnostic> diagnostics)
+        List<ResultValidationDiagnostic> diagnostics,
+        DigestReporter reporter,
+        CancellationToken ct)
     {
         var examples = resultFiles
             .SelectMany(resultFile => ExtractBasicUsageExamples(resultFile.Path, resultFile.Markdown))
@@ -3459,17 +3666,21 @@ internal static class DigestScript
 
         try
         {
-            var maxParallelism = GetExampleValidationParallelism();
+            var maxParallelism = GetExampleValidationParallelism(options.Runtime.MaxParallel);
+            reporter.Phase($"executing {examples.Count} basic usage example(s) (max-parallel={maxParallelism})", 0, examples.Count);
             using var semaphore = new SemaphoreSlim(maxParallelism, maxParallelism);
             var diagnosticsByExample = new List<ResultValidationDiagnostic>[examples.Count];
+            var completed = 0;
             var tasks = examples.Select(async (example, index) =>
             {
-                await semaphore.WaitAsync();
+                await semaphore.WaitAsync(ct);
                 try
                 {
                     var localDiagnostics = new List<ResultValidationDiagnostic>();
-                    await ValidateExecutableBasicUsageExampleAsync(tempRoot, example, index + 1, localDiagnostics);
+                    await ValidateExecutableBasicUsageExampleAsync(tempRoot, example, index + 1, localDiagnostics, ct);
                     diagnosticsByExample[index] = localDiagnostics;
+                    var done = Interlocked.Increment(ref completed);
+                    reporter.Phase($"validated example {done}/{examples.Count} ({Path.GetFileName(example.ResultFile)})", done, examples.Count);
                 }
                 finally
                 {
@@ -3515,7 +3726,8 @@ internal static class DigestScript
         string tempRoot,
         BasicUsageExample example,
         int exampleNumber,
-        List<ResultValidationDiagnostic> diagnostics)
+        List<ResultValidationDiagnostic> diagnostics,
+        CancellationToken ct)
     {
         var exampleDirectory = Path.Combine(tempRoot, "example-" + exampleNumber.ToString("D3", CultureInfo.InvariantCulture));
         Directory.CreateDirectory(exampleDirectory);
@@ -3541,23 +3753,35 @@ internal static class DigestScript
                     "test",
                     ExampleValidationProjectName + ".csproj",
                     "--nologo",
+                    "-nodeReuse:false",
                     "/p:BaseOutputPath=" + outputPath,
                     "/p:BaseIntermediateOutputPath=" + intermediatePath
                 ],
                 exampleDirectory,
-                TimeSpan.FromMinutes(3));
+                TimeSpan.FromMinutes(3),
+                ct,
+                new Dictionary<string, string>
+                {
+                    ["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1",
+                    ["MSBUILDDISABLENODEREUSE"] = "1",
+                });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             var message = $"Basic usage example #{example.CodeBlockIndex} does not compile and pass as a copy/paste Codebelt.Extensions.Xunit test. Rewrite the example from source evidence and rerun validation. {TrimDiagnostic(ex.Message)}";
             diagnostics.Add(new ResultValidationDiagnostic(example.ResultFile, "error", message));
         }
     }
 
-    private static int GetExampleValidationParallelism()
+    private static int GetExampleValidationParallelism(int? requestedMaxParallel)
     {
         var processorCount = Math.Max(1, Environment.ProcessorCount);
         const int MaxSupportedParallelism = 8;
+        if (requestedMaxParallel is int requested && requested > 0)
+        {
+            return Math.Min(requested, Math.Min(processorCount, MaxSupportedParallelism));
+        }
+
         var defaultParallelism = Math.Min(DefaultExampleValidationParallelism, processorCount);
         var rawValue = Environment.GetEnvironmentVariable("GIT_REPO_DIGEST_VALIDATE_PARALLELISM");
         if (int.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var configured) && configured > 0)
@@ -4220,6 +4444,12 @@ internal static class DigestScript
                                    Repeat this option to provide multiple external usage repositories.
               --validate-results   Validate authored result/*.md examples against source evidence.
               --workspace          Existing digest workspace to validate.
+              --quiet              Suppress routine stderr progress and heartbeats (keep final status).
+              --no-heartbeat       Suppress periodic stderr heartbeat lines.
+              --heartbeat-seconds  Heartbeat interval in seconds (1-300, default 10).
+              --progress-file      Write atomic JSON progress snapshots to a separate file.
+              --max-parallel       Bound parallel external clones / example validation (1-8).
+              --timeout-seconds    Cancel the overall digest or validation run after N seconds (1-1800).
 
             Fixed conventions:
               repo-id      Derived from the final repository URL path segment
@@ -4261,6 +4491,17 @@ internal static class DigestScript
             };
         }
 
+        public string? GetOptional(string name)
+        {
+            var values = GetMany(name).ToList();
+            return values.Count switch
+            {
+                0 => null,
+                1 => values[0],
+                _ => throw new InvalidOperationException($"Option {name} can only be specified once.")
+            };
+        }
+
         public IEnumerable<string> GetMany(string name)
         {
             for (var i = 0; i < args.Length; i++)
@@ -4280,9 +4521,10 @@ internal static class DigestScript
             }
         }
 
-        public void ThrowIfUnknownOptions(params string[] knownOptions)
+        public void ThrowIfUnknownOptions(string[] knownOptions, string[] booleanFlags)
         {
             var known = new HashSet<string>(knownOptions, StringComparer.Ordinal);
+            var flags = new HashSet<string>(booleanFlags, StringComparer.Ordinal);
             for (var i = 0; i < args.Length; i++)
             {
                 var arg = args[i];
@@ -4296,7 +4538,7 @@ internal static class DigestScript
                     throw new InvalidOperationException($"Unknown option {arg}.");
                 }
 
-                if (arg is not "--help" and not "-h")
+                if (!flags.Contains(arg))
                 {
                     i++;
                 }
@@ -4314,9 +4556,104 @@ internal static class DigestScript
     }
 }
 
-internal sealed record DigestOptions(string RepoUrl, string OutputRoot, IReadOnlyList<string> ExternalRepoUrls);
+internal sealed record RuntimeOptions(bool Quiet, bool NoHeartbeat, int HeartbeatSeconds, string? ProgressFile, int? MaxParallel, int? TimeoutSeconds);
 
-internal sealed record ResultValidationOptions(string Workspace);
+internal sealed record DigestOptions(string RepoUrl, string OutputRoot, IReadOnlyList<string> ExternalRepoUrls, RuntimeOptions Runtime);
+
+internal sealed record ResultValidationOptions(string Workspace, RuntimeOptions Runtime);
+
+internal sealed class DigestReporter : IDisposable
+{
+    private readonly string command;
+    private readonly bool quiet;
+    private readonly bool noHeartbeat;
+    private readonly Stopwatch watch = Stopwatch.StartNew();
+    private readonly Lock gate = new();
+    private readonly ProgressFile? file;
+    private readonly Timer timer;
+    private string current = "starting";
+    private int completedCount;
+    private int totalCount = 1;
+    private double lastLine;
+    private bool finished;
+
+    public DigestReporter(string command, string scope, string? progressPath, TimeSpan heartbeat, bool quiet, bool noHeartbeat)
+    {
+        this.command = command;
+        this.quiet = quiet;
+        this.noHeartbeat = noHeartbeat;
+        if (progressPath is not null)
+        {
+            file = new ProgressFile(progressPath, $"git-repo-digest:{command}", heartbeat, warning => Write("WARNING", warning));
+        }
+
+        if (!quiet)
+        {
+            Write("START", $"{command} {scope}{(file is null ? string.Empty : $" | progressFile={file.Path}")}");
+        }
+
+        Publish("started");
+        timer = new Timer(_ => Beat(heartbeat), null, heartbeat, heartbeat);
+    }
+
+    public void Phase(string name, int? completed = null, int? total = null)
+    {
+        lock (gate)
+        {
+            current = name;
+            if (completed is int c) completedCount = c;
+            if (total is int t && t > 0) totalCount = t;
+            Publish(name);
+            if (!quiet) Write("PROGRESS", name);
+        }
+    }
+
+    public void Finish(bool succeeded, string summary)
+    {
+        lock (gate)
+        {
+            if (finished) return;
+            finished = true;
+            var total = Math.Max(1, totalCount);
+            file?.Terminal(
+                succeeded ? "succeeded" : "failed",
+                new ProgressCounts(total, succeeded ? total : completedCount, succeeded ? 0 : Math.Max(1, total - completedCount), 0, 0),
+                summary,
+                new { succeeded, summary });
+            Write(succeeded ? "COMPLETE" : "FAILED", summary);
+        }
+    }
+
+    public void Dispose() => timer.Dispose();
+
+    private void Beat(TimeSpan interval)
+    {
+        lock (gate)
+        {
+            if (finished) return;
+            Publish("heartbeat");
+            if (!quiet && !noHeartbeat && watch.Elapsed.TotalSeconds - lastLine >= interval.TotalSeconds * 0.9)
+            {
+                Write("HEARTBEAT", $"still {current}");
+            }
+        }
+    }
+
+    private void Publish(string lastEvent)
+    {
+        var total = Math.Max(1, totalCount);
+        var done = Math.Min(completedCount, total);
+        var active = done < total ? 1 : 0;
+        var pending = Math.Max(0, total - done - active);
+        file?.Running(new ProgressCounts(total, done, 0, active, pending), [new ActiveWork(current, Math.Round(watch.Elapsed.TotalSeconds, 1), null)], lastEvent);
+    }
+
+    private void Write(string kind, string message)
+    {
+        lastLine = watch.Elapsed.TotalSeconds;
+        Console.Error.WriteLine(FormattableString.Invariant($"[{kind}] {watch.Elapsed.TotalSeconds:0.0}s digest {command} | {message}"));
+    }
+}
 
 internal sealed record ProjectMetadata(
     string PackageId,

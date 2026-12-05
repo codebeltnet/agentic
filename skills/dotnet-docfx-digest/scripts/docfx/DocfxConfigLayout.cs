@@ -745,7 +745,7 @@ internal static class DocfxConfigLayout
         }
     }
 
-    private static bool TryParseDocfxJson(string docfxPath, [NotNullWhen(true)] out JsonDocument? document, out string? error)
+    public static bool TryParseDocfxJson(string docfxPath, [NotNullWhen(true)] out JsonDocument? document, out string? error)
     {
         try
         {

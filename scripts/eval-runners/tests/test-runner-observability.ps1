@@ -543,7 +543,9 @@ if ($arguments -contains 'app-server' -and $arguments -contains '--stdio') {
     })
     $threadStart = Read-AppServerMessage -AllowEndOfStream
     if ($null -eq $threadStart) { exit 0 }
-    Start-Sleep -Milliseconds (Get-DelayMilliseconds 2.8)
+    # Success mode: wide enough for several heartbeats even when timer ticks slip on a loaded machine.
+    # Timeout mode keeps the original window so its 2 second turn budget is unchanged.
+    Start-Sleep -Milliseconds (Get-DelayMilliseconds $(if ($mode -eq 'timeout') { 2.8 } else { 6 }))
     Write-AppServerMessage ([ordered]@{
         jsonrpc = '2.0'
         id = $threadStart.id
@@ -1125,12 +1127,17 @@ foreach ($ev in $events) {
     $firstActivityBytes = [int64](Get-Field $firstActivityEvent 'stdoutBytes' 0)
     Assert-True ($firstActivityCount -gt 0 -and $firstActivityBytes -gt 0) 'codex app-server: the first observed protocol heartbeat carries non-zero event and byte counters'
     Assert-True ($null -ne $firstActivityEvent.PSObject.Properties['lastActivitySeconds']) 'codex app-server: lastActivity appears after the first real protocol message'
-    $sameCounterQuietEvents = @($codexAppEvents | Where-Object {
-            [int64](Get-Field $_ 'stdoutEvents' 0) -eq $firstActivityCount -and
-            [int64](Get-Field $_ 'stdoutBytes' 0) -eq $firstActivityBytes -and
+    # Any quiet stretch after the first protocol message qualifies. Pinning the check to the first observed
+    # counters raced: that heartbeat can land between two back-to-back protocol responses, and timer ticks
+    # slip under load, so the window it selects may hold a single heartbeat.
+    $quietCounterGroup = @($codexAppEvents[$firstProtocolIndex..($codexAppEvents.Count - 1)] | Where-Object {
+            [int64](Get-Field $_ 'stdoutEvents' 0) -gt 0 -and
             $null -ne $_.PSObject.Properties['lastActivitySeconds']
-        })
-    Assert-True ($sameCounterQuietEvents.Count -ge 2) 'codex app-server: quiet heartbeats preserve counters after the first protocol message'
+        } | Group-Object { '{0}/{1}' -f [int64](Get-Field $_ 'stdoutEvents' 0), [int64](Get-Field $_ 'stdoutBytes' 0) } | Where-Object { $_.Count -ge 2 } | Select-Object -First 1)
+    Assert-True ($quietCounterGroup.Count -eq 1) 'codex app-server: quiet heartbeats preserve counters after the first protocol message'
+    $sameCounterQuietEvents = @($quietCounterGroup[0].Group)
+    $firstActivityCount = [int64](Get-Field $sameCounterQuietEvents[0] 'stdoutEvents' 0)
+    $firstActivityBytes = [int64](Get-Field $sameCounterQuietEvents[0] 'stdoutBytes' 0)
     $sameCounterAges = @($sameCounterQuietEvents | ForEach-Object { [double]$_.lastActivitySeconds })
     $sameCounterMinAge = ($sameCounterAges | Measure-Object -Minimum).Minimum
     $sameCounterMaxAge = ($sameCounterAges | Measure-Object -Maximum).Maximum

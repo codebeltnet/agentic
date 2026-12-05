@@ -30,6 +30,11 @@ foreach ($script in @('scripts/validate-skill-templates.ps1', 'scripts/eval-runn
                 if ($elements[$index] -is [Management.Automation.Language.CommandParameterAst] -and $elements[$index].ParameterName -eq 'Group') { $elements[$index + 1].SafeGetValue() }
             }
         })
+        $batchAssignment = $ast.Find({ param($node) $node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$parallelNestedScripts' }, $true)
+        $batch = @($batchAssignment.Right.FindAll({ param($node) $node -is [Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object Value)
+        $consumed = @([regex]::Matches($ast.Extent.Text, "(?:Get-ParallelNestedScriptResult -RelativePath|@\{ Path =) '(?<path>scripts/[^']+\.ps1)'") | ForEach-Object { $_.Groups['path'].Value })
+        $unbatched = @($consumed | Where-Object { $_ -notin $batch })
+        if ($consumed.Count -eq 0 -or $unbatched.Count) { throw "Nested runner regressions must run in the parallel batch, not alone after it: $($unbatched -join ', ')" }
         foreach ($group in $groups) {
             if ($group -notin @($expected + 'Conformance' + 'Integrity')) { throw "Unscheduled validation group '$group'." }
         }

@@ -31,8 +31,13 @@ function Invoke-FinalizerCommand {
         [Parameter(Mandatory = $true)][string]$Description
     )
 
+    # Live progress goes to STDERR; STDOUT stays the machine-readable result.
+    [Console]::Error.WriteLine("[START] $Description")
+    $started = [System.Diagnostics.Stopwatch]::StartNew()
     $output = & pwsh -NoProfile -NonInteractive -File $ScriptPath @Arguments 2>&1
-    if ($LASTEXITCODE -ne 0) {
+    $exitCode = $LASTEXITCODE
+    [Console]::Error.WriteLine(('[COMPLETE] {0} exit={1} took={2:N1}s' -f $Description, $exitCode, $started.Elapsed.TotalSeconds))
+    if ($exitCode -ne 0) {
         $detail = [string]::Join(' ', @($output | ForEach-Object { [string]$_ }))
         throw "$Description failed: $detail"
     }

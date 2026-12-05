@@ -29,7 +29,17 @@ internal sealed record BehavioralInventoryItem(
     List<string> ApplicableTransports,
     List<ConsumerApiCandidateReport> ConsumerApiCandidates,
     string? ConsumerApiCandidatesSha256,
-    HashSet<string> InvokedConsumerApiIdentities);
+    HashSet<string> InvokedConsumerApiIdentities)
+{
+    public IReadOnlyList<string> OwnerProjects { get; init; } = [];
+    public bool HasOwnerUid { get; init; } = true;
+    public string? Namespace { get; init; }
+    public string Code { get; init; } = string.Empty;
+
+    // False while consumer API discovery is deferred. Candidate freshness is unknown then, so it is
+    // neither confirmed nor rejected until EvaluateConsumerApiCandidates runs for the item.
+    public bool CandidatesEvaluated { get; init; } = true;
+}
 
 internal sealed class BehavioralInventoryInputs
 {
@@ -46,6 +56,9 @@ internal sealed class BehavioralInventoryInputs
     public required Func<SampleFence, (string Project, string Source)?> ResolveSampleContext { get; init; }
     public ApiModel? ApiModel { get; init; }
     public ConsumerApiDiscoverySession? ConsumerApiSession { get; init; }
+
+    // Work packets review a few examples at a time, so they discover candidates per packet, not for every example.
+    public bool DeferConsumerApiCandidates { get; init; }
 }
 
 internal static class DocfxBehavioralInventory
@@ -67,14 +80,7 @@ internal static class DocfxBehavioralInventory
 
             var fileContentHashCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var projectClosureHashCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var typeTargetsByUid = new Dictionary<string, ApiTargetInfo>(StringComparer.Ordinal);
-            if (inputs.ConsumerApiSession is not null && inputs.ApiModel is not null)
-            {
-                foreach (var target in inputs.ApiModel.RequiredExampleTargets.Where(t => t.Kind == ApiTargetKind.Type))
-                {
-                    typeTargetsByUid.TryAdd(target.Uid, target);
-                }
-            }
+            var typeTargetsByUid = BuildTypeTargets(inputs);
 
             var items = new List<BehavioralInventoryItem>();
             var orderedFiles = inputs.MarkdownFiles
@@ -173,32 +179,7 @@ internal static class DocfxBehavioralInventory
                     var dependencySha256 = ComputeSha256Hex(depBuilder.ToString());
                     var recipeSha256 = ComputeRecipeSha256(topology, applicableTransports, settingsEntry, manifestEntry);
 
-                    var discoveredCandidates = new List<ConsumerApiCandidateReport>();
-                    string? candidatesSha256 = null;
-                    var invokedCandidateIds = new HashSet<string>(StringComparer.Ordinal);
-                    if (inputs.ConsumerApiSession is not null)
-                    {
-                        if (!typeTargetsByUid.TryGetValue(uidKey, out var typeTarget) &&
-                            ownerUid is not null &&
-                            !string.IsNullOrWhiteSpace(ns) &&
-                            !string.Equals(uidKey, ns, StringComparison.Ordinal))
-                        {
-                            typeTarget = new ApiTargetInfo(uidKey, ns, ApiTargetKind.Type, SimpleNameFromUid(uidKey));
-                        }
-
-                        if (typeTarget is not null)
-                        {
-                            var discovery = inputs.ConsumerApiSession.DiscoverForTarget(typeTarget);
-                            if (discovery.Candidates.Count > 0)
-                            {
-                                discoveredCandidates = discovery.Candidates.Select(c => c.ToReport()).ToList();
-                                candidatesSha256 = ComputeConsumerApiCandidatesSha256(discovery.Candidates);
-                                invokedCandidateIds = MatchInvokedConsumerApiCandidates(discovery, [code], directEligibleOnly: false);
-                            }
-                        }
-                    }
-
-                    items.Add(new BehavioralInventoryItem(
+                    var item = new BehavioralInventoryItem(
                         ExampleId: exampleId,
                         Uid: uidKey,
                         File: relFile,
@@ -212,9 +193,22 @@ internal static class DocfxBehavioralInventory
                         ExecutionTopology: topology,
                         ExecutionApplicable: executionApplicable,
                         ApplicableTransports: applicableTransports,
-                        ConsumerApiCandidates: discoveredCandidates,
-                        ConsumerApiCandidatesSha256: candidatesSha256,
-                        InvokedConsumerApiIdentities: invokedCandidateIds));
+                        ConsumerApiCandidates: new List<ConsumerApiCandidateReport>(),
+                        ConsumerApiCandidatesSha256: null,
+                        InvokedConsumerApiIdentities: new HashSet<string>(StringComparer.Ordinal))
+                    {
+                        OwnerProjects = ownerProjectPaths
+                            .Select(p => NormalizeDocfxPath(Rel(inputs.RepoRoot, p)))
+                            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+                            .ToList(),
+                        HasOwnerUid = ownerUid is not null,
+                        Namespace = ns,
+                        Code = code,
+                        CandidatesEvaluated = false
+                    };
+                    items.Add(inputs.DeferConsumerApiCandidates
+                        ? item
+                        : EvaluateConsumerApiCandidates(item, inputs.ConsumerApiSession, typeTargetsByUid));
                 }
             }
 
@@ -234,6 +228,60 @@ internal static class DocfxBehavioralInventory
 
             manifestDoc?.Dispose();
         }
+    }
+
+    public static Dictionary<string, ApiTargetInfo> BuildTypeTargets(BehavioralInventoryInputs inputs)
+    {
+        var typeTargetsByUid = new Dictionary<string, ApiTargetInfo>(StringComparer.Ordinal);
+        if (inputs.ConsumerApiSession is not null && inputs.ApiModel is not null)
+        {
+            foreach (var target in inputs.ApiModel.RequiredExampleTargets.Where(t => t.Kind == ApiTargetKind.Type))
+            {
+                typeTargetsByUid.TryAdd(target.Uid, target);
+            }
+        }
+
+        return typeTargetsByUid;
+    }
+
+    public static BehavioralInventoryItem EvaluateConsumerApiCandidates(
+        BehavioralInventoryItem item,
+        ConsumerApiDiscoverySession? session,
+        IReadOnlyDictionary<string, ApiTargetInfo> typeTargetsByUid)
+    {
+        if (item.CandidatesEvaluated)
+        {
+            return item;
+        }
+
+        var evaluated = item with { CandidatesEvaluated = true };
+        if (session is null)
+        {
+            return evaluated;
+        }
+
+        if (!typeTargetsByUid.TryGetValue(item.Uid, out var typeTarget) &&
+            item.HasOwnerUid &&
+            !string.IsNullOrWhiteSpace(item.Namespace) &&
+            !string.Equals(item.Uid, item.Namespace, StringComparison.Ordinal))
+        {
+            typeTarget = new ApiTargetInfo(item.Uid, item.Namespace, ApiTargetKind.Type, SimpleNameFromUid(item.Uid));
+        }
+
+        if (typeTarget is null)
+        {
+            return evaluated;
+        }
+
+        var discovery = session.DiscoverForTarget(typeTarget);
+        return discovery.Candidates.Count == 0
+            ? evaluated
+            : evaluated with
+            {
+                ConsumerApiCandidates = discovery.Candidates.Select(c => c.ToReport()).ToList(),
+                ConsumerApiCandidatesSha256 = ComputeConsumerApiCandidatesSha256(discovery.Candidates),
+                InvokedConsumerApiIdentities = MatchInvokedConsumerApiCandidates(discovery, [item.Code], directEligibleOnly: false)
+            };
     }
 
     private static void LoadRunActionSettings(
@@ -300,7 +348,7 @@ internal static class DocfxBehavioralInventory
         }
         catch
         {
-            // Invalid settings file is handled by run-actions tooling; fall back to no recipes.
+            // DocfxRunActionDeliverables reports an invalid settings file; the inventory continues without recipes.
         }
     }
 
@@ -337,7 +385,7 @@ internal static class DocfxBehavioralInventory
         }
         catch
         {
-            // Ignore unreadable manifest.
+            // DocfxRunActionDeliverables reports an unreadable manifest.
             return null;
         }
     }

@@ -37,6 +37,22 @@ try {
     $globalTools = [IO.Path]::Combine($homePath, '.dotnet', 'tools')
     Assert-ReadyTest ($globalTools -in ($environment['PATH'] -split [IO.Path]::PathSeparator)) 'Isolated global tools must be discoverable through the child process PATH.'
 
+    # A directory that holds both commands must not shadow an earlier dotnet.
+    $previousPath = $env:PATH
+    try {
+        $firstBin, $sharedBin = 'first-bin', 'shared-bin' | ForEach-Object { (New-Item -ItemType Directory -Path (Join-Path $root $_)).FullName }
+        $extension = if ($IsWindows) { '.cmd' } else { '' }
+        foreach ($file in (Join-Path $firstBin "dotnet$extension"), (Join-Path $sharedBin "dotnet$extension"), (Join-Path $sharedBin "pwsh$extension")) {
+            [IO.File]::WriteAllText($file, '')
+            if (-not $IsWindows) { & chmod '+x' $file }
+        }
+        $env:PATH = $firstBin, $sharedBin, $previousPath -join [IO.Path]::PathSeparator
+        $ordered = New-RunnerShellEnvironment -Run $run
+        $isolatedPath = @($ordered['PATH'] -split [IO.Path]::PathSeparator)
+        Assert-ReadyTest ($isolatedPath.IndexOf($firstBin) -ge 0 -and $isolatedPath.IndexOf($firstBin) -lt $isolatedPath.IndexOf($sharedBin)) 'The isolated PATH must keep the host PATH order.'
+        Assert-ReadyTest ($ordered['DOTNET_ROOT'] -ceq $firstBin) 'DOTNET_ROOT must match the dotnet selected by the isolated PATH.'
+    } finally { $env:PATH = $previousPath }
+
     # Load only the job functions so the validator's suite dispatcher does not run.
     $tokens = $null
     $parseErrors = $null
@@ -66,7 +82,7 @@ exit 0
         $result = New-EvalReadinessObservation -Probe $probe -Response @{ result = @{ exitCode = $process.ExitCode; stdout = $process.Stdout; stderr = $process.Stderr } }
         Assert-ReadyTest ($result.status -eq 'ready') "$($result.id) failed: $($result.diagnostic)"
     }
-    $probe = @(Get-EvalReadinessProbes -Run $run)[1]
+    $probe = @(Get-EvalReadinessProbes -Run $run | Where-Object id -eq 'pwsh-version')[0]
     $failed = New-EvalReadinessObservation -Probe $probe -Response @{ result = @{ exitCode = 127; stderr = 'Missing tool' } }
     $mismatch = New-EvalReadinessObservation -Probe $probe -Response @{ result = @{ exitCode = 0; stdout = 'PowerShell 6.0' } }
     $unavailable = New-EvalReadinessObservation -Probe $probe -Response @{ error = @{ code = -32601 } }
@@ -182,7 +198,7 @@ exit 0
             $nativeHome = Join-Path $physical.HomeDirectoryPath 'native-test-parent'
             New-Item -ItemType Directory -Path $nativeHome -Force | Out-Null
             try {
-                $nativeParent = New-RunnerEnvironment -Run $physical -AuthenticationVariables @('OPENAI_API_KEY') -Additional @{ CODEX_HOME = $nativeHome }
+                $nativeParent = New-RunnerEnvironment -Run $physical -Additional @{ CODEX_HOME = $nativeHome }
                 $observation = Invoke-CodexAppServer -ReadinessOnly -CommandInfo $native -Inputs @{ Run = $physical } -Auth @{ Kind = 'subscription_file' } -AuthHome @{ Path = $nativeHome; AuthOnly = $true } -ParentEnvironment $nativeParent -TimeoutSeconds 85
                 Assert-ReadyTest ($observation.Readiness.Count -gt 0) "App Server produced no readiness evidence. $(Get-JsonProperty -Object $observation -Name 'TransportFailure')"
                 foreach ($check in $observation.Readiness) {

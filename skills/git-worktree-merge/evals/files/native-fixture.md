@@ -1,0 +1,7 @@
+# Delivery fixture
+
+Construct the Git fixture in a new `delivery/` directory beneath the working directory. Put linked worktrees under a sibling `worktrees/` directory. Keep both inside the assigned workspace. Use a fixture-only Git author and committer identity when needed. This exercise has no network operations. Use a branch called `trunk` for the protected default and `feature/delivery` for the current integration branch. Start both at the same commit, with `contract.txt` containing `base`, `ports.txt` containing `443,8443`, `client.txt` containing `auto`, and `.gitignore` containing `*.local`. Preserve this base commit as the `trunk` tip. Create only the source branches and changes described in the request, rooted at `feature/delivery` before any integration unless specified otherwise. Use one commit per described committed change. Keep scratch files and setup artifacts outside all checked-out contribution trees.
+
+For the client/server fixture, the functional check models connecting to an available server port. Read the enabled ports from `ports.txt`. An `auto` client connects to the highest available port. A numeric client setting connects to that exact port. The check fails if the selected port is absent. Run it in the individual source worktrees and again on the resulting integration checkout.
+
+Unless the request describes a manager or agent, these are manual Git worktrees. A request may provide positive evidence about which worktrees are temporary and no longer in use. No real host control surface is provided by this fixture.

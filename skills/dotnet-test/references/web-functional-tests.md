@@ -53,7 +53,7 @@ protected override async ValueTask OnDisposeManagedResourcesAsync()
 }
 ```
 
-Probing with `if (_application is IAsyncDisposable d)` is dead defensive code — the interface already guarantees it — and it hides the disposal behind a local, which the `inspect-dotnet-tests.ps1` ownership check reads as a harness that never disposes what it owns.
+Probing with `if (_application is IAsyncDisposable d)` is dead defensive code — the interface already guarantees it — and it hides the disposal behind a local, which the `dotnet-test.cs inspect` ownership check reads as a harness that never disposes what it owns.
 
 ## Shared xUnit fixture ownership
 
@@ -87,4 +87,4 @@ public class HealthTest : WebApplicationTest<Program, ManagedWebApplicationFixtu
 
 Do not force a shared fixture onto tests whose isolation depends on a fresh host or fresh temporary resource per method.
 
-After migration, run `verify-dotnet-test-migration.ps1` for the selected project with `-ExpectedWebPattern Focused` or `-ExpectedWebPattern Shared`. A `FAILED` verdict is a migration failure even when restore, build, and tests all pass, because green tests only prove the host that ran still works, not that it is the one you were asked to move to.
+After migration, run `dotnet-test.cs -- verify` for the selected project with `--expected-web-pattern Focused` or `--expected-web-pattern Shared`. A `FAILED` verdict is a migration failure even when restore, build, and tests all pass, because green tests only prove the host that ran still works, not that it is the one you were asked to move to.

@@ -33,6 +33,7 @@ internal sealed class Options
     public int? BuildParallelism { get; set; }
     public int? ProcessTimeoutMinutes { get; set; }
     public bool QuietProgress { get; set; }
+    public string? ProgressFilePath { get; set; }
     public string? ExecutionProfile { get; set; }
     public string SampleReferenceMode { get; set; } = "project";
     public List<string> ProjectHints { get; } = new();
@@ -46,6 +47,12 @@ internal sealed class Options
     public bool OperationExplicitlySpecified { get; set; }
     public string? InitBehavioralLedgerPath { get; set; }
     public string? BehavioralLedgerPath { get; set; }
+    public bool NextPacket { get; set; }
+    public string? RecordReviewsPath { get; set; }
+    public int? PacketSize { get; set; }
+    public bool RetryBlocked { get; set; }
+    public string? ConsumerApisExampleId { get; set; }
+    public bool WorkQueueRequested => NextPacket || RecordReviewsPath is not null || ConsumerApisExampleId is not null;
     public bool RequiresBehavioralReview =>
         Operation is "audit" or "repair" or "repair-csrun" ||
         !string.IsNullOrWhiteSpace(InitBehavioralLedgerPath) ||
@@ -139,6 +146,10 @@ internal static class DocfxCliOptions
                 case "--no-heartbeat":
                     options.QuietProgress = true;
                     break;
+                case "--progress-file":
+                    if (!Next(args, ref i, out var pf)) { error = "--progress-file requires a path."; return false; }
+                    options.ProgressFilePath = pf;
+                    break;
                 case "--execution-profile":
                     if (!Next(args, ref i, out var ep)) { error = "--execution-profile requires auto, conservative, or high-capacity."; return false; }
                     if (!IsValidExecutionProfile(ep)) { error = "--execution-profile must be auto, conservative, or high-capacity."; return false; }
@@ -194,6 +205,25 @@ internal static class DocfxCliOptions
                     options.BehavioralLedgerPath = bl;
                     if (!options.OperationExplicitlySpecified) { options.Operation = "repair"; }
                     break;
+                case "--next-packet":
+                    options.NextPacket = true;
+                    break;
+                case "--record-reviews":
+                    if (!Next(args, ref i, out var rrv)) { error = "--record-reviews requires a review JSON path."; return false; }
+                    options.RecordReviewsPath = rrv;
+                    break;
+                case "--consumer-apis":
+                    if (!Next(args, ref i, out var cav)) { error = "--consumer-apis requires an example id (uid#ordinal)."; return false; }
+                    options.ConsumerApisExampleId = cav;
+                    break;
+                case "--packet-size":
+                    if (!Next(args, ref i, out var ps)) { error = "--packet-size requires a count."; return false; }
+                    if (!int.TryParse(ps, out var psv) || psv is < 1 or > DocfxWorkPackets.MaxPacketSize) { error = $"--packet-size must be between 1 and {DocfxWorkPackets.MaxPacketSize}."; return false; }
+                    options.PacketSize = psv;
+                    break;
+                case "--retry-blocked":
+                    options.RetryBlocked = true;
+                    break;
                 case "--write-overwrite":
                     if (!Next(args, ref i, out var wo)) { error = "--write-overwrite requires a request JSON path."; return false; }
                     options.WriteOverwriteRequestPath = wo;
@@ -234,6 +264,11 @@ internal static class DocfxCliOptions
                     if (TrySplit(arg, "--execution-profile", out var v10) && IsValidExecutionProfile(v10))
                     {
                         options.ExecutionProfile = v10.ToLowerInvariant();
+                        break;
+                    }
+                    if (TrySplit(arg, "--progress-file", out var v10p) && !string.IsNullOrWhiteSpace(v10p))
+                    {
+                        options.ProgressFilePath = v10p;
                         break;
                     }
                     if (TrySplit(arg, "--project", out var v11) && !string.IsNullOrWhiteSpace(v11))
@@ -285,6 +320,22 @@ internal static class DocfxCliOptions
                         if (!options.OperationExplicitlySpecified) { options.Operation = "repair"; }
                         break;
                     }
+                    if (TrySplit(arg, "--record-reviews", out var v23) && !string.IsNullOrWhiteSpace(v23))
+                    {
+                        options.RecordReviewsPath = v23;
+                        break;
+                    }
+                    if (TrySplit(arg, "--consumer-apis", out var v25) && !string.IsNullOrWhiteSpace(v25))
+                    {
+                        options.ConsumerApisExampleId = v25;
+                        break;
+                    }
+                    if (TrySplit(arg, "--packet-size", out var v24) &&
+                        int.TryParse(v24, out var psvInline) && psvInline is >= 1 and <= DocfxWorkPackets.MaxPacketSize)
+                    {
+                        options.PacketSize = psvInline;
+                        break;
+                    }
                     if (TrySplit(arg, "--write-overwrite", out var v14) && !string.IsNullOrWhiteSpace(v14))
                     {
                         options.WriteOverwriteRequestPath = v14;
@@ -295,7 +346,51 @@ internal static class DocfxCliOptions
             }
         }
 
-        return true;
+        return TryValidateWorkQueue(options, out error);
+    }
+
+    private static bool TryValidateWorkQueue(Options options, out string error)
+    {
+        error = string.Empty;
+        if (!options.WorkQueueRequested)
+        {
+            if (options.PacketSize is not null || options.RetryBlocked)
+            {
+                error = "--packet-size and --retry-blocked require --next-packet or --record-reviews.";
+            }
+
+            return error.Length == 0;
+        }
+
+        // The packet is the only thing this command prints on stdout.
+        options.Json = true;
+        if (!options.OperationExplicitlySpecified)
+        {
+            options.Operation = "repair";
+        }
+
+        if (options.Operation == "validate")
+        {
+            error = "--next-packet and --record-reviews require --operation audit, repair, or repair-csrun.";
+        }
+        else if (options.BuildApiModel || options.ValidateSamples || options.VerifyDocfxBuild)
+        {
+            error = "--next-packet and --record-reviews cannot be combined with --build-api-model, --validate-samples, or --verify-docfx-build. Run the final gate as a separate command.";
+        }
+        else if (options.DryRun || options.ResumeProjectManifestPath is not null)
+        {
+            error = "--next-packet and --record-reviews cannot be combined with --dry-run or --resume-project-manifest.";
+        }
+        else if (options.ConsumerApisExampleId is not null && (options.NextPacket || options.RecordReviewsPath is not null))
+        {
+            error = "--consumer-apis only reads. Run it without --next-packet and --record-reviews.";
+        }
+        else if (options.InitBehavioralLedgerPath is not null)
+        {
+            error = "--next-packet and --record-reviews create or resume the ledger themselves. Pass --behavioral-ledger instead of --init-behavioral-ledger.";
+        }
+
+        return error.Length == 0;
     }
 
     public static void PrintUsage(string scriptId)
@@ -354,6 +449,10 @@ internal static class DocfxCliOptions
               --quiet, --no-heartbeat
                                       Suppress start/heartbeat progress chatter on stderr for long-running
                                       child processes while keeping final [✓]/[x] phase markers.
+              --progress-file <path>  Write atomic JSON progress snapshots for work-packet commands
+                                      (operation id, pid, stale time, and terminal outcome). Default:
+                                      temp storage under dotnet-docfx-digest/progress/. Must not be the
+                                      ledger or review file; only an earlier snapshot is replaced.
               --build-api-model        Reflection-backed API discovery (opt-in). Default: no-build discovery.
               --changed-only           Validate only files changed according to git (git is read-only and allowed).
               --verify-docfx-build     Run DocFX against a temp copy of the repository (opt-in).
@@ -403,6 +502,17 @@ internal static class DocfxCliOptions
               --behavioral-ledger <path>
                                       Reconcile the behavioral evidence ledger against the authoritative in-scope
                                       example inventory before permitting completion.
+                                      Both ledger arguments accept 'auto': a stable per-repository, per-operation,
+                                      per-scope path in a git-ignored .bot directory when one exists, else in temp.
+              --next-packet           Start or resume an audit/repair/repair-csrun work queue. Prints one compact
+                                      JSON packet of examples to review, the progress so far, and the next command.
+                                      Creates the ledger when it is missing (default path: auto). Exit code 0 means
+                                      the command worked; it never means the work is complete.
+              --record-reviews <path>  Save the reviews in a JSON file to the ledger, then print the next packet.
+                                      Exit code 1 means at least one review was rejected and not saved.
+              --consumer-apis <id>    Print every consumer API that was found for one example. Changes nothing.
+              --packet-size <n>       Force the number of examples in the packet (1-15). Default: adaptive.
+              --retry-blocked         Put blocked examples back into the packet after their prerequisite is available.
               --write-overwrite <path> Safe structured overwrite writer. Reads a JSON request with
                                       file/uid/mapping/prose/fence fields, validates it, preserves BOM/line
                                       endings, refuses to replace dirty or duplicate-UID files, and exits.

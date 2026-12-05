@@ -156,7 +156,7 @@ Resolve each package-specific `*_VERSION` placeholder in `Directory.Packages.pro
 
 Keep target-framework selection centralized too: the generated root `Directory.Build.props` owns `<TargetFramework>{TARGET_FRAMEWORK}</TargetFramework>` for source and test projects. Do **not** duplicate `<TargetFramework>` inside the generated app or test `.csproj` files as a workaround.
 
-When `pwsh` 7+ is available, prefer `pwsh -NoProfile -File "<skill-root>/scripts/resolve-package-versions.ps1" -TargetFramework {TARGET_FRAMEWORK}` to produce the package placeholder map for this skill. The script defaults to this skill's own `assets/shared/Directory.Packages.props`, so the normal path only needs `{TARGET_FRAMEWORK}`. It returns stable listed candidates in descending version order. Verify framework assets, ASP.NET Core runtime requirements, dependency ranges, restore, and build for the selected TFM before accepting a version. Try the next candidate when a newer release is incompatible.
+When the .NET SDK is available, prefer `dotnet run --file "<skill-root>/scripts/resolve-package-versions.cs" -- --target-framework {TARGET_FRAMEWORK}` to produce the package placeholder map for this skill. The tool defaults to this skill's own `assets/shared/Directory.Packages.props`, so the normal path only needs `{TARGET_FRAMEWORK}`. It returns stable listed candidates in descending version order on stdout while reporting progress and heartbeats on stderr. Verify framework assets, ASP.NET Core runtime requirements, dependency ranges, restore, and build for the selected TFM before accepting a version. Try the next candidate when a newer release is incompatible.
 
 ## Native MTP Testing
 

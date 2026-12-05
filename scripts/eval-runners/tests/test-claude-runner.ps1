@@ -18,6 +18,7 @@ Set-StrictMode -Version Latest
 
 $runnerRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 . (Join-Path $runnerRoot 'runner-common.ps1')
+. (Join-Path $PSScriptRoot 'fixtures/readiness-cases.ps1')
 $runnerPath = Join-Path $runnerRoot 'claude\runner.ps1'
 $utf8 = [System.Text.UTF8Encoding]::new($false)
 
@@ -233,6 +234,43 @@ try {
     Assert-Equal 2 @(Read-FakeLog -TestRun $slowScripted).Count 'both slow scripted turns ran'
     Assert-Equal 210 (Get-RunnerExecutionOverheadAllowanceSeconds -Runner 'claude') 'Claude execute budgets repeated preflight, projection sync, and session purge outside the model deadline'
     Assert-True ((Get-ClaudeExecutionOverheadAllowanceSeconds) -ge (Get-RunnerPreflightTimeoutSeconds) + (Get-ClaudeSessionPurgeTimeoutSeconds)) 'the Claude overhead allowance covers the preflight and purge bounds'
+
+    Add-ReadinessFixtureExecutables -Bin $fakeBin
+    $probe = { param($path) Invoke-ClaudeRunner -Command preflight -RunPath $path -ProfilePath $profilePath }
+    foreach ($evalId in 138, 139) {
+        $arms = @(foreach ($mode in 'with_skill', 'without_skill') {
+            $case = New-TestRun -IterationDirectory $iteration -EvalName "readiness-$evalId" -Configuration $mode
+            New-ReadinessFixtureRun -TestRun $case -EvalId $evalId
+        })
+        Assert-ReadinessFixturePreflights -Arms $arms -Preflight $probe -Transport 'runner-process'
+        foreach ($arm in $arms) {
+            Assert-True (-not (Test-Path -LiteralPath (Join-Path $arm.Run.Repo 'claude-fake-cli-log.jsonl'))) 'Preflight must never invoke Claude print mode.'
+        }
+    }
+
+    $changedArm = $arms[0]
+    $originalDownload = [IO.File]::ReadAllBytes($changedArm.DownloadPath)
+    Remove-Item -LiteralPath $changedArm.DownloadPath
+    $missing = & $probe $changedArm.Run.Path
+    Assert-Equal 'incompatible' $missing.status 'a missing download fails before any probe or model invocation'
+    Assert-True ($missing.readiness[0].diagnostic -match 'csrun\.ps1') 'missing staged dependency diagnostic identifies the exact download'
+    [IO.File]::WriteAllText($changedArm.DownloadPath, 'modified asset')
+    $modified = & $probe $changedArm.Run.Path
+    Assert-Equal 'incompatible' $modified.status 'a modified download fails before any probe or model invocation'
+    Assert-True ($modified.readiness[0].diagnostic -match 'hash mismatch.*csrun\.ps1') 'modified staged dependency diagnostic identifies the hash and download'
+    [IO.File]::WriteAllBytes($changedArm.DownloadPath, $originalDownload)
+
+    $changedArm.Contract.prerequisites.probes[0].outputPattern = '^PowerShell 0\.'
+    Write-RunnerJsonFile -Path $changedArm.Run.Path -Value $changedArm.Contract
+    $badVersion = & $probe $changedArm.Run.Path
+    Assert-Equal 'incompatible' $badVersion.status 'a wrong version fails readiness'
+    $lastCheck = @($badVersion.readiness)[-1]
+    Assert-True ($lastCheck.id -eq 'powershell' -and $lastCheck.diagnostic -match 'Observed: PowerShell 7' -and $lastCheck.remediation) 'version failure states the observed output and remediation'
+    $changedArm.Contract.prerequisites.executables += 'agentic-nonexistent-prerequisite'
+    Write-RunnerJsonFile -Path $changedArm.Run.Path -Value $changedArm.Contract
+    $missingExecutable = & $probe $changedArm.Run.Path
+    Assert-Equal 'incompatible' $missingExecutable.status 'a missing executable fails even without a custom probe'
+    Assert-Equal 'executable:agentic-nonexistent-prerequisite' @($missingExecutable.readiness)[-1].id 'missing executable diagnostic names the application'
 
     Write-Host 'Claude Code runner conformance: PASS'
 } finally {

@@ -239,6 +239,10 @@ Console.WriteLine($"Total={total}");
         )
     } | ConvertTo-Json -Depth 10)
 
+    # Enrich the fixture: repair-csrun completion requires the generated run-action source, not only a ledger.
+    $null = & pwsh -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'generate-run-actions.ps1') -RepoRoot $repo
+    if ($LASTEXITCODE -notin @(0, 2)) { throw "Run-action generation failed on behavioral test repo (exit=$LASTEXITCODE)." }
+
     # Seed AGENTS.md via bundled agents.cs
     & $agentsApp.Executable @($agentsApp.ArgumentPrefix + @('--repo-root', $repo)) | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "agents.cs failed on behavioral test repo (exit=$LASTEXITCODE)." }
@@ -480,6 +484,11 @@ Console.WriteLine($"Total={total}");
         if ($afterCalc.sourceSha256 -ne $beforeCalc.sourceSha256 -or $afterCalc.claimSha256 -eq $beforeCalc.claimSha256 -or
             $afterCalc.disposition -ne 'unreviewed' -or $afterCalc.actualObservation) {
             throw 'A prose-only edit must reset the comparison while keeping the source identity.'
+        }
+        if ($afterCalc.observationEvidencePath -cne $beforeCalc.observationEvidencePath -or
+            $afterCalc.executionCommand -cne $beforeCalc.executionCommand -or
+            $afterCalc.transportStatus.native -ne 'Verified' -or $afterCalc.transportStatus.docker -ne 'Verified') {
+            throw 'A prose-only edit must retain the matching capture and transport results for the new comparison.'
         }
         $unchanged = @($before | Where-Object disposition -eq 'source-reviewed-only')
         if ($unchanged.Count -eq 0) { throw 'Expected an unchanged reviewed example as a control.' }

@@ -3,14 +3,14 @@ name: git-keep-a-changelog
 description: >
   Use when the user wants to create or update `CHANGELOG.md`, follow Keep a Changelog, or finalize a versioned changelog. Treat `ready to release` or `rtr` as triggers only with version context. Do not trigger for GitHub releases, NuGet package notes, commit execution, or bare `yolo`/`auto`.
 compatibility: >
-  Requires Git and PowerShell 7+ for deterministic branch-scope resolution.
+  Requires Git and the .NET 10 SDK or newer for deterministic branch-scope resolution.
 ---
 
 # Git Keep A Changelog
 
 ![Git Keep A Changelog](https://raw.githubusercontent.com/codebeltnet/agentic/main/skills/git-keep-a-changelog/assets/hero.jpg)
 
-This skill creates or updates `CHANGELOG.md` directly using the Keep a Changelog 1.1.0 structure. It is git-aware, changelog-focused, and optimized for a human-readable release summary rather than generated release-note noise.
+This skill creates or updates `CHANGELOG.md` directly using the Keep a Changelog 1.1.0 structure.
 
 ## Writing contract
 
@@ -22,7 +22,7 @@ Use the most specific wording the evidence supports. When a reason, identity rel
 
 Before drafting prose, build a complete evidence ledger in working context: every changed and included pending path gets a base state, final state, user-facing outcome or evidence-backed omission, and proposed section; every package identity gets its own row; changed source and public documentation split into user-facing sub-outcomes instead of one broad label. Do not start writing until this inventory is reconciled against the final state.
 
-Read `FORMS.md` when pending worktree changes require user confirmation and the host supports native structured input controls. If native structured input is unavailable, use the deterministic plain-text fallback defined there. `FORMS.md` is not used in yolo/auto mode — see **Yolo / Auto Mode** below.
+Read `FORMS.md` when pending worktree changes require user confirmation; it defines native controls and the plain-text fallback. Yolo/auto mode does not use it.
 
 ## Yolo / Auto Mode
 
@@ -31,8 +31,9 @@ Only after this skill has been selected by explicit changelog or release-note in
 - **Skip Step 3's confirmation.** Do not ask the confirmation question. Do not present the `Yes / No / Custom` gate. Still discover and inspect every pending change in Step 4.
 - **Include all pending changes automatically.** Staged, unstaged, and untracked files are all treated as part of the release scope without asking.
 - **Keep committed history isolated.** Use the same resolved branch ranges and bleed guard as every other invocation.
+- **Keep published history closed.** Continue without asking only on a `resolved` scope. Otherwise stop and report. Never touch tags or releases.
 - **Omit `[Unreleased]` in yolo/auto mode.** Write a concrete release entry without a `## [Unreleased]` heading or `[Unreleased]:` footer link, in new and existing changelogs and on subsequent runs. Both keywords have identical behavior.
-- **Make all scope decisions independently.** The user has explicitly delegated judgment. Do not pause for input at any point in the workflow, including the scope-size gate.
+- **Make all scope decisions independently.** Do not pause for input at any point in the workflow, including the scope-size gate.
 - All other quality rules remain in force: the release highlight, SemVer classification, coverage proof, bullet punctuation, and compare-link footer.
 
 ## Non-Negotiable Rules
@@ -42,12 +43,13 @@ Only after this skill has been selected by explicit changelog or release-note in
 - Read full commit subjects and bodies before writing the changelog.
 - Inspect the net diff too; do not infer the release from subjects alone.
 - Classify each user-facing release entity from whether it existed at the resolved base before considering intermediate commits or individual files.
-- Treat branch or range topology, not author identity, as the scope source of truth. For branch-derived scope, run `scripts/resolve-release-scope.ps1` and use its emitted ranges without widening them; a merge-base is a boundary, not a release commit.
-- For every path-backed release entity, run `scripts/resolve-release-entity.ps1` with the emitted `merge_base` and `head_commit`; use its classification instead of inferring `Added`, `Removed`, or `Changed` from commit verbs.
-- Before writing each path-backed outcome, rerun that resolver with `-Section <proposed-section>` and require success. Its `allowed_sections` bind the final bullet, including on subsequent runs.
+- Treat branch or range topology, not author identity, as the scope source of truth. For branch-derived scope, run `scripts/resolve-release-scope.cs` and use its emitted ranges without widening them; a merge-base is a boundary, not a release commit.
+- For every path-backed release entity, run `scripts/resolve-release-entity.cs` with the emitted `merge_base` and `head_commit`; use its classification instead of inferring `Added`, `Removed`, or `Changed` from commit verbs.
+- Before writing each path-backed outcome, rerun that resolver with `--section <proposed-section>` and require success. Its `allowed_sections` bind the final bullet, including on subsequent runs.
 - Include commits from every author/contributor in the selected scope unless the user explicitly asks for an author-filtered changelog.
 - If the current branch starts with a version hint such as `v0.3.0/`, use that to target a concrete release heading.
-- If a concrete target heading already exists but its matching `vX.Y.Z` tag does not, treat that heading as an unreleased draft: classify from the resolved git result, carry forward only draft outcomes verified against the resolved scope, and never preserve unverified bullets as a second baseline.
+- A Git tag identifies a revision; it does not, by itself, establish that a release has been published. The resolver's `release_state` decides that, not a tag, merge, heading, or branch name.
+- If a concrete target heading already exists and the resolver reports `planned` or `prepared`, treat that heading as an unreleased draft: its bullets are claims, git state is the baseline. Classify from the resolved git result, carry forward only draft outcomes verified against the resolved scope, and never preserve unverified bullets as a second baseline.
 - Otherwise, target `## [Unreleased]` unless yolo/auto mode is active; follow Step 2's concrete-version requirement instead.
 - Before replacing an existing concrete draft, pass the Step 2 scope-size gate. Never silently drop an existing bullet; each one is kept, rewritten, or dropped with a reason you report.
 - Do not write the entry until the Step 6 coverage line shows matching counts.
@@ -61,9 +63,9 @@ Only after this skill has been selected by explicit changelog or release-note in
 - Always maintain the Keep a Changelog compare-link footer at the bottom of the file.
 - **Never hard-wrap changelog prose.** Keep every paragraph and bullet item on one physical line, regardless of length or column width. Break lines only between Markdown structures, and rejoin wraps in prose you touch.
 - End each bullet with `,` and end the last bullet in each section with `.`.
+- A `blocked` or `conflict` scope (resolver exit code 2) stops every mode before any edit. Never substitute another range.
 - Yolo/auto never widens committed history or includes the comparison boundary. Both modes also omit `[Unreleased]`.
 - Do not dump commit subjects verbatim into the changelog.
-- Git state is the release-classification baseline. Existing draft bullets are claims, not a baseline: they earn a place in the rebuilt entry only after verification against the resolved scope.
 - Do not invent unsupported changes, risks, or migration guidance.
 
 ## Mandatory Checkpoints
@@ -71,7 +73,7 @@ Only after this skill has been selected by explicit changelog or release-note in
 These checkpoints cannot be skipped or bypassed, even when the user's opening request sounds like a shortcut.
 
 1. Step 3 confirmation gate: if pending worktree changes exist for a concrete release such as `## [1.2.3]`, present the confirmation question before drafting or writing the changelog entry. **Bypassed in yolo/auto mode — all pending changes are included automatically.**
-2. Release isolation: for branch-derived scope, run the bundled resolver and require `base_history_bleed` to be `false`. The `excluded_boundary_commit` must not appear in `selected_commits`.
+2. Release isolation: for branch-derived scope, run the bundled resolver and require `scope_status` to be `resolved` and `base_history_bleed` to be `false`. The `excluded_boundary_commit` must not appear in `selected_commits`.
 3. Release highlight contract: every concrete release entry must include a release highlight paragraph that explicitly classifies the release as `major`, `minor`, or `patch`.
 4. Bullet punctuation: all bullets must end with `,` except the final bullet in each populated section, which must end with `.` Do not finish the edit until this is consistent.
 5. Factual review: reread the written target entry and verify every factual clause against the before/after evidence, including clauses retained from an existing draft. Section validation alone does not establish that the prose is true.
@@ -91,7 +93,7 @@ History is evidence; the resulting state is truth.
 
 When pending changes are included, every `HEAD` endpoint below means the effective final state: committed content overlaid with the selected pending changes, which can also undo committed outcomes. An empty committed diff does not mean an empty release draft.
 
-The current contents of the target heading are cached output, not a release baseline. They are still claims worth checking, so do not discard them unread. When rerunning on an unreleased version branch whose matching tag is absent, regenerate the heading from the resolved base-to-`HEAD` result and verify each prior bullet against that scope. Carry forward every outcome the final tree supports, reclassified from git state so later refinements to a new capability stay in its `Added` outcome. Rewrite or drop only what the evidence contradicts or cannot support, and report each drop. A draft written from a narrower range is incomplete, not wrong.
+The current contents of the target heading are cached output, not a release baseline. They are still claims worth checking, so do not discard them unread. When rerunning on an unpublished target version, regenerate the heading from the resolved base-to-`HEAD` result and verify each prior bullet against that scope. Carry forward every outcome the final tree supports, reclassified from git state so later refinements to a new capability stay in its `Added` outcome. Rewrite or drop only what the evidence contradicts or cannot support, and report each drop. A draft written from a narrower range is incomplete, not wrong.
 
 Reduce first. Interpret second. Summarize last.
 
@@ -105,8 +107,6 @@ Do not use a top-level directory or the first framework commit as the only relea
 - Keep implementation, fixtures, conformance tests, and wiring with the capability they introduce. Do not repeat an adapter in a parent `Added` bullet and again in `Changed` as “added to the lineup.”
 - Refinements to a pre-existing adapter or framework are `Changed` or `Fixed` from their final delta. A defect repaired before first release of a base-absent capability remains part of that capability's `Added` outcome.
 - A planned, blocked, or unsupported CLI/TUI/harness is not support and must not be listed as an `Added` adapter.
-
-Use the final state, not commit verbs. For example, a new framework followed by GitHub Copilot and OpenCode adapters gets `Added` outcomes for the framework and adapters, while changes to an existing Codex adapter are classified separately as `Changed` or `Fixed`.
 
 Step 4 orders the work: manifests, cumulative diff, and pending changes first, then surviving outcomes, then history as explanation. Do not summarize commits one by one and deduplicate the prose afterward. Classify only surviving release outcomes.
 
@@ -123,9 +123,7 @@ Worked reduction examples, including draft rewrites and pre-release refinements,
 
 ## Release Highlight Contract
 
-Every updated changelog entry must begin with a short human-written highlight paragraph directly below the heading.
-
-It is the release TL;DR: it explicitly says `major`, `minor`, or `patch`, and summarizes the net effect of the populated sections from the full commit bodies and net diff, not just the subjects. Example shape:
+The highlight is a short human-written release TL;DR: it explicitly says `major`, `minor`, or `patch`, and summarizes the net effect of the populated sections from the full commit bodies and net diff, not just the subjects. Example shape:
 
 ```md
 ## [0.3.0] - 2026-03-16
@@ -156,26 +154,33 @@ Explicit instructions such as `staged only` or `exclude untracked` refine scope 
 
 Use the most explicit scope the user gave you.
 
-- If the user named a complete range, use that exact range. Do not silently add `^`, move its boundary, or reinterpret inclusivity.
-- If the user named a base branch or PR target, pass it as `-BaseRef` to the bundled resolver.
-- Otherwise, run the resolver without `-BaseRef`. It derives the remote's default branch from the current branch's tracking remote, then falls back to `origin/main`, `origin/master`, `main`, or `master` only when those refs exist locally.
+- If the user named a complete range, use that exact range. Do not silently add `^`, move its boundary, or reinterpret inclusivity. For a concrete target, still run the resolver with the range start as `--base-ref`, because a range does not settle publication.
+- If the user named a base branch or PR target, pass it as `--base-ref` to the bundled resolver.
+- If the user named a version, pass it as `--target-version`. Otherwise the resolver reads the branch prefix.
+- Otherwise, run the resolver without `--base-ref`. It derives the remote's default branch from the current branch's tracking remote, then falls back to `origin/main`, `origin/master`, `main`, or `master` only when those refs exist locally.
 - Never use the current feature branch's same-name tracking ref as its comparison base. For example, `origin/v1.2.3/service-update` tracks delivery of the feature branch; it is not the branch the PR changes are measured against.
-- Do not fetch, pull, or contact a remote while resolving scope. Use local refs. If the correct PR target is not available locally, stop and ask for the base branch instead of guessing.
+- Do not fetch, pull, or contact a remote while resolving scope. Use local refs. If the correct PR target is not available locally, stop and ask for the base branch instead of guessing. Only a publication check that the resolver asked for is exempt.
 
 Never add `--author`, `--committer`, or other identity filters to ordinary branch-level scopes, and do not ask whether the latest, release-prep, or another contributor's commit "should count": every commit on the selected branch or range is in scope unless the user explicitly narrows it.
 
 For a branch-derived scope, run:
 
-```powershell
-pwsh -NoProfile -File <skill-root>/scripts/resolve-release-scope.ps1 -Repository .
+```text
+dotnet run --file <skill-root>/scripts/resolve-release-scope.cs -- --repository .
 
 # When the user named the PR target or base branch:
-pwsh -NoProfile -File <skill-root>/scripts/resolve-release-scope.ps1 -Repository . -BaseRef origin/release/1.x
+dotnet run --file <skill-root>/scripts/resolve-release-scope.cs -- --repository . --base-ref origin/release/1.x
 ```
 
 The JSON output separates two evidence surfaces. `history_range` (SHA-pinned `<comparison-ref>..HEAD`) is for commit logs: it selects every branch-unique commit, including the earliest PR commit and every contributor. `diff_range` (SHA-pinned `<merge-base>..HEAD`) is for manifest and net diffs: it measures the branch's resulting file changes without treating later base-only work as removals.
 
-The comparison boundary is always excluded from a branch-derived release, even when it is tagged or the changelog target is a concrete version. A previous release tag on the merge-base confirms that commit belongs to the previous release.
+The comparison boundary is always excluded from a branch-derived release, even when it is tagged or the changelog target is a concrete version. An unpublished tag of the target version itself is not a boundary.
+
+#### Corrective release continuation
+
+A version can be merged, tagged, and documented without being published. Corrections then belong to that same release, and `origin/main..HEAD` would drop the rest of it. The resolver detects this, checks publication evidence, and returns the complete scope from the preceding effective release boundary (`scope_mode: corrective-continuation`).
+
+Read `references/release-lifecycle.md` for that mode and for exit code 2. When publication evidence is missing, collect it and rerun; otherwise report `decision_reason` and `required_input`.
 
 ### Step 2: Resolve the changelog target
 
@@ -184,10 +189,9 @@ Determine whether to write a concrete release section or update `[Unreleased]`.
 In yolo/auto mode, use the version explicitly supplied by the user, otherwise the current branch's version prefix. If neither provides a concrete version, stop without editing and report that yolo/auto requires an explicit version or a version-prefixed branch. Do not invent a version or fall back to `[Unreleased]`.
 
 - If the branch name starts with a version prefix such as `v0.3.0/feature-name`, target `## [0.3.0] - YYYY-MM-DD` (today's date). Release-intent words ("finalize", "ready to release", "rtr", "release", "publish", "ship") use the same extraction.
-- Strip the leading `v` from the visible changelog heading, but keep tag comparisons in `vX.Y.Z` form. When `refs/tags/vX.Y.Z` does not exist locally, an existing `## [X.Y.Z]` section is still a branch draft rather than released history.
+- Strip the leading `v` from the visible changelog heading, but keep tag comparisons in `vX.Y.Z` form. An existing `## [X.Y.Z]` section is a draft when `release_state` is `planned` or `prepared`, and closed when it is `published` or `unknown`. Never increment the version on your own.
 - If no version hint exists, target `## [Unreleased]` only outside yolo/auto mode.
 - If the target heading already exists, update it in place instead of duplicating it.
-- For an existing concrete heading whose matching tag is absent, rebuild the release highlight and populated sections from the current resolved git evidence. Do not preserve an older `Added` bullet and then layer later pre-release refinements into `Changed` or `Fixed`.
 
 #### Scope-size gate (existing concrete draft)
 
@@ -226,10 +230,11 @@ Count them with `git status --short --branch` and `git ls-files --others --exclu
 
 For branch-derived scope, inspect the resolver output before reading history or diffs:
 
-1. Require `base_history_bleed` to be `false`.
-2. Confirm `excluded_boundary_commit` is absent from `selected_commits`.
-3. Confirm `comparison_ref` is the intended PR target or default branch, not the current feature branch's tracking ref.
-4. Record `history_range` and `diff_range` exactly as emitted. Do not append `^` or widen either range for a concrete release.
+1. Require `scope_status` to be `resolved`.
+2. Require `base_history_bleed` to be `false`.
+3. Confirm `excluded_boundary_commit` is absent from `selected_commits`.
+4. Confirm `comparison_ref` is the intended PR target or default branch, not the current feature branch's tracking ref. In a corrective continuation it is the boundary named by `base_source`.
+5. Record `history_range` and `diff_range` exactly as emitted. Do not append `^` or widen either range for a concrete release.
 
 If any check fails, stop without editing `CHANGELOG.md`, report the resolved refs, and ask for the correct base branch instead of guessing another range.
 
@@ -255,18 +260,17 @@ Resolve cumulative deltas from base to `HEAD`; never accumulate labels from indi
 
 **4e — Determine the surviving outcomes at the final state.**
 
-- Identify each user-facing release entity and test its existence at the resolved base before classifying its child paths or commit verbs.
-- For each path-backed entity, run the bundled classifier. Pass `-IncludeWorktree` on classification and `-Section` validation whenever the entity's full pending state is included (always in yolo/auto); for a custom subset, verify that subset's effective state separately:
+- For each path-backed entity, run the bundled classifier. Pass `--include-worktree` on classification and `--section` validation whenever the entity's full pending state is included (always in yolo/auto); for a custom subset, verify that subset's effective state separately:
 
-```powershell
-pwsh -NoProfile -File <skill-root>/scripts/resolve-release-entity.ps1 -Repository . -BaseCommit <merge_base> -HeadCommit <head_commit> -EntityPath skills/dotnet-test
+```text
+dotnet run --file <skill-root>/scripts/resolve-release-entity.cs -- --repository . --base-commit <merge_base> --head-commit <head_commit> --entity-path skills/dotnet-test
 ```
 
 - Treat the emitted `classification` as authoritative for the path entity's own existence (`Added`, `Removed`, `Changed`, or `Unchanged`). The resolver classifies whole paths, not manifest entries or source symbols. A `Changed` path can therefore carry `Added` or `Removed` sub-outcomes at package or capability level; validate those from their own before/after evidence (see both references). Use semantic analysis to group paths into user-facing entities and to choose `Fixed` or `Security` for entities that existed at the base.
 - Eliminate exact reversions and churn that returned to the base value, and merge intermediate add/change/fix churn into the final surviving outcome.
 - A new behavior introduced inside an existing source file is still an `Added` capability when that behavior was absent at the base. Validate the containing file itself as `Changed` via the resolver; place the new capability bullet under `Added` from symbol-level before/after evidence. For every changed source file, account for newly introduced public members, types, endpoints, headers, protocol constants, examples, and validation branches; `references/section-validation.md` covers keeping integral validation with the capability and naming configuration types.
 - Before calling a repair `Fixed`, confirm the repaired behavior existed at the base. A repair to behavior introduced on the same branch stays inside that capability's `Added` outcome.
-- A pre-existing file that remains present but changes, including `CONTRIBUTING.md`, is `Changed` at the path level; it may be mentioned in a new capability's `Added` outcome but must not be described as newly introduced. Content removed from such a file (a target, option, or rule) is also `Changed`, not `Removed`; see the example in `references/section-validation.md`.
+- A pre-existing file that changes, including by losing content, is `Changed` at the path level; see `references/section-validation.md`.
 - Preserve rename/move as one surviving outcome when the cumulative diff supports it.
 - Do not place one surviving outcome under multiple changelog sections merely because its lifecycle crossed several verbs during development.
 
@@ -277,7 +281,7 @@ git log --reverse --format=medium <history_range>
 git log --reverse --stat --format=medium <history_range>
 ```
 
-Read every selected contributor's full subject and body; the boundary commit stays absent by construction.
+Read every selected contributor's full subject and body.
 
 Use history only to explain the surviving outcomes: investigate rationale, terminology, and intended relationships, then check those claims against the resulting files and relevant metadata. A commit that calls something a rename, upgrade, fix, or optimization does not establish that outcome. Never let an intermediate commit override contradictory final-state evidence.
 
@@ -295,7 +299,7 @@ Classify from the surviving delta, not dramatic commit wording.
 
 Draft the populated sections from the verified outcomes, then write the release highlight to summarize them. Place the highlight before the sections in the file.
 
-Read `references/section-validation.md` and validate every path-entity boundary with `-Section` matching its own path classification before writing. Do not require the resolver to list `Added` for a `Changed` file's new-capability sub-outcome; validate the containing file as `Changed` and place the semantic capability under `Added` from symbol-level evidence. Reuse the complete branch baseline on subsequent runs and consolidate each outcome once across all sections.
+Read `references/section-validation.md` and validate every path-entity boundary with `--section` matching its own path classification before writing. Do not require the resolver to list `Added` for a `Changed` file's new-capability sub-outcome; validate the containing file as `Changed` and place the semantic capability under `Added` from symbol-level evidence. Reuse the complete branch baseline on subsequent runs and consolidate each outcome once across all sections.
 
 **Coverage proof.** Skipped steps look identical to completed ones in the final prose, so prove coverage before writing. Print this line in the conversation:
 
@@ -303,7 +307,7 @@ Read `references/section-validation.md` and validate every path-entity boundary 
 Commits read: N of N; entities resolved: M of M; section validations passed: K of K.
 ```
 
-`N` is `selected_commit_count`, counted from the Step 4f log you actually read. `M` is every Step 4a path entity passed through `resolve-release-entity.ps1`. `K` is every path cited in the draft, validated with `-Section` (a `Changed` container of an `Added` sub-outcome validates as `Changed`). With an existing draft, add `Draft bullets: kept X, rewritten Y, dropped Z.` Do not edit `CHANGELOG.md` until every pair matches. A short count means a skipped step: do it, never lower the denominator.
+`N` is `selected_commit_count`, counted from the Step 4f log you actually read. `M` is every Step 4a path entity passed through `resolve-release-entity.cs`. `K` is every path cited in the draft, validated with `--section` (a `Changed` container of an `Added` sub-outcome validates as `Changed`). With an existing draft, add `Draft bullets: kept X, rewritten Y, dropped Z.` Do not edit `CHANGELOG.md` until every pair matches. A short count means a skipped step: do it, never lower the denominator.
 
 - Map only the surviving outcomes into `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security`.
 - Keep bullets curated and human-written.
@@ -311,7 +315,7 @@ Commits read: N of N; entities resolved: M of M; section validations passed: K o
 - Supporting catalog, documentation, validator, and eval changes whose sole purpose is introducing that new capability stay with its `Added` outcome. Classify a shared-file change separately only when it changes a pre-existing capability independently of the new introduction.
 - A capability, file, or dependency change that returned to the base state stays out of the changelog entirely.
 - Drop low-signal churn such as typo-only commits, trivial fixups, or mechanical follow-ups unless they materially change the release story.
-- Choose each change verb from the verified before/after facts. A sentence combining several claims must support each one separately; remove any unsupported qualifier, explanation, or effect.
+- Choose each change verb from the verified before/after facts. Remove any unsupported qualifier, explanation, or effect.
 - Before finalizing, reconcile the written entry against the evidence ledger: every included untracked file, every same-identity package version delta, every outgoing direct dependency, and every user-facing source-level addition must either appear in the appropriate section or have a recorded reason for omission. A broad summary is not a substitute for those surviving outcomes.
 
 ### Step 7: Update CHANGELOG.md carefully
@@ -322,7 +326,7 @@ Preserve the file's existing structure while editing.
 - Keep the introduction and existing release history intact. Insert a concrete release above older releases and below a retained `## [Unreleased]` heading (immediately after the introduction in yolo/auto mode).
 - In yolo/auto mode, remove an existing `## [Unreleased]` heading and its `[Unreleased]:` footer link. Before removing a populated section, reconcile its entries against the selected release evidence and incorporate supported outcomes into the concrete target without duplication. If any entry belongs to unrelated work or cannot be safely accounted for, stop without editing and report the unresolved content rather than silently deleting it or assigning it to the wrong release.
 - If writing to `## [Unreleased]`, keep the heading and update only its content.
-- When updating an existing target heading, rebuild the release highlight and populated sections from the newly resolved surviving outcomes. Delete or rewrite only bullets that verification shows are stale or unsupported, rather than patching around them, and list them in the handoff.
+- When updating an existing target heading, rebuild the release highlight and populated sections from the newly resolved surviving outcomes. Delete or rewrite only bullets that verification shows are stale or unsupported, rather than patching around them, and list them in the handoff. When nothing needs a change, leave the section and its date as they are.
 - On every edit, verify that the compare-link footer exists at the bottom of the file. If it is missing or incomplete, insert or repair it instead of leaving the changelog without diff ranges.
 - When adding or updating a concrete version, that version should compare from the previous version tag to the new tag. Outside yolo/auto mode, `[Unreleased]` should compare from the newest released version to `HEAD`; in yolo/auto mode, omit that footer link while maintaining concrete-version compare links.
 - Preserve valid historical compare links and entries; repair only links that are missing, incomplete, or wrong, and remove nothing else except the yolo/auto `[Unreleased]` removal described above.

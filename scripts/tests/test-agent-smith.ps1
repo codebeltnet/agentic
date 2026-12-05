@@ -34,10 +34,18 @@ $automation = Read-RepositoryText "$skillPath/references/automation.md"
 $core = Read-RepositoryText "$skillPath/references/core-principles.md"
 $api = Read-RepositoryText "$skillPath/references/api-design-and-compatibility.md"
 $delivery = Read-RepositoryText "$skillPath/references/delivery-and-repositories.md"
+$documentation = Read-RepositoryText "$skillPath/references/documentation.md"
+$architecture = Read-RepositoryText "$skillPath/references/architecture.md"
+$handoff = Read-RepositoryText "$skillPath/references/agent-handoff-template.md"
 $agentic = Read-RepositoryText "$skillPath/references/agentic-engineering.md"
 $evals = Read-RepositoryText "$skillPath/evals/evals.json"
-$repair = Read-RepositoryText "$skillPath/scripts/repair-roslyn-multiproject-artifacts.ps1"
-$repairTests = Read-RepositoryText "$skillPath/scripts/test-repair-roslyn-multiproject-artifacts.ps1"
+$repair = Read-RepositoryText "$skillPath/scripts/repair-roslyn-multiproject-artifacts.cs"
+$repairProgress = Read-RepositoryText "$skillPath/scripts/ProgressFile.cs"
+$canonicalProgress = Read-RepositoryText 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs'
+if ($repairProgress -cne $canonicalProgress) {
+    throw 'agent-smith/scripts/ProgressFile.cs drifted from tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs.'
+}
+$repairTests = Read-RepositoryText 'scripts/tests/agent-smith-repair-tests.cs'
 
 # Mandatory routing remains in the entry point; procedures live in the loaded references.
 Assert-Contains 'SKILL.md' $skill 'read `references/skill-authoring.md` before recommending changes or editing'
@@ -46,7 +54,7 @@ Assert-Contains 'SKILL.md' $skill 'If one cannot be loaded, fail with its path'
 foreach ($name in @('automation', 'agentic-engineering', 'core-principles')) {
     Assert-Contains 'SKILL.md' $skill "references/$name.md"
 }
-if ($skill -match '--severity|--verify-no-changes|whole-document-namespace-conversion|repair-roslyn-multiproject-artifacts\.ps1') {
+if ($skill -match '--severity|--verify-no-changes|whole-document-namespace-conversion|repair-roslyn-multiproject-artifacts\.(?:ps1|cs)') {
     throw 'Specialized conformance commands and recovery mechanics must stay behind reference routing.'
 }
 if (($skill -split '\s+').Count -ge 5000) { throw 'SKILL.md must remain below 5,000 words.' }
@@ -87,6 +95,15 @@ Assert-Contains 'delivery-and-repositories.md' $delivery 'scaled trunk-based dev
 Assert-Contains 'delivery-and-repositories.md' $delivery 'Do not invent a universal OS matrix'
 Assert-Contains 'delivery-and-repositories.md' $delivery 'Follow shared tooling and configuration that the repository actually uses.'
 Assert-Contains 'delivery-and-repositories.md' $delivery 'If local repository policy requires Windows and Linux'
+# Minimal repository documentation: policy in its reference, with always-loaded hooks in the entry point.
+Assert-Contains 'SKILL.md' $skill 'load `references/documentation.md` before creating either'
+Assert-Contains 'SKILL.md' $skill 'no unapproved documentation hierarchy or temporary engineering artifact entered source control'
+foreach ($requirement in @('## Minimal repository documentation', '| `README.md` |', '| `AGENTS.md` |', '| `CHANGELOG.md` |', '| `LICENSE` |', 'DO NOT introduce a `docs/` directory', 'Persistence across agent sessions does not imply persistence in source control.', 'Confirm that Git ignores `.bot/` before writing there', 'prefer extending existing documentation over creating new files', 'Obtain maintainer approval before introducing a new documentation hierarchy.', 'Respect established documentation structures', 'without explicit authorization', 'let the repository earn its complexity')) {
+    Assert-Contains 'documentation.md' $documentation $requirement
+}
+Assert-Contains 'architecture.md' $architecture 'do not introduce a decision record hierarchy for it'
+Assert-Contains 'delivery-and-repositories.md' $delivery 'use an ignored `.bot/` workspace or external temporary storage'
+Assert-Contains 'agent-handoff-template.md' $handoff 'introduce an unapproved documentation hierarchy'
 Assert-Contains 'automation.md' $automation '1. Use a simple native command'
 Assert-Contains 'automation.md' $automation '2. Use PowerShell 7'
 Assert-Contains 'automation.md' $automation '3. Use C#/.NET'
@@ -115,10 +132,10 @@ Assert-Contains 'dotnet-editorconfig-conformance.md' $reference 'Directory appli
 Assert-Contains 'dotnet-editorconfig-conformance.md' $reference "git grep -n -F 'Unmerged change from project'"
 Assert-Contains 'evals.json' $evals 'finish fixing all IDE0161 findings in MultiTargeted.sln'
 Assert-Contains 'evals.json' $evals 'fetches twelve independent service endpoints sequentially'
-Assert-Contains 'repair script' $repair 'function Test-LinePrefix'
-Assert-Contains 'repair script' $repair "pattern = 'whole-document-namespace-conversion'"
-Assert-Contains 'repair script' $repair "pattern = 'unrecognized'"
-Assert-Contains 'repair script' $repair '$Apply -and -not $hasUnsafeArtifact'
+Assert-Contains 'repair script' $repair 'static bool TestLinePrefix'
+Assert-Contains 'repair script' $repair '["pattern"] = "whole-document-namespace-conversion"'
+Assert-Contains 'repair script' $repair '["pattern"] = "unrecognized"'
+Assert-Contains 'repair script' $repair 'if (apply && !hasUnsafeArtifact)'
 Assert-Contains 'repair tests' $repairTests 'Directory apply partially repaired a file despite an unsafe sibling artifact.'
 Assert-Contains 'repair tests' $repairTests 'An unsupported localized artifact should fail closed.'
 
@@ -163,10 +180,12 @@ Assert-Contains 'eval 20' ($cases | Where-Object id -eq 20).prompt "AGENTS.md re
 Assert-Contains 'eval 20' (($cases | Where-Object id -eq 20).expectations -join "`n") "shared workflow configuration as the basis"
 Assert-Contains 'eval 30' ($cases | Where-Object id -eq 30).prompt 'nothing in the current repository adopts that template or its conventions'
 Assert-Contains 'eval 30' (($cases | Where-Object id -eq 30).expectations -join "`n") 'similar naming is not local evidence'
-if ($cases.Count -ne 34 -or @($cases.id | Sort-Object -Unique).Count -ne 34) {
-    throw 'Expected 14 preserved regression cases plus 20 judgement scenarios with unique IDs.'
+# Older refs can predate the merge-readiness scenarios.
+$expectedCaseCount = if ($Ref -and -not $core.Contains('Merge readiness requires positive evidence')) { 37 } else { 39 }
+if ($cases.Count -ne $expectedCaseCount -or @($cases.id | Sort-Object -Unique).Count -ne $expectedCaseCount) {
+    throw "Expected $expectedCaseCount Agent Smith evaluation cases with unique IDs."
 }
-foreach ($id in 1..34) {
+foreach ($id in 1..$expectedCaseCount) {
     $case = @($cases | Where-Object id -eq $id)
     if ($case.Count -ne 1 -or [string]::IsNullOrWhiteSpace($case[0].prompt) -or [string]::IsNullOrWhiteSpace($case[0].expected_output) -or @($case[0].expectations).Count -lt 3) {
         throw "Eval $id must have a prompt, expected outcome, and at least three decision assertions."
@@ -174,37 +193,62 @@ foreach ($id in 1..34) {
     $checks++
 }
 
-$regressionRoot = $repoRoot
-$historicalRoot = $null
+$tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+$workRoot = [System.IO.Path]::GetFullPath((Join-Path $tempRoot ('agent-smith-repair-work-' + [guid]::NewGuid().ToString('N'))))
+if (-not $workRoot.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Regression workspace escaped the temporary root: $workRoot"
+}
 try {
+    $null = [System.IO.Directory]::CreateDirectory($workRoot)
+    $sourcePath = Join-Path $repoRoot "$skillPath/scripts/repair-roslyn-multiproject-artifacts.cs"
+    $testsPath = Join-Path $repoRoot 'scripts/tests/agent-smith-repair-tests.cs'
     if (-not [string]::IsNullOrWhiteSpace($Ref)) {
-        $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
-        $historicalRoot = [System.IO.Path]::GetFullPath((Join-Path $tempRoot ('agent-smith-ref-regression-' + [guid]::NewGuid().ToString('N'))))
-        if (-not $historicalRoot.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase)) {
-            throw "Historical regression workspace escaped the temporary root: $historicalRoot"
+        $tree = Join-Path $workRoot 'tree'
+        foreach ($rel in @(
+            "$skillPath/scripts/repair-roslyn-multiproject-artifacts.cs",
+            "$skillPath/scripts/ProgressFile.cs",
+            'scripts/tests/agent-smith-repair-tests.cs',
+            'skills/git-worktree-merge/scripts/GitProcess.cs',
+            'tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs',
+            'scripts/eval-runners/windows-owned-process.cs'
+        )) {
+            $dest = Join-Path $tree $rel
+            $null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $dest))
+            [System.IO.File]::WriteAllText($dest, (Read-RepositoryText $rel))
         }
-        $regressionRoot = $historicalRoot
-        $scriptsRoot = Join-Path $regressionRoot "$skillPath/scripts"
-        try {
-            $null = [System.IO.Directory]::CreateDirectory($scriptsRoot)
-            # The regression's only dependency is its sibling repair script. Use the same
-            # ref contents already asserted above, preserving their relative layout.
-            [System.IO.File]::WriteAllText((Join-Path $scriptsRoot 'repair-roslyn-multiproject-artifacts.ps1'), $repair)
-            [System.IO.File]::WriteAllText((Join-Path $scriptsRoot 'test-repair-roslyn-multiproject-artifacts.ps1'), $repairTests)
-        } catch {
-            throw "Cannot materialize Roslyn artifact recovery regressions at '$Ref' in '${historicalRoot}': $_"
+        $sourcePath = Join-Path $tree "$skillPath/scripts/repair-roslyn-multiproject-artifacts.cs"
+        $testsPath = Join-Path $tree 'scripts/tests/agent-smith-repair-tests.cs'
+    }
+    $fileBasedHelper = Join-Path $repoRoot 'scripts/file-based-app.ps1'
+    $assemblyPath = $null
+    $testsCmd = $null
+    if ([string]::IsNullOrWhiteSpace($Ref) -and (Test-Path -LiteralPath $fileBasedHelper -PathType Leaf)) {
+        . $fileBasedHelper
+        $sourceCmd = Get-FileBasedAppCommand -SourcePath $sourcePath
+        if ($sourceCmd.Mode -eq 'cached-assembly' -and -not [string]::IsNullOrWhiteSpace($sourceCmd.Assembly)) {
+            $assemblyPath = $sourceCmd.Assembly
         }
-        Push-Location -LiteralPath $historicalRoot
+        $testsCmd = Get-FileBasedAppCommand -SourcePath $testsPath
     }
-    try {
-        & pwsh -NoProfile -NonInteractive -File (Join-Path $regressionRoot "$skillPath/scripts/test-repair-roslyn-multiproject-artifacts.ps1")
-        if ($LASTEXITCODE -ne 0) { throw "Roslyn artifact recovery regressions failed (exit $LASTEXITCODE; ref '$Ref'; script root '$regressionRoot')." }
-    } finally {
-        if ($historicalRoot) { Pop-Location }
+    if ([string]::IsNullOrWhiteSpace($assemblyPath)) {
+        $buildDir = Join-Path $workRoot 'build'
+        $buildOut = & dotnet build $sourcePath --artifacts-path $buildDir --nologo -v quiet 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "repair-roslyn-multiproject-artifacts.cs build failed (exit $LASTEXITCODE): $($buildOut -join [Environment]::NewLine)"
+        }
+        $assembly = Get-ChildItem -LiteralPath $buildDir -Recurse -Filter 'repair-roslyn-multiproject-artifacts.dll' | Where-Object { $_.FullName -match '[\\/]bin[\\/]' } | Select-Object -First 1
+        if (-not $assembly) { throw 'repair-roslyn-multiproject-artifacts.cs build did not produce repair-roslyn-multiproject-artifacts.dll.' }
+        $assemblyPath = $assembly.FullName
     }
+    if ($null -ne $testsCmd) {
+        & $testsCmd.Executable @($testsCmd.ArgumentPrefix + @($assemblyPath))
+    } else {
+        & dotnet run --file $testsPath -- $assemblyPath
+    }
+    if ($LASTEXITCODE -ne 0) { throw "Roslyn artifact recovery regressions failed (exit $LASTEXITCODE; ref '$Ref')." }
 } finally {
-    if ($historicalRoot -and (Test-Path -LiteralPath $historicalRoot)) {
-        Remove-Item -LiteralPath $historicalRoot -Recurse -Force
+    if (Test-Path -LiteralPath $workRoot) {
+        Remove-Item -LiteralPath $workRoot -Recurse -Force
     }
 }
 Write-Output "All Agent Smith focused checks passed ($checks content/schema checks plus Roslyn recovery regressions)."

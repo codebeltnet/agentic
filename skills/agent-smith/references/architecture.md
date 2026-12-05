@@ -49,4 +49,4 @@ DO NOT use Onion, Clean, Hexagonal, DDD, CQRS, or event-driven architecture as *
 - Make deployment topology follow failure and scaling boundaries, not org-chart convenience.
 - Justify every new distributed component, queue, cache, or datastore against the requirement it serves. A monolith with clear internal boundaries is often the correct answer.
 
-CONSIDER writing a short decision record (see `decision-framework.md`) for boundary choices that are expensive to reverse.
+CONSIDER recording the decisive reasoning (see `decision-framework.md`) for boundary choices that are expensive to reverse. Place it in existing documentation or the repository's established record location; do not introduce a decision record hierarchy for it (see `documentation.md`).

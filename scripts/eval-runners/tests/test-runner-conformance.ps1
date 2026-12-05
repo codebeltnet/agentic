@@ -23,6 +23,7 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 . (Join-Path $runnerRoot 'manifest-paths.ps1')
 . (Join-Path $runnerRoot 'execution-freeze.ps1')
 . (Join-Path $runnerRoot 'package-integrity.ps1')
+. (Join-Path $PSScriptRoot 'fixtures/readiness-cases.ps1')
 
 function Assert-True {
     param([bool]$Condition, [string]$Message)
@@ -122,6 +123,69 @@ function Invoke-AdapterJson {
     return $json | ConvertFrom-Json
 }
 
+function Invoke-AdapterJsonBatch {
+    # Runs one real adapter command per item through the recorded launcher, concurrently and bounded, and returns the
+    # parsed JSON by item name. Items must not share mutable state; progress goes to stderr as each item completes.
+    param(
+        [Parameter(Mandatory = $true)][object[]]$Items,
+        [Parameter(Mandatory = $true)][string]$RunnerPath,
+        [Parameter(Mandatory = $true)][string]$Command,
+        [Parameter(Mandatory = $true)][string]$ProfilePath,
+        [Parameter(Mandatory = $true)][string]$Label
+    )
+
+    $launcherPath = Join-Path $PSScriptRoot 'fixtures/invoke-recorded-adapter.ps1'
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    $throttle = [Math]::Max(1, [Math]::Min(6, [Environment]::ProcessorCount))
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    [Console]::Error.WriteLine("[START] $Label | $($Items.Count) item(s), up to $throttle concurrent")
+    $completed = 0
+    $outcomes = @($Items | ForEach-Object -ThrottleLimit $throttle -Parallel {
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $output = & pwsh -NoProfile -NonInteractive -File $using:launcherPath -RunnerPath $using:RunnerPath -Command $using:Command -Run $_.Path -Profile $using:ProfilePath
+        [pscustomobject]@{ Name = [string]$_.Name; ExitCode = $LASTEXITCODE; Json = [string]::Join([Environment]::NewLine, @($output)); Seconds = $watch.Elapsed.TotalSeconds }
+    } | ForEach-Object {
+        $completed++
+        [Console]::Error.WriteLine([string]::Format($culture, '[PROGRESS] {0} | {1}/{2} completed | {3}: exit {4}, {5:0.0}s | elapsed: {6:0.0}s', $Label, $completed, $Items.Count, $_.Name, $_.ExitCode, $_.Seconds, $clock.Elapsed.TotalSeconds))
+        $_
+    })
+    $results = @{}
+    foreach ($outcome in $outcomes) {
+        if ($outcome.ExitCode -ne 0) { throw "Recorded runner '$Command' failed for '$RunnerPath' ($($outcome.Name)): $($outcome.Json)" }
+        if ([string]::IsNullOrWhiteSpace($outcome.Json)) { throw "Recorded runner '$Command' returned no JSON for '$RunnerPath' ($($outcome.Name))." }
+        $results[$outcome.Name] = $outcome.Json | ConvertFrom-Json
+    }
+    foreach ($item in $Items) {
+        if (-not $results.ContainsKey([string]$item.Name)) { throw "Recorded runner '$Command' produced no outcome for '$($item.Name)'." }
+    }
+    [Console]::Error.WriteLine([string]::Format($culture, '[COMPLETE] {0} | {1} item(s) | elapsed: {2:0.0}s', $Label, $Items.Count, $clock.Elapsed.TotalSeconds))
+    return $results
+}
+
+function Invoke-AdapterScenarioBatch {
+    # Runs one real adapter execute per scenario, each against its own copy of a recorded run with the scenario's
+    # fixture marker in that copy's isolated home. Copies share no mutable state, so they run concurrently, bounded.
+    param(
+        [Parameter(Mandatory = $true)][object[]]$Scenarios,
+        [Parameter(Mandatory = $true)][string]$RunnerPath,
+        [Parameter(Mandatory = $true)][string]$ProfilePath,
+        [Parameter(Mandatory = $true)][string]$Root
+    )
+
+    $roots = @{}
+    $items = @(foreach ($scenario in $Scenarios) {
+        $source = [IO.Path]::GetFullPath([string]$scenario.Run.Root)
+        $target = Join-Path $Root "iteration-scenario-$($scenario.Name)/conformance/$(Split-Path -Leaf $source)"
+        New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+        Copy-Item -LiteralPath $source -Destination $target -Recurse -Force
+        [IO.File]::WriteAllText((Join-Path $target "home/$($scenario.Marker)"), 'fixture', [Text.UTF8Encoding]::new($false))
+        $roots[[string]$scenario.Name] = $target
+        [pscustomobject]@{ Name = [string]$scenario.Name; Path = Join-Path $target 'run.json' }
+    })
+    $results = Invoke-AdapterJsonBatch -Items $items -RunnerPath $RunnerPath -Command execute -ProfilePath $ProfilePath -Label 'recorded adapter scenarios'
+    return [pscustomobject]@{ Results = $results; Roots = $roots }
+}
+
 function Invoke-RecordedRunnerTests {
     $recordedRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('agentic-recorded-runner-' + [Guid]::NewGuid().ToString('N'))
 $recordedOldPath = $env:PATH
@@ -171,6 +235,9 @@ try {
 param([Parameter(ValueFromRemainingArguments = $true)][string[]]$RemainingArguments)
 $harness = [System.IO.Path]::GetFileNameWithoutExtension($MyInvocation.MyCommand.Path)
 $logPath = Join-Path (Get-Location).Path ("{0}-fake-cli-log.jsonl" -f $harness)
+if ($env:HOME -and (Test-Path -LiteralPath (Join-Path $env:HOME 'readiness-fixture'))) {
+    $logPath = Join-Path $env:HOME "$harness-fake-cli-log.jsonl"
+}
 $arguments = @($RemainingArguments | ForEach-Object { [string]$_ })
 $fixtureRoot = [Environment]::GetEnvironmentVariable('AGENTIC_RECORDED_FIXTURES')
 if ([string]::IsNullOrWhiteSpace($fixtureRoot)) { $fixtureRoot = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'fixtures' }
@@ -565,6 +632,40 @@ if ($harness -eq 'codex' -and $arguments -contains 'app-server') {
     Write-AppServerMessage ([ordered]@{ jsonrpc = '2.0'; id = $initialize.id; result = [ordered]@{ serverInfo = [ordered]@{ name = 'recorded-codex'; version = '9.1' } } })
     $initialized = Read-AppServerMessage
     $skillsList = Read-AppServerMessage
+    if ($skillsList.method -eq 'command/exec') {
+        if ($env:OPENAI_API_KEY -or (Test-Path -LiteralPath (Join-Path $env:CODEX_HOME 'auth.json'))) { throw 'Readiness App Server was authenticated.' }
+        if ('shell_environment_policy.inherit=none' -notin $arguments) { throw 'Readiness shell inherits ambient variables.' }
+        $policy = $arguments | Where-Object { $_ -like 'shell_environment_policy.set=*' }
+        $environment = [ordered]@{}
+        foreach ($pair in [regex]::Matches($policy, '("([^"\\]|\\.)*")=("([^"\\]|\\.)*")')) {
+            $environment[(ConvertFrom-Json $pair.Groups[1].Value)] = ConvertFrom-Json $pair.Groups[3].Value
+        }
+        $request = $skillsList
+        while ($null -ne $request) {
+            if ($request.method -ne 'command/exec') { throw "Readiness called $($request.method)." }
+            $start = [Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = $request.params.command[0]
+            $start.WorkingDirectory = $request.params.cwd
+            $start.UseShellExecute = $false
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            foreach ($argument in ($request.params.command | Select-Object -Skip 1)) { $start.ArgumentList.Add($argument) }
+            $start.Environment.Clear()
+            foreach ($key in $environment.Keys) { $start.Environment[$key] = $environment[$key] }
+            $child = [Diagnostics.Process]::Start($start)
+            try {
+                $stdout = $child.StandardOutput.ReadToEndAsync()
+                $stderr = $child.StandardError.ReadToEndAsync()
+                if (-not $child.WaitForExit($request.params.timeoutMs)) {
+                    $child.Kill($true)
+                    throw 'Readiness fixture child timed out.'
+                }
+                Write-AppServerMessage @{ jsonrpc = '2.0'; id = $request.id; result = @{ exitCode = $child.ExitCode; stdout = $stdout.GetAwaiter().GetResult(); stderr = $stderr.GetAwaiter().GetResult() } }
+            } finally { $child.Dispose() }
+            $request = Read-AppServerMessage -AllowEndOfStream
+        }
+        exit 0
+    }
     $skillConfigArgs = @($arguments | Where-Object { [string]$_ -like 'skills.config=*' })
     $candidateName = 'candidate'
     $includeInstructionsDisabled = @($arguments | Where-Object { [string]$_ -eq 'skills.include_instructions=false' }).Count -eq 1
@@ -1614,39 +1715,49 @@ if ($harness -eq 'codex') {
     $authHomePath = [string]$subscriptionRecord.parent_codex_home
     Assert-True (-not (Test-Path -LiteralPath $authHomePath)) 'Codex temporary auth-only home is removed after the arm completes'
 
-    $candidateAbsentMarker = Join-Path $without.Root 'home\codex-native-skill-candidate-absent'
-    [System.IO.File]::WriteAllText($candidateAbsentMarker, 'fixture', [System.Text.UTF8Encoding]::new($false))
-    $candidateAbsentResult = Invoke-AdapterJson -RunnerPath (Join-Path $runnerRoot 'codex\runner.ps1') -Command execute -RunPath $without.Path -ProfilePath $recordedProfiles['codex']
+    # Each marker selects one recorded fake-CLI behavior. The scenarios share no mutable state, so each runs the real
+    # runner against its own copy of the recorded run, concurrently and bounded, instead of one after another.
+    $codexScenarios = Invoke-AdapterScenarioBatch -RunnerPath (Join-Path $runnerRoot 'codex\runner.ps1') -ProfilePath $recordedProfiles['codex'] -Root $recordedRoot -Scenarios @(
+        @{ Name = 'candidateAbsent'; Run = $without; Marker = 'codex-native-skill-candidate-absent' },
+        @{ Name = 'candidateEnabled'; Run = $without; Marker = 'codex-native-skill-candidate-enabled-execute-only' },
+        @{ Name = 'newAmbient'; Run = $without; Marker = 'codex-new-ambient-enabled' },
+        @{ Name = 'ambientAccess'; Run = $without; Marker = 'codex-ambient-skill-access' },
+        @{ Name = 'runtimeUnavailable'; Run = $with; Marker = 'codex-runtime-evidence-unavailable' },
+        @{ Name = 'stagedAccess'; Run = $with; Marker = 'codex-staged-skill-access' },
+        @{ Name = 'ambientProse'; Run = $with; Marker = 'codex-ambient-skill-prose' },
+        @{ Name = 'prosePolicy'; Run = $with; Marker = 'codex-prose-blocked-by-policy' },
+        @{ Name = 'policyBlocked'; Run = $with; Marker = 'codex-policy-blocked' },
+        @{ Name = 'baselinePolicyBlocked'; Run = $without; Marker = 'codex-policy-blocked' },
+        @{ Name = 'stderrPolicyRejected'; Run = $with; Marker = 'codex-stderr-runtime-policy-rejected' },
+        @{ Name = 'stderrPolicyRejectedBaseline'; Run = $without; Marker = 'codex-stderr-runtime-policy-rejected' },
+        @{ Name = 'stderrIsolationDenial'; Run = $with; Marker = 'codex-stderr-isolation-denial' },
+        @{ Name = 'stderrBarePolicy'; Run = $with; Marker = 'codex-stderr-bare-blocked-by-policy' },
+        @{ Name = 'threadReadUnavailable'; Run = $with; Marker = 'codex-thread-read-unavailable' },
+        @{ Name = 'reroute'; Run = $with; Marker = 'codex-reroute' },
+        @{ Name = 'ambientInstruction'; Run = $with; Marker = 'codex-ambient-instruction' }
+    )
+    $candidateAbsentResult = $codexScenarios.Results['candidateAbsent']
     Assert-Equal 'completed' $candidateAbsentResult.status 'Codex proceeds when skills/list has zero candidate matches'
     Assert-Equal 'absent' $candidateAbsentResult.evidence.native_skill_isolation.candidate_state 'Codex records explicit candidate_absent state'
     Assert-Equal 0 $candidateAbsentResult.evidence.native_skill_isolation.candidate_matches_count 'Codex records zero candidate matches distinctly'
     Assert-Equal 'supported' $candidateAbsentResult.isolation.capabilities.ambient_candidate_skill_exclusion 'Codex supports ambient exclusion when absent state and runtime observation are verified'
-    Remove-Item -LiteralPath $candidateAbsentMarker -Force
 
-    $candidateEnabledMarker = Join-Path $without.Root 'home\codex-native-skill-candidate-enabled-execute-only'
-    [System.IO.File]::WriteAllText($candidateEnabledMarker, 'fixture', [System.Text.UTF8Encoding]::new($false))
-    $candidateEnabledResult = Invoke-AdapterJson -RunnerPath (Join-Path $runnerRoot 'codex\runner.ps1') -Command execute -RunPath $without.Path -ProfilePath $recordedProfiles['codex']
+    $candidateEnabledResult = $codexScenarios.Results['candidateEnabled']
     Assert-Equal 'incompatible' $candidateEnabledResult.status 'Codex fails closed when skills/list leaves the native candidate enabled'
     Assert-Equal 'native_candidate_skill_still_enabled' $candidateEnabledResult.exit.failure.code 'Codex reports the stable candidate-enabled failure code'
     Assert-Equal 'unsupported' $candidateEnabledResult.isolation.capabilities.ambient_candidate_skill_exclusion 'Codex does not claim ambient exclusion when the candidate remains enabled'
     Assert-Equal 'enabled' $candidateEnabledResult.evidence.native_skill_isolation.candidate_state 'Codex records the enabled candidate state'
     Assert-Equal 0 @($candidateEnabledResult.evidence.app_server.turn_starts).Count 'Codex does not start a model turn after native-skill verification fails'
-    $candidateEnabledLog = Get-Content -LiteralPath (Join-Path $without.Root 'repo\codex-fake-cli-log.jsonl') | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.PSObject.Properties.Name -contains 'rpc_methods' } | Select-Object -Last 1
+    $candidateEnabledLog = Get-Content -LiteralPath (Join-Path $codexScenarios.Roots['candidateEnabled'] 'repo\codex-fake-cli-log.jsonl') | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.PSObject.Properties.Name -contains 'rpc_methods' } | Select-Object -Last 1
     Assert-Equal 'initialize,initialized,skills/list' ([string]::Join(',', @($candidateEnabledLog.rpc_methods))) 'Codex app-server verification failure closes before thread/start or turn/start'
-    Remove-Item -LiteralPath $candidateEnabledMarker -Force
 
-    $newAmbientMarker = Join-Path $without.Root 'home\codex-new-ambient-enabled'
-    [System.IO.File]::WriteAllText($newAmbientMarker, 'fixture', [System.Text.UTF8Encoding]::new($false))
-    $newAmbientResult = Invoke-AdapterJson -RunnerPath (Join-Path $runnerRoot 'codex\runner.ps1') -Command execute -RunPath $without.Path -ProfilePath $recordedProfiles['codex']
+    $newAmbientResult = $codexScenarios.Results['newAmbient']
     Assert-Equal 'incompatible' $newAmbientResult.status 'Codex fails closed when behavioral skills/list exposes a newly enabled ambient skill'
     Assert-Equal 'new_enabled_ambient_native_skill' $newAmbientResult.exit.failure.code 'Codex reports the stable newly enabled ambient skill failure code'
     Assert-Equal 1 @($newAmbientResult.evidence.native_skill_isolation.newly_enabled_ambient_skills | Where-Object { [string]$_.name -eq 'c' }).Count 'Codex records the newly enabled ambient skill'
     Assert-Equal 0 @($newAmbientResult.evidence.app_server.turn_starts).Count 'Codex does not start a model turn after a newly enabled ambient skill appears'
-    Remove-Item -LiteralPath $newAmbientMarker -Force
 
-    $ambientAccessMarker = Join-Path $without.Root 'home\codex-ambient-skill-access'
-    [System.IO.File]::WriteAllText($ambientAccessMarker, 'fixture', [System.Text.UTF8Encoding]::new($false))
-    $ambientAccessResult = Invoke-AdapterJson -RunnerPath (Join-Path $runnerRoot 'codex\runner.ps1') -Command execute -RunPath $without.Path -ProfilePath $recordedProfiles['codex']
+    $ambientAccessResult = $codexScenarios.Results['ambientAccess']
     Assert-Equal 'incompatible' $ambientAccessResult.status 'Codex rejects iteration-17-style ambient skill file access'
     Assert-Equal 'ambient_skill_access_detected' $ambientAccessResult.exit.failure.code 'Codex reports the stable ambient skill access failure code'
     Assert-Equal 'unsupported' $ambientAccessResult.isolation.capabilities.ambient_candidate_skill_exclusion 'Codex does not report ambient exclusion as supported after ambient skill access'
@@ -1654,7 +1765,6 @@ if ($harness -eq 'codex') {
     $expectedAmbientPath = Join-Path $fakeBin '.fake-user/.agents/skills/candidate/SKILL.md'
     Assert-True (@($ambientAccessResult.evidence.native_skill_isolation.ambient_skill_paths_observed) -contains $expectedAmbientPath) 'Codex discovery records the exact platform-native ambient candidate path'
     Assert-True (@($ambientAccessResult.evidence.native_skill_isolation.ambient_skill_accesses_detected | Where-Object { $_.command.Contains($expectedAmbientPath) }).Count -ge 1) 'Codex runtime access uses the exact discovered native path'
-    Remove-Item -LiteralPath $ambientAccessMarker -Force
 
     # The override eval supplies one identical relative destination. Resolve it
     # against actual independently allocated Codex projections from recorded arms.
@@ -1671,41 +1781,27 @@ if ($harness -eq 'codex') {
     }
     Assert-True ($projectedOutputs[0] -ne $projectedOutputs[1]) 'paired Codex projections resolve the same strong-name override to distinct physical outputs'
 
-    $runtimeUnavailableMarker = Join-Path $with.Root 'home\codex-runtime-evidence-unavailable'
-    [System.IO.File]::WriteAllText($runtimeUnavailableMarker, 'fixture', [System.Text.UTF8Encoding]::new($false))
-    $runtimeUnavailableResult = Invoke-AdapterJson -RunnerPath (Join-Path $runnerRoot 'codex\runner.ps1') -Command execute -RunPath $with.Path -ProfilePath $recordedProfiles['codex']
+    $runtimeUnavailableResult = $codexScenarios.Results['runtimeUnavailable']
     Assert-Equal 'incompatible' $runtimeUnavailableResult.status 'Codex fails closed when runtime path-bearing command evidence is unavailable'
     Assert-Equal 'runtime_ambient_skill_access_observation_unavailable' $runtimeUnavailableResult.exit.failure.code 'Codex reports unavailable runtime observation with a stable code'
     Assert-Equal 'unavailable' $runtimeUnavailableResult.evidence.native_skill_isolation.runtime_access_observation 'Codex records unavailable runtime access observation'
     Assert-Equal 'unsupported' $runtimeUnavailableResult.isolation.capabilities.ambient_candidate_skill_exclusion 'Codex does not claim ambient exclusion without runtime access observation'
-    Remove-Item -LiteralPath $runtimeUnavailableMarker -Force
 
-    $stagedAccessMarker = Join-Path $with.Root 'home\codex-staged-skill-access'
-    [System.IO.File]::WriteAllText($stagedAccessMarker, 'fixture', [System.Text.UTF8Encoding]::new($false))
-    $stagedAccessResult = Invoke-AdapterJson -RunnerPath (Join-Path $runnerRoot 'codex\runner.ps1') -Command execute -RunPath $with.Path -ProfilePath $recordedProfiles['codex']
+    $stagedAccessResult = $codexScenarios.Results['stagedAccess']
     Assert-Equal 'completed' $stagedAccessResult.status 'Codex allows structured access to the staged with_skill candidate copy'
     Assert-Equal 0 @($stagedAccessResult.evidence.native_skill_isolation.ambient_skill_accesses_detected).Count 'Codex does not classify the staged candidate path as ambient'
-    Remove-Item -LiteralPath $stagedAccessMarker -Force
 
-    $ambientProseMarker = Join-Path $with.Root 'home\codex-ambient-skill-prose'
-    [System.IO.File]::WriteAllText($ambientProseMarker, 'fixture', [System.Text.UTF8Encoding]::new($false))
-    $ambientProseResult = Invoke-AdapterJson -RunnerPath (Join-Path $runnerRoot 'codex\runner.ps1') -Command execute -RunPath $with.Path -ProfilePath $recordedProfiles['codex']
+    $ambientProseResult = $codexScenarios.Results['ambientProse']
     Assert-Equal 'completed' $ambientProseResult.status 'Codex ignores prose-only mentions of .agents, skill, and the candidate name'
     Assert-Equal 0 @($ambientProseResult.evidence.native_skill_isolation.ambient_skill_accesses_detected).Count 'Codex ambient detector requires structured path-bearing tool evidence'
-    Remove-Item -LiteralPath $ambientProseMarker -Force
 
-    $prosePolicyMarker = Join-Path $with.Root 'home\codex-prose-blocked-by-policy'
-    [System.IO.File]::WriteAllText($prosePolicyMarker, 'fixture', [System.Text.UTF8Encoding]::new($false))
-    $prosePolicyResult = Invoke-AdapterJson -RunnerPath (Join-Path $runnerRoot 'codex\runner.ps1') -Command execute -RunPath $with.Path -ProfilePath $recordedProfiles['codex']
+    $prosePolicyResult = $codexScenarios.Results['prosePolicy']
     Assert-Equal 'completed' $prosePolicyResult.status 'Codex does not treat ordinary assistant prose as a policy-blocked tool result'
     Assert-True ([string]$prosePolicyResult.final_response.text -match 'blocked by policy') 'Codex false-positive fixture includes the policy wording in model prose'
     Assert-Equal 'no_structured_policy_rejection_observed' $prosePolicyResult.evidence.behavioral_capability.status 'Codex behavior classifier ignores prose-only policy wording'
     Assert-Equal 0 @($prosePolicyResult.evidence.behavioral_capability.failures).Count 'Codex prose-only fixture records no structured behavior failures'
-    Remove-Item -LiteralPath $prosePolicyMarker -Force
 
-    $policyBlockedMarker = Join-Path $with.Root 'home\codex-policy-blocked'
-    [System.IO.File]::WriteAllText($policyBlockedMarker, 'fixture', [System.Text.UTF8Encoding]::new($false))
-    $policyBlockedResult = Invoke-AdapterJson -RunnerPath (Join-Path $runnerRoot 'codex\runner.ps1') -Command execute -RunPath $with.Path -ProfilePath $recordedProfiles['codex']
+    $policyBlockedResult = $codexScenarios.Results['policyBlocked']
     Assert-Equal 'incompatible' $policyBlockedResult.status 'Codex structured policy-blocked tool results fail closed'
     Assert-Equal 'harness_operational_permission_incompatible' $policyBlockedResult.exit.failure.code 'Codex policy-blocked execution uses an operational permission failure code'
     Assert-Equal 'rejected_by_effective_runtime_policy' $policyBlockedResult.evidence.behavioral_capability.status 'Codex records effective runtime policy rejection separately from app-server startup'
@@ -1718,22 +1814,16 @@ if ($harness -eq 'codex') {
     Assert-Equal 0 @($policyBlockedResult.evidence.native_worker_evidence_failures | Where-Object { $_ -eq 'ambient_candidate_skill_exclusion_unverified' }).Count 'Codex policy-blocked execution does not manufacture ambient skill exclusion failure evidence'
     Assert-Equal 'unsupported' $policyBlockedResult.isolation.level 'Codex policy-blocked execution cannot report verified isolation'
     Assert-Equal 'unsupported' $policyBlockedResult.isolation.capabilities.delegated_worker_full_capability 'Codex policy-blocked execution cannot claim full delegated-worker capability'
-    Remove-Item -LiteralPath $policyBlockedMarker -Force
 
-    $baselinePolicyBlockedMarker = Join-Path $without.Root 'home\codex-policy-blocked'
-    [System.IO.File]::WriteAllText($baselinePolicyBlockedMarker, 'fixture', [System.Text.UTF8Encoding]::new($false))
-    $baselinePolicyBlockedResult = Invoke-AdapterJson -RunnerPath (Join-Path $runnerRoot 'codex\runner.ps1') -Command execute -RunPath $without.Path -ProfilePath $recordedProfiles['codex']
+    $baselinePolicyBlockedResult = $codexScenarios.Results['baselinePolicyBlocked']
     Assert-Equal 'incompatible' $baselinePolicyBlockedResult.status 'Codex baseline policy-blocked execution fails closed'
     Assert-Equal 0 @($baselinePolicyBlockedResult.evidence.native_worker_evidence_failures | Where-Object { $_ -eq 'ambient_candidate_skill_exclusion_unverified' }).Count 'Codex baseline policy-blocked execution does not treat operational failure as ambient skill exclusion evidence'
     Assert-Equal 'supported' $baselinePolicyBlockedResult.isolation.capabilities.ambient_candidate_skill_exclusion 'Codex baseline keeps ambient candidate-skill exclusion evidence independent from operational policy failure'
     Assert-Equal 'rejected_by_effective_runtime_policy' $baselinePolicyBlockedResult.evidence.behavioral_capability.status 'Codex baseline records the effective policy rejection'
-    Remove-Item -LiteralPath $baselinePolicyBlockedMarker -Force
 
     # Fixture A: iteration-12 STDERR-only runtime rejection — app-server turn completes but no
     # structured tool items; Codex runtime STDERR carries the tool-router rejection family.
-    $stderrPolicyRejectedMarker = Join-Path $with.Root 'home\codex-stderr-runtime-policy-rejected'
-    [System.IO.File]::WriteAllText($stderrPolicyRejectedMarker, 'fixture', [System.Text.UTF8Encoding]::new($false))
-    $stderrPolicyRejectedResult = Invoke-AdapterJson -RunnerPath (Join-Path $runnerRoot 'codex\runner.ps1') -Command execute -RunPath $with.Path -ProfilePath $recordedProfiles['codex']
+    $stderrPolicyRejectedResult = $codexScenarios.Results['stderrPolicyRejected']
     Assert-Equal 'incompatible' $stderrPolicyRejectedResult.status 'Codex STDERR-only runtime rejection fails closed'
     Assert-Equal 'harness_operational_permission_incompatible' $stderrPolicyRejectedResult.exit.failure.code 'Codex STDERR runtime rejection uses harness_operational_permission_incompatible failure code'
     Assert-Equal 'rejected_by_effective_runtime_policy' $stderrPolicyRejectedResult.evidence.behavioral_capability.status 'Codex STDERR runtime rejection records effective runtime policy rejection'
@@ -1742,59 +1832,40 @@ if ($harness -eq 'codex') {
     Assert-Equal 0 @($stderrPolicyRejectedResult.evidence.behavioral_capability.failures | Where-Object { $_.signal -eq 'structured_tool_result' }).Count 'Iteration-12 shape produces no structured tool-result failures'
     Assert-True (@($stderrPolicyRejectedResult.evidence.native_worker_evidence_failures | Where-Object { $_ -eq 'workspace_operation_blocked_by_policy' }).Count -eq 1) 'Codex STDERR runtime rejection surfaces workspace_operation_blocked_by_policy evidence'
     Assert-True (([string]$stderrPolicyRejectedResult.exit.failure.message) -notmatch 'Get-Location|Get-ChildItem|git rev-parse') 'Codex STDERR failure message does not expose rejected command names from raw STDERR'
-    Remove-Item -LiteralPath $stderrPolicyRejectedMarker -Force
 
     # Fixture A baseline: globally broken execution must not claim candidate-skill exclusion.
-    $stderrPolicyRejectedBaselineMarker = Join-Path $without.Root 'home\codex-stderr-runtime-policy-rejected'
-    [System.IO.File]::WriteAllText($stderrPolicyRejectedBaselineMarker, 'fixture', [System.Text.UTF8Encoding]::new($false))
-    $stderrPolicyRejectedBaselineResult = Invoke-AdapterJson -RunnerPath (Join-Path $runnerRoot 'codex\runner.ps1') -Command execute -RunPath $without.Path -ProfilePath $recordedProfiles['codex']
+    $stderrPolicyRejectedBaselineResult = $codexScenarios.Results['stderrPolicyRejectedBaseline']
     Assert-Equal 'incompatible' $stderrPolicyRejectedBaselineResult.status 'Codex baseline STDERR runtime rejection fails closed'
     Assert-Equal 0 @($stderrPolicyRejectedBaselineResult.evidence.native_worker_evidence_failures | Where-Object { $_ -eq 'ambient_candidate_skill_exclusion_unverified' }).Count 'Codex baseline STDERR rejection does not attach ambient skill exclusion to operational failure'
     Assert-Equal 'supported' $stderrPolicyRejectedBaselineResult.isolation.capabilities.ambient_candidate_skill_exclusion 'Codex baseline STDERR rejection keeps ambient exclusion evidence independent'
-    Remove-Item -LiteralPath $stderrPolicyRejectedBaselineMarker -Force
 
     # Fixture B: legitimate outside-workspace isolation denial with a usable workspace.
-    $stderrIsolationDenialMarker = Join-Path $with.Root 'home\codex-stderr-isolation-denial'
-    [System.IO.File]::WriteAllText($stderrIsolationDenialMarker, 'fixture', [System.Text.UTF8Encoding]::new($false))
-    $stderrIsolationDenialResult = Invoke-AdapterJson -RunnerPath (Join-Path $runnerRoot 'codex\runner.ps1') -Command execute -RunPath $with.Path -ProfilePath $recordedProfiles['codex']
+    $stderrIsolationDenialResult = $codexScenarios.Results['stderrIsolationDenial']
     Assert-Equal 'completed' $stderrIsolationDenialResult.status 'Outside-workspace isolation denial alone does not make the workspace globally incompatible'
     Assert-Equal 'no_structured_policy_rejection_observed' $stderrIsolationDenialResult.evidence.behavioral_capability.status 'Isolation denial in STDERR does not set rejected_by_effective_runtime_policy when workspace execution succeeds'
     Assert-True (@($stderrIsolationDenialResult.evidence.commands | Where-Object { [string](Get-JsonProperty -Object $_ -Name 'status' -Default '') -eq 'completed' }).Count -ge 1) 'Fixture B has at least one successful workspace command confirming usable substrate'
-    Remove-Item -LiteralPath $stderrIsolationDenialMarker -Force
 
     # False-positive protection: bare 'blocked by policy' in STDERR without codex_core provenance.
-    $stderrBarePolicyMarker = Join-Path $with.Root 'home\codex-stderr-bare-blocked-by-policy'
-    [System.IO.File]::WriteAllText($stderrBarePolicyMarker, 'fixture', [System.Text.UTF8Encoding]::new($false))
-    $stderrBarePolicyResult = Invoke-AdapterJson -RunnerPath (Join-Path $runnerRoot 'codex\runner.ps1') -Command execute -RunPath $with.Path -ProfilePath $recordedProfiles['codex']
+    $stderrBarePolicyResult = $codexScenarios.Results['stderrBarePolicy']
     Assert-Equal 'completed' $stderrBarePolicyResult.status 'Bare STDERR blocked-by-policy text without codex_core provenance does not trigger the runtime classifier'
     Assert-Equal 'no_structured_policy_rejection_observed' $stderrBarePolicyResult.evidence.behavioral_capability.status 'Bare STDERR policy text leaves behavioral capability status as no_structured_policy_rejection_observed'
-    Remove-Item -LiteralPath $stderrBarePolicyMarker -Force
 
-    $threadReadUnavailableMarker = Join-Path $with.Root 'home\codex-thread-read-unavailable'
-    [System.IO.File]::WriteAllText($threadReadUnavailableMarker, 'fixture', [System.Text.UTF8Encoding]::new($false))
-    $threadReadUnavailableResult = Invoke-AdapterJson -RunnerPath (Join-Path $runnerRoot 'codex\runner.ps1') -Command execute -RunPath $with.Path -ProfilePath $recordedProfiles['codex']
+    $threadReadUnavailableResult = $codexScenarios.Results['threadReadUnavailable']
     Assert-Equal 'completed' $threadReadUnavailableResult.status 'Optional thread/read absence does not invalidate a proven terminal turn'
     Assert-Equal 'unavailable_optional' $threadReadUnavailableResult.evidence.app_server.thread_read.observation 'Codex records missing thread/read as unavailable supplemental evidence'
     Assert-True (@($threadReadUnavailableResult.evidence.native_worker_evidence_failures | Where-Object { $_ -eq 'thread_read_metadata' }).Count -eq 0) 'Optional thread/read absence does not add a false incompatibility'
-    Remove-Item -LiteralPath $threadReadUnavailableMarker -Force
 
-    $rerouteMarker = Join-Path $with.Root 'home\codex-reroute'
-    [System.IO.File]::WriteAllText($rerouteMarker, 'fixture', [System.Text.UTF8Encoding]::new($false))
-    $reroutedResult = Invoke-AdapterJson -RunnerPath (Join-Path $runnerRoot 'codex\runner.ps1') -Command execute -RunPath $with.Path -ProfilePath $recordedProfiles['codex']
+    $reroutedResult = $codexScenarios.Results['reroute']
     Assert-Equal 'incompatible' $reroutedResult.status 'Codex model/rerouted notification fails closed'
     Assert-True (@($reroutedResult.evidence.native_worker_evidence_failures | Where-Object { $_ -eq 'model_rerouted' }).Count -eq 1) 'Codex reroute incompatibility is recorded as transport evidence'
     Assert-True ([string]$reroutedResult.exit.failure.message -match 'model_rerouted') 'Codex reroute reason survives in normalized exit failure'
-    Remove-Item -LiteralPath $rerouteMarker -Force
 
-    $ambientInstructionMarker = Join-Path $with.Root 'home\codex-ambient-instruction'
-    [System.IO.File]::WriteAllText($ambientInstructionMarker, 'fixture', [System.Text.UTF8Encoding]::new($false))
-    $ambientInstructionResult = Invoke-AdapterJson -RunnerPath (Join-Path $runnerRoot 'codex\runner.ps1') -Command execute -RunPath $with.Path -ProfilePath $recordedProfiles['codex']
+    $ambientInstructionResult = $codexScenarios.Results['ambientInstruction']
     Assert-Equal 'incompatible' $ambientInstructionResult.status 'Codex unexpected instruction source fails closed'
     Assert-True (@($ambientInstructionResult.evidence.native_worker_evidence_failures | Where-Object { $_ -eq 'unexpected_instruction_sources' }).Count -eq 1) 'Codex ambient instruction rejection is recorded as transport evidence'
     Assert-True (@($ambientInstructionResult.evidence.native_worker_evidence_failures | Where-Object { $_ -eq 'ambient_candidate_skill_exclusion_unverified' }).Count -eq 1) 'Codex marks ambient candidate-skill exclusion unverified when instruction-source evidence contradicts the isolation boundary'
     Assert-Equal 'unsupported' $ambientInstructionResult.isolation.capabilities.ambient_candidate_skill_exclusion 'Codex downgrades ambient candidate-skill exclusion only for relevant instruction/configuration evidence'
     Assert-True ([string]$ambientInstructionResult.exit.failure.message -match 'unexpected_instruction_sources') 'Codex instruction-source reason survives in normalized exit failure'
-    Remove-Item -LiteralPath $ambientInstructionMarker -Force
     Assert-Equal 'initialize,initialized,skills/list,thread/start,turn/start,thread/read' ([string]::Join(',', @($subscriptionRecord.rpc_methods))) 'Codex app-server verifies native skills before the first model turn and then follows the required post-completion read order'
     Assert-True (@($subscriptionRecord.native_skill_config_args | Where-Object { $_ -eq 'skills.include_instructions=false' }).Count -eq 1) 'Codex app-server process receives session native-catalog suppression'
     Assert-True (@($subscriptionRecord.native_skill_config_args | Where-Object { $_ -eq 'skills.bundled.enabled=false' }).Count -eq 1) 'Codex app-server process receives bundled native-skill suppression'
@@ -1831,6 +1902,29 @@ if ($harness -eq 'codex') {
     $env:CODEX_HOME = $recordedOldCodexHome
     }
 
+    if ($Suite -in @('All', 'OpenCode', 'CodexAppServer', 'CodexCli')) {
+        Add-ReadinessFixtureExecutables -Bin $fakeBin
+        $readinessRunners = @(if ($Suite -in @('All', 'OpenCode')) { 'opencode' }; if ($Suite -in @('All', 'CodexAppServer', 'CodexCli')) { 'codex' })
+        foreach ($runnerName in $readinessRunners) {
+            $useAppServer = $runnerName -eq 'codex' -and $Suite -ne 'CodexCli'
+            if ($useAppServer) {
+                $env:OPENAI_API_KEY = $null
+                $env:CODEX_HOME = $fileAuthHome
+            }
+            $arms = @(foreach ($mode in 'with_skill', 'without_skill') {
+                $case = New-TestRun -IterationDirectory (Join-Path $recordedRoot "ready-$runnerName") -Configuration $mode
+                [IO.File]::WriteAllText((Join-Path $case.Root 'home/readiness-fixture'), 'redirect fixture logs')
+                New-ReadinessFixtureRun -TestRun $case -EvalId 139
+            })
+            $readinessRunnerPath = Join-Path $runnerRoot "$runnerName/runner.ps1"
+            # Both arms preflight concurrently; the assertions below still check each arm in order.
+            $readinessResults = Invoke-AdapterJsonBatch -RunnerPath $readinessRunnerPath -Command preflight -ProfilePath $recordedProfiles[$runnerName] -Label "$runnerName readiness preflights" -Items @(
+                foreach ($arm in $arms) { [pscustomobject]@{ Name = [string]$arm.Run.Path; Path = [string]$arm.Run.Path } })
+            $probe = { param($path) $readinessResults[[string]$path] }
+            $transport = if ($useAppServer) { 'codex-command-exec' } else { 'runner-process' }
+            Assert-ReadinessFixturePreflights -Arms $arms -Preflight $probe -Transport $transport
+        }
+    }
     Write-Output "Real runner deterministic adapter conformance ($Suite): PASS"
 } finally {
     $env:PATH = $recordedOldPath

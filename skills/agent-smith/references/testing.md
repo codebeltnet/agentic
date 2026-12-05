@@ -4,18 +4,18 @@ Load for test design, test review, regression work, and functional, integration,
 
 ## Purpose
 
-Tests exist to provide **confidence that behaviour is correct**, not to inflate coverage numbers. A test that cannot fail for a real defect is noise.
+Tests provide evidence that the required behaviour works. A test that cannot fail for a real defect is noise.
 
-## Choose the lowest-cost test that can catch the defect
+## Outside-In verification
 
-Prefer the cheapest test that reliably detects the relevant failure, while keeping enough boundary and functional coverage:
+1. Establish the expected observable outcome before implementation. Trace the complete execution path and identify the collaborating components, including external dependencies.
+2. Verify the capability through its normal entry point with a functional or end-to-end test under representative conditions. For a composed capability, this is the primary evidence of overall correctness. Exercise the production orchestration, configuration, sequencing, state transitions, permissions, failure propagation, recovery, and artifact handling where they affect the outcome.
+3. Use integration tests for real collaborations and wiring, and contract tests for boundary agreements. Exercise real executables, protocols, dependencies, and infrastructure interactions when correctness depends on their behaviour.
+4. Use unit tests for isolated logic, edge cases, and precise failure semantics.
 
-- unit tests for logic and edge cases;
-- integration tests for real collaborations and wiring;
-- contract tests for cross-boundary agreements;
-- functional/end-to-end tests for the behaviour a user actually depends on.
+Run the production implementation with real collaborators. Substitute external infrastructure only where necessary and preserve the relevant behavioural contract. Choose operating systems, CPU architectures, runtime and tool versions, filesystem semantics, permissions, and execution identities that can expose the relevant failures. A check that runs as root cannot establish behaviour that depends on an unprivileged runner's permissions.
 
-Do not push everything to the slowest tier, and do not unit-test away a risk that only integration can catch.
+Use the lowest-cost check that can establish the required behaviour at each level. Scale functional verification to the complexity and consequences of the collaboration, even when the diff is small. A focused check may suffice for a trivial isolated change. Report unit-test coverage, integration verification, and functional or end-to-end acceptance as distinct evidence, with the execution scope of each.
 
 ## Qualities of a good test
 
@@ -34,7 +34,7 @@ Do not push everything to the slowest tier, and do not unit-test away a risk tha
 
 ## Regression
 
-A fixed defect should normally receive a regression test that fails before the fix and passes after. Write that test first when practical, so the fix is proven.
+For an observed defect, reproduce the failure with a regression test and verify that the same test fails before the correction and passes afterwards. Use the affected production path and the conditions that exposed the defect. Report any part of that verification that could not be completed.
 
 ## Reviewing tests
 

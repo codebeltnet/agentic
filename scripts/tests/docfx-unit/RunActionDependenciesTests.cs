@@ -43,6 +43,8 @@ internal static class RunActionDependenciesTests
             Directory.Delete(root, recursive: true);
         }
 
+        UndeclaredPackages(h);
+
         // Without platform assemblies or projects, the index is empty and MSBuild is never started.
         var empty = RunActionTarget.NewTempRoot("docfx-unit-run-action-empty");
         try
@@ -54,6 +56,62 @@ internal static class RunActionDependenciesTests
         finally
         {
             Directory.Delete(empty, recursive: true);
+        }
+    }
+
+    // An example may import a namespace whose package no project references directly.
+    private static void UndeclaredPackages(DocfxTestHost h)
+    {
+        var repo = RunActionTarget.NewTempRoot("docfx-unit-run-action-undeclared");
+        try
+        {
+            RunActionTarget.Write(repo, "src/Acme.Lib/Acme.Lib.csproj",
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFrameworks>net9.0;net10.0;netstandard2.0</TargetFrameworks><Version>1.0.0</Version></PropertyGroup>" +
+                "<ItemGroup><PackageReference Include=\"Engine\" Version=\"1.0.0\" /></ItemGroup></Project>");
+            RunActionTarget.Write(repo, "src/Acme.Lib/Api.cs", "namespace Acme.Lib; public sealed class Api { }");
+            RunActionTarget.Write(repo, "src/Acme.Tools/Acme.Tools.csproj",
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup>" +
+                "<PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"18.0.0\" /><PackageReference Include=\"Contoso.A\" Version=\"1.0.0\" /><PackageReference Include=\"Contoso.Data.Sql\" Version=\"2.0.0\" /></ItemGroup></Project>");
+            var index = RunActionTarget.BuildIndex(h, repo, RunActionTarget.ProjectInfoList(h), RunActionTarget.PlatformAssemblyPaths(), null);
+            var r = new RoslynTestHelper(h.Assembly);
+            string Summary(string imports)
+            {
+                using var result = JsonDocument.Parse(Resolve(h, r, index, imports + "\nusing Acme.Lib;\nvar api = new Api();", "Acme.Lib.Api", false, false));
+                return string.Join(",", result.RootElement.GetProperty("dependsOn").EnumerateArray().Select(d => d.GetString())) +
+                       " | " + string.Join(",", result.RootElement.GetProperty("errors").EnumerateArray().Select(e => e.GetString()));
+            }
+
+            const string di = "using Microsoft.Extensions.DependencyInjection;";
+            const string missingDi = "Acme.Lib@1.0.0 | missing-package: Microsoft.Extensions.DependencyInjection -> <unknown>";
+            h.Equal(missingDi, Summary(di), "a test SDK that only shares 'Microsoft' is never chosen");
+            h.Equal("Acme.Lib@1.0.0 | ", Summary("using Microsoft.AspNetCore.Builder;\n" + di), "the ASP.NET Core framework contains Microsoft.Extensions");
+            h.Equal("Acme.Lib@1.0.0,Contoso.Data.Sql@2.0.0 | ", Summary("using Contoso.Data.Core;"), "the closest related package is chosen, not the shortest");
+
+            // Contents of project.assets.json after a restore: Engine brings DI along on both modern frameworks.
+            static string Target(string framework, string extra) =>
+                $"\"{framework}\":{{\"Engine/1.0.0\":{{\"type\":\"package\",\"dependencies\":{{\"Microsoft.Extensions.DependencyInjection\":\"10.0.0\"{extra}}}}}," +
+                "\"Microsoft.Extensions.DependencyInjection/10.0.0\":{\"type\":\"package\"},\"Only.Nine/1.0.0\":{\"type\":\"package\"},\"Hidden/1.0.0\":{\"type\":\"package\"}}";
+            static string Framework(string framework, string engineAssets) =>
+                $"\"{framework}\":{{\"dependencies\":{{\"Engine\":{{\"target\":\"Package\"{engineAssets}}},\"Hidden\":{{\"target\":\"Package\",\"suppressParent\":\"All\"}}}}}}";
+            void Restore(string engineAssets) => RunActionTarget.Write(repo, "src/Acme.Lib/obj/project.assets.json",
+                "{\"targets\":{\".NETStandard,Version=v2.0\":{}," + Target("net9.0", ",\"Only.Nine\":\"1.0.0\"") + "," + Target("net10.0", "") +
+                "},\"project\":{\"frameworks\":{" + Framework("net9.0", engineAssets) + "," + Framework("net10.0", engineAssets) + "}}}");
+
+            Restore("");
+            h.Equal("Acme.Lib@1.0.0 | ", Summary(di), "a package that comes along with a required project needs no pin");
+            h.Equal("Acme.Lib@1.0.0 | missing-package: Only.Nine -> <unknown>", Summary("using Only.Nine;"), "a package must come along on every modern framework");
+            h.Equal("Acme.Lib@1.0.0 | missing-package: Hidden -> <unknown>", Summary("using Hidden;"), "a private dependency does not reach consumers");
+            Restore(",\"suppressParent\":\"Compile\"");
+            h.Equal(missingDi, Summary(di), "dependencies of a private dependency do not reach consumers");
+            foreach (var broken in (string[])["{", "{}", "[]", "{\"targets\":[],\"project\":{\"frameworks\":{}}}"])
+            {
+                RunActionTarget.Write(repo, "src/Acme.Lib/obj/project.assets.json", broken);
+                h.Equal(missingDi, Summary(di), "unusable restore output is no evidence");
+            }
+        }
+        finally
+        {
+            Directory.Delete(repo, recursive: true);
         }
     }
 
@@ -113,7 +171,7 @@ internal static class RunActionDependenciesTests
             {"dependsOn":[],"sdk":"Microsoft.NET.Sdk","frameworkReferences":[],"typeOwnership":[],"missingPackages":[],"ambiguousTypes":[],"unresolvedUsings":[],"unversionedPackages":[],"preflightPassed":true,"errors":[]}
             """,
         ["imports"] = """
-            {"dependsOn":["Demo.Core@3.0.0","Newtonsoft.Json@12.0.1","System.CommandLine@2.0.0","xunit.v3@4.0.3"],"sdk":"Microsoft.NET.Sdk.Web","frameworkReferences":["Microsoft.AspNetCore.App"],"typeOwnership":[],"missingPackages":[{"type":"Contoso.Unknown","package":"unknown","reason":"unresolved-using","diagnostic":"missing-package: Contoso.Unknown -\u003E \u003Cunknown\u003E"},{"type":"xunit.v3.assert.Extra","package":"unknown","reason":"unresolved-using","diagnostic":"missing-package: xunit.v3.assert.Extra -\u003E \u003Cunknown\u003E"}],"ambiguousTypes":[],"unresolvedUsings":["Contoso.Unknown","xunit.v3.assert.Extra"],"unversionedPackages":[],"preflightPassed":false,"errors":["missing-package: Contoso.Unknown -\u003E \u003Cunknown\u003E","missing-package: xunit.v3.assert.Extra -\u003E \u003Cunknown\u003E"]}
+            {"dependsOn":["Demo.External.Client@2.5.0","Newtonsoft.Json@12.0.1","System.CommandLine@2.0.0","xunit.v3@4.0.3"],"sdk":"Microsoft.NET.Sdk.Web","frameworkReferences":["Microsoft.AspNetCore.App"],"typeOwnership":[],"missingPackages":[{"type":"Contoso.Unknown","package":"unknown","reason":"unresolved-using","diagnostic":"missing-package: Contoso.Unknown -\u003E \u003Cunknown\u003E"},{"type":"xunit.v3.assert.Extra","package":"unknown","reason":"unresolved-using","diagnostic":"missing-package: xunit.v3.assert.Extra -\u003E \u003Cunknown\u003E"}],"ambiguousTypes":[],"unresolvedUsings":["Contoso.Unknown","xunit.v3.assert.Extra"],"unversionedPackages":[],"preflightPassed":false,"errors":["missing-package: Contoso.Unknown -\u003E \u003Cunknown\u003E","missing-package: xunit.v3.assert.Extra -\u003E \u003Cunknown\u003E"]}
             """,
         ["namespace-only-repo"] = """
             {"dependsOn":["Demo.Core@3.1.0","Demo.Dynamic","xunit.v3@4.0.3"],"sdk":"Microsoft.NET.Sdk.Web","frameworkReferences":[],"typeOwnership":[],"missingPackages":[{"type":"Demo.Web","package":"Demo.Web","project":"src/Demo.Web/Demo.Web.csproj","reason":"unpublished-project","diagnostic":"missing-package: Demo.Web -\u003E Demo.Web (unpublished project src/Demo.Web/Demo.Web.csproj)"}],"ambiguousTypes":[],"unresolvedUsings":[],"unversionedPackages":["Demo.Dynamic"],"preflightPassed":false,"errors":["missing-package: Demo.Web -\u003E Demo.Web (unpublished project src/Demo.Web/Demo.Web.csproj)"]}

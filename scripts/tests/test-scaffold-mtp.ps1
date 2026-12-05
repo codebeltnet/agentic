@@ -1,4 +1,7 @@
-param()
+param(
+    # App and Library cases share no state, so the Templates batch runs them as separate work items.
+    [ValidateSet('All', 'App', 'Library')][string]$Scope = 'All'
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -29,57 +32,19 @@ function Invoke-DotNet {
     return ($output -join [Environment]::NewLine)
 }
 
+# MSBuild writes the value to a file, because its console output can also contain notices such as
+# "MSBuild server unavailable".
+function Get-MSBuildProperty {
+    param([string]$Project, [string]$Name)
+    $resultPath = Join-Path $workspace "property-$([guid]::NewGuid().ToString('N')).txt"
+    [void](Invoke-DotNet -Arguments @('msbuild', $Project, "-getProperty:$Name", "-getResultOutputFile:$resultPath", '--nologo'))
+    return [System.IO.File]::ReadAllText($resultPath).Trim()
+}
+
 try {
     [void][System.IO.Directory]::CreateDirectory($workspace)
-    # Verify candidate discovery across major lines, excluding unlisted releases and prereleases.
-    & {
-        function Invoke-RestMethod {
-            param([string]$Uri)
-            if ($Uri.EndsWith('/v3/index.json')) {
-                return @{ resources = @(@{ '@type' = 'RegistrationsBaseUrl/3.6.0'; '@id' = 'https://fixture.invalid/' }) }
-            }
-            if ($Uri.EndsWith('/older-page.json')) {
-                return @{ items = @(@{ catalogEntry = @{ version = '11.2.1'; listed = $true } }) }
-            }
-            $versions = switch -Regex ($Uri) {
-                '/codebelt.extensions.xunit.app/' { @('12.0.2', '12.0.10', '12.1.0-preview.1', '13.0.0+build-1', '14.0.0'); break }
-                '/xunit.v3(?:.runner.console)?/' { @('3.2.2', '4.0.0', '4.0.1', '4.1.0-preview.1', '5.0.0'); break }
-                '/microsoft.aspnetcore.' { @('10.0.12', '11.0.0'); break }
-                default { @('1.0.0', '1.0.1', '2.0.0-preview.1') }
-            }
-            $leaves = @($versions | ForEach-Object {
-                @{ catalogEntry = @{ version = $_; listed = ($_ -ne '14.0.0') } }
-            })
-            $pages = @([pscustomobject]@{ items = $leaves })
-            if ($Uri -like '*/codebelt.extensions.xunit.app/*') {
-                $pages += [pscustomobject]@{ '@id' = 'https://fixture.invalid/older-page.json' }
-            }
-            return @{ items = $pages }
-        }
-        $resolved = & (Join-Path $repoRoot 'skills/dotnet-new-app-slnx/scripts/resolve-package-versions.ps1') -TargetFramework net10.0 | ConvertFrom-Json
-        foreach ($pair in @(
-            @('{CODEBELT_EXTENSIONS_XUNIT_APP_VERSION}', '13.0.0+build-1'),
-            @('{XUNIT_V3_VERSION}', '5.0.0'),
-            @('{XUNIT_V3_RUNNER_CONSOLE_VERSION}', '5.0.0'),
-            @('{MICROSOFT_ASPNETCORE_OPENAPI_VERSION}', '11.0.0')
-        )) {
-            if ($resolved.($pair[0]).version -ne $pair[1]) { throw "Resolver returned the wrong newest candidate for $($pair[0])." }
-        }
-        if (($resolved.'{CODEBELT_EXTENSIONS_XUNIT_APP_VERSION}'.candidate_versions -join ',') -ne '13.0.0+build-1,12.0.10,12.0.2,11.2.1') {
-            throw 'The resolver must return stable listed candidates from all registration pages in descending version order.'
-        }
-        foreach ($entry in $resolved.PSObject.Properties.Value) {
-            if ($entry.compatibility_status -ne 'provisional' -or $entry.target_framework -ne 'net10.0') {
-                throw 'Version-index lookup must not claim verified compatibility.'
-            }
-        }
-        $stsRuntime = & (Join-Path $repoRoot 'skills/dotnet-new-app-slnx/scripts/resolve-package-versions.ps1') -TargetFramework net11.0 | ConvertFrom-Json
-        if ($stsRuntime.'{CODEBELT_EXTENSIONS_XUNIT_APP_VERSION}'.compatibility_status -ne 'provisional' -or
-            $stsRuntime.'{CODEBELT_EXTENSIONS_XUNIT_APP_VERSION}'.target_framework -ne 'net11.0') {
-            throw 'The resolver must preserve provisional status for the requested test runtime.'
-        }
-        Write-Host '[PASS] Resolver returns stable listed candidates across major lines.'
-    }
+    # Candidate discovery for resolve-package-versions.cs and restore-missing-shared-assets.cs is covered by
+    # RestoreSharedAssetsCharacterizationTest in the Tooling suite, which builds the test project once.
 
     $sdkVersions = @(& dotnet --list-sdks)
     if ($LASTEXITCODE -ne 0) { throw 'Unable to enumerate installed SDKs.' }
@@ -116,7 +81,7 @@ try {
         @{ Variant = 'lib'; Tfm = 'net10.0' },
         @{ Variant = 'lib'; Tfm = 'net11.0' },
         @{ Variant = 'lib'; Tfm = 'netstandard2.0;net10.0;net11.0' }
-    )
+    ) | Where-Object { $Scope -eq 'All' -or ($Scope -eq 'App') -eq ($_.Variant -eq 'app') }
     foreach ($case in $cases) {
         $variant = $case.Variant
         $assetVariant = if ($variant -eq 'app') { 'app' } else { 'library' }
@@ -219,12 +184,30 @@ using (var application = WebApplicationTestFactory.Create<Program>(hostFixture: 
         }
 '@
         } else {
-            $assertion = if ($case.HostType -eq 'worker') {
-                'Assert.Contains(application.Host.Services.GetServices<IHostedService>(), service => service is Worker);'
+            if ($case.HostType -eq 'worker') {
+                @"
+using (var application = ApplicationTestFactory.Create<Program>(hostFixture: new ManagedApplicationFixture<Program>()))
+        {
+            Assert.Contains(application.Host.Services.GetServices<IHostedService>(), service => service is Worker);
+        }
+"@
             } else {
-                'Assert.NotNull(application.Host.Services.GetRequiredService<IHostApplicationLifetime>());'
+                @"
+var configured = false;
+        using (var application = ApplicationTestFactory.Create<Program>(
+            hostSetup: builder => builder.ConfigureServices((_, services) =>
+            {
+                configured = true;
+                Assert.NotEmpty(services);
+            }),
+            hostFixture: new ManagedApplicationFixture<Program>()))
+        {
+            Assert.NotNull(application.Host);
+            Assert.True(configured);
+            Assert.NotNull(application.Environment);
+        }
+"@
             }
-            "using (var application = ApplicationTestFactory.Create<Program>(hostFixture: new ManagedApplicationFixture<Program>()))`n        {`n            $assertion`n        }"
         }
         $returnType = if ($variant -eq 'app' -and $case.HostType -eq 'web') { 'async Task' } else { 'void' }
         $imports = if ($variant -eq 'lib') { '' } else {
@@ -282,11 +265,11 @@ public class PriceCalculatorBenchmark
                     @($testProject, ($runtimeTfms -join ';')),
                     @($benchmarkProject, ($runtimeTfms -join ';'))
                 )) {
-                    $actual = Invoke-DotNet -Arguments @('msbuild', $pair[0], '-getProperty:TargetFrameworks', '--nologo')
-                    if ($actual.Trim() -ne $pair[1]) { throw "$caseName rendered incorrect TargetFrameworks for $($pair[0]): $actual" }
+                    $actual = Get-MSBuildProperty -Project $pair[0] -Name 'TargetFrameworks'
+                    if ($actual -ne $pair[1]) { throw "$caseName rendered incorrect TargetFrameworks for $($pair[0]): $actual" }
                 }
-                $runnerTfm = Invoke-DotNet -Arguments @('msbuild', $runnerProject, '-getProperty:TargetFramework', '--nologo')
-                if ($runnerTfm.Trim() -ne $runtimeTfms[-1]) { throw "$caseName benchmark runner must target the highest executable TFM." }
+                $runnerTfm = Get-MSBuildProperty -Project $runnerProject -Name 'TargetFramework'
+                if ($runnerTfm -ne $runtimeTfms[-1]) { throw "$caseName benchmark runner must target the highest executable TFM." }
                 Write-Host "[PASS] ${caseName}: source matrix retained; tests, benchmarks and runner use executable TFMs only."
             }
             [void](Invoke-DotNet -Arguments @('build', 'MtpScaffold.slnx', '-c', 'Release', '-p:SkipSignAssembly=true', '--nologo'))
@@ -325,7 +308,7 @@ public class PriceCalculatorBenchmark
             Write-Host "[PASS] ${caseName}: Release build with compatible dependencies and no separate TRX provider."
         } finally { Pop-Location }
     }
-    Write-Host '[PASS] Scaffold MTP regressions passed.'
+    Write-Host "[PASS] Scaffold MTP regressions passed ($Scope)."
     $completed = $true
 } finally {
     if ($completed -and (Test-Path $workspace)) {

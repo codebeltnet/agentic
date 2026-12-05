@@ -107,7 +107,10 @@ internal sealed class Report
     public string? ResumedProjectManifestPath { get; set; }
     public string? ReviewReportPath { get; set; }
     public string? BehavioralLedgerPath { get; set; }
+    internal bool BehavioralBlockersExhausted { get; set; }
     public string? Status { get; set; }
+    public NextActionReport? NextAction { get; set; }
+    public List<string>? OmittedFromOutput { get; set; }
     public Summary Summary { get; set; } = new();
     public ScopeReport? Scope { get; set; }
     public List<Diagnostic> Errors { get; set; } = new();
@@ -117,6 +120,8 @@ internal sealed class Report
     public List<string> ExampleSearchSnippets { get; set; } = new();
     public List<TargetConsumerApiReport>? ConsumerApiCandidates { get; set; }
 }
+
+internal sealed record NextActionReport(string State, bool StopAllowed, string Instruction, string? Command);
 
 internal sealed class TargetConsumerApiReport
 {

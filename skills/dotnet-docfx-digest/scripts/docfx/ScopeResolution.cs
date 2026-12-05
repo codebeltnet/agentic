@@ -567,7 +567,7 @@ internal static class DocfxScopeResolver
                         else if (selectedExtension is not null &&
                                  (fence.Owner.Uid == selectedExtension.DeclaringTypeUid ||
                                   fence.Owner.Uid == selectedExtension.Namespace) &&
-                                 HasMethodInvocation(StripCodeCommentsAndStrings(fence.Sample.Code), selectedExtension.DisplayName))
+                                 HasMethodInvocation(KeepExecutableCode(fence.Sample.Code), selectedExtension.DisplayName))
                         {
                             plan.SelectedExampleIds.Add(fence.ExampleId);
                             plan.SelectedOverwriteFiles.Add(Path.GetFullPath(fence.Sample.File));

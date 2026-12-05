@@ -1,7 +1,13 @@
+#!/usr/bin/env dotnet
 #:property TargetFramework=net10.0
+#:property RollForward=Major
 #:property Nullable=enable
 #:property LangVersion=latest
 #:property PublishAot=false
+#:include ExecutableResolver.cs
+#:include GitProcess.cs
+#:include ProgressFile.cs
+#:include windows-owned-process.cs
 
 // dotnet-remote-testing deterministic runner.
 //
@@ -25,6 +31,8 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Agentic.Tooling.Diagnostics;
+using Agentic.Tooling.Execution;
 
 return await RemoteTestProgram.RunAsync(args);
 
@@ -71,24 +79,74 @@ internal static class RemoteTestProgram
             return (int)ExitCode.Success;
         }
 
+        if (options.Command == Command.SelfTest)
+        {
+            return SelfTest.Run();
+        }
+
         try
         {
-            return options.Command switch
+            if (options.ProgressFile is not null)
             {
-                Command.SelfTest => SelfTest.Run(),
-                Command.List => await Commands.ListAsync(options),
-                Command.Plan => await Commands.PlanAsync(options),
-                Command.Run => await Commands.RunAsync(options),
+                Options.ValidateProgressPath(options.ProgressFile, options);
+            }
+        }
+        catch (OptionException ex)
+        {
+            Console.Error.WriteLine($"{ToolName}: {ex.Message}");
+            return (int)ExitCode.InvalidArguments;
+        }
+
+        using var cts = new CancellationTokenSource();
+        if (options.TimeoutSeconds > 0)
+        {
+            cts.CancelAfter(TimeSpan.FromSeconds(options.TimeoutSeconds));
+        }
+
+        void OnCancel(object? _, ConsoleCancelEventArgs e)
+        {
+            e.Cancel = true;
+            cts.Cancel();
+        }
+        Console.CancelKeyPress += OnCancel;
+
+        var progressPath = options.ProgressFile ?? (options.Command == Command.Run
+            ? Path.Combine(Path.GetTempPath(), "dotnet-remote-testing", "progress", $"run-{Guid.NewGuid():N}.json")
+            : null);
+
+        using var reporter = new RemoteTestReporter(
+            options.Command.ToString().ToLowerInvariant(),
+            options.EnvironmentName ?? options.RepoRoot,
+            progressPath,
+            TimeSpan.FromSeconds(options.HeartbeatSeconds),
+            options.Quiet,
+            options.NoHeartbeat);
+
+        try
+        {
+            var exitCode = options.Command switch
+            {
+                Command.List => await Commands.ListAsync(options, reporter, cts.Token),
+                Command.Plan => await Commands.PlanAsync(options, reporter, cts.Token),
+                Command.Run => await Commands.RunAsync(options, reporter, cts.Token),
                 _ => Fail(options, ExitCode.InvalidArguments, "No command specified. Use list, plan, run, or --self-test."),
             };
+            reporter.Finish(exitCode == (int)ExitCode.Success, $"exit={exitCode}");
+            return exitCode;
         }
         catch (OperationCanceledException)
         {
-            return (int)ExitCode.Cancelled;
+            reporter.Finish(false, "cancelled before it finished");
+            return Fail(options, ExitCode.Cancelled, "The remote test command was cancelled.");
         }
         catch (Exception ex)
         {
+            reporter.Finish(false, ex.Message);
             return Fail(options, ExitCode.ResultProcessing, $"Unhandled error: {ex.Message}");
+        }
+        finally
+        {
+            Console.CancelKeyPress -= OnCancel;
         }
     }
 
@@ -163,6 +221,10 @@ internal sealed class Options
     // Staging/reporting fidelity switches. Defaults reproduce what the developer sees locally.
     public bool NoGitMetadata { get; private set; }
     public bool ShowLog { get; private set; }
+    public bool Quiet { get; private set; }
+    public bool NoHeartbeat { get; private set; }
+    public int HeartbeatSeconds { get; private set; } = 10;
+    public string? ProgressFile { get; private set; }
 
     public static Options Parse(string[] args)
     {
@@ -183,6 +245,10 @@ internal sealed class Options
                 case "--coverage": o.Coverage = true; break;
                 case "--no-git-metadata": o.NoGitMetadata = true; break;
                 case "--show-log": o.ShowLog = true; break;
+                case "--quiet": o.Quiet = true; break;
+                case "--no-heartbeat": o.NoHeartbeat = true; break;
+                case "--heartbeat-seconds": o.HeartbeatSeconds = ParseBoundedInt(Next(args, ref i, a), a, 1, 300); break;
+                case "--progress-file": o.ProgressFile = Next(args, ref i, a); break;
                 case "--repo-root": o.RepoRoot = Path.GetFullPath(Next(args, ref i, a)); break;
                 case "--config-path": o.ConfigPath = Next(args, ref i, a); break;
                 case "--environment" or "-e": o.EnvironmentName = Next(args, ref i, a); break;
@@ -194,7 +260,7 @@ internal sealed class Options
                 case "--test": o.Test = Next(args, ref i, a); break;
                 case "--configuration" or "-c": o.Configuration = Next(args, ref i, a); break;
                 case "--framework" or "-f": o.Framework = Next(args, ref i, a); break;
-                case "--timeout": o.TimeoutSeconds = ParseInt(Next(args, ref i, a)); break;
+                case "--timeout" or "--timeout-seconds": o.TimeoutSeconds = ParseInt(Next(args, ref i, a)); break;
                 default:
                     if (a.StartsWith("--repo-root=", StringComparison.Ordinal)) { o.RepoRoot = Path.GetFullPath(a["--repo-root=".Length..]); break; }
                     throw new OptionException($"Unknown argument: {a}");
@@ -233,6 +299,95 @@ internal sealed class Options
         int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) && v >= 0
             ? v
             : throw new OptionException($"Invalid integer: {s}");
+
+    private static int ParseBoundedInt(string s, string flag, int min, int max)
+    {
+        var parsed = ParseInt(s);
+        return parsed >= min && parsed <= max
+            ? parsed
+            : throw new OptionException($"{flag} must be between {min} and {max} (got {s}).");
+    }
+
+    public static void ValidateProgressPath(string requested, Options options)
+    {
+        if (string.IsNullOrWhiteSpace(requested))
+        {
+            throw new OptionException("--progress-file cannot be empty.");
+        }
+
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        var full = NormalizePath(requested);
+        if (Directory.Exists(full))
+        {
+            throw new OptionException($"--progress-file '{full}' points to a directory. Choose a separate --progress-file path; nothing was written.");
+        }
+
+        foreach (var (name, rawPath) in new[]
+        {
+            ("--config-path", options.ConfigPath),
+            ("--releases-index-file", options.ReleasesIndexFile),
+            ("--multi-sdk-tags-file", options.MultiSdkTagsFile),
+            ("--project", options.Project is null ? null : (Path.IsPathRooted(options.Project) ? options.Project : Path.Combine(options.RepoRoot, options.Project))),
+        })
+        {
+            if (string.IsNullOrWhiteSpace(rawPath)) continue;
+            var target = NormalizePath(rawPath);
+            if (string.Equals(full, target, comparison))
+            {
+                throw new OptionException($"--progress-file '{full}' overlaps {name} '{target}'. Choose a separate --progress-file path; nothing was written.");
+            }
+        }
+
+        var cacheDir = NormalizePath(options.CacheDirectory);
+        var cachePrefix = cacheDir.EndsWith(Path.DirectorySeparatorChar) ? cacheDir : cacheDir + Path.DirectorySeparatorChar;
+        if (full.Equals(cacheDir, comparison) || full.StartsWith(cachePrefix, comparison))
+        {
+            throw new OptionException($"--progress-file '{full}' overlaps the runner cache directory '{cacheDir}'. Choose a separate --progress-file path; nothing was written.");
+        }
+
+        var repoDir = NormalizePath(options.RepoRoot);
+        var repoPrefix = repoDir.EndsWith(Path.DirectorySeparatorChar) ? repoDir : repoDir + Path.DirectorySeparatorChar;
+        if (full.Equals(repoDir, comparison) || (full.StartsWith(repoPrefix, comparison) && File.Exists(full) && !IsReplaceableProgressFile(full)))
+        {
+            throw new OptionException($"--progress-file '{full}' overlaps an existing file under '{repoDir}'. Choose a separate --progress-file path; nothing was written.");
+        }
+
+        if (!IsReplaceableProgressFile(full))
+        {
+            throw new OptionException($"--progress-file '{full}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.");
+        }
+
+        static string NormalizePath(string path)
+        {
+            var expanded = Path.GetFullPath(path);
+            var trimmed = expanded.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return trimmed.Length == 0 || trimmed.EndsWith(':') ? expanded : trimmed;
+        }
+
+        static bool IsReplaceableProgressFile(string path)
+        {
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (stream.Length == 0) return true;
+                using var document = JsonDocument.Parse(stream);
+                return document.RootElement.ValueKind == JsonValueKind.Object
+                    && document.RootElement.TryGetProperty("schema", out var schema)
+                    && schema.ValueKind == JsonValueKind.String
+                    && schema.GetString() == Agentic.Tooling.Diagnostics.ProgressFile.Schema;
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                return false;
+            }
+        }
+    }
 
     public string CacheDirectory => CacheRoot ?? DefaultCacheRoot();
 
@@ -288,6 +443,10 @@ internal sealed class Options
         Output:
               --json                 Emit machine-readable JSON.
               --show-log             Print the container's restore/build/test log in full.
+              --quiet                Suppress routine stderr progress and heartbeats (keep final status).
+              --no-heartbeat         Suppress periodic stderr heartbeat lines.
+              --heartbeat-seconds <n>  Heartbeat interval in seconds (1-300, default 10).
+              --progress-file <path> Write atomic JSON progress snapshots to a separate file.
           -h, --help                 Show this help.
 
         Exit codes: 0 success, 1 test failures, 2 invalid args, 3 configuration, 4 unsupported environment,
@@ -2042,20 +2201,27 @@ internal sealed record ProcessResult(int ExitCode, string StdOut, string StdErr,
 
 internal static class ProcessRunner
 {
+    private static readonly UTF8Encoding Utf8NoBom = new(false);
+
     public static async Task<ProcessResult> RunAsync(
         string fileName,
         IReadOnlyList<string> arguments,
         string? workingDirectory = null,
         CancellationToken cancellationToken = default)
     {
+        var resolved = ExecutableResolver.Resolve(fileName);
         var psi = new ProcessStartInfo
         {
-            FileName = fileName,
+            FileName = resolved,
+            WorkingDirectory = Path.GetFullPath(workingDirectory ?? Directory.GetCurrentDirectory()),
+            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            StandardInputEncoding = Utf8NoBom,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
             UseShellExecute = false,
             CreateNoWindow = true,
-            WorkingDirectory = workingDirectory ?? Directory.GetCurrentDirectory(),
         };
 
         foreach (var a in arguments)
@@ -2063,42 +2229,8 @@ internal static class ProcessRunner
             psi.ArgumentList.Add(a);
         }
 
-        using var process = new Process { StartInfo = psi };
-        var stdout = new StringBuilder();
-        var stderr = new StringBuilder();
-        process.OutputDataReceived += (_, e) => { if (e.Data is not null) { lock (stdout) { stdout.AppendLine(e.Data); } } };
-        process.ErrorDataReceived += (_, e) => { if (e.Data is not null) { lock (stderr) { stderr.AppendLine(e.Data); } } };
-
-        process.Start();
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-
-        try
-        {
-            await process.WaitForExitAsync(cancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-            TryKill(process);
-            return new ProcessResult(-1, stdout.ToString(), stderr.ToString(), TimedOut: true);
-        }
-
-        return new ProcessResult(process.ExitCode, stdout.ToString(), stderr.ToString(), TimedOut: false);
-    }
-
-    private static void TryKill(Process process)
-    {
-        try
-        {
-            if (!process.HasExited)
-            {
-                process.Kill(entireProcessTree: true);
-            }
-        }
-        catch (Exception)
-        {
-            // Best effort; the caller handles container cleanup separately.
-        }
+        var result = await Git.RunProcessAsync(psi, cancellationToken);
+        return new ProcessResult(result.Code, result.Output, result.Error, TimedOut: false);
     }
 }
 
@@ -2302,7 +2434,7 @@ internal static class DockerClient
             var r = await ProcessRunner.RunAsync("docker", ["version", "--format", "{{.Server.Version}}"], null, ct);
             return r.ExitCode == 0 && !string.IsNullOrWhiteSpace(r.StdOut);
         }
-        catch (Exception)
+        catch (Exception) when (!ct.IsCancellationRequested)
         {
             return false;
         }
@@ -2354,14 +2486,22 @@ internal static class DockerClient
     // Force-remove a container by name. Returns true if the container is gone afterward.
     public static async Task<bool> RemoveContainerAsync(string name, CancellationToken ct)
     {
-        var r = await ProcessRunner.RunAsync("docker", ["rm", "-f", name], null, CancellationToken.None);
-        if (r.ExitCode == 0)
+        using var cleanupCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        try
         {
-            return true;
-        }
+            var r = await ProcessRunner.RunAsync("docker", ["rm", "-f", name], null, cleanupCts.Token);
+            if (r.ExitCode == 0)
+            {
+                return true;
+            }
 
-        // "No such container" means it is already gone (e.g. --rm cleaned it up) — treat as success.
-        return r.StdErr.Contains("No such container", StringComparison.OrdinalIgnoreCase);
+            // "No such container" means it is already gone (e.g. --rm cleaned it up) — treat as success.
+            return r.StdErr.Contains("No such container", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 }
 
@@ -2697,6 +2837,11 @@ internal static class SourceStager
 
     private static void AddWriteBits(string path, bool isDirectory)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
         var mode = File.GetUnixFileMode(path);
         var required = UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.OtherRead | UnixFileMode.OtherWrite;
         if (isDirectory)
@@ -2771,7 +2916,7 @@ internal static class SourceStager
 
             return [.. r.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
         }
-        catch (Exception)
+        catch (Exception) when (!ct.IsCancellationRequested)
         {
             return null;
         }
@@ -2915,12 +3060,12 @@ internal static class Commands
         return info with { TargetFrameworks = match is null ? [framework] : [match] };
     }
 
-    public static async Task<int> ListAsync(Options options)
+    public static async Task<int> ListAsync(Options options, RemoteTestReporter reporter, CancellationToken ct)
     {
-        using var cts = new CancellationTokenSource();
+        reporter.Phase("resolving test environments");
         var configPath = TestEnvironmentsConfigReader.Locate(options.RepoRoot, options.ConfigPath);
         TestEnvironmentsConfig? config = configPath is not null
-            ? TestEnvironmentsConfigReader.Parse(await File.ReadAllTextAsync(configPath, cts.Token), configPath)
+            ? TestEnvironmentsConfigReader.Parse(await File.ReadAllTextAsync(configPath, ct), configPath)
             : null;
 
         ReleaseMetadata? metadata = null;
@@ -2935,7 +3080,7 @@ internal static class Commands
         }
         else
         {
-            var result = await ReleaseMetadataStore.LoadAsync(options, cts.Token);
+            var result = await ReleaseMetadataStore.LoadAsync(options, ct);
             metadata = result.Metadata;
             metadataError = result.Error;
             environments = metadata is not null ? GeneratedEnvironments.FromMetadata(metadata) : [];
@@ -2946,7 +3091,7 @@ internal static class Commands
                 TargetFrameworkInspector.Inspect(options.RepoRoot, options.Project), options.Framework).NetCoreMajors;
             if (repoMajors.Count > 1)
             {
-                var multi = await MultiSdkRunnerStore.LoadAsync(options, cts.Token);
+                var multi = await MultiSdkRunnerStore.LoadAsync(options, ct);
                 var runner = MultiSdkTagReader.Select(multi.Runners, repoMajors);
                 if (runner is not null)
                 {
@@ -2954,6 +3099,7 @@ internal static class Commands
                 }
             }
         }
+        reporter.Phase($"listed {environments.Count} environment(s)");
 
         if (options.Json)
         {
@@ -3037,10 +3183,10 @@ internal static class Commands
         return (int)ExitCode.Success;
     }
 
-    public static async Task<int> PlanAsync(Options options)
+    public static async Task<int> PlanAsync(Options options, RemoteTestReporter reporter, CancellationToken ct)
     {
-        using var cts = new CancellationTokenSource();
-        var ctx = await BuildContextAsync(options, cts.Token);
+        reporter.Phase("resolving test environment");
+        var ctx = await BuildContextAsync(options, ct);
 
         if (ctx.Resolution.Status != ResolutionStatus.Resolved)
         {
@@ -3083,7 +3229,8 @@ internal static class Commands
             }
             else
             {
-                var (tag, resolution) = await RegistryClient.ResolveFirstAsync(RemoteTestProgram.SdkRepositoryPath, candidates, cts.Token);
+                reporter.Phase($"checking registry for {env.Name}");
+                var (tag, resolution) = await RegistryClient.ResolveFirstAsync(RemoteTestProgram.SdkRepositoryPath, candidates, ct);
                 if (tag is null)
                 {
                     imageNote = $"None of the candidate tags [{string.Join(", ", candidates)}] were found on {RemoteTestProgram.SdkRepository}. {resolution.Error}";
@@ -3272,17 +3419,9 @@ internal static class Commands
 
     private sealed record CleanupReport(bool ContainerRemoved, bool WorkspaceRemoved, IReadOnlyList<string> Leftovers);
 
-    public static async Task<int> RunAsync(Options options)
+    public static async Task<int> RunAsync(Options options, RemoteTestReporter reporter, CancellationToken ct)
     {
-        using var cts = new CancellationTokenSource();
-        if (options.TimeoutSeconds > 0)
-        {
-            cts.CancelAfter(TimeSpan.FromSeconds(options.TimeoutSeconds));
-        }
-
         var cancelled = false;
-        void OnCancel(object? _, ConsoleCancelEventArgs e) { e.Cancel = true; cancelled = true; cts.Cancel(); }
-        Console.CancelKeyPress += OnCancel;
 
         // Wall clock for the whole operation. Reported alongside the test duration from the TRX so a
         // fast test suite behind a slow image pull never looks like the run itself took no time.
@@ -3294,7 +3433,8 @@ internal static class Commands
 
         try
         {
-            var ctx = await BuildContextAsync(options, cts.Token);
+            reporter.Phase("resolving test environment");
+            var ctx = await BuildContextAsync(options, ct);
             if (ctx.Resolution.Status != ResolutionStatus.Resolved)
             {
                 return ReportResolutionProblem(options, ctx);
@@ -3302,12 +3442,14 @@ internal static class Commands
 
             var env = ctx.Resolution.Environment!;
 
-            if (!await DockerClient.IsAvailableAsync(cts.Token))
+            reporter.Phase("checking docker daemon");
+            if (!await DockerClient.IsAvailableAsync(ct))
             {
                 return Error(options, FailureKind.DockerUnavailable,
                     "Docker is not available. Start Docker Desktop / the Docker daemon and retry. Remote testing never falls back to the local host.");
             }
 
+            reporter.Phase("checking sdk compatibility");
             var sourceRoot = ResolveSourceRoot(options, env);
             var tfmInfo = NarrowToRequestedFramework(
                 TargetFrameworkInspector.Inspect(sourceRoot, options.Project), options.Framework);
@@ -3318,23 +3460,26 @@ internal static class Commands
                 return Error(options, FailureKind.SdkIncompatibility, compat.Reason ?? "The selected SDK cannot build the requested target framework.");
             }
 
-            var image = await ResolveImageForRunAsync(options, env, channelSdk, cts.Token);
+            reporter.Phase($"resolving container image for {env.Name}");
+            var image = await ResolveImageForRunAsync(options, env, channelSdk, ct);
             if (image.Error is not null)
             {
                 return Error(options, image.Kind, image.Error);
             }
 
             // The image runs the build, not just the tests, so it must carry what the build shells out to.
+            reporter.Phase("provisioning container build tooling");
             var prepared = await ImageProvisioner.EnsureAsync(
-                image.Reference!, image.Digest, runRoot, options.Offline, cts.Token);
+                image.Reference!, image.Digest, runRoot, options.Offline, ct);
             image = image with { PreparedReference = prepared.Provisioned ? prepared.Reference : null, ProvisionNote = prepared.Note };
 
+            reporter.Phase("staging isolated workspace");
             var resultsRoot = Path.Combine(runRoot, "results");
             stagingRoot = Path.Combine(runRoot, "workspace");
             Directory.CreateDirectory(resultsRoot);
             SourceStager.MakeWritableForContainer(resultsRoot);
 
-            var staging = await SourceStager.StageAsync(sourceRoot, stagingRoot, cts.Token, includeGitMetadata: !options.NoGitMetadata);
+            var staging = await SourceStager.StageAsync(sourceRoot, stagingRoot, ct, includeGitMetadata: !options.NoGitMetadata);
             if (staging.Error is not null || staging.StagedPath is null)
             {
                 return Error(options, FailureKind.SourceStaging, staging.Error ?? "Source staging produced no workspace.");
@@ -3382,10 +3527,11 @@ internal static class Commands
             };
             var plan = ContainerPlanner.Build(prepared.Reference, containerName, mounts, testOptions);
 
+            reporter.Phase($"running tests in {env.Name}");
             ProcessResult proc;
             try
             {
-                proc = await DockerClient.RunAsync(plan.DockerRunArgs, cts.Token);
+                proc = await DockerClient.RunAsync(plan.DockerRunArgs, ct);
             }
             catch (OperationCanceledException)
             {
@@ -3395,11 +3541,13 @@ internal static class Commands
 
             cancelled |= proc.TimedOut;
 
+            reporter.Phase("collecting trx results");
             var results = TrxParser.ParseDirectory(resultsRoot, AssemblyNameIndex.Build(sourceRoot));
             var phaseMarkers = FailureClassifier.ParsePhaseMarkers(proc.StdOut);
             var outcome = FailureClassifier.Classify(phaseMarkers, proc.ExitCode, cancelled, results);
 
-            var cleanup = await CleanupAsync(containerName, runRoot, cts.Token);
+            reporter.Phase("cleaning up container and workspace");
+            var cleanup = await CleanupAsync(containerName, runRoot, CancellationToken.None);
 
             return EmitRunResult(
                 options, env, image, tfmInfo, results, outcome, proc, cleanup,
@@ -3412,7 +3560,6 @@ internal static class Commands
         }
         finally
         {
-            Console.CancelKeyPress -= OnCancel;
             // Safety net: ensure nothing is left running even if an exception escaped before cleanup.
             await CleanupAsync(containerName, runRoot, CancellationToken.None);
         }
@@ -4532,5 +4679,83 @@ internal static class SelfTest
             _failed++;
             Console.WriteLine($"  FAIL  {description}");
         }
+    }
+}
+
+internal sealed class RemoteTestReporter : IDisposable
+{
+    private readonly string command;
+    private readonly bool quiet;
+    private readonly bool noHeartbeat;
+    private readonly Stopwatch watch = Stopwatch.StartNew();
+    private readonly Lock gate = new();
+    private readonly ProgressFile? file;
+    private readonly Timer timer;
+    private string current = "starting";
+    private double lastLine;
+    private bool finished;
+
+    public RemoteTestReporter(string command, string scope, string? progressPath, TimeSpan heartbeat, bool quiet, bool noHeartbeat)
+    {
+        this.command = command;
+        this.quiet = quiet;
+        this.noHeartbeat = noHeartbeat;
+        if (progressPath is not null)
+        {
+            file = new ProgressFile(progressPath, $"dotnet-remote-testing:{command}", heartbeat, warning => Write("WARNING", warning));
+        }
+
+        if (!quiet)
+        {
+            Write("START", $"{command} {scope}{(file is null ? string.Empty : $" | progressFile={file.Path}")}");
+        }
+
+        Publish("started");
+        timer = new Timer(_ => Beat(heartbeat), null, heartbeat, heartbeat);
+    }
+
+    public void Phase(string name)
+    {
+        lock (gate)
+        {
+            current = name;
+            Publish(name);
+            if (!quiet) Write("PROGRESS", name);
+        }
+    }
+
+    public void Finish(bool succeeded, string summary)
+    {
+        lock (gate)
+        {
+            if (finished) return;
+            finished = true;
+            file?.Terminal(succeeded ? "succeeded" : "failed", new ProgressCounts(1, succeeded ? 1 : 0, succeeded ? 0 : 1, 0, 0), summary, new { succeeded, summary });
+            Write(succeeded ? "COMPLETE" : "FAILED", summary);
+        }
+    }
+
+    public void Dispose() => timer.Dispose();
+
+    private void Beat(TimeSpan interval)
+    {
+        lock (gate)
+        {
+            if (finished) return;
+            Publish("heartbeat");
+            if (!quiet && !noHeartbeat && watch.Elapsed.TotalSeconds - lastLine >= interval.TotalSeconds * 0.9)
+            {
+                Write("HEARTBEAT", $"still {current}");
+            }
+        }
+    }
+
+    private void Publish(string lastEvent) =>
+        file?.Running(new ProgressCounts(1, 0, 0, 1, 0), [new ActiveWork(current, Math.Round(watch.Elapsed.TotalSeconds, 1), null)], lastEvent);
+
+    private void Write(string kind, string message)
+    {
+        lastLine = watch.Elapsed.TotalSeconds;
+        Console.Error.WriteLine(FormattableString.Invariant($"[{kind}] {watch.Elapsed.TotalSeconds:0.0}s remote-test {command} | {message}"));
     }
 }

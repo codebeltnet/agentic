@@ -16,6 +16,12 @@ Keep build, release, and deploy as distinct responsibilities even if one workflo
 
 For packages, documentation hosting or an accompanying application may have its own deployment, but publishing a package does not imply a product deployment phase. Local task validation remains scoped to the requested change and repository authorization; this lifecycle table does not authorize an agent to run a full local test matrix.
 
+## Verify before merge
+
+Exercise affected release-critical execution paths before merging to the mainline. Apply the functional and integration guidance in `testing.md` to the actual release or deployment entry point and the artifact it consumes. When production credentials, publication, or infrastructure are unavailable in PR checks, run the same implementation with representative fixtures, disposable local services, or a scratch registry. Assert the resulting behaviour and artifact identity where applicable.
+
+Name the checks that genuinely require production, such as live authorization or verification of public publication, and identify the pre-merge evidence for the credential-free parts of the path. Keep publication under human control and preserve build-once promotion and artifact integrity during verification. Apply the readiness and exception rules in `core-principles.md` if required evidence remains incomplete.
+
 ## Build and promote
 
 Prefer:
@@ -45,6 +51,8 @@ Trace artifact identity by immutable version/digest and source commit. Verify it
 
 Inspect repository-specific instructions, shared configuration, workflows, maintained templates, and supported-host requirements as concrete local evidence. Follow shared tooling and configuration that the repository actually uses. Do not import conventions from another repository without local evidence supporting their use; similarity of technology or naming alone is insufficient.
 
+When an established reference implementation applies, compare the entry points, inputs, execution conditions, and invariants that make it work. Reuse its proven path where applicable, verify that it works in the target composition, and justify and test material deviations.
+
 Preserve required OS and runtime support through build, test, release, and automation choices. If local repository policy requires Windows and Linux, a Linux-only replacement does not establish compliance even when it passes. Restore the required coverage or report the unsupported host and the policy decision needed. Do not invent a universal OS matrix or import another repository's tooling without local evidence.
 
 For automation runtime decisions, load `automation.md`; use its proportional command, PowerShell 7, and .NET defaults only after checking applicable policy and host constraints.
@@ -53,7 +61,7 @@ For automation runtime decisions, load `automation.md`; use its proportional com
 
 - AVOID editor-specific files such as `.vscode/` unless the repository explicitly standardizes them.
 - DO NOT commit generated output, build artifacts, or large binary assets without a justified source-control strategy (e.g. deliberate, documented, or via LFS).
-- Keep interim/work artifacts out of the tracked tree; use temp or session storage.
+- Keep interim/work artifacts out of source control, even when they must survive several agent sessions; use an ignored `.bot/` workspace or external temporary storage (see `documentation.md`).
 - Match existing file layout and naming; a new top-level directory is a convention change - justify it.
 
 ## Containers and deployment

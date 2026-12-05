@@ -22,13 +22,21 @@ param(
 
     # Internal composition path: return the summary and propagate exceptions
     # to the manifest bridge without starting another PowerShell runtime.
-    [switch]$AsObject
+    [switch]$AsObject,
+
+    # Internal composition path: the manifest bridge has already verified the
+    # complete execution freeze for this iteration in this same runtime and
+    # passes that result, so each arm does not re-walk the whole ledger. Every
+    # per-arm hash, provenance, and grading-preservation check still runs.
+    [object]$VerifiedFreeze
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-. (Join-Path $PSScriptRoot 'runner-common.ps1')
-. (Join-Path $PSScriptRoot 'execution-freeze.ps1')
+# When the manifest bridge runs this script in-process, the same libraries are
+# already loaded in the caller's scope; reparsing them for every arm costs seconds.
+if (-not (Get-Command Resolve-RunContract -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'runner-common.ps1') }
+if (-not (Get-Command Assert-ExecutionFreeze -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'execution-freeze.ps1') }
 
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
@@ -155,9 +163,16 @@ try {
     $evalDirectory = Split-Path -Parent $runDirectory
     $iterationDirectory = Split-Path -Parent $evalDirectory
     # The bridge is a validator of frozen evidence, never an authority that
-    # can bless a new raw hash. This call intentionally covers every manifest
-    # arm before this one-arm operation can write a canonical result.
-    [void](Assert-ExecutionFreeze -IterationDirectory $iterationDirectory -RequireOrchestrationState)
+    # can bless a new raw hash. Standalone use verifies every manifest arm
+    # before this one-arm operation can write a canonical result. The manifest
+    # bridge passes a freeze it verified moments earlier in this runtime, and
+    # only canonical results are written between that check and this one.
+    $expectedFreezePath = Get-ExecutionFreezePath -IterationDirectory $iterationDirectory
+    if ($null -eq $VerifiedFreeze) {
+        [void](Assert-ExecutionFreeze -IterationDirectory $iterationDirectory -RequireOrchestrationState)
+    } elseif (-not [string]::Equals([string]$VerifiedFreeze.Path, $expectedFreezePath, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Verified execution freeze does not belong to this iteration; refusing to reuse it.'
+    }
     $executionPath = (Resolve-Path -LiteralPath $ExecutionResult -ErrorAction Stop).Path
     $executionResultHash = Get-Sha256HexFromFile -Path $executionPath
     $resultPath = [System.IO.Path]::GetFullPath($Result, (Get-Location).Path)

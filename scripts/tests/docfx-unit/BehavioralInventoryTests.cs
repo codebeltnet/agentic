@@ -18,6 +18,10 @@ internal static class BehavioralInventoryTests
         var sectionType = h.Type("OverwriteSection");
         var skipEntryType = ScopeTarget.Model(h, "ApprovedSkipEntry");
 
+        object? BuildInventory(params object?[] args) =>
+            h.InvokeStatic(h.Type("DocfxBehavioralInventory"), "Build",
+                h.InvokeStatic(v, "CreateBehavioralInventoryInputs", [.. args, false])!);
+
         var tempDir = Path.Combine(Path.GetTempPath(), "docfx-beh-inv-unit-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
         try
@@ -331,7 +335,7 @@ internal static class BehavioralInventoryTests
             IList fullInventory;
             using (var lockStream = new FileStream(Path.Combine(srcB, "Helper.cs"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
-                fullInventory = (IList)h.InvokeStatic(v, "BuildBehavioralExampleInventory",
+                fullInventory = (IList)BuildInventory(
                     ws, docfxWs, tempDir, fullScope, packets, gitState, null, apiModel, consumerSession)!;
             }
 
@@ -381,7 +385,7 @@ internal static class BehavioralInventoryTests
 
             // 2. Changed-only filtering + UID scope + Project/Overwrite/Namespace scope
             var changedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Path.GetFullPath(mdReader) };
-            var changedInv = (IList)h.InvokeStatic(v, "BuildBehavioralExampleInventory",
+            var changedInv = (IList)BuildInventory(
                 ws, docfxWs, tempDir, fullScope, packets, gitState, changedSet, null, null)!;
             h.Equal(2, changedInv.Count, "changedFiles restricts inventory to mdReader's 2 fences");
 
@@ -390,7 +394,7 @@ internal static class BehavioralInventoryTests
             h.Set(uidScope, "ScopeRestricted", true);
             h.Set(uidScope, "HasUidScope", true);
             ((HashSet<string>)h.GetObj(uidScope, "SelectedExampleIds")!).Add("Demo.Core.TokenReader#1");
-            var uidInv = (IList)h.InvokeStatic(v, "BuildBehavioralExampleInventory",
+            var uidInv = (IList)BuildInventory(
                 ws, docfxWs, tempDir, uidScope, packets, gitState, null, null, null)!;
             h.Equal(1, uidInv.Count, "UID scope selects exact example");
 
@@ -418,31 +422,31 @@ internal static class BehavioralInventoryTests
             h.Set(narrowScope, "ScopeRestricted", true);
             ((HashSet<string>)h.GetObj(narrowScope, "SelectedNamespaces")!).Add("Demo.Bad");
             var narrowPackets = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(packetType))!;
-            var narrowInv = (IList)h.InvokeStatic(v, "BuildBehavioralExampleInventory",
+            var narrowInv = (IList)BuildInventory(
                 ws, docfxWs, tempDir, narrowScope, narrowPackets, gitState, null, null, null)!;
             h.Equal(2, narrowInv.Count, "narrow namespace scope selects only Demo.Bad fences");
 
             // Scope matching via selectedOverwritePaths + selectedProjectPaths
-            var broadScopedInv = (IList)h.InvokeStatic(v, "BuildBehavioralExampleInventory",
+            var broadScopedInv = (IList)BuildInventory(
                 ws, docfxWs, tempDir, projScope, packets, gitState, null, null, null)!;
             h.True(broadScopedInv.Count >= 8, "project + namespace + overwrite scope includes matching items");
 
             // 3. Invalid settings/manifest JSON + missing settings/manifest files
             File.WriteAllText(settingsPath, "{ broken json");
             File.WriteAllText(manifestPath, "{ broken json");
-            var corruptInv = (IList)h.InvokeStatic(v, "BuildBehavioralExampleInventory",
+            var corruptInv = (IList)BuildInventory(
                 MakeWs(new List<string> { mdSole }), docfxWs, tempDir, fullScope, narrowPackets, gitState, null, null, null)!;
             h.Equal(1, corruptInv.Count, "corrupt settings/manifest ignored gracefully");
 
             File.WriteAllText(settingsPath, "{}");
             File.WriteAllText(manifestPath, "{}");
-            var noExamplesArrInv = (IList)h.InvokeStatic(v, "BuildBehavioralExampleInventory",
+            var noExamplesArrInv = (IList)BuildInventory(
                 MakeWs(new List<string> { mdSole }), docfxWs, tempDir, fullScope, narrowPackets, gitState, null, null, null)!;
             h.Equal(1, noExamplesArrInv.Count, "settings/manifest without examples array ignored gracefully");
 
             File.Delete(settingsPath);
             File.Delete(manifestPath);
-            var noFilesInv = (IList)h.InvokeStatic(v, "BuildBehavioralExampleInventory",
+            var noFilesInv = (IList)BuildInventory(
                 MakeWs(new List<string> { mdSole }), docfxWs, tempDir, fullScope, narrowPackets, gitState, null, null, null)!;
             h.Equal(1, noFilesInv.Count, "missing settings/manifest files handled gracefully");
         }

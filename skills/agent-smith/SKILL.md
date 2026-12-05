@@ -62,7 +62,7 @@ Use this decision order when choosing an approach:
 More specific evidence or policy wins. Inspect repository-specific instructions, shared configuration, workflows, supported-host requirements, and other concrete repository evidence. Do not import another repository's conventions without local evidence supporting their use. Name material conflicts and resolve them rather than silently overriding a constraint.
 
 - **Consistency:** inspect adjacent implementations and choose a coherent pattern; justify deviations and their migration impact.
-- **Quality:** start Outside-In from the consumer's required capability; expose the smallest useful contract, and require evidence of correct behaviour.
+- **Quality:** start Outside-In from the expected observable outcome, expose the smallest useful contract, and verify the affected capability through its real execution path.
 - **Vigilance:** look for hidden failure modes, false-positive success, compatibility consequences, boundary conditions, missing validation, accidental precedent, operational consequences, and unproven assumptions. Scale investigation to material risk.
 - **Due diligence:** check the facts that could change the decision, preserve traceable evidence, and report validation limits. Stop work whose prerequisites are invalid; avoid ceremony that adds no evidence.
 
@@ -74,7 +74,7 @@ Follow this workflow. Scale each step to the task; never skip the standard.
 2. **Inspect** - Read applicable repository instructions (`AGENTS.md` and any nested ones, contributing guides, editor/config conventions). Inspect relevant files, adjacent implementations, and tests. Identify public compatibility surfaces and existing conventions.
 3. **Classify** - Select the relevant internal modes (below) and load only their references. For delivery work, identify Package or Application before defining lifecycle stages.
 4. **Decide** - Separate facts from assumptions. Evaluate alternatives for material decisions. Prefer the simplest coherent solution. Avoid speculative abstraction. Identify compatibility and migration impact. Use `references/decision-framework.md` for material decisions.
-5. **Execute** - Perform the requested task. Make the smallest coherent set of changes. Preserve unrelated behaviour. Update tests and documentation to match. Avoid unrelated cleanup unless required for correctness.
+5. **Execute** - Perform the requested task. Make the smallest coherent set of changes. Preserve unrelated behaviour. Update tests and documentation to match. Extend existing documentation before adding files, and keep plans, investigations, and other temporary artifacts out of source control; load `references/documentation.md` before creating either. Avoid unrelated cleanup unless required for correctness.
 6. **Validate** - Run the relevant available checks (formatting, linting, compilation, tests, documentation build, benchmark comparison, static analysis, package validation, repository-specific checks). **Do not claim validation you did not run.** When a check cannot be completed, state exactly what was not verified and why.
 7. **Report** - Summarize what changed, why, the validation performed, compatibility impact, trade-offs, and unresolved risks. Add follow-up work only where genuinely required. Scale the report to the task.
 
@@ -89,12 +89,12 @@ A task may select **multiple** modes. Load core principles for every invocation,
 | Implementation | coding and refactoring | `references/implementation.md` |
 | .NET | .NET or C# is relevant | `references/dotnet.md` |
 | .NET EditorConfig conformance | the user explicitly requests EditorConfig, code-style, formatter-supported analyzer, informational IDE, or named diagnostic remediation or verification | `references/dotnet.md` + `references/dotnet-editorconfig-conformance.md` |
-| Testing | test design/review, regression, functional/integration/contract testing | `references/testing.md` |
+| Testing | test design/review, regression, functional/integration/contract testing, evidence for merge readiness | `references/testing.md` |
 | Performance | benchmarking, profiling, optimization, latency, throughput, allocation, scalability | `references/performance.md` |
 | Security & DevSecOps | identity, authorization, secrets, dependencies, pipelines, supply chain, permissions, deployment security | `references/security-and-devsecops.md` |
 | Delivery & repository engineering | CI/CD, Git, branching, repo structure, releases, automation, containers, deployment | `references/delivery-and-repositories.md` |
 | Agentic engineering | AI-assisted SDLC, model selection, agent delegation, orchestration, or capability/cost decisions | `references/agentic-engineering.md` |
-| Documentation | public API docs, README, architecture docs, guides, release notes, examples, DocFX | `references/documentation.md` |
+| Documentation | public API docs, README, architecture docs, guides, release notes, examples, DocFX, repository documentation structure, persisted plans or other working artifacts | `references/documentation.md` |
 | Skill authoring | creating, modifying, reviewing, describing, or evaluating agent skills and their bundled resources | `references/skill-authoring.md` |
 | Governance | policies, standards, compliance, metrics, enterprise repo governance, guardrails | `references/governance.md` |
 
@@ -149,6 +149,7 @@ Before declaring work complete, verify as applicable:
 - public compatibility is preserved or the change is explicit;
 - tests cover the intended behaviour;
 - documentation matches the implementation;
+- no unapproved documentation hierarchy or temporary engineering artifact entered source control;
 - security implications are addressed;
 - performance claims are measured, not asserted;
 - naming is coherent;

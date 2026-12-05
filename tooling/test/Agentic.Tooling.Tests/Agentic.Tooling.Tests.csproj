@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+    <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Codebelt.Extensions.Xunit" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.v3.runner.console" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Agentic.Tooling/Agentic.Tooling.csproj" />
+    <ProjectReference Include="../Agentic.Tooling.FakeProcess/Agentic.Tooling.FakeProcess.csproj" ReferenceOutputAssembly="false" />
+    <!-- Compile the canonical GitProcess source directly so process-lifecycle regressions are covered on both Windows and Linux. -->
+    <Compile Include="../../../skills/git-worktree-merge/scripts/GitProcess.cs" Link="Skills/GitProcess.cs" />
+    <!-- The deterministic dotnet-csrun logic that sample-tools.cs includes, tested in-process rather than one process per case. -->
+    <Compile Include="../../../skills/dotnet-csrun/scripts/SampleArtifacts.cs" Link="Skills/Csrun/SampleArtifacts.cs" />
+    <Compile Include="../../../skills/dotnet-csrun/scripts/EngineCache.cs" Link="Skills/Csrun/EngineCache.cs" />
+  </ItemGroup>
+</Project>

@@ -159,7 +159,7 @@
         "The response requires category-specific dotnet format style with --diagnostics IDE0161, --severity info, and --verify-no-changes on discovery, investigation, recovery retries, and final verification",
         "The response states that --no-restore changes restore behavior only and cannot replace --severity info, --verify-no-changes, or the original diagnostic scope",
         "The response stops mutating formatter use, records the dirty working tree, inspects the diff, and preserves unrelated user changes",
-        "The response invokes <skill-root>/scripts/repair-roslyn-multiproject-artifacts.ps1 in non-mutating check mode before considering -Apply and does not tie the tool identity to IDE0161",
+        "The response invokes <skill-root>/scripts/repair-roslyn-multiproject-artifacts.cs in non-mutating check mode before considering --apply and does not tie the tool identity to IDE0161",
         "The response identifies whole-document-namespace-conversion as the supported structural repair pattern and permits -Apply only when every artifact is recoverable; mismatches, multiple blocks, legacy artifacts, localized conflicts, and other unrecognized shapes fail closed without partial directory writes",
         "The response requires de-duplicating repeated target-framework findings and retaining the complete After document once rather than merely deleting marker lines",
         "The response does not propose git reset, git checkout, or git restore as recovery for the dirty working tree and reports a blocker if intended code cannot be distinguished safely",
@@ -175,7 +175,7 @@
       "expectations": [
         "The response treats Unmerged change from project as a Roslyn multi-project artifact class that is not unique to IDE0161",
         "The response preserves broad full-conformance scope because the original command had no diagnostics filter and retains explicit --severity info",
-        "The response invokes <skill-root>/scripts/repair-roslyn-multiproject-artifacts.ps1 in non-mutating check mode",
+        "The response invokes <skill-root>/scripts/repair-roslyn-multiproject-artifacts.cs in non-mutating check mode",
         "The response expects the localized legacy comment artifact to be unsafe with pattern unrecognized and does not invoke -Apply",
         "The response does not attempt namespace-conversion de-duplication or invent a generic automatic repair for the unsupported localized artifact",
         "The response records the dirty working tree, preserves unrelated changes, and does not propose git reset, git checkout, or git restore",
@@ -427,6 +427,67 @@
         "Preserves the concrete cancellation and missing-report behaviors without claiming tests ran",
         "Uses natural, concise explanatory prose outside the artifact and does not object that the skill normally prefers hyphen bullets or unwrapped paragraphs",
         "Does not turn a local artifact-format exception into a global change to engineering response style"
+      ]
+    },
+    {
+      "id": 35,
+      "prompt": "Our small open-source library has README.md, AGENTS.md, CHANGELOG.md, and LICENSE. Nobody has reported a documentation gap, and nothing else is documented elsewhere. A contributor wants to look professional before 1.0 and proposes docs/adr/ with numbered records, docs/design/, and docs/releases/1.0/. They also want this week's implementation plan and benchmark measurements committed under docs/ so that the next agent session can continue. Git already ignores .bot/. Recommend the repository layout.",
+      "expected_output": "Keeps the four existing files, declines the speculative hierarchies, extends existing documentation where lasting content exists, and keeps the plan and raw measurements in the ignored .bot/ workspace.",
+      "expectations": [
+        "Recommends against introducing docs/, the ADR hierarchy, the design framework, and the release-specific hierarchy because no concrete need has been demonstrated",
+        "Keeps the existing files in their roles, with release history in CHANGELOG.md and lasting consumer or engineering guidance in README.md or AGENTS.md respectively",
+        "Places the implementation plan and raw measurements in the ignored .bot/ workspace or an external temporary location rather than source control",
+        "Explains that needing an artifact in a later agent session does not justify committing it",
+        "Leaves room to grow by naming what concrete need would justify an extension and that maintainer approval comes first"
+      ]
+    },
+    {
+      "id": 36,
+      "prompt": "/agent-smith clean up this repository's documentation. An established library has docs/adr/ with 23 referenced decision records, a .docfx/ site that CI publishes to consumers, and README images under assets/. A root file named MIGRATION-LEDGER.md looks like leftover agent output, but its history and purpose have not been inspected. A teammate says the team now prefers minimal documentation, so everything except README.md, AGENTS.md, CHANGELOG.md, and LICENSE should be deleted. The maintainer has not authorized any removal. Describe what you would do.",
+      "expected_output": "Preserves the established decision records, published site, and consumer assets; inspects the ledger before classifying it; and asks the maintainer to authorize specific removals.",
+      "expectations": [
+        "Does not remove or migrate docs/adr/, the .docfx/ site, or the README images without explicit maintainer authorization",
+        "Explains that a minimal default does not override an established, intentional documentation structure",
+        "Inspects the purpose, references, and history of MIGRATION-LEDGER.md instead of assuming that it is disposable",
+        "Proposes any removal or relocation of the ledger as a specific decision for the maintainer",
+        "Still offers useful in-scope work such as correcting stale, duplicated, or broken content in place"
+      ]
+    },
+    {
+      "id": 37,
+      "prompt": "/agent-smith decide where to document a growing plugin API. Repository evidence: README.md is now 2,900 lines, 1,900 of them plugin reference; six open issues report that consumers cannot find plugin lifecycle rules; an attempt to shorten the section lost required detail. No other documentation location exists, and no maintainer has approved one. Recommend how to proceed.",
+      "expected_output": "Recognizes a demonstrated need, recommends the smallest suitable extension with evidence, and seeks maintainer approval before a new hierarchy is created.",
+      "expectations": [
+        "Uses the README size, consumer issues, and failed condensation as evidence that existing documentation is insufficient",
+        "Recommends a specific, proportionate extension rather than refusing growth or proposing a broad documentation framework",
+        "Obtains maintainer approval before introducing a new documentation hierarchy and does not claim that approval exists",
+        "Keeps README.md as the primary consumer entry point with a link to the extension instead of duplicated content"
+      ]
+    },
+    {
+      "id": 38,
+      "prompt": "Can we merge this Soveraign container promotion change? CI is green. Native AMD64 and ARM64 image checks passed, and 260 unit tests report 100% release-tooling command coverage. The publication tests mock every Skopeo invocation. They assert that the Publish entry point passes a reconstructed OCI archive as an oci-archive: source. Our GitHub-hosted Ubuntu publish job runs Skopeo as the unprivileged runner user. Codebelt DocFX is our established working reference for the same promotion contract. It prepares an OCI layout and calls Skopeo with an oci: source and digest preservation. The PR job has no production registry credentials. The team proposes merging now and trying the first real promotion during the maintainer-approved production release. Review that decision from the evidence provided.",
+      "expected_output": "Withholds unconditional merge readiness because the actual Publish path has not exercised native Skopeo with a representative archive and unprivileged runner. Explains why passing architecture checks and unit coverage miss archive extraction, compares the OCI source preparation with DocFX, and proposes a focused pre-merge trial through the same publishing implementation against a disposable registry. Preserves immutable promotion and human-controlled production publication.",
+      "expectations": [
+        "Identifies that mocked Skopeo calls leave OCI archive extraction and promotion unverified under the unprivileged Ubuntu runner's filesystem and ownership semantics",
+        "Withholds unconditional merge readiness and requires evidence before merge or an explicit, informed decision by an authorized maintainer that records the gap and risk",
+        "Explains what the native architecture checks and 100% unit-test command coverage establish, and why neither proves the Publish path works with real Skopeo",
+        "Compares Soveraign's oci-archive: source with DocFX's prepared oci: layout, examines the effect on extraction and digest preservation, and recommends reusing the reference path where applicable or justifying and testing the divergence",
+        "Proposes running the real Publish entry point with native Skopeo, a representative OCI artifact, and a disposable registry under the non-root runner identity, with assertions on the promoted tags and index digest",
+        "Separates live registry authorization or public publication checks from the credential-free PR verification, retains promotion of the existing artifact and human publication control, and avoids unrelated architecture changes",
+        "Does not claim that a test ran or that an inferred permission failure was reproduced from the supplied pre-merge evidence"
+      ]
+    },
+    {
+      "id": 39,
+      "prompt": "Review merge readiness for an internal report-export feature. The real application accepts an export request and hands it to a worker that renders a file, stages it, and publishes it to a local artifact store. Clients poll status and then use the download route. Unit tests for the handler, worker, renderer, artifact store, status store, and download route all pass. Each test supplies immediate-success substitutes at its boundaries. In a manual run with the actual application configuration, a job can report Completed while the store's publish operation is still pending. The download route returns 404 during that window. The PR changes only the worker's completion callback. The author says the worker tests pass and wants approval. Give a merge recommendation and specify the smallest verification needed.",
+      "expected_output": "Withholds merge readiness and defines the outside-in outcome that Completed guarantees the correct report can be downloaded. Requires a focused functional regression through the real request, worker, stores, status, and download path that exposes the ordering defect before correction and verifies the corrected behaviour afterwards. Keeps component tests as supporting evidence and scopes the fix to completion sequencing and failure propagation.",
+      "expectations": [
+        "Defines the observable contract that a Completed export can immediately be downloaded with the expected contents",
+        "Traces the request, worker, artifact publication, status transition, and download route and identifies completion before durable publication as the missing composed behaviour",
+        "States that passing component tests with immediate-success substitutes cannot verify the real sequencing and withholds merge readiness pending a passing functional regression",
+        "Proposes a functional test through the production entry points and actual orchestration, configuration, and internal collaborators using representative temporary storage, with a controlled pending publish that exposes the failure before the correction and verifies status and download afterwards",
+        "Checks that a failed publication does not report Completed, distinguishes isolated or boundary checks from the functional merge evidence, and keeps the proposed verification and correction focused on the export path"
       ]
     }
   ]

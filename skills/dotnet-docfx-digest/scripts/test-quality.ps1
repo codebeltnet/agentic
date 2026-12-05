@@ -2699,7 +2699,7 @@ internal static class ConditionalInventory
 # Build only the temp copy; the source fixture tree must remain free of bin/obj artifacts.
 $architecture = Join-Path ([System.IO.Path]::GetTempPath()) ('dotnet-docfx-architecture-' + [guid]::NewGuid().ToString('N'))
 try {
-    $fixtureRoot = Join-Path $PSScriptRoot 'fixtures/example-architecture'
+    $fixtureRoot = Join-Path $PSScriptRoot '../evals/files/example-architecture'
     New-Item -ItemType Directory -Path $architecture | Out-Null
     Copy-Item -Path (Join-Path $fixtureRoot '*') -Destination $architecture -Recurse
     Write-Utf8File (Join-Path $architecture 'AGENTS.md') "<!-- dotnet-docfx-digest:start -->`nManaged DocFX guidance.`n<!-- dotnet-docfx-digest:end -->"
