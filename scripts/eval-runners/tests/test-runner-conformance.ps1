@@ -124,8 +124,9 @@ function Invoke-AdapterJson {
 }
 
 function Invoke-AdapterJsonBatch {
-    # Runs one real adapter command per item through the recorded launcher, concurrently and bounded, and returns the
-    # parsed JSON by item name. Items must not share mutable state; progress goes to stderr as each item completes.
+    # Runs one real adapter command per item through the recorded launcher and returns the parsed JSON by item name.
+    # Items must not share mutable state. `agentic-tooling run-parallel` owns the bounded scheduling, process trees,
+    # timeouts and progress; this adapter only describes the items and reads each item's stdout back.
     param(
         [Parameter(Mandatory = $true)][object[]]$Items,
         [Parameter(Mandatory = $true)][string]$RunnerPath,
@@ -135,31 +136,29 @@ function Invoke-AdapterJsonBatch {
     )
 
     $launcherPath = Join-Path $PSScriptRoot 'fixtures/invoke-recorded-adapter.ps1'
-    $culture = [Globalization.CultureInfo]::InvariantCulture
-    $throttle = [Math]::Max(1, [Math]::Min(6, [Environment]::ProcessorCount))
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    [Console]::Error.WriteLine("[START] $Label | $($Items.Count) item(s), up to $throttle concurrent")
-    $completed = 0
-    $outcomes = @($Items | ForEach-Object -ThrottleLimit $throttle -Parallel {
-        $watch = [Diagnostics.Stopwatch]::StartNew()
-        $output = & pwsh -NoProfile -NonInteractive -File $using:launcherPath -RunnerPath $using:RunnerPath -Command $using:Command -Run $_.Path -Profile $using:ProfilePath
-        [pscustomobject]@{ Name = [string]$_.Name; ExitCode = $LASTEXITCODE; Json = [string]::Join([Environment]::NewLine, @($output)); Seconds = $watch.Elapsed.TotalSeconds }
-    } | ForEach-Object {
-        $completed++
-        [Console]::Error.WriteLine([string]::Format($culture, '[PROGRESS] {0} | {1}/{2} completed | {3}: exit {4}, {5:0.0}s | elapsed: {6:0.0}s', $Label, $completed, $Items.Count, $_.Name, $_.ExitCode, $_.Seconds, $clock.Elapsed.TotalSeconds))
-        $_
-    })
-    $results = @{}
-    foreach ($outcome in $outcomes) {
-        if ($outcome.ExitCode -ne 0) { throw "Recorded runner '$Command' failed for '$RunnerPath' ($($outcome.Name)): $($outcome.Json)" }
-        if ([string]::IsNullOrWhiteSpace($outcome.Json)) { throw "Recorded runner '$Command' returned no JSON for '$RunnerPath' ($($outcome.Name))." }
-        $results[$outcome.Name] = $outcome.Json | ConvertFrom-Json
+    $work = [IO.Directory]::CreateTempSubdirectory('agentic-adapter-batch-').FullName
+    try {
+        $itemsPath = Join-Path $work 'items.json'
+        # Work item names must be file-name safe; callers' names (often paths) are mapped back by position.
+        $descriptions = @(for ($index = 0; $index -lt $Items.Count; $index++) {
+            $item = $Items[$index]
+            @{ name = "item-$index"; workingDirectory = $repoRoot; steps = @(@{ command = @('pwsh', '-NoProfile', '-NonInteractive', '-File', $launcherPath, '-RunnerPath', $RunnerPath, '-Command', $Command, '-Run', [string]$item.Path, '-Profile', $ProfilePath) }) }
+        })
+        [IO.File]::WriteAllText($itemsPath, (@{ schema = 'codebeltnet/agentic/parallel-items/1'; items = $descriptions } | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+        $resultsPath = & $script:AgenticToolingHost $script:AgenticToolingAssembly run-parallel --items $itemsPath --out (Join-Path $work 'out') --max-concurrency ([Math]::Min(6, [Environment]::ProcessorCount)) --timeout-seconds 300 --label $Label
+        if (-not $resultsPath -or -not (Test-Path -LiteralPath $resultsPath)) { throw "run-parallel produced no results for '$Label' (exit $LASTEXITCODE)." }
+        $results = @{}
+        foreach ($outcome in @((Get-Content -LiteralPath $resultsPath -Raw | ConvertFrom-Json).results)) {
+            $name = [string]$Items[[int]$outcome.name.Substring('item-'.Length)].Name
+            if ($outcome.status -ne 'PASS') { throw "Recorded runner '$Command' failed for '$RunnerPath' ($name, $($outcome.status)): $((Get-Content -LiteralPath $outcome.log -Raw)) $($outcome.details -join '; ')" }
+            $json = Get-Content -LiteralPath $outcome.stdout -Raw
+            if ([string]::IsNullOrWhiteSpace($json)) { throw "Recorded runner '$Command' returned no JSON for '$RunnerPath' ($name)." }
+            $results[$name] = $json | ConvertFrom-Json
+        }
+        return $results
+    } finally {
+        [IO.Directory]::Delete($work, $true)
     }
-    foreach ($item in $Items) {
-        if (-not $results.ContainsKey([string]$item.Name)) { throw "Recorded runner '$Command' produced no outcome for '$($item.Name)'." }
-    }
-    [Console]::Error.WriteLine([string]::Format($culture, '[COMPLETE] {0} | {1} item(s) | elapsed: {2:0.0}s', $Label, $Items.Count, $clock.Elapsed.TotalSeconds))
-    return $results
 }
 
 function Invoke-AdapterScenarioBatch {
@@ -189,6 +188,12 @@ function Invoke-AdapterScenarioBatch {
 function Invoke-RecordedRunnerTests {
     $recordedRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('agentic-recorded-runner-' + [Guid]::NewGuid().ToString('N'))
 $recordedOldPath = $env:PATH
+# Resolved before any fixture puts a fake `dotnet` first on PATH, and only for suites that run adapter batches.
+if ($Suite -ne 'Protocol') {
+    . (Join-Path $repoRoot 'scripts/agentic-tooling.ps1')
+    $script:AgenticToolingAssembly = Resolve-AgenticToolingAssembly
+    $script:AgenticToolingHost = (Get-Command -Name 'dotnet' -CommandType Application | Select-Object -First 1).Source
+}
 $recordedOldOpenAi = $env:OPENAI_API_KEY
 $recordedOldCodexHome = $env:CODEX_HOME
 $recordedOldGlobalSecret = $env:AGENTIC_GLOBAL_SECRET

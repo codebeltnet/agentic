@@ -565,122 +565,54 @@ function Invoke-PrepareEvalPackageBatch {
 }
 
 function Invoke-ParallelTemplateSuites {
+    # Transitional adapter: the bounded scheduling, process-tree ownership, per-item timeouts, logs, builds and
+    # progress belong to `agentic-tooling run-parallel`. This only describes the work items and maps the results back.
     param(
         [object[]]$Suites,
         [string]$RepoRoot
     )
 
-    $helperPath = Join-Path $RepoRoot 'scripts/file-based-app.ps1'
     $items = @(foreach ($entry in $Suites) {
-        [pscustomobject]@{
-            Key                = [string]$entry.Key
-            Kind               = [string]$entry.Kind
-            RepoRoot           = $RepoRoot
-            FileBasedAppHelper = $helperPath
-            ToolSources        = @($entry.ToolSources)
-            TestSource         = [string]$entry.TestSource
-            ExtraArgs          = @($entry.ExtraArgs)
-            PsScripts          = @($entry.PsScripts)
+        $extra = @(foreach ($argument in @($entry.ExtraArgs)) {
+            if ([string]$argument -like 'REPO:*') { Join-Path $RepoRoot ([string]$argument).Substring(5) } else { [string]$argument }
+        })
+        $steps = if ($entry.Kind -eq 'pwsh') {
+            @(foreach ($script in @($entry.PsScripts)) { @{ command = @('pwsh', '-NoProfile', '-NonInteractive', '-File', (Join-Path $RepoRoot $script)) + $extra } })
+        } else {
+            # Build each tool, then the test driver, and pass the tool assemblies to the driver.
+            $sources = @($entry.ToolSources) + @($entry.TestSource)
+            $builds = @(foreach ($source in $sources) { @{ build = Join-Path $RepoRoot $source } })
+            $tools = @(for ($index = 0; $index -lt $entry.ToolSources.Count; $index++) { "{build:$index}" })
+            $builds + @(@{ command = @('dotnet', "{build:$($sources.Count - 1)}") + $tools + $extra })
         }
+        @{ name = [string]$entry.Key; workingDirectory = $RepoRoot; steps = @($steps) }
     })
 
-    $parallelism = Get-ValidationParallelism -WorkItemCount $items.Count -Maximum 4
-    $batch = Invoke-ThreadJobBatch `
-        -Items $items `
-        -Activity 'template regression suites' `
-        -ThrottleLimit $parallelism `
-        -ScriptBlock {
-            param($Item)
-
-            $ErrorActionPreference = 'Stop'
-            $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
-            $output = [System.Collections.Generic.List[string]]::new()
-            $exitCode = 0
-            $tempDirs = [System.Collections.Generic.List[string]]::new()
-            try {
-                Set-Location -LiteralPath $Item.RepoRoot
-                if ($Item.Kind -eq 'pwsh') {
-                    foreach ($relScript in @($Item.PsScripts)) {
-                        $scriptArgs = @($Item.ExtraArgs)
-                        $scriptOutput = & pwsh -NoProfile -NonInteractive -File (Join-Path $Item.RepoRoot $relScript) @scriptArgs 2>&1
-                        foreach ($line in @($scriptOutput)) { [void]$output.Add([string]$line) }
-                        if ($LASTEXITCODE -ne 0) {
-                            $exitCode = $LASTEXITCODE
-                            break
-                        }
-                    }
-                } else {
-                    . $Item.FileBasedAppHelper
-                    $toolAssemblies = [System.Collections.Generic.List[string]]::new()
-                    foreach ($relTool in @($Item.ToolSources)) {
-                        $toolFull = Join-Path $Item.RepoRoot $relTool
-                        $toolCmd = Get-FileBasedAppCommand -SourcePath $toolFull
-                        $assemblyPath = if ($toolCmd.Mode -eq 'cached-assembly' -and -not [string]::IsNullOrWhiteSpace($toolCmd.Assembly)) {
-                            $toolCmd.Assembly
-                        } else {
-                            $work = [IO.Directory]::CreateTempSubdirectory('agentic-tool-build-').FullName
-                            [void]$tempDirs.Add($work)
-                            $buildOut = & dotnet build $toolFull --artifacts-path $work --nologo -v quiet 2>&1
-                            if ($LASTEXITCODE -ne 0) {
-                                foreach ($line in @($buildOut)) { [void]$output.Add([string]$line) }
-                                $exitCode = $LASTEXITCODE
-                                break
-                            }
-                            $dllName = [IO.Path]::GetFileNameWithoutExtension($toolFull) + '.dll'
-                            $dll = Find-FileBasedAppAssembly -Root $work -AssemblyName $dllName
-                            if (-not $dll) {
-                                [void]$output.Add("Build of '$relTool' did not produce '$dllName'.")
-                                $exitCode = 1
-                                break
-                            }
-                            $dll
-                        }
-                        [void]$toolAssemblies.Add($assemblyPath)
-                    }
-                    if ($exitCode -eq 0) {
-                        $testFull = Join-Path $Item.RepoRoot $Item.TestSource
-                        $testCmd = Get-FileBasedAppCommand -SourcePath $testFull
-                        $resolvedExtra = @(foreach ($extra in @($Item.ExtraArgs)) {
-                            if ([string]$extra -like 'REPO:*') {
-                                Join-Path $Item.RepoRoot (([string]$extra).Substring(5))
-                            } else {
-                                [string]$extra
-                            }
-                        })
-                        $testArgs = @($testCmd.ArgumentPrefix) + @($toolAssemblies.ToArray()) + $resolvedExtra
-                        $testOutput = & $testCmd.Executable @testArgs 2>&1
-                        $exitCode = $LASTEXITCODE
-                        foreach ($line in @($testOutput)) { [void]$output.Add([string]$line) }
-                    }
-                }
-            } catch {
-                $exitCode = if ($exitCode -ne 0) { $exitCode } else { 1 }
-                [void]$output.Add($_.Exception.Message)
-            } finally {
-                foreach ($dir in $tempDirs) {
-                    if (Test-Path -LiteralPath $dir) {
-                        try { [IO.Directory]::Delete($dir, $true) } catch {}
-                    }
-                }
-                $stopwatch.Stop()
+    . (Join-Path $RepoRoot 'scripts/agentic-tooling.ps1')
+    $assembly = Resolve-AgenticToolingAssembly
+    $work = [IO.Directory]::CreateTempSubdirectory('agentic-template-suites-').FullName
+    try {
+        $itemsPath = Join-Path $work 'items.json'
+        [IO.File]::WriteAllText($itemsPath, (@{ schema = 'codebeltnet/agentic/parallel-items/1'; items = $items } | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+        $parallelism = Get-ValidationParallelism -WorkItemCount $items.Count -Maximum 4
+        # The per-item budget ends a stuck suite with its diagnostics before the five-minute CI job is cancelled.
+        $resultsPath = & dotnet $assembly run-parallel --items $itemsPath --out (Join-Path $work 'out') --max-concurrency $parallelism --timeout-seconds 270 --label 'template regression suites'
+        if (-not $resultsPath -or -not (Test-Path -LiteralPath $resultsPath)) { throw "run-parallel produced no results (exit $LASTEXITCODE)." }
+        $map = @{}
+        foreach ($result in @((Get-Content -LiteralPath $resultsPath -Raw | ConvertFrom-Json).results)) {
+            $output = @(Get-Content -LiteralPath $result.log) + @($result.details)
+            $map[$result.name] = [pscustomobject]@{
+                Key            = $result.name
+                ExitCode       = if ($result.status -eq 'PASS') { 0 } elseif ($result.exitCode) { $result.exitCode } else { 1 }
+                Output         = $output
+                ElapsedSeconds = $result.seconds
             }
-
-            [pscustomobject]@{
-                Key            = $Item.Key
-                ExitCode       = $exitCode
-                Output         = @($output.ToArray())
-                ElapsedSeconds = $stopwatch.Elapsed.TotalSeconds
-            }
+            Write-Host ("[{0}] template suite {1} ({2:n1}s)" -f $result.status, $result.name, $result.seconds)
         }
-
-    $map = @{}
-    foreach ($entry in @($batch)) {
-        if ($null -eq $entry -or [string]::IsNullOrWhiteSpace($entry.Key)) { continue }
-        $map[$entry.Key] = $entry
-        Write-Host ("[{0}] template suite {1} ({2:n1}s)" -f $(if ($entry.ExitCode -eq 0) { 'PASS' } else { 'FAIL' }), $entry.Key, $entry.ElapsedSeconds)
+        return $map
+    } finally {
+        [IO.Directory]::Delete($work, $true)
     }
-
-    return $map
 }
 
 function Invoke-ParallelNestedScripts {

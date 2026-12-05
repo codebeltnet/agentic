@@ -82,15 +82,27 @@ try {
         [pscustomobject]@{ Name = 'Invalid ref fails with an actionable read diagnostic'; Root = $failingHistory.Root; GitRef = 'refs/heads/missing-ref'; ShouldPass = $false; Evidence = "Cannot read 'skills/agent-smith/SKILL.md' at 'refs/heads/missing-ref'" }
     )
 
-    # Scenarios only read their fixture, so they run concurrently, bounded; results are asserted in declaration order.
-    $throttle = [Math]::Max(1, [Math]::Min($scenarios.Count, [Environment]::ProcessorCount))
+    # Scenarios only read their fixture, so `agentic-tooling run-parallel` runs them concurrently, bounded, with
+    # process-tree ownership; results are asserted in declaration order.
+    . (Join-Path $repoRoot 'scripts/agentic-tooling.ps1')
+    $tooling = Resolve-AgenticToolingAssembly
+    $items = @(for ($index = 0; $index -lt $scenarios.Count; $index++) {
+        $arguments = @('pwsh', '-NoProfile', '-NonInteractive', '-File', (Join-Path $scenarios[$index].Root 'scripts/tests/test-agent-smith.ps1'))
+        if ($scenarios[$index].GitRef) { $arguments += @('-Ref', $scenarios[$index].GitRef) }
+        @{ name = "scenario-$index"; workingDirectory = $scenarios[$index].Root; steps = @(@{ command = $arguments }) }
+    })
+    $itemsPath = Join-Path $testRoot 'scenarios.json'
+    [System.IO.File]::WriteAllText($itemsPath, (@{ schema = 'codebeltnet/agentic/parallel-items/1'; items = $items } | ConvertTo-Json -Depth 8), [System.Text.UTF8Encoding]::new($false))
+    $resultsPath = & dotnet $tooling run-parallel --items $itemsPath --out (Join-Path $testRoot 'scenarios') --max-concurrency ([Math]::Min($scenarios.Count, [Environment]::ProcessorCount)) --timeout-seconds 240 --label 'agent-smith ref scenarios' --quiet 2>$null
+    # Half of the scenarios must fail, so the batch exit code says nothing; each outcome is asserted below.
+    $global:LASTEXITCODE = 0
+    if (-not $resultsPath -or -not (Test-Path -LiteralPath $resultsPath)) { throw "run-parallel produced no results (exit $LASTEXITCODE)." }
     $outcomes = @{}
-    $scenarios | ForEach-Object -ThrottleLimit $throttle -Parallel {
-        $arguments = @('-NoProfile', '-NonInteractive', '-File', (Join-Path $_.Root 'scripts/tests/test-agent-smith.ps1'))
-        if ($_.GitRef) { $arguments += @('-Ref', $_.GitRef) }
-        $output = (& pwsh @arguments 2>&1) -join "`n"
-        [pscustomobject]@{ Name = $_.Name; ExitCode = $LASTEXITCODE; Output = $output }
-    } | ForEach-Object { $outcomes[$_.Name] = $_ }
+    foreach ($result in @((Get-Content -LiteralPath $resultsPath -Raw | ConvertFrom-Json).results)) {
+        $scenario = $scenarios[[int]$result.name.Substring('scenario-'.Length)]
+        $exitCode = if ($result.status -eq 'PASS') { 0 } elseif ($result.exitCode) { $result.exitCode } else { -1 }
+        $outcomes[$scenario.Name] = [pscustomobject]@{ Name = $scenario.Name; ExitCode = $exitCode; Output = ((Get-Content -LiteralPath $result.log -Raw) + ($result.details -join "`n")) }
+    }
 
     foreach ($scenario in $scenarios) {
         $outcome = $outcomes[$scenario.Name]
