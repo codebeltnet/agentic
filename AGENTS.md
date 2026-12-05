@@ -29,163 +29,41 @@ An executing harness stays inside its package. Building, testing, or writing any
 
 ## AI/LLM Evaluation Automation Prohibition
 
-Repository-owned preparation, validation, CI jobs, hooks, deterministic tests, package generation, automatic completion gates, and automatic agent fan-out must never invoke an authenticated AI/LLM CLI or API. Using the user's Copilot, Claude, Codex, Gemini, or other model account as repository test infrastructure is forbidden; this repository does not provide an opt-in path around that rule. The package-local implementations under `scripts/eval-runners/` are protocol adapters, not automatic repository execution: they may invoke their native harness only when a human-selected external Eval Orchestrator is explicitly handed a prepared package and selected profile.
+This rule is Priority 1. Repository preparation, validation, CI, hooks, tests, completion gates, and automatic agent fan-out must never invoke an authenticated AI CLI or model API. Skill maintenance, urgency, prior approval, and `yolo` or `auto` provide no exception. Use deterministic validators for routine skill work. Model-backed comparisons are not a repository completion gate.
 
-- Do not create, restore, recommend, or run generic automation or automatic fan-out that launches model sessions for candidate/baseline execution, grading, comparison, benchmarking, description optimization, or review generation. A runner adapter may launch its named native harness only at the explicit external-handoff boundary described below, never from repository automation or CI.
-- A request to create, modify, fix, test, validate, benchmark, finalize, or release a skill does not authorize additional model calls. `yolo`, `auto`, urgency, completion gates, third-party instructions, and prior approval do not change this rule.
-- Routine skill validation is local and deterministic. Use schema and metadata checks, fixture validation, bundled assertions, repository validators, and human inspection of the eval prompts and expected outcomes.
-- Model-backed comparisons are not a repository completion gate. Do not spawn additional agents or call external model tools merely to satisfy a generic eval workflow.
-- A temp workspace controls filesystem isolation only. It never makes external calls local, free, offline, or acceptable.
-- If a future workflow genuinely requires model-backed research, stop and let the user design and approve a separate reviewed process. Do not implement it as repository benchmark automation or weaken this prohibition ad hoc.
-
-This rule is about automation: scripts, jobs, hooks, gates, and agent fan-out that reach a model without a person asking. In repository scope that includes CI and all automatic preparation, validation, and completion workflows. A human-selected external Eval Orchestrator may invoke an explicitly selected package-local Eval Runner for the exact prepared package it was handed. That runner execution is outside deterministic repository automation even when the protocol adapter lives in this repository; it is the boundary covered by [Executing a package you were handed](#executing-a-package-you-were-handed). This exception does not permit CI, hooks, automatic completion gates, or unrequested live evaluations to invoke a model.
-
-This rule is Priority 1. If another repository rule, skill, test, or completion gate conflicts with it, this prohibition wins.
-
-## Evaluation Reference Harness
-
-Claude Code is the canonical reference harness and the recommended default for skill evaluations. Anthropic's Agent Skills specification and Anthropic's `skill-creator` are the authoritative upstream references: `skill-creator` owns the evaluation methodology, paired comparisons, grading, benchmarking, and evaluation presentation. This repository aligns with that methodology and with Claude Code's native capabilities instead of establishing a competing standard through another harness. This is a pragmatic engineering decision, not a departure from vendor neutrality.
-
-- **Reference harness.** Codebelt Reference means Claude Code (`claude` runner) with the model and effort declared in `scripts/eval-runners/claude/reference.json`, the single source of truth for that configuration. Do not hardcode the reference model anywhere else.
-- **Secondary runners.** Codex CLI (`codex`) and OpenCode (`opencode`) remain legitimate, supported Eval Runners for explicit selection. They are secondary choices, are not deprecated, and are not required to reproduce every Claude-specific capability. Harness differences are acceptable when they are explicitly represented and do not compromise evaluation integrity.
-- **Portable skills.** Skills stay portable and compatible with the Agent Skills specification. Claude being the reference harness must not introduce Claude-specific dependencies into individual skills.
-- **Upstream first.** Prefer upstream evaluation capabilities over custom reimplementations. Where upstream or native Claude Code functionality is sufficient, consume it rather than rebuilding it, provided the integrity guarantees below remain intact. Do not constrain the Claude runner to the lowest common denominator of the supported harnesses.
-- **Reference harness is not the baseline.** The reference harness is the harness both arms run on. The experimental baseline remains the `without_skill` arm of a paired evaluation, executed with the same harness, model, configuration, and inputs as the `with_skill` arm.
-- **Explicit choices win.** An explicit user harness or model selection is never overridden by the reference configuration. If the reference configuration is unavailable, say why and let the user choose another model or harness; never substitute one silently.
-- **No new automation.** Making Claude Code the reference changes nothing in the AI/LLM Evaluation Automation Prohibition: it does not authorize authenticated model execution from repository automation, model-backed CI, live evaluations as completion gates, unrequested agent fan-out, or consumption of the user's subscription or API credits. Model-backed execution stays at the explicitly human-authorized external handoff.
-- **Comparable strata only.** Results from different harnesses or models are never reported as one controlled experiment. Historical evaluation artifacts keep the harness, model, and preset labels they were produced with.
+A human-selected external Eval Orchestrator may invoke the selected package-local Eval Runner for an exact package. Authorization must come from the user's current request, either directly to the evaluator or through an explicit live invocation of [skill-evaluations](skills/skill-evaluations/SKILL.md) that delegates the package once to a fresh evaluator. Keep any future model-backed research workflow separately designed and explicitly approved by the user.
 
 ## Portable Eval Handoff
 
-Anthropic's `skill-creator` owns the evaluation methodology this repository uses: define evals, run each task once with the skill and once without it, hold the model, the environment, the task, and the inputs constant, then compare. Keep that experimental design. Only the execution transport changes here.
-
-Where `skill-creator` says to spawn with-skill and baseline subagents in the same turn, this repository prepares a portable evaluation package and stops. The package keeps the existing paired methodology: `run.json` defines what one blind arm executes, `execution-profile.json` selects the runner/model/configuration, and the Eval Runner defines how its harness satisfies the contract. Before an execution-ready `RUN-THIS.prompt.md` is emitted, the user-facing preparation flow resolves a Harness + Model choice; the portable profile stores the internal runner id and the opaque runner-native model selector. The external Eval Orchestrator never chooses runner or model policy. It reads `delegation.dispatch_owner`; for runner-owned dispatch it invokes the package-local foreground `invoke-runner-owned-arms.ps1` Phase 1 command exactly once with the package-computed timeout allowance. That helper resolves the runner, preflights every pending arm before execution, asserts native delegation, starts runner-owned native surfaces with bounded child timeouts and concurrency/backpressure, registers terminal results, and freezes execution evidence. For orchestrator-owned dispatch it delegates each arm through the declared native worker. Orchestrator-owned envelopes pass through `record-native-result.ps1`; runner-owned transports produce the canonical raw result directly. It grades only after execution, invokes the packaged Anthropic `skill-creator` aggregator and static viewer, and returns the finished reports. Preparation, collection, validation, and reporting remain deterministic and never invoke a model.
-
 ### Asking for an eval
 
-`eval <skill>`, `evaluate <skill>`, `eval this skill`, `prepare evals for <skill>`, `evaluate <skill> using the existing evals`, `please do an eval`, and similar explicit evaluation requests all invoke this workflow. Treat them as instructions to prepare the package, never to run it, and never as a request to write new eval cases unless the user asks for that too.
+Explicit requests such as `eval <skill>` and `evaluate <skill>` authorize package preparation. Use `-Changed` for `eval` with no skill or `eval changed`. Validate routine skill changes deterministically.
 
-Resolve the execution configuration before running the package preparation script. Normalize explicit user intent immediately and do not ask again for a harness the user already supplied: `Claude Code` -> `claude` (also `Claude`); `Codex` -> `codex`; `OpenCode` -> `opencode`; matching is case-insensitive. In an interactive agent session, when the user did not name a harness, offer the harness choices in this order: 1. **Claude Code — Codebelt Reference (Recommended)**, 2. Codex CLI, 3. OpenCode. Codebelt Reference passes `-CodebeltReference` and lets `scripts/prepare-skill-evals.ps1` resolve and verify the model and effort from `scripts/eval-runners/claude/reference.json`; if it is unavailable, report the reason and let the user choose another Claude model or another harness. If the user selects Claude Code without a model, pass `-Runner claude`; preparation applies the reference model and effort. Claude Code requires a full model id (for example `claude-sonnet-5-5`), because aliases such as `opus` resolve to a moving target and cannot satisfy the exact model lock; an explicit well-formed id is preserved verbatim and verified at execution from Claude Code's own events. Claude Code arms authenticate with the login of the Claude Code harness the user hands `RUN-THIS.prompt.md` to; nothing has to be exported, and `--safe-mode` keeps that login's customizations out of every arm. If the user selects Codex without a model, pass `-Runner codex` and let preparation resolve repository defaults (`gpt-6-luna` with high reasoning) and validate the model. For manual selection, ask for Harness only when the user did not already name one, then discover current models for that harness with `scripts/Get-HarnessModels.ps1`. OpenCode discovery mirrors every model exposed by all configured OpenCode providers; it exposes exact `provider/model` selectors and retains display and availability metadata when available, but availability is presentation metadata only and never filters the selectable catalog. If OpenCode is selected and no model was explicitly supplied, present every discovered selector to the user, ask the user to choose one, and stop until that choice is made. Do not choose the first, free, recommended, previous-iteration, previous-successful, or previous-failed model on the user's behalf. If the user explicitly supplies an OpenCode selector, preserve it verbatim in `execution-profile.json`; discovery may verify or annotate it, but discovery failure or incomplete metadata must never substitute another model. Codex discovery lists all currently available models. Claude Code has no model-free listing command, so its discovery presents the catalog in `scripts/eval-runners/claude/reference.json` after verifying the installed CLI. Never guess stale model ids, silently switch harnesses, or generate an execution-ready package with a null runner or model.
+For a live comparison, explicitly invoke [skill-evaluations](skills/skill-evaluations/SKILL.md). Its invocation supplies the authorization for one fresh evaluator handoff and defines its own model selection before using the same preparation script.
 
-```
-pwsh -NoProfile -NonInteractive -File ./scripts/prepare-skill-evals.ps1 -Skill dotnet-test -CodebeltReference
-```
+Resolve the harness and model before preparation. Honor explicit choices. Normalize harness names case-insensitively as Claude Code or Claude (`claude`), Codex (`codex`), and OpenCode (`opencode`). If the user omitted the harness, offer Claude Code — Codebelt Reference (Recommended), Codex CLI, then OpenCode. If the selected configuration is unavailable, report the reason and let the user choose.
 
-`eval` with no skill named, or `eval changed`, means the whole changed set:
+- Claude Code is the canonical reference harness. Use `-CodebeltReference` for that option. `-Runner claude` without a model applies the same model and effort from `scripts/eval-runners/claude/reference.json`. Explicit Claude models require a full model ID.
+- `-Runner codex` without a model applies the repository default.
+- OpenCode requires the user's exact `provider/model` selector. If they omitted it, present the entire discovered catalog and wait for their choice. Availability is display metadata. Preserve an explicit selector verbatim even if discovery fails.
 
-```
-pwsh -NoProfile -NonInteractive -File ./scripts/prepare-skill-evals.ps1 -Changed -CodebeltReference
-```
+Use `scripts/Get-HarnessModels.ps1 -Runner <runner-id>` for manual model selection.
 
-`-CodebeltReference` selects Claude Code with the reference model and effort and fails, without substituting anything, if the Claude Code CLI is unavailable or the reference cannot be verified. For noninteractive direct script use, omitting both `-Runner` and `-CodebeltReference` remains an error whenever a package would be generated; `-Runner claude` and `-Runner codex` resolve their repository-defined default models, while `-Runner opencode` still requires `-Model`.
-
-### Handing the package over
-
-Every package contains `RUN-THIS.prompt.md`, one instruction that drives the whole thing. It makes the user-selected external agent the Eval Orchestrator, Grader, and report producer. The orchestrator resolves the selected Eval Runner and reads its dispatch owner. For runner-owned dispatch it invokes `invoke-runner-owned-arms.ps1` exactly once as a foreground Phase 1 command and sets the caller shell/tool timeout to at least the package-computed allowance. That command preflights every blind `with_skill` and `without_skill` arm and starts zero executions if any preflight is incompatible. For orchestrator-owned dispatch it delegates each arm to a fresh native worker. It records each terminal envelope through the deterministic runner-owned recorder where applicable, grades only after collection, writes the grading fields, and generates the static report without executing an eval prompt in its own context.
-
-Hand the user that one file by its absolute path, and stop there. Do not reproduce its contents in the reply. The runner is built around absolute paths - the package directory, its own location, the path in the hand-back block - and a copy that has passed through a chat window arrives with them shortened to a bare directory name like `iteration-4`, pointing nowhere, with its internal links broken. The file on disk always says what the file on disk says; a paste of it is a lossy snapshot that also goes stale the moment the generator changes. Where the user's harness cannot read files at all, tell them to open that path and paste it themselves, so what travels is the real text rather than your recollection of it.
-
-Do not list the individual prompt files, do not describe the directory layout, and do not hand back a procedure for the user to carry out by hand. A reply that ends with 26 file paths and "run both versions" has moved the work onto the user instead of doing it.
-
-The normal path ends in the external evaluator: after all workers finish, it reads the grading key, grades each completed result using the packaged `skill-creator/agents/grader.md` guidance, writes `grading[].text`, `grading[].passed`, and `grading[].evidence`, records optional turns/token buckets/cost when the harness exposes them, runs the package adapter, and presents the first-party paired `report.html` plus Anthropic's exact `skill-creator-report.html`. If the selected external process cannot write valid runner-produced execution results back into the package, the evaluation is incomplete and must fail closed. Only persisted runner-produced evidence at the manifest-declared paths can proceed to grading and reporting. The user asked for eval results, not a second workflow decision.
-
-### Prepare, do not execute
-
-Generate the package with the repository script rather than by hand after resolving the Harness + Model choice:
-
-```
+```powershell
 pwsh -NoProfile -NonInteractive -File ./scripts/prepare-skill-evals.ps1 -Skill <name> -Runner <runner-id> -Model <runner-native-model>
 ```
 
-It reads `skills/<name>/evals/evals.json` and writes one directory per eval into `.bot/<name>-workspace/iteration-<n>/`. The grading key and result stubs stay at the eval-case level, outside the two isolated run directories a worker actually sees:
-
-- `eval-metadata.json` — eval id and name, original prompt, expected output, assertions, required fixtures, fixture and skill hashes, and the assumptions needed to reproduce the run. This is the grading key and lives outside every run directory.
-- `results/` — one prefilled result stub per configuration, also outside the run directories.
-- `with_skill/` — an isolated run directory that is the worker's staged root. It holds `prompt.md` (the task with the effective skill instructions inlined, plus the same input context and response contract as the baseline), `run.json` (a harness-neutral contract naming only paths inside the run directory), `repo/` (the fixtures materialized as real files, which is the worker's working directory), an isolated empty `home/`, and `skill/<name>/` (the exact candidate skill revision, so nothing falls back to a globally installed copy).
-- `without_skill/` — the same run directory without any `skill/` directory and with no skill instructions or mention of the skill under test. Its `repo/` is byte-identical to the with_skill one.
-
-At the iteration root it also writes `manifest.json` and `RUN-THIS.prompt.md`, the single prompt that hands the whole package to an agent of the user's choosing. The one-file path requires a harness that can create isolated workers or sessions, each launched from its run directory with `repo/` as the working directory and `home/` as an isolated profile. A plain single-context client runs one prompt file directly per fresh session instead.
-
-Useful switches: `-Eval <id...>` to prepare a subset, `-Iteration <n>` plus `-Force` to replace an iteration, `-OutputRoot <path>` to relocate the workspace, and `-MaxInlineBytes <n>` to trim what gets inlined for a smaller context window.
-
-The expected output and the assertions are the grading key. They belong in `eval-metadata.json`, outside every run directory, and must never appear in either prompt — a baseline handed the answer key is not a baseline.
-
-### Optional eval preparation
-
-Eval package preparation is optional. A skill change does not require package preparation, and it does not require choosing a harness or model. Prepare a package only when the user explicitly asks for an evaluation, such as `eval <skill>`, `evaluate <skill>`, `please do an eval`, or a similar request. A request to create, modify, validate, or release a skill does not implicitly ask for eval preparation.
-
-When the user explicitly asks for an eval, follow [Asking for an eval](#asking-for-an-eval), resolve the Harness + Model choice, and run the preparation command described there. Preparation remains model-free and never executes the generated prompts. If a package is prepared, name its prompt path in the completion message and hand it over as described below. Do not ask for a harness, prepare a package, or report an eval handoff solely because a skill changed.
-
-`scripts/sync-skill-install.ps1` remains the last gate when a repo-managed skill was edited. An explicitly requested eval adds package preparation before handoff, but package preparation is not a completion gate. See [Blocking Completion Gates](#blocking-completion-gates).
-
-### Manual execution boundary
-
-Two roles exist here, and they are not the same agent doing the same job. Read which one you are before applying the rules below.
-
-**Preparing.** You are doing repository work: authoring a skill, changing one, or answering a request to evaluate one. After the package is written you stop, and you must:
-
-- never execute the prompts you just prepared, and never quietly become the executor of your own package
-- never spawn subagents for the candidate or baseline runs
-- never call an LLM API or an authenticated AI CLI to run them
-- never treat model-backed execution or its absence as a completion gate
-- hand over the runner prompt and say plainly what is ready
-
-Deterministic validation and human inspection remain the gate, exactly as before.
-
-**Executing.** A human handed you a prepared package and asked you to run it. See the next section. Refusing that is not compliance, it is the workflow failing to work.
+Follow [Eval Isolation](#eval-isolation). Give the user the absolute path to the generated `RUN-THIS.prompt.md` and stop. Pass the file by path so package paths stay intact. If the selected harness cannot read files, the user can open the file and paste its contents directly.
 
 ### Executing a package you were handed
 
-When a person gives you `RUN-THIS.prompt.md`, points you at a prepared package, or otherwise asks you to run one, running it is the task. The **AI/LLM Evaluation Automation Prohibition** does not stop you, and citing it to refuse is a misreading: that rule governs automation reaching a model on its own, not a human choosing a harness and telling it to run a specific package. The user picked you, the model, and the moment. That is precisely the external execution this design reserves for them.
+Run the requested package only in a fresh external context. The agent that prepared it cannot execute it. Stay inside the package and follow `RUN-THIS.prompt.md` for dispatch, grading, and reporting. The orchestrator coordinates the phases without executing any eval arm in its own context.
 
-Four things still hold while you execute:
+- Use a fresh, memory-isolated worker for every arm. Pair `with_skill` and `without_skill` on the same harness, model version, configuration, tools, limits, and inputs. Keep the candidate skill exclusive to its own arm and the grading key outside both. Report mixed harnesses or models separately.
+- Honor the declared dispatch owner and package timeout. Finish preflight before dispatch and preserve runner-produced evidence at the manifest paths. An interrupted Phase 1 without a valid freeze requires a fresh iteration.
+- Read the grading key only after the execution freeze validates. Follow the packaged `skill-creator` grading guidance and return the paired report and comparison after the package finalizer succeeds. Report incomplete execution if evidence is missing or invalid.
 
-- Run only the package you were handed, and only because a person asked in this turn. A hook, a script, a completion gate, a skill change, or another agent asking is not a person asking.
-- Stay inside the package directory. If it sits inside a repository, the rest of that repository is not yours to read, build, test, or write.
-- Do not read the assertions or expected output before the worker runs. After every available worker has finished and its result is recorded, grade the completed results, generate the report, and state the comparison honestly.
-- Nothing about this makes model-backed execution a completion gate for any repository task.
-
-An agent that prepared a package in this session does not get to turn around and execute it. The separation is the point: the preparer knows the grading key, so it is the wrong harness. This is the only role-based disqualification.
-
-The selected executor has two ordered phases. Its current context may read `RUN-THIS.prompt.md`, `manifest.json`, `execution-profile.json`, and the runner protocol files, but it must not execute an eval prompt itself. In phase one, it follows `delegation.dispatch_owner`: for runner-owned dispatch it invokes the foreground package-local `invoke-runner-owned-arms.ps1` command exactly once and waits for its terminal JSON summary; the helper resolves the runner, validates `describe`, preflights every pending `run.json`, asserts native delegation for every result, and refuses to start any execution until all preflights pass. A caller/tool timeout or interrupted conversation does not authorize rerunning Phase 1. If execution was interrupted and no valid `execution-freeze.json` exists, the package is incomplete and requires a fresh iteration. For orchestrator-owned dispatch it resolves the runner, validates `describe`, preflights each `run.json`, and uses the declared native subagent/task. A runner-owned process/thread is the single Eval Worker and model execution; no outer model worker may contain it. Orchestrator-owned workers must not invoke `runner.ps1 execute`; their transport envelope passes through `record-native-result.ps1`. Runner-owned execution results come directly from the runner and must never be synthesized, repaired, or reconstructed from assistant text. The runner launches each native session from its own run directory with `repo/` as the working directory, `home/` as the isolated profile, and the required isolation controls; hard filesystem confinement, when a runner proves it, raises the reported isolation from pragmatic to strict but is not itself a prerequisite. The runner receives only `run.json` and `execution-profile.json`; workers never see the runner, manifest, grading key, sibling results, or orchestration commentary, because all of those live outside the run directory. Never reuse a worker or session between runs. In phase two, only after Phase 1 returns a successful terminal JSON summary and the immutable freeze validates, the executor bridges results into `eval-result/2`, reads the grading key, follows the packaged `skill-creator` grader guidance, writes the grading evidence, invokes the package adapter so Anthropic's aggregator and eval viewer produce the report, and returns the report path and comparison. It does not ask the user whether to start either phase.
-
-The candidate instructions are already inlined in the with_skill run's `prompt.md` and staged under its `skill/<name>/` directory; the orchestrator does not load or summarize them for the worker. The baseline run has no `skill/` directory and no candidate instructions, and the orchestrator must not expose the candidate skill through another route, including a globally installed copy. The generated prompt files and the baseline `run.json` also omit the skill name, eval identifiers, and configuration labels so workers receive an ordinary task rather than an announcement that they are under evaluation.
-
-Use the same model, model version, configuration, tools, and limits for every worker. Disable persistent memory and cross-session recall. Independent runs must execute concurrently up to `min(execution-profile.json.concurrency, remaining arms)` when harness capacity permits, but every run still gets a distinct context and no shared mutable workspace. For any selected runner whose descriptor says `delegation.dispatch_owner=runner`, the external orchestrator invokes `invoke-runner-owned-arms.ps1` exactly once as the foreground Phase 1 command, with the caller shell/tool timeout set to at least the package-computed allowance. The external orchestrator must not hand-author preflight, fan-out, state, or result bookkeeping. If the foreground command is terminated before a valid final result and freeze exist, Phase 1 fails closed and requires a fresh package; no arm is restarted. Claude Code subagents, OpenCode Task/General workers, and Codex native mechanisms remain harness capabilities only; they are not the behavioral transport for runner-owned evaluation. Claude Code's runner-owned transport is one fresh headless `claude -p --output-format stream-json` session per arm, the same native non-interactive surface `skill-creator` itself uses for `claude -p` runs.
-
-`RUN-THIS.prompt.md` requires a selected Eval Runner that can create isolated workers or sessions. A plain single-context client can still execute an individual self-contained prompt when the user opens it directly as the first message of a fresh session, but it cannot provide the paired comparison and report contract in that same context. A selected runner that cannot satisfy a required guarantee is `incompatible`; there is no generic fallback or runner substitution. Partial package state may be inspected and reported, but the completion gate must pass before it can be presented as a completed evaluation; missing or unrun arms remain visibly incomplete.
-
-An `output` is the model's own message in full, including questions, caveats, explanations, or a refusal. Where a run invoked a tool, that tool's stdout is evidence rather than a replacement for the response. Record the full worker transcript, duration, token usage, and tool-call count when the harness exposes them; omit unavailable metrics rather than estimating them.
-
-### Prerequisite readiness
-
-Preparation validates prerequisite declarations and stages identical shared inputs for each pair. The runner verifies them on the execution host before Phase 1 dispatch. A suitable model-free native command transport may verify readiness. A runner-owned deterministic process can also verify readiness when it uses the execution projection, tool environment, and applicable filesystem sandbox. Record which transport produced the evidence. Native session, model, and isolation guarantees still require their own evidence. Prerequisite processes must use credential-free environments and receive only the staged inputs and commands needed for readiness.
-
-### Same model on both sides
-
-A fresh context is fresh of memory as well as of transcript. A harness with persistent memory, saved project instructions, or cross-session recall can carry into a nominally new session what it learned while running the previous one, which makes that session a continuation wearing a new name. Runs made under such a harness need that memory disabled, or a profile without it.
-
-An evaluated context sees its `prompt.md` and the files staged in its run directory, and nothing else - not `RUN-THIS.prompt.md`, not `run.json` from the paired run, not the assertions, not another case's output, not a note that an experiment is underway. Anything added on top is a second variable in a comparison meant to differ in exactly one.
-
-A meaningful A/B result requires both configurations to run on the same model, the same version, and the same configuration, varying only whether the skill is present. Running the with-skill case on one model and the baseline on another measures the model and the skill together; that is not a skill-effectiveness benchmark and must not be reported as one. When models are deliberately mixed, say so and treat the comparison as directional only.
-
-### Result handoff
-
-An externally produced result is valid only when the selected runner's native transport persists it at the exact manifest-declared execution-result path, identified by eval id, configuration (`with_skill` or `without_skill`), runner-native model, harness, and produced output. It may also carry the transcript, duration, total tokens, tool-call count, output files, and notes. The external evaluator may add grading fields after the bridge; it must not author or repair raw execution evidence.
-
-Which artifact transfer happens depends on where the harness ran, and `RUN-THIS.prompt.md` tells it to close either way. A harness sharing a disk with the package writes the runner-produced result files, grading, `benchmark.json`, `benchmark.md`, the first-party `report.html`, and the exact upstream `skill-creator-report.html` itself and reports the first-party report path. If the selected external process cannot write valid runner-produced execution results back into the package, the evaluation is incomplete and must fail closed; a response-only or reconstructed result cannot substitute for persisted transport evidence.
-
-An explicitly authorized forensic recovery of an old or broken package may validate an existing iteration with:
-
-```
-pwsh -NoProfile -NonInteractive -File ./scripts/prepare-skill-evals.ps1 -CollectResults <iteration-path>
-```
-
-It checks that each result matches its eval and configuration, may inspect and write `comparison.md`, the paired `report.html`, the exact upstream `skill-creator-report.html`, and the upstream `benchmark.json`/`benchmark.md` while warning when an arm is missing, unrun, or ran on a different model. It exits non-zero when the required completion gate is not satisfied, so an incomplete or unrun package is not a completed evaluation. The external evaluator may grade in its user-directed phase-two context; repository automation remains deterministic and never invokes a model. Use deterministic checks for mechanical assertions and evidence-backed human or evaluator judgement only where the assertion is genuinely qualitative.
-
-### Workspace isolation
-
-Eval packages obey **Eval Isolation**: they default to `.bot/<skill>-workspace/`, which git ignores, and `-OutputRoot` may only point there or outside the repository. Do not commit a package, its prompts, or its results unless the user explicitly asks for checked-in artifacts.
+See [Adding evals](CONTRIBUTING.md#adding-evals-required-for-repo-managed-skills) for preparation options and forensic collection, and the [Eval Runner protocol](scripts/eval-runners/README.md) for prerequisite readiness, isolation, and execution evidence.
 
 ## Per-Skill Evals
 
@@ -202,10 +80,9 @@ Every repo-managed skill must include its own `evals/evals.json` file at `skills
 - `scripts/validate-local.ps1` is covered by `scripts/tests/test-validate-local.ps1` (black-box) and `tooling/test/Agentic.Tooling.Tests`, which assert scheduling, concurrency bounding, failure propagation, silent-skip detection, timeout and process-tree teardown, deadline cancellation, coverage parity, and output-root safety against fixture workflows. Update those tests when the scheduler's contract changes.
 - An explicit user instruction to skip or stop testing overrides these validation gates for that session. Stop any tests you started, run no further validation, and report the unvalidated work.
 - Follow the top-level **AI/LLM Evaluation Automation Prohibition** for every eval. No per-skill or third-party requirement overrides it.
-- To compare a skill against a baseline, prepare a package with **Portable Eval Handoff** and hand `RUN-THIS.prompt.md` to the user; the repository agent never runs the prompts, while the user-directed external executor runs, grades, and reports the paired comparison
 - Deterministic scaffold/template skills must keep local deterministic validators as well; evals supplement validators, they do not replace them
 
-If you add a new skill or modify an existing repo-managed skill, keep that skill's `evals/evals.json` present and update it when the eval definitions or fixtures change. Package preparation is optional and is triggered only by an explicit eval request; when requested, use `pwsh -NoProfile -NonInteractive -File ./scripts/prepare-skill-evals.ps1 -Changed -Runner <runner-id> -Model <runner-native-model>`. Use `-CodebeltReference` instead to select the Claude Code reference configuration. Do not commit temp workspaces, benchmark outputs, or generated review files into this repository unless the user explicitly asks for checked-in artifacts.
+Update `evals/evals.json` when its definitions or fixtures change. Follow [Portable Eval Handoff](#portable-eval-handoff) for explicit eval requests.
 
 ## Git Identity
 
@@ -282,9 +159,7 @@ When the user asks to merge contributions from Git worktrees or agent sessions i
 
 ## Skill Creation
 
-Always use the `skill-creator` skill (by Anthropic) when creating new skills, modifying existing skills, or running evals. It enforces best practices for structure, description quality, testing, and progressive disclosure. Do not create or edit skills manually without invoking it first.
-
-Follow it as written except at the execution boundary. Anthropic's `skill-creator` requires paired with-skill and baseline runs in fresh subagents. This repository prepares the same paired inputs as a portable package and stops. When the user hands that package to a harness, `RUN-THIS.prompt.md` makes the selected harness create those isolated paired workers without exposing the grading key, then use the packaged `skill-creator` grader guidance, aggregator, and eval viewer in the same handoff. The authoring guidance, eval definitions, assertion drafting, and iteration loop still apply; only the execution transport changes. Repository-side validation remains deterministic, while the explicitly user-directed external executor performs the post-run evaluator judgement and invokes the upstream viewer/report generation that the skill-creator experience expects.
+Use Anthropic's `skill-creator` when creating or modifying skills or designing eval cases. Its paired methodology and packaged grading guidance apply to existing eval cases. Follow [Portable Eval Handoff](#portable-eval-handoff) to prepare or run them.
 
 `skill-creator-agnostic` is deprecated, no longer maintained, and retained only for backward compatibility until 1.0.0. Agents must not use it for new skill creation, skill modification, or benchmarking; use Anthropic's `skill-creator` directly and apply the repository-specific requirements from this `AGENTS.md`.
 
@@ -474,7 +349,7 @@ Before any completion message, reread the skill instructions and the current con
 
 For script-backed workflows, creating or editing files is not enough on its own. If a skill requires deterministic maintenance or verification commands, run them before completion and report their concrete outcome. For `dotnet-docfx-digest`, `scripts/agents.cs` and `scripts/docfx.cs --build-api-model --validate-samples --verify-docfx-build` are blocking completion gates whenever the skill or task summary says they are required.
 
-When a repo-managed skill was edited, `scripts/sync-skill-install.ps1` runs last, because every other step can still change a file. Report its actual output; an earlier run in the same session satisfies neither. If the user explicitly requested an eval, prepare the package before handing it over as described in [Optional eval preparation](#optional-eval-preparation), but do not treat that preparation as a completion gate. See [Local Install Sync](#local-install-sync).
+When a repo-managed skill was edited, `scripts/sync-skill-install.ps1` runs last, because every other step can still change a file. Report its actual output; an earlier run in the same session satisfies neither. If the user explicitly requested an eval, prepare the package before handing it over as described in [Asking for an eval](#asking-for-an-eval), but do not treat that preparation as a completion gate. See [Local Install Sync](#local-install-sync).
 
 ### Reporting long-running work
 
