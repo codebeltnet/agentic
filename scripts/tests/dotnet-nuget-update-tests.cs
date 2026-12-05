@@ -623,12 +623,14 @@ Case("sources lists feeds and never prints secrets", async token =>
 
 Case("progress goes to stderr and stdout stays pure JSON", async token =>
 {
-    await using var server = new FeedServer(delayMilliseconds: 1200);
+    // The feed holds every answer until the tool itself records a heartbeat a full interval after its last line, so
+    // each run below has a genuine silent stretch: a heartbeat line is then required, or required to be absent.
+    await using var server = new FeedServer(gated: true);
     server.Package("slow.one", "1.0.0", "1.0.1");
     server.Package("slow.two", "1.0.0", "1.0.1");
     var repo = Repo(new() { ["Directory.Packages.props"] = Central("""<PackageVersion Include="Slow.One" Version="1.0.0" /><PackageVersion Include="Slow.Two" Version="1.0.0" />""") });
     var progressFile = Path.Combine(repo, "..", Path.GetFileName(repo) + "-progress.json");
-    var run = await ToolAsync(["audit", repo, "--source", server.Url + "/flat", "--max-parallel", "1", "--heartbeat-seconds", "1", "--progress-file", progressFile], token);
+    var run = await HeldUntilSilentAsync(server, progressFile, ["audit", repo, "--source", server.Url + "/flat", "--max-parallel", "1", "--heartbeat-seconds", "1", "--progress-file", progressFile], token);
     _ = Ok(run);
     foreach (var marker in new[] { "[START]", "[PROGRESS]", "[HEARTBEAT]", "[COMPLETE]", "feed reads: 2/2 done, 0 failed", "progressFile=" })
     {
@@ -638,9 +640,11 @@ Case("progress goes to stderr and stdout stays pure JSON", async token =>
     var progress = JsonNode.Parse(File.ReadAllText(progressFile))!;
     Must((string?)progress["state"] == "succeeded" && (string?)progress["schema"] == "codebeltnet/agentic/progress/1" && (int)progress["counts"]!["completed"]! == 2, $"progress file: {progress}");
 
-    var quiet = await ToolAsync(["audit", repo, "--source", server.Url + "/flat", "--heartbeat-seconds", "1", "--quiet"], token);
+    var quietProgress = Path.Combine(repo, "..", Path.GetFileName(repo) + "-quiet-progress.json");
+    var quiet = await HeldUntilSilentAsync(server, quietProgress, ["audit", repo, "--source", server.Url + "/flat", "--heartbeat-seconds", "1", "--quiet", "--progress-file", quietProgress], token);
     Must(quiet.Code == 0 && !quiet.Error.Contains("[START]") && !quiet.Error.Contains("[PROGRESS]") && !quiet.Error.Contains("[HEARTBEAT]") && quiet.Error.Contains("[COMPLETE]"), $"quiet: {quiet.Error}");
-    var silent = await ToolAsync(["audit", repo, "--source", server.Url + "/flat", "--max-parallel", "1", "--heartbeat-seconds", "1", "--no-heartbeat"], token);
+    var silentProgress = Path.Combine(repo, "..", Path.GetFileName(repo) + "-silent-progress.json");
+    var silent = await HeldUntilSilentAsync(server, silentProgress, ["audit", repo, "--source", server.Url + "/flat", "--max-parallel", "1", "--heartbeat-seconds", "1", "--no-heartbeat", "--progress-file", silentProgress], token);
     Must(silent.Code == 0 && !silent.Error.Contains("[HEARTBEAT]") && silent.Output == quiet.Output, $"no heartbeat: {silent.Error}");
 });
 
@@ -750,6 +754,62 @@ async Task<Run> ToolAsync(string[] arguments, CancellationToken token, Dictionar
     return new Run(result.Code, result.Output, result.Error);
 }
 
+/// <summary>
+/// Runs the tool while <paramref name="server"/> holds every feed answer, and releases them only once the tool's own
+/// progress file shows a heartbeat at least one second (the 1 s interval, above the tool's 0.9 x interval line
+/// threshold) after the first snapshot in which feed reading had begun. Nothing else prints while reads are held, so a
+/// heartbeat line is due by then unless --quiet or --no-heartbeat suppresses it. The wait is bounded.
+/// </summary>
+async Task<Run> HeldUntilSilentAsync(FeedServer server, string progressFile, string[] arguments, CancellationToken token)
+{
+    server.Hold();
+    var tool = ToolAsync(arguments, token);
+    try
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(60));
+        DateTime? readingSince = null;
+        while (true)
+        {
+            if (tool.IsCompleted) throw new Failure($"the tool finished while its feed reads were held: {(await tool).Error}");
+            if (TryReadJson(progressFile) is { } snapshot && (int?)snapshot["counts"]?["total"] > 0)
+            {
+                var updated = DateTime.Parse((string)snapshot["updatedUtc"]!, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind);
+                readingSince ??= updated;
+                if ((string?)snapshot["lastEvent"] == "heartbeat" && updated - readingSince >= TimeSpan.FromSeconds(1)) break;
+            }
+
+            try
+            {
+                await Task.Delay(25, deadline.Token);
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            {
+                throw new Failure($"no silent heartbeat interval was recorded in {progressFile} within 60 s");
+            }
+        }
+    }
+    finally
+    {
+        server.Release();
+    }
+
+    return await tool;
+}
+
+static JsonNode? TryReadJson(string path)
+{
+    try
+    {
+        return File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path)) : null;
+    }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+    {
+        // The tool replaces the file atomically; a read that races the rename simply tries again.
+        return null;
+    }
+}
+
 /// <summary>A new folder holding the given files, relative path to content.</summary>
 string Repo(Dictionary<string, string> files)
 {
@@ -814,7 +874,8 @@ internal static class Json
 
 /// <summary>
 /// A tiny HTTP/1.1 server on the loopback address. Each route answers with a status, a body and an optional delay; any
-/// other path is a 404. It records the paths it was asked for and the most requests it held at once.
+/// other path is a 404. It records the paths it was asked for and the most requests it held at once. A gated server
+/// also holds every answer while <see cref="Hold"/> is in effect, until <see cref="Release"/>.
 /// </summary>
 internal sealed class FeedServer : IAsyncDisposable
 {
@@ -822,11 +883,14 @@ internal sealed class FeedServer : IAsyncDisposable
     private readonly CancellationTokenSource stop = new();
     private readonly Task loop;
     private readonly int delay;
+    private readonly bool gated;
+    private TaskCompletionSource released = CreateReleased();
     private int active, maximum;
 
-    public FeedServer(int delayMilliseconds = 0)
+    public FeedServer(int delayMilliseconds = 0, bool gated = false)
     {
         delay = delayMilliseconds;
+        this.gated = gated;
         listener.Start();
         Url = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
         loop = Task.Run(AcceptAsync);
@@ -839,6 +903,22 @@ internal sealed class FeedServer : IAsyncDisposable
     public System.Collections.Concurrent.ConcurrentQueue<string> Requests { get; private set; } = new();
 
     public void Package(string id, params string[] versions) => Routes[$"/flat/{id}/index.json"] = (200, new JsonObject { ["versions"] = Json.Strings(versions) }.ToJsonString(), delay);
+
+    /// <summary>Holds every answer until <see cref="Release"/>.</summary>
+    public void Hold()
+    {
+        if (!gated) throw new InvalidOperationException("Only a gated feed server can hold its answers.");
+        Volatile.Write(ref released, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+    }
+
+    public void Release() => Volatile.Read(ref released).TrySetResult();
+
+    private static TaskCompletionSource CreateReleased()
+    {
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        completed.SetResult();
+        return completed;
+    }
 
     /// <summary>The most requests held at once since the last call; also clears the request log.</summary>
     public int TakeMaximum()
@@ -888,6 +968,7 @@ internal sealed class FeedServer : IAsyncDisposable
                 {
                     var (status, body, wait) = Routes.TryGetValue(path, out var route) ? route : (404, "not found", 0);
                     if (wait > 0) await Task.Delay(wait, stop.Token);
+                    if (gated) await Volatile.Read(ref released).Task.WaitAsync(stop.Token);
                     var bytes = Encoding.UTF8.GetBytes(body);
                     var head = $"HTTP/1.1 {status} {(status == 200 ? "OK" : status == 404 ? "Not Found" : "Error")}\r\nContent-Type: application/json\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n";
                     await stream.WriteAsync(Encoding.ASCII.GetBytes(head), stop.Token);
