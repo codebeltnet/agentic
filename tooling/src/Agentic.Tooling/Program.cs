@@ -1,3 +1,4 @@
+using Agentic.Tooling.Execution;
 using Agentic.Tooling.Measurement;
 using Agentic.Tooling.Validation;
 
@@ -13,6 +14,8 @@ internal static class Program
           agentic-tooling validate-local [--max-concurrency <n>] [--timeout-seconds <n>] [--deadline-seconds <n>] [--output-root <dir>]
                                          [--workflow-path <file>] [--repository-root <dir>] [--progress-file <file>] [--list-suites] [--json]
                                          [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
+          agentic-tooling run-parallel --items <file> --out <dir> [--max-concurrency <n>] [--timeout-seconds <n>] [--label <text>]
+                                       [--progress-file <file>] [--json] [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
 
         measure     Runs workloads sequentially and records one JSON line per run (runs.jsonl), per-run logs and environment.json.
                     Progress and heartbeats go to stderr and to a progress file (default <out>/progress.json); stdout receives only the runs.jsonl path.
@@ -28,6 +31,15 @@ internal static class Program
                     per-suite timeouts that kill whole process trees, and terminal-marker verification. Progress and
                     heartbeats go to stderr and to a progress file (default <output-root>/progress.json); stdout receives
                     the summary.json path, or the summary itself with --json. Exit 0 only when every suite passed verified.
+        run-parallel
+                    Runs independent work items with bounded concurrency, per-item timeouts that kill whole process trees,
+                    per-item logs (<name>.log, <name>.stdout) and an atomic results.json. A step either builds a file-based
+                    app once ({ "build": "app.cs" }; later commands of the item use its assembly as {build:N}) or runs a
+                    command ({ "command": ["exe", "arg"] }). Progress and heartbeats go to stderr and to a progress file
+                    (default <out>/progress.json); stdout receives the results.json path, or the results with --json.
+                    Item file: { "schema": "codebeltnet/agentic/parallel-items/1",
+                                 "items": [ { "name": "x", "workingDirectory": "dir", "environment": { }, "steps": [ ] } ] }
+                    Exit 0 only when every item passed; 1 when one failed or timed out; 2 for an invalid item file.
         """;
 
     public static async Task<int> Main(string[] args)
@@ -46,6 +58,7 @@ internal static class Program
                 "measure" => await MeasureCommand.RunAsync(ParseMeasure(args[1..]), Console.Out, Console.Error, cancellation.Token).ConfigureAwait(false),
                 "summarize" => Summarize(args[1..]),
                 "validate-local" => await ValidateLocalCommand.RunAsync(ParseValidateLocal(args[1..]), Console.Out, Console.Error, cancellation.Token).ConfigureAwait(false),
+                "run-parallel" => await RunParallelCommand.RunAsync(ParseRunParallel(args[1..]), Console.Out, Console.Error, cancellation.Token).ConfigureAwait(false),
                 "--help" or "-h" or null => Help(0),
                 _ => Help(2),
             };
@@ -109,6 +122,26 @@ internal static class Program
             RepositoryRoot = arguments.Optional("--repository-root"),
             ProgressFile = arguments.Optional("--progress-file"),
             ListSuites = arguments.Flag("--list-suites"),
+            Json = arguments.Flag("--json"),
+            Quiet = arguments.Flag("--quiet"),
+            NoHeartbeat = arguments.Flag("--no-heartbeat"),
+            HeartbeatSeconds = Integer(arguments, "--heartbeat-seconds", 10, 1, 300),
+        };
+        arguments.EnsureConsumed();
+        return options;
+    }
+
+    private static RunParallelOptions ParseRunParallel(string[] args)
+    {
+        var arguments = new ArgumentReader(args);
+        var options = new RunParallelOptions
+        {
+            ItemsPath = Path.GetFullPath(arguments.Required("--items")),
+            OutputDirectory = Path.GetFullPath(arguments.Required("--out")),
+            MaxConcurrency = Integer(arguments, "--max-concurrency", Environment.ProcessorCount, 1, 128),
+            TimeoutSeconds = Integer(arguments, "--timeout-seconds", 600, 0, 86400),
+            Label = arguments.Optional("--label") ?? "run-parallel",
+            ProgressFile = arguments.Optional("--progress-file"),
             Json = arguments.Flag("--json"),
             Quiet = arguments.Flag("--quiet"),
             NoHeartbeat = arguments.Flag("--no-heartbeat"),

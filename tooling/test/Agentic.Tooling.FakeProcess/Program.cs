@@ -2,6 +2,7 @@ using System.Diagnostics;
 
 // Executes a scripted sequence in argument order, so tests can produce exact output timing, exit codes and descendants:
 //   --stdout <text>   --stderr <text>   --sleep <ms>   --write-pid <path>
+//   --wait-file <path> (blocks until the file exists, so a test releases the process instead of sleeping)
 //   --spawn-sleeper <ms> (detached grandchild that sleeps)
 //   --spawn-sleeper-pid <path> <ms> (grandchild that records its PID, inherits stdio pipes and sleeps)
 //   --exit <code>
@@ -23,6 +24,14 @@ for (var i = 0; i < args.Length; i++)
             break;
         case "--sleep":
             Thread.Sleep(int.Parse(value, System.Globalization.CultureInfo.InvariantCulture));
+            i++;
+            break;
+        case "--wait-file":
+            while (!File.Exists(value))
+            {
+                Thread.Sleep(10);
+            }
+
             i++;
             break;
         case "--write-pid":
