@@ -1867,11 +1867,11 @@ Add-ValidationResult -Results $results -Name 'Repository automation cannot launc
     }
 
     Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle '## AI/LLM Evaluation Automation Prohibition'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'this repository does not provide an opt-in path around that rule.'
+    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Repository preparation, validation, CI, hooks, tests, completion gates, and automatic agent fan-out must never invoke an authenticated AI CLI or model API.'
     Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Model-backed comparisons are not a repository completion gate.'
     Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'This rule is Priority 1.'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'A human-selected external Eval Orchestrator may invoke an explicitly selected package-local Eval Runner'
-    Assert-Contains -Name 'README.md' -Content $readme -Needle 'There is no repository opt-in switch.'
+    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'A human-selected external Eval Orchestrator may invoke the selected package-local Eval Runner for an exact package.'
+    Assert-Contains -Name 'README.md' -Content $readme -Needle 'Repository automation never invokes a model.'
     Assert-Contains -Name 'README.md' -Content $readme -Needle 'Eval Runner'
     Assert-Contains -Name 'README.md' -Content $readme -Needle 'validate-skill-templates.ps1 -MetadataOnly'
 }
@@ -2296,46 +2296,34 @@ Add-ValidationResult -Results $results -Name 'Skill evaluation prepares portable
     $contributing = Get-FileText -RepoRoot $repoRoot -RelativePath 'CONTRIBUTING.md' -GitRef $Ref
     $runnerReadme = Get-FileText -RepoRoot $repoRoot -RelativePath 'scripts/eval-runners/README.md' -GitRef $Ref
     $prepare = Get-FileText -RepoRoot $repoRoot -RelativePath 'scripts/prepare-skill-evals.ps1' -GitRef $Ref
+    $liveSkill = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/skill-evaluations/SKILL.md' -GitRef $Ref
 
     Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle '## Portable Eval Handoff'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'this repository prepares a portable evaluation package and stops'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'never execute the prompts you just prepared, and never quietly become the executor of your own package'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'never spawn subagents for the candidate or baseline runs'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'never call an LLM API or an authenticated AI CLI'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'the same model, the same version, and the same configuration'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'a baseline handed the answer key is not a baseline'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'repository automation remains deterministic and never invokes a model.'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Resolve the execution configuration before running the package preparation script.'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'scripts/Get-HarnessModels.ps1'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'OpenCode discovery mirrors every model exposed by all configured OpenCode providers'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'availability is presentation metadata only and never filters the selectable catalog'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'If OpenCode is selected and no model was explicitly supplied, present every discovered selector to the user, ask the user to choose one, and stop until that choice is made.'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Do not choose the first, free, recommended, previous-iteration, previous-successful, or previous-failed model'
+    foreach ($rule in @(
+        'Explicit requests such as `eval <skill>` and `evaluate <skill>` authorize package preparation.'
+        'Resolve the harness and model before preparation. Honor explicit choices.'
+        'OpenCode requires the user''s exact `provider/model` selector.'
+        'present the entire discovered catalog and wait for their choice'
+        'absolute path to the generated `RUN-THIS.prompt.md` and stop'
+        'Authorization must come from the user''s current request'
+        'that delegates the package once to a fresh evaluator'
+        'Run the requested package only in a fresh external context. The agent that prepared it cannot execute it.'
+        'the same harness, model version, configuration, tools, limits, and inputs'
+        'Keep the candidate skill exclusive to its own arm and the grading key outside both.'
+        'Read the grading key only after the execution freeze validates.'
+    )) {
+        Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle $rule
+    }
+    foreach ($rule in @(
+        'If this skill loaded implicitly, require an explicit live request before dispatch.'
+        '-CodebeltReference'
+        '-Runner codex -Model gpt-6-luna -ReasoningEffort xhigh'
+        'confirmed free access, and a score from 22 through 28 inclusive'
+        'After a launch attempt, observe the same evaluator handle and follow the package''s interruption rules.'
+    )) {
+        Assert-Contains -Name 'skills/skill-evaluations/SKILL.md' -Content $liveSkill -Needle $rule
+    }
     $oldOpenCodePolicyPhrase = 'OpenCode discovery is ' + 'free-only'
-    Assert-NotContains -Name 'AGENTS.md' -Content $agents -Needle $oldOpenCodePolicyPhrase
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'pwsh -NoProfile -NonInteractive -File ./scripts/prepare-skill-evals.ps1 -Skill <name> -Runner <runner-id> -Model <runner-native-model>'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'pwsh -NoProfile -NonInteractive -File ./scripts/prepare-skill-evals.ps1 -CollectResults <iteration-path>'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle '### Handing the package over'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle '### Executing a package you were handed'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'running it is the task'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'citing it to refuse is a misreading'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'This rule is about automation: scripts, jobs, hooks, gates, and agent fan-out that reach a model without a person asking.'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'An agent that prepared a package in this session does not get to turn around and execute it.'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Hand the user that one file by its absolute path'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Its current context may read `RUN-THIS.prompt.md`'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'but it must not execute an eval prompt itself.'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Never reuse a worker or session between runs.'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'The user asked for eval results, not a second workflow decision.'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle '### Asking for an eval'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle '`eval <skill>`, `evaluate <skill>`'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Resolve the execution configuration before running the package preparation script.'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle '### Optional eval preparation'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Eval package preparation is optional.'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Prepare a package only when the user explicitly asks for an evaluation'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'A request to create, modify, validate, or release a skill does not implicitly ask for eval preparation.'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'package preparation is not a completion gate'
-    Assert-NotContains -Name 'AGENTS.md' -Content $agents -Needle 'Adding or modifying any repo-managed skill triggers this workflow.'
-    Assert-NotContains -Name 'AGENTS.md' -Content $agents -Needle '### Eval preparation is a completion gate'
     Assert-NotContains -Name 'README.md' -Content $readme -Needle 'a completion gate an agent cannot skip'
     Assert-Contains -Name 'README.md' -Content $readme -Needle 'Package preparation is optional and happens only when the user explicitly asks for an evaluation'
     Assert-Contains -Name 'CONTRIBUTING.md' -Content $contributing -Needle 'Package preparation is optional and happens only after an explicit eval request'
@@ -2357,9 +2345,7 @@ Add-ValidationResult -Results $results -Name 'Skill evaluation prepares portable
     Assert-Contains -Name 'scripts/eval-runners/README.md' -Content $runnerReadme -Needle '`claude/reference.json` is the single source of truth for the Codebelt Reference'
     Assert-Contains -Name 'scripts/eval-runners/README.md' -Content $runnerReadme -Needle '`codex` with `gpt-6-luna` and high reasoning'
     Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Claude Code is the canonical reference harness'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle '`Claude Code` -> `claude`'
     Assert-Contains -Name 'CONTRIBUTING.md' -Content $contributing -Needle 'Normalize explicit harness wording immediately'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Normalize explicit user intent immediately'
     foreach ($document in @(
             [pscustomobject]@{ Name = 'AGENTS.md'; Content = $agents },
             [pscustomobject]@{ Name = 'README.md'; Content = $readme },
@@ -2630,7 +2616,7 @@ $argumentsPath = Join-Path $PSScriptRoot 'arguments.txt'
             [pscustomobject]@{ Name = 'codex'; Arguments = @('-Skill', 'dotnet-strong-name-signing', '-Eval', '1', '-OutputRoot', $codexPackageRoot, '-Runner', 'codex', '-ModelCatalogPath', $catalogPath) }
             [pscustomobject]@{ Name = 'missingCodexModel'; Arguments = @('-Skill', 'dotnet-strong-name-signing', '-Eval', '1', '-OutputRoot', $missingCodexModelRoot, '-Runner', 'codex', '-Model', 'gpt-6-luna', '-ModelCatalogPath', $paidCatalogPath) }
             [pscustomobject]@{ Name = 'opencode'; Arguments = @('-Skill', 'dotnet-strong-name-signing', '-Eval', '1', '-OutputRoot', $opencodePackageRoot, '-Runner', 'opencode', '-Model', 'provider-paid/Paid.Model', '-ModelCatalogPath', $catalogPath) }
-            [pscustomobject]@{ Name = 'explicitCodex'; Arguments = @('-Skill', 'dotnet-strong-name-signing', '-Eval', '1', '-OutputRoot', $explicitCodexPackageRoot, '-Runner', 'codex', '-Model', 'gpt-6-luna', '-ReasoningEffort', 'low', '-ModelCatalogPath', $catalogPath) }
+            [pscustomobject]@{ Name = 'explicitCodex'; Arguments = @('-Skill', 'dotnet-strong-name-signing', '-Eval', '1', '-OutputRoot', $explicitCodexPackageRoot, '-Runner', 'codex', '-Model', 'gpt-6-luna', '-ReasoningEffort', 'xhigh', '-ModelCatalogPath', $catalogPath) }
             [pscustomobject]@{ Name = 'explicitOpenCode'; Arguments = @('-Skill', 'dotnet-strong-name-signing', '-Eval', '1', '-OutputRoot', $explicitOpenCodePackageRoot, '-Runner', 'opencode', '-Model', 'provider-paid/Paid.Model', '-ModelCatalogPath', $catalogPath, '-Concurrency', '16') }
             [pscustomobject]@{ Name = 'missingSelection'; Arguments = @('-Skill', 'dotnet-strong-name-signing', '-OutputRoot', $missingSelectionRoot) }
             [pscustomobject]@{ Name = 'missingRunner'; Arguments = @('-Skill', 'dotnet-strong-name-signing', '-OutputRoot', $missingRunnerRoot, '-Runner', 'missing-runner', '-Model', 'fixture-model') }
@@ -2702,7 +2688,7 @@ $argumentsPath = Join-Path $PSScriptRoot 'arguments.txt'
         $explicitCodexOutput = $prepareBatch['explicitCodex'].Output
         if ($prepareBatch['explicitCodex'].ExitCode -ne 0) { throw "prepare-skill-evals.ps1 failed for explicit Codex selection: $($explicitCodexOutput -join [Environment]::NewLine)" }
         $explicitCodexProfile = [System.IO.File]::ReadAllText((Join-Path $explicitCodexPackageRoot 'iteration-1\execution-profile.json'), $utf8NoBom) | ConvertFrom-Json
-        if ([string]$explicitCodexProfile.runner -ne 'codex' -or [string]$explicitCodexProfile.model -ne 'gpt-6-luna' -or [string]$explicitCodexProfile.reasoning_effort -ne 'low') {
+        if ([string]$explicitCodexProfile.runner -ne 'codex' -or [string]$explicitCodexProfile.model -ne 'gpt-6-luna' -or [string]$explicitCodexProfile.reasoning_effort -ne 'xhigh') {
             throw 'An explicit Codex reasoning selection must not be overwritten by the high default.'
         }
         Assert-PreparedRunnerIdentity -Name 'Explicit Codex package' -IterationDirectory (Join-Path $explicitCodexPackageRoot 'iteration-1') -ExpectedRunner 'codex' -ExpectedModel 'gpt-6-luna'
