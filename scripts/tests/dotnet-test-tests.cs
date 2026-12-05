@@ -473,18 +473,16 @@ static string CreateFakeDotNetCopy(string root)
 {
     var dir = Path.Combine(root, "fake-bin");
     Directory.CreateDirectory(dir);
-    var processPath = Environment.ProcessPath ?? throw new InvalidOperationException("Process path unavailable.");
-    var ext = Path.GetExtension(processPath);
-    var dest = Path.Combine(dir, "fake-dotnet" + ext);
-    var sourceDir = Path.GetDirectoryName(processPath)!;
-    var baseName = Path.GetFileNameWithoutExtension(processPath);
-    File.Copy(processPath, dest, overwrite: true);
+    var sourceDir = AppContext.BaseDirectory;
     foreach (var sibling in Directory.EnumerateFiles(sourceDir))
     {
-        var fileName = Path.GetFileName(sibling);
-        if (fileName.Equals(Path.GetFileName(processPath), StringComparison.OrdinalIgnoreCase)) continue;
-        File.Copy(sibling, Path.Combine(dir, fileName), overwrite: true);
+        File.Copy(sibling, Path.Combine(dir, Path.GetFileName(sibling)), overwrite: true);
     }
+    var ext = OperatingSystem.IsWindows() ? ".exe" : string.Empty;
+    var hostName = Path.GetFileNameWithoutExtension(typeof(FakeDotNetRestore).Assembly.Location) + ext;
+    var sourceHost = Path.Combine(dir, hostName);
+    var dest = Path.Combine(dir, "fake-dotnet" + ext);
+    File.Move(sourceHost, dest, overwrite: true);
     if (!OperatingSystem.IsWindows())
     {
         File.SetUnixFileMode(dest, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
