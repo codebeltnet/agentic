@@ -122,10 +122,11 @@ internal sealed class LoopbackHttpServer : IAsyncDisposable
 /// </summary>
 internal static class BuiltSkillApp
 {
-    // Each app is built once; different apps build concurrently, bounded because a file-based build is CPU and I/O heavy.
+    // Each app is built once per test run, through the shared incremental build: an unchanged app (including its
+    // #:include sources) is up to date in about a second instead of a cold multi-second build, and a changed one is
+    // rebuilt. Different apps build concurrently, bounded because a file-based build is CPU and I/O heavy.
     private static readonly SemaphoreSlim Builds = new(Math.Clamp(Environment.ProcessorCount / 2, 1, 4));
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<string>>> Built = new(StringComparer.Ordinal);
-    private static readonly TempDirectory Artifacts = CreateArtifacts();
 
     public static Task<string> GetAsync(string relativeSource) =>
         Built.GetOrAdd(relativeSource, static key => new Lazy<Task<string>>(() => BuildAsync(key))).Value;
@@ -135,35 +136,19 @@ internal static class BuiltSkillApp
         await Builds.WaitAsync().ConfigureAwait(false);
         try
         {
-            var source = SkillScript.Path(relativeSource);
-            var name = System.IO.Path.GetFileNameWithoutExtension(source);
-            var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(relativeSource)))[..8];
-            var output = System.IO.Path.Combine(Artifacts.Path, $"{name}-{key}");
-            var build = await SkillScript.RunAsync(
-                "dotnet",
-                ["build", source, "--artifacts-path", output, "--nologo", "-v", "quiet"],
-                SkillScript.RepositoryRoot,
-                new Dictionary<string, string> { ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1", ["DOTNET_NOLOGO"] = "1" },
-                CancellationToken.None).ConfigureAwait(false);
-            if (build.ExitCode != 0)
+            var output = new StringBuilder();
+            try
             {
-                throw new InvalidOperationException($"dotnet build {relativeSource} failed (exit {build.ExitCode}):\n{build.Stdout}\n{build.Stderr}");
+                return await FileBasedAppBuild.BuildAsync(SkillScript.Path(relativeSource), line => { lock (output) { output.AppendLine(line); } }, TimeSpan.FromMinutes(5), CancellationToken.None).ConfigureAwait(false);
             }
-
-            return Directory.EnumerateFiles(output, name + ".dll", SearchOption.AllDirectories)
-                .FirstOrDefault(path => File.Exists(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path)!, name + ".runtimeconfig.json")))
-                ?? throw new FileNotFoundException($"Built assembly '{name}.dll' was not found under '{output}'.");
+            catch (FileBasedAppBuildException exception)
+            {
+                throw new InvalidOperationException($"{exception.Message}{Environment.NewLine}{output}", exception);
+            }
         }
         finally
         {
             Builds.Release();
         }
-    }
-
-    private static TempDirectory CreateArtifacts()
-    {
-        var directory = new TempDirectory();
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => directory.Dispose();
-        return directory;
     }
 }
