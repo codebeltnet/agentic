@@ -1,4 +1,7 @@
-param()
+param(
+    # App and Library cases share no state, so the Templates batch runs them as separate work items.
+    [ValidateSet('All', 'App', 'Library')][string]$Scope = 'All'
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -40,15 +43,8 @@ function Get-MSBuildProperty {
 
 try {
     [void][System.IO.Directory]::CreateDirectory($workspace)
-    # Verify candidate discovery across major lines, excluding unlisted releases and prereleases,
-    # through the .NET black-box suite for resolve-package-versions.cs and restore-missing-shared-assets.cs.
-    Push-Location (Join-Path $repoRoot 'tooling')
-    try {
-        [void](Invoke-DotNet -Arguments @('test', '--project', 'test/Agentic.Tooling.Tests', '--', '--filter-class', 'Agentic.Tooling.Tests.Skills.RestoreSharedAssetsCharacterizationTest'))
-    } finally {
-        Pop-Location
-    }
-    Write-Host '[PASS] Resolver returns stable listed candidates across major lines.'
+    # Candidate discovery for resolve-package-versions.cs and restore-missing-shared-assets.cs is covered by
+    # RestoreSharedAssetsCharacterizationTest in the Tooling suite, which builds the test project once.
 
     $sdkVersions = @(& dotnet --list-sdks)
     if ($LASTEXITCODE -ne 0) { throw 'Unable to enumerate installed SDKs.' }
@@ -85,7 +81,7 @@ try {
         @{ Variant = 'lib'; Tfm = 'net10.0' },
         @{ Variant = 'lib'; Tfm = 'net11.0' },
         @{ Variant = 'lib'; Tfm = 'netstandard2.0;net10.0;net11.0' }
-    )
+    ) | Where-Object { $Scope -eq 'All' -or ($Scope -eq 'App') -eq ($_.Variant -eq 'app') }
     foreach ($case in $cases) {
         $variant = $case.Variant
         $assetVariant = if ($variant -eq 'app') { 'app' } else { 'library' }
@@ -312,7 +308,7 @@ public class PriceCalculatorBenchmark
             Write-Host "[PASS] ${caseName}: Release build with compatible dependencies and no separate TRX provider."
         } finally { Pop-Location }
     }
-    Write-Host '[PASS] Scaffold MTP regressions passed.'
+    Write-Host "[PASS] Scaffold MTP regressions passed ($Scope)."
     $completed = $true
 } finally {
     if ($completed -and (Test-Path $workspace)) {

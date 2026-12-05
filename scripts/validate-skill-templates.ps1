@@ -601,7 +601,8 @@ function Invoke-ParallelTemplateSuites {
                 Set-Location -LiteralPath $Item.RepoRoot
                 if ($Item.Kind -eq 'pwsh') {
                     foreach ($relScript in @($Item.PsScripts)) {
-                        $scriptOutput = & pwsh -NoProfile -NonInteractive -File (Join-Path $Item.RepoRoot $relScript) 2>&1
+                        $scriptArgs = @($Item.ExtraArgs)
+                        $scriptOutput = & pwsh -NoProfile -NonInteractive -File (Join-Path $Item.RepoRoot $relScript) @scriptArgs 2>&1
                         foreach ($line in @($scriptOutput)) { [void]$output.Add([string]$line) }
                         if ($LASTEXITCODE -ne 0) {
                             $exitCode = $LASTEXITCODE
@@ -1015,11 +1016,14 @@ if ([string]::IsNullOrWhiteSpace($Ref) -and $Suite -in @('All', 'Templates')) {
     # (longest-first) instead of sequentially. Each validation entry below still enforces its own content,
     # drift, exit-code, and PASS-marker assertions in order; -Ref mode keeps its isolated per-ref path.
     $templateSuiteBatch = @(
-        @{ Key = 'scaffold-mtp'; Kind = 'pwsh'; PsScripts = @('scripts/tests/test-scaffold-mtp.ps1'); ToolSources = @(); TestSource = ''; ExtraArgs = @() },
+        # Generated app and library solutions build and test independently, so they are separate work items.
+        @{ Key = 'scaffold-mtp-lib'; Kind = 'pwsh'; PsScripts = @('scripts/tests/test-scaffold-mtp.ps1'); ToolSources = @(); TestSource = ''; ExtraArgs = @('-Scope', 'Library') },
+        @{ Key = 'scaffold-mtp-app'; Kind = 'pwsh'; PsScripts = @('scripts/tests/test-scaffold-mtp.ps1'); ToolSources = @(); TestSource = ''; ExtraArgs = @('-Scope', 'App') },
         @{ Key = 'git-remote-release'; Kind = 'dotnet'; ToolSources = @('skills/git-remote-release/scripts/collect-release-evidence.cs'); TestSource = 'scripts/tests/git-remote-release-tests.cs'; ExtraArgs = @(); PsScripts = @() },
-        @{ Key = 'agent-smith'; Kind = 'pwsh'; PsScripts = @('scripts/tests/test-agent-smith.ps1', 'scripts/tests/test-agent-smith-ref.ps1'); ToolSources = @(); TestSource = ''; ExtraArgs = @() },
+        # The focused agent-smith checks and its ref-isolation scenarios share no state, so they are separate work items.
+        @{ Key = 'agent-smith-ref'; Kind = 'pwsh'; PsScripts = @('scripts/tests/test-agent-smith-ref.ps1'); ToolSources = @(); TestSource = ''; ExtraArgs = @() },
+        @{ Key = 'agent-smith'; Kind = 'pwsh'; PsScripts = @('scripts/tests/test-agent-smith.ps1'); ToolSources = @(); TestSource = ''; ExtraArgs = @() },
         @{ Key = 'dotnet-test'; Kind = 'dotnet'; ToolSources = @('skills/dotnet-test/scripts/dotnet-test.cs'); TestSource = 'scripts/tests/dotnet-test-tests.cs'; ExtraArgs = @('REPO:skills/dotnet-test'); PsScripts = @() },
-        @{ Key = 'dotnet-csrun'; Kind = 'dotnet'; ToolSources = @('skills/dotnet-csrun/scripts/sample-tools.cs', 'skills/dotnet-csrun/scripts/validate.cs'); TestSource = 'scripts/tests/dotnet-csrun-tests.cs'; ExtraArgs = @('REPO:skills/dotnet-csrun'); PsScripts = @() },
         @{ Key = 'git-visual-commits'; Kind = 'dotnet'; ToolSources = @('skills/git-visual-commits/scripts/validate-commit.cs'); TestSource = 'scripts/tests/git-visual-commits-tests.cs'; ExtraArgs = @(); PsScripts = @() },
         @{ Key = 'dotnet-nuget-update'; Kind = 'dotnet'; ToolSources = @('skills/dotnet-nuget-update/scripts/nuget-update.cs'); TestSource = 'scripts/tests/dotnet-nuget-update-tests.cs'; ExtraArgs = @(); PsScripts = @() },
         @{ Key = 'dotnet-remote-testing'; Kind = 'dotnet'; ToolSources = @('skills/dotnet-remote-testing/scripts/remote-test.cs'); TestSource = 'scripts/tests/dotnet-remote-testing-tests.cs'; ExtraArgs = @('REPO:skills/dotnet-remote-testing'); PsScripts = @() },
@@ -1050,10 +1054,16 @@ Add-ValidationResult -Results $results -Name 'dotnet-csrun source fixtures and p
         $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "skills/dotnet-csrun/scripts/$($pair.Name)" -GitRef $Ref
         if (-not (Test-NormalizedEqual $canonical $bundled)) { throw "dotnet-csrun/scripts/$($pair.Name) drifted from $($pair.Canonical)." }
     }
-    if ([string]::IsNullOrWhiteSpace($Ref)) {
-        $batchResult = $script:ParallelTemplateSuiteResults['dotnet-csrun']
-        if ($null -eq $batchResult) { throw 'dotnet-csrun template suite was not executed.' }
-        if ($batchResult.ExitCode -ne 0) { throw "dotnet-csrun sample tool regressions failed: $($batchResult.Output -join [Environment]::NewLine)" }
+    # The csrun regressions run in the Tooling suite: the test project compiles the skill's own artifact sources in-process
+    # and drives sample-tools.cs and validate.cs as built black boxes. Guard that wiring so the coverage cannot drop silently.
+    $sampleTools = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-csrun/scripts/sample-tools.cs' -GitRef $Ref
+    $testProject = Get-FileText -RepoRoot $repoRoot -RelativePath 'tooling/test/Agentic.Tooling.Tests/Agentic.Tooling.Tests.csproj' -GitRef $Ref
+    foreach ($source in @('SampleArtifacts.cs', 'EngineCache.cs')) {
+        Assert-Contains -Name 'sample-tools.cs' -Content $sampleTools -Needle "#:include $source"
+        Assert-Contains -Name 'Agentic.Tooling.Tests.csproj' -Content $testProject -Needle "skills/dotnet-csrun/scripts/$source"
+    }
+    foreach ($test in @('CsrunSampleArtifactsTest', 'CsrunEngineCacheTest', 'CsrunCommandLineTest', 'CsrunPowerShellWrapperTest')) {
+        [void](Get-FileText -RepoRoot $repoRoot -RelativePath "tooling/test/Agentic.Tooling.Tests/Skills/$test.cs" -GitRef $Ref)
     }
 }
 
@@ -1437,11 +1447,16 @@ Add-ValidationResult -Results $results -Name 'Both scaffolds select xUnit 4, Cod
 
 if ([string]::IsNullOrWhiteSpace($Ref)) {
     Add-ValidationResult -Results $results -Name 'Generated app and library scaffolds execute Codebelt v12 tests with native MTP artifacts' -Action {
-        $batchResult = $script:ParallelTemplateSuiteResults['scaffold-mtp']
-        if ($null -eq $batchResult) { throw 'scaffold-mtp template suite was not executed.' }
-        if ($batchResult.ExitCode -ne 0) {
-            throw ($batchResult.Output -join [Environment]::NewLine)
+        foreach ($pair in @(@{ Key = 'scaffold-mtp-app'; Scope = 'App' }, @{ Key = 'scaffold-mtp-lib'; Scope = 'Library' })) {
+            $batchResult = $script:ParallelTemplateSuiteResults[$pair.Key]
+            if ($null -eq $batchResult) { throw "$($pair.Key) template suite was not executed." }
+            if ($batchResult.ExitCode -ne 0) {
+                throw ($batchResult.Output -join [Environment]::NewLine)
+            }
+            Assert-Contains -Name $pair.Key -Content ($batchResult.Output -join "`n") -Needle "[PASS] Scaffold MTP regressions passed ($($pair.Scope))."
         }
+        # Resolver candidate discovery runs once, in the Tooling suite, rather than in a second build here.
+        [void](Get-FileText -RepoRoot $repoRoot -RelativePath 'tooling/test/Agentic.Tooling.Tests/Skills/RestoreSharedAssetsCharacterizationTest.cs')
     }
 } elseif ($Suite -in @('All', 'Templates')) {
     Write-Host '[SKIP] Scaffold MTP execution reads working-tree assets; ref validation uses revision-aware template checks only.'
@@ -3723,10 +3738,12 @@ Add-ValidationResult -Results $results -Name 'dotnet-benchmark enforces valid, p
 
 Add-ValidationResult -Results $results -Name 'Agent Smith preserves its operating model, reference routing, and conformance safeguards' -Action {
     if ([string]::IsNullOrWhiteSpace($Ref)) {
-        $batchResult = $script:ParallelTemplateSuiteResults['agent-smith']
-        if ($null -eq $batchResult) { throw 'agent-smith template suite was not executed.' }
-        if ($batchResult.ExitCode -ne 0) {
-            throw "Agent Smith focused/ref regressions failed (exit $($batchResult.ExitCode)):`n$($batchResult.Output -join [Environment]::NewLine)"
+        foreach ($key in @('agent-smith', 'agent-smith-ref')) {
+            $batchResult = $script:ParallelTemplateSuiteResults[$key]
+            if ($null -eq $batchResult) { throw "$key template suite was not executed." }
+            if ($batchResult.ExitCode -ne 0) {
+                throw "Agent Smith $key regressions failed (exit $($batchResult.ExitCode)):`n$($batchResult.Output -join [Environment]::NewLine)"
+            }
         }
         return
     }
