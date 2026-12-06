@@ -277,7 +277,7 @@ internal sealed class DocfxProcessRunner
                 }
                 var reason = cancellationToken.IsCancellationRequested
                     ? "was cancelled"
-                    : $"timed out after {_processTimeout.TotalMinutes:0.##} minutes";
+                    : string.Create(CultureInfo.InvariantCulture, $"timed out after {_processTimeout.TotalMinutes:0.##} minutes");
 
                 if (progress is not null)
                 {

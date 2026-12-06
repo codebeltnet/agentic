@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 internal static class DocfxAssessmentQueueWriter
@@ -125,7 +126,7 @@ internal static class DocfxAssessmentQueueWriter
         {
             sb.AppendLine($"- Skip allowlist: `{report.SkipAllowlistPath}`");
         }
-        sb.AppendLine($"- Execution profile: `{report.Summary.Execution.Profile}` ({report.Summary.Execution.LogicalProcessors} processors, {report.Summary.Execution.AvailableMemoryBytes / (1024d * 1024 * 1024):F1} GiB available, build workers {report.Summary.Execution.BuildParallelism}, sample workers {report.Summary.Execution.SampleParallelism}, timeout {report.Summary.Execution.ProcessTimeoutMinutes} minutes, concurrent DocFX `{report.Summary.Execution.ConcurrentDocfxVerification.ToString().ToLowerInvariant()}`)");
+        sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"- Execution profile: `{report.Summary.Execution.Profile}` ({report.Summary.Execution.LogicalProcessors} processors, {report.Summary.Execution.AvailableMemoryBytes / (1024d * 1024 * 1024):F1} GiB available, build workers {report.Summary.Execution.BuildParallelism}, sample workers {report.Summary.Execution.SampleParallelism}, timeout {report.Summary.Execution.ProcessTimeoutMinutes} minutes, concurrent DocFX `{report.Summary.Execution.ConcurrentDocfxVerification.ToString().ToLowerInvariant()}`)"));
         if (report.Summary.RunMode is "scoped" or "dry-run")
         {
             sb.AppendLine("- Scoped run: completion applies only to the selected scope (`scoped-passed`/`dry-run-passed`) with `canClaimCompletion: false` and never implies repository-wide completion.");

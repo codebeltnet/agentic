@@ -45,4 +45,11 @@
 #:include docfx/ValidationWorkspace.cs
 #:include docfx/WorkPackets.cs
 
+using System.Globalization;
+
+CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
+CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.InvariantCulture;
+CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
+
 return DocfxValidator.Run(args);

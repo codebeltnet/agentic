@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 internal static class DocfxCliReport
@@ -55,7 +56,7 @@ internal static class DocfxCliReport
         if (!json)
         {
             var suffix = string.IsNullOrEmpty(detail) ? string.Empty : $" {detail}";
-            Console.WriteLine($"  [phase] {name}: {elapsed.TotalSeconds:F2}s{suffix}");
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"  [phase] {name}: {elapsed.TotalSeconds:F2}s{suffix}"));
         }
     }
 
@@ -121,12 +122,12 @@ internal static class DocfxCliReport
                 $"generatedOutputDirectoriesRemoved={report.Summary.GeneratedOutputDirectoriesRemoved}, " +
                 $"docfxBuildsVerified={report.Summary.DocfxBuildsVerified}, errors={report.Summary.Errors}, warnings={report.Summary.Warnings}");
 
-            Console.WriteLine(
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"  [execution] profile={report.Summary.Execution.Profile} processors={report.Summary.Execution.LogicalProcessors} " +
                 $"memoryGiB={report.Summary.Execution.AvailableMemoryBytes / (1024d * 1024 * 1024):F1} " +
                 $"buildWorkers={report.Summary.Execution.BuildParallelism} sampleWorkers={report.Summary.Execution.SampleParallelism} " +
                 $"timeoutMinutes={report.Summary.Execution.ProcessTimeoutMinutes} " +
-                $"concurrentDocfx={report.Summary.Execution.ConcurrentDocfxVerification.ToString().ToLowerInvariant()}");
+                $"concurrentDocfx={report.Summary.Execution.ConcurrentDocfxVerification.ToString().ToLowerInvariant()}"));
 
             Console.WriteLine(
                 $"  [processes] dotnet={report.Summary.Processes["dotnet"]} msbuild={report.Summary.Processes["msbuild"]} " +
