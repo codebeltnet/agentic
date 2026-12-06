@@ -98,6 +98,21 @@ function Resolve-OpenCodeInputs {
     }
 }
 
+function Resolve-OpenCodeCommand {
+    $command = Resolve-ExternalCommand -Name 'opencode'
+    if ($null -eq $command -or (Get-PlatformName) -ne 'windows') { return $command }
+    $extension = [IO.Path]::GetExtension([string]$command.Source)
+    if ($extension -notin @('.ps1', '.cmd')) { return $command }
+
+    # npm's PowerShell shim pipes text to the executable and re-encodes stdin.
+    # Resolve the official v2 shim's target so prompt bytes reach OpenCode intact.
+    $native = Join-Path (Split-Path -Parent $command.Source) 'node_modules/@opencode/cli/bin/opencode.exe'
+    if ((Test-Path -LiteralPath $native -PathType Leaf) -and (Get-Content -LiteralPath $command.Source -Raw) -match '@opencode[/\\]cli[/\\]bin[/\\]opencode') {
+        return [pscustomobject]@{ FileName = $native; Source = $native; Prefix = @() }
+    }
+    return $command
+}
+
 function Invoke-OpenCodeCli {
     param(
         [Parameter(Mandatory = $true)][object]$CommandInfo,
@@ -109,7 +124,7 @@ function Invoke-OpenCodeCli {
     )
 
     $allArguments = @($CommandInfo.Prefix) + @($Arguments)
-    return Invoke-RunnerProcess -FileName $CommandInfo.FileName -ArgumentList $allArguments -WorkingDirectory $Inputs.Run.WorkingDirectoryPath -Environment $Environment -InputBytes $InputBytes -TimeoutSeconds $TimeoutSeconds -ProgressContext (Get-RunnerModelProgressContext -Runner 'opencode' -Phase 'opencode-cli')
+    return Invoke-RunnerProcess -Utf8Output -FileName $CommandInfo.FileName -ArgumentList $allArguments -WorkingDirectory $Inputs.Run.WorkingDirectoryPath -Environment $Environment -InputBytes $InputBytes -TimeoutSeconds $TimeoutSeconds -ProgressContext (Get-RunnerModelProgressContext -Runner 'opencode' -Phase 'opencode-cli')
 }
 
 function Get-OpenCodeHelpResult {
@@ -137,10 +152,12 @@ function Get-OpenCodeDebugConfigResult {
     param(
         [Parameter(Mandatory = $true)][object]$CommandInfo,
         [Parameter(Mandatory = $true)][object]$Inputs,
-        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Environment
+        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Environment,
+        [switch]$V2
     )
 
-    return Invoke-OpenCodeCli -CommandInfo $CommandInfo -Arguments @('debug', 'config') -Inputs $Inputs -Environment $Environment -TimeoutSeconds 30
+    $arguments = if ($V2) { @('--standalone', 'debug', 'config') } else { @('debug', 'config') }
+    return Invoke-OpenCodeCli -CommandInfo $CommandInfo -Arguments $arguments -Inputs $Inputs -Environment $Environment -TimeoutSeconds 30
 }
 
 function Get-OpenCodeCandidateSkillName {
@@ -168,6 +185,22 @@ function Get-OpenCodeSkillPermissionPolicy {
     $permission['*'] = 'deny'
     $permission[$skillName] = 'allow'
     return $permission
+}
+
+function ConvertFrom-OpenCodeV2SkillRules {
+    param([AllowEmptyCollection()][object[]]$Rules)
+
+    $skillRules = [ordered]@{}
+    foreach ($entry in $Rules) {
+        $action = [string](Get-JsonProperty -Object $entry -Name 'action' -Default '')
+        $resource = [string](Get-JsonProperty -Object $entry -Name 'resource' -Default '')
+        if ($action -eq 'skill' -or ($action -eq '*' -and $resource -eq '*')) {
+            if ($resource -eq '*') { $skillRules.Clear() }
+            $skillRules[$resource] = [string](Get-JsonProperty -Object $entry -Name 'effect' -Default '')
+        }
+    }
+    if ($skillRules.Count -eq 1 -and $skillRules['*'] -eq 'deny') { return 'deny' }
+    return $skillRules
 }
 
 function Test-OpenCodePathEqual {
@@ -208,10 +241,11 @@ function Get-OpenCodeRuntimeHomeObservation {
     param(
         [Parameter(Mandatory = $true)][object]$CommandInfo,
         [Parameter(Mandatory = $true)][object]$Inputs,
-        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Environment
+        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Environment,
+        [switch]$V2
     )
 
-    $nodeInfo = Resolve-ExternalCommand -Name 'node'
+    $nodeInfo = if (-not $V2) { Resolve-ExternalCommand -Name 'node' }
     if ($null -ne $nodeInfo) {
         try {
             $probe = Invoke-RunnerProcess -FileName $nodeInfo.FileName -ArgumentList (@($nodeInfo.Prefix) + @('-p', 'require("os").homedir()')) -WorkingDirectory $Inputs.Run.WorkingDirectoryPath -Environment $Environment -TimeoutSeconds 30
@@ -243,12 +277,20 @@ function Get-OpenCodeRuntimeHomeObservation {
         if ($paths.ExitCode -eq 0 -and -not $paths.TimedOut -and $pathLine.Count -eq 1) {
             $match = [regex]::Match([string]$pathLine[0], '(?i)^\s*home\s*:?[ \t]+(?<path>.+?)\s*$')
             if ($match.Success -and -not [string]::IsNullOrWhiteSpace($match.Groups['path'].Value)) {
+                if ($V2) {
+                    foreach ($name in @('data', 'cache', 'config', 'state', 'db')) {
+                        $nativePath = [regex]::Match($paths.Stdout, "(?im)^\s*$name\s*:?[ \t]+(?<path>[^\r\n]+)")
+                        if (-not $nativePath.Success -or -not (Test-PathInside -BasePath $Inputs.Run.HomeDirectoryPath -CandidatePath $nativePath.Groups['path'].Value.Trim())) {
+                            throw "OpenCode v2 did not report an isolated '$name' path."
+                        }
+                    }
+                }
                 return [pscustomobject]@{
                     Available = $true
                     Home = $match.Groups['path'].Value.Trim()
                     Source = 'opencode.debug.paths'
                     Process = $paths
-                    Fallback = $true
+                    Fallback = -not $V2
                     Reason = $null
                 }
             }
@@ -357,8 +399,12 @@ function Get-OpenCodeSkillPolicyObservation {
     }
     try {
         $config = [IO.File]::ReadAllText($configPath, [Text.UTF8Encoding]::new($false)) | ConvertFrom-Json -Depth 50
-        $permission = Get-JsonProperty -Object $config -Name 'permission' -Default $null
-        $actualPermission = Get-JsonProperty -Object $permission -Name 'skill' -Default $null
+        $actualPermission = if (Test-JsonProperty -Object $config -Name 'permissions') {
+            ConvertFrom-OpenCodeV2SkillRules -Rules @($config.permissions)
+        } else {
+            $permission = Get-JsonProperty -Object $config -Name 'permission' -Default $null
+            Get-JsonProperty -Object $permission -Name 'skill' -Default $null
+        }
         $observation.available = $true
         $observation.configured_permission_skill = $actualPermission
         $observation.permission_match = ($actualPermission | ConvertTo-Json -Depth 20 -Compress) -eq ($expectedPermission | ConvertTo-Json -Depth 20 -Compress)
@@ -373,7 +419,8 @@ function Get-OpenCodeSkillPolicyObservation {
 function Get-OpenCodeDebugConfigObservation {
     param(
         [Parameter(Mandatory = $true)][object]$DebugResult,
-        [Parameter(Mandatory = $true)][object]$Inputs
+        [Parameter(Mandatory = $true)][object]$Inputs,
+        [switch]$V2
     )
 
     $expectedPermission = Get-OpenCodeSkillPermissionPolicy -Inputs $Inputs
@@ -384,15 +431,23 @@ function Get-OpenCodeDebugConfigObservation {
         output_sha256 = $null
         reason = $null
     }
-    $text = [string]::Join("`n", @($DebugResult.Stdout, $DebugResult.Stderr)).Trim()
+    $text = if ($V2) { $DebugResult.Stdout.Trim() } else { [string]::Join("`n", @($DebugResult.Stdout, $DebugResult.Stderr)).Trim() }
     if ($DebugResult.TimedOut -or $DebugResult.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($text)) {
         $observation.reason = "opencode debug config failed (exit=$($DebugResult.ExitCode), timed_out=$($DebugResult.TimedOut))."
         return [pscustomobject]$observation
     }
     try {
         $config = $text | ConvertFrom-Json -Depth 50
-        $permission = Get-JsonProperty -Object $config -Name 'permission' -Default $null
-        $actualPermission = Get-JsonProperty -Object $permission -Name 'skill' -Default $null
+        if ($V2) {
+            $rules = @(foreach ($source in @($config)) {
+                $info = Get-JsonProperty -Object $source -Name 'info' -Default $null
+                Get-JsonProperty -Object $info -Name 'permissions' -Default @()
+            })
+            $actualPermission = ConvertFrom-OpenCodeV2SkillRules -Rules $rules
+        } else {
+            $permission = Get-JsonProperty -Object $config -Name 'permission' -Default $null
+            $actualPermission = Get-JsonProperty -Object $permission -Name 'skill' -Default $null
+        }
         $observation.available = $true
         $observation.permission_skill = $actualPermission
         $observation.permission_match = ($actualPermission | ConvertTo-Json -Depth 20 -Compress) -eq ($expectedPermission | ConvertTo-Json -Depth 20 -Compress)
@@ -621,11 +676,17 @@ function Remove-OpenCodeAnsiSequences {
 }
 
 function Get-OpenCodeContinuationCapability {
-    param([Parameter(Mandatory = $true)][AllowEmptyString()][string]$HelpText)
+    param([Parameter(Mandatory = $true)][AllowEmptyString()][string]$HelpText, [switch]$V2)
 
     $cleanText = Remove-OpenCodeAnsiSequences -Text $HelpText
     $lines = @($cleanText -split "`r?`n")
     $flag = '--session'
+    if ($V2) {
+        $entry = [regex]::Match($cleanText, '(?im)^\s*--session(?:,\s*-s)?\s+string\s+Session ID to continue[^\r\n]*')
+        if ($entry.Success) {
+            return [pscustomobject]@{ Available = $true; Flag = $flag; ArgumentStyle = 'separate'; Parameter = 'session-id'; HelpEvidence = $entry.Value.Trim(); Reason = $null }
+        }
+    }
     $flagPattern = [regex]::Escape($flag)
     for ($lineIndex = 0; $lineIndex -lt $lines.Count; $lineIndex++) {
         $line = [string]$lines[$lineIndex]
@@ -745,6 +806,65 @@ function Invoke-OpenCodeTurnProcess {
     return Invoke-OpenCodeCli -CommandInfo $CommandInfo -Arguments $Arguments -Inputs $Inputs -Environment $Environment -InputBytes $InputBytes -TimeoutSeconds $TimeoutSeconds
 }
 
+function Get-OpenCodeV2ModelSelection {
+    param([Parameter(Mandatory)][object]$Profile)
+
+    $selector = [string]$Profile.Model
+    $match = [regex]::Match($selector, '^(?<provider>[^\s/#]+)/(?<id>[^\s#]+)(?:#(?<variant>[^\s/#]+))?$')
+    if (-not $match.Success) { throw 'OpenCode v2 requires a provider/model selector with an optional #variant.' }
+    $variant = $match.Groups['variant'].Value
+    $effort = [string]$Profile.ReasoningEffort
+    if ($effort -and $effort -notmatch '^[^\s/#]+$') { throw 'OpenCode v2 reasoning_effort must name one model variant.' }
+    if ($variant -and $effort -and $variant -cne $effort) { throw 'OpenCode v2 model #variant conflicts with reasoning_effort.' }
+    if ($effort -and -not $variant) {
+        $variant = $effort
+        $selector += "#$variant"
+    }
+    return [pscustomobject]@{ Selector = $selector; Provider = $match.Groups['provider'].Value; Id = $match.Groups['id'].Value; Variant = $variant }
+}
+
+function Read-OpenCodeV2SessionEvidence {
+    param(
+        [Parameter(Mandatory)][object]$Inputs,
+        [Parameter(Mandatory)][object]$CommandInfo,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Environment,
+        [Parameter(Mandatory)][string]$Platform,
+        [object]$SandboxInfo,
+        [Parameter(Mandatory)][string]$SessionId,
+        [Parameter(Mandatory)][string]$Prompt,
+        [Parameter(Mandatory)][int]$Turn
+    )
+
+    $export = Invoke-OpenCodeTurnProcess -Inputs $Inputs -CommandInfo $CommandInfo -Arguments @('--standalone', 'session', 'export', $SessionId) -Environment $Environment -Platform $Platform -SandboxInfo $SandboxInfo -InputBytes @() -TimeoutSeconds 30
+    if ($export.TimedOut -or $export.ExitCode -ne 0) {
+        throw "OpenCode v2 session export did not succeed for turn $Turn (exit=$($export.ExitCode), timed_out=$($export.TimedOut))."
+    }
+    $session = $export.Stdout | ConvertFrom-Json -Depth 100
+    $info = $session.info
+    $visiblePlatform = if ($Platform -eq 'linux' -and $null -eq $SandboxInfo) { 'unknown' } else { $Platform }
+    $directory = Get-SandboxVisiblePath -HostPath $Inputs.Run.WorkingDirectoryPath -RunRoot $Inputs.Run.RunRoot -Platform $visiblePlatform
+    if ($info.id -cne $SessionId -or $info.outcome -ne 'succeeded' -or (Get-JsonProperty -Object $info -Name 'parentID' -Default $null) -or (Get-JsonProperty -Object $info -Name 'fork' -Default $null) -or -not (Test-OpenCodePathEqual -Expected $directory -Observed $info.location.directory)) {
+        throw "OpenCode v2 export did not prove the expected successful session and working directory for turn $Turn."
+    }
+
+    $users = @($session.messages | Where-Object type -eq 'user')
+    $assistant = @($session.messages | Where-Object type -eq 'assistant' | Select-Object -Last 1)
+    if ($users.Count -ne $Turn -or $assistant.Count -ne 1) {
+        throw "OpenCode v2 export recorded $($users.Count) user prompts instead of $Turn or omitted the assistant turn."
+    }
+    $promptObserved = [string]$users[-1].text
+    if ($promptObserved -cne $Prompt) {
+        throw "OpenCode v2 export changed the prompt for turn $Turn (expected $($Prompt.Length) characters, observed $($promptObserved.Length))."
+    }
+    $selection = Get-OpenCodeV2ModelSelection -Profile $Inputs.Profile
+    foreach ($observed in @($info.model, $assistant[0].model)) {
+        if ($observed.providerID -cne $selection.Provider -or $observed.id -cne $selection.Id -or ($selection.Variant -and $observed.variant -cne $selection.Variant)) {
+            throw "OpenCode v2 export did not prove the selected model '$($selection.Selector)' for turn $Turn."
+        }
+    }
+    return [pscustomobject]@{ Json = $export.Stdout; Model = [string]$Inputs.Profile.Model; Variant = [string]$info.model.variant }
+}
+
 function Invoke-OpenCodeScriptedExecute {
     param(
         [Parameter(Mandatory = $true)][object]$Inputs,
@@ -754,7 +874,8 @@ function Invoke-OpenCodeScriptedExecute {
     )
 
     $started = [DateTime]::UtcNow
-    $commandInfo = Resolve-ExternalCommand -Name 'opencode'
+    $commandInfo = Resolve-OpenCodeCommand
+    $v2 = Test-OpenCodeV2Version -Version ([string]$Preflight.harness.version)
     $platform = Get-PlatformName
     $sandboxInfo = if ($platform -eq 'linux') { Resolve-SandboxCommand -Name 'bwrap' } elseif ($platform -eq 'macos') { Resolve-SandboxCommand -Name 'sandbox-exec' } else { $null }
     $hardFilesystem = $null -ne $sandboxInfo -and $platform -in @('linux', 'macos')
@@ -783,8 +904,8 @@ function Invoke-OpenCodeScriptedExecute {
     if (@($readiness | Where-Object status -ne 'ready').Count -gt 0) {
         return New-EvalReadinessFailureResult -Descriptor $ExecutionDescriptor -Inputs $Inputs -Readiness $readiness -SessionId ([Guid]::NewGuid().ToString('D')) -Started $started
     }
-    $environment = New-OpenCodeEnvironment -Inputs $executionInputs
-    $runtimeHomeObservation = Get-OpenCodeRuntimeHomeObservation -CommandInfo $commandInfo -Inputs $executionInputs -Environment $environment
+    $environment = New-OpenCodeEnvironment -Inputs $executionInputs -V2:$v2
+    $runtimeHomeObservation = Get-OpenCodeRuntimeHomeObservation -CommandInfo $commandInfo -Inputs $executionInputs -Environment $environment -V2:$v2
     $homeIsolationObservation = Get-OpenCodeHomeIsolationObservation -Inputs $executionInputs -Environment $environment -RuntimeHome $runtimeHomeObservation
     $policyObservation = Get-OpenCodeSkillPolicyObservation -Inputs $executionInputs -Environment $environment
     $skillIsolationObservation = Get-OpenCodeSkillRootObservation -Inputs $executionInputs
@@ -797,7 +918,7 @@ function Invoke-OpenCodeScriptedExecute {
         return $result
     }
     $requestedTurns = @($Inputs.Run.Interaction.turns)
-    $baseArguments = New-OpenCodeCliArguments -Inputs $executionInputs -VisiblePlatform $visiblePlatform
+    $baseArguments = New-OpenCodeCliArguments -Inputs $executionInputs -VisiblePlatform $visiblePlatform -V2:$v2
     $turnRecords = [System.Collections.Generic.List[object]]::new()
     $nativeTurns = [System.Collections.Generic.List[object]]::new()
     $rawStdout = [System.Collections.Generic.List[string]]::new()
@@ -870,6 +991,20 @@ function Invoke-OpenCodeScriptedExecute {
         $parsed = if ([string]::IsNullOrEmpty([string]$process.Stdout)) { [pscustomobject]@{ Events = @(); Errors = @() } } else { ConvertFrom-JsonLines -Text $process.Stdout }
         foreach ($parseError in @($parsed.Errors)) { $warnings.Add("OpenCode turn $turnNumber event parse error: $parseError") }
         $parsedEvents = Read-OpenCodeScriptedTurn -Parsed $parsed -Warnings $warnings
+        $sessionIds = @($parsedEvents.SessionIds)
+        $observedSessionId = if ($sessionIds.Count -eq 1) { [string]$sessionIds[0] } else { $null }
+        $exportArtifact = $null
+        $exportFailure = $null
+        if ($v2 -and -not $process.TimedOut -and $process.ExitCode -eq 0 -and $parsedEvents.TerminalEventObserved -and $observedSessionId -and ($turnIndex -eq 0 -or $observedSessionId -ceq $targetSessionId)) {
+            try {
+                $export = Read-OpenCodeV2SessionEvidence -Inputs $executionInputs -CommandInfo $commandInfo -Environment $environment -Platform $platform -SandboxInfo $sandboxInfo -SessionId $observedSessionId -Prompt $turnText -Turn $turnNumber
+                $exportArtifact = Write-OpenCodeCapture -RunData $Inputs -RelativePath "evidence/opencode-turn-$turnNumber-session.json" -Text $export.Json
+                $artifacts.Add($exportArtifact)
+                $parsedEvents.ObservedModels = @($parsedEvents.ObservedModels + @($export.Model) | Select-Object -Unique)
+            } catch {
+                $exportFailure = $_.Exception.Message
+            }
+        }
         $turnTiming = [ordered]@{
             turn = $turnNumber
             invocation = if ($turnIndex -eq 0) { 'fresh' } else { 'explicit_session_resume' }
@@ -891,15 +1026,13 @@ function Invoke-OpenCodeScriptedExecute {
             $usageBuckets[$usageName] = Add-OpenCodeNullableInt64 -Current (Get-JsonProperty -Object $usageBuckets -Name $usageName -Default $null) -Value $parsedEvents.UsageBuckets[$usageName]
         }
 
-        $sessionIds = @($parsedEvents.SessionIds)
-        $observedSessionId = if ($sessionIds.Count -eq 1) { [string]$sessionIds[0] } else { $null }
         $nativeTurn = [ordered]@{
             turn = $turnNumber
             invocation = if ($turnIndex -eq 0) { 'fresh' } else { 'explicit_session_resume' }
             arguments = @($arguments)
             requested_model = [string]$Inputs.Profile.Model
             observed_models = @($parsedEvents.ObservedModels)
-            model_source = if (@($parsedEvents.ObservedModels).Count -gt 0) { 'structured_event' } else { 'cli_argument' }
+            model_source = if ($exportArtifact) { 'session_export' } elseif (@($parsedEvents.ObservedModels).Count -gt 0) { 'structured_event' } else { 'cli_argument' }
             session_ids_observed = @($sessionIds)
             session_id = $observedSessionId
             target_session_id = $targetSessionId
@@ -928,6 +1061,10 @@ function Invoke-OpenCodeScriptedExecute {
         if ($null -ne $parsedEvents.EventTiming) {
             $nativeTurn.event_timing = $parsedEvents.EventTiming
         }
+        if ($exportArtifact) {
+            $nativeTurn.session_export = $exportArtifact.path
+            $nativeTurn.observed_variant = $export.Variant
+        }
         $nativeTurns.Add($nativeTurn)
         if ($turnIndex -eq 1 -and $nativeTurns.Count -ge 2) {
             $turnTwoSentAfterTurnOneTerminal = [DateTime]::Compare([DateTime]$nativeTurns[0].finished_utc, [DateTime]$nativeTurn.started_utc) -le 0
@@ -940,6 +1077,7 @@ function Invoke-OpenCodeScriptedExecute {
         elseif ($sessionIds.Count -ne 1) { $turnProblem = 'session_id_unobservable'; $status = 'incompatible'; $failureCode = 'native_interaction_incompatible'; $failureMessage = "OpenCode turn $turnNumber did not expose exactly one session id in structured events." }
         elseif ($turnIndex -gt 0 -and $observedSessionId -ne $targetSessionId) { $turnProblem = 'session_identity_mismatch'; $status = 'incompatible'; $failureCode = 'native_interaction_incompatible'; $failureMessage = "OpenCode turn $turnNumber returned session '$observedSessionId' instead of the exact resumed session '$targetSessionId'." }
         elseif ([string]::IsNullOrWhiteSpace([string]$parsedEvents.FinalText) -or -not [bool]$parsedEvents.TerminalEventObserved) { $turnProblem = 'terminal_turn_status'; $status = 'incompatible'; $failureCode = 'native_interaction_incompatible'; $failureMessage = "OpenCode turn $turnNumber did not provide a terminal structured assistant response before continuation." }
+        elseif ($v2 -and -not $exportArtifact) { $turnProblem = 'session_export'; $status = 'incompatible'; $failureCode = 'native_interaction_incompatible'; $failureMessage = $exportFailure }
         elseif (@($parsedEvents.ObservedModels | Where-Object { [string]$_ -ne [string]$Inputs.Profile.Model }).Count -gt 0) { $turnProblem = 'requested_model'; $status = 'incompatible'; $failureCode = 'native_interaction_incompatible'; $failureMessage = "OpenCode turn $turnNumber reported a model different from the requested model '$($Inputs.Profile.Model)'." }
         if ($null -ne $turnProblem) {
             $nativeFailures.Add($turnProblem)
@@ -1102,7 +1240,8 @@ function Invoke-OpenCodeScriptedExecute {
     }
     if ($readiness.Count -gt 0) { $evidence.readiness = $readiness }
     $mechanisms = [System.Collections.Generic.List[string]]::new()
-    foreach ($mechanism in @('runner-owned fresh OpenCode process for turn 1', 'opencode run --format json structured event capture', 'prompt on stdin', '--model on every turn', '--dir on every turn', 'isolated OPENCODE_CONFIG_DIR and OPENCODE_CONFIG', 'isolated HOME/XDG roots', 'coherent Windows HOME/USERPROFILE/HOMEDRIVE/HOMEPATH', 'OPENCODE_DISABLE_EXTERNAL_SKILLS=1', 'OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1', 'permission.skill arm policy', 'same isolated environment on every turn', 'repository-owned project configuration preserved', 'no implicit last-session continuation')) { $mechanisms.Add($mechanism) }
+    foreach ($mechanism in @('runner-owned fresh OpenCode process for turn 1', 'opencode run --format json structured event capture', 'prompt on stdin', '--model on every turn', 'projected working directory on every turn', 'isolated OPENCODE_CONFIG_DIR and OPENCODE_CONFIG', 'isolated HOME/XDG roots', 'coherent Windows HOME/USERPROFILE/HOMEDRIVE/HOMEPATH', 'OPENCODE_DISABLE_EXTERNAL_SKILLS=1', 'OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1', 'arm-specific skill permissions', 'same isolated environment on every turn', 'repository-owned project configuration preserved', 'no implicit last-session continuation')) { $mechanisms.Add($mechanism) }
+    if ($v2) { $mechanisms.Add('private standalone server and native session export') }
     $mechanisms.Add(("explicit OpenCode {0} <session-id> continuation selected from installed help" -f $continuationCapability.Flag))
     if ($hardFilesystem) { $mechanisms.Add("external $($sandboxInfo.Source) filesystem sandbox") } else { $mechanisms.Add('pragmatic process/environment isolation without hard filesystem confinement') }
     if (-not $hardFilesystem) { $warnings.Add('Hard filesystem confinement was unavailable; the completed arm is reported as pragmatic isolation.') }
@@ -1216,7 +1355,7 @@ function Resolve-SandboxCommand {
 function Get-OpenCodeDescriptor {
     $copy = [ordered]@{}
     foreach ($key in $descriptor.Keys) { $copy[$key] = $descriptor[$key] }
-    $commandInfo = Resolve-ExternalCommand -Name 'opencode'
+    $commandInfo = Resolve-OpenCodeCommand
     $version = 'unavailable'
     if ($null -ne $commandInfo) {
         $observation = Get-ExternalCommandVersion -CommandInfo $commandInfo
@@ -1229,8 +1368,13 @@ function Get-OpenCodeDescriptor {
 function New-OpenCodeCliArguments {
     param(
         [Parameter(Mandatory = $true)][object]$Inputs,
-        [ValidateSet('windows', 'linux', 'macos', 'unknown')][string]$VisiblePlatform = (Get-PlatformName)
+        [ValidateSet('windows', 'linux', 'macos', 'unknown')][string]$VisiblePlatform = (Get-PlatformName),
+        [switch]$V2
     )
+    if ($V2) {
+        $selection = Get-OpenCodeV2ModelSelection -Profile $Inputs.Profile
+        return @('--standalone', 'run', '--format', 'json', '--model', $selection.Selector, '--auto', '--title', 'Skill evaluation')
+    }
     $directoryArgument = Get-SandboxVisiblePath -HostPath $Inputs.Run.WorkingDirectoryPath -RunRoot $Inputs.Run.RunRoot -Platform $VisiblePlatform
     $arguments = [System.Collections.Generic.List[string]]::new()
     foreach ($argument in @('run', '--format', 'json', '--dir', $directoryArgument, '--model', $Inputs.Profile.Model, '--auto')) {
@@ -1655,7 +1799,7 @@ function Save-OpenCodePreflightObservation {
     )
 
     if ([string]$Preflight.status -ne 'compatible') { return $null }
-    $commandInfo = Resolve-ExternalCommand -Name 'opencode'
+    $commandInfo = Resolve-OpenCodeCommand
     if ($null -eq $commandInfo) { return $null }
     $identity = Get-OpenCodePreflightCacheIdentity -Inputs $Inputs -CommandInfo $commandInfo
     if ($null -eq $identity) { return $null }
@@ -1674,7 +1818,7 @@ function Save-OpenCodePreflightObservation {
 function Get-OpenCodeCachedPreflight {
     param([Parameter(Mandatory = $true)][object]$Inputs)
 
-    $commandInfo = Resolve-ExternalCommand -Name 'opencode'
+    $commandInfo = Resolve-OpenCodeCommand
     if ($null -eq $commandInfo) { return [pscustomobject]@{ Hit = $false; Preflight = $null; CachePath = $null; Source = 'fresh_preflight' } }
     $identity = Get-OpenCodePreflightCacheIdentity -Inputs $Inputs -CommandInfo $commandInfo
     if ($null -eq $identity -or -not (Test-Path -LiteralPath $identity.Path -PathType Leaf)) {
@@ -1712,7 +1856,10 @@ function Get-OpenCodeEventTiming {
     $parsed = [System.Collections.Generic.List[DateTimeOffset]]::new()
     foreach ($timestamp in @($Timestamps)) {
         $value = [DateTimeOffset]::MinValue
-        if ([DateTimeOffset]::TryParse([string]$timestamp, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$value)) {
+        $milliseconds = 0L
+        if ([long]::TryParse($timestamp, [ref]$milliseconds) -and $milliseconds -ge 0 -and $milliseconds -le 253402300799999) {
+            $parsed.Add([DateTimeOffset]::FromUnixTimeMilliseconds($milliseconds))
+        } elseif ([DateTimeOffset]::TryParse([string]$timestamp, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$value)) {
             $parsed.Add($value)
         }
     }
@@ -1759,17 +1906,19 @@ function Get-OpenCodePreflight {
     $profile = $Inputs.Profile
     $run = $Inputs.Run
     $platform = Get-PlatformName
-    $commandInfo = Resolve-ExternalCommand -Name 'opencode'
+    $commandInfo = Resolve-OpenCodeCommand
     $sandboxInfo = if ($platform -eq 'linux') { Resolve-SandboxCommand -Name 'bwrap' } elseif ($platform -eq 'macos') { Resolve-SandboxCommand -Name 'sandbox-exec' } else { $null }
     $versionObservation = $null
     $help = $null
     $debugHelp = $null
     $debugConfig = $null
+    $sessionHelp = $null
     $runtimeHomeObservation = $null
     $homeIsolationObservation = $null
     $policyObservation = $null
     $debugConfigObservation = $null
     $openCodeEnvironment = $null
+    $v2 = $false
     $continuationCapability = [pscustomobject]@{
         Available = $false
         Flag = $null
@@ -1818,17 +1967,17 @@ function Get-OpenCodePreflight {
     } else {
         $checks.Add((New-PreflightCheck -Name 'harness_executable' -Status passed -Detail $commandInfo.Source))
         try {
-            # Build the exact child environment once. Every model-free probe
-            # and every later OpenCode turn uses this same isolation policy.
-            $openCodeEnvironment = New-OpenCodeEnvironment -Inputs $Inputs -WithoutAuthentication
-            $versionObservation = Get-ExternalCommandVersion -CommandInfo $commandInfo -WorkingDirectory $run.WorkingDirectoryPath -Environment $openCodeEnvironment -TimeoutSeconds 30
+            $versionEnvironment = New-RunnerEnvironment -Run $run
+            $versionObservation = Get-ExternalCommandVersion -CommandInfo $commandInfo -WorkingDirectory $run.WorkingDirectoryPath -Environment $versionEnvironment -TimeoutSeconds 30
             if (-not $versionObservation.Available) {
                 $reasons.Add('The OpenCode CLI did not expose an exact observable version through --version.')
                 $checks.Add((New-PreflightCheck -Name 'harness_version' -Status unavailable -Detail 'opencode --version did not return a usable version string.'))
             } else {
                 $checks.Add((New-PreflightCheck -Name 'harness_version' -Status passed -Detail ([string]$versionObservation.Version)))
             }
-            $runtimeHomeObservation = Get-OpenCodeRuntimeHomeObservation -CommandInfo $commandInfo -Inputs $Inputs -Environment $openCodeEnvironment
+            $v2 = Test-OpenCodeV2Version -Version ([string]$versionObservation.Version)
+            $openCodeEnvironment = New-OpenCodeEnvironment -Inputs $Inputs -WithoutAuthentication -V2:$v2
+            $runtimeHomeObservation = Get-OpenCodeRuntimeHomeObservation -CommandInfo $commandInfo -Inputs $Inputs -Environment $openCodeEnvironment -V2:$v2
             $homeIsolationObservation = Get-OpenCodeHomeIsolationObservation -Inputs $Inputs -Environment $openCodeEnvironment -RuntimeHome $runtimeHomeObservation
             if ([bool]$homeIsolationObservation.Valid) {
                 $checks.Add((New-PreflightCheck -Name 'effective_home' -Status passed -Detail ("Node/OpenCode resolved home '{0}' from the isolated child environment." -f $homeIsolationObservation.RuntimeHome)))
@@ -1853,16 +2002,23 @@ function Get-OpenCodePreflight {
                 }
             } else {
                 $helpText = [string]::Join("`n", @($help.Stdout, $help.Stderr))
-                foreach ($flag in @('--format', '--dir', '--model', '--auto')) {
+                $requiredFlags = if ($v2) { @('--format', '--standalone', '--model', '--auto', '--title') } else { @('--format', '--dir', '--model', '--auto') }
+                foreach ($flag in $requiredFlags) {
                     if ($helpText -notmatch [regex]::Escape($flag)) {
                         $reasons.Add("The installed OpenCode CLI does not advertise required flag '$flag'.")
                     }
                 }
-                if (-not [string]::IsNullOrWhiteSpace([string]$profile.ReasoningEffort) -and $helpText -notmatch [regex]::Escape('--variant')) {
+                if ($v2) {
+                    $sessionHelp = Invoke-OpenCodeCli -CommandInfo $commandInfo -Arguments @('session', '--help') -Inputs $Inputs -Environment $openCodeEnvironment -TimeoutSeconds 30
+                    if ($sessionHelp.TimedOut -or $sessionHelp.ExitCode -ne 0 -or $sessionHelp.Stdout -notmatch '(?im)^\s*export\s+') {
+                        $reasons.Add('OpenCode v2 must expose session export for terminal model and prompt verification.')
+                    }
+                }
+                if (-not $v2 -and -not [string]::IsNullOrWhiteSpace([string]$profile.ReasoningEffort) -and $helpText -notmatch [regex]::Escape('--variant')) {
                     $reasons.Add("execution-profile.json requests reasoning_effort '$($profile.ReasoningEffort)', but the installed OpenCode CLI does not advertise --variant.")
                 }
                 $visiblePlatform = if ($platform -eq 'linux' -and $null -ne $sandboxInfo) { 'linux' } else { $platform }
-                $constructed = New-OpenCodeCliArguments -Inputs $Inputs -VisiblePlatform $visiblePlatform
+                $constructed = New-OpenCodeCliArguments -Inputs $Inputs -VisiblePlatform $visiblePlatform -V2:$v2
                 foreach ($forbidden in @('--pure', '--continue', '--session')) {
                     if (@($constructed) -contains $forbidden) { $reasons.Add("The constructed OpenCode invocation must not use session or project-suppression option '$forbidden'.") }
                 }
@@ -1870,14 +2026,16 @@ function Get-OpenCodePreflight {
                 $debugHelpText = [string]::Join("`n", @($debugHelp.Stdout, $debugHelp.Stderr))
                 $debugConfigAdvertised = -not $debugHelp.TimedOut -and $debugHelp.ExitCode -eq 0 -and $debugHelpText -match '(?i)(^|\s)config(\s|$)'
                 if ($debugConfigAdvertised) {
-                    $debugConfig = Get-OpenCodeDebugConfigResult -CommandInfo $commandInfo -Inputs $Inputs -Environment $openCodeEnvironment
-                    $debugConfigObservation = Get-OpenCodeDebugConfigObservation -DebugResult $debugConfig -Inputs $Inputs
+                    $debugConfig = Get-OpenCodeDebugConfigResult -CommandInfo $commandInfo -Inputs $Inputs -Environment $openCodeEnvironment -V2:$v2
+                    $debugConfigObservation = Get-OpenCodeDebugConfigObservation -DebugResult $debugConfig -Inputs $Inputs -V2:$v2
                     if (-not [bool]$debugConfigObservation.available -or -not [bool]$debugConfigObservation.permission_match) {
                         $checks.Add((New-PreflightCheck -Name 'skill_permission_debug' -Status failed -Detail ([string]$debugConfigObservation.reason)))
                         $reasons.Add('Installed OpenCode advertises debug config, but its effective permission.skill policy was not proven: ' + [string]$debugConfigObservation.reason)
                     } else {
                         $checks.Add((New-PreflightCheck -Name 'skill_permission_debug' -Status passed -Detail 'Installed OpenCode debug config reports the exact permission.skill policy for this arm.'))
                     }
+                } elseif ($v2) {
+                    $reasons.Add('OpenCode v2 must expose the isolated configuration and permission rules through debug config.')
                 } else {
                     $checks.Add((New-PreflightCheck -Name 'skill_permission_debug' -Status not_applicable -Detail 'Installed OpenCode does not advertise a model-free debug config command; filesystem/home isolation remains authoritative.'))
                 }
@@ -1885,10 +2043,10 @@ function Get-OpenCodePreflight {
                     $checks.Add((New-PreflightCheck -Name 'harness_contract' -Status passed -Detail 'OpenCode run advertises noninteractive, model, directory, and structured-output controls; the adapter intentionally does not use --pure.'))
                 }
                 if ($null -ne $run.Interaction) {
-                    $continuationProbe = Get-OpenCodeContinuationCapability -HelpText $helpText
+                    $continuationProbe = Get-OpenCodeContinuationCapability -HelpText $helpText -V2:$v2
                     $continuationCapability = $continuationProbe
                     if ([bool]$continuationProbe.Available) {
-                        $checks.Add((New-PreflightCheck -Name 'scripted_multi_turn_same_session' -Status passed -Detail ("OpenCode run --help proves explicit exact-session continuation through {0} {1}; resumed invocations retain --format json, --model, --dir, --auto, and the isolated environment." -f $continuationProbe.Flag, $continuationProbe.Parameter)))
+                        $checks.Add((New-PreflightCheck -Name 'scripted_multi_turn_same_session' -Status passed -Detail ("OpenCode run --help proves explicit continuation through {0} {1}; resumed invocations retain the model, isolated location, and environment." -f $continuationProbe.Flag, $continuationProbe.Parameter)))
                     } else {
                         $checks.Add((New-PreflightCheck -Name 'scripted_multi_turn_same_session' -Status failed -Detail $continuationCapability.Reason))
                         $reasons.Add('scripted_multi_turn_same_session is incompatible: ' + $continuationCapability.Reason)
@@ -1996,6 +2154,10 @@ function Get-OpenCodePreflight {
         $preflightTiming.debug_config_probe_duration_seconds = [double]$debugConfig.DurationSeconds
         $preflightTiming.probe_count++
     }
+    if ($null -ne $sessionHelp) {
+        $preflightTiming.session_help_probe_duration_seconds = [double]$sessionHelp.DurationSeconds
+        $preflightTiming.probe_count++
+    }
     $document.timing = $preflightTiming
     $document.protocol_observations = [ordered]@{
         effective_home = [ordered]@{
@@ -2046,7 +2208,7 @@ function Get-OpenCodePreflight {
 }
 
 function New-OpenCodeEnvironment {
-    param([Parameter(Mandatory = $true)][object]$Inputs, [switch]$WithoutAuthentication)
+    param([Parameter(Mandatory = $true)][object]$Inputs, [switch]$WithoutAuthentication, [switch]$V2)
 
     # OpenCode 1.18.x resolves its native global config and skills below
     # XDG_CONFIG_HOME/opencode. Keep that root inside the physical per-run
@@ -2060,10 +2222,26 @@ function New-OpenCodeEnvironment {
     }
     New-Item -ItemType Directory -Path $configDirectory -Force | Out-Null
     $configPath = Join-Path $configDirectory 'opencode.json'
-    $skillPermission = Get-OpenCodeSkillPermissionPolicy -Inputs $Inputs
-    $config = [ordered]@{
-        '$schema' = 'https://opencode.ai/config.json'
-        permission = [ordered]@{ skill = $skillPermission }
+    $config = [ordered]@{ '$schema' = 'https://opencode.ai/config.json' }
+    # Both arms get identical web tool access. A non-interactive run cancels
+    # any prompt, so web search and web fetch are allowed outright, and v2
+    # pre-selects the web search provider ('random', the value OpenCode stores
+    # when a user answers its "Web Search" provider form with Allow).
+    if ($V2) {
+        $config.permissions = @(
+            @{ action = 'skill'; resource = '*'; effect = 'deny' }
+            if ($Inputs.Run.CandidateSkillExposed) {
+                @{ action = 'skill'; resource = (Get-OpenCodeCandidateSkillName -Run $Inputs.Run); effect = 'allow' }
+            }
+            @{ action = 'subagent'; resource = '*'; effect = 'deny' }
+            @{ action = 'websearch'; resource = '*'; effect = 'allow' }
+            @{ action = 'webfetch'; resource = '*'; effect = 'allow' }
+        )
+        $config.websearch = @{ provider = 'random' }
+        $config.agents = @{ title = @{ disabled = $true } }
+        $config.compaction = @{ auto = $false }
+    } else {
+        $config.permission = [ordered]@{ skill = (Get-OpenCodeSkillPermissionPolicy -Inputs $Inputs); websearch = 'allow'; webfetch = 'allow' }
     }
     Write-RunnerJsonFile -Path $configPath -Value $config -Depth 20
     $modelProvider = Get-OpenCodeModelProvider -Model ([string]$Inputs.Profile.Model)
@@ -2168,6 +2346,17 @@ function Add-OpenCodeNullableInt64 {
     return ([int64]$Current + [int64]$Value)
 }
 
+function Get-OpenCodeTokenCounter {
+    param([Parameter(Mandatory)][object]$Tokens, [Parameter(Mandatory)][string]$Name)
+
+    $value = Get-JsonProperty -Object $Tokens -Name $Name -Default $null
+    if ($null -eq $value -and $Name -in @('cache_read', 'cache_write')) {
+        $cache = Get-JsonProperty -Object $Tokens -Name 'cache' -Default $null
+        $value = Get-JsonProperty -Object $cache -Name ($Name.Substring('cache_'.Length)) -Default $null
+    }
+    return $value
+}
+
 function Read-OpenCodeScriptedTurn {
     param(
         [Parameter(Mandatory = $true)][object]$Parsed,
@@ -2213,7 +2402,7 @@ function Read-OpenCodeScriptedTurn {
                 $tokens = Get-JsonProperty -Object $part -Name 'tokens' -Default (Get-JsonProperty -Object $event -Name 'tokens' -Default $null)
                 if ($null -ne $tokens) {
                     foreach ($name in @('input', 'output', 'reasoning', 'cache_read', 'cache_write')) {
-                        $value = Get-JsonProperty -Object $tokens -Name $name -Default $null
+                        $value = Get-OpenCodeTokenCounter -Tokens $tokens -Name $name
                         if ($null -ne $value) { $usageBuckets[$name] = Add-OpenCodeNullableInt64 -Current (Get-JsonProperty -Object $usageBuckets -Name $name -Default $null) -Value $value }
                     }
                 }
@@ -2321,6 +2510,7 @@ function Invoke-OpenCodeExecute {
     $executionDescriptor = [ordered]@{}
     foreach ($key in $descriptor.Keys) { $executionDescriptor[$key] = $descriptor[$key] }
     $executionDescriptor.harness = $preflight.harness
+    $v2 = Test-OpenCodeV2Version -Version ([string]$preflight.harness.version)
     if ($preflight.status -ne 'compatible') {
         $finished = [DateTime]::UtcNow
         return New-ExecutionResult -Descriptor $executionDescriptor -Profile $Inputs.Profile -Run $Inputs.Run -Status incompatible -FinalResponseReason 'preflight_incompatible' -StartedUtc $started.ToString('o') -FinishedUtc $finished.ToString('o') -DurationSeconds ($finished - $started).TotalSeconds -Failure (New-ExecutionFailure -Code 'incompatible' -Message ([string]::Join('; ', @($preflight.reasons)))) -SessionId $sessionId -IsolationCapabilities ([ordered]@{}) -IsolationMechanisms @('preflight-only') -Evidence ([ordered]@{ preflight = $preflight; preflight_source = $preflightSource; resume = $false }) -AttemptCount 1
@@ -2337,15 +2527,15 @@ function Invoke-OpenCodeExecute {
     $projection = $null
     $singleResult = $null
     try {
-    $commandInfo = Resolve-ExternalCommand -Name 'opencode'
+    $commandInfo = Resolve-OpenCodeCommand
     $projection = New-OpenCodeExecutionProjection -Inputs $Inputs
     $executionInputs = $projection.Inputs
     $readiness = @(Invoke-OpenCodeReadiness -Inputs $executionInputs -CommandInfo $commandInfo)
     if (@($readiness | Where-Object status -ne 'ready').Count -gt 0) {
         return New-EvalReadinessFailureResult -Descriptor $executionDescriptor -Inputs $Inputs -Readiness $readiness -SessionId $sessionId -Started $started
     }
-    $environment = New-OpenCodeEnvironment -Inputs $executionInputs
-    $runtimeHomeObservation = Get-OpenCodeRuntimeHomeObservation -CommandInfo $commandInfo -Inputs $executionInputs -Environment $environment
+    $environment = New-OpenCodeEnvironment -Inputs $executionInputs -V2:$v2
+    $runtimeHomeObservation = Get-OpenCodeRuntimeHomeObservation -CommandInfo $commandInfo -Inputs $executionInputs -Environment $environment -V2:$v2
     $homeIsolationObservation = Get-OpenCodeHomeIsolationObservation -Inputs $executionInputs -Environment $environment -RuntimeHome $runtimeHomeObservation
     $policyObservation = Get-OpenCodeSkillPolicyObservation -Inputs $executionInputs -Environment $environment
     $skillIsolationObservation = Get-OpenCodeSkillRootObservation -Inputs $executionInputs
@@ -2362,15 +2552,15 @@ function Invoke-OpenCodeExecute {
     $hardFilesystem = $null -ne $sandboxInfo -and $platform -in @('linux', 'macos')
     $visiblePlatform = if ($hardFilesystem) { $platform } elseif ($platform -eq 'linux') { 'unknown' } else { $platform }
     $model = [string]$Inputs.Profile.Model
-    $arguments = New-OpenCodeCliArguments -Inputs $executionInputs -VisiblePlatform $visiblePlatform
+    $arguments = New-OpenCodeCliArguments -Inputs $executionInputs -VisiblePlatform $visiblePlatform -V2:$v2
 
     if ($platform -eq 'linux' -and $hardFilesystem) {
         $sandboxArguments = Get-LinuxSandboxArguments -Inputs $executionInputs -CommandInfo $commandInfo -Environment $environment
-        $process = Invoke-RunnerProcess -FileName $sandboxInfo.FileName -ArgumentList (@($sandboxArguments) + @($arguments)) -WorkingDirectory $executionInputs.Run.WorkingDirectoryPath -Environment $environment -InputBytes $executionInputs.Run.PromptBytes -TimeoutSeconds $Inputs.Profile.TimeoutSeconds -ProgressContext (Get-RunnerModelProgressContext -Runner 'opencode' -Phase 'opencode-cli')
+        $process = Invoke-RunnerProcess -Utf8Output -FileName $sandboxInfo.FileName -ArgumentList (@($sandboxArguments) + @($arguments)) -WorkingDirectory $executionInputs.Run.WorkingDirectoryPath -Environment $environment -InputBytes $executionInputs.Run.PromptBytes -TimeoutSeconds $Inputs.Profile.TimeoutSeconds -ProgressContext (Get-RunnerModelProgressContext -Runner 'opencode' -Phase 'opencode-cli')
     } elseif ($platform -eq 'macos' -and $hardFilesystem) {
         $sandboxProfile = New-MacosSandboxProfile -Inputs $executionInputs -CommandInfo $commandInfo
         $sandboxArguments = @('-f', $sandboxProfile, '--', $commandInfo.FileName) + @($commandInfo.Prefix) + $arguments
-        $process = Invoke-RunnerProcess -FileName $sandboxInfo.FileName -ArgumentList $sandboxArguments -WorkingDirectory $executionInputs.Run.WorkingDirectoryPath -Environment $environment -InputBytes $executionInputs.Run.PromptBytes -TimeoutSeconds $Inputs.Profile.TimeoutSeconds -ProgressContext (Get-RunnerModelProgressContext -Runner 'opencode' -Phase 'opencode-cli')
+        $process = Invoke-RunnerProcess -Utf8Output -FileName $sandboxInfo.FileName -ArgumentList $sandboxArguments -WorkingDirectory $executionInputs.Run.WorkingDirectoryPath -Environment $environment -InputBytes $executionInputs.Run.PromptBytes -TimeoutSeconds $Inputs.Profile.TimeoutSeconds -ProgressContext (Get-RunnerModelProgressContext -Runner 'opencode' -Phase 'opencode-cli')
     } else {
         $process = Invoke-OpenCodeCli -CommandInfo $commandInfo -Arguments $arguments -Inputs $executionInputs -Environment $environment -InputBytes $executionInputs.Run.PromptBytes -TimeoutSeconds $Inputs.Profile.TimeoutSeconds
     }
@@ -2422,7 +2612,7 @@ function Invoke-OpenCodeExecute {
                 $tokens = Get-JsonProperty -Object $part -Name 'tokens' -Default (Get-JsonProperty -Object $event -Name 'tokens' -Default $null)
                 if ($null -ne $tokens) {
                     foreach ($name in @('input', 'output', 'reasoning', 'cache_read', 'cache_write')) {
-                        $value = Get-JsonProperty -Object $tokens -Name $name -Default $null
+                        $value = Get-OpenCodeTokenCounter -Tokens $tokens -Name $name
                         if ($null -ne $value) { $usageBuckets[$name] = $value }
                     }
                 }
@@ -2452,6 +2642,18 @@ function Invoke-OpenCodeExecute {
     $reason = $null
     $failure = $null
     $exitStatus = if ($process.TimedOut) { $null } else { [Nullable[int]]$process.ExitCode }
+    $exportFailure = $null
+    $exportArtifact = $null
+    if ($v2 -and -not $process.TimedOut -and $process.ExitCode -eq 0 -and $null -eq $failureMessage -and @($parsed.Errors).Count -eq 0 -and $terminalEventObserved -and $exactSessionId) {
+        try {
+            $export = Read-OpenCodeV2SessionEvidence -Inputs $executionInputs -CommandInfo $commandInfo -Environment $environment -Platform $platform -SandboxInfo $sandboxInfo -SessionId $exactSessionId -Prompt ([Text.Encoding]::UTF8.GetString($executionInputs.Run.PromptBytes)) -Turn 1
+            $exportArtifact = Write-OpenCodeCapture -RunData $Inputs -RelativePath 'evidence/opencode-session.json' -Text $export.Json
+            $artifacts.Add($exportArtifact)
+            if ($observedModels -notcontains $export.Model) { $observedModels.Add($export.Model) }
+        } catch {
+            $exportFailure = $_.Exception.Message
+        }
+    }
     if ($process.TimedOut) {
         $status = 'timed_out'; $reason = 'opencode_timeout'; $failure = New-ExecutionFailure -Code 'timed_out' -Message 'OpenCode did not finish before timeout_seconds.'
     } elseif ($process.ExitCode -ne 0 -or $null -ne $failureMessage) {
@@ -2464,6 +2666,8 @@ function Invoke-OpenCodeExecute {
         $status = 'incompatible'; $reason = 'native_interaction_incompatible'; $failure = New-ExecutionFailure -Code 'native_interaction_incompatible' -Message "OpenCode single-turn execution reported a model different from the requested model '$($Inputs.Profile.Model)'."
     } elseif (-not [bool]$terminalEventObserved) {
         $status = 'incompatible'; $reason = 'native_interaction_incompatible'; $failure = New-ExecutionFailure -Code 'native_interaction_incompatible' -Message 'OpenCode single-turn execution did not emit a terminal structured event.'
+    } elseif ($v2 -and -not $exportArtifact) {
+        $status = 'incompatible'; $reason = 'native_interaction_incompatible'; $failure = New-ExecutionFailure -Code 'native_interaction_incompatible' -Message $exportFailure
     } elseif ([string]::IsNullOrWhiteSpace($finalText)) {
         $reason = 'opencode_did_not_return_final_response'; $warnings.Add('OpenCode exited successfully without a text response.')
     }
@@ -2476,6 +2680,7 @@ function Invoke-OpenCodeExecute {
     $capabilities = Get-OpenCodeCapabilityMap -Inputs $Inputs -HardFilesystemConfinement $hardFilesystem
     $mechanisms = [System.Collections.Generic.List[string]]::new()
     foreach ($mechanism in @('opencode run --format json', '--auto', 'isolated OPENCODE_CONFIG_DIR', 'isolated OPENCODE_CONFIG', 'isolated HOME/XDG roots', 'repository-owned project configuration preserved', 'prompt on stdin', 'no session continuation')) { $mechanisms.Add($mechanism) }
+    if ($v2) { $mechanisms.Add('private standalone server and native session export') }
     if ($hardFilesystem) { $mechanisms.Add("external $($sandboxInfo.Source) filesystem sandbox") } else { $mechanisms.Add('pragmatic process/environment isolation without hard filesystem confinement'); $warnings.Add('Hard filesystem confinement was unavailable; the completed arm is reported as pragmatic isolation.') }
     $sandboxEvidence = if (-not $hardFilesystem) { 'unavailable' } elseif ($platform -eq 'linux') { 'bwrap' } else { 'sandbox-exec' }
     $modelProvider = Get-OpenCodeModelProvider -Model ([string]$Inputs.Profile.Model)
@@ -2566,6 +2771,10 @@ function Invoke-OpenCodeExecute {
     }
     if ($null -ne $eventTiming) {
         $evidence.timing.turns[0].event_timing = $eventTiming
+    }
+    if ($exportArtifact) {
+        $evidence.session_export = $exportArtifact.path
+        $evidence.observed_variant = $export.Variant
     }
     if ($readiness.Count -gt 0) { $evidence.readiness = $readiness }
     $singleResult = New-ExecutionResult -Descriptor $executionDescriptor -Profile $Inputs.Profile -Run $Inputs.Run -Status $status -FinalResponse $finalText -FinalResponseReason $reason -StartedUtc $process.StartedUtc.ToString('o') -FinishedUtc $process.FinishedUtc.ToString('o') -DurationSeconds $process.DurationSeconds -ExitStatus $exitStatus -Failure $failure -SessionId $sessionId -IsolationCapabilities $capabilities -IsolationMechanisms @($mechanisms) -ResolvedConfiguration ([ordered]@{ status = 'accepted_request'; reason = 'OpenCode accepted the requested runner-native model selector and configuration but did not expose concrete backend resolution.'; observations = [ordered]@{ model = $Inputs.Profile.Model; reasoning_effort = $Inputs.Profile.ReasoningEffort } }) -Telemetry $telemetry -Artifacts @($artifacts) -Warnings @($warnings) -Evidence $evidence -AttemptCount 1

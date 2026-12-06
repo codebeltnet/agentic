@@ -336,6 +336,29 @@ function Get-OpenCodeModels {
     if ($null -eq $command) {
         throw 'OpenCode CLI executable is not available on PATH.'
     }
+    $version = Invoke-JsonCommand -CommandInfo $command -Arguments @('--version')
+    if (Test-OpenCodeV2Version -Version $version.Stdout) {
+        if ($Refresh) { throw 'OpenCode v2 model discovery has no explicit refresh flag. Retry without -Refresh.' }
+        $list = Invoke-JsonCommand -CommandInfo $command -Arguments @('models') -TimeoutSeconds 60
+        $catalog = Invoke-JsonCommand -CommandInfo $command -Arguments @('api', 'model.list') -TimeoutSeconds 60
+        $bySelector = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+        foreach ($model in @(($catalog.Stdout | ConvertFrom-Json).data)) {
+            $bySelector["$($model.providerID)/$($model.id)"] = $model
+        }
+        foreach ($line in ($list.Stdout -split "`r?`n")) {
+            $selector = $line.Trim()
+            if ($selector -cnotmatch '^[^\s/#]+/[^\s#]+$') { continue }
+            $model = if ($bySelector.ContainsKey($selector)) { $bySelector[$selector] } else { @{ id = $selector } }
+            ConvertTo-ModelChoice -Model $model -RunnerName 'opencode' -Source 'opencode models and api model.list' -ExplicitSelector $selector
+            foreach ($variant in @(Get-JsonProperty -Object $model -Name 'variants' -Default @())) {
+                $variantId = [string](Get-JsonProperty -Object $variant -Name 'id' -Default '')
+                if ($variantId -and "$selector#$variantId" -ceq $RequireModel) {
+                    ConvertTo-ModelChoice -Model $model -RunnerName 'opencode' -Source 'opencode api model.list variant' -ExplicitSelector $RequireModel
+                }
+            }
+        }
+        return
+    }
     $arguments = @('models', '--verbose')
     if ($Refresh) { $arguments += '--refresh' }
     $result = Invoke-JsonCommand -CommandInfo $command -Arguments $arguments -TimeoutSeconds 180

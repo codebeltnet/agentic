@@ -2544,6 +2544,18 @@ Add-ValidationResult -Results $results -Name 'Skill evaluation prepares portable
         [System.IO.File]::WriteAllText($fakeOpenCodePath, (@'
 $argumentsPath = Join-Path $PSScriptRoot 'arguments.txt'
 [System.IO.File]::WriteAllText($argumentsPath, [string]::Join("`n", [string[]]$args), [System.Text.UTF8Encoding]::new($false))
+if ($args -contains '--version') {
+    if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'v2')) { 'opencode v2.4.5' } else { '1.18.2' }
+    exit 0
+}
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'v2')) {
+    switch ($args -join ' ') {
+        'models' { 'opencode/free-model'; 'provider/Paid.Model'; 'provider/Unlisted_Model' }
+        'api model.list' { '{"data":[{"id":"free-model","providerID":"opencode","name":"Free model","cost":[{"input":0,"output":0}],"variants":[{"id":"high"}]},{"id":"Paid.Model","providerID":"provider","name":"Paid model","cost":[{"input":1,"output":2}]}]}' }
+        default { throw "Unexpected OpenCode v2 discovery command: $args" }
+    }
+    exit 0
+}
 @(
     'provider-free/free-model'
     '{"display_name":"Free Provider Model","availability":"free","operation":"language"}'
@@ -2575,6 +2587,15 @@ $argumentsPath = Join-Path $PSScriptRoot 'arguments.txt'
             $refreshArguments = [System.IO.File]::ReadAllLines((Join-Path $fakeOpenCodeDirectory 'arguments.txt'))
             if ([string]::Join('|', [string[]]$refreshArguments) -ne 'models|--verbose|--refresh') {
                 throw "OpenCode -Refresh must add '--refresh' only when explicitly requested; observed '$([string]::Join(' ', [string[]]$refreshArguments))'."
+            }
+            [IO.File]::WriteAllText((Join-Path $fakeOpenCodeDirectory 'v2'), '')
+            $v2Output = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner opencode -RequireModel 'opencode/free-model#high' 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "OpenCode v2 fake CLI discovery failed: $($v2Output -join [Environment]::NewLine)" }
+            $v2Catalog = ($v2Output -join [Environment]::NewLine) | ConvertFrom-Json
+            $availability = @{}
+            foreach ($model in $v2Catalog.models) { $availability[[string]$model.id] = [string]$model.availability }
+            if ($availability['opencode/free-model#high'] -ne 'free' -or $availability['provider/Paid.Model'] -ne 'paid' -or $availability['provider/Unlisted_Model'] -ne 'unknown') {
+                throw 'OpenCode v2 discovery must preserve selectors and verified cost data, including an explicit variant and models missing from the metadata snapshot.'
             }
         } finally {
             [Environment]::SetEnvironmentVariable('PATH', $originalPath, 'Process')

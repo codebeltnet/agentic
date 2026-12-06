@@ -2147,7 +2147,8 @@ function Invoke-RunnerProcess {
         [int]$TimeoutSeconds = 900,
         [int]$TimeoutMilliseconds = 0,
         [hashtable]$ProgressContext = $null,
-        [switch]$OwnWindowsProcessTree
+        [switch]$OwnWindowsProcessTree,
+        [switch]$Utf8Output
     )
 
     $start = [DateTime]::UtcNow
@@ -2159,6 +2160,10 @@ function Invoke-RunnerProcess {
     $startInfo.RedirectStandardInput = $true
     $startInfo.RedirectStandardOutput = $true
     $startInfo.RedirectStandardError = $true
+    if ($Utf8Output) {
+        $startInfo.StandardOutputEncoding = [Text.Encoding]::UTF8
+        $startInfo.StandardErrorEncoding = [Text.Encoding]::UTF8
+    }
     foreach ($argument in @($ArgumentList)) {
         [void]$startInfo.ArgumentList.Add([string]$argument)
     }
@@ -2398,6 +2403,12 @@ function Invoke-RunnerProcess {
             if ($null -ne $disposable) { try { $disposable.Dispose() } catch { } }
         }
     }
+}
+
+function Test-OpenCodeV2Version {
+    param([string]$Version)
+
+    return $Version.Trim() -match '^(?:opencode\s+)?v?2\.\d+\.\d+(?:[-+][\w.-]+)?$'
 }
 
 function Get-ProviderAuthenticationVariables {

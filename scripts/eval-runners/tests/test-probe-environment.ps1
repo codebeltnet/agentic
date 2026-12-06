@@ -268,6 +268,35 @@ $version = Get-ExternalCommandVersion -CommandInfo $pwshInfo
     Assert-Equal 'deny' ([string]$withConfig.permission.skill.'*') 'with_skill eval config must deny all skills by default'
     Assert-Equal 'allow' ([string]$withConfig.permission.skill.'dotnet-strong-name-signing') 'with_skill eval config must allow only the prepared candidate'
 
+    # Both arms get identical web tool access, so a non-interactive run never
+    # stops on a web search or web fetch prompt, while the skill policy is
+    # unchanged and still verified by the policy observation.
+    foreach ($arm in @(@{ Name = 'without_skill'; Inputs = $inputsWithout; Skill = '"deny"' }, @{ Name = 'with_skill'; Inputs = $inputsWith; Skill = '{"*":"deny","dotnet-strong-name-signing":"allow"}' })) {
+        $v1Environment = New-OpenCodeEnvironment -Inputs $arm.Inputs
+        $v1Config = [System.IO.File]::ReadAllText([string]$v1Environment['OPENCODE_CONFIG'], [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+        Assert-Equal 'skill,websearch,webfetch' ([string]::Join(',', @($v1Config.permission.PSObject.Properties.Name))) "$($arm.Name) v1 permission holds only skill, websearch and webfetch"
+        Assert-Equal $arm.Skill ($v1Config.permission.skill | ConvertTo-Json -Compress) "$($arm.Name) v1 permission.skill is unchanged"
+        Assert-Equal 'allow' ([string]$v1Config.permission.websearch) "$($arm.Name) v1 config allows web search"
+        Assert-Equal 'allow' ([string]$v1Config.permission.webfetch) "$($arm.Name) v1 config allows web fetch"
+        $v1Policy = Get-OpenCodeSkillPolicyObservation -Inputs $arm.Inputs -Environment $v1Environment
+        Assert-True ([bool]$v1Policy.permission_match) "$($arm.Name) v1 skill policy observation still matches: $($v1Policy.reason)"
+        $v1Debug = Get-OpenCodeDebugConfigObservation -Inputs $arm.Inputs -DebugResult ([pscustomobject]@{ TimedOut = $false; ExitCode = 0; Stdout = ($v1Config | ConvertTo-Json -Depth 20); Stderr = '' })
+        Assert-True ([bool]$v1Debug.permission_match) "$($arm.Name) v1 debug config observation still matches: $($v1Debug.reason)"
+
+        $v2Environment = New-OpenCodeEnvironment -Inputs $arm.Inputs -V2
+        $v2Config = [System.IO.File]::ReadAllText([string]$v2Environment['OPENCODE_CONFIG'], [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+        $v2Rules = [string]::Join(';', @($v2Config.permissions | ForEach-Object { "$($_.action)|$($_.resource)|$($_.effect)" }))
+        $expectedSkillRules = if ($arm.Name -eq 'with_skill') { 'skill|*|deny;skill|dotnet-strong-name-signing|allow' } else { 'skill|*|deny' }
+        Assert-Equal "$expectedSkillRules;subagent|*|deny;websearch|*|allow;webfetch|*|allow" $v2Rules "$($arm.Name) v2 permissions keep the skill rules and allow web search and web fetch"
+        Assert-Equal 'random' ([string]$v2Config.websearch.provider) "$($arm.Name) v2 config pre-selects the web search provider so no provider form is asked"
+        $v2Policy = Get-OpenCodeSkillPolicyObservation -Inputs $arm.Inputs -Environment $v2Environment
+        Assert-True ([bool]$v2Policy.permission_match) "$($arm.Name) v2 skill policy observation still matches: $($v2Policy.reason)"
+        Assert-Equal $arm.Skill ($v2Policy.configured_permission_skill | ConvertTo-Json -Compress) "$($arm.Name) v2 extracted skill policy is unchanged"
+        $v2DebugText = ConvertTo-Json -InputObject @(@{ type = 'document'; path = [string]$v2Environment['OPENCODE_CONFIG']; info = @{ permissions = $v2Config.permissions } }) -Depth 10 -Compress
+        $v2Debug = Get-OpenCodeDebugConfigObservation -V2 -Inputs $arm.Inputs -DebugResult ([pscustomobject]@{ TimedOut = $false; ExitCode = 0; Stdout = $v2DebugText; Stderr = '' })
+        Assert-True ([bool]$v2Debug.permission_match) "$($arm.Name) v2 debug config observation still matches: $($v2Debug.reason)"
+    }
+
     & (Join-Path $PSScriptRoot 'test-eval-readiness.ps1')
     Write-Output 'Probe environment regression: PASS'
 } finally {

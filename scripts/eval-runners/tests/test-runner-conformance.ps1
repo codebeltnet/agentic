@@ -260,6 +260,58 @@ $fakeHomeFixture = Test-FixtureMarker -Name 'opencode-fake-home'
 $noSessionFirstFixture = Test-FixtureMarker -Name 'scripted-no-session-first'
 $noTerminalFirstFixture = Test-FixtureMarker -Name 'scripted-no-terminal-first'
 $mismatchSessionFixture = Test-FixtureMarker -Name 'scripted-session-mismatch'
+if ($harness -eq 'opencode' -and ((Test-FixtureMarker -Name 'opencode-v2-fixture') -or (Test-FixtureMarker -Name 'opencode-v2-wrong-model'))) {
+    $currentDirectory = (Get-Location).Path
+    $sessionId = 'recorded-opencode-v2-session'
+    $sessionPath = Join-Path $fixtureHome 'opencode-v2-session.json'
+    if ($arguments -contains '--version') { Write-Output 'opencode v2.4.5'; exit 0 }
+    if ($arguments -contains '--help') {
+        if ($arguments -contains 'debug') { Write-Output '  config   List configuration sources' }
+        elseif ($arguments -contains 'session') { Write-Output '  export   Export session data as JSON' }
+        else { Write-Output "--format choice`n--standalone`n--model string`n--auto`n--title string`n--session, -s string    Session ID to continue, or to create if it does not exist" }
+        exit 0
+    }
+    if ($arguments -contains 'paths') {
+        foreach ($name in @('home', 'data', 'cache', 'config', 'state', 'db')) {
+            $path = if ($name -eq 'home') { $fixtureHome } else { Join-Path $fixtureHome $name }
+            Write-Output "$name $path"
+        }
+        exit 0
+    }
+    if ($arguments -notcontains '--standalone') { throw 'Recorded OpenCode v2 requires a private server.' }
+    if ($arguments -contains 'config') {
+        $config = Get-Content -LiteralPath $env:OPENCODE_CONFIG -Raw | ConvertFrom-Json -AsHashtable
+        if (-not $config.permissions -or -not $config.agents.title.disabled -or $config.compaction.auto) { throw 'Recorded OpenCode v2 requires native skill permissions and disables auxiliary model turns.' }
+        ConvertTo-Json -InputObject @(@{ type = 'document'; path = $env:OPENCODE_CONFIG; info = @{ permissions = $config.permissions } }) -Depth 10 -Compress
+        exit 0
+    }
+    if ($arguments -contains 'export') {
+        if ($arguments[-1] -cne $sessionId) { throw 'Recorded OpenCode v2 export was not addressed to the exact session.' }
+        $jsonBytes = [IO.File]::ReadAllBytes($sessionPath)
+        [Console]::OpenStandardOutput().Write($jsonBytes, 0, $jsonBytes.Length)
+        exit 0
+    }
+    if ($arguments -contains '--dir' -or $arguments -contains '--variant' -or $arguments -notcontains '--title') { throw 'Recorded OpenCode v2 received v1 flags or omitted the explicit title.' }
+    $modelIndex = [Array]::IndexOf($arguments, '--model')
+    $modelSelector = [string]$arguments[$modelIndex + 1]
+    if ($modelSelector -cne 'opencode/muse-spark-1.2-contributor-free#medium') { throw "Unexpected OpenCode v2 model selector '$modelSelector'." }
+    $stdin = [Console]::OpenStandardInput()
+    $reader = [IO.StreamReader]::new($stdin, [Text.UTF8Encoding]::new($false))
+    $message = $reader.ReadToEnd()
+    $model = @{ providerID = 'opencode'; id = 'muse-spark-1.2-contributor-free'; variant = 'medium' }
+    if (Test-FixtureMarker -Name 'opencode-v2-wrong-model') { $model.variant = 'low' }
+    $messages = @()
+    if ($arguments -contains '--session') {
+        if ($arguments[-1] -cne $sessionId) { throw 'Recorded OpenCode v2 continuation used the wrong session.' }
+        $messages = @((Get-Content -LiteralPath $sessionPath -Raw | ConvertFrom-Json).messages)
+    }
+    $messages += @(@{ type = 'user'; text = $message }, @{ type = 'assistant'; model = $model })
+    $session = @{ info = @{ id = $sessionId; outcome = 'succeeded'; model = $model; location = @{ directory = $currentDirectory } }; messages = $messages }
+    [IO.File]::WriteAllText($sessionPath, ($session | ConvertTo-Json -Depth 10 -Compress), [Text.UTF8Encoding]::new($false))
+    @{ type = 'text'; sessionID = $sessionId; timestamp = 1796508805692; part = @{ text = 'fixture v2 response' } } | ConvertTo-Json -Depth 4 -Compress
+    @{ type = 'step_finish'; sessionID = $sessionId; timestamp = 1796508805694; part = @{ tokens = @{ input = 12; output = 4; reasoning = 0; cache = @{ read = 2; write = 1 } } } } | ConvertTo-Json -Depth 5 -Compress
+    exit 0
+}
 if ($arguments -contains '--version') {
     $version = switch ($harness) { 'codex' { 'recorded-codex 9.1' } 'opencode' { 'recorded-opencode 9.2' }  default { 'recorded-unknown 9.3' } }
     if ($timingFixture) { Start-Sleep -Milliseconds 20 }
@@ -1522,6 +1574,29 @@ if ($harness -eq 'codex') {
         }
     }
     if ($Suite -in @('All', 'OpenCode')) {
+    $v2RunnerPath = Join-Path $repoRoot 'scripts/eval-runners/opencode/runner.ps1'
+    $v2InputRoot = Join-Path $recordedRoot 'opencode-v2-inputs'
+    $v2SingleInput = New-TestRun -IterationDirectory (Join-Path $v2InputRoot 'single') -Configuration without_skill
+    $v2ScriptedInput = New-TestRun -IterationDirectory (Join-Path $v2InputRoot 'scripted') -Configuration with_skill -Interaction $scriptedInteraction
+    Add-TestInteractionSources -TestRun $v2ScriptedInput
+    $v2ScenarioBatch = Invoke-AdapterScenarioBatch -RunnerPath $v2RunnerPath -ProfilePath $recordedProfiles['opencode'] -Root $recordedRoot -Scenarios @(
+        [pscustomobject]@{ Name = 'opencode-v2-single'; Run = $v2SingleInput; Marker = 'opencode-v2-fixture' },
+        [pscustomobject]@{ Name = 'opencode-v2-scripted'; Run = $v2ScriptedInput; Marker = 'opencode-v2-fixture' },
+        [pscustomobject]@{ Name = 'opencode-v2-wrong-variant'; Run = $v2ScriptedInput; Marker = 'opencode-v2-wrong-model' }
+    )
+    $v2Single = $v2ScenarioBatch.Results['opencode-v2-single']
+    Assert-Equal 'completed' $v2Single.status "OpenCode v2 completes with private process and native session export. $(Get-JsonProperty $v2Single.exit.failure 'message' '')"
+    Assert-Equal 'fixture v2 response' $v2Single.final_response.text 'OpenCode v2 extracts the native final response'
+    Assert-True (@($v2Single.artifacts | Where-Object path -eq 'evidence/opencode-session.json').Count -eq 1) 'OpenCode v2 preserves the native session export'
+    Assert-Equal 2 $v2Single.telemetry.tokens.value.cache_read 'OpenCode v2 retains nested cache counters'
+    Assert-True ($null -ne $v2Single.evidence.timing.turns[0].event_timing) 'OpenCode v2 recognizes epoch-millisecond event timestamps'
+    $v2Scripted = $v2ScenarioBatch.Results['opencode-v2-scripted']
+    Assert-Equal 'completed' $v2Scripted.status "OpenCode v2 resumes its exact native session. $(Get-JsonProperty $v2Scripted.exit.failure 'message' '')"
+    Assert-Equal 2 @($v2Scripted.evidence.interaction.native_turns | Where-Object model_source -eq 'session_export').Count 'OpenCode v2 verifies model and variant before accepting each scripted turn'
+    $v2WrongVariant = $v2ScenarioBatch.Results['opencode-v2-wrong-variant']
+    Assert-Equal 'incompatible' $v2WrongVariant.status 'OpenCode v2 rejects a different observed variant'
+    Assert-Equal 1 @($v2WrongVariant.evidence.interaction.native_turns).Count 'OpenCode v2 aborts before disclosing the second prompt on a model mismatch'
+
     $isolatedHomeFailureIteration = Join-Path $recordedRoot 'opencode-isolation-failure'
     New-Item -ItemType Directory -Path $isolatedHomeFailureIteration -Force | Out-Null
     $isolatedHomeFailureRun = New-TestRun -IterationDirectory $isolatedHomeFailureIteration -Configuration without_skill -EvalName 'opencode-isolation-failure'
