@@ -473,18 +473,29 @@ function Invoke-ValidationScriptJobs {
             $oldDotNetCliHome = $env:DOTNET_CLI_HOME
             $oldAddGlobalToolsToPath = $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH
             $oldXdgDataHome = $env:XDG_DATA_HOME
+            $oldNuGetPackages = $env:NUGET_PACKAGES
 
             try {
                 New-Item -ItemType Directory -Path $dotnetHome -Force | Out-Null
+                if ([string]::IsNullOrWhiteSpace($env:NUGET_PACKAGES)) {
+                    $env:NUGET_PACKAGES = (Join-Path ([Environment]::GetFolderPath('UserProfile')) '.nuget/packages') + [IO.Path]::DirectorySeparatorChar
+                }
                 $env:DOTNET_CLI_HOME = $dotnetHome
                 $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
                 $env:XDG_DATA_HOME = Join-Path $dotnetHome 'share'
 
-                $arguments = if ($Script.PSObject.Properties['Arguments']) { @($Script.Arguments) } else { @() }
+                $arguments = @()
+                if ($Script.PSObject.Properties['Arguments'] -and $null -ne $Script.Arguments) {
+                    $arguments = @($Script.Arguments)
+                }
                 $workingDirectory = if ($Script.PSObject.Properties['WorkingDirectory']) { $Script.WorkingDirectory } else { $null }
                 if ($workingDirectory) { Push-Location $workingDirectory }
                 try {
-                    $output = & $Script.Path @arguments 2>&1
+                    if ($arguments.Count -gt 0) {
+                        $output = & $Script.Path @arguments 2>&1
+                    } else {
+                        $output = & $Script.Path 2>&1
+                    }
                     $exitCode = $LASTEXITCODE
                 } finally {
                     if ($workingDirectory) { Pop-Location }
@@ -493,6 +504,7 @@ function Invoke-ValidationScriptJobs {
                 $env:DOTNET_CLI_HOME = $oldDotNetCliHome
                 $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = $oldAddGlobalToolsToPath
                 $env:XDG_DATA_HOME = $oldXdgDataHome
+                $env:NUGET_PACKAGES = $oldNuGetPackages
                 if (Test-Path $dotnetHome) {
                     Remove-Item -Path $dotnetHome -Recurse -Force -ErrorAction SilentlyContinue
                 }
@@ -4517,21 +4529,17 @@ if ($Full -and $Suite -in @('All', 'Docfx')) {
             Name = 'DocFX digest keeps scoped examples, recipes, manifest resume, companion references, and delegate calls consistent'
             Path = Join-Path $repoRoot 'skills/dotnet-docfx-digest/scripts/test-scoped-example-correctness.ps1'
         }
-        # The deterministic DocFX logic, in-process: the test project compiles the skill's docfx/*.cs sources.
+        # DocFX unit, reporting, and integration tests in xUnit v3 / MTP (compiles skills/dotnet-docfx-digest/scripts/docfx/*.cs).
         # `dotnet test --project` needs tooling/global.json, which selects Microsoft Testing Platform, so it runs from tooling/.
         [pscustomobject]@{
-            Name = 'DocFX in-process xUnit tests pass'
+            Name = 'DocFX xUnit unit, reporting, and integration tests pass'
             Path = 'dotnet'
             Arguments = @('test', '--project', 'test/Agentic.Tooling.Docfx.Tests', '--configuration', 'Release')
             WorkingDirectory = Join-Path $repoRoot 'tooling'
         }
         [pscustomobject]@{
-            Name = 'DocFX modular unit characterization suite and file-based app #:include cache invalidation pass'
+            Name = 'File-based app #:include cache invalidation passes'
             Path = Join-Path $PSScriptRoot 'tests/test-docfx-unit.ps1'
-        }
-        [pscustomobject]@{
-            Name = 'DocFX SDK, MSBuild, and process integration suite passes'
-            Path = Join-Path $PSScriptRoot 'tests/test-docfx-integration.ps1'
         }
     )
 
