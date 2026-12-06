@@ -48,22 +48,40 @@ internal static class ProjectScopedFixtures
     }
 }
 
-public sealed class ProjectScopedDryRunAndHintsTest(ITestOutputHelper output) : Test(output)
+public sealed class CleanProjectScopeRepository : IAsyncLifetime
 {
-    [Fact]
-    public async Task DryRun_ShouldSelectOneCleanProjectPerMetadataGroupAndReproduceWithSeedAsync()
+    private readonly TempDirectory _source = new(nameof(CleanProjectScopeRepository));
+
+    public async ValueTask InitializeAsync()
     {
-        var ct = TestContext.Current.CancellationToken;
-        using var dir = new TempDirectory();
-        dir.Write("AGENTS.md", ProjectScopedFixtures.Agents);
-        dir.Write("src/Core/Acme.Core.csproj", ProjectScopedFixtures.Csproj);
-        dir.Write("src/Net/Acme.Net.csproj", ProjectScopedFixtures.Csproj);
-        dir.Write("src/Core/Core.cs", "namespace Acme.Core\n{\n    public sealed class Widget { public int N { get; set; } }\n}\n");
-        dir.Write("src/Net/Net.cs", "namespace Acme.Net\n{\n    public sealed class Client { public int N { get; set; } }\n}\n");
-        dir.Write(".docfx/docfx.json", ProjectScopedFixtures.NewDocfx(
+        _source.Write("AGENTS.md", ProjectScopedFixtures.Agents);
+        _source.Write("src/Core/Acme.Core.csproj", ProjectScopedFixtures.Csproj);
+        _source.Write("src/Net/Acme.Net.csproj", ProjectScopedFixtures.Csproj);
+        _source.Write("src/Core/Core.cs", "namespace Acme.Core\n{\n    public sealed class Widget { public int N { get; set; } }\n}\n");
+        _source.Write("src/Net/Net.cs", "namespace Acme.Net\n{\n    public sealed class Client { public int N { get; set; } }\n}\n");
+        _source.Write(".docfx/docfx.json", ProjectScopedFixtures.NewDocfx(
             ("api/core", ["src/Core/Acme.Core.csproj"]),
             ("api/net", ["src/Net/Acme.Net.csproj"])));
-        await DocfxEnvironment.InitGitRepoAsync(dir.Path, ct);
+        await DocfxEnvironment.InitGitRepoAsync(_source.Path, TestContext.Current.CancellationToken);
+    }
+
+    internal void CopyTo(TempDirectory destination) => BehavioralTestSupport.CopyDirectory(_source.Path, destination.Path);
+
+    public ValueTask DisposeAsync()
+    {
+        _source.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}
+
+public sealed class ProjectScopedDryRunAndHintsTest(CleanProjectScopeRepository repository, ITestOutputHelper output)
+    : Test(output), IClassFixture<CleanProjectScopeRepository>
+{
+    [Fact]
+    public void DryRun_ShouldSelectOneCleanProjectPerMetadataGroupAndReproduceWithSeed()
+    {
+        using var dir = new TempDirectory(nameof(ProjectScopedDryRunAndHintsTest));
+        repository.CopyTo(dir);
 
         var r1 = DocfxInProcess.Run(dir.Path, "--dry-run", "--seed", "7").Report;
         var summary = DocfxReportAssert.Summary(r1);
@@ -88,19 +106,10 @@ public sealed class ProjectScopedDryRunAndHintsTest(ITestOutputHelper output) : 
     }
 
     [Fact]
-    public async Task ExplicitProjectHint_ShouldScopeValidationAndNeverClaimCompletionAsync()
+    public void ExplicitProjectHint_ShouldScopeValidationAndNeverClaimCompletion()
     {
-        var ct = TestContext.Current.CancellationToken;
-        using var dir = new TempDirectory();
-        dir.Write("AGENTS.md", ProjectScopedFixtures.Agents);
-        dir.Write("src/Core/Acme.Core.csproj", ProjectScopedFixtures.Csproj);
-        dir.Write("src/Net/Acme.Net.csproj", ProjectScopedFixtures.Csproj);
-        dir.Write("src/Core/Core.cs", "namespace Acme.Core\n{\n    public sealed class Widget { public int N { get; set; } }\n}\n");
-        dir.Write("src/Net/Net.cs", "namespace Acme.Net\n{\n    public sealed class Client { public int N { get; set; } }\n}\n");
-        dir.Write(".docfx/docfx.json", ProjectScopedFixtures.NewDocfx(
-            ("api/core", ["src/Core/Acme.Core.csproj"]),
-            ("api/net", ["src/Net/Acme.Net.csproj"])));
-        await DocfxEnvironment.InitGitRepoAsync(dir.Path, ct);
+        using var dir = new TempDirectory(nameof(ProjectScopedDryRunAndHintsTest));
+        repository.CopyTo(dir);
 
         var r = DocfxInProcess.Run(dir.Path, "--project", "Acme.Core").Report;
         Assert.Equal("scoped", DocfxReportAssert.Summary(r)["runMode"]!.GetValue<string>());

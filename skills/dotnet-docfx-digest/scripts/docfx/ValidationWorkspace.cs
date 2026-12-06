@@ -4,7 +4,9 @@ using static DocfxProjectInputs;
 
 internal sealed class GitState
 {
+    public bool RepositoryFound { get; init; }
     public bool Available { get; init; }
+    public HashSet<string>? ChangedFiles { get; set; }
     public HashSet<string> Added { get; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> Staged { get; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> Unstaged { get; } = new(StringComparer.OrdinalIgnoreCase);

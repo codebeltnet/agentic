@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -33,9 +34,11 @@ internal static class RepositoryPaths
 /// <summary>A private directory per test, removed afterwards.</summary>
 internal sealed class TempDirectory : IDisposable
 {
-    public TempDirectory()
+    public TempDirectory([CallerFilePath] string sourceFile = "")
     {
-        Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "agentic-docfx-tests-" + Guid.NewGuid().ToString("N")[..12]);
+        var fixture = System.IO.Path.GetFileNameWithoutExtension(sourceFile);
+        var id = Guid.NewGuid().ToString("N")[..12];
+        Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"docfx-{fixture}-{id}");
         Directory.CreateDirectory(Path);
     }
 
@@ -315,6 +318,29 @@ internal static class DocfxEnvironment
 
     public static string DotnetPath { get; } = FindOnPath("dotnet") ?? "dotnet";
 
+    [ModuleInitializer]
+    internal static void PreferNativeGitOnWindows()
+    {
+        if (!OperatingSystem.IsWindows() || FindOnPath("git") is not { } git)
+        {
+            return;
+        }
+
+        var directory = new FileInfo(git).Directory;
+        if (directory?.Parent is not { } installation || !directory.Name.Equals("cmd", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        // Only the test host changes PATH. Child tests and validator CLI invocations inherit it.
+        var nativeGit = new[] { "ucrt64", "mingw64" }.Select(flavor => Path.Combine(installation.FullName, flavor, "bin"))
+            .FirstOrDefault(bin => File.Exists(Path.Combine(bin, "git.exe")));
+        if (nativeGit is not null)
+        {
+            Environment.SetEnvironmentVariable("PATH", nativeGit + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"));
+        }
+    }
+
     public static string? FindOnPath(string command)
     {
         var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
@@ -521,10 +547,10 @@ internal static class DocfxEnvironment
         _ => throw new InvalidOperationException($"Unexpected JSON node kind for string array: {node.GetType().Name}"),
     };
 
-    public static async Task<string> ExtractCsrunWrapperManifestAsync(string block, CancellationToken ct)
+    public static async Task<string> ExtractCsrunWrapperManifestAsync(string block, CancellationToken ct, [CallerFilePath] string sourceFile = "")
     {
         var sampleToolsDll = await BuiltDocfxApp.SampleToolsAsync().ConfigureAwait(false);
-        using var dir = new TempDirectory();
+        using var dir = new TempDirectory(sourceFile);
         var tmp = dir.Write("csrun-block.ps1", block);
         var result = await BuiltDocfxApp.RunAsync(
             DotnetPath,

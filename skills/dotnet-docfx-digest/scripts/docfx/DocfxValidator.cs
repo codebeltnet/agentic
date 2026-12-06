@@ -357,18 +357,6 @@ internal static class DocfxValidator
                 "AGENTS.md does not contain the dotnet-docfx-digest managed block. Run scripts/agents.cs first."));
         }
 
-        // Optional changed-only scoping (git only — read-only, allowed on the fast path).
-        HashSet<string>? changedFiles = null;
-        if (options.ChangedOnly)
-        {
-            changedFiles = GetChangedFiles(repoRoot, report, processRunner);
-            if (changedFiles is null)
-            {
-                report.Warnings.Add(new Diagnostic("CHANGED_ONLY_FALLBACK", null, null,
-                    "git was unavailable or the repository has no HEAD; falling back to full validation."));
-            }
-        }
-
         // Cache: compute once for the full validation run so callers do not repeatedly scan the repo root.
         var hasStrongNameKey = HasRootStrongNameKey(repoRoot);
 
@@ -536,7 +524,14 @@ internal static class DocfxValidator
         //     so namespace, required-example, sample compilation, and behavioral checks stay strictly scoped.
         phaseTimer.Restart();
         EnsureNamespaceProjectMap(workspace);
-        var gitState = GetGitState(repoRoot, processRunner);
+        var gitState = GetGitState(repoRoot, processRunner, options.ChangedOnly);
+        var changedFiles = gitState.ChangedFiles;
+        if (options.ChangedOnly && changedFiles is null)
+        {
+            report.Warnings.Add(new Diagnostic("CHANGED_ONLY_FALLBACK", null, null,
+                "git was unavailable or the repository has no HEAD; falling back to full validation."));
+        }
+
         ValidateInterimArtifacts(repoRoot, docfxPath, docfxWorkspace, workspace, api, gitState, report);
         ValidateTrackedRunActionWrappers(repoRoot, docfxWorkspace, gitState, report, processRunner);
         var resumeScope = options.ResumeProjectManifestPath is null
@@ -1465,69 +1460,37 @@ internal static class DocfxValidator
     }
 
     // ----------------------------------------------------------------------
-    // git changed-only
-    // ----------------------------------------------------------------------
-
-    private static HashSet<string>? GetChangedFiles(string repoRoot, Report report, DocfxProcessRunner processRunner)
-    {
-        var result = processRunner.Run("git", "rev-parse --verify HEAD", repoRoot, permission: ProcessPermission.Git);
-        if (result.ExitCode != 0)
-        {
-            return null;
-        }
-
-        // Bindings can still name deleted or renamed inputs. Keep both sides of a rename so
-        // unchanged pages pointing at the old path are selected for stale-context diagnostics.
-        var diff = processRunner.Run("git", "diff --name-only --no-renames --diff-filter=ACDMRTUXB HEAD", repoRoot, permission: ProcessPermission.Git);
-        if (diff.ExitCode != 0)
-        {
-            return null;
-        }
-
-        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var line in diff.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            set.Add(Path.GetFullPath(Path.Combine(repoRoot, line)));
-        }
-
-        // Include untracked files so --changed-only still validates samples in new
-        // documentation files that have not been staged yet.
-        var untracked = processRunner.Run("git", "ls-files --others --exclude-standard", repoRoot, permission: ProcessPermission.Git);
-        if (untracked.ExitCode == 0)
-        {
-            foreach (var line in untracked.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                set.Add(Path.GetFullPath(Path.Combine(repoRoot, line)));
-            }
-        }
-
-        return set;
-    }
-
-    // ----------------------------------------------------------------------
     // Project-scoped discovery: git state, packets, scope selection, families,
     // symbol ownership, manifest, and the safe overwrite writer.
     // ----------------------------------------------------------------------
 
-    private static GitState GetGitState(string repoRoot, DocfxProcessRunner processRunner)
+    internal static GitState GetGitState(string repoRoot, DocfxProcessRunner processRunner, bool includeChangedFiles = false)
     {
-        var head = processRunner.Run("git", "rev-parse --verify HEAD", repoRoot, permission: ProcessPermission.Git);
-        var state = new GitState { Available = head.ExitCode == 0 };
+        // Git emits the directory before it verifies HEAD. An unborn branch still has an index
+        // and untracked files. Outside a repository Git emits no directory and there is nothing to list.
+        var head = processRunner.Run("git", "rev-parse --git-dir --verify HEAD", repoRoot, permission: ProcessPermission.Git);
+        var state = new GitState { RepositoryFound = !string.IsNullOrWhiteSpace(head.StdOut), Available = head.ExitCode == 0 };
+        if (!state.RepositoryFound)
+        {
+            return state;
+        }
 
         string Abs(string rel) => Path.GetFullPath(Path.Combine(repoRoot, rel.Trim()));
 
-        void AddLines(string args, HashSet<string> target)
+        bool AddLines(string args, HashSet<string> target)
         {
             var r = processRunner.Run("git", args, repoRoot, permission: ProcessPermission.Git);
             if (r.ExitCode != 0)
             {
-                return;
+                return false;
             }
 
             foreach (var line in r.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
                 target.Add(Abs(line));
             }
+
+            return true;
         }
 
         // One --name-status listing per side replaces a --diff-filter call per status: git applies
@@ -1578,12 +1541,14 @@ internal static class DocfxValidator
         }
 
         // Untracked files are visible even when there is no HEAD yet.
-        var untracked = processRunner.Run("git", "ls-files --others --exclude-standard", repoRoot, permission: ProcessPermission.Git);
-        if (untracked.ExitCode == 0)
+        AddLines("ls-files --others --exclude-standard", state.Untracked);
+        if (includeChangedFiles && state.Available)
         {
-            foreach (var line in untracked.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            // Keep both sides of a rename. A binding can still name the old input path.
+            var changed = new HashSet<string>(state.Untracked, StringComparer.OrdinalIgnoreCase);
+            if (AddLines("diff --name-only --no-renames --diff-filter=ACDMRTUXB HEAD", changed))
             {
-                state.Untracked.Add(Abs(line));
+                state.ChangedFiles = changed;
             }
         }
 
@@ -1645,6 +1610,11 @@ internal static class DocfxValidator
     private static void ValidateTrackedRunActionWrappers(string repoRoot, string docfxWorkspace, GitState gitState, Report report,
         DocfxProcessRunner processRunner)
     {
+        if (!gitState.RepositoryFound)
+        {
+            return;
+        }
+
         var directory = NormalizeDocfxPath(Rel(repoRoot, DocfxRunActionDeliverables.MaterializedDirectory(docfxWorkspace)));
         var tracked = processRunner.Run("git", $"ls-files -- \"{directory}\"", repoRoot, permission: ProcessPermission.Git);
         if (tracked.ExitCode != 0)

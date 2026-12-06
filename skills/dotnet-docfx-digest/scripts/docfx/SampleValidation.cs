@@ -619,9 +619,9 @@ internal static class DocfxSampleValidation
 
         var signingProperty = hasStrongNameKey ? string.Empty : " -p:SkipSignAssembly=true";
         var frameworkProperty = framework is null ? string.Empty : $" -p:TargetFramework={framework}";
-        // Context graphs live in a disposable copy. Persistent nodes can retain a different
-        // DOTNET_CLI_HOME/package root (and loaded test-runner task DLLs) from another workspace.
-        var contextIsolation = framework is null ? string.Empty : " --disable-build-servers";
+        // The solution is temporary. Its MSBuild workers must exit before the sample workspace
+        // is removed. Context graphs also isolate the other build servers from the package root.
+        var buildIsolation = framework is null ? " -nodeReuse:false" : " --disable-build-servers";
         // Actual Csc arguments and native project terminal events establish context evidence.
         // ProjectImports=None keeps source/import archives out of the disposable binary log.
         var binaryLog = framework is null ? string.Empty : $" \"-bl:{Path.Combine(tempRoot, "samples.binlog")};ProjectImports=None\"";
@@ -631,7 +631,7 @@ internal static class DocfxSampleValidation
         // against the same bin/obj paths (e.g. GenerateDepsFile IOException on *.deps.json).
         var batchParallelism = framework is null ? parallelism : 1;
         return processRunner.Run("dotnet",
-            $"build \"{solutionPath}\" -c {configuration} --nologo -m:{batchParallelism}{signingProperty}{frameworkProperty}{contextIsolation}{binaryLog}",
+            $"build \"{solutionPath}\" -c {configuration} --nologo -m:{batchParallelism}{signingProperty}{frameworkProperty}{buildIsolation}{binaryLog}",
             tempRoot, permission: ProcessPermission.SampleCompile,
             progress: new ProcessProgress("sample compilation",
                 $"{workers.Count} sample project(s), {batchParallelism} runner(s)"));
