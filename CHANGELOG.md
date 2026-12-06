@@ -4,9 +4,9 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.14.0] - 2026-12-05
+## [0.14.0] - 2026-12-06
 
-This is a minor release that adds the `git-worktree-merge` and `skill-evaluations` skills, a .NET `agentic-tooling` solution with a bounded validation scheduler, publication-aware release scope resolution for `git-keep-a-changelog`, and OpenCode v2 support in the eval runner, while porting the PowerShell and Python helpers of several skills to .NET tools with progress reporting and fixing docfx run-action, eval runner, and release evidence defects.
+This is a minor release that adds the `git-worktree-merge` and `skill-evaluations` skills, a .NET `agentic-tooling` solution with a bounded validation scheduler and in-process xUnit v3 test projects, publication-aware release scope resolution for `git-keep-a-changelog`, and OpenCode v2 support in the eval runner, while porting the PowerShell and Python helpers of several skills to .NET tools with progress reporting, migrating repository and DocFX test suites into `tooling`, and fixing docfx run-action, eval runner, and release evidence defects.
 
 > [!WARNING]
 > Skills that previously ran PowerShell or Python helpers now need the .NET 10 SDK, because their removed `.ps1` and `.py` helper scripts are replaced by `dotnet run --file` tools.
@@ -15,8 +15,8 @@ This is a minor release that adds the `git-worktree-merge` and `skill-evaluation
 
 - Added the `git-worktree-merge` skill (`skills/git-worktree-merge`), which merges completed Git worktree contributions into a feature branch through discovery, owner coordination, readiness checks, dependency ordering, conflict resolution, validation, and scoped cleanup, and which probes host tools before it falls back to Git alone,
 - Added the `skill-evaluations` skill (`skills/skill-evaluations`), which runs one explicitly requested paired live evaluation of a repo-managed skill by resolving the harness and model, preparing the package, and handing it to a fresh evaluator,
-- Added the `tooling` .NET solution (`tooling`) with the `validate-local` scheduler, which runs each CI suite in its own process with bounded concurrency, timeouts, and progress files, an `agentic-tooling run-parallel` command for bounded work items, a measurement harness, and file-based tools that roll forward to newer .NET majors, with `scripts/agentic-tooling.ps1` building the tool when its inputs change,
-- Added the xUnit v3 test packages `xunit.v3`, `xunit.v3.runner.console`, `xunit.runner.visualstudio`, `Microsoft.NET.Test.Sdk`, and `Codebelt.Extensions.Xunit` as central package versions for the tooling test projects,
+- Added the `tooling` .NET solution (`tooling`) with the `validate-local` scheduler, which runs each CI suite in its own process with bounded concurrency, timeouts, and progress files, an `agentic-tooling run-parallel` command for bounded work items, a measurement harness, the `Agentic.Tooling.Tests` and `Agentic.Tooling.Docfx.Tests` xUnit v3 test projects, and file-based tools that roll forward to newer .NET majors, with `scripts/agentic-tooling.ps1` building the tool when its inputs change,
+- Added the xUnit v3 test packages `xunit.v3`, `xunit.v3.runner.console`, `xunit.runner.visualstudio`, `Microsoft.NET.Test.Sdk`, and `Codebelt.Extensions.Xunit`, along with `Microsoft.CodeAnalysis.CSharp`, `MSBuild.StructuredLogger`, and `System.Reflection.MetadataLoadContext` for `Agentic.Tooling.Docfx.Tests`, as central package versions in `tooling/Directory.Packages.props`,
 - Added publication-aware release scope to `git-keep-a-changelog` (`skills/git-keep-a-changelog/scripts/resolve-release-scope.cs` and `skills/git-keep-a-changelog/references/release-lifecycle.md`), which reports whether a target version is planned, prepared, published, or unknown, never treats an unpublished tag as a boundary, and returns a corrective continuation for a version that was tagged but never distributed,
 - Added bounded work packets to `dotnet-docfx-digest` (`skills/dotnet-docfx-digest/scripts/docfx/WorkPackets.cs`), which hand out the next small set of examples for review, save their results in the behavioral ledger, resume after interruption, and withhold the final gate until actionable packets drain,
 - Added OpenCode v2 support to the eval runner (`scripts/eval-runners/opencode/runner.ps1` and `scripts/Get-HarnessModels.ps1`), with model discovery through `opencode models` and `opencode api model.list`, standalone execution with `#variant` selectors, and verification of each turn's prompt, session, model, and variant from the native session export.
@@ -31,11 +31,13 @@ This is a minor release that adds the `git-worktree-merge` and `skill-evaluation
 - Changed `git-remote-release` to run its evidence collector as a .NET file-based tool in place of the Python script, with up to four endpoint reads in parallel (`skills/git-remote-release`),
 - Changed `dotnet-benchmark`, `dotnet-remote-testing`, `dotnet-segregated-assets`, `dotnet-new-app-slnx`, and `dotnet-new-lib-slnx` to .NET helpers in place of their PowerShell scripts (`skills/dotnet-benchmark`, `skills/dotnet-remote-testing`, `skills/dotnet-segregated-assets`, `skills/dotnet-new-app-slnx`, and `skills/dotnet-new-lib-slnx`),
 - Changed `git-repo-digest` to bound external clones and example validation, and to cache tracked-file listings (`skills/git-repo-digest`),
-- Changed `agent-smith` to move its Roslyn artifact repair to .NET and to require positive, representative evidence before merge readiness while restraining documentation growth (`skills/agent-smith`).
+- Changed `agent-smith` to move its Roslyn artifact repair to .NET and to require positive, representative evidence before merge readiness while restraining documentation growth (`skills/agent-smith`),
+- Changed `scripts/validate-skill-templates.ps1` to run the `git-remote-pr`, `dotnet-nuget-update`, `worktree-state`, and `dotnet-docfx-digest` unit, reporting, and integration test suites through the `tooling` xUnit v3 / Microsoft Testing Platform test projects, and extracted `DocfxValidator` from `skills/dotnet-docfx-digest/scripts/docfx.cs` into `skills/dotnet-docfx-digest/scripts/docfx/DocfxValidator.cs`.
 
 ### Removed
 
-- Removed the PowerShell and Python helper scripts that the .NET tools replace, including `skills/git-remote-pr/scripts/execute-pr.ps1`, `skills/git-visual-commits/scripts/validate-commit-subject.ps1`, `skills/git-keep-a-changelog/scripts/resolve-release-scope.ps1`, `skills/git-remote-release/scripts/collect-release-evidence.py`, `skills/dotnet-nuget-update/scripts/Update-NuGetPackages.ps1`, `skills/dotnet-test/scripts/inspect-dotnet-tests.ps1`, `skills/dotnet-csrun/scripts/sample-tools.ps1`, `skills/agent-smith/scripts/repair-roslyn-multiproject-artifacts.ps1`, and `skills/dotnet-new-app-slnx/scripts/resolve-package-versions.ps1`.
+- Removed the PowerShell and Python helper scripts that the .NET tools replace, including `skills/git-remote-pr/scripts/execute-pr.ps1`, `skills/git-visual-commits/scripts/validate-commit-subject.ps1`, `skills/git-keep-a-changelog/scripts/resolve-release-scope.ps1`, `skills/git-remote-release/scripts/collect-release-evidence.py`, `skills/dotnet-nuget-update/scripts/Update-NuGetPackages.ps1`, `skills/dotnet-test/scripts/inspect-dotnet-tests.ps1`, `skills/dotnet-csrun/scripts/sample-tools.ps1`, `skills/agent-smith/scripts/repair-roslyn-multiproject-artifacts.ps1`, and `skills/dotnet-new-app-slnx/scripts/resolve-package-versions.ps1`,
+- Removed the retired custom test drivers and legacy reflection-based DocFX test suites (`scripts/tests/test-docfx-reporting.ps1`, `scripts/tests/test-docfx-integration.ps1`, `scripts/tests/docfx-reporting-tests.cs`, `scripts/tests/docfx-integration-tests.cs`, `scripts/tests/docfx-unit`, and `scripts/tests/docfx-integration`) after migrating their coverage into `tooling/test/Agentic.Tooling.Tests` and `tooling/test/Agentic.Tooling.Docfx.Tests`.
 
 ### Fixed
 
@@ -43,6 +45,7 @@ This is a minor release that adds the `git-worktree-merge` and `skill-evaluation
 - Fixed run-action source classification in `dotnet-docfx-digest` (`skills/dotnet-docfx-digest`), so recipes stay in the repository before their first manifest exists instead of being rejected as scratch,
 - Fixed example checks in `dotnet-docfx-digest` (`skills/dotnet-docfx-digest`) so that calls inside interpolated string holes count as API usage,
 - Fixed the eval runner so child PowerShell processes start the running host when `pwsh` is absent from `PATH`, and so isolated runner shells keep host `PATH` order, preventing a directory found for one command from shadowing `dotnet` (`scripts/eval-runners`),
+- Fixed `scripts/eval-runners/opencode/runner.ps1` and `scripts/eval-runners/runner-common.ps1` to import persisted Windows user and machine provider authentication environment variables into the runner process when absent from the live environment,
 - Fixed `git-remote-release` so a co-author without a GitHub account, such as a bot or an unmapped identity, no longer aborts release evidence collection, while other lookup failures still fail (`skills/git-remote-release`).
 
 ## [0.13.3] - 2026-12-01
