@@ -107,6 +107,50 @@ public class FileBasedAppBuildTest : Test
         Assert.StartsWith(cache, first, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task BuildAsync_ShouldExecuteTheCurrentIncludeAndRecoverADeletedAssembly()
+    {
+        using var root = new TempDirectory();
+        var app = Write(root, "app/app.cs", """
+            #:property TargetFramework=net10.0
+            #:property RollForward=Major
+            #:include parts/Value.cs
+            #if AMBIENT
+            Console.WriteLine($"{Value.Text}:ambient");
+            #else
+            Console.WriteLine(Value.Text);
+            #endif
+            """);
+        var included = Write(root, "app/parts/Value.cs", "static class Value { public const string Text = \"A\"; }");
+        var cache = root.File("cache");
+        var timeout = TimeSpan.FromMinutes(2);
+        var token = TestContext.Current.CancellationToken;
+
+        async Task<string> BuildAndRunAsync(string expected)
+        {
+            var assembly = await FileBasedAppBuild.BuildAsync(app, TestOutput.WriteLine, timeout, token, cache);
+            var lines = new List<string>();
+            var result = await ChildProcess.RunAsync(new ChildProcessRequest("dotnet", [assembly], Path.GetDirectoryName(app)!, Timeout: timeout),
+                (line, isError) => { if (!isError) lines.Add(line); }, onStarted: null, token);
+            Assert.Equal(0, result.ExitCode);
+            Assert.Equal(expected, Assert.Single(lines));
+            return assembly;
+        }
+
+        await BuildAndRunAsync("A");
+        File.WriteAllText(included, "static class Value { public const string Text = \"B\"; }");
+        await BuildAndRunAsync("B");
+        File.WriteAllText(included, "static class Value { public const string Text = \"A\"; }");
+        var assembly = await BuildAndRunAsync("A");
+        File.Delete(assembly);
+        await BuildAndRunAsync("A");
+
+        var ambient = Write(root, "app/Directory.Build.props", "<Project><PropertyGroup><DefineConstants>AMBIENT</DefineConstants></PropertyGroup></Project>");
+        await BuildAndRunAsync("A:ambient");
+        File.Delete(ambient);
+        await BuildAndRunAsync("A");
+    }
+
     private static string Write(TempDirectory root, string relative, string content)
     {
         var path = root.File(relative.Replace('/', Path.DirectorySeparatorChar));

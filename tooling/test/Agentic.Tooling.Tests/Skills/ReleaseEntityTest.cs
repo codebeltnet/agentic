@@ -191,7 +191,7 @@ public class ReleaseEntityTest : Test
 
         var timeoutProgress = scratch.File("timeout.json");
         var clock = Stopwatch.StartNew();
-        var timedOut = await RunAsync(repository, Env(20000), "--base-commit", repository.BaseCommit, "--entity-path", "skills/existing", "--timeout-seconds", "3", "--heartbeat-seconds", "1", "--progress-file", timeoutProgress);
+        var timedOut = await RunAsync(repository, Env(20000), "--base-commit", repository.BaseCommit, "--entity-path", "skills/existing", "--timeout-seconds", "5", "--heartbeat-seconds", "1", "--progress-file", timeoutProgress);
         Assert.Equal(1, timedOut.ExitCode);
         Assert.Empty(timedOut.Stdout);
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(12), $"Expected timeout teardown under 12s, took {clock.Elapsed}");
