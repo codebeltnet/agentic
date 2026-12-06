@@ -397,6 +397,8 @@ internal static partial class RunActionsBrowserChecks
         private readonly string _site;
         private readonly string? _representative;
         private readonly Task _loop;
+        private readonly Lock _indexGate = new();
+        private Dictionary<string, string> _index = new(StringComparer.Ordinal);
 
         private StaticSiteServer(HttpListener listener, string baseUrl, string site, string? representative)
         {
@@ -458,14 +460,10 @@ internal static partial class RunActionsBrowserChecks
                     pathname = pathname["/representative".Length..];
                 }
 
-                var file = Path.GetFullPath(Path.Combine(root, "." + pathname));
-                if (!file.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
-                {
-                    response.StatusCode = 403;
-                    return;
-                }
-
-                if (!File.Exists(file))
+                // Only files found by enumerating the served roots are ever opened; the request path is a lookup key,
+                // never part of a file path. A miss rescans once, because the test regenerates scripts while serving.
+                var key = (ReferenceEquals(root, _site) ? "site:" : "representative:") + pathname;
+                if (!TryResolve(key, out var file))
                 {
                     response.StatusCode = 404;
                     return;
@@ -496,6 +494,35 @@ internal static partial class RunActionsBrowserChecks
                 catch (Exception)
                 {
                 }
+            }
+        }
+
+        private bool TryResolve(string key, out string file)
+        {
+            lock (_indexGate)
+            {
+                if (_index.TryGetValue(key, out file!) && File.Exists(file))
+                {
+                    return true;
+                }
+
+                var index = new Dictionary<string, string>(StringComparer.Ordinal);
+                AddFiles(index, "site:", _site);
+                if (_representative is not null)
+                {
+                    AddFiles(index, "representative:", _representative);
+                }
+
+                _index = index;
+                return _index.TryGetValue(key, out file!);
+            }
+        }
+
+        private static void AddFiles(Dictionary<string, string> index, string prefix, string root)
+        {
+            foreach (var path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+            {
+                index[prefix + "/" + Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/')] = path;
             }
         }
 
