@@ -75,15 +75,39 @@ internal static partial class RunParallelCommand
         }
 
         var output = Path.GetFullPath(options.OutputDirectory);
+        var resultsPath = Path.Combine(output, "results.json");
+        string progressPath;
+        try
+        {
+            progressPath = Path.GetFullPath(options.ProgressFile ?? Path.Combine(output, "progress.json"));
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            stderr.WriteLine($"[FAILED] {options.Label} | --progress-file '{options.ProgressFile}' is not a valid path: {exception.Message}");
+            return 2;
+        }
+
+        // The progress file is rewritten throughout the run and last of all, so it must not share a path with the input
+        // or with any output: it would destroy the items or replace the results or a log with a progress snapshot.
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var reserved = new[] { Path.GetFullPath(options.ItemsPath), resultsPath }
+            .Concat(items.SelectMany(item => new[] { LogPath(output, item.Name), StdoutPath(output, item.Name) }));
+        if (reserved.FirstOrDefault(path => string.Equals(path, progressPath, comparison)) is { } overlap)
+        {
+            stderr.WriteLine($"[FAILED] {options.Label} | the progress file '{progressPath}' would overwrite '{overlap}'; choose a separate path.");
+            return 2;
+        }
+
         Directory.CreateDirectory(output);
         var activeLimit = Math.Max(1, Math.Min(options.MaxConcurrency, items.Count));
         var progress = new ProgressWriter(stderr, options.Label, options.Quiet, !options.NoHeartbeat, TimeSpan.FromSeconds(options.HeartbeatSeconds));
-        var progressFile = new ProgressFile(options.ProgressFile ?? Path.Combine(output, "progress.json"), options.Label, progress.HeartbeatInterval, progress.Warning);
+        var progressFile = new ProgressFile(progressPath, options.Label, progress.HeartbeatInterval, progress.Warning);
         var run = new Run(items.Count, progressFile);
         progress.Start($"{items.Count} item(s) | concurrency: {activeLimit} | per-item timeout: {(options.TimeoutSeconds > 0 ? options.TimeoutSeconds + "s" : "none")} | logs: {output}");
         run.Publish("started");
 
         using var heartbeatStop = new CancellationTokenSource();
+        using var itemStop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var heartbeat = progress.HeartbeatUntilCancelledAsync(run.DescribeLiveness, heartbeatStop.Token);
         var refresh = run.RefreshAsync(progress.HeartbeatInterval, heartbeatStop.Token);
         var pending = new Queue<ParallelItem>(items);
@@ -94,7 +118,7 @@ internal static partial class RunParallelCommand
             {
                 while (pending.Count > 0 && running.Count < activeLimit && !cancellationToken.IsCancellationRequested)
                 {
-                    running.Add(RunItemAsync(pending.Dequeue(), output, options, run, cancellationToken));
+                    running.Add(RunGuardedItemAsync(pending.Dequeue(), output, options, run, itemStop.Token));
                 }
 
                 if (running.Count == 0)
@@ -112,6 +136,13 @@ internal static partial class RunParallelCommand
         }
         finally
         {
+            if (running.Count > 0)
+            {
+                // The scheduler is leaving early: no started item may keep running unobserved behind it.
+                await itemStop.CancelAsync().ConfigureAwait(false);
+                await Task.WhenAll(running).ContinueWith(static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default).ConfigureAwait(false);
+            }
+
             await heartbeatStop.CancelAsync().ConfigureAwait(false);
             await Task.WhenAll(heartbeat, refresh).ConfigureAwait(false);
         }
@@ -124,7 +155,6 @@ internal static partial class RunParallelCommand
 
         var ordered = items.Select(item => results.Single(result => result.Name == item.Name)).ToArray();
         var passed = ordered.Count(result => result.Status == "PASS");
-        var resultsPath = Path.Combine(output, "results.json");
         var text = JsonSerializer.Serialize(new { Schema = ResultsSchema, Label = options.Label, MaxConcurrency = activeLimit, Results = ordered }, WriteJson);
         AtomicFile.WriteAllText(resultsPath, text);
 
@@ -160,6 +190,7 @@ internal static partial class RunParallelCommand
         }
 
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var loaded = new List<ParallelItem>(file.Items.Count);
         foreach (var item in file.Items)
         {
             if (string.IsNullOrWhiteSpace(item.Name) || !SafeName().IsMatch(item.Name) || !names.Add(item.Name))
@@ -194,9 +225,43 @@ internal static partial class RunParallelCommand
                     }
                 }
             }
+
+            loaded.Add(ResolvePaths(item));
         }
 
-        return file.Items;
+        return loaded;
+    }
+
+    /// <summary>
+    /// Resolves an item's working directory (relative to the current directory, as a process start would) and its build
+    /// sources (relative to that directory) before anything runs, so an invalid path rejects the file instead of failing
+    /// one item after others have started.
+    /// </summary>
+    private static ParallelItem ResolvePaths(ParallelItem item)
+    {
+        try
+        {
+            var workingDirectory = Path.GetFullPath(item.WorkingDirectory ?? Directory.GetCurrentDirectory());
+            var steps = item.Steps.Select(step => step.Build is { } source ? step with { Build = Path.GetFullPath(source, workingDirectory) } : step).ToArray();
+            return item with { WorkingDirectory = workingDirectory, Steps = steps };
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new InvalidDataException($"Work item '{item.Name}' has an invalid working directory or build path: {exception.Message}", exception);
+        }
+    }
+
+    /// <summary>Runs one item and turns any unexpected exception into that item's failure, so one item cannot end the run.</summary>
+    private static async Task<ParallelItemResult> RunGuardedItemAsync(ParallelItem item, string output, RunParallelOptions options, Run run, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await RunItemAsync(item, output, options, run, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            return new ParallelItemResult(item.Name, "FAIL", null, 0, LogPath(output, item.Name), StdoutPath(output, item.Name), [$"unexpected item error: {exception.GetType().Name}: {exception.Message}"]);
+        }
     }
 
     private static async Task<ParallelItemResult> RunItemAsync(ParallelItem item, string output, RunParallelOptions options, Run run, CancellationToken cancellationToken)
@@ -239,14 +304,13 @@ internal static partial class RunParallelCommand
             {
                 if (step.Build is { } source)
                 {
-                    var full = Path.GetFullPath(source, item.WorkingDirectory ?? Directory.GetCurrentDirectory());
-                    assemblies.Add(await FileBasedAppBuild.BuildAsync(full, line => Write(line, true), Remaining(clock, options), budget.Token, options.BuildCacheRoot).ConfigureAwait(false));
+                    assemblies.Add(await FileBasedAppBuild.BuildAsync(source, line => Write(line, true), Remaining(clock, options), budget.Token, options.BuildCacheRoot).ConfigureAwait(false));
                     continue;
                 }
 
                 var command = step.Command!.Select(argument => BuildReference().Replace(argument, match => assemblies[int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture)])).ToArray();
                 var outcome = await ChildProcess.RunAsync(
-                    new ChildProcessRequest(command[0], command[1..], item.WorkingDirectory ?? Directory.GetCurrentDirectory(), item.Environment, Remaining(clock, options)),
+                    new ChildProcessRequest(command[0], command[1..], item.WorkingDirectory!, item.Environment, Remaining(clock, options)),
                     Write,
                     onStarted: null,
                     budget.Token).ConfigureAwait(false);

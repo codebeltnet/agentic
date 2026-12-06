@@ -170,6 +170,81 @@ public class RunParallelCommandTest : Test
         Assert.Empty(run.Stdout);
     }
 
+    [Fact]
+    public async Task RunAsync_ShouldResolveARelativeWorkingDirectoryForBuildAndCommandSteps()
+    {
+        using var fixture = new Fixture();
+        var relative = Path.GetRelativePath(Directory.GetCurrentDirectory(), fixture.Root);
+        var marker = fixture.File("ran-here");
+        fixture.Items(
+            new JsonObject { ["name"] = "build", ["workingDirectory"] = relative, ["steps"] = new JsonArray(new JsonObject { ["build"] = "missing.cs" }) },
+            new JsonObject { ["name"] = "command", ["workingDirectory"] = relative, ["steps"] = new JsonArray(Fake("--write-pid", "ran-here")) });
+
+        var run = await fixture.RunAsync();
+
+        // A relative directory used to throw inside the build step and end the scheduler without any results.
+        Assert.Equal(1, run.ExitCode);
+        var results = fixture.Results();
+        Assert.Equal("FAIL", (string)results[0]["status"]!);
+        Assert.Contains(fixture.File("missing.cs"), (string)results[0]["details"]![0]!, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("PASS", (string)results[1]["status"]!);
+        Assert.True(File.Exists(marker), "the command ran in the resolved working directory");
+        Assert.Equal("failed", (string)fixture.Progress()!["state"]!);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldRejectAnInvalidWorkingDirectoryBeforeAnythingStarts()
+    {
+        using var fixture = new Fixture();
+        var started = fixture.File("started");
+        fixture.Items(
+            Item("fine", Fake("--write-pid", started)),
+            new JsonObject { ["name"] = "bad", ["workingDirectory"] = "bad\0path", ["steps"] = new JsonArray(new JsonObject { ["build"] = "app.cs" }) });
+
+        var run = await fixture.RunAsync();
+
+        Assert.Equal(2, run.ExitCode);
+        Assert.Contains("'bad' has an invalid working directory", run.Stderr, StringComparison.Ordinal);
+        Assert.False(File.Exists(started));
+        Assert.False(File.Exists(fixture.ResultsPath));
+    }
+
+    [Theory]
+    [InlineData("items.json")]
+    [InlineData("out/results.json")]
+    [InlineData("out/one.log")]
+    [InlineData("out/one.stdout")]
+    public async Task RunAsync_ShouldRefuseAProgressFileThatOverlapsTheInputOrAnOutput(string progress)
+    {
+        using var fixture = new Fixture();
+        var started = fixture.File("started");
+        fixture.Items(Item("one", Fake("--write-pid", started)));
+        var items = await File.ReadAllTextAsync(fixture.ItemsPath, TestContext.Current.CancellationToken);
+
+        var run = await fixture.RunAsync(progressFile: fixture.File(progress.Replace('/', Path.DirectorySeparatorChar)));
+
+        Assert.Equal(2, run.ExitCode);
+        Assert.Contains("choose a separate path", run.Stderr, StringComparison.Ordinal);
+        Assert.Empty(run.Stdout);
+        Assert.False(File.Exists(started));
+        Assert.Equal(items, await File.ReadAllTextAsync(fixture.ItemsPath, TestContext.Current.CancellationToken));
+        Assert.False(File.Exists(fixture.ResultsPath));
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldKeepResultsAndASeparateProgressFileApart()
+    {
+        using var fixture = new Fixture();
+        fixture.Items(Item("one", Fake("--stdout", "out")));
+        var progress = fixture.File(Path.Combine("elsewhere", "progress.json"));
+
+        var run = await fixture.RunAsync(progressFile: progress);
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Equal("PASS", (string)Assert.Single(fixture.Results())["status"]!);
+        Assert.Equal("succeeded", (string)JsonNode.Parse(await File.ReadAllTextAsync(progress, TestContext.Current.CancellationToken))!["state"]!);
+    }
+
     /// <summary>The one test that pays for real SDK builds: it is the boundary the build step exists for.</summary>
     [Fact]
     public async Task RunAsync_ShouldBuildAFileBasedAppAndRunItsAssembly()
@@ -254,7 +329,7 @@ public class RunParallelCommandTest : Test
         public void Items(params JsonObject[] items) =>
             System.IO.File.WriteAllText(ItemsPath, new JsonObject { ["schema"] = RunParallelCommand.ItemsSchema, ["items"] = new JsonArray(items) }.ToJsonString());
 
-        public async Task<RunOutcome> RunAsync(int maxConcurrency = 4, int timeoutSeconds = 60, int heartbeatSeconds = 10, bool quiet = false, bool noHeartbeat = false, string? buildCache = null)
+        public async Task<RunOutcome> RunAsync(int maxConcurrency = 4, int timeoutSeconds = 60, int heartbeatSeconds = 10, bool quiet = false, bool noHeartbeat = false, string? buildCache = null, string? progressFile = null)
         {
             var stdout = new StringWriter();
             var options = new RunParallelOptions
@@ -268,6 +343,7 @@ public class RunParallelCommandTest : Test
                 Quiet = quiet,
                 NoHeartbeat = noHeartbeat,
                 BuildCacheRoot = buildCache ?? root.File("unused-build-cache"),
+                ProgressFile = progressFile,
             };
             var exitCode = await Task.Run(() => RunParallelCommand.RunAsync(options, stdout, stderr, TestContext.Current.CancellationToken));
             return new RunOutcome(exitCode, stdout.ToString(), stderr.Text);
