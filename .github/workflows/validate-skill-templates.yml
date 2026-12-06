@@ -39,13 +39,11 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install .NET LTS and STS SDKs
-        if: matrix.name == 'templates' || matrix.name == 'pr' || matrix.name == 'runners' || matrix.name == 'claude-runner' || matrix.name == 'docfx' || matrix.name == 'tooling' || matrix.name == 'worktrees'
         uses: codebeltnet/install-dotnet@v3
         with:
           versionPrecision: 'patch'
 
       - name: Verify .NET SDK selection
-        if: matrix.name == 'templates' || matrix.name == 'pr' || matrix.name == 'runners' || matrix.name == 'claude-runner' || matrix.name == 'docfx' || matrix.name == 'tooling' || matrix.name == 'worktrees'
         shell: pwsh
         run: |
           dotnet --list-sdks
@@ -94,18 +92,10 @@ jobs:
           "SKILL_CREATOR_PATH=$skillCreatorPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8
 
       - name: Run validator
-        shell: pwsh
+        working-directory: tooling
         env:
-          VALIDATION_SCRIPT: ${{ matrix.script }}
-          VALIDATION_SUITE: ${{ matrix.suite }}
-        run: |
-          $arguments = @('-NoProfile', '-NonInteractive', '-File', $env:VALIDATION_SCRIPT, '-Suite', $env:VALIDATION_SUITE)
-          if ($env:VALIDATION_SUITE -eq 'Docfx') { $arguments += '-Full' }
-          $watch = [Diagnostics.Stopwatch]::StartNew()
-          & pwsh @arguments
-          $exitCode = $LASTEXITCODE
-          "Validation suite $env:VALIDATION_SUITE completed in $([Math]::Round($watch.Elapsed.TotalSeconds, 1)) seconds (exit $exitCode)." | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY
-          exit $exitCode
+          VALIDATION_NAME: ${{ matrix.name }}
+        run: dotnet run --project src/Agentic.Tooling --configuration Release -- run-ci-suite --repository-root .. --name "$VALIDATION_NAME"
 
   validate-windows:
     name: Validate (windows-process-ownership)
@@ -128,22 +118,30 @@ jobs:
           dotnet --version
 
       - name: Run Windows process ownership regression suite
-        shell: pwsh
-        run: |
-          $watch = [Diagnostics.Stopwatch]::StartNew()
-          $output = & pwsh -NoProfile -NonInteractive -File scripts/eval-runners/tests/test-windows-process-ownership.ps1 2>&1
-          $exitCode = $LASTEXITCODE
-          $output | ForEach-Object { Write-Host $_ }
-          "Windows process ownership suite completed in $([Math]::Round($watch.Elapsed.TotalSeconds, 1)) seconds (exit $exitCode)." | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY
-          if ($exitCode -ne 0) { exit $exitCode }
-          if (($output -join [Environment]::NewLine) -notmatch '(?m)^Windows process ownership:\s+PASS\s*$') {
-            throw 'Windows process ownership suite did not report PASS.'
-          }
+        working-directory: tooling
+        run: dotnet run --project src/Agentic.Tooling --configuration Release -- run-ci-suite --repository-root .. --name windows-process-ownership
 
-  # Preserve the existing required status check; every matrix entry and the Windows job must pass.
+  validate-arm64:
+    name: Validate (linux-arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install .NET LTS and STS SDKs
+        uses: codebeltnet/install-dotnet@v3
+        with:
+          versionPrecision: 'patch'
+
+      - name: Verify the .NET tooling on ARM64
+        working-directory: tooling
+        run: dotnet test --project test/Agentic.Tooling.Tests --configuration Release -- --filter-class Agentic.Tooling.Tests.FileBasedAppBuildTest --progress off
+
+  # Preserve the existing required status check and require every validation job.
   validate-skill-templates:
     if: always()
-    needs: [validate, validate-windows]
+    needs: [validate, validate-windows, validate-arm64]
     runs-on: ubuntu-latest
     steps:
       - name: Require all validation suites
@@ -151,10 +149,14 @@ jobs:
         env:
           VALIDATION_RESULT: ${{ needs.validate.result }}
           WINDOWS_VALIDATION_RESULT: ${{ needs.validate-windows.result }}
+          ARM64_VALIDATION_RESULT: ${{ needs.validate-arm64.result }}
         run: |
           if ($env:VALIDATION_RESULT -ne 'success') {
             throw "Validation suites did not all pass: $env:VALIDATION_RESULT"
           }
           if ($env:WINDOWS_VALIDATION_RESULT -ne 'success') {
             throw "Windows validation suite did not pass: $env:WINDOWS_VALIDATION_RESULT"
+          }
+          if ($env:ARM64_VALIDATION_RESULT -ne 'success') {
+            throw "ARM64 validation suite did not pass: $env:ARM64_VALIDATION_RESULT"
           }
