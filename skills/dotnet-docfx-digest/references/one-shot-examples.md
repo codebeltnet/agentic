@@ -180,7 +180,7 @@ The [worker application entry point](https://github.com/codebeltnet/xunit/blob/8
 
 These links retain the exact revision executed by the blocks. For ongoing maintained branch exploration, see the [contextual reference example](contextual-source-references.md#principal-example-managedapplicationfixture); branch content can evolve independently of this verification. Following source links is optional and is not required to understand or run the example.
 
-Maintainers generate both blocks with [integration-example.ps1](../scripts/integration-example.ps1). It only produces artifacts and introduces no runner or manifest. Focused tests compare these published blocks byte-for-byte and exercise failure checks with offline doubles; those checks alone do not verify the actual integration test.
+Maintainers generate both blocks with `DocfxRunActionScriptPairs.ManagedApplicationPair()` in [RunActionScriptPairs.cs](../scripts/docfx/RunActionScriptPairs.cs), the same code the run-action generator uses. It only produces artifacts and introduces no runner or manifest. Focused tests compare these published blocks byte-for-byte and exercise failure checks with offline doubles; those checks alone do not verify the actual integration test.
 
 ## Observed verification, 2026-11-17
 

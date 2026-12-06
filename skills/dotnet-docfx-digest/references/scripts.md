@@ -199,21 +199,21 @@ C# 14 extension-block types are collapsed back to their authored outer static cl
 ## Run-action command reference
 
 
-`generate-run-actions.ps1` accepts both PowerShell-style (`-RunActionPlan`, `-Json`, `-Verify Native`, `-EnginePath <path>`) and CLI-style (`--run-action-plan`, `--json`, `--verify Native`, `--engine-path <path>`) flags:
+The run-action generator is the `--generate-run-actions` mode of `docfx.cs`. Every flag after it belongs to that mode:
 
 ```powershell
-pwsh scripts/generate-run-actions.ps1 -RepoRoot . --run-action-plan ['--uid=<uid-or-uid#ordinal>' ...] --json
-pwsh scripts/generate-run-actions.ps1 -RepoRoot . --explain <uid-or-uid#ordinal>
-pwsh scripts/generate-run-actions.ps1 -RepoRoot . --check-recipes ['--uid=<uid-or-uid#ordinal>' ...] --json
-pwsh scripts/generate-run-actions.ps1 -RepoRoot . --resolve-dependencies <uid-or-uid#ordinal>
-pwsh scripts/generate-run-actions.ps1 -RepoRoot . --validate-run-action <uid-or-uid#ordinal>
-pwsh scripts/generate-run-actions.ps1 -RepoRoot . --apply-run-action <uid-or-uid#ordinal>
-pwsh scripts/generate-run-actions.ps1 -RepoRoot . '--uid=<uid-or-uid#ordinal>' ['--uid=<uid-or-uid#ordinal>' ...] --verify Native --engine-path <csrun.ps1> --summary-json
-pwsh scripts/generate-run-actions.ps1 -RepoRoot . --verify Native --engine-path <csrun.ps1> --summary-json
-pwsh scripts/generate-run-actions.ps1 -RepoRoot . --verify Docker --engine-path <csrun.ps1> --summary-json
-pwsh scripts/generate-run-actions.ps1 -RepoRoot . --verify Both --max-parallel 4 --max-docker-parallel 2 --engine-path <csrun.ps1> --summary-json
-pwsh scripts/generate-run-actions.ps1 -RepoRoot . --verify-changed --engine-path <csrun.ps1> --summary-json
-pwsh scripts/generate-run-actions.ps1 -RepoRoot . --verify Native --id <uid-or-uid#ordinal> --engine-path <csrun.ps1> --quiet
+dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --run-action-plan ['--uid=<uid-or-uid#ordinal>' ...] --json
+dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --explain <uid-or-uid#ordinal>
+dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --check-recipes ['--uid=<uid-or-uid#ordinal>' ...] --json
+dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --resolve-dependencies <uid-or-uid#ordinal>
+dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --validate-run-action <uid-or-uid#ordinal>
+dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --apply-run-action <uid-or-uid#ordinal>
+dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . '--uid=<uid-or-uid#ordinal>' ['--uid=<uid-or-uid#ordinal>' ...] --verify Native --engine-path <csrun.ps1> --summary-json
+dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --verify Native --engine-path <csrun.ps1> --summary-json
+dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --verify Docker --engine-path <csrun.ps1> --summary-json
+dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --verify Both --max-parallel 4 --max-docker-parallel 2 --engine-path <csrun.ps1> --summary-json
+dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --verify-changed --engine-path <csrun.ps1> --summary-json
+dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --verify Native --id <uid-or-uid#ordinal> --engine-path <csrun.ps1> --quiet
 ```
 
 ### 1. Deterministic classification (`--run-action-plan --json` and `--explain <uid>`)
