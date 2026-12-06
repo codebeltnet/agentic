@@ -89,7 +89,6 @@ public sealed class ProcessExecutionIntegrationTest(ITestOutputHelper output) : 
 /// Real child-process progress integration tests that capture <see cref="Console.Error"/>:
 /// environment forwarding, exit codes, timeout/cancellation progress lines, and heartbeat emission.
 /// </summary>
-[Collection(ConsoleCollection.Name)]
 public sealed class ProcessProgressIntegrationTest(ITestOutputHelper output) : Test(output)
 {
     [Fact]

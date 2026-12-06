@@ -103,7 +103,6 @@ public sealed class SampleBuildEvidenceIntegrationTest(ITestOutputHelper output)
 /// Real-SDK sample compilation integration tests through <see cref="DocfxValidator.Run"/>.
 /// Runs in <see cref="ConsoleCollection"/> because the validator emits JSON to <see cref="Console.Out"/>.
 /// </summary>
-[Collection(ConsoleCollection.Name)]
 public sealed class SampleCompilationIntegrationTest(ITestOutputHelper output) : Test(output)
 {
     private readonly TempDirectory _temp = new();

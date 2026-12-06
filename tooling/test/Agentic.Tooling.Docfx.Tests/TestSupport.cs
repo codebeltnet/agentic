@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Agentic.Tooling.Execution;
 using Xunit;
 
@@ -88,38 +90,416 @@ public sealed class ConsoleCollection
 
 internal static class ConsoleCapture
 {
-    /// <summary>Captures what <paramref name="action"/> writes to <see cref="Console.Out"/>.</summary>
+    /// <summary>Captures what <paramref name="action"/> writes to <see cref="DocfxOutput.Out"/> (async-local, parallel-safe).</summary>
     public static string Run(Action action)
     {
-        using var writer = new StringWriter(CultureInfo.InvariantCulture) { NewLine = "\n" };
-        var original = Console.Out;
+        using var raw = new StringWriter(CultureInfo.InvariantCulture) { NewLine = "\n" };
+        using var writer = TextWriter.Synchronized(raw);
+        using (DocfxOutput.Capture(stdout: writer))
+        {
+            action();
+        }
+
+        return raw.ToString();
+    }
+
+    /// <summary>Captures what <paramref name="action"/> writes to <see cref="DocfxOutput.Error"/> (async-local, parallel-safe).</summary>
+    public static string RunError(Action action)
+    {
+        using var raw = new StringWriter(CultureInfo.InvariantCulture) { NewLine = "\n" };
+        using var writer = TextWriter.Synchronized(raw);
+        using (DocfxOutput.Capture(stdout: null, stderr: writer))
+        {
+            action();
+        }
+
+        return raw.ToString();
+    }
+}
+
+/// <summary>Result of invoking <see cref="DocfxValidator.Run"/> in-process with isolated stdout/stderr capture.</summary>
+internal sealed record DocfxRunResult(int ExitCode, string StdOut, string StdErr, JsonObject? Json)
+{
+    public JsonObject Report => Json ?? throw new InvalidOperationException(
+        $"DocFX validator returned no JSON document (exit={ExitCode}).{Environment.NewLine}StdOut:{Environment.NewLine}{StdOut}{Environment.NewLine}StdErr:{Environment.NewLine}{StdErr}");
+}
+
+/// <summary>
+/// Runs <see cref="DocfxValidator.Run"/> directly in-process using async-local output capture (<see cref="DocfxOutput"/>),
+/// eliminating repeated subprocess startup while staying safe under parallel xUnit test classes.
+/// </summary>
+internal static class DocfxInProcess
+{
+    internal static readonly SemaphoreSlim HeavyBuildGate = new(Math.Clamp(Environment.ProcessorCount / 4, 2, 4));
+
+    public static DocfxRunResult Run(string repoRoot, params string[] extraArgs)
+    {
+        var args = new List<string>(extraArgs.Length + 8) { "--repo-root", repoRoot, "--json", "--quiet" };
+        args.AddRange(extraArgs);
+        return RunPossiblyHeavy(args);
+    }
+
+    public static DocfxRunResult RunJson(string repoRoot, params string[] extraArgs)
+    {
+        var args = new List<string>(extraArgs.Length + 7) { "--repo-root", repoRoot, "--json" };
+        args.AddRange(extraArgs);
+        return RunPossiblyHeavy(args);
+    }
+
+    public static DocfxRunResult RunInventory(string repoRoot, params string[] extraArgs)
+    {
+        var args = new List<string>(extraArgs.Length + 3) { "--repo-root", repoRoot, "--run-action-inventory" };
+        args.AddRange(extraArgs);
+        HeavyBuildGate.Wait();
         try
         {
-            Console.SetOut(writer);
-            action();
-            return writer.ToString();
+            return RunRaw(args.ToArray());
         }
         finally
         {
-            Console.SetOut(original);
+            HeavyBuildGate.Release();
         }
     }
 
-    /// <summary>Captures what <paramref name="action"/> writes to <see cref="Console.Error"/>.</summary>
-    public static string RunError(Action action)
+    private static DocfxRunResult RunPossiblyHeavy(List<string> args)
     {
-        using var writer = new StringWriter(CultureInfo.InvariantCulture) { NewLine = "\n" };
-        var original = Console.Error;
+        var isHeavy = args.Any(static a => a is "--build-api-model" or "--validate-samples" or "--verify-docfx-build");
+        if (!isHeavy)
+        {
+            return RunRaw(args.ToArray());
+        }
+
+        // Prevent N parallel xUnit test classes from multiplying by high-capacity internal MSBuild workers.
+        if (!args.Any(static a => a.StartsWith("--build-parallelism", StringComparison.Ordinal)))
+        {
+            args.Add("--build-parallelism");
+            args.Add("1");
+        }
+
+        if (!args.Any(static a => a.StartsWith("--sample-parallelism", StringComparison.Ordinal)))
+        {
+            args.Add("--sample-parallelism");
+            args.Add("1");
+        }
+
+        HeavyBuildGate.Wait();
         try
         {
-            Console.SetError(writer);
-            action();
-            return writer.ToString();
+            return RunRaw(args.ToArray());
         }
         finally
         {
-            Console.SetError(original);
+            HeavyBuildGate.Release();
         }
+    }
+
+    public static DocfxRunResult RunRaw(params string[] args)
+    {
+        using var rawOut = new StringWriter(CultureInfo.InvariantCulture) { NewLine = "\n" };
+        using var rawErr = new StringWriter(CultureInfo.InvariantCulture) { NewLine = "\n" };
+        using var syncOut = TextWriter.Synchronized(rawOut);
+        using var syncErr = TextWriter.Synchronized(rawErr);
+
+        int exitCode;
+        using (DocfxOutput.Capture(syncOut, syncErr))
+        {
+            exitCode = DocfxValidator.Run(args);
+        }
+
+        var stdout = rawOut.ToString();
+        var stderr = rawErr.ToString();
+        JsonObject? json = null;
+        var start = stdout.IndexOf('{');
+        if (start >= 0)
+        {
+            try
+            {
+                json = JsonNode.Parse(stdout[start..]) as JsonObject;
+            }
+            catch (JsonException)
+            {
+                json = null;
+            }
+        }
+
+        return new DocfxRunResult(exitCode, stdout, stderr, json);
+    }
+}
+
+/// <summary>Concise diagnostic assertions over parsed validator JSON reports.</summary>
+internal static class DocfxReportAssert
+{
+    public static JsonArray Errors(JsonObject report) => report["errors"]?.AsArray() ?? [];
+
+    public static JsonArray Warnings(JsonObject report) => report["warnings"]?.AsArray() ?? [];
+
+    public static JsonObject Summary(JsonObject report) => report["summary"]!.AsObject();
+
+    public static IEnumerable<JsonObject> ErrorObjects(JsonObject report) =>
+        Errors(report).Select(static node => node!.AsObject());
+
+    public static IEnumerable<JsonObject> WarningObjects(JsonObject report) =>
+        Warnings(report).Select(static node => node!.AsObject());
+
+    public static void HasError(JsonObject report, string code, string? context = null)
+    {
+        if (!ErrorObjects(report).Any(e => string.Equals(e["code"]?.GetValue<string>(), code, StringComparison.Ordinal)))
+        {
+            var actual = string.Join(", ", ErrorObjects(report).Select(e => e["code"]?.GetValue<string>()).Distinct().Order());
+            Assert.Fail($"Expected diagnostic '{code}'{(context is null ? string.Empty : $" ({context})")}. Actual error codes: [{actual}]");
+        }
+    }
+
+    public static void NoError(JsonObject report, string code, string? context = null)
+    {
+        var matches = ErrorObjects(report)
+            .Where(e => string.Equals(e["code"]?.GetValue<string>(), code, StringComparison.Ordinal))
+            .ToList();
+        if (matches.Count > 0)
+        {
+            Assert.Fail($"Unexpected diagnostic '{code}'{(context is null ? string.Empty : $" ({context})")}: {string.Join("; ", matches.Select(m => m.ToJsonString()))}");
+        }
+    }
+
+    public static void HasWarning(JsonObject report, string code, string? context = null)
+    {
+        if (!WarningObjects(report).Any(w => string.Equals(w["code"]?.GetValue<string>(), code, StringComparison.Ordinal)))
+        {
+            var actual = string.Join(", ", WarningObjects(report).Select(w => w["code"]?.GetValue<string>()).Distinct().Order());
+            Assert.Fail($"Expected warning '{code}'{(context is null ? string.Empty : $" ({context})")}. Actual warnings: [{actual}]");
+        }
+    }
+
+    public static void HasErrorForPath(JsonObject report, string code, string pathFragment)
+    {
+        var found = ErrorObjects(report).Any(e =>
+            string.Equals(e["code"]?.GetValue<string>(), code, StringComparison.Ordinal) &&
+            (e["path"]?.GetValue<string>()?.Replace('\\', '/').Contains(pathFragment, StringComparison.Ordinal) ?? false));
+        Assert.True(found, $"Expected diagnostic '{code}' for path containing '{pathFragment}'.");
+    }
+
+    public static void NoErrorForPath(JsonObject report, string code, string pathFragment)
+    {
+        var matches = ErrorObjects(report)
+            .Where(e =>
+                string.Equals(e["code"]?.GetValue<string>(), code, StringComparison.Ordinal) &&
+                (e["path"]?.GetValue<string>()?.Replace('\\', '/').Contains(pathFragment, StringComparison.Ordinal) ?? false))
+            .ToList();
+        Assert.True(matches.Count == 0, $"Unexpected diagnostic '{code}' for path containing '{pathFragment}': {string.Join("; ", matches.Select(m => m.ToJsonString()))}");
+    }
+
+    public static void HasErrorMessage(JsonObject report, string code, string text)
+    {
+        var found = ErrorObjects(report).Any(e =>
+            string.Equals(e["code"]?.GetValue<string>(), code, StringComparison.Ordinal) &&
+            (e["message"]?.GetValue<string>()?.Contains(text, StringComparison.Ordinal) ?? false));
+        if (!found)
+        {
+            var matches = ErrorObjects(report)
+                .Where(e => string.Equals(e["code"]?.GetValue<string>(), code, StringComparison.Ordinal))
+                .Select(e => e.ToJsonString());
+            Assert.Fail($"Expected diagnostic '{code}' message to contain '{text}'. Actual matching diagnostics: {string.Join("; ", matches)}");
+        }
+    }
+}
+
+/// <summary>Environment probe and subprocess helpers for real external tool boundaries.</summary>
+internal static class DocfxEnvironment
+{
+    public static string? DocfxCliPath { get; } = FindOnPath("docfx");
+
+    public static bool HasDocfxCli => DocfxCliPath is not null;
+
+    public static string PwshPath { get; } = FindOnPath("pwsh") ?? throw new InvalidOperationException("pwsh 7+ must be on PATH.");
+
+    public static string DotnetPath { get; } = FindOnPath("dotnet") ?? "dotnet";
+
+    public static string? FindOnPath(string command)
+    {
+        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        string[] extensions = OperatingSystem.IsWindows() ? [".exe", ".cmd", ".bat", ""] : [""];
+        foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            foreach (var ext in extensions)
+            {
+                var candidate = Path.Combine(dir, command + ext);
+                if (File.Exists(candidate))
+                {
+                    return candidate;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    public static async Task<CliRunResult> RunGitAsync(string repoRoot, IReadOnlyList<string> args, CancellationToken ct) =>
+        await BuiltDocfxApp.RunAsync("git", args, repoRoot, ct, TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+
+    public static async Task InitGitRepoAsync(string repoRoot, CancellationToken ct, string message = "base")
+    {
+        Assert.Equal(0, (await RunGitAsync(repoRoot, ["init", "-q"], ct).ConfigureAwait(false)).ExitCode);
+        Assert.Equal(0, (await RunGitAsync(repoRoot, ["config", "core.autocrlf", "false"], ct).ConfigureAwait(false)).ExitCode);
+        Assert.Equal(0, (await RunGitAsync(repoRoot, ["config", "core.safecrlf", "false"], ct).ConfigureAwait(false)).ExitCode);
+        Assert.Equal(0, (await RunGitAsync(repoRoot, ["-c", "user.email=t@e.com", "-c", "user.name=t", "add", "-A"], ct).ConfigureAwait(false)).ExitCode);
+        var commit = await RunGitAsync(repoRoot, ["-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-q", "-m", message], ct).ConfigureAwait(false);
+        Assert.True(commit.ExitCode == 0, $"git commit failed: {commit.StdOut}{commit.StdErr}");
+    }
+
+    public static async Task CommitAllGitChangesAsync(string repoRoot, string message, CancellationToken ct)
+    {
+        Assert.Equal(0, (await RunGitAsync(repoRoot, ["-c", "user.email=t@e.com", "-c", "user.name=t", "add", "-A"], ct).ConfigureAwait(false)).ExitCode);
+        var commit = await RunGitAsync(repoRoot, ["-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-q", "-m", message], ct).ConfigureAwait(false);
+        Assert.True(commit.ExitCode == 0, $"git commit failed: {commit.StdOut}{commit.StdErr}");
+    }
+
+    public static async Task RunAgentsAsync(string repoRoot, CancellationToken ct, params string[] extraArgs)
+    {
+        var agentsDll = await BuiltDocfxApp.AgentsAsync().ConfigureAwait(false);
+        var args = new List<string>(extraArgs.Length + 3) { agentsDll, "--repo-root", repoRoot };
+        args.AddRange(extraArgs);
+        var result = await BuiltDocfxApp.RunAsync(DotnetPath, args, repoRoot, ct).ConfigureAwait(false);
+        Assert.True(result.ExitCode == 0, $"agents.cs failed (exit={result.ExitCode}): {result.StdOut}{result.StdErr}");
+    }
+
+    /// <summary>
+    /// Runs <c>generate-run-actions.ps1</c> while routing its internal <c>dotnet run --file docfx.cs</c>
+    /// inventory call to the already-built <see cref="BuiltDocfxApp.DocfxAsync"/> assembly (and optional
+    /// environment variables / inventory override) so parallel test classes stay fast and isolated.
+    /// </summary>
+    public static async Task<CliRunResult> RunGenerateRunActionsAsync(
+        string repoRoot,
+        IReadOnlyList<string> generatorArgs,
+        CancellationToken ct,
+        IReadOnlyDictionary<string, string>? environment = null,
+        string? inventoryOverrideJson = null,
+        string? generatorScriptPath = null,
+        TimeSpan? timeout = null,
+        string? extraPowerShellPrelude = null)
+    {
+        var docfxDll = await BuiltDocfxApp.DocfxAsync().ConfigureAwait(false);
+        var scriptPath = generatorScriptPath ?? Path.Combine(RepositoryPaths.DocfxScripts, "generate-run-actions.ps1");
+        using var shimDir = new TempDirectory();
+        var shimPath = shimDir.Combine("invoke-generate-run-actions.ps1");
+
+        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (environment is not null)
+        {
+            foreach (var (key, value) in environment)
+            {
+                env[key] = value;
+            }
+        }
+
+        string? overridePath = null;
+        if (inventoryOverrideJson is not null)
+        {
+            overridePath = shimDir.Write("inventory-override.json", inventoryOverrideJson);
+        }
+
+        static string EscapePsSingle(string value) => value.Replace("'", "''", StringComparison.Ordinal);
+
+        var overrideBlock = overridePath is null
+            ? string.Empty
+            : $$"""
+                $overridePath = '{{EscapePsSingle(overridePath)}}'
+                if (Test-Path -LiteralPath $overridePath) {
+                    $global:LASTEXITCODE = 0
+                    return [IO.File]::ReadAllText($overridePath)
+                }
+                """;
+
+        var renderedArgs = string.Join(" ", generatorArgs.Select(arg =>
+            arg.Length >= 2 && arg[0] == '-' && arg[1] != '-'
+                ? arg
+                : $"'{EscapePsSingle(arg)}'"));
+
+        var shim = $$"""
+            $ErrorActionPreference = 'Stop'
+            $realDotnet = '{{EscapePsSingle(DotnetPath)}}'
+            $docfxDll = '{{EscapePsSingle(docfxDll)}}'
+            function dotnet {
+                if ($args.Count -ge 3 -and [string]$args[0] -eq 'run' -and [string]$args[1] -eq '--file' -and ([string]$args[2]).EndsWith('docfx.cs', [StringComparison]::OrdinalIgnoreCase)) {
+                    {{overrideBlock}}
+                    $start = [Array]::IndexOf($args, '--repo-root')
+                    if ($start -lt 0) {
+                        $sep = [Array]::IndexOf($args, '--')
+                        $start = if ($sep -ge 0) { $sep + 1 } else { 3 }
+                    }
+                    $forward = if ($start -lt $args.Count) { @($args[$start..($args.Count - 1)]) } else { @() }
+                    & $realDotnet $docfxDll @forward
+                    $global:LASTEXITCODE = $LASTEXITCODE
+                    return
+                }
+                & $realDotnet @args
+                $global:LASTEXITCODE = $LASTEXITCODE
+            }
+            {{extraPowerShellPrelude ?? string.Empty}}
+            try {
+                & '{{EscapePsSingle(scriptPath)}}' -RepoRoot '{{EscapePsSingle(repoRoot)}}' {{renderedArgs}}
+                exit $LASTEXITCODE
+            } catch {
+                [Console]::Error.WriteLine($_.Exception.Message)
+                exit 1
+            }
+            """;
+
+        File.WriteAllText(shimPath, shim, new UTF8Encoding(false));
+        await DocfxInProcess.HeavyBuildGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await BuiltDocfxApp.RunAsync(PwshPath, ["-NoProfile", "-NonInteractive", "-File", shimPath], repoRoot, ct, timeout ?? TimeSpan.FromMinutes(3), env).ConfigureAwait(false);
+        }
+        finally
+        {
+            DocfxInProcess.HeavyBuildGate.Release();
+        }
+    }
+
+    public static string[] ToStringArray(JsonNode? node) => node switch
+    {
+        null => [],
+        JsonArray arr => arr.Select(static n => n!.GetValue<string>()).ToArray(),
+        JsonValue val => [val.GetValue<string>()],
+        _ => throw new InvalidOperationException($"Unexpected JSON node kind for string array: {node.GetType().Name}"),
+    };
+
+    public static async Task<string> ExtractCsrunWrapperManifestAsync(string block, CancellationToken ct)
+    {
+        var sampleToolsDll = await BuiltDocfxApp.SampleToolsAsync().ConfigureAwait(false);
+        using var dir = new TempDirectory();
+        var tmp = dir.Write("csrun-block.ps1", block);
+        var result = await BuiltDocfxApp.RunAsync(
+            DotnetPath,
+            [sampleToolsDll, "extract-manifest", "--block-file", tmp, "--quiet", "--no-heartbeat"],
+            dir.Path,
+            ct,
+            TimeSpan.FromMinutes(1)).ConfigureAwait(false);
+        Assert.True(result.ExitCode == 0, $"sample-tools extract-manifest failed (exit={result.ExitCode}): {result.StdOut}{result.StdErr}");
+        return result.StdOut.Trim();
+    }
+
+    public static JsonNode ParseJsonOutput(CliRunResult result, string label)
+    {
+        var text = result.StdOut.Trim();
+        var startObj = text.IndexOf('{');
+        var startArr = text.IndexOf('[');
+        int start;
+        if (startObj >= 0 && startArr >= 0)
+        {
+            start = Math.Min(startObj, startArr);
+        }
+        else
+        {
+            start = Math.Max(startObj, startArr);
+        }
+
+        if (start < 0)
+        {
+            throw new InvalidOperationException($"{label} produced no JSON (exit={result.ExitCode}).{Environment.NewLine}StdOut:{Environment.NewLine}{result.StdOut}{Environment.NewLine}StdErr:{Environment.NewLine}{result.StdErr}");
+        }
+
+        return JsonNode.Parse(text[start..]) ?? throw new InvalidOperationException($"{label} returned null JSON.");
     }
 }
 
@@ -156,21 +536,27 @@ internal static class BuiltDocfxApp
 
     public static Task<string> AgentsAsync() => GetAsync("agents.cs");
 
+    public static Task<string> SampleToolsAsync() =>
+        Built.GetOrAdd("sample-tools.cs", static _ => new Lazy<Task<string>>(() =>
+            BuildPathAsync(Path.Combine(RepositoryPaths.Root, "skills", "dotnet-csrun", "scripts", "sample-tools.cs")))).Value;
+
     public static Task<string> GetAsync(string scriptFileName) =>
-        Built.GetOrAdd(scriptFileName, static key => new Lazy<Task<string>>(() => BuildAsync(key))).Value;
+        Built.GetOrAdd(scriptFileName, static key => new Lazy<Task<string>>(() =>
+            BuildPathAsync(Path.Combine(RepositoryPaths.DocfxScripts, key)))).Value;
 
     public static async Task<CliRunResult> RunAsync(
         string fileName,
         IReadOnlyList<string> arguments,
         string workingDirectory,
         CancellationToken cancellationToken,
-        TimeSpan? timeout = null)
+        TimeSpan? timeout = null,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         var stdout = new StringBuilder();
         var stderr = new StringBuilder();
         var gate = new Lock();
         var outcome = await ChildProcess.RunAsync(
-            new ChildProcessRequest(fileName, arguments, workingDirectory, null, timeout ?? TimeSpan.FromMinutes(3)),
+            new ChildProcessRequest(fileName, arguments, workingDirectory, environment, timeout ?? TimeSpan.FromMinutes(3)),
             (line, isStderr) =>
             {
                 lock (gate)
@@ -188,7 +574,7 @@ internal static class BuiltDocfxApp
         return new CliRunResult(outcome.ExitCode ?? -1, stdout.ToString(), stderr.ToString());
     }
 
-    private static async Task<string> BuildAsync(string scriptFileName)
+    private static async Task<string> BuildPathAsync(string sourcePath)
     {
         await Builds.WaitAsync().ConfigureAwait(false);
         try
@@ -197,7 +583,7 @@ internal static class BuiltDocfxApp
             try
             {
                 return await FileBasedAppBuild.BuildAsync(
-                    Path.Combine(RepositoryPaths.DocfxScripts, scriptFileName),
+                    sourcePath,
                     line =>
                     {
                         lock (output)

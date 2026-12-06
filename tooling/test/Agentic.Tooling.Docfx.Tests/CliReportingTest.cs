@@ -6,7 +6,6 @@ using Codebelt.Extensions.Xunit;
 namespace Agentic.Tooling.Docfx.Tests;
 
 /// <summary>Report emission (text, JSON, completion diagnostics) without discovery, MSBuild or sample validation.</summary>
-[Collection(ConsoleCollection.Name)]
 public sealed class CliReportingTest(ITestOutputHelper output) : Test(output)
 {
     [Fact]

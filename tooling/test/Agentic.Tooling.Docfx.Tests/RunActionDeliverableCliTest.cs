@@ -154,7 +154,6 @@ internal static class RunActionDeliverableSupport
 /// Deliverable hygiene and broken-content validation matrix. Runs the 30+ repeated validator assertions in-process
 /// while verifying real <c>generate-run-actions.ps1</c>, <c>BuildRunActions.ps1</c>, and a black-box <c>docfx.cs</c> check.
 /// </summary>
-[Collection(ConsoleCollection.Name)]
 public sealed class RunActionDeliverableValidationTest(ITestOutputHelper output) : Test(output)
 {
     private readonly TempDirectory _temp = new();
