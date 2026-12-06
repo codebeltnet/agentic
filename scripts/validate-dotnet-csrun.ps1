@@ -18,11 +18,13 @@ try {
     Pop-Location
 }
 if (-not $EnginePath -and -not $Docker) { return }
-. (Join-Path $PSScriptRoot 'file-based-app.ps1')
-$sampleToolsApp = Get-FileBasedAppCommand -SourcePath (Join-Path $root 'scripts/sample-tools.cs')
+. (Join-Path $PSScriptRoot 'agentic-tooling.ps1')
+$toolingAssembly = Resolve-AgenticToolingAssembly
+$sampleToolsAssembly = & dotnet $toolingAssembly build-file-app --source (Join-Path $root 'scripts/sample-tools.cs')
+if ($LASTEXITCODE -ne 0) { throw "sample-tools build failed with exit code $LASTEXITCODE." }
 if ($EnginePath) { $EnginePath = (Resolve-Path $EnginePath).Path }
 function Invoke-SampleTools([string[]] $Arguments) {
-    $out = & $sampleToolsApp.Executable @($sampleToolsApp.ArgumentPrefix + $Arguments)
+    $out = & dotnet $sampleToolsAssembly @Arguments
     if ($LASTEXITCODE -ne 0) { throw "sample-tools $($Arguments[0]) failed with exit code $LASTEXITCODE." }
     return ($out -join "`n")
 }
