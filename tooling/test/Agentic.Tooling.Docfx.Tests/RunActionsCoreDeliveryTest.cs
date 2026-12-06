@@ -465,28 +465,28 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
         JsonObject[] nativeOnly;
         await using (var server = MockCsrunHttpServer.Start(200, mockEngineContent, mockEngineSha))
         {
-            var prelude = $$"""
-                $capturedDir = '{{capturedStandaloneDir.Replace("'", "''", StringComparison.Ordinal)}}'
-                function pwsh {
-                    $fileIndex = [Array]::IndexOf($args, '-File')
-                    if ($fileIndex -lt 0 -or [string]$args[$fileIndex + 1] -notmatch '-native-[a-f0-9]{32}\.ps1$') { throw 'The focused verification should invoke Native only.' }
-                    $executedText = [IO.File]::ReadAllText([string]$args[$fileIndex + 1])
-                    if ($executedText.Contains('Assert-CsrunTestOutput')) {
-                        [IO.File]::WriteAllText((Join-Path $capturedDir ([guid]::NewGuid().ToString('N') + '.ps1')), $executedText, [Text.UTF8Encoding]::new($false))
-                    }
-                    $global:LASTEXITCODE = 0
+            int CaptureNativeOnly(RunActionScriptExecution execution, CancellationToken _)
+            {
+                if (!Regex.IsMatch(execution.ScriptPath, @"-native-[a-f0-9]{32}\.ps1$")) throw new InvalidOperationException("The focused verification should invoke Native only.");
+                var executedText = File.ReadAllText(execution.ScriptPath);
+                if (executedText.Contains("Assert-CsrunTestOutput", StringComparison.Ordinal))
+                {
+                    File.WriteAllText(Path.Combine(capturedStandaloneDir, Guid.NewGuid().ToString("N") + ".ps1"), executedText, new UTF8Encoding(false));
                 }
-                """;
+
+                return 0;
+            }
+
             var res = await DocfxEnvironment.RunGenerateRunActionsAsync(
                 work,
-                ["-Verify", "Native"],
+                ["--verify", "Native"],
                 ct,
                 environment: new Dictionary<string, string>
                 {
                     ["CSRUN_CACHE_DIR"] = mockCacheDir,
                     ["CSRUN_RELEASE_API_URL"] = server.Url,
                 },
-                extraPowerShellPrelude: prelude);
+                scriptRunner: CaptureNativeOnly);
             nativeOnly = RunActionsTestSupport.ToObjectArray(DocfxEnvironment.ParseJsonOutput(res, "native only verify"));
             Assert.Equal(1, server.ApiCalls);
             Assert.Equal(1, server.AssetCalls);
@@ -583,20 +583,21 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
         await using (var explicitServer = MockCsrunHttpServer.Start(500))
         {
             var escapedEngine = explicitEnginePath.Replace("'", "''", StringComparison.Ordinal);
-            var prelude = $$"""
-                function pwsh {
-                    $fileIndex = [Array]::IndexOf($args, '-File')
-                    $executedText = [IO.File]::ReadAllText([string]$args[$fileIndex + 1])
-                    if ($executedText.Contains('Assert-CsrunTestOutput') -and -not $executedText.Contains('{{escapedEngine}}')) {
-                        throw 'Explicit -EnginePath was not passed to standalone verification.'
-                    }
-                    $global:LASTEXITCODE = 0
+            int RequireExplicitEngine(RunActionScriptExecution execution, CancellationToken _)
+            {
+                var executedText = File.ReadAllText(execution.ScriptPath);
+                if (executedText.Contains("Assert-CsrunTestOutput", StringComparison.Ordinal) && !executedText.Contains(escapedEngine, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException("Explicit --engine-path was not passed to standalone verification.");
                 }
-                """;
+
+                return 0;
+            }
+
             var expRes = await DocfxEnvironment.RunGenerateRunActionsAsync(
-                work, ["-Verify", "Native", "-EnginePath", explicitEnginePath], ct,
+                work, ["--verify", "Native", "--engine-path", explicitEnginePath], ct,
                 environment: new Dictionary<string, string> { ["CSRUN_RELEASE_API_URL"] = explicitServer.Url },
-                extraPowerShellPrelude: prelude);
+                scriptRunner: RequireExplicitEngine);
             _ = DocfxEnvironment.ParseJsonOutput(expRes, "explicit engine");
             Assert.Equal(0, explicitServer.ApiCalls);
         }
@@ -728,7 +729,7 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
         Assert.False(Directory.Exists(Path.Combine(noManifestDir, "run-actions")));
 
         // Changed script under same example ID discards verification
-        var retargeted = RunActionsTestSupport.ToObjectArray(DocfxEnvironment.ParseJsonOutput(await DocfxEnvironment.RunGenerateRunActionsAsync(work, ["-Framework", "net9.0"], ct), "retargeted"));
+        var retargeted = RunActionsTestSupport.ToObjectArray(DocfxEnvironment.ParseJsonOutput(await DocfxEnvironment.RunGenerateRunActionsAsync(work, ["--framework", "net9.0"], ct), "retargeted"));
         var verifiedConsole = nativeOnly.Single(e => e["file"]!.GetValue<string>().EndsWith("console.md", StringComparison.Ordinal));
         var retargetedConsole = retargeted.Single(e => e["id"]!.GetValue<string>() == verifiedConsole["id"]!.GetValue<string>());
         Assert.NotEqual(verifiedConsole["nativeSha256"]!.GetValue<string>(), retargetedConsole["nativeSha256"]!.GetValue<string>());
@@ -762,7 +763,7 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
             ["intrinsicLimitation"] = "Synthetic limitation for coverage classification.",
         };
         var customSettings = workDir.Write("custom-settings.json", new JsonObject { ["examples"] = new JsonArray(invalidRecipe, intrinsic) }.ToJsonString());
-        var classRes = await DocfxEnvironment.RunGenerateRunActionsAsync(work, ["-Settings", customSettings], ct);
+        var classRes = await DocfxEnvironment.RunGenerateRunActionsAsync(work, ["--settings", customSettings], ct);
         var classified = RunActionsTestSupport.ToObjectArray(DocfxEnvironment.ParseJsonOutput(classRes, "classified"));
         Assert.Equal(0, (await RunActionsTestSupport.RunBuildRunActionsAsync(workDir.Combine("BuildRunActions.ps1"), work, ct)).ExitCode);
         var invalid = classified.Single(e => e["id"]!.GetValue<string>() == resolvedId);

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -339,17 +340,17 @@ internal static class DocfxEnvironment
     public static async Task InitGitRepoAsync(string repoRoot, CancellationToken ct, string message = "base")
     {
         Assert.Equal(0, (await RunGitAsync(repoRoot, ["init", "-q"], ct).ConfigureAwait(false)).ExitCode);
-        Assert.Equal(0, (await RunGitAsync(repoRoot, ["config", "core.autocrlf", "false"], ct).ConfigureAwait(false)).ExitCode);
-        Assert.Equal(0, (await RunGitAsync(repoRoot, ["config", "core.safecrlf", "false"], ct).ConfigureAwait(false)).ExitCode);
+        // Same persisted settings as two `git config` calls, without two more git process trees.
+        File.AppendAllText(Path.Combine(repoRoot, ".git", "config"), "[core]\n\tautocrlf = false\n\tsafecrlf = false\n");
         Assert.Equal(0, (await RunGitAsync(repoRoot, ["-c", "user.email=t@e.com", "-c", "user.name=t", "add", "-A"], ct).ConfigureAwait(false)).ExitCode);
-        var commit = await RunGitAsync(repoRoot, ["-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-q", "-m", message], ct).ConfigureAwait(false);
+        var commit = await RunGitAsync(repoRoot, ["-c", "user.email=t@e.com", "-c", "user.name=t", "-c", "maintenance.auto=false", "commit", "-q", "-m", message], ct).ConfigureAwait(false);
         Assert.True(commit.ExitCode == 0, $"git commit failed: {commit.StdOut}{commit.StdErr}");
     }
 
     public static async Task CommitAllGitChangesAsync(string repoRoot, string message, CancellationToken ct)
     {
         Assert.Equal(0, (await RunGitAsync(repoRoot, ["-c", "user.email=t@e.com", "-c", "user.name=t", "add", "-A"], ct).ConfigureAwait(false)).ExitCode);
-        var commit = await RunGitAsync(repoRoot, ["-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-q", "-m", message], ct).ConfigureAwait(false);
+        var commit = await RunGitAsync(repoRoot, ["-c", "user.email=t@e.com", "-c", "user.name=t", "-c", "maintenance.auto=false", "commit", "-q", "-m", message], ct).ConfigureAwait(false);
         Assert.True(commit.ExitCode == 0, $"git commit failed: {commit.StdOut}{commit.StdErr}");
     }
 
@@ -362,10 +363,92 @@ internal static class DocfxEnvironment
         Assert.True(result.ExitCode == 0, $"agents.cs failed (exit={result.ExitCode}): {result.StdOut}{result.StdErr}");
     }
 
+    private static readonly ConcurrentDictionary<string, DocfxRunResult> RunActionInventoryCache = new(StringComparer.Ordinal);
+    private static readonly SemaphoreSlim LightweightGeneratorGate = new(Math.Clamp(Environment.ProcessorCount / 2, 2, 8));
+
+    // Fingerprints every input the in-process inventory can read: all repository files except VCS data,
+    // build output and generated run scripts, plus the restore assets the dependency index consumes.
+    private static string ComputeRunActionInventoryFingerprint(string repoRoot, string? docfxArg)
+    {
+        var fullRoot = Path.GetFullPath(repoRoot);
+        var files = new List<string>();
+        var stack = new Stack<string>();
+        stack.Push(fullRoot);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            foreach (var subDir in Directory.EnumerateDirectories(current))
+            {
+                var name = Path.GetFileName(subDir);
+                if (name is ".git" or "bin" or "_site" or "run-actions" or ".bot" or "node_modules")
+                {
+                    continue;
+                }
+
+                if (name is "obj")
+                {
+                    var assets = Path.Combine(subDir, "project.assets.json");
+                    if (File.Exists(assets))
+                    {
+                        files.Add(assets);
+                    }
+
+                    continue;
+                }
+
+                stack.Push(subDir);
+            }
+
+            files.AddRange(Directory.EnumerateFiles(current));
+        }
+
+        if (!string.IsNullOrWhiteSpace(docfxArg))
+        {
+            var explicitDocfx = Path.IsPathRooted(docfxArg) ? docfxArg : Path.GetFullPath(Path.Combine(fullRoot, docfxArg));
+            if (File.Exists(explicitDocfx) && !files.Contains(explicitDocfx, StringComparer.OrdinalIgnoreCase))
+            {
+                files.Add(explicitDocfx);
+            }
+        }
+
+        files.Sort(StringComparer.OrdinalIgnoreCase);
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (var file in files)
+        {
+            var rel = Path.GetRelativePath(fullRoot, file).Replace('\\', '/');
+            hasher.AppendData(Encoding.UTF8.GetBytes(rel));
+            hasher.AppendData([0]);
+            var linkTarget = new FileInfo(file).LinkTarget;
+            if (!string.IsNullOrEmpty(linkTarget))
+            {
+                hasher.AppendData(Encoding.UTF8.GetBytes(linkTarget));
+                hasher.AppendData([0]);
+            }
+
+            hasher.AppendData(File.ReadAllBytes(file));
+            hasher.AppendData([0]);
+        }
+
+        return Convert.ToHexString(hasher.GetHashAndReset());
+    }
+
+    private static string? ExtractDocfxArg(IReadOnlyList<string> generatorArgs)
+    {
+        for (var i = 0; i < generatorArgs.Count - 1; i++)
+        {
+            if (generatorArgs[i].Equals("--docfx", StringComparison.Ordinal))
+            {
+                return generatorArgs[i + 1];
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>
-    /// Runs <c>generate-run-actions.ps1</c> while routing its internal <c>dotnet run --file docfx.cs</c>
-    /// inventory call to the already-built <see cref="BuiltDocfxApp.DocfxAsync"/> assembly (and optional
-    /// environment variables / inventory override) so parallel test classes stay fast and isolated.
+    /// Runs <c>docfx.cs --generate-run-actions</c> in-process. The inventory is computed once per repository state
+    /// (or replaced by <paramref name="inventoryOverrideJson"/>), and <paramref name="scriptRunner"/> and
+    /// <paramref name="isWindowsHost"/> substitute the verification process and the platform check.
     /// </summary>
     public static async Task<CliRunResult> RunGenerateRunActionsAsync(
         string repoRoot,
@@ -373,86 +456,60 @@ internal static class DocfxEnvironment
         CancellationToken ct,
         IReadOnlyDictionary<string, string>? environment = null,
         string? inventoryOverrideJson = null,
-        string? generatorScriptPath = null,
-        TimeSpan? timeout = null,
-        string? extraPowerShellPrelude = null)
+        bool? isWindowsHost = null,
+        Func<RunActionScriptExecution, CancellationToken, int>? scriptRunner = null)
     {
-        var docfxDll = await BuiltDocfxApp.DocfxAsync().ConfigureAwait(false);
-        var scriptPath = generatorScriptPath ?? Path.Combine(RepositoryPaths.DocfxScripts, "generate-run-actions.ps1");
-        using var shimDir = new TempDirectory();
-        var shimPath = shimDir.Combine("invoke-generate-run-actions.ps1");
-
-        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (environment is not null)
-        {
-            foreach (var (key, value) in environment)
-            {
-                env[key] = value;
-            }
-        }
-
-        string? overridePath = null;
+        ProcessResult inventory;
         if (inventoryOverrideJson is not null)
         {
-            overridePath = shimDir.Write("inventory-override.json", inventoryOverrideJson);
+            inventory = new ProcessResult(0, inventoryOverrideJson, string.Empty);
+        }
+        else
+        {
+            var docfxArg = ExtractDocfxArg(generatorArgs);
+            var fullRoot = Path.GetFullPath(repoRoot);
+            var fingerprint = ComputeRunActionInventoryFingerprint(fullRoot, docfxArg);
+            var cacheKey = $"{fullRoot}|{docfxArg ?? string.Empty}|{fingerprint}";
+            if (!RunActionInventoryCache.TryGetValue(cacheKey, out var inventoryResult))
+            {
+                var invArgs = string.IsNullOrWhiteSpace(docfxArg) ? Array.Empty<string>() : ["--docfx", docfxArg];
+                inventoryResult = await Task.Run(() => DocfxInProcess.RunInventory(fullRoot, invArgs), ct).ConfigureAwait(false);
+                RunActionInventoryCache[cacheKey] = inventoryResult;
+            }
+
+            inventory = new ProcessResult(inventoryResult.ExitCode, inventoryResult.StdOut, inventoryResult.StdErr);
         }
 
-        static string EscapePsSingle(string value) => value.Replace("'", "''", StringComparison.Ordinal);
-
-        var overrideBlock = overridePath is null
-            ? string.Empty
-            : $$"""
-                $overridePath = '{{EscapePsSingle(overridePath)}}'
-                if (Test-Path -LiteralPath $overridePath) {
-                    $global:LASTEXITCODE = 0
-                    return [IO.File]::ReadAllText($overridePath)
-                }
-                """;
-
-        var renderedArgs = string.Join(" ", generatorArgs.Select(arg =>
-            arg.Length >= 2 && arg[0] == '-' && arg[1] != '-'
-                ? arg
-                : $"'{EscapePsSingle(arg)}'"));
-
-        var shim = $$"""
-            $ErrorActionPreference = 'Stop'
-            $realDotnet = '{{EscapePsSingle(DotnetPath)}}'
-            $docfxDll = '{{EscapePsSingle(docfxDll)}}'
-            function dotnet {
-                if ($args.Count -ge 3 -and [string]$args[0] -eq 'run' -and [string]$args[1] -eq '--file' -and ([string]$args[2]).EndsWith('docfx.cs', [StringComparison]::OrdinalIgnoreCase)) {
-                    {{overrideBlock}}
-                    $start = [Array]::IndexOf($args, '--repo-root')
-                    if ($start -lt 0) {
-                        $sep = [Array]::IndexOf($args, '--')
-                        $start = if ($sep -ge 0) { $sep + 1 } else { 3 }
-                    }
-                    $forward = if ($start -lt $args.Count) { @($args[$start..($args.Count - 1)]) } else { @() }
-                    & $realDotnet $docfxDll @forward
-                    $global:LASTEXITCODE = $LASTEXITCODE
-                    return
-                }
-                & $realDotnet @args
-                $global:LASTEXITCODE = $LASTEXITCODE
-            }
-            {{extraPowerShellPrelude ?? string.Empty}}
-            try {
-                & '{{EscapePsSingle(scriptPath)}}' -RepoRoot '{{EscapePsSingle(repoRoot)}}' {{renderedArgs}}
-                exit $LASTEXITCODE
-            } catch {
-                [Console]::Error.WriteLine($_.Exception.Message)
-                exit 1
-            }
-            """;
-
-        File.WriteAllText(shimPath, shim, new UTF8Encoding(false));
-        await DocfxInProcess.HeavyBuildGate.WaitAsync(ct).ConfigureAwait(false);
+        var host = new RunActionGeneratorHost
+        {
+            ScriptsDirectory = RepositoryPaths.DocfxScripts,
+            Inventory = (_, _) => inventory,
+            ScriptRunner = scriptRunner,
+            IsWindowsHost = isWindowsHost,
+            Environment = environment,
+            SampleToolsAssembly = await BuiltDocfxApp.SampleToolsAsync().ConfigureAwait(false)
+        };
+        var isHeavyValidation = generatorArgs.Any(static a => a.Equals("--validate-run-action", StringComparison.OrdinalIgnoreCase));
+        var gate = isHeavyValidation ? DocfxInProcess.HeavyBuildGate : LightweightGeneratorGate;
+        await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return await BuiltDocfxApp.RunAsync(PwshPath, ["-NoProfile", "-NonInteractive", "-File", shimPath], repoRoot, ct, timeout ?? TimeSpan.FromMinutes(3), env).ConfigureAwait(false);
+            return await Task.Run(() =>
+            {
+                using var stdout = new StringWriter(CultureInfo.InvariantCulture) { NewLine = "\n" };
+                using var stderr = new StringWriter(CultureInfo.InvariantCulture) { NewLine = "\n" };
+                int exitCode;
+                using (DocfxOutput.Capture(TextWriter.Synchronized(stdout), TextWriter.Synchronized(stderr)))
+                {
+                    exitCode = DocfxRunActionGenerator.Run(["--repo-root", repoRoot, .. generatorArgs], host);
+                }
+
+                return new CliRunResult(exitCode, stdout.ToString(), stderr.ToString());
+            }, ct).ConfigureAwait(false);
         }
         finally
         {
-            DocfxInProcess.HeavyBuildGate.Release();
+            gate.Release();
         }
     }
 

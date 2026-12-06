@@ -777,12 +777,46 @@ public sealed partial class ConsumerApiEndToEndTest(ITestOutputHelper output) : 
             Console.WriteLine($"Filters={mvcOptions.Filters.Count}");
             ```
             """;
+        const string auditUid = "Demo.AspNetCore.Mvc.Filters.AuditFilter";
+        const string widgetUid = "Demo.AspNetCore.Mvc.Widgets.Widget";
+        const string pipelineUid = "Demo.AspNetCore.Mvc.Widgets.Pipeline`1";
         await File.WriteAllTextAsync(stfPage, idiomaticStfMd, new UTF8Encoding(false), ct);
-        var stfIdiomatic = DocfxInProcess.Run(repo, "--uid", stfUid, "--validate-samples");
-        DocfxReportAssert.NoError(stfIdiomatic.Report, "EXAMPLE_TARGET_NOT_USED");
-        DocfxReportAssert.NoError(stfIdiomatic.Report, "SAMPLE_COMPILE_FAILED");
-        Assert.Equal(0, stfIdiomatic.ExitCode);
-        Assert.Equal(1, DocfxReportAssert.Summary(stfIdiomatic.Report)["samplesCompiled"]!.GetValue<int>());
+        // Build the 6-project API model once and compile all four representative consumer examples in a single batch.
+        var batchRes = DocfxInProcess.Run(
+            repo,
+            "--uid", stfUid,
+            "--uid", auditUid,
+            "--uid", widgetUid,
+            "--uid", pipelineUid,
+            "--build-api-model",
+            "--validate-samples");
+        DocfxReportAssert.NoError(batchRes.Report, "FAMILY_ANCHOR_EXAMPLE_MISSING");
+        DocfxReportAssert.NoError(batchRes.Report, "EXAMPLE_TARGET_NOT_USED");
+        DocfxReportAssert.NoError(batchRes.Report, "SAMPLE_COMPILE_FAILED");
+        Assert.Equal(0, batchRes.ExitCode);
+        Assert.Equal(4, DocfxReportAssert.Summary(batchRes.Report)["samplesCompiled"]!.GetValue<int>());
+        var auditCandNames = batchRes.Report["consumerApiCandidates"]!.AsArray()
+            .Single(c => c!["uid"]!.GetValue<string>() == auditUid)!["candidates"]!.AsArray()
+            .Select(c => c!["methodName"]!.GetValue<string>()).ToArray();
+        foreach (var expected in new[] { "AddAuditFilter", "AddAuditByTypeOf", "AddAuditByDescriptor", "AddAuditByNew", "AddAuditDelegated" })
+        {
+            Assert.Contains(expected, auditCandNames);
+        }
+        foreach (var excluded in new[] { "MetadataOnlyTypeOf", "ThrowOnlyFactory", "DefaultNullFactory", "LogHelper" })
+        {
+            Assert.DoesNotContain(excluded, auditCandNames);
+        }
+        var widgetCandNames = batchRes.Report["consumerApiCandidates"]!.AsArray()
+            .Single(c => c!["uid"]!.GetValue<string>() == widgetUid)!["candidates"]!.AsArray()
+            .Select(c => c!["methodName"]!.GetValue<string>()).ToArray();
+        foreach (var exp in new[] { "Create", "CreateViaInternal", "CreateAsync", "Build" })
+        {
+            Assert.Contains(exp, widgetCandNames);
+        }
+        foreach (var forb in new[] { "Normalize", "CreateCore", "AsBaseWidget" })
+        {
+            Assert.DoesNotContain(forb, widgetCandNames);
+        }
 
         const string mvcCallbackMd = """
             ---
@@ -823,7 +857,14 @@ public sealed partial class ConsumerApiEndToEndTest(ITestOutputHelper output) : 
 
                 foreach (var scopeKind in new[] { "uid", "repository" })
                 {
-                    var args = new List<string> { "--operation", "repair-csrun", "--build-api-model", "--validate-samples", "--init-behavioral-ledger", ledgerDir.Combine($"mvc-callback-{scopeKind}.json") };
+                    // Reuse the already-built API model DLLs; compile samples on the two distinct boundaries
+                    // (uid-scoped while unrelated page is broken; repository-wide once unrelated page is repaired).
+                    var compileThisCell = (!unrelatedChanged && scopeKind == "uid") || (unrelatedChanged && scopeKind == "repository");
+                    var args = new List<string> { "--operation", "repair-csrun", "--init-behavioral-ledger", ledgerDir.Combine($"mvc-callback-{scopeKind}.json") };
+                    if (compileThisCell)
+                    {
+                        args.Add("--validate-samples");
+                    }
                     if (scopeKind == "uid")
                     {
                         args.Add("--uid");
@@ -839,7 +880,10 @@ public sealed partial class ConsumerApiEndToEndTest(ITestOutputHelper output) : 
                             c["indirectUsageEligible"]!.GetValue<bool>());
                     Assert.Equal(1, eligible);
                     Assert.Equal(scopeKind, cb["scope"]!["scopeKind"]!.GetValue<string>());
-                    Assert.True(DocfxReportAssert.Summary(cb)["samplesCompiled"]!.GetValue<int>() >= 1);
+                    if (compileThisCell)
+                    {
+                        Assert.True(DocfxReportAssert.Summary(cb)["samplesCompiled"]!.GetValue<int>() >= 1);
+                    }
                     var targetErrors = DocfxReportAssert.ErrorObjects(cb)
                         .Where(e => e["path"]?.GetValue<string>() == $".docfx/api/types/{stfUid}.md" && e["code"]?.GetValue<string>() != "BEHAVIORAL_REVIEW_INCOMPLETE")
                         .ToList();
@@ -930,53 +974,11 @@ public sealed partial class ConsumerApiEndToEndTest(ITestOutputHelper output) : 
             DocfxReportAssert.NoError(DocfxInProcess.Run(repo, "--uid", stfUid).Report, "EXAMPLE_TARGET_NOT_USED", name);
         }
 
-        // 1C. Direct registration variants + negative method filtering (AuditFilter)
-        const string auditUid = "Demo.AspNetCore.Mvc.Filters.AuditFilter";
-        var auditRes = DocfxInProcess.Run(repo, "--uid", auditUid, "--validate-samples");
-        DocfxReportAssert.NoError(auditRes.Report, "EXAMPLE_TARGET_NOT_USED");
-        DocfxReportAssert.NoError(auditRes.Report, "SAMPLE_COMPILE_FAILED");
-        Assert.Equal(0, auditRes.ExitCode);
-        Assert.Equal(1, DocfxReportAssert.Summary(auditRes.Report)["samplesCompiled"]!.GetValue<int>());
-        var auditCandNames = auditRes.Report["consumerApiCandidates"]!.AsArray()
-            .Single(c => c!["uid"]!.GetValue<string>() == auditUid)!["candidates"]!.AsArray()
-            .Select(c => c!["methodName"]!.GetValue<string>()).ToArray();
-        foreach (var expected in new[] { "AddAuditFilter", "AddAuditByTypeOf", "AddAuditByDescriptor", "AddAuditByNew", "AddAuditDelegated" })
-        {
-            Assert.Contains(expected, auditCandNames);
-        }
-        foreach (var excluded in new[] { "MetadataOnlyTypeOf", "ThrowOnlyFactory", "DefaultNullFactory", "LogHelper" })
-        {
-            Assert.DoesNotContain(excluded, auditCandNames);
-        }
-
-        // 2. Public factories/builders, unused factory call rejection, preserved placeholder rejections (Widget)
-        const string widgetUid = "Demo.AspNetCore.Mvc.Widgets.Widget";
-        var widgetOk = DocfxInProcess.Run(repo, "--uid", widgetUid, "--validate-samples");
-        DocfxReportAssert.NoError(widgetOk.Report, "EXAMPLE_TARGET_NOT_USED");
-        DocfxReportAssert.NoError(widgetOk.Report, "SAMPLE_COMPILE_FAILED");
-        var widgetCandNames = widgetOk.Report["consumerApiCandidates"]!.AsArray()
-            .Single(c => c!["uid"]!.GetValue<string>() == widgetUid)!["candidates"]!.AsArray()
-            .Select(c => c!["methodName"]!.GetValue<string>()).ToArray();
-        foreach (var exp in new[] { "Create", "CreateViaInternal", "CreateAsync", "Build" })
-        {
-            Assert.Contains(exp, widgetCandNames);
-        }
-        foreach (var forb in new[] { "Normalize", "CreateCore", "AsBaseWidget" })
-        {
-            Assert.DoesNotContain(forb, widgetCandNames);
-        }
-
+        // 2. Non-candidate exclusions (exception & enum) and async static-import factory call
         var exDisc = DocfxInProcess.Run(repo, "--uid", "Demo.AspNetCore.Mvc.Widgets.WidgetException").Report;
         Assert.DoesNotContain(exDisc["consumerApiCandidates"]?.AsArray() ?? [], c => c!["uid"]!.GetValue<string>() == "Demo.AspNetCore.Mvc.Widgets.WidgetException");
         var enumDisc = DocfxInProcess.Run(repo, "--uid", "Demo.AspNetCore.Mvc.Widgets.WidgetKind").Report;
         Assert.DoesNotContain(enumDisc["consumerApiCandidates"]?.AsArray() ?? [], c => c!["uid"]!.GetValue<string>() == "Demo.AspNetCore.Mvc.Widgets.WidgetKind");
-
-        var pipeRes = DocfxInProcess.Run(repo, "--uid", "Demo.AspNetCore.Mvc.Widgets.Pipeline`1", "--validate-samples");
-        DocfxReportAssert.NoError(pipeRes.Report, "FAMILY_ANCHOR_EXAMPLE_MISSING");
-        DocfxReportAssert.NoError(pipeRes.Report, "EXAMPLE_TARGET_NOT_USED");
-        DocfxReportAssert.NoError(pipeRes.Report, "SAMPLE_COMPILE_FAILED");
-        Assert.Equal(0, pipeRes.ExitCode);
-        Assert.Equal(1, DocfxReportAssert.Summary(pipeRes.Report)["samplesCompiled"]!.GetValue<int>());
 
         await File.WriteAllTextAsync(widgetPage, """
             ---

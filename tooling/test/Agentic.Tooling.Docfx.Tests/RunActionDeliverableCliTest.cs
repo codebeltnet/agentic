@@ -15,9 +15,6 @@ internal static class RunActionDeliverableSupport
     public const string WrapperPath = ".docfx/run-actions/0123456789abcdef01234567/native.ps1";
     public static readonly string[] Csrun = ["--operation", "repair-csrun"];
 
-    // generate-run-actions.ps1 still invokes `dotnet run --file docfx.cs` until Wave 3c migrates it to .NET;
-    // serialize its invocations so parallel test classes never contend on the SDK file-based app cache.
-    private static readonly SemaphoreSlim GenerateLock = new(1, 1);
 
     public static JsonObject ValidateInProcess(string repo, params string[] args)
     {
@@ -37,28 +34,25 @@ internal static class RunActionDeliverableSupport
         return (JsonNode.Parse(result.StdOut) ?? throw new InvalidOperationException(result.StdErr)).AsObject();
     }
 
-    public static async Task<CliRunResult> GenerateAsync(string repo, params string[] args)
+    public static Task<CliRunResult> GenerateAsync(string repo, params string[] args) =>
+        DocfxEnvironment.RunGenerateRunActionsAsync(repo, args, TestContext.Current.CancellationToken);
+
+    /// <summary>Black-box run of the built <c>docfx.cs --generate-run-actions</c> entry point.</summary>
+    public static async Task<CliRunResult> GenerateCliAsync(string repo, params string[] args)
     {
-        await GenerateLock.WaitAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
-        try
-        {
-            return await BuiltDocfxApp.RunAsync(
-                "pwsh",
-                ["-NoProfile", "-NonInteractive", "-File", Path.Combine(RepositoryPaths.DocfxScripts, "generate-run-actions.ps1"), "-RepoRoot", repo, .. args],
-                repo,
-                TestContext.Current.CancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            GenerateLock.Release();
-        }
+        var assembly = await BuiltDocfxApp.DocfxAsync().ConfigureAwait(false);
+        return await BuiltDocfxApp.RunAsync(
+            DocfxEnvironment.DotnetPath,
+            [assembly, "--generate-run-actions", "--repo-root", repo, .. args],
+            repo,
+            TestContext.Current.CancellationToken).ConfigureAwait(false);
     }
 
     public static async Task<string> GitAsync(string repo, params string[] args)
     {
         var result = await BuiltDocfxApp.RunAsync(
             "git",
-            ["-c", "core.autocrlf=false", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", .. args],
+            ["-c", "core.autocrlf=false", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", .. args],
             repo,
             TestContext.Current.CancellationToken);
         return result.ExitCode == 0 ? result.StdOut.Trim() : throw new InvalidOperationException($"git {string.Join(' ', args)}: {result.StdErr}");
@@ -152,7 +146,7 @@ internal static class RunActionDeliverableSupport
 
 /// <summary>
 /// Deliverable hygiene and broken-content validation matrix. Runs the 30+ repeated validator assertions in-process
-/// while verifying real <c>generate-run-actions.ps1</c>, <c>BuildRunActions.ps1</c>, and a black-box <c>docfx.cs</c> check.
+/// while verifying the run-action generator, <c>BuildRunActions.ps1</c>, and black-box <c>docfx.cs</c> checks.
 /// </summary>
 public sealed class RunActionDeliverableValidationTest(ITestOutputHelper output) : Test(output)
 {
@@ -179,7 +173,7 @@ public sealed class RunActionDeliverableValidationTest(ITestOutputHelper output)
         Assert.Equal(RunActionDeliverableSupport.Manifest, RunActionDeliverableSupport.Paths(RunActionDeliverableSupport.ValidateInProcess(repo, RunActionDeliverableSupport.Csrun), "RUN_ACTION_MANIFEST_MISSING"));
 
         // 2. A failed first generation leaves the recipes and nothing that looks like success.
-        var failed = await RunActionDeliverableSupport.GenerateAsync(repo, "--verify", "Native", "--engine-path", Path.Combine(repo, "..", "no-engine.ps1"));
+        var failed = await RunActionDeliverableSupport.GenerateCliAsync(repo, "--verify", "Native", "--engine-path", Path.Combine(repo, "..", "no-engine.ps1"));
         Assert.Equal(1, failed.ExitCode);
         Assert.False(File.Exists(RunActionDeliverableSupport.Full(repo, RunActionDeliverableSupport.Manifest)));
         var afterFailure = RunActionDeliverableSupport.ValidateInProcess(repo, RunActionDeliverableSupport.Csrun);
@@ -189,7 +183,7 @@ public sealed class RunActionDeliverableValidationTest(ITestOutputHelper output)
 
         // 3. Resuming succeeds, and every generated source file is accepted (verified via real docfx.cs CLI).
         File.WriteAllText(RunActionDeliverableSupport.Full(repo, ".gitignore"), "# Build-time run scripts\n/.docfx/run-actions/\n");
-        var resumed = await RunActionDeliverableSupport.GenerateAsync(repo);
+        var resumed = await RunActionDeliverableSupport.GenerateCliAsync(repo);
         Assert.True(resumed.ExitCode == 0, "generation resumes: " + resumed.StdErr + resumed.StdOut);
         var untracked = (await RunActionDeliverableSupport.GitAsync(repo, "ls-files", "--others", "--exclude-standard"))
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

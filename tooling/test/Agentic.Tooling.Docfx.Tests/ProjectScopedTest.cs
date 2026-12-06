@@ -553,7 +553,7 @@ public sealed partial class ProjectScopedManifestAndResumeTest(ITestOutputHelper
         await DocfxEnvironment.InitGitRepoAsync(dir.Path, ct);
 
         var manifestPath = artifactDir.Combine("dry-run-manifest.json");
-        var initial = DocfxInProcess.Run(dir.Path, "--dry-run", "--seed", "17", "--build-api-model", "--project-manifest", manifestPath).Report;
+        var initial = DocfxInProcess.Run(dir.Path, "--dry-run", "--seed", "17", "--project-manifest", manifestPath).Report;
         Assert.True(File.Exists(manifestPath));
         Assert.Single(initial["scope"]!["selectedProjects"]!.AsArray());
         Assert.False(string.IsNullOrWhiteSpace(initial["scope"]!["resumeCommand"]?.GetValue<string>()));

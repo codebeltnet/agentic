@@ -21,6 +21,7 @@
     <PackageReference Include="MSBuild.StructuredLogger" />
     <PackageReference Include="System.Reflection.MetadataLoadContext" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <PackageReference Include="System.Management.Automation" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Agentic.Tooling/Agentic.Tooling.csproj" />

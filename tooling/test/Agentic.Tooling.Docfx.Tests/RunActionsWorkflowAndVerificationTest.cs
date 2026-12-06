@@ -412,28 +412,14 @@ public sealed class RunActionsVerifyAndPreservationTest(ITestOutputHelper output
         const string mockEngineContent = "param([string]$ManifestJson)\n[Console]::Write($ManifestJson)";
         var detEngine = dir.Write("det-csrun.ps1", mockEngineContent);
         var detEngineB = dir.Write("det-csrun-b.ps1", mockEngineContent + "\n# engine-b");
-        using var traceDir = new TempDirectory();
 
         async Task<(CliRunResult Result, int CallCount)> RunWithMockPwshAsync(string[] args, bool failFirst = false)
         {
-            var callLog = traceDir.Combine($"calls-{Guid.NewGuid():N}.log");
-            var prelude = $$"""
-                $logFile = '{{callLog.Replace("'", "''", StringComparison.Ordinal)}}'
-                $script:mockCallCount = 0
-                function pwsh {
-                    $fileIndex = [Array]::IndexOf($args, '-File')
-                    $script:mockCallCount++
-                    [IO.File]::AppendAllText($logFile, ([string]$args[$fileIndex + 1]) + "`n")
-                    if ({{(failFirst ? "$true" : "$false")}} -and $script:mockCallCount -eq 1) {
-                        $global:LASTEXITCODE = 1
-                    } else {
-                        $global:LASTEXITCODE = 0
-                    }
-                }
-                """;
-            var res = await DocfxEnvironment.RunGenerateRunActionsAsync(detRoot, args, ct, extraPowerShellPrelude: prelude);
-            var calls = File.Exists(callLog) ? (await File.ReadAllLinesAsync(callLog, ct)).Count(l => !string.IsNullOrWhiteSpace(l)) : 0;
-            return (res, calls);
+            var calls = 0;
+            int MockRunner(RunActionScriptExecution execution, CancellationToken _) =>
+                Interlocked.Increment(ref calls) == 1 && failFirst ? 1 : 0;
+            var res = await DocfxEnvironment.RunGenerateRunActionsAsync(detRoot, args, ct, scriptRunner: MockRunner);
+            return (res, Volatile.Read(ref calls));
         }
 
         var (vAllRes, vAllCount) = await RunWithMockPwshAsync(["--verify", "Native", "--engine-path", detEngine, "--summary-json"]);
@@ -487,7 +473,17 @@ public sealed class RunActionsHostHarnessTest(ITestOutputHelper output) : Test(o
     {
         var ct = TestContext.Current.CancellationToken;
         using var work = new TempDirectory();
-        var integrationExamplePath = Path.Combine(RepositoryPaths.DocfxScripts, "integration-example.ps1").Replace("'", "''", StringComparison.Ordinal);
+        string WritePair(string name, RunActionScriptPair pair) =>
+            work.Write(name + ".native.ps1", pair.Native).Replace("'", "''", StringComparison.Ordinal);
+        string WritePairDocker(string name, RunActionScriptPair pair) =>
+            work.Write(name + ".docker.ps1", pair.Docker).Replace("'", "''", StringComparison.Ordinal);
+        var stalled = DocfxRunActionScriptPairs.HostPair("Console.WriteLine(\"never\");", "net10.0", "Microsoft.NET.Sdk.Web", timeoutSeconds: 3);
+        var truncated = DocfxRunActionScriptPairs.HostPair("Console.WriteLine(\"worker\");", "net10.0", "Microsoft.NET.Sdk.Worker", probePath: "", timeoutSeconds: 3, startupDelayMs: 10000);
+        var fullDelay = DocfxRunActionScriptPairs.HostPair("Console.WriteLine(\"worker\");", "net10.0", "Microsoft.NET.Sdk.Worker", probePath: "", timeoutSeconds: 5, startupDelayMs: 200);
+        var stalledNative = WritePair("stalled", stalled);
+        var truncatedNative = WritePair("truncated", truncated);
+        var truncatedDocker = WritePairDocker("truncated", truncated);
+        var fullDelayNative = WritePair("full-delay", fullDelay);
         var buildRunActionsAsset = Path.Combine(RepositoryPaths.Root, "skills", "dotnet-docfx-digest", "assets", "BuildRunActions.ps1").Replace("'", "''", StringComparison.Ordinal);
         var escapedWork = work.Path.Replace("'", "''", StringComparison.Ordinal);
         var escapedPwsh = DocfxEnvironment.PwshPath.Replace("'", "''", StringComparison.Ordinal);
@@ -495,7 +491,9 @@ public sealed class RunActionsHostHarnessTest(ITestOutputHelper output) : Test(o
 
         var driver = $$"""
             $ErrorActionPreference = 'Stop'
-            . '{{integrationExamplePath}}'
+            function Read-Pair([string]$native, [string]$docker) {
+                [pscustomobject]@{ Native = [IO.File]::ReadAllText($native); Docker = if ($docker) { [IO.File]::ReadAllText($docker) } else { $null } }
+            }
             $work = '{{escapedWork}}'
             $pwshExe = '{{escapedPwsh}}'
             $escapedPwsh = $pwshExe.Replace("'", "''")
@@ -503,7 +501,7 @@ public sealed class RunActionsHostHarnessTest(ITestOutputHelper output) : Test(o
             $escapedFake = $fakeExe.Replace("'", "''")
 
             # 9. Stalled host build deadline & child process-tree teardown
-            $stalledPair = New-HostExamplePair -Source 'Console.WriteLine("never");' -Framework 'net10.0' -Sdk 'Microsoft.NET.Sdk.Web' -TimeoutSeconds 3
+            $stalledPair = Read-Pair '{{stalledNative}}' ''
             $childPidFile = Join-Path $work 'stalled-child.pid'
             $buildArgsPattern = "foreach (`$a in @('build', `$csprojPath, '-c', 'Release', '--nologo', '-v', 'quiet')) { `$buildStartInfo.ArgumentList.Add(`$a) }"
             if (-not $stalledPair.Native.Contains($buildArgsPattern)) { throw 'Host runner script no longer launches dotnet build via bounded ProcessStartInfo.' }
@@ -535,7 +533,7 @@ public sealed class RunActionsHostHarnessTest(ITestOutputHelper output) : Test(o
 
             # 10. Empty probePath truncated & full startupDelayMs + BuildRunActions.ps1 parity
             $runArgsPattern = "foreach (`$a in @('run','--no-build','-c','Release','--project',`$csprojPath)) { `$startInfo.ArgumentList.Add(`$a) }"
-            $truncatedDelayPair = New-HostExamplePair -Source 'Console.WriteLine("worker");' -Framework 'net10.0' -Sdk 'Microsoft.NET.Sdk.Worker' -ProbePath '' -TimeoutSeconds 3 -StartupDelayMs 10000
+            $truncatedDelayPair = Read-Pair '{{truncatedNative}}' '{{truncatedDocker}}'
             if (-not $truncatedDelayPair.Native.Contains($runArgsPattern)) { throw 'Host runner script no longer launches dotnet run via ProcessStartInfo.' }
             $truncatedDelayScript = $truncatedDelayPair.Native.Replace(
                 $buildArgsPattern,
@@ -554,7 +552,7 @@ public sealed class RunActionsHostHarnessTest(ITestOutputHelper output) : Test(o
                 throw "Truncated startupDelayMs did not fail with timeout (exit=$truncatedDelayExit): $truncatedDelayOut"
             }
 
-            $fullDelayPair = New-HostExamplePair -Source 'Console.WriteLine("worker");' -Framework 'net10.0' -Sdk 'Microsoft.NET.Sdk.Worker' -ProbePath '' -TimeoutSeconds 5 -StartupDelayMs 200
+            $fullDelayPair = Read-Pair '{{fullDelayNative}}' ''
             $fullDelayScript = $fullDelayPair.Native.Replace(
                 $buildArgsPattern,
                 "`$buildStartInfo.FileName = '$escapedFake'; foreach (`$a in @('--exit', '0')) { `$buildStartInfo.ArgumentList.Add(`$a) }"
@@ -600,7 +598,7 @@ public sealed class RunActionsHostHarnessTest(ITestOutputHelper output) : Test(o
                 $expectedNorm = $truncatedDelayPair.$expectedProp.Replace("`r`n", "`n").TrimEnd("`n", "`r")
                 $actualNorm = ([IO.File]::ReadAllText((Join-Path $emptyProbeOutRoot "abcdef0123456789abcdef01/$t.ps1"))).Replace("`r`n", "`n").TrimEnd("`n", "`r")
                 if ($actualNorm -cne $expectedNorm) {
-                    throw "BuildRunActions.ps1 drifted from integration-example.ps1 for empty-probePath host $t transport."
+                    throw "BuildRunActions.ps1 drifted from DocfxRunActionScriptPairs for empty-probePath host $t transport."
                 }
             }
             Write-Output 'HOST_HARNESS_OK'
@@ -876,17 +874,8 @@ public sealed class RunActionsNet48Test(ITestOutputHelper output) : Test(output)
         Assert.DoesNotContain("View Docker Script", polyfillPageText, StringComparison.Ordinal);
 
         // Simulated non-Windows host guard
-        var realGenPath = Path.Combine(RepositoryPaths.DocfxScripts, "generate-run-actions.ps1");
-        var realGenText = await File.ReadAllTextAsync(realGenPath, ct);
-        var escapedScriptsDir = RepositoryPaths.DocfxScripts.Replace("'", "''", StringComparison.Ordinal);
-        var nonWinText = realGenText
-            .Replace("$isWindowsHost = $IsWindows", "$isWindowsHost = $false", StringComparison.Ordinal)
-            .Replace("Join-Path $PSScriptRoot ", $"Join-Path '{escapedScriptsDir}' ", StringComparison.Ordinal);
-        Assert.NotEqual(realGenText, nonWinText);
-        var nonWinGenPath = dir.Write("generate-run-actions-nonwin.ps1", nonWinText);
-
         var manifestBeforeNonWin = await File.ReadAllTextAsync(manifestPath, ct);
-        var nonWinSumRes = await DocfxEnvironment.RunGenerateRunActionsAsync(net48Root, ["--verify", "Native", "--summary-json"], ct, generatorScriptPath: nonWinGenPath);
+        var nonWinSumRes = await DocfxEnvironment.RunGenerateRunActionsAsync(net48Root, ["--verify", "Native", "--summary-json"], ct, isWindowsHost: false);
         var nonWinSum = DocfxEnvironment.ParseJsonOutput(nonWinSumRes, "nonwin sum").AsObject();
         var nonWinEntry = RunActionsTestSupport.ToObjectArray(nonWinSum["examples"]).Single(e => e["exampleId"]!.GetValue<string>() == "Polyfill.CallerArgumentExpressionAttribute#1");
         Assert.Equal(0, nonWinSumRes.ExitCode);
@@ -896,7 +885,7 @@ public sealed class RunActionsNet48Test(ITestOutputHelper output) : Test(output)
         Assert.Contains("Windows", nonWinEntry["nativeReason"]!.GetValue<string>(), StringComparison.Ordinal);
         Assert.Equal(manifestBeforeNonWin, await File.ReadAllTextAsync(manifestPath, ct));
 
-        var nonWinValRes = await DocfxEnvironment.RunGenerateRunActionsAsync(net48Root, ["--validate-run-action", "Polyfill.CallerArgumentExpressionAttribute#1"], ct, generatorScriptPath: nonWinGenPath);
+        var nonWinValRes = await DocfxEnvironment.RunGenerateRunActionsAsync(net48Root, ["--validate-run-action", "Polyfill.CallerArgumentExpressionAttribute#1"], ct, isWindowsHost: false);
         var nonWinVal = DocfxEnvironment.ParseJsonOutput(nonWinValRes, "nonwin val").AsObject();
         Assert.Equal(1, nonWinValRes.ExitCode);
         Assert.False(nonWinVal["validated"]!.GetValue<bool>());

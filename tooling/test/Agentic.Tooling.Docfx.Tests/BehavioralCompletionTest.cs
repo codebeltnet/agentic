@@ -1335,13 +1335,13 @@ public sealed partial class UidScopedRepairTest(ITestOutputHelper output) : Test
 
         DocfxReportAssert.HasError(DocfxInProcess.Run(uidRepo, "--operation", "repair", "--uid", "Demo.Data.TokenBuilder#99").Report, "UID_SELECTOR_NOT_FOUND");
 
-        // 13d. Eval #135 pipeline scenario
+        // 13d. Eval #135 pipeline scenario (reuses API model already built in 13a)
         var eval135Ledger = ledgerDir.Combine("eval135-ledger.json");
         var eval135Res = DocfxInProcess.Run(uidRepo, "--operation", "repair",
             "--uid", "Demo.Extensions.Authentication.ApplicationBuilderExtensions",
             "--uid", "Demo.Extensions.Mvc.Formatters.Xml.MvcBuilderExtensions",
             "--init-behavioral-ledger", eval135Ledger,
-            "--build-api-model", "--validate-samples").Report;
+            "--validate-samples").Report;
         DocfxReportAssert.NoError(eval135Res, "SAMPLE_COMPILE_FAILED");
         Assert.Equal(2, DocfxReportAssert.Summary(eval135Res)["examplesInScope"]!.GetValue<int>());
         Assert.Equal(2, DocfxReportAssert.Summary(eval135Res)["samplesCompiled"]!.GetValue<int>());

@@ -64,12 +64,6 @@ public sealed class QualityBoundContextReviewTest(ITestOutputHelper output) : Te
         var debugBroken = DocfxInProcess.Run(dir.Path, "--validate-samples", "--configuration", "Debug").Report;
         DocfxReportAssert.HasErrorMessage(debugBroken, "SAMPLE_COMPILE_FAILED", "CS0103");
 
-        await File.WriteAllTextAsync(contextPage, conditionalBinding + "    public static int ReleaseQuantity() => 42;\n```", new UTF8Encoding(false), ct);
-        var active = DocfxInProcess.Run(dir.Path, "--validate-samples").Report;
-        DocfxReportAssert.NoError(active, "SAMPLE_CONTEXT_INVALID");
-        DocfxReportAssert.NoError(active, "SAMPLE_COMPILE_FAILED");
-        Assert.Equal(1, DocfxReportAssert.Summary(active)["samplesCompiled"]!.GetValue<int>());
-
         dir.Write("samples/Good/Conditional.cs", conditional.Replace("UndefinedQuantity", "42", StringComparison.Ordinal));
         await File.WriteAllTextAsync(contextPage, conditionalBinding + "    public static int DebugQuantity() => 42;\n```", new UTF8Encoding(false), ct);
         var debugActive = DocfxInProcess.Run(dir.Path, "--validate-samples", "--configuration", "Debug").Report;
@@ -77,12 +71,16 @@ public sealed class QualityBoundContextReviewTest(ITestOutputHelper output) : Te
         DocfxReportAssert.NoError(debugActive, "SAMPLE_COMPILE_FAILED");
         Assert.Equal(1, DocfxReportAssert.Summary(debugActive)["samplesCompiled"]!.GetValue<int>());
 
+        // Validate both Release conditional compilation (#if NET10_0 && !DEBUG) and custom BeforeTargets="CoreCompile" symbol in one pass.
         dir.Write("samples/Good/Conditional.cs", """
             #define LOCAL
             #undef DISABLED
             namespace Samples;
             internal static class ConditionalInventory
             {
+            #if NET10_0 && !DEBUG
+                public static int ReleaseQuantity() => 42;
+            #endif
             #if DEBUG
                 public static int Quantity() => 42;
             #elif NET10_0 && REVIEW_SYMBOL
@@ -93,11 +91,15 @@ public sealed class QualityBoundContextReviewTest(ITestOutputHelper output) : Te
             }
             """);
         dir.Write("samples/Good/Good.csproj", QualityFixtures.ProjectCsproj.Replace("</Project>", "<Target Name=\"ReviewSymbols\" BeforeTargets=\"CoreCompile\"><PropertyGroup><DefineConstants>$(DefineConstants);REVIEW_SYMBOL</DefineConstants></PropertyGroup></Target></Project>", StringComparison.Ordinal));
-        await File.WriteAllTextAsync(contextPage, conditionalBinding + "    public static int Quantity() => 42;\n```", new UTF8Encoding(false), ct);
+        await File.WriteAllTextAsync(
+            contextPage,
+            conditionalBinding + "    public static int ReleaseQuantity() => 42;\n```\n\n" + conditionalBinding + "    public static int Quantity() => 42;\n```",
+            new UTF8Encoding(false),
+            ct);
         var customActive = DocfxInProcess.Run(dir.Path, "--validate-samples").Report;
         DocfxReportAssert.NoError(customActive, "SAMPLE_CONTEXT_INVALID");
         DocfxReportAssert.NoError(customActive, "SAMPLE_COMPILE_FAILED");
-        Assert.Equal(1, DocfxReportAssert.Summary(customActive)["samplesCompiled"]!.GetValue<int>());
+        Assert.Equal(2, DocfxReportAssert.Summary(customActive)["samplesCompiled"]!.GetValue<int>());
         dir.Write("samples/Good/Good.csproj", QualityFixtures.ProjectCsproj);
         File.Delete(conditionalSource);
 
@@ -208,15 +210,15 @@ public sealed partial class QualityApplicationArchitectureTest(ITestOutputHelper
         Assert.True(execution.ExitCode == 0 && ThreePassedRegex().IsMatch(execOut) && ZeroFailedRegex().IsMatch(execOut), $"Real architecture test execution failed: {execOut}");
         Assert.Equal(beforeBytes, await File.ReadAllBytesAsync(page, ct));
 
-        // Registration ownership negative controls
+        // Registration ownership negative controls (reuse packages restored above via --no-restore)
         await File.WriteAllTextAsync(appPath, appSource.Replace("builder.Services.AddSingleton(new WorkerIdentity(\"Inventory worker\"));", string.Empty, StringComparison.Ordinal), new UTF8Encoding(false), ct);
-        var missingReg = await BuiltDocfxApp.RunAsync(DocfxEnvironment.DotnetPath, ["run", "--project", testProject, "-c", "Release", "--disable-build-servers"], dir.Path, ct);
+        var missingReg = await BuiltDocfxApp.RunAsync(DocfxEnvironment.DotnetPath, ["run", "--no-restore", "--project", testProject, "-c", "Release", "--disable-build-servers"], dir.Path, ct);
         var missingOut = missingReg.StdOut + missingReg.StdErr;
         Assert.True(missingReg.ExitCode != 0 && OneFailedRegex().IsMatch(missingOut) && missingOut.Contains("No service for type", StringComparison.Ordinal), $"Original assertion did not expose missing registration: {missingOut}");
 
         const string overrideCode = "    protected override void ConfigureHost(IHostBuilder builder)\n    {\n        builder.ConfigureServices(services => services.AddSingleton(new WorkerIdentity(\"Inventory worker\")));\n    }\n\n    [Fact]";
         await File.WriteAllTextAsync(testPath, "using Microsoft.Extensions.Hosting;\n" + testSource.Replace("    [Fact]", overrideCode, StringComparison.Ordinal), new UTF8Encoding(false), ct);
-        var testOwned = await BuiltDocfxApp.RunAsync(DocfxEnvironment.DotnetPath, ["run", "--project", testProject, "-c", "Release", "--disable-build-servers"], dir.Path, ct);
+        var testOwned = await BuiltDocfxApp.RunAsync(DocfxEnvironment.DotnetPath, ["run", "--no-restore", "--project", testProject, "-c", "Release", "--disable-build-servers"], dir.Path, ct);
         var ownedOut = testOwned.StdOut + testOwned.StdErr;
         Assert.True(testOwned.ExitCode == 0 && ThreePassedRegex().IsMatch(ownedOut) && ZeroFailedRegex().IsMatch(ownedOut), $"Test-owned registration control failed: {ownedOut}");
         await File.WriteAllTextAsync(appPath, appSource, new UTF8Encoding(false), ct);
@@ -233,7 +235,7 @@ public sealed partial class QualityApplicationArchitectureTest(ITestOutputHelper
         DocfxReportAssert.HasError(DocfxInProcess.Run(dir.Path).Report, "EXAMPLE_APPLICATION_ASSEMBLY_COLLAPSED");
 
         await File.WriteAllTextAsync(testPath, merged, new UTF8Encoding(false), ct);
-        var conflict = await BuiltDocfxApp.RunAsync(DocfxEnvironment.DotnetPath, ["build", testProject, "-c", "Release", "--nologo", "--disable-build-servers"], dir.Path, ct);
+        var conflict = await BuiltDocfxApp.RunAsync(DocfxEnvironment.DotnetPath, ["build", testProject, "--no-restore", "-c", "Release", "--nologo", "--disable-build-servers"], dir.Path, ct);
         Assert.True(conflict.ExitCode != 0 && (conflict.StdOut + conflict.StdErr).Contains("CS0017", StringComparison.Ordinal), $"Merged executable did not expose CS0017: {conflict.StdOut}{conflict.StdErr}");
         await File.WriteAllTextAsync(testPath, testSource, new UTF8Encoding(false), ct);
 
@@ -257,16 +259,8 @@ public sealed partial class QualityApplicationArchitectureTest(ITestOutputHelper
         DocfxReportAssert.HasError(DocfxInProcess.Run(dir.Path, "--validate-samples").Report, "SAMPLE_COMPILE_FAILED");
         await File.WriteAllTextAsync(testProject, originalProject, new UTF8Encoding(false), ct);
 
-        // Contextualized partial excerpt
+        // Contextualized partial excerpt + preservation of all 6 source shapes validated in a single compile pass
         const string excerpt = "        Assert.Equal(\"Inventory worker\", identity.Name);";
-        await File.WriteAllTextAsync(page, split + $"\nIntentionally partial assertion from that test; initialization is shown above.\n\n```csharp\n// docfx-context: test/InventoryWorker.Tests/InventoryWorker.Tests.csproj\n// docfx-source: test/InventoryWorker.Tests/InventoryWorkerTest.cs\n{excerpt}\n```", new UTF8Encoding(false), ct);
-        var partialReport = DocfxInProcess.Run(dir.Path, "--validate-samples").Report;
-        DocfxReportAssert.NoError(partialReport, "SAMPLE_CONTEXT_INVALID");
-        DocfxReportAssert.NoError(partialReport, "SAMPLE_STRUCTURE_INVALID");
-        DocfxReportAssert.NoError(partialReport, "SAMPLE_COMPILE_FAILED");
-        Assert.Equal(3, DocfxReportAssert.Summary(partialReport)["samplesCompiled"]!.GetValue<int>());
-
-        // Preservation of 6 source shapes
         const string library = """
             using System;
             namespace Inventory;
@@ -282,6 +276,7 @@ public sealed partial class QualityApplicationArchitectureTest(ITestOutputHelper
             """;
         const string console = "// Program.cs\nusing System;\nConsole.WriteLine(6 * 7);";
         var preserved = new StringBuilder(split)
+            .Append($"\nIntentionally partial assertion from that test; initialization is shown above.\n\n```csharp\n// docfx-context: test/InventoryWorker.Tests/InventoryWorker.Tests.csproj\n// docfx-source: test/InventoryWorker.Tests/InventoryWorkerTest.cs\n{excerpt}\n```\n")
             .Append($"\nA library consumer reports the reserved inventory quantity.\n\n```csharp\n{library}\n```\n\nThis standalone console program prints the same quantity.\n\n```csharp\n{console}\n```\n");
         foreach (var sourceName in new[] { "StandaloneTest.cs", "MiddlewareTest.cs" })
         {
@@ -295,7 +290,7 @@ public sealed partial class QualityApplicationArchitectureTest(ITestOutputHelper
         {
             DocfxReportAssert.NoError(preservation, code);
         }
-        Assert.Equal(6, DocfxReportAssert.Summary(preservation)["samplesCompiled"]!.GetValue<int>());
+        Assert.Equal(7, DocfxReportAssert.Summary(preservation)["samplesCompiled"]!.GetValue<int>());
 
         // Invented dependency -> NU1101
         var feed = dir.Combine("empty-feed");

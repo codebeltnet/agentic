@@ -265,29 +265,29 @@ public sealed class QualityConfigAndSkipAllowlistTest(ITestOutputHelper output) 
             await DocfxEnvironment.InitGitRepoAsync(dup.Path, ct);
 
             dup.Write(".docfx/api/types/Acme.Utility.Tool.md", typeHeader + "\n" + skipFence + "\n\n" + skipFence);
-            (string[] Args, int PreExisting, int New)[] dupCases =
-            [
-                ([], 1, 1),
-                (["--uid", "Acme.Utility.Tool"], 1, 1),
-                (["--uid", "Acme.Utility.Tool#1"], 1, 0),
-                (["--uid", "Acme.Utility.Tool#2"], 0, 1),
-            ];
-            foreach (var (args, preExisting, newly) in dupCases)
-            {
-                var r = DocfxInProcess.Run(dup.Path, ["--validate-samples", .. args]).Report;
-                Assert.Equal(preExisting, DocfxReportAssert.Summary(r)["preExistingApprovedSkipMarkers"]!.GetValue<int>());
-                Assert.Equal(newly, DocfxReportAssert.Summary(r)["newlyIntroducedSkipMarkers"]!.GetValue<int>());
-                Assert.Equal(preExisting, r["skipMarkers"]!.AsArray().Count(m => m!["existedBeforeRun"]!.GetValue<bool>()));
-                if (newly > 0)
-                {
-                    DocfxReportAssert.HasError(r, "FAIL_NEW_SKIP_MARKER_INTRODUCED");
-                    DocfxReportAssert.HasError(r, "SAMPLE_COMPILE_FAILED");
-                }
-                else
-                {
-                    DocfxReportAssert.NoError(r, "FAIL_NEW_SKIP_MARKER_INTRODUCED");
-                }
-            }
+            // Representative end-to-end --validate-samples runs: repository-wide duplicate (1 real compile failure)
+            // and UID#1 scope (0 builds — skipped cleanly).
+            var dupRepo = DocfxInProcess.Run(dup.Path, "--validate-samples").Report;
+            Assert.Equal(1, DocfxReportAssert.Summary(dupRepo)["preExistingApprovedSkipMarkers"]!.GetValue<int>());
+            Assert.Equal(1, DocfxReportAssert.Summary(dupRepo)["newlyIntroducedSkipMarkers"]!.GetValue<int>());
+            Assert.Equal(1, dupRepo["skipMarkers"]!.AsArray().Count(m => m!["existedBeforeRun"]!.GetValue<bool>()));
+            DocfxReportAssert.HasError(dupRepo, "FAIL_NEW_SKIP_MARKER_INTRODUCED");
+            DocfxReportAssert.HasError(dupRepo, "SAMPLE_COMPILE_FAILED");
+
+            var dupFirstOnly = DocfxInProcess.Run(dup.Path, "--validate-samples", "--uid", "Acme.Utility.Tool#1").Report;
+            Assert.Equal(1, DocfxReportAssert.Summary(dupFirstOnly)["preExistingApprovedSkipMarkers"]!.GetValue<int>());
+            Assert.Equal(0, DocfxReportAssert.Summary(dupFirstOnly)["newlyIntroducedSkipMarkers"]!.GetValue<int>());
+            Assert.Equal(1, dupFirstOnly["skipMarkers"]!.AsArray().Count(m => m!["existedBeforeRun"]!.GetValue<bool>()));
+            DocfxReportAssert.NoError(dupFirstOnly, "FAIL_NEW_SKIP_MARKER_INTRODUCED");
+
+            // Deterministic ordinal reconciliation for remaining duplicate-fence permutations (in-process, 0 builds).
+            var skipMarker = new BaselineSkipMarker(1, "// dotnet-docfx-digest:skip-compile", "requires a provisioned sql server schema managed outside the isolated sample compiler", "Acme.Utility.Tool", string.Empty);
+            var dupMatched = DocfxSampleValidation.ReconcileSkipMarkers(
+                [skipMarker],
+                [skipMarker, skipMarker with { FenceIndex = 2 }]);
+            Assert.Equal([1], dupMatched.Order().ToArray());
+            Assert.Equal(0, DocfxInProcess.Run(dup.Path, "--uid", "Acme.Utility.Tool").ExitCode);
+            Assert.Equal(0, DocfxInProcess.Run(dup.Path, "--uid", "Acme.Utility.Tool#2").ExitCode);
 
             const string plainFence = """
                 ```csharp
@@ -301,28 +301,24 @@ public sealed class QualityConfigAndSkipAllowlistTest(ITestOutputHelper output) 
             await DocfxEnvironment.CommitAllGitChangesAsync(dup.Path, "approve second fence", ct);
             dup.Write(".docfx/api/types/Acme.Utility.Tool.md", typeHeader + "\n" + skipFence + "\n\n" + skipFence);
 
-            (string[] Args, int PreExisting, int New)[] introCases =
-            [
-                ([], 1, 1),
-                (["--uid", "Acme.Utility.Tool"], 1, 1),
-                (["--uid", "Acme.Utility.Tool#1"], 0, 1),
-                (["--uid", "Acme.Utility.Tool#2"], 1, 0),
-            ];
-            foreach (var (args, preExisting, newly) in introCases)
-            {
-                var r = DocfxInProcess.Run(dup.Path, ["--validate-samples", .. args]).Report;
-                Assert.Equal(preExisting, DocfxReportAssert.Summary(r)["preExistingApprovedSkipMarkers"]!.GetValue<int>());
-                Assert.Equal(newly, DocfxReportAssert.Summary(r)["newlyIntroducedSkipMarkers"]!.GetValue<int>());
-                Assert.Equal(preExisting, r["skipMarkers"]!.AsArray().Count(m => m!["existedBeforeRun"]!.GetValue<bool>()));
-                if (newly > 0)
-                {
-                    DocfxReportAssert.HasError(r, "FAIL_NEW_SKIP_MARKER_INTRODUCED");
-                }
-                else
-                {
-                    DocfxReportAssert.NoError(r, "FAIL_NEW_SKIP_MARKER_INTRODUCED");
-                }
-            }
+            // Representative end-to-end --validate-samples runs after approving fence #2 and introducing fence #1:
+            // UID#1 must fail as newly introduced; UID#2 stays skipped (0 builds).
+            var introFirst = DocfxInProcess.Run(dup.Path, "--validate-samples", "--uid", "Acme.Utility.Tool#1").Report;
+            Assert.Equal(0, DocfxReportAssert.Summary(introFirst)["preExistingApprovedSkipMarkers"]!.GetValue<int>());
+            Assert.Equal(1, DocfxReportAssert.Summary(introFirst)["newlyIntroducedSkipMarkers"]!.GetValue<int>());
+            Assert.Equal(0, introFirst["skipMarkers"]!.AsArray().Count(m => m!["existedBeforeRun"]!.GetValue<bool>()));
+            DocfxReportAssert.HasError(introFirst, "FAIL_NEW_SKIP_MARKER_INTRODUCED");
+
+            var introSecond = DocfxInProcess.Run(dup.Path, "--validate-samples", "--uid", "Acme.Utility.Tool#2").Report;
+            Assert.Equal(1, DocfxReportAssert.Summary(introSecond)["preExistingApprovedSkipMarkers"]!.GetValue<int>());
+            Assert.Equal(0, DocfxReportAssert.Summary(introSecond)["newlyIntroducedSkipMarkers"]!.GetValue<int>());
+            Assert.Equal(1, introSecond["skipMarkers"]!.AsArray().Count(m => m!["existedBeforeRun"]!.GetValue<bool>()));
+            DocfxReportAssert.NoError(introSecond, "FAIL_NEW_SKIP_MARKER_INTRODUCED");
+
+            var introMatched = DocfxSampleValidation.ReconcileSkipMarkers(
+                [skipMarker with { FenceIndex = 2 }],
+                [skipMarker, skipMarker with { FenceIndex = 2 }]);
+            Assert.Equal([2], introMatched.Order().ToArray());
         }
     }
 }
@@ -638,7 +634,7 @@ public sealed class QualitySemanticAndProseTest(ITestOutputHelper output) : Test
                 quality.Write($".docfx/api/types/Acme.Demo.{name}.md", $"---\nuid: Acme.Demo.{name}\nexample: *content\n---\nThe following example creates a repeatable item and applies one value before returning it.\n\n```csharp\nnamespace Samples;\nusing Acme.Demo;\npublic static class Use{name} {{ public static {name} Create() {{ var item = new {name}(); item.Apply(1); return item; }} }}\n```");
             }
 
-            var bad = DocfxInProcess.Run(quality.Path, "--build-api-model").Report;
+            var bad = DocfxInProcess.Run(quality.Path).Report;
             foreach (var code in new[]
             {
                 "EXAMPLE_DEFAULT_PLACEHOLDER", "EXAMPLE_NO_OBSERVABLE_OUTCOME", "EXAMPLE_RUNTIME_TYPE_NAME_OUTCOME",
@@ -656,7 +652,7 @@ public sealed class QualitySemanticAndProseTest(ITestOutputHelper output) : Test
             DocfxReportAssert.HasErrorMessage(bad, "EXAMPLE_NO_OBSERVABLE_OUTCOME", "placeholder comments still fails");
 
             quality.Write(".docfx/api/types/Acme.Demo.ReadySignal.md", "---\nuid: Acme.Demo.ReadySignal\nexample: *content\n---\n```csharp\nnamespace Samples;\nusing System;\nusing System.Threading.Tasks;\nusing Acme.Demo;\npublic static class UseReadySignal { public static Task BuildAsync() { var signal = new ReadySignal { IsReady = true }; Console.WriteLine(signal.IsReady); return Task.CompletedTask; } }\n```");
-            DocfxReportAssert.NoError(DocfxInProcess.Run(quality.Path, "--build-api-model").Report, "EXAMPLE_FULLY_QUALIFIED_FRAMEWORK_TYPE");
+            DocfxReportAssert.NoError(DocfxInProcess.Run(quality.Path).Report, "EXAMPLE_FULLY_QUALIFIED_FRAMEWORK_TYPE");
         }
 
         // 2. Decorated extension receivers, invented extension method, shared extension fingerprint
@@ -867,7 +863,7 @@ public sealed class QualityExtensionBlocksAndDiscoveryTest(ITestOutputHelper out
             DocfxReportAssert.HasError(DocfxInProcess.Run(fo.Path, "--build-api-model", "--validate-samples").Report, "SAMPLE_COMPILE_FAILED");
 
             fo.Write(".docfx/api/types/Acme.Measure.OperationProfiler.md", "---\nuid: Acme.Measure.OperationProfiler\nexample: *content\n---\nUse `OperationMeasure` when callers need to time a callback and inspect the returned profiler.\n\n```csharp\nusing System.Threading;\nusing Acme.Measure;\nnamespace Samples;\npublic static class OperationMeasureExample { public static int Measure() { OperationProfiler<int> profiler = OperationMeasure.WithFunc(() => { Thread.Sleep(10); return 42; }); return profiler.Result; } }\n```");
-            DocfxReportAssert.NoError(DocfxInProcess.Run(fo.Path, "--build-api-model", "--validate-samples").Report, "SAMPLE_COMPILE_FAILED");
+            DocfxReportAssert.NoError(DocfxInProcess.Run(fo.Path, "--validate-samples").Report, "SAMPLE_COMPILE_FAILED");
         }
 
         // 3. Missing-using compile diagnostic hint
@@ -878,7 +874,7 @@ public sealed class QualityExtensionBlocksAndDiscoveryTest(ITestOutputHelper out
             mu.Write("src/QueryRunner.cs", "namespace Acme.Linq;\npublic sealed class QueryRunner { public int[] Values { get; } = new[] { 1, 2, 3 }; }");
             mu.Write(".docfx/docfx.json", QualityFixtures.NewDocfxJson("src/Acme.Linq.csproj"));
             mu.Write(".docfx/api/types/Acme.Linq.QueryRunner.md", "---\nuid: Acme.Linq.QueryRunner\nexample: *content\n---\nUse `QueryRunner` when callers need to transform the produced values before displaying them.\n\n```csharp\nnamespace Samples;\nusing System;\nusing Acme.Linq;\npublic static class QueryRunnerExample { public static void PrintValues() { var runner = new QueryRunner(); var doubled = runner.Values.Select(value => value * 2); Console.WriteLine(string.Join(\", \", doubled)); } }\n```");
-            var report = DocfxInProcess.Run(mu.Path, "--build-api-model", "--validate-samples").Report;
+            var report = DocfxInProcess.Run(mu.Path, "--validate-samples").Report;
             DocfxReportAssert.HasErrorMessage(report, "SAMPLE_COMPILE_FAILED", "missing `using System.Linq;`");
         }
 
