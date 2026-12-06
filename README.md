@@ -127,8 +127,6 @@ npx skills add https://github.com/codebeltnet/agentic --skill agent-smith
 # npx skills add https://github.com/codebeltnet/agentic --skill another-skill
 ```
 
-`skill-creator-agnostic` is intentionally omitted from the recommended always-on install list. It is **⚠️ Deprecated**, no longer maintained, and scheduled for removal in **1.0.0**; use Anthropic `skill-creator` plus this repository's `AGENTS.md` instead.
-
 ### Scoping options
 
 | Location | Scope | When to use |
@@ -154,7 +152,6 @@ When repo-managed skills author Markdown, each prose paragraph and list item sta
 | [git-nuget-release-notes](skills/git-nuget-release-notes/SKILL.md) | Git-aware NuGet release-notes companion for .NET repos that keep cumulative `.nuget/{ProjectName}/PackageReleaseNotes.txt` files. Uses the full current branch against its integration branch by default, treats same-named tracking branches as sync targets, and honors explicit ranges. A version-only invocation covers every packable `src/` project, including unchanged packages: each gets a complete version/availability block and non-empty ALM, using the required default text when no specific ALM outcomes exist. It creates missing files, reduces each package to its surviving base-to-`HEAD` delta before classifying history, and establishes each package capability against the base so pre-release refinements and fixes to a new capability remain one `ADDED` New Feature. It regenerates existing target-version blocks and verifies complete package coverage before handing the notes back for review. |
 | [git-nuget-readme](skills/git-nuget-readme/SKILL.md) | Git-aware NuGet README companion for .NET repos that advertise a package from `src/`. Resolves the real packable project the README should sell, combines git history with actual package metadata, source capabilities, and relevant tests when feasible, preserves honest badge/docs/contributing sections, and writes a forthcoming, adoption-friendly `README.md` with repo-derived branding, clear value, install, framework-support, and quick-start guidance. |
 | [git-visual-squash-summary](skills/git-visual-squash-summary/SKILL.md) | Non-mutating grouped-summary companion to `git-visual-commits`. Covers every surviving change on the full current feature branch across all contributors, using the merge-base with the repository base branch. Inventories every changed path and distinct outcome, recovers truncated diffs, and reconciles coverage before returning compact lowercase-start lines. No total line cap. Merges overlap and removes reverted churn while preserving small independent corrections, technical identifiers, and distinct dependency/version changes. Returns the summary directly without unnecessary scope or approval questions. |
-| [skill-creator-agnostic](skills/skill-creator-agnostic/SKILL.md) | **⚠️ Deprecated** — no longer maintained and retained only for backward compatibility until **1.0.0**. Do not use it for new skill-authoring work; use Anthropic `skill-creator` together with this repository's `AGENTS.md`. |
 | [markdown-illustrator](skills/markdown-illustrator/SKILL.md) | Reads a markdown file and answers directly in chat with one document-wide Visual Brief plus one compiled prompt. Infers a compact visual strategy by default, keeps follow-up questions near zero, and only branches when the user explicitly asks for added specificity. |
 | [git-repo-digest](skills/git-repo-digest/SKILL.md) | Turns any full repository URL into a deterministic digest workspace using the bundled .NET file-based runner `scripts/digest.cs`. Requires explicit `--repo-url`, resolves omitted output paths to `<active-workspace>/.bot/digests` and passes that as `--output-root`, maps multiple positional URLs the same way for slash commands, bare pasted URLs, and natural-language requests by treating the first URL as the digest repo and every later URL as repeated `--external-repo-url`, always writes into `{output-root}/{repo-id}/{yyyyMMdd-HHmmssZ}`, accepts repeated curated public consumer repos, derives `{repo-id}`, fixes `result/`, performs shallow git clones, packs local tracked files with the bundled C# packer using `git ls-files`, separates XML evidence into `source.xml`, `tests.xml`, `projects.xml`, editorial `readmes.xml`, and scenario-only `external-usage.xml`, writes package and conceptual overview prompts under `prompts/`, emits public API summaries, engineering signals, evidence indexes, ordered XML chunks, referenced-package evidence maps for aggregate examples, and manifest-backed frontmatter hints, treats previous digest prose as contamination during fresh generation, then guides the agent to fully read the current phase's required evidence before writing package digests and a concept-led `result/Index.md` with YAML frontmatter containing Product-derived overview title metadata, validated documentation URLs resolved from PackageProjectUrl, documentation-host-filtered exact `.nuget/<PackageName>/README.md` documentation links including emoji-prefixed Documentation headings and "More documentation..." blocks, DocFX `metadata[].dest` API paths, and source namespace page candidates from `src/<PackageName>/**/*.cs`, target frameworks, package/library counts, external links, package-family links, and context glyphs, and validates authored result examples with `--validate-results` as a deterministic API-shape, Codebelt.Extensions.Xunit shape, PascalCase `MethodName_Scenario_ExpectedBehavior` test-method naming, Basic usage quality, and optimized NuGet-backed executable test gate with bounded parallelism. |
 | [dotnet-new-lib-slnx](skills/dotnet-new-lib-slnx/SKILL.md) | Scaffold a new .NET NuGet library solution following codebeltnet engineering conventions. Dynamic defaults for TFM/repository metadata, latest-stable NuGet package resolution, tuning projects plus a tooling-based benchmark runner, TFM-aware test environments, xUnit v4 / Codebelt v12 tests with native MTP and Codebelt Coverlet coverage, strong-name signing, NuGet packaging, DocFX documentation, CI/CD pipeline, and code quality tooling. |
@@ -208,14 +205,6 @@ npx skills add https://github.com/codebeltnet/agentic --skill git-nuget-readme
 ```bash
 npx skills add https://github.com/codebeltnet/agentic --skill git-visual-squash-summary
 ```
-
-`skill-creator-agnostic` **⚠️ Deprecated — legacy compatibility only**
-
-```bash
-npx skills add https://github.com/codebeltnet/agentic --skill skill-creator-agnostic
-```
-
-No longer maintained. Scheduled for removal in **1.0.0**. Do not install it for new work; use Anthropic `skill-creator` and apply the repository rules in `AGENTS.md`.
 
 `markdown-illustrator`
 
@@ -453,16 +442,6 @@ Choosing a NuGet package often happens fast: a developer lands on the README, sc
 - **Repo-derived identity** — uses the current repo's own naming and branding conventions instead of importing a `by <brand>` pattern from another package family
 - **Preserve the good parts** — keeps accurate badges, docs links, contributing guidance, and license sections when they are already working
 - **Not a changelog in disguise** — uses git history for context but writes adoption-oriented README copy instead of replaying commit subjects
-
-### Why skill-creator-agnostic is deprecated
-
-`skill-creator-agnostic` is now a legacy compatibility artifact, not an active skill-authoring workflow. It is **⚠️ Deprecated**, no longer maintained, and scheduled for removal in **1.0.0**. Its references are retained for backward compatibility only; they do not replace Anthropic's supported `skill-creator` workflow.
-
-For new skill creation, modification, and benchmarking:
-
-- Use Anthropic `skill-creator` directly
-- Apply this repository's skill-authoring, eval, sync, and validation rules from `AGENTS.md`
-- Do not treat `skill-creator-agnostic` as a fallback, overlay, or parallel implementation
 
 ### Why git-repo-digest?
 

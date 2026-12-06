@@ -161,8 +161,6 @@ When the user asks to merge contributions from Git worktrees or agent sessions i
 
 Use Anthropic's `skill-creator` when creating or modifying skills or designing eval cases. Its paired methodology and packaged grading guidance apply to existing eval cases. Follow [Portable Eval Handoff](#portable-eval-handoff) to prepare or run them.
 
-`skill-creator-agnostic` is deprecated, no longer maintained, and retained only for backward compatibility until 1.0.0. Agents must not use it for new skill creation, skill modification, or benchmarking; use Anthropic's `skill-creator` directly and apply the repository-specific requirements from this `AGENTS.md`.
-
 ## Third-Party Skills
 
 Never modify skills maintained by others (e.g. `skill-creator` by Anthropic). If a third-party skill needs repo-specific behavior, add the rule here in `AGENTS.md` — not in the skill file itself, and not in a companion overlay around the third-party skill. Upstream updates will overwrite local edits without warning.
