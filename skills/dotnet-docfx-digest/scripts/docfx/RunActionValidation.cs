@@ -12,7 +12,11 @@ internal sealed partial class DocfxRunActionGenerator
     {
         try
         {
-            return RunActionProcesses.Run("git", ["-C", repositoryRoot, .. arguments], null, TimeSpan.FromMinutes(1), _host.Environment);
+            return RunActionProcesses.Run("git", ["-C", repositoryRoot, .. arguments], null, TimeSpan.FromMinutes(1), _host.Environment, _cancellationToken);
+        }
+        catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception)
         {
@@ -369,7 +373,8 @@ internal sealed partial class DocfxRunActionGenerator
             _o.CsrunImage);
         var hostScript = Path.Combine(tempDir, "validate-host.ps1");
         File.WriteAllText(hostScript, Normalize(pair.Native), new UTF8Encoding(false));
-        var run = RunActionProcesses.Run("pwsh", ["-NoProfile", "-NonInteractive", "-File", hostScript], tempDir, TimeSpan.FromSeconds(_o.TimeoutSeconds), _host.Environment);
+        var run = RunActionProcesses.Run("pwsh", ["-NoProfile", "-NonInteractive", "-File", hostScript], tempDir, TimeSpan.FromSeconds(_o.TimeoutSeconds), _host.Environment, _cancellationToken);
+        if (run.Cancelled) throw new OperationCanceledException(_cancellationToken);
         outcome.TimedOut = run.TimedOut;
         outcome.ExitCode = run.ExitCode;
         outcome.StdOut = run.StdOut;
@@ -454,8 +459,21 @@ internal sealed partial class DocfxRunActionGenerator
             File.WriteAllText(buildTarget, string.Join("\n", header) + "\n\n" + candidate.CandidateSource + "\n", new UTF8Encoding(false));
         }
 
+        var buildEnv = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
+            ["DOTNET_NOLOGO"] = "1",
+            ["MSBUILDDISABLENODEREUSE"] = "1",
+            ["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1",
+        };
+        if (_host.Environment is not null)
+        {
+            foreach (var (k, v) in _host.Environment) buildEnv[k] = v;
+        }
+
         var build = RunActionProcesses.Run("dotnet", ["build", buildTarget, "--artifacts-path", artifactsDir, "--nologo", "-v", "quiet"], tempDir,
-            TimeSpan.FromSeconds(Math.Max(_o.TimeoutSeconds, 60)), _host.Environment);
+            TimeSpan.FromSeconds(Math.Max(_o.TimeoutSeconds, 60)), buildEnv, _cancellationToken);
+        if (build.Cancelled) throw new OperationCanceledException(_cancellationToken);
         if (build.TimedOut)
         {
             outcome.TimedOut = true;
@@ -487,7 +505,8 @@ internal sealed partial class DocfxRunActionGenerator
         var arguments = new List<string>();
         if (!isNetFramework) arguments.Add(builtTarget);
         if (isTest) arguments.AddRange(["--show-live-output", "on", "--progress", "off", "--no-banner"]);
-        var run = RunActionProcesses.Run(isNetFramework ? builtTarget : "dotnet", arguments, tempDir, TimeSpan.FromSeconds(_o.TimeoutSeconds), _host.Environment);
+        var run = RunActionProcesses.Run(isNetFramework ? builtTarget : "dotnet", arguments, tempDir, TimeSpan.FromSeconds(_o.TimeoutSeconds), _host.Environment, _cancellationToken);
+        if (run.Cancelled) throw new OperationCanceledException(_cancellationToken);
         outcome.TimedOut = run.TimedOut;
         outcome.ExitCode = run.ExitCode;
         outcome.StdOut = run.StdOut;

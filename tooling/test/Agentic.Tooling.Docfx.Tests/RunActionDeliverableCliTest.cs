@@ -197,7 +197,8 @@ public sealed class RunActionDeliverableValidationTest(ITestOutputHelper output)
         // 4. An enriched repository updates its recipes.
         await RunActionDeliverableSupport.CommitAsync(repo);
         RunActionDeliverableSupport.WriteSettingsVersion(repo, "1.0.1", "Box00", "Box01");
-        Assert.Equal(0, (await RunActionDeliverableSupport.GenerateAsync(repo)).ExitCode);
+        var genResult = await RunActionDeliverableSupport.GenerateAsync(repo);
+        Assert.True(genResult.ExitCode == 0, $"GenerateAsync failed (exit {genResult.ExitCode}): {genResult.StdErr}{genResult.StdOut}");
         Assert.Contains("Acme.P00@1.0.1", File.ReadAllText(RunActionDeliverableSupport.Full(repo, RunActionDeliverableSupport.Manifest)), StringComparison.Ordinal);
         Assert.Equal("", RunActionDeliverableSupport.RunActionCodes(RunActionDeliverableSupport.ValidateInProcess(repo, RunActionDeliverableSupport.Csrun)));
         await RunActionDeliverableSupport.CommitAsync(repo);
@@ -369,7 +370,8 @@ public sealed class RunActionDeliverableScopedCliTest(ITestOutputHelper output) 
         var repo = _temp.Combine("uid");
         await RunActionDeliverableSupport.CreateRepositoryAsync(repo);
         RunActionDeliverableSupport.WriteSettings(repo, "Box00", "Box01");
-        Assert.Equal(0, (await RunActionDeliverableSupport.GenerateAsync(repo)).ExitCode);
+        var genResult = await RunActionDeliverableSupport.GenerateAsync(repo);
+        Assert.True(genResult.ExitCode == 0, $"GenerateAsync failed (exit {genResult.ExitCode}): {genResult.StdErr}{genResult.StdOut}");
         await RunActionDeliverableSupport.CommitAsync(repo);
 
         var before = RunActionDeliverableSupport.Entry(repo, "Box01");
@@ -475,7 +477,8 @@ public sealed class RunActionDeliverableTemplateCliTest(ITestOutputHelper output
         await RunActionDeliverableSupport.CommitAsync(repo);
         RunActionDeliverableSupport.WriteSettings(repo, "Box00", "Box01");
 
-        Assert.Equal(0, (await RunActionDeliverableSupport.GenerateAsync(repo)).ExitCode);
+        var genResult = await RunActionDeliverableSupport.GenerateAsync(repo);
+        Assert.True(genResult.ExitCode == 0, $"GenerateAsync failed (exit {genResult.ExitCode}): {genResult.StdErr}{genResult.StdOut}");
         Assert.True(File.Exists(RunActionDeliverableSupport.Full(repo, ".docfx/templates/brand/public/run-actions.js")));
         var report = await RunActionDeliverableSupport.ValidateCliAsync(repo, RunActionDeliverableSupport.Csrun);
         Assert.Equal("", RunActionDeliverableSupport.Paths(report, RunActionDeliverableSupport.Interim));
@@ -494,7 +497,8 @@ public sealed class RunActionDeliverableTemplateCliTest(ITestOutputHelper output
         await RunActionDeliverableSupport.CommitAsync(repo);
         RunActionDeliverableSupport.WriteSettings(repo, "Box00", "Box01");
 
-        Assert.Equal(0, (await RunActionDeliverableSupport.GenerateAsync(repo)).ExitCode);
+        var genResult = await RunActionDeliverableSupport.GenerateAsync(repo);
+        Assert.True(genResult.ExitCode == 0, $"GenerateAsync failed (exit {genResult.ExitCode}): {genResult.StdErr}{genResult.StdOut}");
         Assert.True(File.Exists(RunActionDeliverableSupport.Full(repo, "templates/brand/public/run-actions.js")));
         var report = await RunActionDeliverableSupport.ValidateCliAsync(repo, RunActionDeliverableSupport.Csrun);
         Assert.Equal("", RunActionDeliverableSupport.Paths(report, RunActionDeliverableSupport.Interim));

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
@@ -7,23 +8,47 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Microsoft.Win32.SafeHandles;
+using Agentic.Evals;
+using Agentic.Tooling.Execution;
 using static PsValue;
 
-internal sealed record RunActionProcessResult(int ExitCode, string StdOut, string StdErr, bool TimedOut);
+internal sealed record RunActionProcessResult(
+    int ExitCode,
+    string StdOut,
+    string StdErr,
+    bool TimedOut,
+    bool Cancelled = false,
+    bool LingeringProcesses = false,
+    bool IncompleteDrain = false);
 
-/// <summary>Child processes of the run-action generator: each one owns its tree and drains both streams.</summary>
+/// <summary>
+/// Child processes of the run-action generator: each one owns its process tree (suspended-start Job Object via
+/// <see cref="WindowsOwnedProcess"/> on Windows, isolated <c>setsid</c> process group on Unix), drains both pipes on
+/// dedicated threads within a bounded window, terminates surviving descendants, and reports teardown or drain failures.
+/// </summary>
 internal static class RunActionProcesses
 {
+    private const int SigKill = 9;
+    private static readonly Lazy<string?> SetsidExecutable = new(ResolveSetsid);
+    private static readonly TimeSpan DefaultDrainTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan TeardownGrace = TimeSpan.FromSeconds(2);
+
     public static RunActionProcessResult Run(
         string fileName,
         IEnumerable<string> arguments,
         string? workingDirectory,
         TimeSpan? timeout,
-        IReadOnlyDictionary<string, string>? environment = null)
+        IReadOnlyDictionary<string, string>? environment = null,
+        CancellationToken cancellationToken = default,
+        Action<string, bool>? onLine = null,
+        TimeSpan? drainTimeout = null)
     {
-        var startInfo = new ProcessStartInfo(fileName)
+        cancellationToken.ThrowIfCancellationRequested();
+        var resolvedExecutable = ExecutableResolver.Resolve(fileName);
+        var startInfo = new ProcessStartInfo(resolvedExecutable)
         {
+            WorkingDirectory = string.IsNullOrWhiteSpace(workingDirectory) ? Environment.CurrentDirectory : Path.GetFullPath(workingDirectory),
+            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -36,11 +61,6 @@ internal static class RunActionProcesses
             startInfo.ArgumentList.Add(argument);
         }
 
-        if (workingDirectory is not null)
-        {
-            startInfo.WorkingDirectory = workingDirectory;
-        }
-
         if (environment is not null)
         {
             foreach (var (key, value) in environment)
@@ -49,52 +69,308 @@ internal static class RunActionProcesses
             }
         }
 
-        using var process = Process.Start(startInfo) ?? throw new InvalidOperationException($"Could not start {fileName}.");
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
-        var timedOut = false;
-        if (timeout is { } limit)
+        var effectiveDrain = drainTimeout ?? DefaultDrainTimeout;
+        using var stopCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (timeout is { } limit && limit > TimeSpan.Zero)
         {
-            if (!process.WaitForExit(limit))
-            {
-                timedOut = true;
-                DocfxProcessRunner.TryKillProcess(process);
-                process.WaitForExit(5000);
-            }
-        }
-        else
-        {
-            process.WaitForExit();
+            stopCts.CancelAfter(limit);
         }
 
-        // Descendants can keep the pipes open after the owned process exits; bound the drain.
-        Task.WhenAll(stdout, stderr).Wait(TimeSpan.FromSeconds(5));
-        return new RunActionProcessResult(
-            timedOut ? 124 : process.ExitCode,
-            stdout.IsCompletedSuccessfully ? stdout.Result : string.Empty,
-            stderr.IsCompletedSuccessfully ? stderr.Result : string.Empty,
-            timedOut);
+        return OperatingSystem.IsWindows()
+            ? RunOwnedWindows(startInfo, stopCts.Token, cancellationToken, onLine, effectiveDrain)
+            : RunOwnedUnix(startInfo, stopCts.Token, cancellationToken, onLine, effectiveDrain);
     }
 
     public static string? FindExecutable(string name)
     {
-        var extensions = OperatingSystem.IsWindows()
-            ? (Environment.GetEnvironmentVariable("PATHEXT") ?? ".EXE;.CMD;.BAT").Split(';', StringSplitOptions.RemoveEmptyEntries)
-            : [string.Empty];
-        foreach (var directory in (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        try
         {
-            foreach (var extension in extensions)
+            return ExecutableResolver.Resolve(name);
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    private static RunActionProcessResult RunOwnedWindows(
+        ProcessStartInfo startInfo,
+        CancellationToken stopToken,
+        CancellationToken cancellationToken,
+        Action<string, bool>? onLine,
+        TimeSpan drainTimeout)
+    {
+        using var process = new WindowsOwnedProcess { StartInfo = startInfo };
+        process.Start();
+        process.StandardInput.Close();
+
+        var stdoutPump = PumpStream(process.StandardOutput, isStderr: false, onLine);
+        var stderrPump = PumpStream(process.StandardError, isStderr: true, onLine);
+
+        var killed = false;
+        try
+        {
+            process.WaitForExitAsync(stopToken).GetAwaiter().GetResult();
+        }
+        catch (OperationCanceledException)
+        {
+            killed = true;
+            process.StopOwnedProcesses(5000);
+        }
+
+        var timedOut = killed && !cancellationToken.IsCancellationRequested;
+        var cancelled = killed && cancellationToken.IsCancellationRequested;
+
+        var incompleteDrain = !DrainPumps(stdoutPump, stderrPump, drainTimeout);
+        if (incompleteDrain)
+        {
+            process.StopOwnedProcesses(5000);
+            _ = DrainPumps(stdoutPump, stderrPump, TimeSpan.FromSeconds(1));
+        }
+
+        var lingering = false;
+        var teardown = Stopwatch.StartNew();
+        while (process.QueryAccounting().ActiveProcesses > 0)
+        {
+            if (teardown.Elapsed >= TeardownGrace)
             {
-                var candidate = Path.Combine(directory.Trim('"'), name + extension);
-                if (File.Exists(candidate))
-                {
-                    return candidate;
-                }
+                lingering = true;
+                process.StopOwnedProcesses(5000);
+                break;
             }
+
+            Thread.Sleep(20);
+        }
+
+        if (lingering || incompleteDrain)
+        {
+            process.StopOwnedProcesses(5000);
+        }
+
+        var rawExitCode = killed ? (timedOut ? 124 : 130) : process.ExitCode;
+        return FinalizeResult(rawExitCode, stdoutPump, stderrPump, timedOut, cancelled, lingering, incompleteDrain, onLine);
+    }
+
+    private static RunActionProcessResult RunOwnedUnix(
+        ProcessStartInfo startInfo,
+        CancellationToken stopToken,
+        CancellationToken cancellationToken,
+        Action<string, bool>? onLine,
+        TimeSpan drainTimeout)
+    {
+        var setsid = SetsidExecutable.Value;
+        var launchInfo = setsid is null ? startInfo : WrapWithSetsid(startInfo, setsid);
+        using var root = Process.Start(launchInfo) ?? throw new InvalidOperationException($"Could not start {startInfo.FileName}.");
+        var pgid = root.Id;
+        var isolatedProcessGroup = setsid is not null;
+
+        void StopUnix()
+        {
+            try
+            {
+                root.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException)
+            {
+            }
+            catch (Win32Exception)
+            {
+            }
+
+            if (isolatedProcessGroup)
+            {
+                _ = PosixKill(-pgid, SigKill);
+            }
+        }
+
+        root.StandardInput.Close();
+        var stdoutPump = PumpStream(root.StandardOutput, isStderr: false, onLine);
+        var stderrPump = PumpStream(root.StandardError, isStderr: true, onLine);
+
+        var killed = false;
+        try
+        {
+            root.WaitForExitAsync(stopToken).GetAwaiter().GetResult();
+        }
+        catch (OperationCanceledException)
+        {
+            killed = true;
+            StopUnix();
+            try
+            {
+                root.WaitForExit(5000);
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        }
+
+        var timedOut = killed && !cancellationToken.IsCancellationRequested;
+        var cancelled = killed && cancellationToken.IsCancellationRequested;
+
+        var incompleteDrain = !DrainPumps(stdoutPump, stderrPump, drainTimeout);
+        if (incompleteDrain)
+        {
+            StopUnix();
+            _ = DrainPumps(stdoutPump, stderrPump, TimeSpan.FromSeconds(1));
+        }
+
+        var lingering = false;
+        if (isolatedProcessGroup)
+        {
+            var teardown = Stopwatch.StartNew();
+            while (PosixKill(-pgid, 0) == 0)
+            {
+                if (teardown.Elapsed >= TeardownGrace)
+                {
+                    lingering = true;
+                    _ = PosixKill(-pgid, SigKill);
+                    Thread.Sleep(50);
+                    break;
+                }
+
+                Thread.Sleep(20);
+            }
+        }
+
+        var rawExitCode = killed ? (timedOut ? 124 : 130) : root.ExitCode;
+        return FinalizeResult(rawExitCode, stdoutPump, stderrPump, timedOut, cancelled, lingering, incompleteDrain, onLine);
+    }
+
+    private static RunActionProcessResult FinalizeResult(
+        int rawExitCode,
+        Task<string> stdoutPump,
+        Task<string> stderrPump,
+        bool timedOut,
+        bool cancelled,
+        bool lingering,
+        bool incompleteDrain,
+        Action<string, bool>? onLine)
+    {
+        var stdout = stdoutPump.IsCompletedSuccessfully ? stdoutPump.Result : string.Empty;
+        var stderr = stderrPump.IsCompletedSuccessfully ? stderrPump.Result : string.Empty;
+        var exitCode = rawExitCode;
+
+        if (!timedOut && !cancelled && (incompleteDrain || lingering))
+        {
+            var diagnostic = incompleteDrain && lingering
+                ? "Child process left unclosed stdio pipes and surviving descendants after exit; owned process tree terminated."
+                : incompleteDrain
+                    ? "Child process left unclosed stdio pipes after exit (pipe drain timed out); owned process tree terminated."
+                    : "Child process left surviving descendants after exit; owned process tree terminated.";
+            onLine?.Invoke(diagnostic, true);
+            stderr = string.IsNullOrEmpty(stderr) ? diagnostic : stderr.TrimEnd('\r', '\n') + Environment.NewLine + diagnostic;
+            if (exitCode == 0)
+            {
+                exitCode = 1;
+            }
+        }
+
+        return new RunActionProcessResult(exitCode, stdout, stderr, timedOut, cancelled, lingering, incompleteDrain);
+    }
+
+    private static Task<string> PumpStream(StreamReader reader, bool isStderr, Action<string, bool>? onLine)
+    {
+        var completion = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(
+            () =>
+            {
+                try
+                {
+                    if (onLine is null)
+                    {
+                        completion.TrySetResult(reader.ReadToEnd());
+                        return;
+                    }
+
+                    var buffer = new StringBuilder();
+                    while (reader.ReadLine() is { } line)
+                    {
+                        onLine(line, isStderr);
+                        buffer.AppendLine(line);
+                    }
+
+                    completion.TrySetResult(buffer.ToString());
+                }
+                catch (Exception exception)
+                {
+                    completion.TrySetException(exception);
+                }
+            },
+            maxStackSize: 256 * 1024)
+        {
+            IsBackground = true,
+            Name = isStderr ? "docfx-run-action stderr" : "docfx-run-action stdout",
+        };
+        thread.Start();
+        return completion.Task;
+    }
+
+    private static bool DrainPumps(Task<string> stdoutPump, Task<string> stderrPump, TimeSpan timeout)
+    {
+        var all = Task.WhenAll(stdoutPump, stderrPump);
+        try
+        {
+            return all.Wait(timeout);
+        }
+        catch (AggregateException)
+        {
+            return all.IsCompleted;
+        }
+    }
+
+    private static string? ResolveSetsid()
+    {
+        if (OperatingSystem.IsWindows()) return null;
+        foreach (var candidate in new[] { "/usr/bin/setsid", "/bin/setsid" })
+        {
+            if (File.Exists(candidate)) return candidate;
+        }
+
+        var path = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        foreach (var directory in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var candidate = Path.Combine(directory.Trim(), "setsid");
+            if (File.Exists(candidate)) return candidate;
         }
 
         return null;
     }
+
+    private static ProcessStartInfo WrapWithSetsid(ProcessStartInfo original, string setsid)
+    {
+        var wrapped = new ProcessStartInfo
+        {
+            FileName = setsid,
+            WorkingDirectory = original.WorkingDirectory,
+            RedirectStandardInput = original.RedirectStandardInput,
+            RedirectStandardOutput = original.RedirectStandardOutput,
+            RedirectStandardError = original.RedirectStandardError,
+            StandardOutputEncoding = original.StandardOutputEncoding,
+            StandardErrorEncoding = original.StandardErrorEncoding,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        wrapped.ArgumentList.Add(original.FileName);
+        foreach (var argument in original.ArgumentList)
+        {
+            wrapped.ArgumentList.Add(argument);
+        }
+
+        wrapped.Environment.Clear();
+        foreach (var pair in original.Environment)
+        {
+            if (pair.Value is not null)
+            {
+                wrapped.Environment[pair.Key] = pair.Value;
+            }
+        }
+
+        return wrapped;
+    }
+
+    [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
+    private static extern int PosixKill(int pid, int sig);
 }
 
 /// <summary>
@@ -107,7 +383,7 @@ internal static class RunActionEvidenceCache
 
     public static string? GetPrivateCacheDirectory(bool ensureCreated, out string? owner)
     {
-        owner = CurrentOwner();
+        owner = PrivateCacheDirectory.GetCurrentOwnerIdAsync(CancellationToken.None).GetAwaiter().GetResult();
         var basePath = OperatingSystem.IsWindows()
             ? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)
             : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -166,7 +442,7 @@ internal static class RunActionEvidenceCache
         if (OperatingSystem.IsWindows())
         {
             // A second hard link makes the log reachable from outside the private directory.
-            if (!directory && WindowsLinkCount(path) != 1)
+            if (!directory && PrivateCacheDirectory.WindowsLinkCount(path) != 1)
             {
                 return false;
             }
@@ -191,61 +467,13 @@ internal static class RunActionEvidenceCache
 
     public static void RestrictToOwner(params string[] files)
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         foreach (var file in files)
         {
             if (File.Exists(file))
             {
-                File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                PrivateCacheDirectory.SetPrivateFilePermissions(file);
             }
         }
-    }
-
-    private static uint WindowsLinkCount(string path)
-    {
-        try
-        {
-            using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            return GetFileInformationByHandle(handle, out var information) ? information.NumberOfLinks : 0;
-        }
-        catch (Exception)
-        {
-            return 0;
-        }
-    }
-
-    [StructLayout(LayoutKind.Sequential, Pack = 4)] // FILETIME is two DWORDs: no 8-byte alignment.
-    private struct ByHandleFileInformation
-    {
-        public uint FileAttributes;
-        public long CreationTime;
-        public long LastAccessTime;
-        public long LastWriteTime;
-        public uint VolumeSerialNumber;
-        public uint FileSizeHigh;
-        public uint FileSizeLow;
-        public uint NumberOfLinks;
-        public uint FileIndexHigh;
-        public uint FileIndexLow;
-    }
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetFileInformationByHandle(SafeFileHandle file, out ByHandleFileInformation information);
-
-    private static string? CurrentOwner()
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            return WindowsIdentity.GetCurrent().User?.Value;
-        }
-
-        var result = RunActionProcesses.Run("id", ["-u"], null, TimeSpan.FromSeconds(10));
-        return result.ExitCode == 0 ? result.StdOut.Trim() : null;
     }
 
     private static (string Owner, int Links, int Mode)? UnixMetadata(string path)
@@ -265,24 +493,33 @@ internal static class RunActionEvidenceCache
 
 /// <summary>
 /// The sibling dotnet-csrun skill's sample-tools app, kept as a process boundary because it ships with that
-/// skill. It is built once per source revision into a shared temp cache and then executed as an assembly.
+/// skill. It is built once per source revision into a private, user-owned temp cache verified by
+/// <see cref="PrivateCacheDirectory"/> and then executed as an assembly.
 /// </summary>
-internal sealed class RunActionSampleTools(string sourcePath, string? prebuiltAssembly, IReadOnlyDictionary<string, string>? environment)
+internal sealed class RunActionSampleTools(
+    string sourcePath,
+    string? prebuiltAssembly,
+    IReadOnlyDictionary<string, string>? environment,
+    CancellationToken cancellationToken = default,
+    string? cacheBaseDirectory = null,
+    Action<string>? onPhase = null)
 {
     private string? _assembly = prebuiltAssembly;
 
-    public JsonNode? ResolveEngine()
+    public JsonNode? ResolveEngine() => PsJson.Parse(Invoke(BuildResolveEngineArguments()));
+
+    internal List<string> BuildResolveEngineArguments()
     {
         var args = new List<string> { "resolve-engine", "--max-age-minutes", "60", "--quiet", "--no-heartbeat" };
-        var url = environment is not null && environment.TryGetValue("CSRUN_RELEASE_API_URL", out var configured) && configured.Length > 0
-            ? configured
-            : Environment.GetEnvironmentVariable("CSRUN_RELEASE_API_URL");
-        if (!string.IsNullOrEmpty(url))
+        // Only honor an explicit host-injected release API override (used by loopback tests), never ambient process env.
+        if (environment is not null
+            && environment.TryGetValue("CSRUN_RELEASE_API_URL", out var configured)
+            && configured.Length > 0)
         {
-            args.AddRange(["--release-api-url", url]);
+            args.AddRange(["--release-api-url", configured]);
         }
 
-        return PsJson.Parse(Invoke(args));
+        return args;
     }
 
     public JsonNode? Pair(string manifestJson, string image, string? enginePath = null)
@@ -291,6 +528,7 @@ internal sealed class RunActionSampleTools(string sourcePath, string? prebuiltAs
         try
         {
             File.WriteAllText(temp, manifestJson, new UTF8Encoding(false));
+            PrivateCacheDirectory.SetPrivateFilePermissions(temp);
             var args = new List<string> { "pair", "--manifest-file", temp, "--image", image, "--quiet", "--no-heartbeat" };
             if (!string.IsNullOrEmpty(enginePath))
             {
@@ -308,9 +546,16 @@ internal sealed class RunActionSampleTools(string sourcePath, string? prebuiltAs
         }
     }
 
+    internal string ResolveAssemblyPath() => Assembly();
+
     private string Invoke(IReadOnlyList<string> arguments)
     {
-        var result = RunActionProcesses.Run("dotnet", [Assembly(), .. arguments], null, null, environment);
+        var result = RunActionProcesses.Run("dotnet", [Assembly(), .. arguments], null, TimeSpan.FromMinutes(2), environment, cancellationToken);
+        if (result.Cancelled)
+        {
+            throw new OperationCanceledException(cancellationToken);
+        }
+
         if (result.ExitCode != 0)
         {
             var detail = result.StdErr.Trim();
@@ -336,17 +581,57 @@ internal sealed class RunActionSampleTools(string sourcePath, string? prebuiltAs
         }
 
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(hashInput.ToString())))[..16].ToLowerInvariant();
-        var cacheRoot = Path.Combine(Path.GetTempPath(), "docfx-digest-sample-tools", key);
-        var cached = FindAssembly(cacheRoot);
-        if (cached is not null)
+        var baseDir = PrivateCacheDirectory.EnsurePrivateDirectoryAsync(
+            cacheBaseDirectory ?? PrivateCacheDirectory.GetUserScopedTempDirectory("docfx-digest-sample-tools"),
+            "docfx-digest sample-tools cache directory",
+            cancellationToken).GetAwaiter().GetResult();
+
+        var cacheRoot = Path.Combine(baseDir, key);
+        if (Directory.Exists(cacheRoot) || File.Exists(cacheRoot))
         {
-            return _assembly = cached;
+            if (!PrivateCacheDirectory.IsPrivatePathAsync(cacheRoot, isDirectory: true, requirePrivateRead: false, cancellationToken).GetAwaiter().GetResult())
+            {
+                throw new InvalidOperationException($"docfx-digest sample-tools cache entry failed ownership, ACL, or symlink checks: {cacheRoot}");
+            }
+
+            var cached = FindVerifiedAssembly(cacheRoot, baseDir, failOnUnverifiedCandidate: true);
+            if (cached is not null)
+            {
+                return _assembly = cached;
+            }
         }
 
-        var staging = cacheRoot + ".staging-" + Guid.NewGuid().ToString("N");
+        var staging = Path.Combine(baseDir, $"{key}.staging-{Guid.NewGuid():N}");
+        var buildEnvironment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
+            ["DOTNET_NOLOGO"] = "1",
+            ["MSBUILDDISABLENODEREUSE"] = "1",
+            ["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1",
+        };
+        if (environment is not null)
+        {
+            foreach (var (envKey, envValue) in environment)
+            {
+                buildEnvironment[envKey] = envValue;
+            }
+        }
+
         try
         {
-            var build = RunActionProcesses.Run("dotnet", ["build", sourcePath, "--artifacts-path", staging, "--nologo", "-v", "quiet"], null, TimeSpan.FromMinutes(10), environment);
+            onPhase?.Invoke("building sample-tools");
+            var build = RunActionProcesses.Run(
+                "dotnet",
+                ["build", sourcePath, "--artifacts-path", staging, "--nologo", "-v", "quiet"],
+                null,
+                TimeSpan.FromMinutes(10),
+                buildEnvironment,
+                cancellationToken);
+            if (build.Cancelled)
+            {
+                throw new OperationCanceledException(cancellationToken);
+            }
+
             if (build.ExitCode != 0)
             {
                 throw new InvalidOperationException($"sample-tools.cs build exited {build.ExitCode}.");
@@ -354,15 +639,15 @@ internal sealed class RunActionSampleTools(string sourcePath, string? prebuiltAs
 
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(cacheRoot)!);
                 Directory.Move(staging, cacheRoot);
             }
             catch (IOException)
             {
-                // Another generator published the same revision first; use theirs.
+                // Another generator for the same user published the same revision first; verify before reuse.
             }
 
-            return _assembly = FindAssembly(cacheRoot) ?? FindAssembly(staging)
+            return _assembly = FindVerifiedAssembly(cacheRoot, baseDir, failOnUnverifiedCandidate: true)
+                ?? FindVerifiedAssembly(staging, baseDir, failOnUnverifiedCandidate: true)
                 ?? throw new InvalidOperationException("sample-tools.cs build did not produce sample-tools.dll.");
         }
         finally
@@ -380,11 +665,46 @@ internal sealed class RunActionSampleTools(string sourcePath, string? prebuiltAs
         }
     }
 
-    private static string? FindAssembly(string root) =>
-        Directory.Exists(root)
-            ? Directory.EnumerateFiles(root, "sample-tools.dll", SearchOption.AllDirectories)
-                .Where(path => Regex.IsMatch(path, @"[\\/]bin[\\/]"))
-                .Order(StringComparer.Ordinal)
-                .FirstOrDefault()
-            : null;
+    private string? FindVerifiedAssembly(string root, string verifiedBaseDir, bool failOnUnverifiedCandidate)
+    {
+        if (!Directory.Exists(root))
+        {
+            return null;
+        }
+
+        if (!PrivateCacheDirectory.IsPrivatePathAsync(root, isDirectory: true, requirePrivateRead: false, cancellationToken).GetAwaiter().GetResult())
+        {
+            if (failOnUnverifiedCandidate)
+            {
+                throw new InvalidOperationException($"docfx-digest sample-tools cache directory failed ownership, ACL, or symlink checks: {root}");
+            }
+
+            return null;
+        }
+
+        var candidate = Directory.EnumerateFiles(root, "sample-tools.dll", SearchOption.AllDirectories)
+            .Where(path => Regex.IsMatch(path, @"[\\/]bin[\\/]"))
+            .Order(StringComparer.Ordinal)
+            .FirstOrDefault();
+        if (candidate is null)
+        {
+            return null;
+        }
+
+        var runtimeConfig = Path.Combine(Path.GetDirectoryName(candidate)!, "sample-tools.runtimeconfig.json");
+        var verified = PrivateCacheDirectory.IsPathInsideDirectory(candidate, root)
+            && PrivateCacheDirectory.IsPrivatePathTreeAsync(candidate, verifiedBaseDir, isDirectory: false, requirePrivateRead: false, cancellationToken).GetAwaiter().GetResult()
+            && PrivateCacheDirectory.IsPrivatePathAsync(runtimeConfig, isDirectory: false, requirePrivateRead: false, cancellationToken).GetAwaiter().GetResult();
+        if (!verified)
+        {
+            if (failOnUnverifiedCandidate)
+            {
+                throw new InvalidOperationException($"Cached sample-tools assembly failed ownership, ACL, or symlink checks: {candidate}");
+            }
+
+            return null;
+        }
+
+        return candidate;
+    }
 }

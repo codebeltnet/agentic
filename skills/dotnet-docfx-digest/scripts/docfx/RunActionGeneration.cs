@@ -36,13 +36,19 @@ internal sealed partial class DocfxRunActionGenerator
 
     private RunActionSampleTools? _sampleTools;
 
-    private RunActionSampleTools SampleTools => _sampleTools ??= new RunActionSampleTools(SampleToolsSourcePath(), _host.SampleToolsAssembly, _host.Environment);
+    private RunActionSampleTools SampleTools => _sampleTools ??= new RunActionSampleTools(
+        SampleToolsSourcePath(),
+        _host.SampleToolsAssembly,
+        _host.Environment,
+        _cancellationToken,
+        onPhase: phase => _progress?.Phase(phase));
 
     private bool VerifiesTransport(string transport) =>
         _o.Verify == RunActionVerify.Both || string.Equals(_o.Verify.ToString(), transport, StringComparison.OrdinalIgnoreCase);
 
     private VerificationEngine ResolveCsrunEngine()
     {
+        _progress?.Phase("resolving csrun engine");
         var engine = SampleTools.ResolveEngine();
         return new VerificationEngine
         {
@@ -671,150 +677,132 @@ internal sealed partial class DocfxRunActionGenerator
 
         var runner = _host.ScriptRunner ?? RunPowerShellScript;
         var total = pending.Count;
-        var stopwatch = Stopwatch.StartNew();
-        var progressLock = new object();
-        int completed = 0, inFlight = 0, verified = 0, failed = 0;
-        var lastActivity = DateTimeOffset.UtcNow;
+        _progress?.BeginVerification(total);
         int executed = 0, failedCount = 0;
 
-        foreach (var (transport, limit) in new[] { ("native", _effectiveNativeParallel), ("docker", _effectiveDockerParallel) })
+        try
         {
-            var batch = pending.Where(item => item.Transport == transport).ToList();
-            if (batch.Count == 0) continue;
-            var results = new VerificationResult[batch.Count];
-            using var done = new CancellationTokenSource();
-            var work = Task.Run(() => Parallel.For(0, batch.Count, new ParallelOptions { MaxDegreeOfParallelism = limit }, index =>
+            foreach (var (transport, limit) in new[] { ("native", _effectiveNativeParallel), ("docker", _effectiveDockerParallel) })
             {
-                var item = batch[index];
-                lock (progressLock) inFlight++;
-                var itemWatch = Stopwatch.StartNew();
-                var runName = $"docfx-run-{item.Id}-{item.Transport}-{Guid.NewGuid():N}";
-                var tempScript = Path.Combine(_evidenceDirectory!, runName + ".ps1");
-                var log = Path.Combine(_evidenceDirectory!, runName + ".log");
-                var state = "Failed";
-                string? error = null;
-                try
+                _cancellationToken.ThrowIfCancellationRequested();
+                var batch = pending.Where(item => item.Transport == transport).ToList();
+                if (batch.Count == 0) continue;
+                var results = new VerificationResult[batch.Count];
+                Parallel.For(0, batch.Count, new ParallelOptions { MaxDegreeOfParallelism = limit, CancellationToken = _cancellationToken }, index =>
                 {
-                    System.IO.File.WriteAllText(tempScript, item.ExecutionScript, new UTF8Encoding(false));
-                    System.IO.File.WriteAllText(log, string.Empty);
-                    var exitCode = runner(new RunActionScriptExecution(tempScript, log, item.ExampleId, item.Transport), CancellationToken.None);
-                    state = exitCode == 0 ? "Verified" : "Failed";
-                    var pendingEvidence = Path.Combine(_evidenceDirectory!, runName + ".tmp");
+                    _cancellationToken.ThrowIfCancellationRequested();
+                    var item = batch[index];
+                    _progress?.VerificationStarted();
+                    var itemWatch = Stopwatch.StartNew();
+                    var runName = $"docfx-run-{item.Id}-{item.Transport}-{Guid.NewGuid():N}";
+                    var tempScript = Path.Combine(_evidenceDirectory!, runName + ".ps1");
+                    var log = Path.Combine(_evidenceDirectory!, runName + ".log");
+                    var state = "Failed";
+                    string? error = null;
                     try
                     {
-                        var evidence = new JsonObject { ["state"] = state, ["log"] = runName + ".log" };
-                        if (item.Strategy == "standalone" && !string.IsNullOrEmpty(item.EngineSha256))
+                        System.IO.File.WriteAllText(tempScript, item.ExecutionScript, new UTF8Encoding(false));
+                        System.IO.File.WriteAllText(log, string.Empty);
+                        var exitCode = runner(new RunActionScriptExecution(tempScript, log, item.ExampleId, item.Transport), _cancellationToken);
+                        state = exitCode == 0 ? "Verified" : "Failed";
+                        var pendingEvidence = Path.Combine(_evidenceDirectory!, runName + ".tmp");
+                        try
                         {
-                            evidence["engineSha256"] = item.EngineSha256;
-                            if (!string.IsNullOrEmpty(item.EngineTag)) evidence["engineTag"] = item.EngineTag;
-                        }
+                            var evidence = new JsonObject { ["state"] = state, ["log"] = runName + ".log" };
+                            if (item.Strategy == "standalone" && !string.IsNullOrEmpty(item.EngineSha256))
+                            {
+                                evidence["engineSha256"] = item.EngineSha256;
+                                if (!string.IsNullOrEmpty(item.EngineTag)) evidence["engineTag"] = item.EngineTag;
+                            }
 
-                        System.IO.File.WriteAllText(pendingEvidence, JsonCompress(evidence));
-                        RunActionEvidenceCache.RestrictToOwner(pendingEvidence, log);
-                        System.IO.File.Move(pendingEvidence, item.EvidencePath, overwrite: true);
+                            System.IO.File.WriteAllText(pendingEvidence, JsonCompress(evidence));
+                            RunActionEvidenceCache.RestrictToOwner(pendingEvidence, log);
+                            System.IO.File.Move(pendingEvidence, item.EvidencePath, overwrite: true);
+                        }
+                        finally
+                        {
+                            if (System.IO.File.Exists(pendingEvidence)) System.IO.File.Delete(pendingEvidence);
+                        }
+                    }
+                    catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        state = "Failed";
+                        error = ex.Message;
                     }
                     finally
                     {
-                        if (System.IO.File.Exists(pendingEvidence)) System.IO.File.Delete(pendingEvidence);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    state = "Failed";
-                    error = ex.Message;
-                }
-                finally
-                {
-                    try
-                    {
-                        System.IO.File.Delete(tempScript);
-                    }
-                    catch (Exception)
-                    {
-                    }
-
-                    lock (progressLock)
-                    {
-                        inFlight--;
-                        completed++;
-                        if (state == "Verified") verified++;
-                        else failed++;
-                        lastActivity = DateTimeOffset.UtcNow;
-                        if (!_o.Quiet)
+                        try
                         {
-                            Err.WriteLine($"[{completed}/{total}] Verifying {item.ExampleId} ({item.TransportLabel}) -> {state} ({itemWatch.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture)}s)");
+                            System.IO.File.Delete(tempScript);
                         }
+                        catch (Exception)
+                        {
+                        }
+
+                        _progress?.VerificationCompleted(item.ExampleId, item.TransportLabel, state, itemWatch.Elapsed.TotalSeconds);
                     }
-                }
 
-                results[index] = new VerificationResult(item.ResultIndex, item.Transport, state, log, error);
-            }));
+                    results[index] = new VerificationResult(item.ResultIndex, item.Transport, state, log, error);
+                });
 
-            while (!work.Wait(250))
-            {
-                if (_o.Quiet || _o.NoHeartbeat) continue;
-                lock (progressLock)
+                foreach (var verification in results)
                 {
-                    var now = DateTimeOffset.UtcNow;
-                    if ((now - lastActivity).TotalSeconds >= _o.HeartbeatSeconds)
-                    {
-                        Err.WriteLine($"[heartbeat] Verification progress: {completed}/{total} completed ({inFlight} running, {verified} verified, {failed} failed, {stopwatch.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture)}s elapsed)");
-                        lastActivity = now;
-                    }
+                    var target = resultMaps[verification.ResultIndex];
+                    target[verification.Transport] = verification.State;
+                    target[$"{verification.Transport}VerificationSource"] = "executed";
+                    target[$"{verification.Transport}Evidence"] = verification.EvidencePath;
+                    if (!string.IsNullOrEmpty(verification.Error) && !T(target["reason"])) target["reason"] = verification.Error;
+                    executed++;
+                    if (verification.State == "Failed") failedCount++;
                 }
             }
-
-            work.GetAwaiter().GetResult();
-            foreach (var verification in results)
-            {
-                var target = resultMaps[verification.ResultIndex];
-                target[verification.Transport] = verification.State;
-                target[$"{verification.Transport}VerificationSource"] = "executed";
-                target[$"{verification.Transport}Evidence"] = verification.EvidencePath;
-                if (!string.IsNullOrEmpty(verification.Error) && !T(target["reason"])) target["reason"] = verification.Error;
-                executed++;
-                if (verification.State == "Failed") failedCount++;
-            }
+        }
+        finally
+        {
+            _progress?.EndVerification();
         }
 
         return (executed, failedCount);
     }
 
-    /// <summary>Runs a verification script with <c>pwsh -File</c>, appending stdout and stderr to the log as they arrive.</summary>
+    /// <summary>
+    /// Runs a verification script with <c>pwsh -File</c> through <see cref="RunActionProcesses.Run"/> (owned process
+    /// tree, bounded timeout, cancellation, and bounded pipe drain), appending stdout and stderr to the log as they arrive.
+    /// </summary>
     private int RunPowerShellScript(RunActionScriptExecution execution, CancellationToken cancellationToken)
     {
-        var startInfo = new ProcessStartInfo("pwsh")
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
-        };
-        foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-File", execution.ScriptPath }) startInfo.ArgumentList.Add(argument);
-        if (_host.Environment is not null)
-        {
-            foreach (var (key, value) in _host.Environment) startInfo.Environment[key] = value;
-        }
-
+        var timeout = TimeSpan.FromSeconds(_o.TimeoutSecondsExplicit ? _o.TimeoutSeconds : Math.Max(_o.TimeoutSeconds, 180));
         using var log = new StreamWriter(execution.LogPath, append: false, new UTF8Encoding(false));
         var gate = new object();
-        void Append(string? line)
+        void Append(string line, bool _)
         {
-            if (line is null) return;
             lock (gate) log.WriteLine(line);
         }
 
-        using var process = new Process { StartInfo = startInfo };
-        process.OutputDataReceived += (_, e) => Append(e.Data);
-        process.ErrorDataReceived += (_, e) => Append(e.Data);
-        process.Start();
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-        using var registration = cancellationToken.Register(() => DocfxProcessRunner.TryKillProcess(process));
-        process.WaitForExit();
-        return process.ExitCode;
+        var result = RunActionProcesses.Run(
+            "pwsh",
+            ["-NoProfile", "-NonInteractive", "-File", execution.ScriptPath],
+            workingDirectory: null,
+            timeout: timeout,
+            environment: _host.Environment,
+            cancellationToken: cancellationToken,
+            onLine: Append);
+
+        if (result.Cancelled)
+        {
+            throw new OperationCanceledException(cancellationToken);
+        }
+
+        if (result.TimedOut)
+        {
+            Append($"[timeout] Verification script timed out after {timeout.TotalSeconds.ToString("0.#", CultureInfo.InvariantCulture)}s and its process tree was terminated.", true);
+        }
+
+        return result.ExitCode;
     }
 
     private void UpdatePages(List<string> pages, Dictionary<string, Dictionary<int, string>> associations)

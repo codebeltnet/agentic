@@ -8,6 +8,10 @@
 #:package System.Reflection.MetadataLoadContext@9.0.0
 #:package Microsoft.CodeAnalysis.CSharp@5.0.0
 #:package System.Management.Automation@7.6.10
+#:include ExecutableResolver.cs
+#:include PrivateCacheDirectory.cs
+#:include ProgressFile.cs
+#:include windows-owned-process.cs
 #:include docfx/ApiModelDiscovery.cs
 #:include docfx/ApiNamingAndYaml.cs
 #:include docfx/AssessmentQueueWriter.cs

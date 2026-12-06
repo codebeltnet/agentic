@@ -60,6 +60,14 @@ internal static partial class SkillContractsValidation
                 @"dotnet-segregated-assets skill validation:\s+PASS", batchResults, cancellationToken)).ConfigureAwait(false);
         await checkAsync("git-repo-digest vendored runtime helpers stay in sync",
             () => VerifyBundledRuntimeAsync(source, "git-repo-digest", StandardBundledRuntime, cancellationToken)).ConfigureAwait(false);
+        await checkAsync("dotnet-docfx-digest vendored runtime helpers stay in sync",
+            () => VerifyBundledRuntimeAsync(source, "dotnet-docfx-digest",
+            [
+                ("scripts/eval-runners/windows-owned-process.cs", "windows-owned-process.cs"),
+                ("tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs", "ExecutableResolver.cs"),
+                ("tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs", "ProgressFile.cs"),
+                ("tooling/src/Agentic.Tooling/Execution/PrivateCacheDirectory.cs", "PrivateCacheDirectory.cs"),
+            ], cancellationToken)).ConfigureAwait(false);
         await checkAsync("dotnet-benchmark skill validator and .NET harness detector pass",
             () => ValidateDotnetBenchmarkRunnerAsync(source, batchResults, cancellationToken)).ConfigureAwait(false);
         await checkAsync("dotnet-benchmark enforces valid, proportionate experiments and preserves honest comparison semantics",
@@ -303,7 +311,11 @@ internal static partial class SkillContractsValidation
             }
         }
 
-        await VerifyBundledRuntimeAsync(source, "dotnet-csrun", StandardBundledRuntime, cancellationToken).ConfigureAwait(false);
+        await VerifyBundledRuntimeAsync(source, "dotnet-csrun",
+        [
+            .. StandardBundledRuntime,
+            ("tooling/src/Agentic.Tooling/Execution/PrivateCacheDirectory.cs", "PrivateCacheDirectory.cs"),
+        ], cancellationToken).ConfigureAwait(false);
 
         var sampleTools = await source.ReadTextAsync("skills/dotnet-csrun/scripts/sample-tools.cs", cancellationToken).ConfigureAwait(false);
         var testProject = XDocument.Parse(await source.ReadTextAsync("tooling/test/Agentic.Tooling.Tests/Agentic.Tooling.Tests.csproj", cancellationToken).ConfigureAwait(false));

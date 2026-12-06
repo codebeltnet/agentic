@@ -35,12 +35,25 @@ public sealed partial class DocfxPackagePinTest(ITestOutputHelper output) : Test
             .Select(line => line["#:include ".Length..].Trim())
             .Order(StringComparer.Ordinal)
             .ToArray();
+        var includedModules = included
+            .Where(path => path.StartsWith("docfx/", StringComparison.Ordinal))
+            .ToArray();
+        var vendoredHelpers = included
+            .Where(path => !path.StartsWith("docfx/", StringComparison.Ordinal))
+            .ToArray();
         var modules = Directory.GetFiles(Path.Combine(RepositoryPaths.DocfxScripts, "docfx"), "*.cs")
             .Select(path => "docfx/" + Path.GetFileName(path))
             .Order(StringComparer.Ordinal)
             .ToArray();
 
-        Assert.Equal(modules, included);
+        Assert.Equal(modules, includedModules);
+        Assert.Equal(
+            ["ExecutableResolver.cs", "PrivateCacheDirectory.cs", "ProgressFile.cs", "windows-owned-process.cs"],
+            vendoredHelpers);
+        foreach (var helper in vendoredHelpers)
+        {
+            Assert.True(File.Exists(Path.Combine(RepositoryPaths.DocfxScripts, helper)), $"Missing vendored helper {helper}.");
+        }
     }
 
     [GeneratedRegex(@"^#:package\s+(?<id>[^@\s]+)@(?<version>\S+)\s*$")]

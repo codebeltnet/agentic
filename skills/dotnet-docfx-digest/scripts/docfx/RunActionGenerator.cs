@@ -1,8 +1,11 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Agentic.Tooling.Diagnostics;
 using static PsValue;
 
 internal enum RunActionVerify
@@ -36,6 +39,7 @@ internal sealed class RunActionGeneratorOptions
     public List<string> Ids { get; } = [];
     public List<string> Uids { get; } = [];
     public int TimeoutSeconds { get; set; } = 60;
+    public bool TimeoutSecondsExplicit { get; set; }
     public int MaxParallel { get; set; }
     public bool MaxParallelExplicit { get; set; }
     public int MaxDockerParallel { get; set; }
@@ -43,6 +47,7 @@ internal sealed class RunActionGeneratorOptions
     public bool Quiet { get; set; }
     public bool NoHeartbeat { get; set; }
     public int HeartbeatSeconds { get; set; } = 10;
+    public string? ProgressFile { get; set; }
 }
 
 /// <summary>A verification script to execute; the runner writes its combined output to <see cref="LogPath"/>.</summary>
@@ -145,10 +150,12 @@ internal sealed partial class DocfxRunActionGenerator
 
     private readonly RunActionGeneratorOptions _o;
     private readonly RunActionGeneratorHost _host;
+    private readonly CancellationToken _cancellationToken;
     private readonly string _scriptsDirectory;
     private readonly bool _isWindowsHost;
     private readonly int _effectiveNativeParallel;
     private readonly int _effectiveDockerParallel;
+    private RunActionProgressReporter? _progress;
 
     private string _root = string.Empty;
     private string _rootPrefix = string.Empty;
@@ -174,10 +181,11 @@ internal sealed partial class DocfxRunActionGenerator
     private readonly List<string> _duplicateRecipeKeys = [];
     private RunActionUidScope? _uidScope;
 
-    private DocfxRunActionGenerator(RunActionGeneratorOptions options, RunActionGeneratorHost host)
+    private DocfxRunActionGenerator(RunActionGeneratorOptions options, RunActionGeneratorHost host, CancellationToken cancellationToken)
     {
         _o = options;
         _host = host;
+        _cancellationToken = cancellationToken;
         _scriptsDirectory = host.ScriptsDirectory ?? DefaultScriptsDirectory();
         _isWindowsHost = host.IsWindowsHost ?? OperatingSystem.IsWindows();
         var cpuCount = Math.Max(1, Environment.ProcessorCount);
@@ -192,7 +200,7 @@ internal sealed partial class DocfxRunActionGenerator
     private static TextWriter Out => DocfxOutput.Out;
     private static TextWriter Err => DocfxOutput.Error;
 
-    public static int Run(string[] args, RunActionGeneratorHost? host = null)
+    public static int Run(string[] args, RunActionGeneratorHost? host = null, CancellationToken cancellationToken = default)
     {
         int? parseExit;
         RunActionGeneratorOptions options;
@@ -211,18 +219,33 @@ internal sealed partial class DocfxRunActionGenerator
             return code;
         }
 
+        using var stopCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        ConsoleCancelEventHandler cancelHandler = (_, eventArgs) =>
+        {
+            eventArgs.Cancel = true;
+            stopCts.Cancel();
+        };
+        Console.CancelKeyPress += cancelHandler;
         try
         {
-            return new DocfxRunActionGenerator(options, host ?? new RunActionGeneratorHost()).Execute();
+            return new DocfxRunActionGenerator(options, host ?? new RunActionGeneratorHost(), stopCts.Token).Execute();
         }
         catch (RunActionExit exit)
         {
             return exit.Code;
         }
+        catch (OperationCanceledException) when (stopCts.IsCancellationRequested)
+        {
+            return 130;
+        }
         catch (Exception ex)
         {
             Err.WriteLine(ex.Message);
             return 1;
+        }
+        finally
+        {
+            Console.CancelKeyPress -= cancelHandler;
         }
     }
 
@@ -340,6 +363,7 @@ internal sealed partial class DocfxRunActionGenerator
                     }
 
                     o.TimeoutSeconds = timeout;
+                    o.TimeoutSecondsExplicit = true;
                     break;
                 case "--max-parallel":
                     if (!TryValue(out value)) return (o, Fail("Missing value for --max-parallel"));
@@ -376,6 +400,10 @@ internal sealed partial class DocfxRunActionGenerator
 
                     o.HeartbeatSeconds = heartbeat;
                     break;
+                case "--progress-file":
+                    if (!TryValue(out value)) return (o, Fail("Missing value for --progress-file"));
+                    o.ProgressFile = value;
+                    break;
                 default:
                     if (arg.StartsWith("--uid=", StringComparison.Ordinal))
                     {
@@ -395,7 +423,78 @@ internal sealed partial class DocfxRunActionGenerator
         if (o.MaxParallelExplicit && o.MaxParallel is < 1 or > 64) return (o, Fail("--max-parallel must be between 1 and 64."));
         if (o.MaxDockerParallelExplicit && o.MaxDockerParallel is < 1 or > 16) return (o, Fail("--max-docker-parallel must be between 1 and 16."));
         if (o.HeartbeatSeconds is < 1 or > 300) return (o, Fail("--heartbeat-seconds must be between 1 and 300."));
+        if (o.ProgressFile is not null && ValidateProgressPath(o) is { } progressError) return (o, Fail(progressError));
         return (o, null);
+    }
+
+    private static string? ValidateProgressPath(RunActionGeneratorOptions o)
+    {
+        if (string.IsNullOrWhiteSpace(o.ProgressFile))
+        {
+            return "--progress-file cannot be empty.";
+        }
+
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var full = NormalizeOptionPath(o.ProgressFile);
+        if (Directory.Exists(full))
+        {
+            return $"--progress-file '{full}' points to a directory. Choose a separate --progress-file path; nothing was written.";
+        }
+
+        foreach (var (flag, target) in new[] { ("--docfx", o.Docfx), ("--settings", o.Settings), ("--engine-path", o.EnginePath) })
+        {
+            if (!string.IsNullOrWhiteSpace(target) && string.Equals(full, NormalizeOptionPath(target), comparison))
+            {
+                return $"--progress-file '{full}' overlaps {flag} '{NormalizeOptionPath(target)}'. Choose a separate --progress-file path; nothing was written.";
+            }
+        }
+
+        if (!IsReplaceableProgressFile(full))
+        {
+            return $"--progress-file '{full}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.";
+        }
+
+        return null;
+
+        static string NormalizeOptionPath(string path)
+        {
+            var expanded = Path.GetFullPath(path);
+            var trimmed = expanded.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return trimmed.Length == 0 || trimmed.EndsWith(':') ? expanded : trimmed;
+        }
+
+        static bool IsReplaceableProgressFile(string path)
+        {
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (stream.Length == 0) return true;
+                using var document = JsonDocument.Parse(stream);
+                return document.RootElement.ValueKind == JsonValueKind.Object
+                    && document.RootElement.TryGetProperty("schema", out var schema)
+                    && schema.ValueKind == JsonValueKind.String
+                    && schema.GetString() == ProgressFile.Schema;
+            }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return true;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+            {
+                return false;
+            }
+        }
+    }
+
+    private string CurrentModeName()
+    {
+        if (_o.RunActionPlan) return "plan";
+        if (!string.IsNullOrEmpty(_o.Explain)) return "explain";
+        if (_o.CheckRecipes) return "check-recipes";
+        if (!string.IsNullOrEmpty(_o.ResolveDependencies)) return "resolve-dependencies";
+        if (!string.IsNullOrEmpty(_o.ValidateRunAction)) return "validate";
+        if (!string.IsNullOrEmpty(_o.ApplyRunAction)) return "apply";
+        return _o.Verify == RunActionVerify.None ? "generate" : $"generate-verify-{_o.Verify.ToString().ToLowerInvariant()}";
     }
 
     private static string DefaultScriptsDirectory() =>
@@ -405,20 +504,279 @@ internal sealed partial class DocfxRunActionGenerator
 
     private int Execute()
     {
-        var csrunTools = SampleToolsSourcePath();
-        if (!System.IO.File.Exists(csrunTools))
+        var mode = CurrentModeName();
+        var progressPath = _o.ProgressFile
+            ?? Path.Combine(Path.GetTempPath(), "dotnet-docfx-digest", "progress", $"run-actions-{Guid.NewGuid():N}.json");
+        using var progress = new RunActionProgressReporter(mode, progressPath, TimeSpan.FromSeconds(_o.HeartbeatSeconds), _o.Quiet, _o.NoHeartbeat, Err);
+        _progress = progress;
+        try
         {
-            throw new InvalidOperationException($"Install dotnet-csrun beside this skill: {csrunTools}");
+            _cancellationToken.ThrowIfCancellationRequested();
+            var csrunTools = SampleToolsSourcePath();
+            if (!System.IO.File.Exists(csrunTools))
+            {
+                throw new InvalidOperationException($"Install dotnet-csrun beside this skill: {csrunTools}");
+            }
+
+            progress.Phase("loading inventory and cache");
+            LoadContext();
+            _cancellationToken.ThrowIfCancellationRequested();
+
+            int exitCode;
+            if (_o.RunActionPlan)
+            {
+                progress.Phase("computing run-action plan");
+                exitCode = RunPlan();
+            }
+            else if (!string.IsNullOrEmpty(_o.Explain))
+            {
+                progress.Phase("explaining example classification");
+                exitCode = RunExplain();
+            }
+            else if (_o.CheckRecipes)
+            {
+                progress.Phase("checking saved recipes");
+                exitCode = RunCheckRecipes();
+            }
+            else if (!string.IsNullOrEmpty(_o.ResolveDependencies))
+            {
+                progress.Phase("resolving example dependencies");
+                exitCode = RunResolveDependencies();
+            }
+            else if (!string.IsNullOrEmpty(_o.ValidateRunAction))
+            {
+                progress.Phase("validating run-action candidate");
+                exitCode = RunValidate();
+            }
+            else if (!string.IsNullOrEmpty(_o.ApplyRunAction))
+            {
+                progress.Phase("applying run-action recipe");
+                exitCode = RunApply();
+            }
+            else
+            {
+                progress.Phase("generating run actions");
+                exitCode = RunGenerate();
+            }
+
+            progress.Finish(exitCode == 0 ? "succeeded" : "failed", exitCode, exitCode == 0 ? $"{mode} completed" : $"{mode} exited with code {exitCode}");
+            return exitCode;
+        }
+        catch (RunActionExit exit)
+        {
+            progress.Finish(exit.Code == 0 ? "succeeded" : "failed", exit.Code, exit.Code == 0 ? $"{mode} completed" : $"{mode} exited with code {exit.Code}");
+            throw;
+        }
+        catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
+        {
+            progress.Finish("cancelled", 130, $"{mode} cancelled before completion");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            progress.Finish("failed", 1, ex.Message);
+            throw;
+        }
+        finally
+        {
+            _progress = null;
+        }
+    }
+
+    private sealed class RunActionProgressReporter : IDisposable
+    {
+        private readonly string _mode;
+        private readonly TimeSpan _heartbeatInterval;
+        private readonly bool _quiet;
+        private readonly bool _noHeartbeat;
+        private readonly TextWriter _err;
+        private readonly Stopwatch _watch = Stopwatch.StartNew();
+        private readonly Lock _gate = new();
+        private readonly ProgressFile _file;
+        private readonly Timer _timer;
+        private string _phase = "initializing";
+        private double _lastStderrSeconds;
+        private double _lastSnapshotSeconds;
+        private bool _finished;
+        private bool _verifying;
+        private Stopwatch? _verifyWatch;
+        private int _verTotal;
+        private int _verCompleted;
+        private int _verInFlight;
+        private int _verVerified;
+        private int _verFailed;
+
+        public RunActionProgressReporter(string mode, string progressPath, TimeSpan heartbeatInterval, bool quiet, bool noHeartbeat, TextWriter err)
+        {
+            _mode = mode;
+            _heartbeatInterval = heartbeatInterval;
+            _quiet = quiet;
+            _noHeartbeat = noHeartbeat;
+            _err = err;
+            _file = new ProgressFile(progressPath, $"dotnet-docfx-digest:run-actions:{mode}", heartbeatInterval, warning =>
+            {
+                if (!_quiet)
+                {
+                    WriteStderrLine($"[WARNING] {_watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)}s run-actions {_mode} | {warning}");
+                }
+            });
+
+            if (!_quiet)
+            {
+                WriteStderrLine($"[START] 0.0s run-actions {_mode} | progressFile={_file.Path}");
+            }
+
+            PublishRunningLocked("started");
+            var pollMs = Math.Clamp((int)Math.Min(250, heartbeatInterval.TotalMilliseconds), 50, 250);
+            _timer = new Timer(_ => Tick(), null, pollMs, pollMs);
         }
 
-        LoadContext();
-        if (_o.RunActionPlan) return RunPlan();
-        if (!string.IsNullOrEmpty(_o.Explain)) return RunExplain();
-        if (_o.CheckRecipes) return RunCheckRecipes();
-        if (!string.IsNullOrEmpty(_o.ResolveDependencies)) return RunResolveDependencies();
-        if (!string.IsNullOrEmpty(_o.ValidateRunAction)) return RunValidate();
-        if (!string.IsNullOrEmpty(_o.ApplyRunAction)) return RunApply();
-        return RunGenerate();
+        public void Phase(string name)
+        {
+            lock (_gate)
+            {
+                if (_finished) return;
+                _phase = name;
+                if (!_quiet)
+                {
+                    WriteStderrLine($"[PROGRESS] {_watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)}s run-actions {_mode} | {name}");
+                }
+
+                PublishRunningLocked(name);
+            }
+        }
+
+        public void BeginVerification(int total)
+        {
+            lock (_gate)
+            {
+                if (_finished) return;
+                _phase = "verifying run actions";
+                _verifying = true;
+                _verifyWatch = Stopwatch.StartNew();
+                _verTotal = total;
+                _verCompleted = 0;
+                _verInFlight = 0;
+                _verVerified = 0;
+                _verFailed = 0;
+                _lastStderrSeconds = _watch.Elapsed.TotalSeconds;
+                PublishRunningLocked("verification started");
+            }
+        }
+
+        public void VerificationStarted()
+        {
+            lock (_gate)
+            {
+                if (_finished) return;
+                _verInFlight++;
+                PublishRunningLocked("verification running");
+            }
+        }
+
+        public void VerificationCompleted(string exampleId, string transportLabel, string state, double itemSeconds)
+        {
+            lock (_gate)
+            {
+                if (_finished) return;
+                _verInFlight = Math.Max(0, _verInFlight - 1);
+                _verCompleted++;
+                if (state == "Verified") _verVerified++;
+                else _verFailed++;
+                if (!_quiet)
+                {
+                    WriteStderrLine($"[{_verCompleted}/{_verTotal}] Verifying {exampleId} ({transportLabel}) -> {state} ({itemSeconds.ToString("F1", CultureInfo.InvariantCulture)}s)");
+                }
+
+                PublishRunningLocked($"verified {_verCompleted}/{_verTotal}: {exampleId} ({transportLabel}) -> {state}");
+            }
+        }
+
+        public void EndVerification()
+        {
+            lock (_gate)
+            {
+                if (_finished) return;
+                _verifying = false;
+                PublishRunningLocked("verification finished");
+            }
+        }
+
+        public void Finish(string state, int exitCode, string summary)
+        {
+            lock (_gate)
+            {
+                if (_finished) return;
+                _finished = true;
+                var counts = _verTotal > 0
+                    ? new ProgressCounts(_verTotal, _verCompleted, _verFailed, 0, Math.Max(0, _verTotal - _verCompleted))
+                    : new ProgressCounts(1, state == "succeeded" ? 1 : 0, state == "succeeded" ? 0 : 1, 0, 0);
+                _file.Terminal(state, counts, summary, new { mode = _mode, state, exitCode, summary });
+                if (!_quiet)
+                {
+                    var label = state switch
+                    {
+                        "succeeded" => "COMPLETE",
+                        "cancelled" => "CANCELLED",
+                        _ => "FAILED"
+                    };
+                    WriteStderrLine($"[{label}] {_watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)}s run-actions {_mode} | {summary}");
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            using var done = new ManualResetEvent(false);
+            if (_timer.Dispose(done))
+            {
+                done.WaitOne(TimeSpan.FromSeconds(2));
+            }
+        }
+
+        private void Tick()
+        {
+            lock (_gate)
+            {
+                if (_finished) return;
+                var elapsed = _watch.Elapsed.TotalSeconds;
+                var interval = _heartbeatInterval.TotalSeconds;
+                if (elapsed - _lastSnapshotSeconds >= interval)
+                {
+                    PublishRunningLocked("heartbeat");
+                }
+
+                if (!_quiet && !_noHeartbeat && elapsed - _lastStderrSeconds >= interval)
+                {
+                    if (_verifying)
+                    {
+                        var verElapsed = _verifyWatch?.Elapsed.TotalSeconds ?? elapsed;
+                        WriteStderrLine($"[heartbeat] Verification progress: {_verCompleted}/{_verTotal} completed ({_verInFlight} running, {_verVerified} verified, {_verFailed} failed, {verElapsed.ToString("F1", CultureInfo.InvariantCulture)}s elapsed)");
+                    }
+                    else
+                    {
+                        WriteStderrLine($"[heartbeat] run-actions {_mode}: {_phase} ({elapsed.ToString("F1", CultureInfo.InvariantCulture)}s elapsed)");
+                    }
+                }
+            }
+        }
+
+        private void PublishRunningLocked(string lastEvent)
+        {
+            var elapsed = _watch.Elapsed.TotalSeconds;
+            _lastSnapshotSeconds = elapsed;
+            var counts = _verifying
+                ? new ProgressCounts(_verTotal, _verCompleted, _verFailed, _verInFlight, Math.Max(0, _verTotal - _verCompleted - _verInFlight))
+                : new ProgressCounts(1, 0, 0, 1, 0);
+            var sinceOutput = Math.Round(Math.Max(0, elapsed - _lastStderrSeconds), 1);
+            _file.Running(counts, [new ActiveWork(_phase, Math.Round(elapsed, 1), sinceOutput)], lastEvent);
+        }
+
+        private void WriteStderrLine(string line)
+        {
+            _lastStderrSeconds = _watch.Elapsed.TotalSeconds;
+            _err.WriteLine(line);
+        }
     }
 
     private string SampleToolsSourcePath() =>
