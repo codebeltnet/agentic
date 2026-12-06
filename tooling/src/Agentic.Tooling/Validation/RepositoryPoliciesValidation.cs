@@ -1,0 +1,239 @@
+using System.Text.RegularExpressions;
+
+namespace Agentic.Tooling.Validation;
+
+/// <summary>
+/// Governance and safety policy checks: local shell execution rules and the AI/LLM evaluation automation prohibition.
+/// </summary>
+internal static class RepositoryPoliciesValidation
+{
+    private static readonly string LegacyShell = "power" + "shell";
+    private static readonly HashSet<string> ShellScanExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".cs", ".json", ".md", ".ps1", ".yml", ".yaml",
+    };
+
+    private static readonly (Regex Pattern, string Message)[] LegacyShellRules =
+    [
+        (new Regex($@"\b{Regex.Escape(LegacyShell)}(?:\.exe)?\s+-", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+            "Local command examples must use `pwsh` 7+ instead of the legacy executable."),
+        (new Regex($@"\bshell:\s*{Regex.Escape(LegacyShell)}(?:\.exe)?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+            "Workflow steps that explicitly choose a `pwsh`-style shell must use `pwsh`."),
+    ];
+
+    private static readonly HashSet<string> AutomationExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".cs", ".ps1", ".psm1", ".py", ".sh", ".yml", ".yaml",
+    };
+
+    private static readonly string[] ForbiddenBenchmarkPaths =
+    [
+        "scripts/run-skill-benchmark.ps1",
+        "scripts/test-run-skill-benchmark.ps1",
+        "scripts/skill-benchmark/log-dotnet.ps1",
+        "scripts/skill-benchmark/mock-executor.ps1",
+        "scripts/skill-benchmark/mock-grader.ps1",
+    ];
+
+    private static readonly Regex[] AiCliLaunchPatterns =
+    [
+        new(@"\bGet-Command\s+(?:copilot|claude|codex|gemini)\b", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant),
+        new(@"(?:^|[;&|]\s*|&\s*|Start-Process\s+)(?:copilot|claude|codex|gemini)(?:\.exe|\.cmd|\.ps1)?\b", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant),
+        new(@"\b(?:copilot|claude|gemini)(?:\.exe|\.cmd|\.ps1)?\b[^\r\n]{0,120}\s-p\b", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant),
+        new(@"\bcodex(?:\.exe|\.cmd|\.ps1)?\s+exec\b", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant),
+    ];
+
+    public static bool IsLocalShellScanCandidate(string relativePath)
+    {
+        var normalized = RepoSourceReader.NormalizeRelativePath(relativePath);
+        if (normalized is "CHANGELOG.md" or "scripts/validate-skill-templates.ps1")
+        {
+            return false;
+        }
+
+        // Exclude this scanner's own test vectors.
+        if (normalized == "tooling/src/Agentic.Tooling/Validation/RepositoryPoliciesValidation.cs")
+        {
+            return false;
+        }
+
+        return ShellScanExtensions.Contains(Path.GetExtension(normalized));
+    }
+
+    public static IReadOnlyList<ShellPolicyFinding> ScanLocalShellPolicy(IEnumerable<(string Path, string Content)> items)
+    {
+        var findings = new List<ShellPolicyFinding>();
+        foreach (var (rawPath, content) in items)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath))
+            {
+                continue;
+            }
+
+            var path = RepoSourceReader.NormalizeRelativePath(rawPath);
+            if (!IsLocalShellScanCandidate(path))
+            {
+                continue;
+            }
+
+            var lines = (content ?? string.Empty).ReplaceLineEndings("\n").Split('\n');
+            for (var index = 0; index < lines.Length; index++)
+            {
+                var line = lines[index];
+                foreach (var (pattern, message) in LegacyShellRules)
+                {
+                    if (pattern.IsMatch(line))
+                    {
+                        findings.Add(new ShellPolicyFinding(path, index + 1, line, message));
+                        break;
+                    }
+                }
+            }
+        }
+
+        return findings;
+    }
+
+    public static async Task ValidateLocalShellGuidanceAsync(RepoSourceReader source, CancellationToken cancellationToken)
+    {
+        var items = new List<(string Path, string Content)>();
+        foreach (var path in await source.ListTrackedPathsAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (!IsLocalShellScanCandidate(path))
+            {
+                continue;
+            }
+
+            if (source.IsWorkingTree && !await source.ExistsAsync(path, cancellationToken).ConfigureAwait(false))
+            {
+                continue;
+            }
+
+            items.Add((path, await source.ReadTextAsync(path, cancellationToken).ConfigureAwait(false)));
+        }
+
+        var findings = ScanLocalShellPolicy(items);
+        if (findings.Count > 0)
+        {
+            var details = findings.Select(f => $"{f.Path}:{f.LineNumber}: {f.Message}\n       {f.Line.Trim()}");
+            throw new InvalidDataException("Legacy `powershell` executable usage is still present; update these lines:\n" + string.Join('\n', details));
+        }
+    }
+
+    public static void ValidateLocalShellScannerSelfTests()
+    {
+        var legacyExe = LegacyShell + ".exe";
+        var fence = new string('`', 3);
+        (string Name, string Path, string Content, bool ExpectViolation)[] cases =
+        [
+            ("maintained skill legacy command", "skills/example/case-01.md", $"{LegacyShell} -NoProfile -File ./scripts/example.ps1", true),
+            ("case-variant legacy command", "skills/example/case-02.md", "PoWeR" + "ShElL -NoProfile -File ./scripts/example.ps1", true),
+            ("legacy executable command", "skills/example/case-03.md", $"{legacyExe} -Command Get-ChildItem", true),
+            ("pwsh script command", "skills/example/case-04.md", "pwsh -NoProfile -File ./scripts/example.ps1", false),
+            ("bash command", "skills/example/case-05.md", "bash ./scripts/example.sh", false),
+            ("workflow bash shell", ".github/workflows/case-06.yml", "shell: bash", false),
+            ("workflow pwsh shell", ".github/workflows/case-07.yml", "shell: pwsh", false),
+            ("powershell fence", "skills/example/case-08.md", $"{fence}powershell\n$value = 1\n{fence}", false),
+            ("PowerShell session prose", "skills/example/case-09.md", "Use a PowerShell session if that is the host the user already chose.", false),
+            ("released changelog exclusion", "CHANGELOG.md", $"{LegacyShell} -File ./scripts/example.ps1", false),
+            ("legacy workflow shell", ".github/workflows/case-11.yml", $"shell: {LegacyShell}", true),
+        ];
+
+        var findings = ScanLocalShellPolicy(cases.Select(c => (c.Path, c.Content)));
+        foreach (var item in cases)
+        {
+            var matched = findings.Where(f => f.Path == item.Path).ToArray();
+            if (item.ExpectViolation && matched.Length == 0)
+            {
+                throw new InvalidDataException($"Expected a finding for '{item.Name}' but none was reported.");
+            }
+
+            if (!item.ExpectViolation && matched.Length > 0)
+            {
+                throw new InvalidDataException($"Expected no finding for '{item.Name}' but found: {matched[0].Message}");
+            }
+        }
+    }
+
+    public static async Task ValidateLocalShellDocsAsync(RepoSourceReader source, CancellationToken cancellationToken)
+    {
+        var agents = await source.ReadTextAsync("AGENTS.md", cancellationToken).ConfigureAwait(false);
+        var contributing = await source.ReadTextAsync("CONTRIBUTING.md", cancellationToken).ConfigureAwait(false);
+        RepoSourceReader.RequireContains("AGENTS.md", agents, "### Local Shell Execution");
+        RepoSourceReader.RequireContains("AGENTS.md", agents, "Agents may use any appropriate local shell.");
+        RepoSourceReader.RequireContains("AGENTS.md", agents, "use PowerShell 7+ through `pwsh`; never invoke `powershell` or `powershell.exe`");
+        RepoSourceReader.RequireContains("CONTRIBUTING.md", contributing, "pwsh -NoProfile -File ./scripts/validate-skill-templates.ps1");
+        RepoSourceReader.RequireContains("CONTRIBUTING.md", contributing, "pwsh -NoProfile -File ./scripts/validate-skill-templates.ps1 -Ref HEAD");
+    }
+
+    public static bool MatchesAiCliLaunch(string content) => AiCliLaunchPatterns.Any(pattern => pattern.IsMatch(content));
+
+    public static async Task ValidateAiAutomationProhibitionAsync(RepoSourceReader source, CancellationToken cancellationToken)
+    {
+        var agents = await source.ReadTextAsync("AGENTS.md", cancellationToken).ConfigureAwait(false);
+        var readme = await source.ReadTextAsync("README.md", cancellationToken).ConfigureAwait(false);
+
+        var presentForbidden = new List<string>();
+        foreach (var forbidden in ForbiddenBenchmarkPaths)
+        {
+            if (await source.ExistsAsync(forbidden, cancellationToken).ConfigureAwait(false))
+            {
+                presentForbidden.Add(forbidden);
+            }
+        }
+
+        if (presentForbidden.Count > 0)
+        {
+            throw new InvalidDataException($"Dangerous skill benchmark automation must remain deleted: {string.Join(", ", presentForbidden)}");
+        }
+
+        (string Name, string Content, bool Expected)[] scannerCases =
+        [
+            ("Copilot prompt mode", "copilot -p \"grade this\"", true),
+            ("Claude prompt mode", "& claude -p \"run eval\"", true),
+            ("Codex execution", "codex exec \"run eval\"", true),
+            ("Gemini process", "Start-Process gemini -ArgumentList \"-p\", \"grade\"", true),
+            ("Documentation prose", "Supports Copilot, Claude, Codex, and Gemini skill formats.", false),
+        ];
+        foreach (var testCase in scannerCases)
+        {
+            if (MatchesAiCliLaunch(testCase.Content) != testCase.Expected)
+            {
+                throw new InvalidDataException($"AI/LLM automation scanner failed '{testCase.Name}'.");
+            }
+        }
+
+        var candidatePaths = (await source.ListWorktreeOrTrackedSubtreesAsync(["scripts", ".github"], cancellationToken).ConfigureAwait(false))
+            .Where(path => (path.StartsWith("scripts/", StringComparison.Ordinal) || path.StartsWith(".github/", StringComparison.Ordinal)) &&
+                !path.StartsWith("scripts/eval-runners/", StringComparison.Ordinal) &&
+                path != "scripts/validate-skill-templates.ps1" &&
+                AutomationExtensions.Contains(Path.GetExtension(path)))
+            .ToArray();
+
+        var launchFindings = new List<string>();
+        foreach (var path in candidatePaths)
+        {
+            var content = await source.ReadTextAsync(path, cancellationToken).ConfigureAwait(false);
+            if (MatchesAiCliLaunch(content))
+            {
+                launchFindings.Add(path);
+            }
+        }
+
+        if (launchFindings.Count > 0)
+        {
+            throw new InvalidDataException($"Repository automation must not launch AI/LLM CLIs: {string.Join(", ", launchFindings.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))}");
+        }
+
+        RepoSourceReader.RequireContains("AGENTS.md", agents, "## AI/LLM Evaluation Automation Prohibition");
+        RepoSourceReader.RequireContains("AGENTS.md", agents, "Repository preparation, validation, CI, hooks, tests, completion gates, and automatic agent fan-out must never invoke an authenticated AI CLI or model API.");
+        RepoSourceReader.RequireContains("AGENTS.md", agents, "Model-backed comparisons are not a repository completion gate.");
+        RepoSourceReader.RequireContains("AGENTS.md", agents, "This rule is Priority 1.");
+        RepoSourceReader.RequireContains("AGENTS.md", agents, "A human-selected external Eval Orchestrator may invoke the selected package-local Eval Runner for an exact package.");
+        RepoSourceReader.RequireContains("README.md", readme, "Repository automation never invokes a model.");
+        RepoSourceReader.RequireContains("README.md", readme, "Eval Runner");
+        RepoSourceReader.RequireContains("README.md", readme, "validate-skill-templates.ps1 -MetadataOnly");
+    }
+
+    internal sealed record ShellPolicyFinding(string Path, int LineNumber, string Line, string Message);
+}

@@ -1,4 +1,5 @@
 using Agentic.Tooling.Execution;
+using Agentic.Tooling.Diagnostics;
 using Agentic.Tooling.Measurement;
 using Agentic.Tooling.Validation;
 
@@ -16,6 +17,16 @@ internal static class Program
                                          [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
           agentic-tooling run-parallel --items <file> --out <dir> [--max-concurrency <n>] [--timeout-seconds <n>] [--label <text>]
                                        [--progress-file <file>] [--json] [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
+          agentic-tooling sync-skill-install --repository-root <dir> [--skill <name>]... [--verify-only] [--prune]
+          agentic-tooling build-file-app --source <file>
+          agentic-tooling validate-metadata --repository-root <dir> [--ref <ref>]
+          agentic-tooling verify-tooling-language --repository-root <dir>
+          agentic-tooling run-ci-suite --repository-root <dir> --name <matrix-entry>
+          agentic-tooling validate-repository --repository-root <dir> --suite <Templates|Worktrees|Tooling|Docfx|Pr> [--ref <ref>]
+          agentic-tooling validate-agent-smith --repository-root <dir> [--ref <ref>]
+          agentic-tooling validate-agent-smith-ref --repository-root <dir>
+          agentic-tooling validate-scaffold-mtp --repository-root <dir> [--scope <All|App|Library>]
+          agentic-tooling run-template-regressions --repository-root <dir>
 
         measure     Runs workloads sequentially and records one JSON line per run (runs.jsonl), per-run logs and environment.json.
                     Progress and heartbeats go to stderr and to a progress file (default <out>/progress.json); stdout receives only the runs.jsonl path.
@@ -59,6 +70,16 @@ internal static class Program
                 "summarize" => Summarize(args[1..]),
                 "validate-local" => await ValidateLocalCommand.RunAsync(ParseValidateLocal(args[1..]), Console.Out, Console.Error, cancellation.Token).ConfigureAwait(false),
                 "run-parallel" => await RunParallelCommand.RunAsync(ParseRunParallel(args[1..]), Console.Out, Console.Error, cancellation.Token).ConfigureAwait(false),
+                "sync-skill-install" => await SyncSkillInstallAsync(args[1..], cancellation.Token).ConfigureAwait(false),
+                "build-file-app" => await BuildFileAppAsync(args[1..], cancellation.Token).ConfigureAwait(false),
+                "validate-metadata" => await ValidateMetadataAsync(args[1..], cancellation.Token).ConfigureAwait(false),
+                "verify-tooling-language" => await VerifyToolingLanguageAsync(args[1..], cancellation.Token).ConfigureAwait(false),
+                "run-ci-suite" => await RunCiSuiteAsync(args[1..], cancellation.Token).ConfigureAwait(false),
+                "validate-repository" => await ValidateRepositoryAsync(args[1..], cancellation.Token).ConfigureAwait(false),
+                "validate-agent-smith" => await ValidateAgentSmithAsync(args[1..], cancellation.Token).ConfigureAwait(false),
+                "validate-agent-smith-ref" => await ValidateAgentSmithRefAsync(args[1..], cancellation.Token).ConfigureAwait(false),
+                "validate-scaffold-mtp" => await ValidateScaffoldMtpAsync(args[1..], cancellation.Token).ConfigureAwait(false),
+                "run-template-regressions" => await RunTemplateRegressionsAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "--help" or "-h" or null => Help(0),
                 _ => Help(2),
             };
@@ -79,6 +100,142 @@ internal static class Program
     {
         (exitCode == 0 ? Console.Out : Console.Error).WriteLine(Usage);
         return exitCode;
+    }
+
+    private static Task<int> SyncSkillInstallAsync(string[] args, CancellationToken cancellationToken)
+    {
+        var arguments = new ArgumentReader(args);
+        var repositoryRoot = Path.GetFullPath(arguments.Required("--repository-root"));
+        var skills = arguments.Many("--skill");
+        var verifyOnly = arguments.Flag("--verify-only");
+        var prune = arguments.Flag("--prune");
+        arguments.EnsureConsumed();
+        return SkillInstallSync.RunAsync(repositoryRoot, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            skills, verifyOnly, prune, Console.Error, cancellationToken);
+    }
+
+    private static async Task<int> BuildFileAppAsync(string[] args, CancellationToken cancellationToken)
+    {
+        var arguments = new ArgumentReader(args);
+        var source = Path.GetFullPath(arguments.Required("--source"));
+        arguments.EnsureConsumed();
+        var progress = new ProgressWriter(Console.Error, "build-file-app", quiet: false, heartbeats: true,
+            ProgressWriter.DefaultHeartbeatInterval);
+        progress.Start(source);
+        using var heartbeatStop = new CancellationTokenSource();
+        var heartbeat = progress.HeartbeatUntilCancelledAsync(() => "waiting for the build artifact", heartbeatStop.Token);
+        try
+        {
+            var assembly = await FileBasedAppBuild.BuildAsync(source, Console.Error.WriteLine, TimeSpan.FromMinutes(5),
+                cancellationToken).ConfigureAwait(false);
+            Console.Out.WriteLine(assembly);
+            progress.Complete("build artifact ready");
+            return 0;
+        }
+        catch (FileBasedAppBuildException exception)
+        {
+            progress.Failed(exception.Message);
+            return 1;
+        }
+        finally
+        {
+            await heartbeatStop.CancelAsync().ConfigureAwait(false);
+            await heartbeat.ConfigureAwait(false);
+        }
+    }
+
+    private static Task<int> ValidateMetadataAsync(string[] args, CancellationToken cancellationToken)
+    {
+        var arguments = new ArgumentReader(args);
+        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        var reference = arguments.Optional("--ref");
+        arguments.EnsureConsumed();
+        return SkillMetadataValidation.RunAsync(root, reference, Console.Out, Console.Error, cancellationToken);
+    }
+
+    private static async Task<int> VerifyToolingLanguageAsync(string[] args, CancellationToken cancellationToken)
+    {
+        var arguments = new ArgumentReader(args);
+        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        arguments.EnsureConsumed();
+        var progress = new ProgressWriter(Console.Error, "verify-tooling-language", quiet: false, heartbeats: false,
+            ProgressWriter.DefaultHeartbeatInterval);
+        progress.Start(root);
+        try
+        {
+            var violations = await ToolingLanguagePolicy.InspectAsync(root, cancellationToken).ConfigureAwait(false);
+            foreach (var path in violations)
+            {
+                progress.Warning($"{path} is a first-party executable outside the language exceptions");
+            }
+
+            if (violations.Count > 0)
+            {
+                progress.Failed($"{violations.Count} path(s) violate the C# tooling requirement");
+                return 1;
+            }
+
+            progress.Complete("all first-party executables satisfy the language policy");
+            return 0;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            progress.Failed(exception.Message);
+            return 1;
+        }
+    }
+
+    private static Task<int> RunCiSuiteAsync(string[] args, CancellationToken cancellationToken)
+    {
+        var arguments = new ArgumentReader(args);
+        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        var name = arguments.Required("--name");
+        arguments.EnsureConsumed();
+        return CiSuiteCommand.RunAsync(root, name, Console.Error, Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY"), cancellationToken);
+    }
+
+    private static Task<int> ValidateRepositoryAsync(string[] args, CancellationToken cancellationToken)
+    {
+        var arguments = new ArgumentReader(args);
+        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        var suite = arguments.Required("--suite");
+        var reference = arguments.Optional("--ref");
+        arguments.EnsureConsumed();
+        return RepositoryValidation.RunAsync(root, suite, reference, Console.Out, Console.Error, cancellationToken);
+    }
+
+    private static Task<int> ValidateAgentSmithAsync(string[] args, CancellationToken cancellationToken)
+    {
+        var arguments = new ArgumentReader(args);
+        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        var reference = arguments.Optional("--ref");
+        arguments.EnsureConsumed();
+        return AgentSmithValidation.RunAsync(root, reference, Console.Out, Console.Error, cancellationToken);
+    }
+
+    private static Task<int> ValidateAgentSmithRefAsync(string[] args, CancellationToken cancellationToken)
+    {
+        var arguments = new ArgumentReader(args);
+        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        arguments.EnsureConsumed();
+        return AgentSmithValidation.RunRefIsolationAsync(root, Console.Out, Console.Error, cancellationToken);
+    }
+
+    private static Task<int> ValidateScaffoldMtpAsync(string[] args, CancellationToken cancellationToken)
+    {
+        var arguments = new ArgumentReader(args);
+        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        var scope = arguments.Optional("--scope") ?? "All";
+        arguments.EnsureConsumed();
+        return ScaffoldMtpValidation.RunAsync(root, scope, Console.Out, Console.Error, cancellationToken);
+    }
+
+    private static Task<int> RunTemplateRegressionsAsync(string[] args, CancellationToken cancellationToken)
+    {
+        var arguments = new ArgumentReader(args);
+        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        arguments.EnsureConsumed();
+        return TemplateRegressionBatch.RunAsync(root, Console.Out, Console.Error, cancellationToken);
     }
 
     private static MeasureOptions ParseMeasure(string[] args)

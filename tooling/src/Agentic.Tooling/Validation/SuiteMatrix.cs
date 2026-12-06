@@ -1,9 +1,27 @@
 using System.Text.RegularExpressions;
+using Agentic.Tooling.Execution;
 
 namespace Agentic.Tooling.Validation;
 
 /// <summary>One CI matrix entry: <c>{ name: ..., script: ..., suite: ... }</c>.</summary>
-internal sealed record SuiteEntry(string Name, string Script, string Suite);
+internal sealed record SuiteEntry(string Name, string Script, string Suite)
+{
+    public ChildProcessRequest CreateRequest(string repoRoot, string pwsh, TimeSpan? timeout)
+    {
+        var arguments = new List<string> { "-NoProfile", "-NonInteractive", "-File", Path.Combine(repoRoot, Script) };
+        if (Suite.Length > 0)
+        {
+            arguments.AddRange(["-Suite", Suite]);
+        }
+
+        if (Suite == "Docfx")
+        {
+            arguments.Add("-Full");
+        }
+
+        return new ChildProcessRequest(pwsh, arguments, repoRoot, Timeout: timeout);
+    }
+}
 
 /// <summary>
 /// The CI workflow is the coverage source of truth: every literal <c>{ name, script, suite }</c> entry is one
@@ -58,6 +76,10 @@ internal static partial class SuiteLogVerifier
         ["scripts/eval-runners/tests/test-integrity-finalization.ps1"] =
         [
             (new Regex(@"(?m)Eval package integrity and finalization: PASS \([A-Za-z]+\)\s*$", RegexOptions.CultureInvariant), "reports integrity PASS"),
+        ],
+        ["scripts/eval-runners/tests/test-windows-process-ownership.ps1"] =
+        [
+            (new Regex(@"(?m)^Windows process ownership:\s+PASS\s*$", RegexOptions.CultureInvariant), "reports Windows process ownership PASS"),
         ],
     };
 

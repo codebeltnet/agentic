@@ -11,7 +11,7 @@ internal sealed class FileBasedAppBuildException(string message) : Exception(mes
 /// Builds a file-based app (<c>dotnet build app.cs</c>) once and returns its assembly, so callers start it with
 /// <c>dotnet &lt;assembly&gt;</c> instead of paying for <c>dotnet run --file</c> on every call. Each source path has a
 /// stable artifacts directory under the temporary directory. When the build inputs can be established from the entry
-/// file and its explicit <c>#:include</c> files (the rule <c>scripts/file-based-app.ps1</c> applies), an unchanged
+/// file and its explicit <c>#:include</c> files, an unchanged
 /// content hash of those files and the SDK version skips MSBuild altogether; otherwise MSBuild's incremental build
 /// decides. The assembly is the exact <c>TargetPath</c> that build reported, recorded beside the input stamp, never a
 /// search of the artifacts directory, which can still hold the output of an earlier configuration, runtime or framework.
@@ -61,7 +61,7 @@ internal static class FileBasedAppBuild
                 // -t:Build keeps the build running; -getProperty then prints the TargetPath of exactly this build as the last stdout line.
                 ["build", fullSource, "--artifacts-path", artifacts, "--nologo", "-v", "quiet", "-t:Build", "-getProperty:TargetPath"],
                 Path.GetDirectoryName(fullSource)!,
-                new Dictionary<string, string> { ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1", ["DOTNET_NOLOGO"] = "1" },
+                new Dictionary<string, string> { ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1", ["DOTNET_NOLOGO"] = "1", ["MSBUILDDISABLENODEREUSE"] = "1" },
                 timeout),
             (line, isStderr) =>
             {

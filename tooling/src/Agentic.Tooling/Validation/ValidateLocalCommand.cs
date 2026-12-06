@@ -265,18 +265,12 @@ internal static class ValidateLocalCommand
                 progress.Progress($"{Completed()}/{matrix.Count} completed | started {entry.Name} ({entry.Script} -Suite {entry.Suite})");
                 Publish($"started {entry.Name}");
 
-                var arguments = new List<string> { "-NoProfile", "-NonInteractive", "-File", Path.Combine(repositoryRoot, entry.Script), "-Suite", entry.Suite };
-                if (entry.Suite == "Docfx")
-                {
-                    arguments.Add("-Full");
-                }
-
                 ChildProcessOutcome outcome;
                 await using (var log = new StreamWriter(logPath, append: false, new UTF8Encoding(false)) { AutoFlush = true })
                 {
                     var logGate = new Lock();
                     outcome = await ChildProcess.RunAsync(
-                        new ChildProcessRequest(pwshExecutable, arguments, repositoryRoot, Timeout: timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : null),
+                        entry.CreateRequest(repositoryRoot, pwshExecutable, timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : null),
                         (line, _) =>
                         {
                             lock (logGate)

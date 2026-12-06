@@ -20,8 +20,10 @@ foreach ($script in @('scripts/validate-skill-templates.ps1', 'scripts/eval-runn
     $attribute = @($parameter.Attributes | Where-Object { $_.TypeName.Name -eq 'ValidateSet' })[0]
     $expected = @($attribute.PositionalArguments | ForEach-Object { $_.SafeGetValue() } | Where-Object { $_ -ne 'All' })
     if ($script -eq 'scripts/validate-skill-templates.ps1') {
-        $prCheck = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Add-ValidationResult' -and $node.Extent.Text.Contains("-Name 'Git remote PR routing and deterministic workflow stay integrated'") }, $true))
-        if ($prCheck.Count -ne 1 -or $prCheck[0].Extent.Text -notmatch "-Group 'Pr'") { throw 'PR workflow regressions must run exactly once in their own Pr suite so template builds can execute concurrently in CI and locally.' }
+        $prCheck = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Invoke-ManagedChecks' -and $node.Extent.Text.Contains("'--suite', 'Pr'") }, $true))
+        if ($prCheck.Count -ne 1) { throw 'PR workflow regressions must run exactly once in their own Pr suite so template builds can execute concurrently in CI and locally.' }
+        $templatesCheck = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Invoke-ManagedChecks' -and $node.Extent.Text.Contains("'--suite', 'Templates'") }, $true))
+        if ($templatesCheck.Count -ne 1) { throw 'Templates validation checks must delegate to the .NET Templates suite.' }
         # These two aggregate groups are expanded into their own test suites.
         $expected = @($expected | Where-Object { $_ -notin @('Conformance', 'Integrity') })
         $groups = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Add-ValidationResult' }, $true) | ForEach-Object {
@@ -44,76 +46,19 @@ foreach ($script in @('scripts/validate-skill-templates.ps1', 'scripts/eval-runn
 }
 if ($workflow -notmatch '(?m)^  validate-windows:' -or
     $workflow -notmatch '(?m)^\s+runs-on:\s+windows-latest\s*$' -or
-    $workflow -notmatch 'scripts/eval-runners/tests/test-windows-process-ownership\.ps1') {
+    $workflow -notmatch 'run-ci-suite .*--name windows-process-ownership') {
     throw 'CI must register scripts/eval-runners/tests/test-windows-process-ownership.ps1 in a dedicated Windows validation job.'
 }
+if ($workflow -notmatch '(?m)^  validate-arm64:' -or
+    $workflow -notmatch '(?m)^\s+runs-on:\s+ubuntu-24\.04-arm\s*$' -or
+    $workflow -notmatch '--filter-class Agentic\.Tooling\.Tests\.FileBasedAppBuildTest') {
+    throw 'CI must exercise the file-based app build tests on a Linux ARM64 runner.'
+}
 if ($workflow -notmatch '(?m)^  validate-skill-templates:' -or
-    $workflow -notmatch '(?m)^\s+needs:\s+\[validate,\s*validate-windows\]\s*$' -or
+    $workflow -notmatch '(?m)^\s+needs:\s+\[validate,\s*validate-windows,\s*validate-arm64\]\s*$' -or
     $workflow -notmatch "VALIDATION_RESULT -ne 'success'" -or
-    $workflow -notmatch "WINDOWS_VALIDATION_RESULT -ne 'success'") {
+    $workflow -notmatch "WINDOWS_VALIDATION_RESULT -ne 'success'" -or
+    $workflow -notmatch "ARM64_VALIDATION_RESULT -ne 'success'") {
     throw 'The required aggregate check must reject failed, skipped, or cancelled Linux or Windows suites.'
 }
 Write-Output 'CI suite coverage: PASS'
-
-# Exercise the production validation block against both supported content layouts.
-& {
-    $tokens = $null
-    $parseErrors = $null
-    $validatorAst = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'scripts/validate-skill-templates.ps1'), [ref]$tokens, [ref]$parseErrors)
-    foreach ($name in @('Assert-Contains', 'Assert-NotContains')) {
-        $definition = $validatorAst.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
-        . ([scriptblock]::Create($definition.Extent.Text))
-    }
-    $command = $validatorAst.Find({ param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Add-ValidationResult' -and $node.Extent.Text.Contains("-Name 'Git visual commits skill enforces subject, identity, and grouping locks'") }, $true)
-    $action = @($command.CommandElements | Where-Object { $_ -is [Management.Automation.Language.ScriptBlockExpressionAst] })[0].ScriptBlock.GetScriptBlock()
-    $skillPath = 'skills/git-visual-commits/SKILL.md'
-    $examplesPath = 'skills/git-visual-commits/references/grouping-examples.md'
-    $currentSkill = [IO.File]::ReadAllText((Join-Path $repoRoot $skillPath))
-    $examples = [IO.File]::ReadAllText((Join-Path $repoRoot $examplesPath))
-    function Get-FileText {
-        param($RepoRoot, $RelativePath, $GitRef)
-        if ($RelativePath -eq $skillPath) { return $fixtureSkill }
-        if ($RelativePath -eq $examplesPath -and $missingExamples) { throw 'Missing grouping examples fixture' }
-        return [IO.File]::ReadAllText((Join-Path $RepoRoot $RelativePath))
-    }
-    foreach ($case in @('current', 'historical-inline', 'historical-linked', 'broken-historical-link', 'missing-current-reference', 'missing-historical-content')) {
-        $Ref = if ($case -in @('current', 'missing-current-reference')) { '' } else { 'fixture-ref' }
-        $fixtureSkill = $currentSkill
-        $missingExamples = $case -in @('historical-inline', 'broken-historical-link', 'missing-current-reference', 'missing-historical-content')
-        if ($case -in @('historical-inline', 'missing-historical-content')) {
-            $fixtureSkill = $currentSkill.Replace('[grouping-examples.md](references/grouping-examples.md)', '')
-            if ($case -eq 'historical-inline') { $fixtureSkill += "`n$examples" }
-        }
-        $failure = $null
-        try { & $action } catch { $failure = $_ }
-        $shouldFail = $case -in @('broken-historical-link', 'missing-current-reference', 'missing-historical-content')
-        if ($shouldFail -ne ($null -ne $failure)) { throw "Grouping reference regression '$case' failed: $failure" }
-    }
-    Write-Output 'Grouping reference layouts: PASS (6 cases)'
-}
-
-# A revision check must never register a regression that reads working-tree scaffolds.
-& {
-    $tokens = $null
-    $parseErrors = $null
-    $validatorAst = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'scripts/validate-skill-templates.ps1'), [ref]$tokens, [ref]$parseErrors)
-    $command = $validatorAst.Find({ param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Add-ValidationResult' -and $node.Extent.Text.Contains("-Name 'Generated app and library scaffolds execute Codebelt v12 tests with native MTP artifacts'") }, $true)
-    if ($null -eq $command) { throw 'Missing scaffold MTP validation entry.' }
-    $guard = $command.Parent
-    while ($null -ne $guard -and $guard -isnot [Management.Automation.Language.IfStatementAst]) { $guard = $guard.Parent }
-    if ($null -eq $guard) { throw 'Working-tree scaffold execution must be guarded in ref mode.' }
-    $registered = [Collections.Generic.List[string]]::new()
-    function Add-ValidationResult {
-        param($Results, $Name, $Action)
-        $registered.Add($Name)
-    }
-    $results = @()
-    $Suite = 'Templates'
-    foreach ($Ref in @('', ' ', 'HEAD', 'fixture-ref')) {
-        $registered.Clear()
-        & ([scriptblock]::Create($guard.Extent.Text))
-        $expected = if ([string]::IsNullOrWhiteSpace($Ref)) { 1 } else { 0 }
-        if ($registered.Count -ne $expected) { throw "Scaffold MTP ref guard failed for '$Ref'." }
-    }
-    Write-Output 'Scaffold MTP ref scope: PASS (4 cases)'
-}
