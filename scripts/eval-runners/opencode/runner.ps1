@@ -92,10 +92,15 @@ function Resolve-OpenCodeInputs {
     if ([string]::IsNullOrWhiteSpace($Run) -or [string]::IsNullOrWhiteSpace($Profile)) {
         throw 'preflight and execute require -Run and -Profile.'
     }
-    return [pscustomobject]@{
+    $inputs = [pscustomobject]@{
         Run = Resolve-RunContract -RunPath $Run -DeferStagedDependencyValidation
         Profile = Resolve-ExecutionProfile -ProfilePath $Profile
     }
+    $modelProvider = Get-OpenCodeModelProvider -Model ([string]$inputs.Profile.Model)
+    if (-not [string]::IsNullOrWhiteSpace($modelProvider)) {
+        Import-PersistedAuthenticationVariables -Names @(Get-ProviderAuthenticationVariables -Provider $modelProvider)
+    }
+    return $inputs
 }
 
 function Resolve-OpenCodeCommand {

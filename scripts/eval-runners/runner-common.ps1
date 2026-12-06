@@ -2427,6 +2427,32 @@ function Get-ProviderAuthenticationVariables {
     }
 }
 
+function Import-PersistedAuthenticationVariables {
+    <#
+      A Windows process sees only the environment it started with, so a key the
+      user saved after the host launched is invisible until every ancestor
+      restarts. Copy each named key the process lacks from the persisted user,
+      then machine, environment into this process only. The isolated eval still
+      receives just the narrow names its runner forwards.
+    #>
+    param(
+        [string[]]$Names,
+        [scriptblock]$ReadPersisted = { param($Name, $Scope) [Environment]::GetEnvironmentVariable($Name, $Scope) }
+    )
+
+    if (-not $IsWindows) { return }
+    foreach ($name in @($Names | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)) {
+        if (-not [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { continue }
+        foreach ($scope in @('User', 'Machine')) {
+            $value = [string](& $ReadPersisted $name $scope)
+            if (-not [string]::IsNullOrWhiteSpace($value)) {
+                [Environment]::SetEnvironmentVariable($name, $value)
+                break
+            }
+        }
+    }
+}
+
 function Test-EnvironmentVariablePresent {
     param([string[]]$Names)
 
