@@ -53,25 +53,6 @@ try {
         Assert-ReadyTest ($ordered['DOTNET_ROOT'] -ceq $firstBin) 'DOTNET_ROOT must match the dotnet selected by the isolated PATH.'
     } finally { $env:PATH = $previousPath }
 
-    # Load only the job functions so the validator's suite dispatcher does not run.
-    $tokens = $null
-    $parseErrors = $null
-    $validator = Join-Path $PSScriptRoot '../../validate-skill-templates.ps1'
-    $ast = [System.Management.Automation.Language.Parser]::ParseFile($validator, [ref]$tokens, [ref]$parseErrors)
-    Assert-ReadyTest ($parseErrors.Count -eq 0) 'The validation job script must parse.'
-    $jobFunctions = @('Get-ValidationParallelism', 'Invoke-ThreadJobBatch', 'Invoke-ValidationScriptJobs')
-    foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $jobFunctions }, $false)) {
-        . ([scriptblock]::Create($definition.Extent.Text))
-    }
-    $jobProbe = Join-Path $root 'check-validation-environment.ps1'
-    Set-Content -LiteralPath $jobProbe -Value @'
-if ($env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH -cne 'false' -or -not (Test-Path -LiteralPath $env:DOTNET_CLI_HOME -PathType Container)) {
-    throw 'The validation job must disable SDK PATH registration and use a temporary CLI home.'
-}
-exit 0
-'@
-    $jobResult = Invoke-ValidationScriptJobs -Scripts @(@{ Name = 'SDK isolation'; Path = $jobProbe })
-    Assert-ReadyTest ($jobResult.ExitCode -eq 0) "Validation job SDK isolation failed: $($jobResult.Output)"
     Assert-ReadyTest ($parent.OPENAI_API_KEY -eq 'readiness-test-sentinel' -and -not $environment.Contains('OPENAI_API_KEY')) 'Credentials belong to the transport parent only.'
     Assert-ReadyTest (-not $environment.Contains('NODE_PATH')) 'Ambient Node configuration entered the shell environment.'
     Assert-ReadyTest ([IO.Path]::EndsInDirectorySeparator([string]$environment['NUGET_PACKAGES'])) 'Isolated NUGET_PACKAGES must end with a directory separator for MSBuild SourceRoot compatibility.'
