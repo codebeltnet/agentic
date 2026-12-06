@@ -13,5 +13,6 @@
     <PackageVersion Include="MSBuild.StructuredLogger" Version="2.3.269" />
     <PackageVersion Include="System.Reflection.MetadataLoadContext" Version="9.0.0" />
     <PackageVersion Include="System.Management.Automation" Version="7.6.10" />
+    <PackageVersion Include="Microsoft.Playwright" Version="1.65.2" />
   </ItemGroup>
 </Project>

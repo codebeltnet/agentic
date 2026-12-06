@@ -22,6 +22,8 @@
     <PackageReference Include="System.Reflection.MetadataLoadContext" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <PackageReference Include="System.Management.Automation" />
+    <!-- Browser checks of assets/run-actions.js (exception X2); Chromium is installed on first use. -->
+    <PackageReference Include="Microsoft.Playwright" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Agentic.Tooling/Agentic.Tooling.csproj" />

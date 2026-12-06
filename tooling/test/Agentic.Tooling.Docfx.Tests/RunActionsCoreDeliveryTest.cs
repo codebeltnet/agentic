@@ -158,18 +158,13 @@ internal static class RunActionsTestSupport
         _ => throw new InvalidOperationException($"Unexpected JSON node kind: {node.GetType().Name}"),
     };
 
-    public static async Task AssertValidPowerShellSyntaxAsync(string scriptText, string label, CancellationToken ct)
+    /// <summary>Parses with the PowerShell 7 language parser in-process: syntax needs no <c>pwsh</c> process.</summary>
+    public static Task AssertValidPowerShellSyntaxAsync(string scriptText, string label, CancellationToken ct)
     {
-        using var tmp = new TempDirectory();
-        var scriptPath = tmp.Write("candidate.ps1", scriptText);
-        var escaped = scriptPath.Replace("'", "''", StringComparison.Ordinal);
-        var check = await BuiltDocfxApp.RunAsync(
-            DocfxEnvironment.PwshPath,
-            ["-NoProfile", "-NonInteractive", "-Command", $"$t=$null;$e=$null;$null=[Management.Automation.Language.Parser]::ParseFile('{escaped}',[ref]$t,[ref]$e);if($e.Count){{throw ($e -join '; ')}}"],
-            tmp.Path,
-            ct,
-            TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-        Assert.True(check.ExitCode == 0, $"{label} is not valid PowerShell: {check.StdOut}{check.StdErr}");
+        ct.ThrowIfCancellationRequested();
+        System.Management.Automation.Language.Parser.ParseInput(scriptText, out _, out var errors);
+        Assert.True(errors.Length == 0, $"{label} is not valid PowerShell: {string.Join("; ", errors.Select(e => e.ToString()))}");
+        return Task.CompletedTask;
     }
 
     public static async Task<CliRunResult> RunBuildRunActionsAsync(string scriptPath, string workingDirectory, CancellationToken ct, params string[] extraArgs)
@@ -608,7 +603,9 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
             Assert.Equal(beforeMeta[psFile], (RunActionsTestSupport.Sha256FileUpper(psFile), File.GetLastWriteTimeUtc(psFile).Ticks));
         }
 
-        // Real DocFX HTML render
+        // Real DocFX HTML render. CI installs the DocFX CLI, so a skipped render (and browser check) there is a failure.
+        Assert.True(DocfxEnvironment.HasDocfxCli || !string.Equals(Environment.GetEnvironmentVariable("CI"), "true", StringComparison.OrdinalIgnoreCase),
+            "The DocFX CLI is required in CI for the render and browser checks.");
         if (DocfxEnvironment.HasDocfxCli)
         {
             var renderRes = await BuiltDocfxApp.RunAsync(DocfxEnvironment.DocfxCliPath!, ["build", workDir.Combine("docfx.json"), "--disableGitFeatures"], work, ct);
@@ -625,6 +622,9 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
             Assert.Contains("View Native Script", apiHtml, StringComparison.Ordinal);
             Assert.Contains("View Docker Script", apiHtml, StringComparison.Ordinal);
             Assert.Contains("ShouldBootstrapMinimalWorkerProgram", apiHtml, StringComparison.Ordinal);
+
+            // The toolbar in a real browser, against this rendered site rather than a second build of the fixture.
+            await RunActionsBrowserChecks.RunAsync(workDir.Combine("_site"), TestOutput.WriteLine, ct);
         }
 
         // Overwrite BOM and CRLF preserved
