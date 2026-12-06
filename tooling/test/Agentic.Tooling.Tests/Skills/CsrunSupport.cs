@@ -77,6 +77,10 @@ internal sealed class MockReleaseServer : IAsyncDisposable
 
     public string Digest { get; set; }
 
+    public string? DownloadUrlOverride { get; set; }
+
+    public string? DownloadRedirectLocation { get; set; }
+
     public int ApiCalls => Volatile.Read(ref apiCalls);
 
     public int DownloadCalls => Volatile.Read(ref downloadCalls);
@@ -120,6 +124,11 @@ internal sealed class MockReleaseServer : IAsyncDisposable
             if (path == "/download/csrun.ps1")
             {
                 Interlocked.Increment(ref downloadCalls);
+                if (!string.IsNullOrEmpty(DownloadRedirectLocation))
+                {
+                    await WriteRedirectAsync(stream, DownloadRedirectLocation);
+                    continue;
+                }
                 await WriteAsync(stream, "200 OK", null, Encoding.UTF8.GetBytes(payload));
                 continue;
             }
@@ -136,15 +145,22 @@ internal sealed class MockReleaseServer : IAsyncDisposable
                     break;
                 default:
                     var baseUrl = ReleaseUrl[..ReleaseUrl.IndexOf("/releases/", StringComparison.Ordinal)];
+                    var downloadUrl = DownloadUrlOverride ?? $"{baseUrl}/download/csrun.ps1";
                     var json = JsonSerializer.Serialize(new
                     {
                         tag_name = tag,
-                        assets = new[] { new { name = "csrun.ps1", digest = Digest, browser_download_url = $"{baseUrl}/download/csrun.ps1" } },
+                        assets = new[] { new { name = "csrun.ps1", digest = Digest, browser_download_url = downloadUrl } },
                     });
                     await WriteAsync(stream, "200 OK", etag, Encoding.UTF8.GetBytes(json));
                     break;
             }
         }
+    }
+
+    private async Task WriteRedirectAsync(NetworkStream stream, string location)
+    {
+        var head = $"HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(head), stop.Token);
     }
 
     private async Task WriteAsync(NetworkStream stream, string status, string? etagHeader, byte[] body)

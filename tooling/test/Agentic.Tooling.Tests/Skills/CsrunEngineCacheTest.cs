@@ -166,6 +166,73 @@ public class CsrunEngineCacheTest : Test
         Assert.Equal(2, server.ApiCalls);
     }
 
+    [Theory]
+    [InlineData("http://api.github.com/repos/codebeltnet/csrun/releases/latest")]
+    [InlineData("https://attacker.example/repos/codebeltnet/csrun/releases/latest")]
+    [InlineData("https://api.github.com/repos/attacker/csrun/releases/latest")]
+    [InlineData("https://api.github.com:8443/repos/codebeltnet/csrun/releases/latest")]
+    [InlineData("https://user:pass@api.github.com/repos/codebeltnet/csrun/releases/latest")]
+    [InlineData("https://api.github.com/repos/codebeltnet/csrun/releases/../../attacker")]
+    [InlineData("file:///etc/passwd")]
+    public async Task UntrustedReleaseApiUrl_ShouldBeRejectedBeforeTouchingNetwork(string releaseApiUrl)
+    {
+        using var temp = new TempDirectory();
+        var cache = temp.File("rejected-api-cache");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            EngineCache.ResolveAsync(
+                cache,
+                maxAgeMinutes: 60,
+                forceRefresh: true,
+                releaseApiUrl,
+                TimeSpan.FromSeconds(5),
+                phase: static _ => { },
+                warning: static _ => { },
+                TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void OfficialGitHubUrls_ShouldPassValidationAndUntrustedDownloadUrlsShouldFail()
+    {
+        var (apiUri, isLoopback) = EngineCache.ValidateReleaseApiUrl(EngineCache.OfficialReleaseApiUrl);
+        Assert.False(isLoopback);
+        Assert.Equal("api.github.com", apiUri.Host);
+
+        Assert.Equal("github.com", EngineCache.ValidateDownloadUrl("https://github.com/codebeltnet/csrun/releases/download/v1.0.0/csrun.ps1", releaseApiWasLoopback: false).Host);
+        Assert.Equal("objects.githubusercontent.com", EngineCache.ValidateDownloadUrl("https://objects.githubusercontent.com/github-production-release-asset-123/csrun.ps1", releaseApiWasLoopback: false).Host);
+        Assert.Equal("release-assets.githubusercontent.com", EngineCache.ValidateDownloadUrl("https://release-assets.githubusercontent.com/asset/csrun.ps1", releaseApiWasLoopback: false).Host);
+
+        Assert.Throws<InvalidOperationException>(() => EngineCache.ValidateDownloadUrl("http://github.com/codebeltnet/csrun/releases/download/v1.0.0/csrun.ps1", releaseApiWasLoopback: false));
+        Assert.Throws<InvalidOperationException>(() => EngineCache.ValidateDownloadUrl("https://github.com/attacker/csrun/releases/download/v1.0.0/csrun.ps1", releaseApiWasLoopback: false));
+        Assert.Throws<InvalidOperationException>(() => EngineCache.ValidateDownloadUrl("https://attacker.example/csrun.ps1", releaseApiWasLoopback: false));
+    }
+
+    [Fact]
+    public async Task UntrustedAssetDownloadUrlInReleaseMetadata_ShouldBeRejected()
+    {
+        using var temp = new TempDirectory();
+        await using var server = MockReleaseServer.ForEngine();
+        server.DownloadUrlOverride = "https://attacker.example/csrun.ps1";
+        var cache = temp.File("bad-download-url");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ResolveAsync(server, cache));
+        Assert.Equal(0, server.DownloadCalls);
+        Assert.False(File.Exists(Path.Combine(cache, "csrun.ps1")));
+    }
+
+    [Fact]
+    public async Task DownloadRedirectToUntrustedHost_ShouldBeRejected()
+    {
+        using var temp = new TempDirectory();
+        await using var server = MockReleaseServer.ForEngine();
+        server.DownloadRedirectLocation = "https://attacker.example/csrun.ps1";
+        var cache = temp.File("bad-redirect");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ResolveAsync(server, cache));
+        Assert.Equal(1, server.DownloadCalls);
+        Assert.False(File.Exists(Path.Combine(cache, "csrun.ps1")));
+    }
+
     private static Task<ResolvedEngine> ResolveAsync(MockReleaseServer server, string cache, bool forceRefresh = false, List<string>? warnings = null) =>
         EngineCache.ResolveAsync(
             cache,

@@ -1,16 +1,92 @@
 using System.Globalization;
 using System.Net;
-using System.Runtime.Versioning;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Agentic.Tooling.Execution;
 
-// Verified local csrun engine resolution: private cache directory checks, TTL, ETag revalidation, rate-limit fallback and
-// SHA-256 verification. sample-tools.cs reports the phases and warnings; repository tests call it in-process.
+// Verified local csrun engine resolution: trusted GitHub release/download origin validation, private cache directory checks,
+// TTL, ETag revalidation, rate-limit fallback and SHA-256 verification. sample-tools.cs reports the phases and warnings;
+// repository tests call it in-process.
 internal static class EngineCache
 {
+    public const string OfficialReleaseApiUrl = "https://api.github.com/repos/codebeltnet/csrun/releases/latest";
+
+    private const int MaxRedirects = 5;
+
+    private static readonly HashSet<string> AllowedGitHubDownloadHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+    };
+
+    /// <summary>
+    /// Validates a release API URL. Accepts only official HTTPS GitHub release endpoints for <c>codebeltnet/csrun</c>,
+    /// or loopback endpoints (<c>127.0.0.1</c>, <c>::1</c>, <c>localhost</c>) for local test servers.
+    /// </summary>
+    internal static (Uri Uri, bool IsLoopback) ValidateReleaseApiUrl(string releaseApiUrl)
+    {
+        if (!TryParseAbsoluteUrl(releaseApiUrl, out var uri))
+        {
+            throw new InvalidOperationException($"csrun release API URL is invalid: '{releaseApiUrl}'.");
+        }
+
+        if (IsLoopbackUri(uri))
+        {
+            if (uri.Scheme is not ("http" or "https"))
+            {
+                throw new InvalidOperationException($"csrun loopback release API URL must use http or https: '{releaseApiUrl}'.");
+            }
+
+            return (uri, true);
+        }
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            || !uri.IsDefaultPort
+            || !string.Equals(uri.Host, "api.github.com", StringComparison.OrdinalIgnoreCase)
+            || !IsAllowedReleaseApiPath(uri.AbsolutePath))
+        {
+            throw new InvalidOperationException(
+                $"Untrusted csrun release API URL '{releaseApiUrl}'. Only https://api.github.com/repos/codebeltnet/csrun/releases/... (or a loopback test server) is allowed.");
+        }
+
+        return (uri, false);
+    }
+
+    /// <summary>
+    /// Validates an asset download URL (and any redirect target). Official runs require HTTPS on pinned GitHub release
+    /// asset hosts; loopback test runs stay confined to loopback.
+    /// </summary>
+    internal static Uri ValidateDownloadUrl(string downloadUrl, bool releaseApiWasLoopback)
+    {
+        if (!TryParseAbsoluteUrl(downloadUrl, out var uri))
+        {
+            throw new InvalidOperationException($"csrun asset download URL is invalid: '{downloadUrl}'.");
+        }
+
+        if (releaseApiWasLoopback)
+        {
+            if (!IsLoopbackUri(uri) || uri.Scheme is not ("http" or "https"))
+            {
+                throw new InvalidOperationException($"Loopback csrun release metadata must only point to a loopback download URL: '{downloadUrl}'.");
+            }
+
+            return uri;
+        }
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            || !uri.IsDefaultPort
+            || !AllowedGitHubDownloadHosts.Contains(uri.Host)
+            || (string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase) && !IsAllowedGitHubDownloadPath(uri.AbsolutePath)))
+        {
+            throw new InvalidOperationException(
+                $"Untrusted csrun download URL '{downloadUrl}'. Only official HTTPS GitHub release asset hosts are allowed.");
+        }
+
+        return uri;
+    }
+
     public static async Task<ResolvedEngine> ResolveAsync(
         string? cacheDirectory,
         int maxAgeMinutes,
@@ -21,6 +97,8 @@ internal static class EngineCache
         Action<string> warning,
         CancellationToken token)
     {
+        var (validatedApiUri, isLoopbackApi) = ValidateReleaseApiUrl(releaseApiUrl);
+
         if (string.IsNullOrWhiteSpace(cacheDirectory))
         {
             var envDir = Environment.GetEnvironmentVariable("CSRUN_CACHE_DIR");
@@ -42,19 +120,19 @@ internal static class EngineCache
             }
         }
 
-        if (!Path.IsPathFullyQualified(cacheDirectory))
-        {
-            throw new InvalidOperationException($"csrun engine cache directory must be an absolute path: {cacheDirectory}");
-        }
-        cacheDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(cacheDirectory));
-
         phase("verifying private cache directory");
-        await EnsureAndValidatePrivateCacheDirectoryAsync(cacheDirectory, token);
+        cacheDirectory = await PrivateCacheDirectory.EnsurePrivateDirectoryAsync(cacheDirectory, "csrun engine cache directory", token);
 
         var scriptPath = Path.Combine(cacheDirectory, "csrun.ps1");
         var metaPath = Path.Combine(cacheDirectory, "engine.json");
         var lockPath = Path.Combine(cacheDirectory, "engine.lock");
         var utf8NoBom = new UTF8Encoding(false);
+
+        if ((File.Exists(lockPath) || Directory.Exists(lockPath))
+            && !await PrivateCacheDirectory.IsPrivatePathAsync(lockPath, isDirectory: false, requirePrivateRead: true, token))
+        {
+            throw new InvalidOperationException($"csrun engine cache lock failed ownership, ACL, or symlink checks: {lockPath}");
+        }
 
         FileStream? lockStream = null;
         var deadline = DateTimeOffset.UtcNow.AddSeconds(30);
@@ -78,7 +156,7 @@ internal static class EngineCache
         string? tmpScript = null;
         try
         {
-            SetPrivateFilePermissions(lockPath);
+            PrivateCacheDirectory.SetPrivateFilePermissions(lockPath);
             var now = DateTimeOffset.UtcNow;
             var cached = await ReadVerifiedCacheAsync(scriptPath, metaPath, token);
             if (cached is not null && !forceRefresh && maxAgeMinutes > 0 && (now - cached.FetchedUtc).TotalMinutes < maxAgeMinutes)
@@ -86,24 +164,27 @@ internal static class EngineCache
                 return new ResolvedEngine(cached.Path, cached.Tag, cached.Sha256, cached.FetchedUtc.ToUniversalTime().ToString("O"), "Cache");
             }
 
-            using var handler = new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All };
+            using var handler = new SocketsHttpHandler
+            {
+                AutomaticDecompression = DecompressionMethods.All,
+                AllowAutoRedirect = false,
+            };
             using var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
             http.DefaultRequestHeaders.UserAgent.ParseAdd("codebeltnet-agentic-csrun/1.0");
 
             phase("checking csrun release metadata");
-            using var request = new HttpRequestMessage(HttpMethod.Get, releaseApiUrl);
-            request.Headers.Accept.ParseAdd("application/vnd.github+json");
-            if (cached is not null && !string.IsNullOrWhiteSpace(cached.ETag))
-            {
-                request.Headers.TryAddWithoutValidation("If-None-Match", cached.ETag);
-            }
-
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
             linked.CancelAfter(timeout);
             HttpResponseMessage response;
             try
             {
-                response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
+                response = await SendWithValidatedRedirectsAsync(
+                    http,
+                    validatedApiUri,
+                    acceptGitHubJson: true,
+                    ifNoneMatch: cached?.ETag,
+                    validateNext: next => ValidateReleaseApiUrl(next).Uri,
+                    linked.Token);
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
             {
@@ -123,7 +204,7 @@ internal static class EngineCache
                 {
                     if (cached is null) throw new InvalidOperationException("Received HTTP 304 Not Modified without a verified cached csrun engine.");
                     var effectiveEtag = !string.IsNullOrWhiteSpace(responseEtag) ? responseEtag : cached.ETag;
-                    WriteCacheMetadata(cacheDirectory, metaPath, cached.Tag, cached.Sha256, effectiveEtag, cached.DownloadUrl, now, utf8NoBom);
+                    WriteCacheMetadata(metaPath, cached.Tag, cached.Sha256, effectiveEtag, cached.DownloadUrl, now, utf8NoBom);
                     var reverified = SampleArtifacts.ComputeFileSha256(scriptPath);
                     if (!string.Equals(reverified, cached.Sha256, StringComparison.OrdinalIgnoreCase))
                     {
@@ -165,6 +246,7 @@ internal static class EngineCache
                 var digest = digestProp.GetString()!;
                 var expectedSha = digest[7..].ToUpperInvariant();
                 var downloadUrl = asset.GetProperty("browser_download_url").GetString() ?? string.Empty;
+                var validatedDownloadUri = ValidateDownloadUrl(downloadUrl, isLoopbackApi);
 
                 if (cached is null || !string.Equals(cached.Sha256, expectedSha, StringComparison.OrdinalIgnoreCase))
                 {
@@ -172,7 +254,13 @@ internal static class EngineCache
                     tmpScript = Path.Combine(cacheDirectory, $"csrun-{Guid.NewGuid():N}.tmp");
                     using var dlCts = CancellationTokenSource.CreateLinkedTokenSource(token);
                     dlCts.CancelAfter(timeout);
-                    using var dlResponse = await http.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, dlCts.Token);
+                    using var dlResponse = await SendWithValidatedRedirectsAsync(
+                        http,
+                        validatedDownloadUri,
+                        acceptGitHubJson: false,
+                        ifNoneMatch: null,
+                        validateNext: next => ValidateDownloadUrl(next, isLoopbackApi),
+                        dlCts.Token);
                     dlResponse.EnsureSuccessStatusCode();
                     var payload = await dlResponse.Content.ReadAsByteArrayAsync(dlCts.Token);
                     await File.WriteAllBytesAsync(tmpScript, payload, dlCts.Token);
@@ -181,12 +269,12 @@ internal static class EngineCache
                     {
                         throw new InvalidOperationException($"csrun asset checksum mismatch: {actualHash}");
                     }
-                    SetPrivateFilePermissions(tmpScript);
+                    PrivateCacheDirectory.SetPrivateFilePermissions(tmpScript);
                     File.Move(tmpScript, scriptPath, overwrite: true);
                     tmpScript = null;
                 }
 
-                WriteCacheMetadata(cacheDirectory, metaPath, tagName, expectedSha, responseEtag, downloadUrl, now, utf8NoBom);
+                WriteCacheMetadata(metaPath, tagName, expectedSha, responseEtag, downloadUrl, now, utf8NoBom);
                 return new ResolvedEngine(scriptPath, tagName, expectedSha, now.ToString("O"), "GitHub");
             }
         }
@@ -200,35 +288,106 @@ internal static class EngineCache
         }
     }
 
-    private static void WriteCacheMetadata(string cacheDirectory, string metaPath, string tag, string sha256, string? etag, string? downloadUrl, DateTimeOffset fetchedUtc, UTF8Encoding utf8NoBom)
+    private static async Task<HttpResponseMessage> SendWithValidatedRedirectsAsync(
+        HttpClient http,
+        Uri initialUri,
+        bool acceptGitHubJson,
+        string? ifNoneMatch,
+        Func<string, Uri> validateNext,
+        CancellationToken token)
     {
-        var tmpMeta = Path.Combine(cacheDirectory, $"engine-{Guid.NewGuid():N}.tmp");
-        try
+        var current = initialUri;
+        for (var hop = 0; hop <= MaxRedirects; hop++)
         {
-            var payload = JsonSerializer.Serialize(new
+            using var request = new HttpRequestMessage(HttpMethod.Get, current);
+            if (acceptGitHubJson)
             {
-                tag,
-                sha256 = sha256.ToUpperInvariant(),
-                etag,
-                downloadUrl,
-                fetchedUtc = fetchedUtc.ToUniversalTime().ToString("O"),
-            });
-            File.WriteAllText(tmpMeta, payload, utf8NoBom);
-            SetPrivateFilePermissions(tmpMeta);
-            File.Move(tmpMeta, metaPath, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(tmpMeta))
-            {
-                try { File.Delete(tmpMeta); } catch { }
+                request.Headers.Accept.ParseAdd("application/vnd.github+json");
             }
+            if (!string.IsNullOrWhiteSpace(ifNoneMatch))
+            {
+                request.Headers.TryAddWithoutValidation("If-None-Match", ifNoneMatch);
+            }
+
+            var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+            var status = (int)response.StatusCode;
+            if (status is 301 or 302 or 303 or 307 or 308 && response.Headers.Location is { } location)
+            {
+                var nextUri = location.IsAbsoluteUri ? location : new Uri(current, location);
+                response.Dispose();
+                if (hop == MaxRedirects)
+                {
+                    throw new InvalidOperationException($"Too many redirects while requesting {initialUri}.");
+                }
+
+                current = validateNext(nextUri.AbsoluteUri);
+                continue;
+            }
+
+            return response;
         }
+
+        throw new InvalidOperationException($"Too many redirects while requesting {initialUri}.");
+    }
+
+    private static bool TryParseAbsoluteUrl(string url, out Uri uri)
+    {
+        uri = null!;
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var parsed))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrEmpty(parsed.UserInfo))
+        {
+            return false;
+        }
+
+        uri = parsed;
+        return true;
+    }
+
+    private static bool IsLoopbackUri(Uri uri) =>
+        uri.IsLoopback
+        || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(uri.Host, "127.0.0.1", StringComparison.Ordinal)
+        || string.Equals(uri.Host, "::1", StringComparison.Ordinal);
+
+    private static bool IsAllowedReleaseApiPath(string path)
+    {
+        if (HasDotSegment(path)) return false;
+        return path.Equals("/repos/codebeltnet/csrun/releases/latest", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/repos/codebeltnet/csrun/releases/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsAllowedGitHubDownloadPath(string path) =>
+        !HasDotSegment(path)
+        && path.StartsWith("/codebeltnet/csrun/releases/download/", StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasDotSegment(string path) =>
+        path.Split('/', StringSplitOptions.RemoveEmptyEntries).Any(segment => segment is "." or "..");
+
+    private static void WriteCacheMetadata(string metaPath, string tag, string sha256, string? etag, string? downloadUrl, DateTimeOffset fetchedUtc, UTF8Encoding utf8NoBom)
+    {
+        var payload = JsonSerializer.Serialize(new
+        {
+            tag,
+            sha256 = sha256.ToUpperInvariant(),
+            etag,
+            downloadUrl,
+            fetchedUtc = fetchedUtc.ToUniversalTime().ToString("O"),
+        });
+        PrivateCacheDirectory.WritePrivateTextAtomic(metaPath, payload, utf8NoBom);
     }
 
     private static async Task<CachedEngine?> ReadVerifiedCacheAsync(string scriptPath, string metaPath, CancellationToken token)
     {
-        if (!await TestPrivateCachePathAsync(scriptPath, isDirectory: false, token) || !await TestPrivateCachePathAsync(metaPath, isDirectory: false, token)) return null;
+        if (!await PrivateCacheDirectory.IsPrivatePathAsync(scriptPath, isDirectory: false, requirePrivateRead: true, token)
+            || !await PrivateCacheDirectory.IsPrivatePathAsync(metaPath, isDirectory: false, requirePrivateRead: true, token))
+        {
+            return null;
+        }
+
         try
         {
             using var doc = JsonDocument.Parse(File.ReadAllText(metaPath));
@@ -261,173 +420,6 @@ internal static class EngineCache
             return null;
         }
     }
-
-    private static async Task EnsureAndValidatePrivateCacheDirectoryAsync(string cacheDirectory, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        if (!Directory.Exists(cacheDirectory) && !File.Exists(cacheDirectory))
-        {
-            if (OperatingSystem.IsWindows())
-            {
-                CreatePrivateWindowsDirectory(cacheDirectory);
-            }
-            else
-            {
-                Directory.CreateDirectory(cacheDirectory);
-                File.SetUnixFileMode(cacheDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            }
-        }
-
-        if (!await TestPrivateCachePathAsync(cacheDirectory, isDirectory: true, token))
-        {
-            throw new InvalidOperationException($"csrun engine cache directory failed ownership, ACL, or symlink checks: {cacheDirectory}");
-        }
-    }
-
-    private static void SetPrivateFilePermissions(string path)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            SetPrivateWindowsFileAcl(path);
-        }
-        else
-        {
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        }
-    }
-
-    private static async Task<bool> TestPrivateCachePathAsync(string path, bool isDirectory, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        FileSystemInfo info = isDirectory ? new DirectoryInfo(path) : new FileInfo(path);
-        if (!info.Exists) return false;
-        if ((info.Attributes & FileAttributes.Directory) != 0 != isDirectory) return false;
-        if ((info.Attributes & FileAttributes.ReparsePoint) != 0 || info.LinkTarget is not null) return false;
-
-        if (OperatingSystem.IsWindows())
-        {
-            try { return TestPrivateWindowsAcl(path, isDirectory); }
-            catch { return false; }
-        }
-
-        return await TestPrivateUnixPathAsync(path, isDirectory, token);
-    }
-
-    [SupportedOSPlatform("windows")]
-    private static HashSet<string> GetWindowsTrustedSids(out string currentOwner)
-    {
-        currentOwner = WindowsIdentity.GetCurrent().User?.Value
-            ?? throw new InvalidOperationException("Current Windows user SID is unavailable.");
-        return new HashSet<string>(
-        [
-            currentOwner,
-            new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null).Value,
-            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null).Value,
-        ], StringComparer.OrdinalIgnoreCase);
-    }
-
-    [SupportedOSPlatform("windows")]
-    private static void CreatePrivateWindowsDirectory(string cacheDirectory)
-    {
-        var parent = Path.GetDirectoryName(cacheDirectory);
-        if (!string.IsNullOrWhiteSpace(parent) && !Directory.Exists(parent))
-        {
-            Directory.CreateDirectory(parent);
-        }
-        var trusted = GetWindowsTrustedSids(out _);
-        var ds = new DirectorySecurity();
-        ds.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-        const InheritanceFlags inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
-        foreach (var sidValue in trusted)
-        {
-            ds.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sidValue), FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
-        }
-        FileSystemAclExtensions.CreateDirectory(ds, cacheDirectory);
-    }
-
-    [SupportedOSPlatform("windows")]
-    private static void SetPrivateWindowsFileAcl(string path)
-    {
-        var trusted = GetWindowsTrustedSids(out _);
-        var fs = new FileSecurity();
-        fs.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-        foreach (var sidValue in trusted)
-        {
-            fs.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sidValue), FileSystemRights.FullControl, AccessControlType.Allow));
-        }
-        new FileInfo(path).SetAccessControl(fs);
-    }
-
-    [SupportedOSPlatform("windows")]
-    private static bool TestPrivateWindowsAcl(string path, bool isDirectory)
-    {
-        var trusted = GetWindowsTrustedSids(out var currentOwner);
-        const long writeMask =
-            (long)(FileSystemRights.WriteData |
-                   FileSystemRights.AppendData |
-                   FileSystemRights.WriteExtendedAttributes |
-                   FileSystemRights.DeleteSubdirectoriesAndFiles |
-                   FileSystemRights.WriteAttributes |
-                   FileSystemRights.Delete |
-                   FileSystemRights.ChangePermissions |
-                   FileSystemRights.TakeOwnership)
-            | 0x10000000L | 0x40000000L;
-
-        FileSystemSecurity acl = isDirectory
-            ? new DirectoryInfo(path).GetAccessControl()
-            : new FileInfo(path).GetAccessControl();
-        var owner = acl.GetOwner(typeof(SecurityIdentifier))?.Value;
-        if (!string.Equals(owner, currentOwner, StringComparison.OrdinalIgnoreCase)) return false;
-
-        foreach (FileSystemAccessRule rule in acl.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier)))
-        {
-            if (rule.AccessControlType != AccessControlType.Allow) continue;
-            var sid = rule.IdentityReference.Value;
-            if (trusted.Contains(sid)) continue;
-            if (string.Equals(sid, "S-1-3-0", StringComparison.OrdinalIgnoreCase) && (rule.PropagationFlags & PropagationFlags.InheritOnly) != 0) continue;
-            if (((long)rule.FileSystemRights & writeMask) != 0) return false;
-        }
-        return true;
-    }
-
-    private static async Task<bool> TestPrivateUnixPathAsync(string path, bool isDirectory, CancellationToken token)
-    {
-        var uid = await RunProbeAsync("id", ["-u"], token);
-        if (string.IsNullOrWhiteSpace(uid)) return false;
-        string[] statArgs = OperatingSystem.IsMacOS() ? ["-f", "%u %l %p", path] : ["-c", "%u %h %f", "--", path];
-        var meta = await RunProbeAsync("stat", statArgs, token);
-        if (meta is null) return false;
-        var match = Regex.Match(meta, @"\A(\d+) (\d+) ([0-9a-fA-F]+)\z");
-        if (!match.Success) return false;
-        var owner = match.Groups[1].Value;
-        var links = int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
-        var mode = Convert.ToInt32(match.Groups[3].Value, OperatingSystem.IsMacOS() ? 8 : 16);
-        return string.Equals(owner, uid, StringComparison.Ordinal)
-            && (mode & 63) == 0
-            && (isDirectory || ((mode & 0xF000) == 0x8000 && links == 1));
-
-        static async Task<string?> RunProbeAsync(string exe, string[] args, CancellationToken token)
-        {
-            token.ThrowIfCancellationRequested();
-            using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-            probeCts.CancelAfter(TimeSpan.FromSeconds(5));
-            try
-            {
-                var startInfo = Git.CreateStartInfo(exe, Path.GetTempPath(), args);
-                var result = await Git.RunProcessAsync(startInfo, probeCts.Token);
-                return result.Code == 0 ? result.Output.Trim() : null;
-            }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch
-            {
-                return null;
-            }
-        }
-    }
-
 }
 
 internal sealed record ResolvedEngine(string Path, string Tag, string Sha256, string FetchedUtc, string Source);

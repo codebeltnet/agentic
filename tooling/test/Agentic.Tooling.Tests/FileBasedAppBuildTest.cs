@@ -1,4 +1,8 @@
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Agentic.Tooling.Execution;
+using Agentic.Tooling.Tests.Skills;
 using Codebelt.Extensions.Xunit;
 using Xunit;
 
@@ -69,7 +73,8 @@ public class FileBasedAppBuildTest : Test
         var runtimeConfig = Write(root, "bin/app.runtimeconfig.json", "{}");
         const string inputs = "sdk 10.0.100\n. ABC\n";
 
-        Assert.Equal(assembly, FileBasedAppBuild.StampedAssembly(inputs + "target " + assembly + "\n", inputs, "app"));
+        Assert.Equal(assembly, FileBasedAppBuild.StampedAssembly(inputs + "target " + assembly + "\n", inputs, "app", root.Path));
+        Assert.Null(FileBasedAppBuild.StampedAssembly(inputs + "target " + assembly + "\n", inputs, "app", root.File("other-artifacts")));
         Assert.Null(FileBasedAppBuild.StampedAssembly(inputs, inputs, "app"));
         Assert.Null(FileBasedAppBuild.StampedAssembly("sdk 10.0.200\n. ABC\ntarget " + assembly + "\n", inputs, "app"));
         Assert.Null(FileBasedAppBuild.StampedAssembly(inputs + "target " + root.File("other.dll") + "\n", inputs, "app"));
@@ -149,6 +154,97 @@ public class FileBasedAppBuildTest : Test
         await BuildAndRunAsync("A:ambient");
         File.Delete(ambient);
         await BuildAndRunAsync("A");
+    }
+
+    [Fact]
+    public void DefaultCacheRoot_ShouldBeScopedPerUser()
+    {
+        Assert.Contains(PrivateCacheDirectory.CurrentUserTag(), Path.GetFileName(FileBasedAppBuild.DefaultCacheRoot), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task BuildAsync_ShouldRejectSymlinkedCacheDirectory()
+    {
+        using var root = new TempDirectory();
+        var app = Write(root, "app/app.cs", "Console.WriteLine(1);\n");
+        var realCache = root.File("real-cache");
+        Directory.CreateDirectory(realCache);
+        var linkedCache = root.File("linked-cache");
+        await CreateDirectoryLinkAsync(linkedCache, realCache);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            FileBasedAppBuild.BuildAsync(app, TestOutput.WriteLine, TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken, linkedCache));
+    }
+
+    [Fact]
+    public async Task BuildAsync_ShouldRejectCacheDirectoryWritableByOthers()
+    {
+        using var root = new TempDirectory();
+        var app = Write(root, "app/app.cs", "Console.WriteLine(1);\n");
+        var cache = root.File("shared-cache");
+        Directory.CreateDirectory(cache);
+        if (OperatingSystem.IsWindows())
+        {
+            GrantUsersWrite(cache);
+        }
+        else
+        {
+            File.SetUnixFileMode(cache, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupWrite | UnixFileMode.OtherWrite);
+        }
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            FileBasedAppBuild.BuildAsync(app, TestOutput.WriteLine, TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken, cache));
+    }
+
+    [Fact]
+    public async Task BuildAsync_ShouldIgnoreTamperedStampPointingOutsideArtifactsDirectory()
+    {
+        using var root = new TempDirectory();
+        var app = Write(root, "app/app.cs", "#:property TargetFramework=net10.0\n#:property RollForward=Major\nConsole.WriteLine(1);\n");
+        var cache = root.File("cache");
+        var token = TestContext.Current.CancellationToken;
+
+        var built = await FileBasedAppBuild.BuildAsync(app, TestOutput.WriteLine, TimeSpan.FromMinutes(2), token, cache);
+        var stamp = Directory.GetFiles(cache, "*.inputs").Single();
+        var plantedDir = root.File("planted");
+        var plantedDll = Write(root, "planted/app.dll", "fake");
+        Write(root, "planted/app.runtimeconfig.json", "{}");
+        var stampText = await File.ReadAllTextAsync(stamp, token);
+        var tampered = stampText.Replace(built, plantedDll, StringComparison.Ordinal);
+        PrivateCacheDirectory.WritePrivateTextAtomic(stamp, tampered);
+
+        var resolved = await FileBasedAppBuild.BuildAsync(app, TestOutput.WriteLine, TimeSpan.FromMinutes(2), token, cache);
+
+        Assert.NotEqual(plantedDll, resolved);
+        Assert.Equal(built, resolved);
+        Assert.False(PrivateCacheDirectory.IsPathInsideDirectory(plantedDll, cache));
+        Assert.True(Directory.Exists(plantedDir));
+    }
+
+    private static async Task CreateDirectoryLinkAsync(string link, string target)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Directory.CreateSymbolicLink(link, target);
+            return;
+        }
+
+        var result = await SkillScript.RunAsync(
+            "pwsh",
+            ["-NoProfile", "-NonInteractive", "-Command", "New-Item -ItemType Junction -Path $env:FBA_LINK_PATH -Target $env:FBA_LINK_TARGET | Out-Null"],
+            Path.GetDirectoryName(link)!,
+            new Dictionary<string, string> { ["FBA_LINK_PATH"] = link, ["FBA_LINK_TARGET"] = target },
+            TestContext.Current.CancellationToken);
+        Assert.True(result.ExitCode == 0 && (File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0, $"Junction creation failed: {result.Stdout} {result.Stderr}");
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void GrantUsersWrite(string directory)
+    {
+        var info = new DirectoryInfo(directory);
+        var acl = info.GetAccessControl(AccessControlSections.Access);
+        acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), FileSystemRights.Modify, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        info.SetAccessControl(acl);
     }
 
     private static string Write(TempDirectory root, string relative, string content)

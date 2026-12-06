@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using Agentic.Tooling.Validation;
 
 namespace Agentic.Tooling.Execution;
 
@@ -10,12 +9,13 @@ internal sealed class FileBasedAppBuildException(string message) : Exception(mes
 /// <summary>
 /// Builds a file-based app (<c>dotnet build app.cs</c>) once and returns its assembly, so callers start it with
 /// <c>dotnet &lt;assembly&gt;</c> instead of paying for <c>dotnet run --file</c> on every call. Each source path has a
-/// stable artifacts directory under the temporary directory. When the build inputs can be established from the entry
-/// file and its explicit <c>#:include</c> files, an unchanged
-/// content hash of those files and the SDK version skips MSBuild altogether; otherwise MSBuild's incremental build
-/// decides. The assembly is the exact <c>TargetPath</c> that build reported, recorded beside the input stamp, never a
-/// search of the artifacts directory, which can still hold the output of an earlier configuration, runtime or framework.
-/// Only a build artifact is reused, never a result. A lock file serializes builds of one source across processes.
+/// stable artifacts directory under a private, user-owned temporary cache directory verified by
+/// <see cref="PrivateCacheDirectory"/>. When the build inputs can be established from the entry file and its explicit
+/// <c>#:include</c> files, an unchanged content hash of those files and the SDK version skips MSBuild altogether;
+/// otherwise MSBuild's incremental build decides. The assembly is the exact <c>TargetPath</c> that build reported,
+/// strictly contained inside the private artifacts directory and verified for ownership, ACL/mode, and non-link status
+/// before reuse. Only a build artifact is reused, never a result. A lock file serializes builds of one source across
+/// processes.
 /// </summary>
 internal static class FileBasedAppBuild
 {
@@ -26,7 +26,7 @@ internal static class FileBasedAppBuild
 
     private static readonly Lazy<Task<string>> SdkVersion = new(ReadSdkVersionAsync);
 
-    public static string DefaultCacheRoot { get; } = Path.Combine(Path.GetTempPath(), "agentic-file-based-apps");
+    public static string DefaultCacheRoot => PrivateCacheDirectory.GetUserScopedTempDirectory("agentic-file-based-apps");
 
     public static async Task<string> BuildAsync(string source, Action<string> onLine, TimeSpan? timeout, CancellationToken cancellationToken, string? cacheRoot = null)
     {
@@ -36,8 +36,10 @@ internal static class FileBasedAppBuild
             throw new FileBasedAppBuildException($"File-based app source '{fullSource}' does not exist.");
         }
 
-        var root = cacheRoot ?? DefaultCacheRoot;
-        Directory.CreateDirectory(root);
+        var root = await PrivateCacheDirectory.EnsurePrivateDirectoryAsync(
+            cacheRoot ?? DefaultCacheRoot,
+            "File-based app build cache directory",
+            cancellationToken).ConfigureAwait(false);
         var identity = OperatingSystem.IsWindows() ? fullSource.ToUpperInvariant() : fullSource;
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))[..16].ToLowerInvariant();
         var artifacts = Path.Combine(root, $"{Path.GetFileNameWithoutExtension(fullSource)}-{key}");
@@ -45,15 +47,41 @@ internal static class FileBasedAppBuild
         var name = Path.GetFileNameWithoutExtension(fullSource);
         var inputs = InputKey(fullSource, await SdkVersion.Value.ConfigureAwait(false));
         var stamp = artifacts + ".inputs";
-        await using var buildLock = await AcquireLockAsync(artifacts + ".lock", cancellationToken).ConfigureAwait(false);
-        if (inputs is not null && File.Exists(stamp)
-            && StampedAssembly(await File.ReadAllTextAsync(stamp, cancellationToken).ConfigureAwait(false), inputs, name) is { } unchanged)
+        var lockPath = artifacts + ".lock";
+        if ((File.Exists(lockPath) || Directory.Exists(lockPath))
+            && !await PrivateCacheDirectory.IsPrivatePathAsync(lockPath, isDirectory: false, requirePrivateRead: true, cancellationToken).ConfigureAwait(false))
+        {
+            throw new InvalidOperationException($"File-based app build lock failed ownership, ACL, or symlink checks: {lockPath}");
+        }
+
+        await using var buildLock = await AcquireLockAsync(lockPath, cancellationToken).ConfigureAwait(false);
+        PrivateCacheDirectory.SetPrivateFilePermissions(lockPath);
+
+        if ((Directory.Exists(artifacts) || File.Exists(artifacts))
+            && !await PrivateCacheDirectory.IsPrivatePathAsync(artifacts, isDirectory: true, requirePrivateRead: false, cancellationToken).ConfigureAwait(false))
+        {
+            throw new InvalidOperationException($"File-based app artifacts directory failed ownership, ACL, or symlink checks: {artifacts}");
+        }
+
+        if (inputs is not null
+            && await PrivateCacheDirectory.IsPrivatePathAsync(stamp, isDirectory: false, requirePrivateRead: true, cancellationToken).ConfigureAwait(false)
+            && StampedAssembly(await File.ReadAllTextAsync(stamp, cancellationToken).ConfigureAwait(false), inputs, name, artifacts) is { } unchanged
+            && await IsVerifiedBuiltAssemblyAsync(unchanged, name, artifacts, root, cancellationToken).ConfigureAwait(false))
         {
             return unchanged;
         }
 
         // A build that fails or is interrupted must not leave a stamp that vouches for the previous output.
-        File.Delete(stamp);
+        if (File.Exists(stamp) || Directory.Exists(stamp))
+        {
+            if (!await PrivateCacheDirectory.IsPrivatePathAsync(stamp, isDirectory: false, requirePrivateRead: true, cancellationToken).ConfigureAwait(false))
+            {
+                throw new InvalidOperationException($"File-based app build stamp failed ownership, ACL, or symlink checks: {stamp}");
+            }
+
+            File.Delete(stamp);
+        }
+
         string? targetPath = null;
         var outcome = await ChildProcess.RunAsync(
             new ChildProcessRequest(
@@ -85,11 +113,16 @@ internal static class FileBasedAppBuild
             throw new FileBasedAppBuildException($"dotnet build {fullSource} {reason}.");
         }
 
-        var assembly = IsAssembly(targetPath, name) ? targetPath!
-            : throw new FileBasedAppBuildException($"dotnet build {fullSource} reported no runnable '{name}.dll' (TargetPath: '{targetPath}').");
+        var assembly = IsAssembly(targetPath, name, artifacts) ? targetPath!
+            : throw new FileBasedAppBuildException($"dotnet build {fullSource} reported no runnable '{name}.dll' inside '{artifacts}' (TargetPath: '{targetPath}').");
+        if (!await IsVerifiedBuiltAssemblyAsync(assembly, name, artifacts, root, cancellationToken).ConfigureAwait(false))
+        {
+            throw new InvalidOperationException($"Built file-based app assembly failed ownership, ACL, or symlink checks: {assembly}");
+        }
+
         if (inputs is not null)
         {
-            AtomicFile.WriteAllText(stamp, inputs + TargetPrefix + assembly + "\n");
+            PrivateCacheDirectory.WritePrivateTextAtomic(stamp, inputs + TargetPrefix + assembly + "\n");
         }
 
         return assembly;
@@ -189,7 +222,7 @@ internal static class FileBasedAppBuild
     private const string TargetPrefix = "target ";
 
     /// <summary>The assembly a stamp recorded for exactly these inputs, or null when the stamp vouches for nothing usable.</summary>
-    internal static string? StampedAssembly(string stamp, string inputs, string name)
+    internal static string? StampedAssembly(string stamp, string inputs, string name, string? artifactsDirectory = null)
     {
         if (!stamp.StartsWith(inputs, StringComparison.Ordinal) || !stamp.AsSpan(inputs.Length).StartsWith(TargetPrefix, StringComparison.Ordinal))
         {
@@ -197,15 +230,28 @@ internal static class FileBasedAppBuild
         }
 
         var assembly = stamp[(inputs.Length + TargetPrefix.Length)..].TrimEnd('\n', '\r');
-        return assembly.Contains('\n', StringComparison.Ordinal) || !IsAssembly(assembly, name) ? null : assembly;
+        return assembly.Contains('\n', StringComparison.Ordinal) || !IsAssembly(assembly, name, artifactsDirectory) ? null : assembly;
     }
 
-    private static bool IsAssembly(string? path, string name) =>
+    private static bool IsAssembly(string? path, string name, string? artifactsDirectory) =>
         path is not null
         && Path.IsPathFullyQualified(path)
+        && (artifactsDirectory is null || PrivateCacheDirectory.IsPathInsideDirectory(path, artifactsDirectory))
         && string.Equals(Path.GetFileName(path), name + ".dll", StringComparison.OrdinalIgnoreCase)
         && File.Exists(path)
         && File.Exists(Path.Combine(Path.GetDirectoryName(path)!, name + ".runtimeconfig.json"));
+
+    private static async Task<bool> IsVerifiedBuiltAssemblyAsync(string assembly, string name, string artifactsDirectory, string verifiedRoot, CancellationToken cancellationToken)
+    {
+        if (!PrivateCacheDirectory.IsPathInsideDirectory(assembly, artifactsDirectory))
+        {
+            return false;
+        }
+
+        var runtimeConfig = Path.Combine(Path.GetDirectoryName(assembly)!, name + ".runtimeconfig.json");
+        return await PrivateCacheDirectory.IsPrivatePathTreeAsync(assembly, verifiedRoot, isDirectory: false, requirePrivateRead: false, cancellationToken).ConfigureAwait(false)
+            && await PrivateCacheDirectory.IsPrivatePathAsync(runtimeConfig, isDirectory: false, requirePrivateRead: false, cancellationToken).ConfigureAwait(false);
+    }
 
     private static async Task<string> ReadSdkVersionAsync()
     {

@@ -6,6 +6,7 @@
 #:property PublishAot=false
 #:include SampleArtifacts.cs
 #:include EngineCache.cs
+#:include PrivateCacheDirectory.cs
 #:include ProgressFile.cs
 #:include GitProcess.cs
 #:include ExecutableResolver.cs
@@ -134,7 +135,7 @@ try
             var cacheDir = Single("cachedirectory");
             var maxAge = Number("maxageminutes", 60, 0, 10080);
             var forceRefresh = switches.Contains("forcerefresh");
-            var releaseApiUrl = Single("releaseapiurl") ?? "https://api.github.com/repos/codebeltnet/csrun/releases/latest";
+            var releaseApiUrl = Single("releaseapiurl") ?? EngineCache.OfficialReleaseApiUrl;
             var timeout = TimeSpan.FromSeconds(Number("timeoutseconds", 30, 1, 300));
             var resolved = await EngineCache.ResolveAsync(cacheDir, maxAge, forceRefresh, releaseApiUrl, timeout, reporter.Phase, reporter.Warning, stop.Token);
             Console.Out.WriteLine(JsonSerializer.Serialize(resolved, jsonPrettyOptions));
