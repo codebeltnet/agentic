@@ -14,24 +14,32 @@ public class NuGetUpdateAuditTest : Test
     {
     }
 
+    [Theory]
+    [InlineData("1.0.0-rc.2", "1.0.0", "lt")]
+    [InlineData("1.0.0", "1.0.0-rc.2", "gt")]
+    [InlineData("1.0.0+abc", "1.0.0", "eq")]
+    [InlineData("1.0", "1.0.0.0", "eq")]
+    [InlineData("4.0.100.6", "4.0.100.8", "lt")]
+    [InlineData("1.0.0-rc.10", "1.0.0-rc.9", "gt")]
+    [InlineData("1.0.0-1", "1.0.0-alpha", "lt")]
+    [InlineData("1.0.0-alpha", "1.0.0-alpha.1", "lt")]
+    [InlineData("1.0.0-beta", "1.0.0-alpha", "gt")]
+    [InlineData("13.0.4", "13.0.10", "lt")]
+    public void Compare_ShouldOrderPrereleaseBuildMetadataFourPartsAndTokens(string a, string b, string relation)
+    {
+        var result = Commands.Compare(a, b);
+        Assert.Equal(relation, (string?)result["relation"]);
+        Assert.Equal(relation == "lt" ? b : a, (string?)result["newer"]);
+        Assert.Equal(relation switch { "lt" => -1, "eq" => 0, _ => 1 }, (int)result["compare"]!);
+    }
+
     [Fact]
-    public async Task Compare_ShouldOrderPrereleaseBuildMetadataFourPartsAndTokens()
+    public async Task Compare_ShouldAcceptPositionalAndPowerShellStyleArguments()
     {
         using var f = await NuGetUpdateFixture.CreateAsync();
         var token = TestContext.Current.CancellationToken;
-        (string A, string B, string Relation)[] pairs =
-        [
-            ("1.0.0-rc.2", "1.0.0", "lt"), ("1.0.0", "1.0.0-rc.2", "gt"), ("1.0.0+abc", "1.0.0", "eq"), ("1.0", "1.0.0.0", "eq"),
-            ("4.0.100.6", "4.0.100.8", "lt"), ("1.0.0-rc.10", "1.0.0-rc.9", "gt"), ("1.0.0-1", "1.0.0-alpha", "lt"),
-            ("1.0.0-alpha", "1.0.0-alpha.1", "lt"), ("1.0.0-beta", "1.0.0-alpha", "gt"), ("13.0.4", "13.0.10", "lt"),
-        ];
-        foreach (var (a, b, relation) in pairs)
-        {
-            var result = Ok(await f.ToolAsync(["compare", a, b], token));
-            Assert.True((string?)result["relation"] == relation, $"{a} vs {b}: {result}");
-            Assert.True((string?)result["newer"] == (relation == "lt" ? b : a), $"newer of {a} and {b}: {result}");
-            Assert.True((int)result["compare"]! == relation switch { "lt" => -1, "eq" => 0, _ => 1 }, $"compare of {a} and {b}: {result}");
-        }
+        var positional = Ok(await f.ToolAsync(["compare", "1.0.0-rc.2", "1.0.0"], token));
+        Assert.True((string?)positional["relation"] == "lt" && (string?)positional["newer"] == "1.0.0" && (int)positional["compare"]! == -1, $"positional: {positional}");
         var named = Ok(await f.ToolAsync(["compare", "-A", "2.0.0", "-B", "1.0.0", "-AsJson"], token));
         Assert.True((string?)named["relation"] == "gt", $"PowerShell-style names: {named}");
     }

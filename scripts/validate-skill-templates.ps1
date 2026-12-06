@@ -1081,23 +1081,31 @@ Add-ValidationResult -Results $results -Name 'Release evidence collection preser
     }
 }
 
-Add-ValidationResult -Results $results -Name 'dotnet-nuget-update tool audits, updates and reports feed reads as a black box' -Action {
+Add-ValidationResult -Results $results -Name 'dotnet-nuget-update skill documents the .NET tool and keeps its progress support in sync' -Action {
     $nugetSkill = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-nuget-update/SKILL.md' -GitRef $Ref
     Assert-Contains -Name 'dotnet-nuget-update/SKILL.md' -Content $nugetSkill -Needle 'dotnet run --file "<skill-root>/scripts/nuget-update.cs" -- audit "<repo-root>"'
     Assert-NotContains -Name 'dotnet-nuget-update/SKILL.md' -Content $nugetSkill -Needle '.ps1'
-
-    # The tool's black-box regressions run in the Tooling suite as xUnit tests against local folder and loopback HTTP feeds.
-    $scripts = 'skills/dotnet-nuget-update/scripts'
     $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs' -GitRef $Ref
-    $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "$scripts/ProgressFile.cs" -GitRef $Ref
+    $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-nuget-update/scripts/ProgressFile.cs' -GitRef $Ref
     if (-not (Test-NormalizedEqual $canonical $bundled)) { throw "dotnet-nuget-update/scripts/ProgressFile.cs drifted from tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs." }
-    if (-not [string]::IsNullOrWhiteSpace($Ref)) {
-        return
+}
+
+# The tool's regressions run in the Tooling suite as xUnit tests: the version logic in-process, the tool as a built black box
+# against local folder and loopback HTTP feeds. That suite builds from the working tree, so a -Ref run cannot execute them.
+if ([string]::IsNullOrWhiteSpace($Ref)) {
+    Add-ValidationResult -Results $results -Name 'dotnet-nuget-update regressions stay wired into the Tooling suite' -Action {
+        $testProject = Get-FileText -RepoRoot $repoRoot -RelativePath 'tooling/test/Agentic.Tooling.Tests/Agentic.Tooling.Tests.csproj'
+        $nugetUpdate = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/dotnet-nuget-update/scripts/nuget-update.cs'
+        foreach ($source in @('NuGetCore.cs', 'NuGetCommands.cs')) {
+            Assert-Contains -Name 'nuget-update.cs' -Content $nugetUpdate -Needle "#:include $source"
+            Assert-Contains -Name 'Agentic.Tooling.Tests.csproj' -Content $testProject -Needle "skills/dotnet-nuget-update/scripts/$source"
+        }
+        foreach ($test in @('NuGetUpdateFixture', 'NuGetUpdateAuditTest', 'NuGetUpdateFeedTest', 'NuGetUpdateApplyTest', 'NuGetUpdateCommandLineTest')) {
+            [void](Get-FileText -RepoRoot $repoRoot -RelativePath "tooling/test/Agentic.Tooling.Tests/Skills/$test.cs")
+        }
     }
-    # Guard that wiring so the coverage cannot drop silently.
-    foreach ($test in @('NuGetUpdateFixture', 'NuGetUpdateAuditTest', 'NuGetUpdateFeedTest', 'NuGetUpdateApplyTest', 'NuGetUpdateCommandLineTest')) {
-        [void](Get-FileText -RepoRoot $repoRoot -RelativePath "tooling/test/Agentic.Tooling.Tests/Skills/$test.cs")
-    }
+} elseif ($Suite -in @('All', 'Templates')) {
+    Write-Host '[SKIP] dotnet-nuget-update regressions run in the Tooling suite from the working tree; ref validation checks the skill text and bundled sources only.'
 }
 
 Add-ValidationResult -Results $results -Name 'Active local shell guidance rejects only legacy PowerShell executable use' -Action {

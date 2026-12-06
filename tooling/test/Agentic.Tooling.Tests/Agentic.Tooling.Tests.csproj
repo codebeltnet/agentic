@@ -24,5 +24,8 @@
     <!-- The deterministic dotnet-csrun logic that sample-tools.cs includes, tested in-process rather than one process per case. -->
     <Compile Include="../../../skills/dotnet-csrun/scripts/SampleArtifacts.cs" Link="Skills/Csrun/SampleArtifacts.cs" />
     <Compile Include="../../../skills/dotnet-csrun/scripts/EngineCache.cs" Link="Skills/Csrun/EngineCache.cs" />
+    <!-- The dotnet-nuget-update version logic that nuget-update.cs includes, tested in-process rather than one process per case. -->
+    <Compile Include="../../../skills/dotnet-nuget-update/scripts/NuGetCore.cs" Link="Skills/NuGetUpdate/NuGetCore.cs" />
+    <Compile Include="../../../skills/dotnet-nuget-update/scripts/NuGetCommands.cs" Link="Skills/NuGetUpdate/NuGetCommands.cs" />
   </ItemGroup>
 </Project>
