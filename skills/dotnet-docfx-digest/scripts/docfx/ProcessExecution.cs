@@ -371,7 +371,7 @@ internal sealed class DocfxProcessRunner
             ? string.Empty
             : $" | current: {SanitizeProgressText(status)}";
 
-        Console.Error.WriteLine(
+        DocfxOutput.Error.WriteLine(
             $"  {marker} {progress.Phase} | {progress.Detail} | pid {processId} | elapsed {FormatElapsed(elapsed)}{idle}{current}");
     }
 
@@ -406,7 +406,7 @@ internal sealed class DocfxProcessRunner
 
     internal static string ColorizeProgressMarker(string marker, string ansiColor)
     {
-        return Console.IsErrorRedirected ? marker : $"\u001b[{ansiColor}m{marker}\u001b[0m";
+        return DocfxOutput.IsErrorRedirected ? marker : $"\u001b[{ansiColor}m{marker}\u001b[0m";
     }
 
     internal static string FormatElapsed(TimeSpan elapsed)

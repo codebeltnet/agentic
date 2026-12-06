@@ -395,7 +395,7 @@ internal static class DocfxCliOptions
 
     public static void PrintUsage(string scriptId)
     {
-        Console.WriteLine(
+        DocfxOutput.Out.WriteLine(
             $"""
             {scriptId} - validate DocFX documentation for .NET public APIs.
 

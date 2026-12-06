@@ -61,7 +61,7 @@ internal static class DocfxValidator
                     return 0;
                 }
 
-                Console.Error.WriteLine($"{ScriptId}: {parseError}");
+                DocfxOutput.Error.WriteLine($"{ScriptId}: {parseError}");
                 return (int)ExitCode.InvalidArguments;
             }
 
@@ -73,7 +73,7 @@ internal static class DocfxValidator
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"{ScriptId}: argument parsing failed: {ex.Message}");
+            DocfxOutput.Error.WriteLine($"{ScriptId}: argument parsing failed: {ex.Message}");
             return (int)ExitCode.InvalidArguments;
         }
 
@@ -192,7 +192,7 @@ internal static class DocfxValidator
 
                     if (selectorErrors.Count > 0)
                     {
-                        Console.WriteLine(JsonSerializer.Serialize(new
+                        DocfxOutput.Out.WriteLine(JsonSerializer.Serialize(new
                         {
                             config,
                             error = selectorErrors[0].Code,
@@ -232,7 +232,7 @@ internal static class DocfxValidator
                         BuildInputs = RunActionProjectInputs(root, p.Path)
                     };
                 });
-                Console.WriteLine(JsonSerializer.Serialize(new { config, selectedUids = selectedInventoryUids, examples, associatedPages, projects = projectEvidence, warnings = report.Warnings }, JsonOptions));
+                DocfxOutput.Out.WriteLine(JsonSerializer.Serialize(new { config, selectedUids = selectedInventoryUids, examples, associatedPages, projects = projectEvidence, warnings = report.Warnings }, JsonOptions));
                 return 0;
             }
             if (options.WriteOverwriteRequestPath is not null)
@@ -250,11 +250,11 @@ internal static class DocfxValidator
             {
                 var report = new Report { Script = ScriptId, Status = "failed" };
                 report.Errors.Add(new Diagnostic("INTERNAL_ERROR", null, null, $"Unexpected internal error: {ex.Message}"));
-                Console.WriteLine(JsonSerializer.Serialize(report, JsonOptions));
+                DocfxOutput.Out.WriteLine(JsonSerializer.Serialize(report, JsonOptions));
             }
             else
             {
-                Console.Error.WriteLine($"{ScriptId}: unexpected internal error: {ex}");
+                DocfxOutput.Error.WriteLine($"{ScriptId}: unexpected internal error: {ex}");
             }
 
             return (int)ExitCode.InternalError;
@@ -265,7 +265,7 @@ internal static class DocfxValidator
     {
         if (options.WorkQueueRequested && DocfxWorkProgress.FindProgressFileConflict(options) is { } conflict)
         {
-            Console.Error.WriteLine($"[FAILED] work-packet {conflict}");
+            DocfxOutput.Error.WriteLine($"[FAILED] work-packet {conflict}");
             return (int)ExitCode.InvalidArguments;
         }
 
@@ -274,7 +274,7 @@ internal static class DocfxValidator
         using var workProgress = options.WorkQueueRequested
             ? new DocfxWorkProgress(options.Operation,
                 options.UidSelectors.Count + options.ProjectHints.Count == 0 ? "repository" : string.Join(',', options.UidSelectors.Concat(options.ProjectHints)),
-                options.QuietProgress, Console.Error, TimeSpan.FromSeconds(10), options.ProgressFilePath)
+                options.QuietProgress, DocfxOutput.Error, TimeSpan.FromSeconds(10), options.ProgressFilePath)
             : null;
         workProgress?.Report("discovering projects, pages, and API");
 
@@ -607,7 +607,7 @@ internal static class DocfxValidator
             for (var pi = 0; pi < selectedPackets.Count; pi++)
             {
                 var pkt = selectedPackets[pi];
-                Console.Error.WriteLine($"[ ] project {pi + 1}/{selectedPackets.Count} | {pkt.Project.AssemblyName} | scope={scope.Mode} | {pkt.Targets.Count} target(s){(pkt.SharedNamespaces.Count > 0 ? $" | shared:{string.Join(",", pkt.SharedNamespaces)}" : string.Empty)}");
+                DocfxOutput.Error.WriteLine($"[ ] project {pi + 1}/{selectedPackets.Count} | {pkt.Project.AssemblyName} | scope={scope.Mode} | {pkt.Targets.Count} target(s){(pkt.SharedNamespaces.Count > 0 ? $" | shared:{string.Join(",", pkt.SharedNamespaces)}" : string.Empty)}");
             }
         }
 
@@ -841,7 +841,7 @@ internal static class DocfxValidator
                 var result = options.ConsumerApisExampleId is { } exampleId
                     ? DocfxWorkPackets.DescribeConsumerApis(workContext, exampleId)
                     : DocfxWorkPackets.Advance(workContext, options.BehavioralLedgerPath!);
-                Console.WriteLine(DocfxWorkPackets.Serialize(result.Response));
+                DocfxOutput.Out.WriteLine(DocfxWorkPackets.Serialize(result.Response));
                 if (result.ExitCode == (int)ExitCode.Success)
                 {
                     workProgress.Complete(result.Summary);
@@ -1946,11 +1946,11 @@ internal static class DocfxValidator
                 bytesWritten = encoding.GetByteCount(finalText),
                 preview = addition
             };
-            Console.WriteLine(JsonSerializer.Serialize(preview, JsonOptions));
+            DocfxOutput.Out.WriteLine(JsonSerializer.Serialize(preview, JsonOptions));
         }
         else
         {
-            Console.WriteLine($"{ScriptId}: wrote {mapping} overwrite for {uid} into {Rel(repoRoot, fullFile)} (bom={hasBom}, eol={(newline == "\r\n" ? "crlf" : "lf")}).");
+            DocfxOutput.Out.WriteLine($"{ScriptId}: wrote {mapping} overwrite for {uid} into {Rel(repoRoot, fullFile)} (bom={hasBom}, eol={(newline == "\r\n" ? "crlf" : "lf")}).");
         }
 
         return (int)ExitCode.Success;
@@ -1961,14 +1961,14 @@ internal static class DocfxValidator
         report.Status = code == ExitCode.Success ? "passed" : "failed";
         if (options.Json)
         {
-            Console.WriteLine(JsonSerializer.Serialize(report, JsonOptions));
+            DocfxOutput.Out.WriteLine(JsonSerializer.Serialize(report, JsonOptions));
         }
         else
         {
-            Console.Error.WriteLine($"{ScriptId}: {message}");
+            DocfxOutput.Error.WriteLine($"{ScriptId}: {message}");
             foreach (var error in report.Errors)
             {
-                Console.Error.WriteLine($"  ERROR  [{error.Code}] {error.Message}");
+                DocfxOutput.Error.WriteLine($"  ERROR  [{error.Code}] {error.Message}");
             }
         }
 
