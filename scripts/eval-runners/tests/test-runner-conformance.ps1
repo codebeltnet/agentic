@@ -2173,6 +2173,32 @@ if ($Suite -in @('All', 'Protocol')) {
     Assert-Equal 'fallback' (Get-JsonProperty ([pscustomobject]@{}) '' 'fallback') 'empty property name uses default'
     Assert-True (-not (Test-JsonProperty $null 'missing')) 'null object has no properties'
 
+    # A provider key saved after the host started must reach the runner without a
+    # host restart, without overriding the live process value.
+    $persistedNames = @('AGENTIC_TEST_PERSISTED_USER', 'AGENTIC_TEST_PERSISTED_MACHINE', 'AGENTIC_TEST_PERSISTED_LIVE', 'AGENTIC_TEST_PERSISTED_NONE')
+    $persistedStore = @{
+        'AGENTIC_TEST_PERSISTED_USER|User' = 'user-value'
+        'AGENTIC_TEST_PERSISTED_USER|Machine' = 'machine-shadowed'
+        'AGENTIC_TEST_PERSISTED_MACHINE|Machine' = 'machine-value'
+        'AGENTIC_TEST_PERSISTED_LIVE|User' = 'stale-user-value'
+    }
+    $persistedReader = { param($Name, $Scope) $persistedStore["$Name|$Scope"] }.GetNewClosure()
+    try {
+        foreach ($name in $persistedNames) { [Environment]::SetEnvironmentVariable($name, $null) }
+        [Environment]::SetEnvironmentVariable('AGENTIC_TEST_PERSISTED_LIVE', 'live-value')
+        Import-PersistedAuthenticationVariables -Names $persistedNames -ReadPersisted $persistedReader
+        if ($IsWindows) {
+            Assert-Equal 'user-value' ([Environment]::GetEnvironmentVariable('AGENTIC_TEST_PERSISTED_USER')) 'persisted user key reaches a process started before it was saved'
+            Assert-Equal 'machine-value' ([Environment]::GetEnvironmentVariable('AGENTIC_TEST_PERSISTED_MACHINE')) 'persisted machine key is the fallback after user scope'
+        } else {
+            Assert-True ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable('AGENTIC_TEST_PERSISTED_USER'))) 'persisted keys are a Windows-only fallback'
+        }
+        Assert-Equal 'live-value' ([Environment]::GetEnvironmentVariable('AGENTIC_TEST_PERSISTED_LIVE')) 'a live process key wins over the persisted value'
+        Assert-True ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable('AGENTIC_TEST_PERSISTED_NONE'))) 'an absent key stays absent'
+    } finally {
+        foreach ($name in $persistedNames) { [Environment]::SetEnvironmentVariable($name, $null) }
+    }
+
 $testRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('agentic-runner-conformance-' + [Guid]::NewGuid().ToString('N'))
 try {
     $iteration = Join-Path $testRoot 'iteration-1'
