@@ -64,6 +64,16 @@ jobs:
           "$HOME/.dotnet/tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           docfx --version
 
+      - name: Install Playwright Chromium with system dependencies
+        if: matrix.name == 'docfx'
+        shell: pwsh
+        working-directory: tooling
+        run: |
+          dotnet build test/Agentic.Tooling.Docfx.Tests --configuration Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh test/Agentic.Tooling.Docfx.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+          exit $LASTEXITCODE
+
       - name: Install Anthropic skill-creator eval assets
         if: matrix.name == 'preparation' || matrix.name == 'runners' || matrix.name == 'claude-runner'
         shell: pwsh
