@@ -120,10 +120,6 @@ function Test-IsLocalShellPolicyScanCandidate {
         return $false
     }
 
-    if ($normalizedPath -like 'skills/skill-creator-agnostic/*') {
-        return $false
-    }
-
     $extension = [System.IO.Path]::GetExtension($normalizedPath).ToLowerInvariant()
     return @('.cs', '.json', '.md', '.ps1', '.yml', '.yaml') -contains $extension
 }
@@ -1208,12 +1204,6 @@ Add-ValidationResult -Results $results -Name 'Local shell policy scanner rejects
             ExpectViolation = $false
         }
         [pscustomobject]@{
-            Name = 'obsolete skill exclusion'
-            Path = 'skills/skill-creator-agnostic/SKILL.md'
-            Content = "$legacyShell -File ./scripts/example.ps1"
-            ExpectViolation = $false
-        }
-        [pscustomobject]@{
             Name = 'legacy workflow shell'
             Path = '.github/workflows/case-11.yml'
             Content = "shell: $legacyShell"
@@ -1252,28 +1242,6 @@ Add-ValidationResult -Results $results -Name 'Repository docs define the local s
     Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'use PowerShell 7+ through `pwsh`; never invoke `powershell` or `powershell.exe`'
     Assert-Contains -Name 'CONTRIBUTING.md' -Content $contributing -Needle 'pwsh -NoProfile -File ./scripts/validate-skill-templates.ps1'
     Assert-Contains -Name 'CONTRIBUTING.md' -Content $contributing -Needle 'pwsh -NoProfile -File ./scripts/validate-skill-templates.ps1 -Ref HEAD'
-}
-
-Add-ValidationResult -Results $results -Name 'Deprecated skill-creator-agnostic contract stays explicit' -Action {
-    $agents = Get-FileText -RepoRoot $repoRoot -RelativePath 'AGENTS.md' -GitRef $Ref
-    $readme = Get-FileText -RepoRoot $repoRoot -RelativePath 'README.md' -GitRef $Ref
-    $skill = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/skill-creator-agnostic/SKILL.md' -GitRef $Ref
-    $evals = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/skill-creator-agnostic/evals/evals.json' -GitRef $Ref
-
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle '`skill-creator-agnostic` is deprecated, no longer maintained, and retained only for backward compatibility until 1.0.0.'
-    Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Agents must not use it for new skill creation, skill modification, or benchmarking; use Anthropic''s `skill-creator` directly and apply the repository-specific requirements from this `AGENTS.md`.'
-    Assert-Contains -Name 'README.md' -Content $readme -Needle '`skill-creator-agnostic` is intentionally omitted from the recommended always-on install list.'
-    Assert-Contains -Name 'README.md' -Content $readme -Needle '| [skill-creator-agnostic](skills/skill-creator-agnostic/SKILL.md) | **⚠️ Deprecated**'
-    Assert-Contains -Name 'README.md' -Content $readme -Needle 'Do not install it for new work; use Anthropic `skill-creator` and apply the repository rules in `AGENTS.md`.'
-    Assert-Contains -Name 'skill-creator-agnostic/SKILL.md' -Content $skill -Needle 'DEPRECATED — no longer maintained and scheduled for removal in 1.0.0.'
-    Assert-Contains -Name 'skill-creator-agnostic/SKILL.md' -Content $skill -Needle '> [!CAUTION]'
-    Assert-Contains -Name 'skill-creator-agnostic/SKILL.md' -Content $skill -Needle 'Use Anthropic `skill-creator` + `AGENTS.md` instead.'
-    Assert-Contains -Name 'skill-creator-agnostic/SKILL.md' -Content $skill -Needle 'Do not continue or recommend the historical `skill-creator-agnostic` workflow as an alternative implementation.'
-    Assert-NotContains -Name 'skill-creator-agnostic/SKILL.md' -Content $skill -Needle '## Workflow'
-    Assert-Contains -Name 'skill-creator-agnostic/evals/evals.json' -Content $evals -Needle 'Anthropic skill-creator'
-    Assert-Contains -Name 'skill-creator-agnostic/evals/evals.json' -Content $evals -Needle 'no longer maintained'
-    Assert-Contains -Name 'skill-creator-agnostic/evals/evals.json' -Content $evals -Needle '1.0.0'
-    Assert-Contains -Name 'skill-creator-agnostic/evals/evals.json' -Content $evals -Needle 'Does not recommend skill-creator-agnostic as a companion or alternative implementation'
 }
 
 Add-ValidationResult -Results $results -Name 'App skill collects target framework and conditional web_variant' -Action {
