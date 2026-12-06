@@ -344,7 +344,7 @@ internal sealed class DocfxProcessRunner
         }
     }
 
-    private void WriteProcessProgress(
+    internal void WriteProcessProgress(
         string state,
         ProcessProgress progress,
         int processId,
@@ -404,19 +404,19 @@ internal sealed class DocfxProcessRunner
         }
     }
 
-    private static string ColorizeProgressMarker(string marker, string ansiColor)
+    internal static string ColorizeProgressMarker(string marker, string ansiColor)
     {
         return Console.IsErrorRedirected ? marker : $"\u001b[{ansiColor}m{marker}\u001b[0m";
     }
 
-    private static string FormatElapsed(TimeSpan elapsed)
+    internal static string FormatElapsed(TimeSpan elapsed)
     {
         return elapsed.TotalHours >= 1
             ? elapsed.ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture)
             : elapsed.ToString(@"mm\:ss", CultureInfo.InvariantCulture);
     }
 
-    private static string SanitizeProgressText(string text)
+    internal static string SanitizeProgressText(string text)
     {
         var withoutAnsi = Regex.Replace(text, @"\x1B\[[0-?]*[ -/]*[@-~]", string.Empty);
         var sanitized = Regex.Replace(withoutAnsi.Trim(), @"\s+", " ");
@@ -424,7 +424,7 @@ internal sealed class DocfxProcessRunner
         return sanitized.Length <= maxLength ? sanitized : sanitized[..maxLength] + "...";
     }
 
-    private static void TryKillProcess(Process process)
+    internal static void TryKillProcess(Process process)
     {
         try
         {

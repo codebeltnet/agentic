@@ -408,7 +408,7 @@ internal static class DocfxSampleValidation
     /// mapping the sample's owning namespace to the project(s) that declare it. Falls back to the
     /// full documented project set only when the owner cannot be determined.
     /// </summary>
-    private static SampleReferenceSet ResolveSampleReferenceSet(SampleFence sample, ValidationWorkspace ws, string kind,
+    internal static SampleReferenceSet ResolveSampleReferenceSet(SampleFence sample, ValidationWorkspace ws, string kind,
         bool packageMode, ConsumerApiDiscoverySession consumerApiSession)
     {
         var owners = ResolveOwningProjects(sample, ws, consumerApiSession);
@@ -525,7 +525,7 @@ internal static class DocfxSampleValidation
         return LongestNamespacePrefix(stem, ws);
     }
 
-    private static int GetSampleValidationParallelism(Options options, int defaultParallelism)
+    internal static int GetSampleValidationParallelism(Options options, int defaultParallelism)
     {
         var processorCount = Math.Max(1, Environment.ProcessorCount);
         const int MaxSupportedParallelism = 16;
@@ -570,7 +570,7 @@ internal static class DocfxSampleValidation
         return new SampleWorker(originalIndex, workerDir, projPath, sourcePath, assemblyName);
     }
 
-    private static string GenerateSampleProject(SampleReferenceSet refSet, string framework, bool isApp)
+    internal static string GenerateSampleProject(SampleReferenceSet refSet, string framework, bool isApp)
     {
         var sb = new StringBuilder();
         sb.AppendLine("""<Project Sdk="Microsoft.NET.Sdk">""");
@@ -637,7 +637,7 @@ internal static class DocfxSampleValidation
                 $"{workers.Count} sample project(s), {batchParallelism} runner(s)"));
     }
 
-    private static List<SampleProjectBuildEvidence> ReadSampleBuildEvidence(string path, out string? error)
+    internal static List<SampleProjectBuildEvidence> ReadSampleBuildEvidence(string path, out string? error)
     {
         error = null;
         var projects = new Dictionary<(int, int), SampleProjectBuildEvidence>();
@@ -738,7 +738,7 @@ internal static class DocfxSampleValidation
         return "The displayed source region contains code excluded by conditional compilation for the selected framework/configuration. Select an active excerpt or validate the matching framework/configuration; a successful containing-project build does not compile this region.";
     }
 
-    private static string ExtractSampleDiagnostics(ProcessResult result, SampleWorker worker)
+    internal static string ExtractSampleDiagnostics(ProcessResult result, SampleWorker worker)
     {
         var output = result.StdOut + result.StdErr;
         var relevant = output
@@ -754,7 +754,7 @@ internal static class DocfxSampleValidation
         return AddSampleCompileHints(diagnostics);
     }
 
-    private static string AddSampleCompileHints(string diagnostics)
+    internal static string AddSampleCompileHints(string diagnostics)
     {
         var hints = new List<string>();
         foreach (Match match in Regex.Matches(diagnostics,
@@ -796,7 +796,7 @@ internal static class DocfxSampleValidation
             "ToHashSet" or "ToList" or "ToLookup" or "Union" or "Where" or "Zip";
     }
 
-    private static ApprovedSkipEntry? FindApprovedSkipEntry(ValidationWorkspace ws, SampleFence sample, SampleOwnerInfo owner,
+    internal static ApprovedSkipEntry? FindApprovedSkipEntry(ValidationWorkspace ws, SampleFence sample, SampleOwnerInfo owner,
         SkipMarkerInfo skip)
     {
         return ws.SkipAllowlistEntries.FirstOrDefault(entry =>
@@ -807,7 +807,7 @@ internal static class DocfxSampleValidation
             string.Equals(NormalizeSkipReason(entry.Reason), NormalizeSkipReason(skip.Reason), StringComparison.Ordinal));
     }
 
-    private static bool SkipMarkerExistedBeforeRun(ValidationWorkspace ws, SampleFence sample, DocfxProcessRunner processRunner)
+    internal static bool SkipMarkerExistedBeforeRun(ValidationWorkspace ws, SampleFence sample, DocfxProcessRunner processRunner)
     {
         var fullPath = Path.GetFullPath(sample.File);
         if (!ws.PreExistingSkipFencesByFile.TryGetValue(fullPath, out var preExisting))
@@ -1035,7 +1035,7 @@ internal static class DocfxSampleValidation
             : string.Empty;
     }
 
-    private sealed record SampleWorker(
+    internal sealed record SampleWorker(
         int OriginalIndex,
         string Directory,
         string ProjectPath,
@@ -1043,7 +1043,7 @@ internal static class DocfxSampleValidation
         string AssemblyName,
         bool ProjectContext = false);
 
-    private sealed record SampleReferenceSet(
+    internal sealed record SampleReferenceSet(
         string Kind,
         bool IsPackageMode,
         List<string> Items,
@@ -1052,7 +1052,7 @@ internal static class DocfxSampleValidation
 
     private sealed record SampleCompileResult(bool Ok, string Diagnostics, int ExitCode);
 
-    private sealed class SampleProjectBuildEvidence(string project, string framework, string configuration)
+    internal sealed class SampleProjectBuildEvidence(string project, string framework, string configuration)
     {
         public string Project { get; } = project;
         public string Framework { get; } = framework;
