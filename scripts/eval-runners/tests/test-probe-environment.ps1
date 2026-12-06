@@ -166,6 +166,23 @@ $version = Get-ExternalCommandVersion -CommandInfo $pwshInfo
     Assert-False ([bool]$childSummary.resolved_is_system) 'probe child resolver must not return a system directory'
     Assert-True ([bool]$childSummary.version_available) 'model-free pwsh --version probe must succeed under the probe environment'
 
+    # A headless host can launch PowerShell by absolute path while omitting its
+    # installation from PATH. Exercise the package descriptor and its nested
+    # PowerShell-based OpenCode shim in that environment.
+    $shimDirectory = Join-Path $testRoot 'shim-bin'
+    New-Item -ItemType Directory -Path $shimDirectory | Out-Null
+    $shimPath = Join-Path $shimDirectory 'opencode.ps1'
+    [IO.File]::WriteAllText($shimPath, 'if ($args -contains ''--version'') { ''opencode v2.4.5'' } else { throw ''Only the version probe is expected.'' }')
+    $originalPath = $env:PATH
+    try {
+        $env:PATH = $shimDirectory
+        Assert-False ([bool](Get-Command pwsh -CommandType Application -ErrorAction SilentlyContinue)) 'fixture PATH excludes PowerShell'
+        $descriptor = Get-PackageRunnerDescriptor -RunnerName opencode
+        Assert-Equal 'opencode v2.4.5' $descriptor.harness.version 'package descriptor and its shim use the running PowerShell without PATH'
+    } finally {
+        $env:PATH = $originalPath
+    }
+
     # =====================================================================
     # Scenario 2 (item #8): the model-free probe environment and the model-backed
     # OpenCode eval isolation environment are distinct and must not be merged.

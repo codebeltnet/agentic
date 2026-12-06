@@ -70,6 +70,45 @@ function Get-RunnerExecutionOverheadAllowanceSeconds {
     }
 }
 
+function Get-RunnerPowerShellPath {
+    # Headless hosts can start PowerShell by absolute path without exposing it
+    # through PATH, including Windows Store installations and their aliases.
+    $executableName = if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' }
+    $processPath = [Environment]::ProcessPath
+    if ($processPath -and [IO.Path]::GetFileName($processPath) -eq $executableName -and (Test-Path -LiteralPath $processPath -PathType Leaf)) {
+        return $processPath
+    }
+    $hostExecutable = Join-Path $PSHOME $executableName
+    if (Test-Path -LiteralPath $hostExecutable -PathType Leaf) { return $hostExecutable }
+
+    $application = Get-Command -Name pwsh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -ne $application) { return [string]$application.Source }
+    throw 'The eval runner could not locate a PowerShell 7 executable from the current host, PSHOME, or PATH.'
+}
+
+function Invoke-RunnerPowerShellScript {
+    param(
+        [Parameter(Mandatory)][string]$ScriptPath,
+        [string[]]$Arguments = @(),
+        [Parameter(Mandatory)][string]$Description,
+        [string]$WorkingDirectory = (Get-Location -PSProvider FileSystem).ProviderPath,
+        [System.Collections.IDictionary]$Environment = [Environment]::GetEnvironmentVariables(),
+        [int]$TimeoutSeconds = 900
+    )
+
+    $result = Invoke-RunnerProcess -FileName (Get-RunnerPowerShellPath) -ArgumentList (@('-NoProfile', '-NonInteractive', '-File', $ScriptPath) + $Arguments) -WorkingDirectory $WorkingDirectory -Environment $Environment -TimeoutSeconds $TimeoutSeconds
+    if ($result.TimedOut) { throw "$Description failed after its $TimeoutSeconds-second timeout." }
+    if ($null -eq $result.ExitCode) { throw "$Description failed because the child did not report an exit status." }
+    if ($result.ExitCode -ne 0) {
+        $detail = [string]::Join([Environment]::NewLine, @($result.Stdout, $result.Stderr)).Trim()
+        throw "$Description failed (exit $($result.ExitCode)). $detail"
+    }
+    if (-not $result.StdoutDrainCompleted -or -not $result.StderrDrainCompleted) {
+        throw "$Description failed because the child's output did not close completely."
+    }
+    return $result
+}
+
 function Get-PackageRunnerDescriptor {
     param([Parameter(Mandatory = $true)][string]$RunnerName)
 
@@ -82,7 +121,7 @@ function Get-PackageRunnerDescriptor {
         throw "Package-local runner '$RunnerName' is missing its runner.ps1 descriptor."
     }
 
-    $pwshPath = [string]((Get-Command pwsh -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source)
+    $pwshPath = Get-RunnerPowerShellPath
     $descriptorProcess = Invoke-RunnerProcess -FileName $pwshPath -ArgumentList @('-NoProfile', '-NonInteractive', '-File', $runnerPath, 'describe') -WorkingDirectory $PSScriptRoot -Environment (New-RunnerProbeEnvironment) -TimeoutSeconds 30
     if ($descriptorProcess.TimedOut) {
         throw "Package-local runner '$RunnerName' descriptor exceeded the 30-second model-free probe timeout."
@@ -1876,6 +1915,8 @@ function New-RunnerShellEnvironment {
                 $target = $dotnet.ResolveLinkTarget($true)
                 $environment['DOTNET_ROOT'] = if ($null -ne $target) { $target.DirectoryName } else { $dotnet.DirectoryName }
             }
+        } elseif ($command -eq 'pwsh') {
+            $commandDirectories += Split-Path -Parent (Get-RunnerPowerShellPath)
         }
     }
     # Keep the host PATH order. Lookup order would let a directory found for one
@@ -2043,6 +2084,10 @@ function New-MacosEvalSandboxProfile {
 function Resolve-ExternalCommand {
     param([Parameter(Mandatory = $true)][string]$Name)
 
+    if ($Name -eq 'pwsh') {
+        $shell = Get-RunnerPowerShellPath
+        return [pscustomobject]@{ FileName = $shell; Prefix = @(); Source = $shell }
+    }
     $command = Get-Command $Name -ErrorAction SilentlyContinue
     if ($null -eq $command) {
         foreach ($candidateName in @("$Name.ps1", "$Name.cmd", "$Name.exe")) {
@@ -2057,11 +2102,7 @@ function Resolve-ExternalCommand {
     $source = [string]$command.Source
     $extension = [System.IO.Path]::GetExtension($source).ToLowerInvariant()
     if ($extension -eq '.ps1') {
-        $pwsh = Get-Command pwsh -ErrorAction SilentlyContinue
-        if ($null -eq $pwsh) {
-            return $null
-        }
-        return [pscustomobject]@{ FileName = [string]$pwsh.Source; Prefix = @('-NoProfile', '-NonInteractive', '-File', $source); Source = $source }
+        return [pscustomobject]@{ FileName = (Get-RunnerPowerShellPath); Prefix = @('-NoProfile', '-NonInteractive', '-File', $source); Source = $source }
     }
 
     return [pscustomobject]@{ FileName = $source; Prefix = @(); Source = $source }

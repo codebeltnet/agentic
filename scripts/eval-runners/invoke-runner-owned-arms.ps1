@@ -64,7 +64,7 @@ function Invoke-RunnerPreflight {
     $stderrPath = Join-Path ([System.IO.Path]::GetTempPath()) ('agentic-runner-preflight-' + [Guid]::NewGuid().ToString('N') + '.stderr')
     $child = $null
     try {
-        $pwshPath = [string]((Get-Command pwsh -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source)
+        $pwshPath = Get-RunnerPowerShellPath
         # ProcessStartInfo.ArgumentList escapes each argument natively, so raw
         # paths are passed without manual quoting. The child preflight runs
         # headless (no visible console window on Windows).
@@ -310,7 +310,7 @@ try {
                 '-Profile'
                 ([string]$profile.Path)
             )
-            $pwshPath = [string]((Get-Command pwsh -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source)
+            $pwshPath = Get-RunnerPowerShellPath
             $childBudget = Get-RunnerChildTimeoutSeconds -RunPath $runPath -ProfileTimeoutSeconds ([int]$profile.TimeoutSeconds) -Runner $runnerName
             # Headless child: CreateNoWindow suppresses the per-child console
             # window on Windows while the process stays a real isolation

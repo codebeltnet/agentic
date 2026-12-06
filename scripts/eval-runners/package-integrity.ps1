@@ -63,7 +63,7 @@ function Get-PackageRunnerDescriptorFromPath {
         [Parameter(Mandatory = $true)][string]$RunnerToolsDirectory
     )
 
-    $pwshPath = [string]((Get-Command pwsh -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source)
+    $pwshPath = Get-RunnerPowerShellPath
     $descriptorProcess = Invoke-RunnerProcess -FileName $pwshPath -ArgumentList @('-NoProfile', '-NonInteractive', '-File', $RunnerPath, 'describe') -WorkingDirectory $RunnerToolsDirectory -Environment (New-RunnerProbeEnvironment) -TimeoutSeconds 30
     if ($descriptorProcess.TimedOut) {
         throw "Package-local runner '$RunnerName' descriptor exceeded the 30-second model-free probe timeout."
@@ -118,13 +118,9 @@ function Assert-PackageRunnerIdentity {
     if (-not (Test-Path -LiteralPath $resolverPath -PathType Leaf)) {
         throw "Package-local Eval Runner resolver is missing at '$resolverPath'."
     }
-    $resolutionOutput = & pwsh -NoProfile -NonInteractive -File $resolverPath ([string]$profile.Runner) 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        throw "Selected runner '$($profile.Runner)' could not be resolved package-locally: $([string]::Join(' ', @($resolutionOutput)))"
-    }
-    $resolutionText = [string]::Join([Environment]::NewLine, @($resolutionOutput | ForEach-Object { [string]$_ }))
+    $resolutionProcess = Invoke-RunnerPowerShellScript -ScriptPath $resolverPath -Arguments @([string]$profile.Runner) -Description "Package-local resolution of runner '$($profile.Runner)'" -WorkingDirectory $runnerToolsDirectory -Environment (New-RunnerProbeEnvironment) -TimeoutSeconds 30
     try {
-        $resolution = $resolutionText | ConvertFrom-Json
+        $resolution = $resolutionProcess.Stdout | ConvertFrom-Json
     } catch {
         throw "Selected runner '$($profile.Runner)' resolver returned invalid JSON: $($_.Exception.Message)"
     }

@@ -433,9 +433,10 @@ function Confirm-HarnessModel {
     if (-not [string]::IsNullOrWhiteSpace($ModelCatalogPath)) {
         $arguments += @('-CatalogPath', $ModelCatalogPath)
     }
-    $discoveryOutput = & pwsh -NoProfile -NonInteractive -File $discoveryScript @arguments 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        throw "Runner '$RunnerName' model '$ModelName' could not be verified against current harness discovery. $($discoveryOutput -join [Environment]::NewLine)"
+    try {
+        [void](Invoke-RunnerPowerShellScript -ScriptPath $discoveryScript -Arguments $arguments -Description 'Model discovery')
+    } catch {
+        throw "Runner '$RunnerName' model '$ModelName' could not be verified against current harness discovery. $($_.Exception.Message)"
     }
 
     return $true
@@ -1899,6 +1900,7 @@ function New-RunnerPrompt {
     [void]$builder.AppendLine("Profile: $profilePath")
     [void]$builder.AppendLine("Selected runner: $($ExecutionSelection.Runner)")
     [void]$builder.AppendLine("Selected model: $($ExecutionSelection.Model)")
+    [void]$builder.AppendLine('Use PowerShell 7 for the commands below. If the current PowerShell 7 session cannot resolve `pwsh` on PATH, invoke its executable by using `& ([Environment]::ProcessPath)` in place of `pwsh`.')
     [void]$builder.AppendLine()
     [void]$builder.AppendLine('## Phase 1 — blind execution')
     [void]$builder.AppendLine()
@@ -2176,17 +2178,13 @@ function Invoke-CollectMode {
                     $requireNativeDelegation = $false
                 }
             }
-            $bridgeArguments = @('-NoProfile', '-NonInteractive', '-File', $packageBridgePath, '-IterationDirectory', $iterationDirectory)
+            $bridgeArguments = @('-IterationDirectory', $iterationDirectory)
             if ($requireNativeDelegation) { $bridgeArguments += '-RequireNativeDelegation' }
-            $bridgeOutput = & pwsh @bridgeArguments 2>&1
-            if ($LASTEXITCODE -ne 0) {
-                $errors.Add("Manifest-driven execution-result bridge failed: $([string]::Join(' ', @($bridgeOutput)))")
-            } else {
-                foreach ($line in @($bridgeOutput)) {
-                    if (-not [string]::IsNullOrWhiteSpace([string]$line)) {
-                        Write-Host $line
-                    }
-                }
+            try {
+                $bridgeResult = Invoke-RunnerPowerShellScript -ScriptPath $packageBridgePath -Arguments $bridgeArguments -Description 'Manifest-driven execution-result bridge'
+                if ($bridgeResult.Stdout.Trim()) { Write-Host $bridgeResult.Stdout.TrimEnd() }
+            } catch {
+                $errors.Add($_.Exception.Message)
             }
         }
     }
@@ -2388,13 +2386,11 @@ function Invoke-CollectMode {
 
     if ($errors.Count -eq 0) {
         $reportScript = Join-Path (Join-Path (Get-RepoRoot) 'scripts') 'generate-eval-report.ps1'
-        $reportOutput = & pwsh -NoProfile -NonInteractive -File $reportScript -IterationDirectory $iterationDirectory 2>&1
-        if ($LASTEXITCODE -ne 0) {
-            $errors.Add("Report generation failed: $($reportOutput -join [Environment]::NewLine)")
-        } else {
-            foreach ($line in @($reportOutput)) {
-                Write-Host $line
-            }
+        try {
+            $reportResult = Invoke-RunnerPowerShellScript -ScriptPath $reportScript -Arguments @('-IterationDirectory', $iterationDirectory) -Description 'Report generation'
+            if ($reportResult.Stdout.Trim()) { Write-Host $reportResult.Stdout.TrimEnd() }
+        } catch {
+            $errors.Add($_.Exception.Message)
         }
     } else {
         Write-Host 'Skipping report generation because the completion gate failed; comparison.md is diagnostic only.'

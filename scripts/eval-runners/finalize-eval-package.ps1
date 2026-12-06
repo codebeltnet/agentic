@@ -34,14 +34,14 @@ function Invoke-FinalizerCommand {
     # Live progress goes to STDERR; STDOUT stays the machine-readable result.
     [Console]::Error.WriteLine("[START] $Description")
     $started = [System.Diagnostics.Stopwatch]::StartNew()
-    $output = & pwsh -NoProfile -NonInteractive -File $ScriptPath @Arguments 2>&1
-    $exitCode = $LASTEXITCODE
-    [Console]::Error.WriteLine(('[COMPLETE] {0} exit={1} took={2:N1}s' -f $Description, $exitCode, $started.Elapsed.TotalSeconds))
-    if ($exitCode -ne 0) {
-        $detail = [string]::Join(' ', @($output | ForEach-Object { [string]$_ }))
-        throw "$Description failed: $detail"
+    try {
+        $result = Invoke-RunnerPowerShellScript -ScriptPath $ScriptPath -Arguments $Arguments -Description $Description -WorkingDirectory $iteration
+        [Console]::Error.WriteLine(('[COMPLETE] {0} exit=0 took={1:N1}s' -f $Description, $started.Elapsed.TotalSeconds))
+        return $result.Stdout
+    } catch {
+        [Console]::Error.WriteLine(('[FAILED] {0} took={1:N1}s' -f $Description, $started.Elapsed.TotalSeconds))
+        throw
     }
-    return @($output)
 }
 
 function Assert-FinalizerState {

@@ -92,7 +92,7 @@ function Invoke-EvalProjectedReadiness {
     if ($null -eq $Environment) { $Environment = New-RunnerShellEnvironment -Run $Run }
     $visibleRunRoot = $Run.RunRoot
     $visibleEnvironment = $Environment
-    $file = $shell = (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
+    $file = $shell = Get-RunnerPowerShellPath
     $prefix = @()
     if ($null -ne $Sandbox -and $IsLinux) {
         $visibleRunRoot = '/run'

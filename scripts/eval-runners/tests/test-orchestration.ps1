@@ -45,7 +45,7 @@ function Invoke-ForegroundPhaseOne {
     # never contaminate the JSON the controller parses.
     $stderrPath = Join-Path ([System.IO.Path]::GetTempPath()) ('phase1-stderr-' + [Guid]::NewGuid().ToString('N') + '.log')
     try {
-        $output = & pwsh -NoProfile -NonInteractive -File $fanout -IterationDirectory $IterationDirectory 2>$stderrPath
+        $output = & (Get-RunnerPowerShellPath) -NoProfile -NonInteractive -File $fanout -IterationDirectory $IterationDirectory 2>$stderrPath
         $exitCode = $LASTEXITCODE
         $text = [string]::Join([Environment]::NewLine, @($output | ForEach-Object { [string]$_ }))
         $stderr = if (Test-Path -LiteralPath $stderrPath -PathType Leaf) { [System.IO.File]::ReadAllText($stderrPath, [System.Text.UTF8Encoding]::new($false)) } else { '' }
@@ -652,7 +652,22 @@ try {
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $crashPackage 'execution-freeze.json'))) 'missing runner evidence cannot enter freeze'
     $fixtureLogPath = Join-Path $testRoot 'runner-owned-events.jsonl'
     $env:AGENTIC_RUNNER_FIXTURE_LOG = $fixtureLogPath
-    $fanoutControl = Invoke-ForegroundPhaseOne -IterationDirectory $fanoutPackage
+    $originalPath = $env:PATH
+    $previousExitVariable = Get-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue
+    $previousExitCode = if ($null -ne $previousExitVariable) { $previousExitVariable.Value }
+    try {
+        $env:PATH = $testRoot
+        Assert-True (-not (Get-Command pwsh -CommandType Application -ErrorAction SilentlyContinue)) 'fixture PATH excludes PowerShell'
+        Remove-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue
+        $fixtureManifest = Read-RunnerJson -Path (Join-Path $fanoutPackage 'manifest.json')
+        $identity = Assert-PackageRunnerIdentity -IterationDirectory $fanoutPackage -Manifest $fixtureManifest
+        Assert-Equal 'fixture' $identity.Descriptor.name 'package identity resolves in a fresh host without LASTEXITCODE'
+        Assert-True ($null -eq (Get-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue)) 'package identity does not use native invocation in the parent PowerShell host'
+        $fanoutControl = Invoke-ForegroundPhaseOne -IterationDirectory $fanoutPackage
+    } finally {
+        $env:PATH = $originalPath
+        if ($null -ne $previousExitVariable) { $global:LASTEXITCODE = $previousExitCode }
+    }
     Assert-Equal 0 $fanoutControl.ExitCode ("deterministic runner-owned Phase 1 exits successfully; output: " + $fanoutControl.Text)
     $fanoutSummary = $fanoutControl.Document
     Assert-Equal 'phase1' $fanoutSummary.phase 'deterministic runner-owned fan-out reports a Phase 1 summary'

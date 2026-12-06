@@ -1401,7 +1401,7 @@ function Invoke-CodexAppServer {
         & $writeMessage ([ordered]@{ jsonrpc = '2.0'; method = 'initialized' })
 
         if ($ReadinessOnly) {
-            $shell = (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
+            $shell = Get-RunnerPowerShellPath
             $readiness = @(foreach ($probe in Get-EvalReadinessProbes -Run $Inputs.Run) {
                 $request = [ordered]@{
                     id = 900
