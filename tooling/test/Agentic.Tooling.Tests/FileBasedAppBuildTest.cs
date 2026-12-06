@@ -61,6 +61,52 @@ public class FileBasedAppBuildTest : Test
         Assert.Null(FileBasedAppBuild.InputKey(app, "10.0.100"));
     }
 
+    [Fact]
+    public void StampedAssembly_ShouldOnlyVouchForTheRecordedOutputOfTheSameInputs()
+    {
+        using var root = new TempDirectory();
+        var assembly = Write(root, "bin/app.dll", "dll");
+        var runtimeConfig = Write(root, "bin/app.runtimeconfig.json", "{}");
+        const string inputs = "sdk 10.0.100\n. ABC\n";
+
+        Assert.Equal(assembly, FileBasedAppBuild.StampedAssembly(inputs + "target " + assembly + "\n", inputs, "app"));
+        Assert.Null(FileBasedAppBuild.StampedAssembly(inputs, inputs, "app"));
+        Assert.Null(FileBasedAppBuild.StampedAssembly("sdk 10.0.200\n. ABC\ntarget " + assembly + "\n", inputs, "app"));
+        Assert.Null(FileBasedAppBuild.StampedAssembly(inputs + "target " + root.File("other.dll") + "\n", inputs, "app"));
+        Assert.Null(FileBasedAppBuild.StampedAssembly(inputs + "target bin/app.dll\n", inputs, "app"));
+        File.Delete(runtimeConfig);
+        Assert.Null(FileBasedAppBuild.StampedAssembly(inputs + "target " + assembly + "\n", inputs, "app"));
+    }
+
+    /// <summary>
+    /// Pays for real SDK builds: output of an earlier configuration beside the current one must never be returned,
+    /// neither right after a rebuild nor from the input stamp on a later call.
+    /// </summary>
+    [Fact]
+    public async Task BuildAsync_ShouldReturnTheExactOutputOfTheCurrentBuildDespiteStaleSiblingOutput()
+    {
+        using var root = new TempDirectory();
+        var app = Write(root, "app/app.cs", "#:property TargetFramework=net10.0\n#:property RollForward=Major\nConsole.WriteLine(1);\n");
+        var cache = root.File("cache");
+        var token = TestContext.Current.CancellationToken;
+
+        var first = await FileBasedAppBuild.BuildAsync(app, TestOutput.WriteLine, TimeSpan.FromMinutes(5), token, cache);
+
+        // An earlier configuration's output that sorts before the current one.
+        var stale = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(first)!)!, "aaa-stale");
+        Directory.CreateDirectory(stale);
+        File.Copy(first, Path.Combine(stale, "app.dll"));
+        File.WriteAllText(Path.Combine(stale, "app.runtimeconfig.json"), "{}");
+        File.AppendAllText(app, "Console.WriteLine(2);\n");
+
+        var rebuilt = await FileBasedAppBuild.BuildAsync(app, TestOutput.WriteLine, TimeSpan.FromMinutes(5), token, cache);
+        var stamped = await FileBasedAppBuild.BuildAsync(app, TestOutput.WriteLine, TimeSpan.FromMinutes(5), token, cache);
+
+        Assert.Equal(first, rebuilt);
+        Assert.Equal(first, stamped);
+        Assert.StartsWith(cache, first, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static string Write(TempDirectory root, string relative, string content)
     {
         var path = root.File(relative.Replace('/', Path.DirectorySeparatorChar));

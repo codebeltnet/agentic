@@ -13,7 +13,9 @@ internal sealed class FileBasedAppBuildException(string message) : Exception(mes
 /// stable artifacts directory under the temporary directory. When the build inputs can be established from the entry
 /// file and its explicit <c>#:include</c> files (the rule <c>scripts/file-based-app.ps1</c> applies), an unchanged
 /// content hash of those files and the SDK version skips MSBuild altogether; otherwise MSBuild's incremental build
-/// decides. Only a build artifact is reused, never a result. A lock file serializes builds of one source across processes.
+/// decides. The assembly is the exact <c>TargetPath</c> that build reported, recorded beside the input stamp, never a
+/// search of the artifacts directory, which can still hold the output of an earlier configuration, runtime or framework.
+/// Only a build artifact is reused, never a result. A lock file serializes builds of one source across processes.
 /// </summary>
 internal static class FileBasedAppBuild
 {
@@ -44,22 +46,32 @@ internal static class FileBasedAppBuild
         var inputs = InputKey(fullSource, await SdkVersion.Value.ConfigureAwait(false));
         var stamp = artifacts + ".inputs";
         await using var buildLock = await AcquireLockAsync(artifacts + ".lock", cancellationToken).ConfigureAwait(false);
-        if (inputs is not null && File.Exists(stamp) && await File.ReadAllTextAsync(stamp, cancellationToken).ConfigureAwait(false) == inputs
-            && FindAssembly(artifacts, name) is { } unchanged)
+        if (inputs is not null && File.Exists(stamp)
+            && StampedAssembly(await File.ReadAllTextAsync(stamp, cancellationToken).ConfigureAwait(false), inputs, name) is { } unchanged)
         {
             return unchanged;
         }
 
         // A build that fails or is interrupted must not leave a stamp that vouches for the previous output.
         File.Delete(stamp);
+        string? targetPath = null;
         var outcome = await ChildProcess.RunAsync(
             new ChildProcessRequest(
                 "dotnet",
-                ["build", fullSource, "--artifacts-path", artifacts, "--nologo", "-v", "quiet"],
+                // -t:Build keeps the build running; -getProperty then prints the TargetPath of exactly this build as the last stdout line.
+                ["build", fullSource, "--artifacts-path", artifacts, "--nologo", "-v", "quiet", "-t:Build", "-getProperty:TargetPath"],
                 Path.GetDirectoryName(fullSource)!,
                 new Dictionary<string, string> { ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1", ["DOTNET_NOLOGO"] = "1" },
                 timeout),
-            (line, _) => onLine(line),
+            (line, isStderr) =>
+            {
+                if (!isStderr && line.Trim() is { Length: > 0 } trimmed)
+                {
+                    targetPath = trimmed;
+                }
+
+                onLine(line);
+            },
             onStarted: null,
             cancellationToken).ConfigureAwait(false);
         if (outcome.Cancelled)
@@ -73,11 +85,11 @@ internal static class FileBasedAppBuild
             throw new FileBasedAppBuildException($"dotnet build {fullSource} {reason}.");
         }
 
-        var assembly = FindAssembly(artifacts, name)
-            ?? throw new FileBasedAppBuildException($"dotnet build {fullSource} produced no '{name}.dll' under '{artifacts}'.");
+        var assembly = IsAssembly(targetPath, name) ? targetPath!
+            : throw new FileBasedAppBuildException($"dotnet build {fullSource} reported no runnable '{name}.dll' (TargetPath: '{targetPath}').");
         if (inputs is not null)
         {
-            AtomicFile.WriteAllText(stamp, inputs);
+            AtomicFile.WriteAllText(stamp, inputs + TargetPrefix + assembly + "\n");
         }
 
         return assembly;
@@ -174,14 +186,26 @@ internal static class FileBasedAppBuild
         return Convert.ToHexString(SHA256.HashData(stream));
     }
 
-    private static string? FindAssembly(string artifacts, string name)
+    private const string TargetPrefix = "target ";
+
+    /// <summary>The assembly a stamp recorded for exactly these inputs, or null when the stamp vouches for nothing usable.</summary>
+    internal static string? StampedAssembly(string stamp, string inputs, string name)
     {
-        var bin = Path.Combine(artifacts, "bin");
-        return Directory.Exists(bin)
-            ? Directory.EnumerateFiles(bin, name + ".dll", SearchOption.AllDirectories)
-                .FirstOrDefault(path => File.Exists(Path.Combine(Path.GetDirectoryName(path)!, name + ".runtimeconfig.json")))
-            : null;
+        if (!stamp.StartsWith(inputs, StringComparison.Ordinal) || !stamp.AsSpan(inputs.Length).StartsWith(TargetPrefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var assembly = stamp[(inputs.Length + TargetPrefix.Length)..].TrimEnd('\n', '\r');
+        return assembly.Contains('\n', StringComparison.Ordinal) || !IsAssembly(assembly, name) ? null : assembly;
     }
+
+    private static bool IsAssembly(string? path, string name) =>
+        path is not null
+        && Path.IsPathFullyQualified(path)
+        && string.Equals(Path.GetFileName(path), name + ".dll", StringComparison.OrdinalIgnoreCase)
+        && File.Exists(path)
+        && File.Exists(Path.Combine(Path.GetDirectoryName(path)!, name + ".runtimeconfig.json"));
 
     private static async Task<string> ReadSdkVersionAsync()
     {
