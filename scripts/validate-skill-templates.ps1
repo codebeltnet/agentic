@@ -932,8 +932,10 @@ if (-not $Ref -and $Suite -in @('All', 'Worktrees')) {
                 }
                 $assemblies[$assemblyName] = $assembly
             }
-            & dotnet run --file (Join-Path $PSScriptRoot 'tests/worktree-integration.cs') -- $assemblies['worktree-state.dll']
-            if ($LASTEXITCODE -ne 0) { throw "Git worktree functional tests exited $LASTEXITCODE." }
+            # The worktree-state gate regressions run in the Tooling suite as xUnit tests; guard that wiring so the coverage cannot drop silently.
+            foreach ($test in @('WorktreeStateFixture', 'WorktreeStateDeliveryTest', 'WorktreeStateSafetyTest')) {
+                [void](Get-FileText -RepoRoot $repoRoot -RelativePath "tooling/test/Agentic.Tooling.Tests/Skills/$test.cs")
+            }
             & dotnet run --file (Join-Path $PSScriptRoot 'tests/worktree-coordination.cs') -- $assemblies['workspace-host.dll'] $assemblies['worktree-state.dll']
             if ($LASTEXITCODE -ne 0) { throw "Simulated worktree coordination tests exited $LASTEXITCODE." }
         } finally {
@@ -957,7 +959,6 @@ if ([string]::IsNullOrWhiteSpace($Ref) -and $Suite -in @('All', 'Templates')) {
         @{ Key = 'agent-smith'; Kind = 'pwsh'; PsScripts = @('scripts/tests/test-agent-smith.ps1'); ToolSources = @(); TestSource = ''; ExtraArgs = @() },
         @{ Key = 'dotnet-test'; Kind = 'dotnet'; ToolSources = @('skills/dotnet-test/scripts/dotnet-test.cs'); TestSource = 'scripts/tests/dotnet-test-tests.cs'; ExtraArgs = @('REPO:skills/dotnet-test'); PsScripts = @() },
         @{ Key = 'git-visual-commits'; Kind = 'dotnet'; ToolSources = @('skills/git-visual-commits/scripts/validate-commit.cs'); TestSource = 'scripts/tests/git-visual-commits-tests.cs'; ExtraArgs = @(); PsScripts = @() },
-        @{ Key = 'dotnet-nuget-update'; Kind = 'dotnet'; ToolSources = @('skills/dotnet-nuget-update/scripts/nuget-update.cs'); TestSource = 'scripts/tests/dotnet-nuget-update-tests.cs'; ExtraArgs = @(); PsScripts = @() },
         @{ Key = 'dotnet-remote-testing'; Kind = 'dotnet'; ToolSources = @('skills/dotnet-remote-testing/scripts/remote-test.cs'); TestSource = 'scripts/tests/dotnet-remote-testing-tests.cs'; ExtraArgs = @('REPO:skills/dotnet-remote-testing'); PsScripts = @() },
         @{ Key = 'dotnet-segregated-assets'; Kind = 'dotnet'; ToolSources = @('skills/dotnet-segregated-assets/scripts/segregate-assets.cs'); TestSource = 'scripts/tests/dotnet-segregated-assets-tests.cs'; ExtraArgs = @('REPO:skills/dotnet-segregated-assets'); PsScripts = @() },
         @{ Key = 'dotnet-benchmark'; Kind = 'dotnet'; ToolSources = @('skills/dotnet-benchmark/scripts/check-benchmark-requirements.cs'); TestSource = 'scripts/tests/dotnet-benchmark-tests.cs'; ExtraArgs = @('REPO:skills/dotnet-benchmark'); PsScripts = @() }
@@ -1020,22 +1021,13 @@ Add-ValidationResult -Results $results -Name 'Git remote PR routing and determin
         $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "skills/git-remote-pr/scripts/$($pair.Name)"
         if (-not (Test-NormalizedEqual $canonical $bundled)) { throw "git-remote-pr process support drifted from '$($pair.Canonical)'." }
     }
-    . (Join-Path $PSScriptRoot 'file-based-app.ps1')
-    $source = Join-Path $repoRoot 'skills/git-remote-pr/scripts/git-remote-pr.cs'
-    $artifacts = $null
-    try {
-        $assembly = (Get-FileBasedAppCommand -SourcePath $source).Assembly
-        if (-not $assembly) {
-            $artifacts = [IO.Directory]::CreateTempSubdirectory('agentic-pr-build-').FullName
-            & dotnet build $source --artifacts-path $artifacts --nologo -v quiet
-            if ($LASTEXITCODE -ne 0) { throw "git-remote-pr.cs build exited $LASTEXITCODE." }
-            $assembly = Find-FileBasedAppAssembly -Root $artifacts -AssemblyName 'git-remote-pr.dll'
-            if (-not $assembly) { throw 'git-remote-pr.cs build did not produce git-remote-pr.dll.' }
-        }
-        & dotnet run --file (Join-Path $PSScriptRoot 'tests/git-remote-pr-tests.cs') -- $assembly
-        if ($LASTEXITCODE -ne 0) { throw 'git-remote-pr deterministic regressions failed.' }
-    } finally {
-        if ($artifacts) { [IO.Directory]::Delete($artifacts, $true) }
+    # The git-remote-pr regressions run in the Tooling suite as xUnit tests: the rules in-process, the tool as a built black box
+    # with the fake gh project first on PATH. Guard that wiring so the coverage cannot drop silently.
+    $testProject = Get-FileText -RepoRoot $repoRoot -RelativePath 'tooling/test/Agentic.Tooling.Tests/Agentic.Tooling.Tests.csproj'
+    Assert-Contains -Name 'Agentic.Tooling.Tests.csproj' -Content $testProject -Needle 'skills/git-remote-pr/scripts/PullRequestRules.cs'
+    Assert-Contains -Name 'Agentic.Tooling.Tests.csproj' -Content $testProject -Needle 'Agentic.Tooling.FakeGitHub.csproj'
+    foreach ($test in @('GitRemotePrFixture', 'GitRemotePrRulesTest', 'GitRemotePrPreparationTest', 'GitRemotePrEvidenceTest', 'GitRemotePrApprovalTest', 'GitRemotePrExecutionTest', 'GitRemotePrVerificationTest')) {
+        [void](Get-FileText -RepoRoot $repoRoot -RelativePath "tooling/test/Agentic.Tooling.Tests/Skills/$test.cs")
     }
 }
 
@@ -1094,45 +1086,17 @@ Add-ValidationResult -Results $results -Name 'dotnet-nuget-update tool audits, u
     Assert-Contains -Name 'dotnet-nuget-update/SKILL.md' -Content $nugetSkill -Needle 'dotnet run --file "<skill-root>/scripts/nuget-update.cs" -- audit "<repo-root>"'
     Assert-NotContains -Name 'dotnet-nuget-update/SKILL.md' -Content $nugetSkill -Needle '.ps1'
 
-    # The tool and its tests are built and run as black boxes; feeds are local folders or a loopback HTTP server.
+    # The tool's black-box regressions run in the Tooling suite as xUnit tests against local folder and loopback HTTP feeds.
     $scripts = 'skills/dotnet-nuget-update/scripts'
     $canonical = Get-FileText -RepoRoot $repoRoot -RelativePath 'tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs' -GitRef $Ref
     $bundled = Get-FileText -RepoRoot $repoRoot -RelativePath "$scripts/ProgressFile.cs" -GitRef $Ref
     if (-not (Test-NormalizedEqual $canonical $bundled)) { throw "dotnet-nuget-update/scripts/ProgressFile.cs drifted from tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs." }
-    if ([string]::IsNullOrWhiteSpace($Ref)) {
-        $batchResult = $script:ParallelTemplateSuiteResults['dotnet-nuget-update']
-        if ($null -eq $batchResult) { throw 'dotnet-nuget-update template suite was not executed.' }
-        $text = ($batchResult.Output -join [Environment]::NewLine).Trim()
-        if ($batchResult.ExitCode -ne 0) { throw "dotnet-nuget-update regression checks failed:`n$text" }
-        if ($text -notmatch 'PASS dotnet-nuget-update deterministic tests') { throw "dotnet-nuget-update tests did not report their terminal PASS line:`n$text" }
+    if (-not [string]::IsNullOrWhiteSpace($Ref)) {
         return
     }
-    $tree = $repoRoot
-    $work = [IO.Directory]::CreateTempSubdirectory('agentic-nuget-update-').FullName
-    try {
-        # Rebuild the tool and its tests from the named commit, not from the working tree.
-        $tree = Join-Path $work 'tree'
-        $fixtures = @(& git -C $repoRoot ls-tree -r --name-only $Ref -- 'skills/dotnet-nuget-update/evals/files/scoped-frameworks')
-        foreach ($rel in @("$scripts/nuget-update.cs", "$scripts/NuGetCore.cs", "$scripts/NuGetCommands.cs", "$scripts/ProgressFile.cs", 'scripts/tests/dotnet-nuget-update-tests.cs',
-            'skills/git-remote-pr/scripts/GitProcess.cs', 'skills/git-remote-pr/scripts/ExecutableResolver.cs', 'scripts/eval-runners/windows-owned-process.cs') + $fixtures) {
-            Write-Utf8File -Path (Join-Path $tree $rel) -Content (Get-FileText -RepoRoot $repoRoot -RelativePath $rel -GitRef $Ref)
-        }
-        & dotnet build (Join-Path $tree "$scripts/nuget-update.cs") --artifacts-path (Join-Path $work 'build') --nologo -v quiet | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "nuget-update.cs build exited $LASTEXITCODE." }
-        $assembly = Get-ChildItem -LiteralPath (Join-Path $work 'build') -Recurse -Filter 'nuget-update.dll' | Where-Object { $_.FullName -match '[\\/]bin[\\/]' } | Select-Object -First 1
-        if (-not $assembly) { throw 'nuget-update.cs build did not produce nuget-update.dll.' }
-        Push-Location $tree
-        try {
-            $output = & dotnet run --file (Join-Path $tree 'scripts/tests/dotnet-nuget-update-tests.cs') -- $assembly.FullName 2>&1
-            $exitCode = $LASTEXITCODE
-        } finally {
-            Pop-Location
-        }
-        $text = ($output | Out-String).Trim()
-        if ($exitCode -ne 0) { throw "dotnet-nuget-update regression checks failed:`n$text" }
-        if ($text -notmatch 'PASS dotnet-nuget-update deterministic tests') { throw "dotnet-nuget-update tests did not report their terminal PASS line:`n$text" }
-    } finally {
-        [IO.Directory]::Delete($work, $true)
+    # Guard that wiring so the coverage cannot drop silently.
+    foreach ($test in @('NuGetUpdateFixture', 'NuGetUpdateAuditTest', 'NuGetUpdateFeedTest', 'NuGetUpdateApplyTest', 'NuGetUpdateCommandLineTest')) {
+        [void](Get-FileText -RepoRoot $repoRoot -RelativePath "tooling/test/Agentic.Tooling.Tests/Skills/$test.cs")
     }
 }
 
