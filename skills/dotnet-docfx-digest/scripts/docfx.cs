@@ -7,12 +7,14 @@
 #:property PublishAot=false
 #:package System.Reflection.MetadataLoadContext@9.0.0
 #:package Microsoft.CodeAnalysis.CSharp@5.0.0
+#:package System.Management.Automation@7.6.10
 #:include docfx/ApiModelDiscovery.cs
 #:include docfx/ApiNamingAndYaml.cs
 #:include docfx/AssessmentQueueWriter.cs
 #:include docfx/BehavioralEvidence.cs
 #:include docfx/BehavioralInventory.cs
 #:include docfx/BehavioralLedger.cs
+#:include docfx/BuildDocfxImageScript.cs
 #:include docfx/CliOptions.cs
 #:include docfx/CliReport.cs
 #:include docfx/CompletionEvaluator.cs
@@ -31,12 +33,19 @@
 #:include docfx/ProcessExecution.cs
 #:include docfx/ProjectInputs.cs
 #:include docfx/ProjectPackets.cs
+#:include docfx/PsJson.cs
+#:include docfx/PsValue.cs
 #:include docfx/ReferenceAssemblyResolution.cs
 #:include docfx/ReportModels.cs
 #:include docfx/RunActionClassification.cs
 #:include docfx/RunActionDeliverables.cs
 #:include docfx/RunActionDependencies.cs
+#:include docfx/RunActionGeneration.cs
+#:include docfx/RunActionGenerator.cs
 #:include docfx/RunActionInventory.cs
+#:include docfx/RunActionProcesses.cs
+#:include docfx/RunActionScriptPairs.cs
+#:include docfx/RunActionValidation.cs
 #:include docfx/SampleValidation.cs
 #:include docfx/ScopeReporting.cs
 #:include docfx/ScopeResolution.cs
@@ -52,4 +61,6 @@ CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.InvariantCulture;
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
 
-return DocfxValidator.Run(args);
+return args.Contains(DocfxRunActionGenerator.ModeFlag)
+    ? DocfxRunActionGenerator.Run(args)
+    : DocfxValidator.Run(args);

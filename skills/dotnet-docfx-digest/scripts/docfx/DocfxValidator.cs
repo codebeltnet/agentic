@@ -1530,26 +1530,51 @@ internal static class DocfxValidator
             }
         }
 
+        // One --name-status listing per side replaces a --diff-filter call per status: git applies
+        // the filter after rename/copy detection, so partitioning the letters yields the same sets.
+        void AddStatuses(string args, HashSet<string> changed, bool collectRenames)
+        {
+            var r = processRunner.Run("git", args, repoRoot, permission: ProcessPermission.Git);
+            if (r.ExitCode != 0)
+            {
+                return;
+            }
+
+            foreach (var line in r.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var parts = line.Split('\t', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                if (parts.Length < 2)
+                {
+                    continue;
+                }
+
+                switch (parts[0][0])
+                {
+                    case 'A' or 'M':
+                        changed.Add(Abs(parts[1]));
+                        break;
+                    case 'C' when parts.Length > 2:
+                        changed.Add(Abs(parts[2]));
+                        break;
+                    case 'D':
+                        state.Deleted.Add(Abs(parts[1]));
+                        break;
+                    case 'R' when collectRenames:
+                        for (var k = 1; k < parts.Length; k++)
+                        {
+                            state.Renamed.Add(Abs(parts[k]));
+                        }
+
+                        break;
+                }
+            }
+        }
+
         if (state.Available)
         {
             AddLines("diff --name-only --diff-filter=A HEAD", state.Added);
-            AddLines("diff --name-only --cached --diff-filter=ACM", state.Staged);
-            AddLines("diff --name-only --diff-filter=ACM", state.Unstaged);
-            AddLines("diff --name-only --cached --diff-filter=D", state.Deleted);
-            AddLines("diff --name-only --diff-filter=D", state.Deleted);
-
-            var renames = processRunner.Run("git", "diff --cached --name-status --diff-filter=R", repoRoot, permission: ProcessPermission.Git);
-            if (renames.ExitCode == 0)
-            {
-                foreach (var line in renames.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                {
-                    var parts = line.Split('\t', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                    for (var k = 1; k < parts.Length; k++)
-                    {
-                        state.Renamed.Add(Abs(parts[k]));
-                    }
-                }
-            }
+            AddStatuses("diff --cached --name-status", state.Staged, collectRenames: true);
+            AddStatuses("diff --name-status", state.Unstaged, collectRenames: false);
         }
 
         // Untracked files are visible even when there is no HEAD yet.

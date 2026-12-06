@@ -831,7 +831,7 @@ internal static class DocfxSampleValidation
     // Exact-position matches are seeded before any moved marker is placed, so a newly introduced identical
     // fence cannot take an unchanged fence's approval. Candidates prefer the same fence index, then the
     // same owner, then the earliest historical position.
-    private static HashSet<int> ReconcileSkipMarkers(List<BaselineSkipMarker> baseline, List<BaselineSkipMarker> current)
+    internal static HashSet<int> ReconcileSkipMarkers(List<BaselineSkipMarker> baseline, List<BaselineSkipMarker> current)
     {
         var candidates = current.Select(marker => Enumerable.Range(0, baseline.Count)
                 .Where(i => string.Equals(baseline[i].MarkerText, marker.MarkerText, StringComparison.Ordinal) &&

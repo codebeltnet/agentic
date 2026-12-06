@@ -416,6 +416,8 @@ internal static class DocfxCliOptions
                                       only the documented project graph (dotnet). Alias: --strict-api-discovery.
               --verify-docfx-build     Run DocFX against a temp copy of the repository (docfx).
               --run-action-inventory   Export source-bound example inventory only; no builds or execution.
+              --generate-run-actions   Generate, validate, apply and verify Native/Docker run actions (see
+                                      references/run-actions.md); every following flag belongs to that mode.
               --search-examples        Run GitHub code search per documented package (gh). Use with --assessment-queue.
 
             Options:

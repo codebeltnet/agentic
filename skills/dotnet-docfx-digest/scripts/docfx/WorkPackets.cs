@@ -1177,18 +1177,17 @@ internal static class DocfxWorkCommands
     public static string CompileCheck(Options options, string repoRoot, IEnumerable<string> selectors) =>
         Docfx(repoRoot, ["--operation", "validate", .. Configuration(options), .. selectors.SelectMany(s => new[] { "--uid", s }), "--validate-samples", "--json"]);
 
-    // pwsh -File binds a repeated '--uid' to one parameter and fails, so each selector is one '--uid=<value>' argument.
     public static string RunActions(Options options, string repoRoot, IEnumerable<string> selectors)
     {
-        List<string> arguments = ["-RepoRoot", DocfxWorkPackets.ShellPath(repoRoot)];
+        List<string> arguments = [DocfxRunActionGenerator.ModeFlag];
         if (options.DocfxPath is not null)
         {
-            arguments.AddRange(["-Docfx", DocfxWorkPackets.ShellPath(Path.GetFullPath(options.DocfxPath, repoRoot))]);
+            arguments.AddRange(["--docfx", DocfxWorkPackets.ShellPath(Path.GetFullPath(options.DocfxPath, repoRoot))]);
         }
 
         arguments.AddRange(selectors.Select(s => "--uid=" + s));
         arguments.AddRange(["--verify", "Both", "--verify-changed", "--summary-json"]);
-        return $"pwsh -NoProfile -File {Quote(ScriptDirectory() + "/generate-run-actions.ps1")} {string.Join(' ', arguments.Select(Quote))}";
+        return Docfx(repoRoot, arguments);
     }
 
     private static string Docfx(string repoRoot, IEnumerable<string> arguments) =>

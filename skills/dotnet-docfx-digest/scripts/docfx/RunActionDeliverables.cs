@@ -20,7 +20,7 @@ internal static class DocfxRunActionDeliverables
     private const string ToolbarFileName = "run-actions.js";
     private const string ToolbarImport = "import './run-actions.js';";
     private const string OverlayTemplate = "templates/modern";
-    private const string RunGenerator = "Run generate-run-actions.ps1 and resolve what it reports.";
+    private const string RunGenerator = "Run docfx.cs --generate-run-actions and resolve what it reports.";
 
     private static readonly JsonDocumentOptions JsonOptions = new()
     {
@@ -125,7 +125,7 @@ internal static class DocfxRunActionDeliverables
             $"Git tracks {trackedFiles.Count} generated file(s) under {directory}. Run scripts are created at DocFX build time. {remedy}"));
     }
 
-    // Mirrors generate-run-actions.ps1: the last configured template within the repository with public/main.js,
+    // Mirrors docfx.cs --generate-run-actions: the last configured template within the repository with public/main.js,
     // otherwise the overlay it creates.
     private static string EffectiveTemplatePublicDirectory(string repoRoot, string docfxPath, string docfxWorkspace)
     {
