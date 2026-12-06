@@ -4497,42 +4497,11 @@ Add-ValidationResult -Results $results -Name 'Rendered library templates leave n
 
 if ($Full -and $Suite -in @('All', 'Docfx')) {
     $docfxScriptResults = Invoke-ValidationScriptJobs -Scripts @(
+        # DocFX unit, reporting, integration, quality, behavioral, consumer API, and run-action tests in xUnit v3 / MTP
+        # (compiles skills/dotnet-docfx-digest/scripts/docfx/*.cs). `dotnet test --project` needs tooling/global.json,
+        # which selects Microsoft Testing Platform, so it runs from tooling/.
         [pscustomobject]@{
-            Name = 'DocFX contextual references complement examples without bypassing validation'
-            Path = Join-Path $repoRoot 'skills/dotnet-docfx-digest/scripts/test-contextual-references.ps1'
-        }
-        [pscustomobject]@{
-            Name = 'DocFX one-shot integration examples enforce exact test execution'
-            Path = Join-Path $repoRoot 'skills/dotnet-docfx-digest/scripts/test-integration-example.ps1'
-        }
-        [pscustomobject]@{
-            Name = 'DocFX run actions report coverage and deliver paired source-bound recipes'
-            Path = Join-Path $repoRoot 'skills/dotnet-docfx-digest/scripts/test-run-actions.ps1'
-        }
-        [pscustomobject]@{
-            Name = 'DocFX digest rejects metadata scaffolds and accepts scenario-led documentation'
-            Path = Join-Path $repoRoot 'skills/dotnet-docfx-digest/scripts/test-quality.ps1'
-        }
-        [pscustomobject]@{
-            Name = 'DocFX digest project-scoped packets, dry run, families, and overwrite writer behave deterministically'
-            Path = Join-Path $repoRoot 'skills/dotnet-docfx-digest/scripts/test-project-scoped.ps1'
-        }
-        [pscustomobject]@{
-            Name = 'DocFX digest behavioral completion contract, run-action reporting, and multi-TFM discovery enforce closure'
-            Path = Join-Path $repoRoot 'skills/dotnet-docfx-digest/scripts/test-behavioral-completion.ps1'
-        }
-        [pscustomobject]@{
-            Name = 'DocFX digest consumer API discovery, indirect target usage, candidate assessment, and conditional IsPackable evaluation'
-            Path = Join-Path $repoRoot 'skills/dotnet-docfx-digest/scripts/test-consumer-api-discovery.ps1'
-        }
-        [pscustomobject]@{
-            Name = 'DocFX digest keeps scoped examples, recipes, manifest resume, companion references, and delegate calls consistent'
-            Path = Join-Path $repoRoot 'skills/dotnet-docfx-digest/scripts/test-scoped-example-correctness.ps1'
-        }
-        # DocFX unit, reporting, and integration tests in xUnit v3 / MTP (compiles skills/dotnet-docfx-digest/scripts/docfx/*.cs).
-        # `dotnet test --project` needs tooling/global.json, which selects Microsoft Testing Platform, so it runs from tooling/.
-        [pscustomobject]@{
-            Name = 'DocFX xUnit unit, reporting, and integration tests pass'
+            Name = 'DocFX xUnit unit, reporting, integration, quality, and run-action tests pass'
             Path = 'dotnet'
             Arguments = @('test', '--project', 'test/Agentic.Tooling.Docfx.Tests', '--configuration', 'Release')
             WorkingDirectory = Join-Path $repoRoot 'tooling'
@@ -4561,7 +4530,7 @@ if ($Full -and $Suite -in @('All', 'Docfx')) {
         }
     }
 } else {
-    Write-Host '[SKIP] DocFX digest regression suites (use -Full to run skills/dotnet-docfx-digest/scripts/test-quality.ps1 and test-project-scoped.ps1)'
+    Write-Host '[SKIP] DocFX digest regression suites (use -Full to run tooling/test/Agentic.Tooling.Docfx.Tests and scripts/tests/test-docfx-unit.ps1)'
 }
 
 $mode = if ($Full) { 'FULL' } else { 'FAST' }
