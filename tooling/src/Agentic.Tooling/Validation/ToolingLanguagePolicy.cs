@@ -11,11 +11,32 @@ internal static class ToolingLanguagePolicy
         ".ts", ".go", ".rs", ".fs", ".fsx", ".vb", ".rb", ".pl", ".php", ".exe",
     };
 
-    // Enumerate the remaining entry points so migration work can remove each exception and CI can catch new scripts.
-    private static readonly HashSet<string> Exceptions = new(StringComparer.Ordinal)
+    /// <summary>
+    /// Minimal parameter-forwarding / consumer-compatibility PowerShell entry points that hold no substantive logic.
+    /// </summary>
+    internal static readonly HashSet<string> AcceptedMinimalWrappers = new(StringComparer.Ordinal)
     {
-        "scripts/Get-HarnessModels.ps1",
+        "scripts/sync-skill-install.ps1",
+        "scripts/validate-dotnet-csrun.ps1",
+    };
+
+    /// <summary>
+    /// Temporary Wave 4 migration exemptions for evaluation infrastructure and evaluation-specific validation suites.
+    /// These are NOT permanent exceptions: Wave 4 must migrate and retire them rather than carrying them forward.
+    /// </summary>
+    internal static readonly HashSet<string> TemporaryWave4Exemptions = new(StringComparer.Ordinal)
+    {
+        // Evaluation-specific validation drivers and transitional shim helpers retired once Wave 4 migrates eval suites
         "scripts/agentic-tooling.ps1",
+        "scripts/test-validation-suites.ps1",
+        "scripts/tests/test-validate-local.ps1",
+        "scripts/validate-local.ps1",
+        "scripts/validate-skill-templates.ps1",
+        // Evaluation preparation, reporting, and runner infrastructure (Wave 4 rounds a-e)
+        "scripts/Get-HarnessModels.ps1",
+        "scripts/generate-eval-report.ps1",
+        "scripts/prepare-eval-prerequisites.ps1",
+        "scripts/prepare-skill-evals.ps1",
         "scripts/eval-runners/apply-eval-grading.ps1",
         "scripts/eval-runners/bridge-execution-result.ps1",
         "scripts/eval-runners/bridge-manifest-results.ps1",
@@ -57,16 +78,10 @@ internal static class ToolingLanguagePolicy
         "scripts/eval-runners/tests/test-token-reporting.ps1",
         "scripts/eval-runners/tests/test-windows-process-ownership.ps1",
         "scripts/eval-runners/validate-eval-grading.ps1",
-        "scripts/generate-eval-report.ps1",
-        "scripts/prepare-eval-prerequisites.ps1",
-        "scripts/prepare-skill-evals.ps1",
-        "scripts/sync-skill-install.ps1",
-        "scripts/test-validation-suites.ps1",
-        "scripts/tests/test-validate-local.ps1",
-        "scripts/validate-dotnet-csrun.ps1",
-        "scripts/validate-local.ps1",
-        "scripts/validate-skill-templates.ps1",
     };
+
+    private static bool IsExempt(string path) =>
+        AcceptedMinimalWrappers.Contains(path) || TemporaryWave4Exemptions.Contains(path);
 
     internal static async Task<IReadOnlyList<string>> InspectAsync(string root, CancellationToken cancellationToken)
     {
@@ -101,7 +116,7 @@ internal static class ToolingLanguagePolicy
 
     internal static string[] FindViolations(IEnumerable<string> paths, Func<string, bool> isForeignExecutable) => paths
         .Where(IsFirstPartyToolPath)
-        .Where(path => !Exceptions.Contains(path) && isForeignExecutable(path))
+        .Where(path => !IsExempt(path) && isForeignExecutable(path))
         .Distinct(StringComparer.Ordinal)
         .Order(StringComparer.Ordinal)
         .ToArray();
