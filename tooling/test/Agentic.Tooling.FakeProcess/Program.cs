@@ -1,10 +1,12 @@
 using System.Diagnostics;
 
 // Executes a scripted sequence in argument order, so tests can produce exact output timing, exit codes and descendants:
-//   --stdout <text>   --stderr <text>   --sleep <ms>   --write-pid <path>
+//   --stdout <text>   --stderr <text>   --echo-env <name>   --sleep <ms>   --write-pid <path>
 //   --wait-file <path> (blocks until the file exists, so a test releases the process instead of sleeping)
+//   --wait-gone <dir> (blocks up to 15s while the directory exists)
 //   --spawn-sleeper <ms> (detached grandchild that sleeps)
 //   --spawn-sleeper-pid <path> <ms> (grandchild that records its PID, inherits stdio pipes and sleeps)
+//   --spawn-stream-holder <dir> (grandchild that writes stdout/stderr and holds pipes while directory exists)
 //   --exit <code>
 var exitCode = 0;
 for (var i = 0; i < args.Length; i++)
@@ -22,6 +24,11 @@ for (var i = 0; i < args.Length; i++)
             Console.Error.Flush();
             i++;
             break;
+        case "--echo-env":
+            Console.Out.WriteLine($"ENV={Environment.GetEnvironmentVariable(value)}");
+            Console.Out.Flush();
+            i++;
+            break;
         case "--sleep":
             Thread.Sleep(int.Parse(value, System.Globalization.CultureInfo.InvariantCulture));
             i++;
@@ -30,6 +37,15 @@ for (var i = 0; i < args.Length; i++)
             while (!File.Exists(value))
             {
                 Thread.Sleep(10);
+            }
+
+            i++;
+            break;
+        case "--wait-gone":
+            var deadline = Stopwatch.StartNew();
+            while (deadline.Elapsed < TimeSpan.FromSeconds(15) && Directory.Exists(value))
+            {
+                Thread.Sleep(50);
             }
 
             i++;
@@ -57,6 +73,32 @@ for (var i = 0; i < args.Length; i++)
                 File.WriteAllText(value, spawned.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
             i += 2;
+            break;
+        case "--spawn-stream-holder":
+            var holderExe = Environment.ProcessPath ?? throw new InvalidOperationException("Process path is unknown.");
+            var readyFile = Path.Combine(value, "holder-ready.pid");
+            var holder = new ProcessStartInfo(holderExe) { UseShellExecute = false };
+            holder.ArgumentList.Add("--stdout");
+            holder.ArgumentList.Add("descendant-stdout");
+            holder.ArgumentList.Add("--stderr");
+            holder.ArgumentList.Add("descendant-stderr");
+            holder.ArgumentList.Add("--write-pid");
+            holder.ArgumentList.Add(readyFile);
+            holder.ArgumentList.Add("--wait-gone");
+            holder.ArgumentList.Add(value);
+            using (var holderProc = Process.Start(holder))
+            {
+                if (holderProc is null)
+                {
+                    return 98;
+                }
+            }
+            var readyDeadline = Stopwatch.StartNew();
+            while (!File.Exists(readyFile) && readyDeadline.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                Thread.Sleep(10);
+            }
+            i++;
             break;
         case "--exit":
             exitCode = int.Parse(value, System.Globalization.CultureInfo.InvariantCulture);

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Xunit;
 using Codebelt.Extensions.Xunit;
@@ -136,6 +137,35 @@ public sealed class CliReportingTest(ITestOutputHelper output) : Test(output)
         AssertPhase(phases[0], "config", 1.23, null);
         AssertPhase(phases[1], "discovery", 1.28, "2 projects");
         AssertPhase(phases[2], "build", 0, "disabled");
+    }
+
+    [Fact]
+    public void TextAndQueueFormatting_ShouldUseInvariantCultureUnderCommaDecimalLocale()
+    {
+        var previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("da-DK");
+
+            var (output, exit) = Render(gates: true, arrange: (_, summary, _) =>
+            {
+                summary.Execution.AvailableMemoryBytes = (long)(16.5 * 1024 * 1024 * 1024);
+            });
+            Assert.Equal(0, exit);
+            Assert.Contains("memoryGiB=16.5 ", output, StringComparison.Ordinal);
+
+            var phaseOutput = ConsoleCapture.Run(() =>
+                DocfxCliReport.WritePhase(false, new Report(), "config", TimeSpan.FromMilliseconds(1250)));
+            Assert.Equal("  [phase] config: 1.25s\n", phaseOutput);
+
+            var report = new Report();
+            report.Summary.Execution.AvailableMemoryBytes = (long)(16.5 * 1024 * 1024 * 1024);
+            Assert.Contains("16.5 GiB available", DocfxAssessmentQueueWriter.Build(report), StringComparison.Ordinal);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
     }
 
     private static void AssertPhase(PhaseTiming phase, string name, double seconds, string? detail)

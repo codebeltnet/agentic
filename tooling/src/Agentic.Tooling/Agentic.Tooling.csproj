@@ -12,5 +12,6 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Agentic.Tooling.Tests" />
+    <InternalsVisibleTo Include="Agentic.Tooling.Docfx.Tests" />
   </ItemGroup>
 </Project>
