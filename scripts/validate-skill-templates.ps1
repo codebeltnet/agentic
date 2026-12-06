@@ -480,8 +480,15 @@ function Invoke-ValidationScriptJobs {
                 $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
                 $env:XDG_DATA_HOME = Join-Path $dotnetHome 'share'
 
-                $output = & $Script.Path 2>&1
-                $exitCode = $LASTEXITCODE
+                $arguments = if ($Script.PSObject.Properties['Arguments']) { @($Script.Arguments) } else { @() }
+                $workingDirectory = if ($Script.PSObject.Properties['WorkingDirectory']) { $Script.WorkingDirectory } else { $null }
+                if ($workingDirectory) { Push-Location $workingDirectory }
+                try {
+                    $output = & $Script.Path @arguments 2>&1
+                    $exitCode = $LASTEXITCODE
+                } finally {
+                    if ($workingDirectory) { Pop-Location }
+                }
             } finally {
                 $env:DOTNET_CLI_HOME = $oldDotNetCliHome
                 $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = $oldAddGlobalToolsToPath
@@ -4510,9 +4517,13 @@ if ($Full -and $Suite -in @('All', 'Docfx')) {
             Name = 'DocFX digest keeps scoped examples, recipes, manifest resume, companion references, and delegate calls consistent'
             Path = Join-Path $repoRoot 'skills/dotnet-docfx-digest/scripts/test-scoped-example-correctness.ps1'
         }
+        # The deterministic DocFX logic, in-process: the test project compiles the skill's docfx/*.cs sources.
+        # `dotnet test --project` needs tooling/global.json, which selects Microsoft Testing Platform, so it runs from tooling/.
         [pscustomobject]@{
-            Name = 'DocFX CLI reporting preserves text, JSON, and completion diagnostics'
-            Path = Join-Path $PSScriptRoot 'tests/test-docfx-reporting.ps1'
+            Name = 'DocFX in-process xUnit tests pass'
+            Path = 'dotnet'
+            Arguments = @('test', '--project', 'test/Agentic.Tooling.Docfx.Tests', '--configuration', 'Release')
+            WorkingDirectory = Join-Path $repoRoot 'tooling'
         }
         [pscustomobject]@{
             Name = 'DocFX modular unit characterization suite and file-based app #:include cache invalidation pass'
