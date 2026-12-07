@@ -271,6 +271,8 @@ incompatible.
 
 The fake runner is deterministic and is the conformance reference. It has no harness-native delegation surface and its compatibility output is never proof for a real harness. Claude Code, Codex, and OpenCode are thin harness-specific adapters. Their native CLI flags, environment setup, event parsing, authentication injection, and isolation checks stay inside their own directories. Windows is supported in pragmatic mode when the native CLI satisfies the mandatory controls.
 
+`eval-runner.cs` is the .NET entry point of the runner core: `eval-runner resolve <runner> --root <directory>` resolves a package-local runner, and `eval-runner runner fake ...` runs the fake runner. Preparation builds it once and ships it in the package as `cli/eval-runner.dll`, with a runtime configuration that targets .NET 10 and rolls forward to newer major versions; package scripts start it with `dotnet cli/eval-runner.dll`, which needs a .NET 10 or newer runtime but no SDK. The `runner_tools_integrity` hash covers `cli/` like every other package-local tool. In this source tree, where no build is shipped, the fake runner falls back to `dotnet run --file eval-runner.cs`.
+
 `claude/reference.json` is the single source of truth for the Codebelt Reference: the `claude` runner, a full Claude model id, and an effort level. `-CodebeltReference` and `-Runner claude` without `-Model` both resolve from it, and an explicit model or effort is never replaced. `codex` with `gpt-6-luna` and high reasoning remains the Codex preparation default. Historical packages keep the runner, model, and preset recorded in their own manifests.
 
 Cross-runner and cross-model numbers are never blended into one score; a paired
