@@ -10,9 +10,9 @@ internal static partial class SkillInstallSync
         ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     public static async Task<int> RunAsync(string repositoryRoot, string profileRoot, IReadOnlyList<string> requested,
-        bool verifyOnly, bool prune, TextWriter output, CancellationToken cancellationToken)
+        bool verifyOnly, bool prune, TextWriter output, CancellationToken cancellationToken, ProgressWriter? progress = null)
     {
-        var progress = new ProgressWriter(output, "sync-skill-install", quiet: false, heartbeats: true,
+        progress ??= new ProgressWriter(output, "sync-skill-install", quiet: false, heartbeats: true,
             ProgressWriter.DefaultHeartbeatInterval);
         progress.Start(verifyOnly ? "verifying local skill installs" : "syncing local skill installs");
         using var heartbeatStop = new CancellationTokenSource();
@@ -106,6 +106,7 @@ internal static partial class SkillInstallSync
         {
             await heartbeatStop.CancelAsync().ConfigureAwait(false);
             await heartbeat.ConfigureAwait(false);
+            progress.EndIfUnfinished(cancellationToken);
         }
     }
 

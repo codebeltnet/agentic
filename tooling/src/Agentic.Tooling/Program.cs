@@ -18,19 +18,23 @@ internal static class Program
                                          [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
           agentic-tooling run-parallel --items <file> --out <dir> [--max-concurrency <n>] [--timeout-seconds <n>] [--label <text>]
                                        [--progress-file <file>] [--json] [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
-          agentic-tooling sync-skill-install --repository-root <dir> [--skill <name>]... [--verify-only] [--prune]
+          agentic-tooling sync-skill-install --repository-root <dir> [--skill <name>]... [--verify-only] [--prune] [observability]
           agentic-tooling build-file-app --source <file>
           agentic-tooling validate-metadata --repository-root <dir> [--ref <ref>]
           agentic-tooling verify-tooling-language --repository-root <dir>
-          agentic-tooling run-ci-suite --repository-root <dir> --name <matrix-entry>
-          agentic-tooling validate-repository --repository-root <dir> --suite <Templates|Worktrees|Tooling|Docfx|Pr> [--ref <ref>]
+          agentic-tooling run-ci-suite --repository-root <dir> --name <matrix-entry> [observability]
+          agentic-tooling validate-repository --repository-root <dir> --suite <Templates|Worktrees|Tooling|Docfx|Pr> [--ref <ref>] [observability]
           agentic-tooling validate-agent-smith --repository-root <dir> [--ref <ref>]
           agentic-tooling validate-agent-smith-ref --repository-root <dir>
           agentic-tooling validate-scaffold-mtp --repository-root <dir> [--scope <All|App|Library>]
           agentic-tooling run-template-regressions --repository-root <dir>
-          agentic-tooling eval-models --repository-root <dir> [--runner <claude|codex|opencode>] [--catalog-path <file>] [--require-model <id>] [--refresh]
-          agentic-tooling prepare-evals --repository-root <dir> [--working-directory <dir>] (--skill <name> | --changed | --collect-results <dir>) [options]
-          agentic-tooling eval-stage-prerequisites --repository-root <dir> --run-root <dir> --candidate-name <name> --requirements-json <json>
+          agentic-tooling eval-models --repository-root <dir> [--runner <claude|codex|opencode>] [--catalog-path <file>] [--require-model <id>] [--refresh] [observability]
+          agentic-tooling prepare-evals --repository-root <dir> [--working-directory <dir>] (--skill <name> | --changed | --collect-results <dir>) [options] [observability]
+          agentic-tooling eval-stage-prerequisites --repository-root <dir> --run-root <dir> --candidate-name <name> --requirements-json <json> [observability]
+
+        [observability] is [--progress-file <file>] [--quiet] [--no-heartbeat]. These commands report [START], heartbeats and a
+                    terminal line on stderr, and keep an atomic progress snapshot for hosts that buffer stderr, by default at
+                    <temp>/agentic-tooling/progress/<command>-<pid>.json; stdout keeps only the command's own result.
 
         measure     Runs workloads sequentially and records one JSON line per run (runs.jsonl), per-run logs and environment.json.
                     Progress and heartbeats go to stderr and to a progress file (default <out>/progress.json); stdout receives only the runs.jsonl path.
@@ -116,9 +120,10 @@ internal static class Program
         var skills = arguments.Many("--skill");
         var verifyOnly = arguments.Flag("--verify-only");
         var prune = arguments.Flag("--prune");
+        var progress = CommandProgress(arguments, "sync-skill-install");
         arguments.EnsureConsumed();
         return SkillInstallSync.RunAsync(repositoryRoot, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            skills, verifyOnly, prune, Console.Error, cancellationToken);
+            skills, verifyOnly, prune, Console.Error, cancellationToken, progress);
     }
 
     private static async Task<int> BuildFileAppAsync(string[] args, CancellationToken cancellationToken)
@@ -197,8 +202,9 @@ internal static class Program
         var arguments = new ArgumentReader(args);
         var root = Path.GetFullPath(arguments.Required("--repository-root"));
         var name = arguments.Required("--name");
+        var progress = CommandProgress(arguments, "run-ci-suite");
         arguments.EnsureConsumed();
-        return CiSuiteCommand.RunAsync(root, name, Console.Error, Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY"), cancellationToken);
+        return CiSuiteCommand.RunAsync(root, name, Console.Error, Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY"), cancellationToken, progress);
     }
 
     private static Task<int> ValidateRepositoryAsync(string[] args, CancellationToken cancellationToken)
@@ -207,8 +213,9 @@ internal static class Program
         var root = Path.GetFullPath(arguments.Required("--repository-root"));
         var suite = arguments.Required("--suite");
         var reference = arguments.Optional("--ref");
+        var progress = CommandProgress(arguments, "validate-repository");
         arguments.EnsureConsumed();
-        return RepositoryValidation.RunAsync(root, suite, reference, Console.Out, Console.Error, cancellationToken);
+        return RepositoryValidation.RunAsync(root, suite, reference, Console.Out, Console.Error, cancellationToken, progress);
     }
 
     private static Task<int> ValidateAgentSmithAsync(string[] args, CancellationToken cancellationToken)
@@ -253,9 +260,11 @@ internal static class Program
         var catalogPath = arguments.Optional("--catalog-path");
         var requireModel = arguments.Optional("--require-model");
         var refresh = arguments.Flag("--refresh");
+        var progress = CommandProgress(arguments, "eval-models");
         arguments.EnsureConsumed();
         var options = new HarnessModelsOptions(runner, catalogPath, requireModel, refresh, root);
-        return HarnessModelsCommand.RunAsync(options, Console.Out, Console.Error, cancellationToken);
+        return ObserveAsync(progress, runner ?? "all runners", "discovering harness models",
+            () => HarnessModelsCommand.RunAsync(options, Console.Out, Console.Error, cancellationToken), cancellationToken);
     }
 
     private static Task<int> PrepareEvalsAsync(string[] args, CancellationToken cancellationToken)
@@ -296,6 +305,7 @@ internal static class Program
         var concurrency = Integer(arguments, "--concurrency", 16, 1, 128);
         var concurrencyExplicit = arguments.Flag("--concurrency-explicit");
         var collectResults = arguments.Optional("--collect-results");
+        var progress = CommandProgress(arguments, "prepare-evals");
         arguments.EnsureConsumed();
 
         var options = new EvalPreparationOptions
@@ -323,7 +333,9 @@ internal static class Program
             ConcurrencyExplicit = concurrencyExplicit,
             CollectResults = collectResults,
         };
-        return EvalPreparationCommand.RunAsync(options, Console.Out, Console.Error, cancellationToken);
+        var scope = collectResults is not null ? $"collect {collectResults}" : changed ? "changed skills" : skill ?? "unspecified";
+        return ObserveAsync(progress, scope, "preparing evaluation packages",
+            () => EvalPreparationCommand.RunAsync(options, Console.Out, Console.Error, cancellationToken), cancellationToken);
     }
 
     private static async Task<int> EvalStagePrerequisitesAsync(string[] args, CancellationToken cancellationToken)
@@ -333,13 +345,92 @@ internal static class Program
         var runRoot = Path.GetFullPath(arguments.Required("--run-root"));
         var candidateName = arguments.Required("--candidate-name");
         var requirementsJson = arguments.Required("--requirements-json");
+        var progress = CommandProgress(arguments, "eval-stage-prerequisites");
         arguments.EnsureConsumed();
 
         var node = System.Text.Json.Nodes.JsonNode.Parse(requirementsJson) as System.Text.Json.Nodes.JsonObject
             ?? throw new ArgumentException("--requirements-json must be a JSON object.");
-        var staged = await EvalPrerequisites.InitializeAsync(node, runRoot, candidateName, root, cancellationToken).ConfigureAwait(false);
-        Console.Out.WriteLine((staged ?? new System.Text.Json.Nodes.JsonObject()).ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = false }));
-        return 0;
+        return await ObserveAsync(progress, candidateName, "staging prerequisites", async () =>
+        {
+            var staged = await EvalPrerequisites.InitializeAsync(node, runRoot, candidateName, root, cancellationToken).ConfigureAwait(false);
+            Console.Out.WriteLine((staged ?? new System.Text.Json.Nodes.JsonObject()).ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = false }));
+            return 0;
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The stderr writer of one whole command, mirrored into an atomic progress snapshot: <c>--progress-file</c>, or
+    /// <c>&lt;temp&gt;/agentic-tooling/progress/&lt;command&gt;-&lt;pid&gt;.json</c>, which a host finds by the process id it started.
+    /// </summary>
+    private static ProgressWriter CommandProgress(ArgumentReader arguments, string operation)
+    {
+        var requested = arguments.Optional("--progress-file");
+        var quiet = arguments.Flag("--quiet");
+        var noHeartbeat = arguments.Flag("--no-heartbeat");
+        var path = Path.GetFullPath(requested
+            ?? Path.Combine(Path.GetTempPath(), "agentic-tooling", "progress", $"{operation}-{Environment.ProcessId}.json"));
+        if (Directory.Exists(path) || (File.Exists(path) && !IsProgressSnapshot(path)))
+        {
+            throw new ArgumentException($"--progress-file '{path}' exists and is not a progress snapshot; choose a separate path.");
+        }
+
+        var progress = new ProgressWriter(Console.Error, operation, quiet, !noHeartbeat, ProgressWriter.DefaultHeartbeatInterval);
+        return progress.MirrorTo(new ProgressFile(path, operation, progress.HeartbeatInterval, progress.Warning));
+
+        static bool IsProgressSnapshot(string file)
+        {
+            try
+            {
+                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (stream.Length == 0)
+                {
+                    return true;
+                }
+
+                using var document = System.Text.Json.JsonDocument.Parse(stream);
+                return document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && document.RootElement.TryGetProperty("schema", out var schema)
+                    && schema.ValueKind == System.Text.Json.JsonValueKind.String
+                    && schema.GetString() == ProgressFile.Schema;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            {
+                return false;
+            }
+        }
+    }
+
+    /// <summary>Reports one whole command that has no reporting of its own: start, timed heartbeats and a terminal state.</summary>
+    private static async Task<int> ObserveAsync(ProgressWriter progress, string scope, string activity, Func<Task<int>> body, CancellationToken cancellationToken)
+    {
+        progress.Start(scope);
+        using var heartbeatStop = new CancellationTokenSource();
+        var heartbeat = progress.HeartbeatUntilCancelledAsync(() => activity, heartbeatStop.Token);
+        try
+        {
+            var exitCode = await body().ConfigureAwait(false);
+            if (exitCode == 0)
+            {
+                progress.Complete($"{activity} finished");
+            }
+            else
+            {
+                progress.Failed($"{activity} failed (exit {exitCode})");
+            }
+
+            return exitCode;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            progress.Failed($"{activity} failed: {exception.Message}");
+            throw;
+        }
+        finally
+        {
+            await heartbeatStop.CancelAsync().ConfigureAwait(false);
+            await heartbeat.ConfigureAwait(false);
+            progress.EndIfUnfinished(cancellationToken);
+        }
     }
 
     private static MeasureOptions ParseMeasure(string[] args)

@@ -6,9 +6,9 @@ namespace Agentic.Tooling.Validation;
 
 internal static class CiSuiteCommand
 {
-    public static async Task<int> RunAsync(string root, string name, TextWriter output, string? summaryPath, CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(string root, string name, TextWriter output, string? summaryPath, CancellationToken cancellationToken, ProgressWriter? progress = null)
     {
-        var progress = new ProgressWriter(output, "run-ci-suite", quiet: false, heartbeats: true, ProgressWriter.DefaultHeartbeatInterval);
+        progress ??= new ProgressWriter(output, "run-ci-suite", quiet: false, heartbeats: true, ProgressWriter.DefaultHeartbeatInterval);
         progress.Start(name);
         using var heartbeatStop = new CancellationTokenSource();
         var heartbeat = progress.HeartbeatUntilCancelledAsync(() => $"running {name}", heartbeatStop.Token);
@@ -65,6 +65,7 @@ internal static class CiSuiteCommand
         {
             await heartbeatStop.CancelAsync().ConfigureAwait(false);
             await heartbeat.ConfigureAwait(false);
+            progress.EndIfUnfinished(cancellationToken);
         }
     }
 }

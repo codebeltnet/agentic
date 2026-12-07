@@ -10,9 +10,9 @@ internal static class RepositoryValidation
     private const string WorktreesSkill = "skills/git-worktree-merge";
     private static readonly TimeSpan BuildTimeout = TimeSpan.FromMinutes(5);
 
-    public static async Task<int> RunAsync(string root, string suite, string? gitRef, TextWriter output, TextWriter diagnostics, CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(string root, string suite, string? gitRef, TextWriter output, TextWriter diagnostics, CancellationToken cancellationToken, ProgressWriter? progress = null)
     {
-        var progress = new ProgressWriter(diagnostics, "validate-repository", quiet: false, heartbeats: true, ProgressWriter.DefaultHeartbeatInterval);
+        progress ??= new ProgressWriter(diagnostics, "validate-repository", quiet: false, heartbeats: true, ProgressWriter.DefaultHeartbeatInterval);
         progress.Start(string.IsNullOrWhiteSpace(gitRef) ? suite : $"{suite} ({gitRef})");
         using var heartbeatStop = new CancellationTokenSource();
         var heartbeat = progress.HeartbeatUntilCancelledAsync(() => $"running {suite}", heartbeatStop.Token);
@@ -112,6 +112,7 @@ internal static class RepositoryValidation
         {
             await heartbeatStop.CancelAsync().ConfigureAwait(false);
             await heartbeat.ConfigureAwait(false);
+            progress.EndIfUnfinished(cancellationToken);
         }
     }
 

@@ -928,22 +928,26 @@ Add-ValidationResult -Results $results -Name 'Skill evaluation prepares portable
 
         # Claude Code has no model-free listing command: discovery presents the reference catalog, accepts an explicit
         # well-formed full id verbatim, and rejects moving aliases instead of resolving them to another model.
+        # Discovery prints its JSON on stdout and its progress on stderr; merged output keeps diagnostics for failures.
+        function ConvertFrom-StdoutJson([object[]]$Output) {
+            return [string]::Join([Environment]::NewLine, @($Output | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { [string]$_ })) | ConvertFrom-Json
+        }
         $claudeReferencePath = Join-Path $repoRoot 'scripts/eval-runners/claude/reference.json'
         $claudeReference = [System.IO.File]::ReadAllText($claudeReferencePath, $utf8NoBom) | ConvertFrom-Json
         $claudeCatalogOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'claude' -CatalogPath $claudeReferencePath 2>&1
         if ($LASTEXITCODE -ne 0) { throw "Claude Code discovery failed: $($claudeCatalogOutput -join [Environment]::NewLine)" }
-        $claudeCatalog = ($claudeCatalogOutput -join [Environment]::NewLine) | ConvertFrom-Json
+        $claudeCatalog = ConvertFrom-StdoutJson $claudeCatalogOutput
         if ($claudeCatalog.runner -ne 'claude' -or $claudeCatalog.models.id -cnotcontains $claudeReference.model) {
             throw "Claude Code discovery must include the configured reference model '$($claudeReference.model)' in its catalog."
         }
         $claudeExplicitOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'claude' -CatalogPath $claudeReferencePath -RequireModel 'claude-sonnet-4-6' 2>&1
-        if ($LASTEXITCODE -ne 0 -or @(([string]::Join([Environment]::NewLine, @($claudeExplicitOutput)) | ConvertFrom-Json).models | Where-Object { $_.id -eq 'claude-sonnet-4-6' }).Count -ne 1) { throw 'Claude Code discovery must preserve an explicit well-formed model id verbatim.' }
+        if ($LASTEXITCODE -ne 0 -or @((ConvertFrom-StdoutJson $claudeExplicitOutput).models | Where-Object { $_.id -eq 'claude-sonnet-4-6' }).Count -ne 1) { throw 'Claude Code discovery must preserve an explicit well-formed model id verbatim.' }
         $claudeAliasOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'claude' -CatalogPath $claudeReferencePath -RequireModel 'opus' 2>&1
         if ($LASTEXITCODE -eq 0 -or ($claudeAliasOutput -join ' ') -notmatch 'not a full Claude model id') { throw 'Claude Code discovery must reject a moving alias instead of substituting a model.' }
 
         $codexDiscovery = (& pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'codex' -CatalogPath $catalogPath 2>&1)
         if ($LASTEXITCODE -ne 0) { throw "Get-HarnessModels.ps1 failed for Codex fixture: $($codexDiscovery -join [Environment]::NewLine)" }
-        $codexModels = ($codexDiscovery -join [Environment]::NewLine) | ConvertFrom-Json
+        $codexModels = ConvertFrom-StdoutJson $codexDiscovery
         $codexIds = @($codexModels.models | ForEach-Object { [string]$_.id })
         if ([string]$codexModels.policy -ne 'all' -or $codexIds.Count -ne $expectedSelectors.Count -or @($expectedSelectors | Where-Object { $codexIds -notcontains $_ }).Count -gt 0) {
             throw 'Codex discovery must retain its all-model behavior and return every fixture selector.'
@@ -951,7 +955,7 @@ Add-ValidationResult -Results $results -Name 'Skill evaluation prepares portable
 
         $discoveryOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'opencode' -CatalogPath $catalogPath 2>&1
         if ($LASTEXITCODE -ne 0) { throw "Get-HarnessModels.ps1 failed for OpenCode: $($discoveryOutput -join [Environment]::NewLine)" }
-        $discovery = ($discoveryOutput -join [Environment]::NewLine) | ConvertFrom-Json
+        $discovery = ConvertFrom-StdoutJson $discoveryOutput
         $ids = @($discovery.models | ForEach-Object { [string]$_.id })
         if ([string]$discovery.policy -ne 'all' -or $ids.Count -ne $expectedSelectors.Count -or @($expectedSelectors | Where-Object { $ids -notcontains $_ }).Count -gt 0) {
             throw 'OpenCode discovery must return every free, paid, and unknown-availability fixture selector.'
@@ -980,7 +984,7 @@ Add-ValidationResult -Results $results -Name 'Skill evaluation prepares portable
         if ($LASTEXITCODE -ne 0) {
             throw "OpenCode discovery must allow a catalog with no free models: $($paidOnlyOutput -join [Environment]::NewLine)"
         }
-        $paidOnly = ($paidOnlyOutput -join [Environment]::NewLine) | ConvertFrom-Json
+        $paidOnly = ConvertFrom-StdoutJson $paidOnlyOutput
         if ([string]$paidOnly.policy -ne 'all' -or @($paidOnly.models).Count -ne 2) {
             throw 'OpenCode discovery must not require a free model or filter paid/unknown models.'
         }
@@ -1025,7 +1029,7 @@ if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'v2')) {
 
             $liveDiscoveryOutput = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner 'opencode' 2>&1
             if ($LASTEXITCODE -ne 0) { throw "OpenCode fake CLI discovery failed: $($liveDiscoveryOutput -join [Environment]::NewLine)" }
-            $liveDiscovery = ($liveDiscoveryOutput -join [Environment]::NewLine) | ConvertFrom-Json
+            $liveDiscovery = ConvertFrom-StdoutJson $liveDiscoveryOutput
             $liveIds = @($liveDiscovery.models | ForEach-Object { [string]$_.id })
             if ([string]$liveDiscovery.policy -ne 'all' -or @('provider-free/free-model', 'provider-paid/Paid.Model', 'provider-unknown/Unknown_Model' | Where-Object { $liveIds -notcontains $_ }).Count -gt 0) {
                 throw 'OpenCode fake CLI discovery must return all providers and availability classes.'
@@ -1044,7 +1048,7 @@ if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'v2')) {
             [IO.File]::WriteAllText((Join-Path $fakeOpenCodeDirectory 'v2'), '')
             $v2Output = & pwsh -NoProfile -NonInteractive -File $modelDiscoveryPath -Runner opencode -RequireModel 'opencode/free-model#high' 2>&1
             if ($LASTEXITCODE -ne 0) { throw "OpenCode v2 fake CLI discovery failed: $($v2Output -join [Environment]::NewLine)" }
-            $v2Catalog = ($v2Output -join [Environment]::NewLine) | ConvertFrom-Json
+            $v2Catalog = ConvertFrom-StdoutJson $v2Output
             $availability = @{}
             foreach ($model in $v2Catalog.models) { $availability[[string]$model.id] = [string]$model.availability }
             if ($availability['opencode/free-model#high'] -ne 'free' -or $availability['provider/Paid.Model'] -ne 'paid' -or $availability['provider/Unlisted_Model'] -ne 'unknown') {
