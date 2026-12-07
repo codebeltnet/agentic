@@ -15,6 +15,36 @@ namespace Agentic.Tooling.Evals;
 /// </summary>
 internal static partial class EvalPrerequisites
 {
+    private static readonly TimeSpan DownloadTimeout = TimeSpan.FromSeconds(120);
+
+    /// <summary>Downloads <paramref name="url"/> to <paramref name="destination"/> within one deadline covering the headers and the body.</summary>
+    internal static async Task DownloadAsync(HttpClient http, string url, string destination, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(timeout);
+        try
+        {
+            using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            var bytes = await response.Content.ReadAsByteArrayAsync(deadline.Token).ConfigureAwait(false);
+            await File.WriteAllBytesAsync(destination, bytes, deadline.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException ex) when (deadline.IsCancellationRequested)
+        {
+            throw new InvalidOperationException(
+                $"Infrastructure blocked: download {url} did not finish within {timeout.TotalSeconds:0.#} seconds. Verify the tool and any declared public source on the preparation host.", ex);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(
+                $"Infrastructure blocked: download {url} failed ({ex.Message}). Verify the tool and any declared public source on the preparation host.", ex);
+        }
+    }
+
     public static void AssertPublicHttpsSource(string? source)
     {
         if (string.IsNullOrWhiteSpace(source)
@@ -89,7 +119,8 @@ internal static partial class EvalPrerequisites
         if (requirements["downloads"] is JsonArray downloadEntries)
         {
             using var handler = new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All };
-            using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(120) };
+            // The deadline covers the whole download: HttpClient.Timeout stops at the headers with ResponseHeadersRead.
+            using var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
             http.DefaultRequestHeaders.UserAgent.ParseAdd("codebeltnet-agentic-eval-prep/1.0");
 
             foreach (var node in downloadEntries)
@@ -112,22 +143,7 @@ internal static partial class EvalPrerequisites
                 }
 
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                try
-                {
-                    using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-                    response.EnsureSuccessStatusCode();
-                    var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-                    await File.WriteAllBytesAsync(destination, bytes, cancellationToken).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    throw new InvalidOperationException(
-                        $"Infrastructure blocked: download {url} failed ({ex.Message}). Verify the tool and any declared public source on the preparation host.", ex);
-                }
+                await DownloadAsync(http, url, destination, DownloadTimeout, cancellationToken).ConfigureAwait(false);
 
                 if (!string.Equals(EvalPaths.FileSha256Hex(destination), sha, StringComparison.OrdinalIgnoreCase))
                 {

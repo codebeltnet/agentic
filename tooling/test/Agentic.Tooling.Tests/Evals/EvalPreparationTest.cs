@@ -107,6 +107,39 @@ public sealed class EvalPreparationTest(ITestOutputHelper output) : Test(output)
     }
 
     [Fact]
+    public async Task EvalPrerequisites_DownloadShouldFailWhenTheBodyStallsAfterTheHeaders()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        using var release = new CancellationTokenSource();
+        var server = Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync(ct);
+            var stream = client.GetStream();
+            var request = new byte[4096];
+            _ = await stream.ReadAsync(request, ct);
+            var headers = "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nContent-Type: application/octet-stream\r\n\r\npartial"u8.ToArray();
+            await stream.WriteAsync(headers, ct);
+            await stream.FlushAsync(ct);
+            try { await Task.Delay(Timeout.Infinite, release.Token); } catch (OperationCanceledException) { }
+        }, ct);
+
+        using var temp = new TempDirectory();
+        using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            EvalPrerequisites.DownloadAsync(http, $"http://127.0.0.1:{port}/tool.zip", temp.File("tool.zip"), TimeSpan.FromMilliseconds(500), ct));
+        await release.CancelAsync();
+        await server;
+
+        Assert.Contains("did not finish within", error.Message, StringComparison.Ordinal);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"The stalled download was not bounded: {watch.Elapsed}");
+        Assert.False(File.Exists(temp.File("tool.zip")));
+    }
+
+    [Fact]
     public async Task EvalPrerequisites_ShouldValidateHttpsAndStageRestoreProbe()
     {
         var ct = TestContext.Current.CancellationToken;
