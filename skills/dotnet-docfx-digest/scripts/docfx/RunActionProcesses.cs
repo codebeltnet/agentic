@@ -650,6 +650,13 @@ internal sealed class RunActionSampleTools(
                 throw new InvalidOperationException($"sample-tools.cs build exited {build.ExitCode}.");
             }
 
+            // Output built just now under the verified private base directory carries the umask's group bits.
+            foreach (var built in Directory.EnumerateFiles(staging, "sample-tools.*", SearchOption.AllDirectories)
+                .Where(path => Regex.IsMatch(path, @"[\\/]bin[\\/]")))
+            {
+                PrivateCacheDirectory.RestrictBuiltOutputWrites(built, baseDir);
+            }
+
             try
             {
                 Directory.Move(staging, cacheRoot);

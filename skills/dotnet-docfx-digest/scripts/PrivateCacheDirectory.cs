@@ -219,6 +219,38 @@ internal static class PrivateCacheDirectory
         return !handle.IsInvalid && GetFileInformationByHandle(handle, out var information) ? information.NumberOfLinks : 0;
     }
 
+    /// <summary>
+    /// Removes group and other write permission from <paramref name="path"/> and every directory between it and
+    /// <paramref name="verifiedRoot"/>, for output the current user has just built under that private root, so the
+    /// private-tree checks do not depend on the umask MSBuild ran with. It only removes permissions, never follows a
+    /// link and changes nothing on Windows; callers still verify the tree afterwards.
+    /// </summary>
+    public static void RestrictBuiltOutputWrites(string path, string verifiedRoot)
+    {
+        if (OperatingSystem.IsWindows() || !IsPathInsideDirectory(path, verifiedRoot))
+        {
+            return;
+        }
+
+        var current = NormalizeDirectoryPath(verifiedRoot);
+        var relative = Path.GetRelativePath(current, NormalizeDirectoryPath(path));
+        foreach (var segment in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, segment);
+            if (!Path.Exists(current) || new FileInfo(current).LinkTarget is not null)
+            {
+                return;
+            }
+
+            var mode = File.GetUnixFileMode(current);
+            var restricted = mode & ~(UnixFileMode.GroupWrite | UnixFileMode.OtherWrite);
+            if (restricted != mode)
+            {
+                File.SetUnixFileMode(current, restricted);
+            }
+        }
+    }
+
     private static string NormalizeDirectoryPath(string path)
     {
         var full = Path.GetFullPath(path);

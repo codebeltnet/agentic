@@ -115,6 +115,8 @@ internal static class FileBasedAppBuild
 
         var assembly = IsAssembly(targetPath, name, artifacts) ? targetPath!
             : throw new FileBasedAppBuildException($"dotnet build {fullSource} reported no runnable '{name}.dll' inside '{artifacts}' (TargetPath: '{targetPath}').");
+        PrivateCacheDirectory.RestrictBuiltOutputWrites(assembly, root);
+        PrivateCacheDirectory.RestrictBuiltOutputWrites(Path.Combine(Path.GetDirectoryName(assembly)!, name + ".runtimeconfig.json"), root);
         if (!await IsVerifiedBuiltAssemblyAsync(assembly, name, artifacts, root, cancellationToken).ConfigureAwait(false))
         {
             throw new InvalidOperationException($"Built file-based app assembly failed ownership, ACL, or symlink checks: {assembly}");
