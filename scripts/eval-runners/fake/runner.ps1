@@ -14,13 +14,22 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$entryPoint = Join-Path $PSScriptRoot '../eval-runner.cs'
 $runnerArguments = @('runner', 'fake', $Command)
 foreach ($name in @('Run', 'Profile', 'Scenario')) {
     if ($PSBoundParameters.ContainsKey($name)) {
         $runnerArguments += @("--$($name.ToLowerInvariant())", $PSBoundParameters[$name])
     }
 }
+
+# A prepared package ships eval-runner.cs prebuilt under cli/, so the runner starts
+# without the SDK. The source tree has no build and runs the file-based app.
+$assembly = Join-Path $PSScriptRoot '../cli/eval-runner.dll'
+if (Test-Path -LiteralPath $assembly -PathType Leaf) {
+    dotnet $assembly @runnerArguments
+    exit $LASTEXITCODE
+}
+
+$entryPoint = Join-Path $PSScriptRoot '../eval-runner.cs'
 
 # A package descriptor can be probed without a user profile. The SDK still
 # needs NuGet's Windows paths and a writable home on a cold build.

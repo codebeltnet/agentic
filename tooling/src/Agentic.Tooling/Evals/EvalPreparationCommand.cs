@@ -51,6 +51,22 @@ internal static partial class EvalPreparationCommand
     private const string ReportToolRelativePath = "tools/generate-eval-report.ps1";
     private const string SkillCreatorToolRelativePath = "tools/skill-creator";
     private const string EvalRunnerToolRelativePath = "tools/eval-runners";
+    private const string EvalRunnerCliDirectory = "cli";
+    private static readonly TimeSpan EvalRunnerBuildTimeout = TimeSpan.FromMinutes(5);
+
+    private const string EvalRunnerRuntimeConfig = """
+        {
+          "runtimeOptions": {
+            "tfm": "net10.0",
+            "rollForward": "Major",
+            "framework": {
+              "name": "Microsoft.NETCore.App",
+              "version": "10.0.0"
+            }
+          }
+        }
+
+        """;
 
     internal static readonly string[] SkillCreatorEvalFiles =
     [
@@ -463,6 +479,7 @@ internal static partial class EvalPreparationCommand
         var skillCreatorSource = ResolveSkillCreatorSourcePath(repoRoot, options.SkillCreatorPath);
         CopySkillCreatorEvalTools(iterationDirectory, skillCreatorSource);
         var copiedRunnerTools = CopyEvalRunnerTools(repoRoot, iterationDirectory);
+        await StageEvalRunnerAssemblyAsync(repoRoot, copiedRunnerTools, cancellationToken).ConfigureAwait(false);
         var runnerToolsIntegrity = EvalPaths.GetPackageTreeIntegrity(copiedRunnerTools);
         var runnerToolsIntegrityJson = new JsonObject
         {
@@ -1955,6 +1972,36 @@ internal static partial class EvalPreparationCommand
         return destinationRoot;
     }
 
+    /// <summary>
+    /// Ships <c>eval-runner.cs</c> prebuilt in <c>cli/</c>, so package scripts start it with <c>dotnet</c> instead of
+    /// building their own copy: the SDK caches a file-based app by path, and every package is a new path. One build of
+    /// the repository source serves every package. The runtime configuration is written here because the SDK's copy
+    /// records the absolute path of the source on this machine.
+    /// </summary>
+    private static async Task StageEvalRunnerAssemblyAsync(string repoRoot, string runnerToolsDirectory, CancellationToken cancellationToken)
+    {
+        var source = Path.Combine(repoRoot, "scripts", "eval-runners", "eval-runner.cs");
+        var output = new StringBuilder();
+        var gate = new Lock();
+        string assembly;
+        try
+        {
+            assembly = await FileBasedAppBuild.BuildAsync(
+                source,
+                line => { lock (gate) output.AppendLine(line); },
+                EvalRunnerBuildTimeout,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (FileBasedAppBuildException ex)
+        {
+            throw new InvalidOperationException($"{ex.Message} {output}".TrimEnd(), ex);
+        }
+
+        var cli = Directory.CreateDirectory(Path.Combine(runnerToolsDirectory, EvalRunnerCliDirectory)).FullName;
+        File.Copy(assembly, Path.Combine(cli, "eval-runner.dll"), overwrite: true);
+        await File.WriteAllTextAsync(Path.Combine(cli, "eval-runner.runtimeconfig.json"), EvalRunnerRuntimeConfig, cancellationToken).ConfigureAwait(false);
+    }
+
     private static void AssertPackageRunnerToolsIntegrity(string iterationDirectory, JsonObject manifest)
     {
         var declared = manifest["runner_tools_integrity"] as JsonObject;
@@ -1985,23 +2032,11 @@ internal static partial class EvalPreparationCommand
     {
         var runnerToolsRel = manifest["runner_tools"]?.GetValue<string>() ?? string.Empty;
         var runnerToolsDir = EvalPaths.ResolveContainedPath(iterationDirectory, runnerToolsRel, "runner_tools", "Directory");
-        var resolverPath = Path.Combine(runnerToolsDir, "resolve-runner.ps1");
-        if (!File.Exists(resolverPath))
-        {
-            throw new InvalidOperationException($"Package-local Eval Runner resolver is missing at '{resolverPath}'.");
-        }
-
-        var probeEnv = EvalProbeEnvironment.CreateProbeEnvironment();
-        var resolveResult = await RunPwshProbeAsync(["-NoProfile", "-NonInteractive", "-File", resolverPath, expectedRunner], runnerToolsDir, probeEnv, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
-        if (resolveResult.ExitCode != 0)
-        {
-            throw new InvalidOperationException($"Package-local resolution of runner '{expectedRunner}' failed: {resolveResult.Stdout} {resolveResult.Stderr}");
-        }
-
-        var resolution = JsonNode.Parse(resolveResult.Stdout)?.AsObject()
-            ?? throw new InvalidOperationException($"Selected runner '{expectedRunner}' resolver returned invalid JSON.");
+        var resolution = RunnerResolver.Resolve(expectedRunner, runnerToolsDir);
         var runnerRel = resolution["path"]?.GetValue<string>() ?? string.Empty;
         var runnerPath = EvalPaths.ResolveContainedPath(runnerToolsDir, runnerRel, "resolved runner path", "File");
+
+        var probeEnv = EvalProbeEnvironment.CreateProbeEnvironment();
 
         var describeResult = await RunPwshProbeAsync(["-NoProfile", "-NonInteractive", "-File", runnerPath, "describe"], runnerToolsDir, probeEnv, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
         if (describeResult.ExitCode != 0)

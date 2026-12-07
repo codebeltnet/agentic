@@ -4,11 +4,13 @@
 #:property PublishAot=false
 #:property Nullable=enable
 #:property ImplicitUsings=enable
+#:property DebugType=none
 #:include windows-owned-process.cs
 #:include eval-readiness.cs
 #:include src/EvalSchemas.cs
 #:include src/EvalPaths.cs
 #:include src/RunnerContracts.cs
+#:include src/RunnerResolver.cs
 #:include src/FakeRunner.cs
 
 using System.Text.Json.Nodes;
@@ -18,7 +20,11 @@ return EvalRunnerCli.Run(args);
 
 internal static class EvalRunnerCli
 {
-    private const string Usage = "Usage: eval-runner runner fake <describe|preflight|execute> [--run <path>] [--profile <path>] [--scenario <name>]";
+    private const string Usage = """
+        Usage:
+          eval-runner resolve <runner> --root <eval-runner-tools-directory>
+          eval-runner runner fake <describe|preflight|execute> [--run <path>] [--profile <path>] [--scenario <name>]
+        """;
 
     public static int Run(string[] args)
     {
@@ -30,14 +36,28 @@ internal static class EvalRunnerCli
                 return 0;
             }
 
-            return args[0] == "runner"
-                ? RunRunner(args[1..])
-                : FailProtocol($"Unsupported eval-runner subcommand '{args[0]}'.");
+            return args[0] switch
+            {
+                "resolve" => Resolve(args[1..]),
+                "runner" => RunRunner(args[1..]),
+                _ => FailProtocol($"Unsupported eval-runner subcommand '{args[0]}'."),
+            };
         }
         catch (Exception ex)
         {
             return FailProtocol(ex.Message);
         }
+    }
+
+    private static int Resolve(string[] args)
+    {
+        if (args.Length != 3 || args[1] is not ("--root" or "-Root"))
+        {
+            return FailProtocol(Usage);
+        }
+
+        WriteJson(RunnerResolver.Resolve(args[0], Path.GetFullPath(args[2])), indented: false);
+        return 0;
     }
 
     private static int RunRunner(string[] args)
@@ -101,8 +121,8 @@ internal static class EvalRunnerCli
         }
     }
 
-    private static void WriteJson(JsonObject value) =>
-        Console.Out.WriteLine(value.ToJsonString(EvalPaths.PrettyJson));
+    private static void WriteJson(JsonObject value, bool indented = true) =>
+        Console.Out.WriteLine(indented ? value.ToJsonString(EvalPaths.PrettyJson) : value.ToJsonString());
 
     private static int FailProtocol(string message)
     {
