@@ -255,6 +255,21 @@ public sealed class EvalPreparationTest(ITestOutputHelper output) : Test(output)
         Assert.Equal("codex", manifest.RootElement.GetProperty("execution_selection").GetProperty("runner").GetString());
         Assert.Equal("gpt-6-luna", manifest.RootElement.GetProperty("execution_selection").GetProperty("model").GetString());
 
+        // The package ships eval-runner.cs prebuilt, and its runtime configuration carries no path of this machine.
+        var runnerTools = Path.Combine(iterationDir, "tools", "eval-runners");
+        var cli = Path.Combine(runnerTools, "cli", "eval-runner.dll");
+        var runtimeConfig = await File.ReadAllTextAsync(Path.Combine(runnerTools, "cli", "eval-runner.runtimeconfig.json"), ct);
+        Assert.DoesNotContain("EntryPointFilePath", runtimeConfig, StringComparison.Ordinal);
+        Assert.DoesNotContain(RepoRoot, runtimeConfig, StringComparison.OrdinalIgnoreCase);
+        var resolved = await SkillScript.RunAsync("dotnet", [cli, "resolve", "codex", "--root", runnerTools], temp.Path, null, ct);
+        Assert.True(resolved.ExitCode == 0, resolved.Stderr);
+        var resolution = JsonNode.Parse(resolved.Stdout)!.AsObject();
+        Assert.Equal("codex/runner.ps1", resolution["path"]!.GetValue<string>());
+        var refused = await SkillScript.RunAsync("dotnet", [cli, "resolve", "../codex", "--root", runnerTools], temp.Path, null, ct);
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Equal(string.Empty, refused.Stdout);
+        Assert.Contains("is not a safe package-local runner name", refused.Stderr, StringComparison.Ordinal);
+
         // Collect on unrun package must fail closed and write only diagnostic comparison.md
         stdout = new StringWriter();
         stderr = new StringWriter();
