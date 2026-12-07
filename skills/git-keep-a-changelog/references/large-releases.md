@@ -14,7 +14,7 @@ Write plain files; no tool or schema is required:
 | File | Holds |
 |---|---|
 | `scope.json` | The scope resolver's stdout, verbatim. |
-| `pending.txt` | Only when pending changes are included: `git status --porcelain=v2 --untracked-files=all`, then the `git hash-object --stdin` of `git diff --binary <head_commit>` and the `git hash-object` of each included untracked file. |
+| `pending.txt` | Only when pending changes are included: the approved selection (`all`, or the Step 3 `Custom` narrowing such as `staged only`) and the selected paths, one per line, then `git status --porcelain=v2 --untracked-files=all`, the `git hash-object --stdin` of `git diff --binary <head_commit>`, and the `git hash-object` of each included untracked file. |
 | `paths.txt` | The Step 4a inventory, one path per line (`M`). |
 | `entities.json` | The batched entity resolver result. |
 | `commits.txt` | `git rev-list --reverse <history_range>` (`N`), each line marked once read. |
@@ -26,7 +26,7 @@ Update `progress.md` after each completed batch, so an interruption loses at mos
 
 ## Reuse only matching evidence
 
-Always run `resolve-release-scope.cs` first; a checkpoint never replaces it. Reuse a checkpoint only when `merge_base`, `head_commit`, `history_range`, `diff_range`, `release_state`, and the pending-change record all match the current run exactly. Then resume at the first incomplete phase or batch in `progress.md` and keep its classifications, ledger rows, and verified bullets. On any mismatch, start a new checkpoint: evidence from another scope is not evidence for this one. An earlier report, an earlier `CHANGELOG.md` edit, or a conversation summary is never a checkpoint.
+Always run `resolve-release-scope.cs` first; a checkpoint never replaces it. Reuse a checkpoint only when `merge_base`, `head_commit`, `history_range`, `diff_range`, `release_state`, and the pending-change record, including the approved selection and its selected paths, all match the current run exactly. Then resume at the first incomplete phase or batch in `progress.md` and keep its classifications, ledger rows, and verified bullets. On any mismatch, start a new checkpoint: evidence from another scope is not evidence for this one. An earlier report, an earlier `CHANGELOG.md` edit, or a conversation summary is never a checkpoint.
 
 ## Process in bounded batches
 
