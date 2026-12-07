@@ -115,6 +115,31 @@ public sealed class CommandProgressTest(ITestOutputHelper output) : Test(output)
         Assert.Equal("keep", File.ReadAllText(temp.File("foreign.json")));
     }
 
+    [Theory]
+    [InlineData("prepare-evals", "out/iteration-1/manifest.json")]
+    [InlineData("prepare-evals", "repo/.bot/demo-workspace/progress.json")]
+    [InlineData("eval-stage-prerequisites", "run/progress.json")]
+    public async Task Cli_ShouldRefuseAProgressFileInsideTheCommandOutputBeforeWritingAnything(string command, string progressFile)
+    {
+        using var temp = new TempDirectory();
+        Directory.CreateDirectory(temp.File("repo"));
+        var tool = Path.Combine(AppContext.BaseDirectory, "agentic-tooling.dll");
+        var progress = temp.File(progressFile);
+        string[] arguments = command == "prepare-evals"
+            ? [tool, command, "--repository-root", temp.File("repo"), "--skill", "demo", "--iteration", "1", "--force",
+                .. progressFile.StartsWith("out/", StringComparison.Ordinal) ? ["--output-root", temp.File("out")] : Array.Empty<string>(),
+                "--progress-file", progress]
+            : [tool, command, "--repository-root", temp.File("repo"), "--run-root", temp.File("run"), "--candidate-name", "demo",
+                "--requirements-json", "{}", "--progress-file", progress];
+
+        var result = await SkillScript.RunAsync("dotnet", arguments, temp.Path, null, TestContext.Current.CancellationToken);
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("where " + command + " writes its output", result.Stderr, StringComparison.Ordinal);
+        Assert.False(File.Exists(progress), "A progress snapshot was written inside the command output.");
+        Assert.False(Directory.Exists(Path.GetDirectoryName(progress)), "The progress file created a directory inside the command output.");
+    }
+
     // A read that meets the atomic replace can be refused or find no file for an instant, so readers retry (K7).
     private static string State(string path, out JsonElement root)
     {

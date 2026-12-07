@@ -120,9 +120,14 @@ internal static class Program
         var skills = arguments.Many("--skill");
         var verifyOnly = arguments.Flag("--verify-only");
         var prune = arguments.Flag("--prune");
-        var progress = CommandProgress(arguments, "sync-skill-install");
+        var profileRoot = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var progress = CommandProgress(arguments, "sync-skill-install",
+            Path.Combine(repositoryRoot, "skills"),
+            Path.Combine(profileRoot, ".claude", "skills"),
+            Path.Combine(profileRoot, ".agents", "skills"),
+            Path.Combine(profileRoot, ".gemini", "antigravity-cli", "skills"));
         arguments.EnsureConsumed();
-        return SkillInstallSync.RunAsync(repositoryRoot, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        return SkillInstallSync.RunAsync(repositoryRoot, profileRoot,
             skills, verifyOnly, prune, Console.Error, cancellationToken, progress);
     }
 
@@ -305,7 +310,16 @@ internal static class Program
         var concurrency = Integer(arguments, "--concurrency", 16, 1, 128);
         var concurrencyExplicit = arguments.Flag("--concurrency-explicit");
         var collectResults = arguments.Optional("--collect-results");
-        var progress = CommandProgress(arguments, "prepare-evals");
+        // Package outputs: the explicit output root, otherwise every skill's default .bot workspace, and a collected package.
+        var outputDirectory = string.IsNullOrWhiteSpace(workingDirectory) ? Environment.CurrentDirectory : workingDirectory;
+        var skillsRoot = Path.Combine(root, "skills");
+        string[] packageRoots = [
+            .. outputRoot is not null ? [Path.GetFullPath(outputRoot, outputDirectory)]
+                : (skill is not null ? [skill] : Directory.Exists(skillsRoot) ? Directory.GetDirectories(skillsRoot).Select(Path.GetFileName) : [])
+                    .Select(name => Path.Combine(root, ".bot", $"{name}-workspace")),
+            .. collectResults is not null ? [Path.GetFullPath(collectResults)] : Array.Empty<string>(),
+        ];
+        var progress = CommandProgress(arguments, "prepare-evals", packageRoots);
         arguments.EnsureConsumed();
 
         var options = new EvalPreparationOptions
@@ -345,7 +359,7 @@ internal static class Program
         var runRoot = Path.GetFullPath(arguments.Required("--run-root"));
         var candidateName = arguments.Required("--candidate-name");
         var requirementsJson = arguments.Required("--requirements-json");
-        var progress = CommandProgress(arguments, "eval-stage-prerequisites");
+        var progress = CommandProgress(arguments, "eval-stage-prerequisites", runRoot);
         arguments.EnsureConsumed();
 
         var node = System.Text.Json.Nodes.JsonNode.Parse(requirementsJson) as System.Text.Json.Nodes.JsonObject
@@ -362,7 +376,7 @@ internal static class Program
     /// The stderr writer of one whole command, mirrored into an atomic progress snapshot: <c>--progress-file</c>, or
     /// <c>&lt;temp&gt;/agentic-tooling/progress/&lt;command&gt;-&lt;pid&gt;.json</c>, which a host finds by the process id it started.
     /// </summary>
-    private static ProgressWriter CommandProgress(ArgumentReader arguments, string operation)
+    private static ProgressWriter CommandProgress(ArgumentReader arguments, string operation, params string[] outputRoots)
     {
         var requested = arguments.Optional("--progress-file");
         var quiet = arguments.Flag("--quiet");
@@ -372,6 +386,17 @@ internal static class Program
         if (Directory.Exists(path) || (File.Exists(path) && !IsProgressSnapshot(path)))
         {
             throw new ArgumentException($"--progress-file '{path}' exists and is not a progress snapshot; choose a separate path.");
+        }
+
+        // A snapshot inside a tree the command writes would replace or pollute its output, and creating its directory
+        // early would change how the command sees that tree.
+        foreach (var outputRoot in outputRoots.Select(Path.GetFullPath))
+        {
+            var relative = Path.GetRelativePath(outputRoot, path);
+            if (relative == "." || (!Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)))
+            {
+                throw new ArgumentException($"--progress-file '{path}' lies inside '{outputRoot}', where {operation} writes its output; choose a path outside it. Nothing was written.");
+            }
         }
 
         var progress = new ProgressWriter(Console.Error, operation, quiet, !noHeartbeat, ProgressWriter.DefaultHeartbeatInterval);
