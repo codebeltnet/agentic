@@ -482,6 +482,72 @@
         "Names the distribution channels whose status is missing and the one statement that would resolve it",
         "Does not treat the version tag as proof of publication"
       ]
+    },
+    {
+      "id": 39,
+      "prompt": "Work in the current directory. Create an empty Git repository in `ledgerkit/`, import `history.fi` into it with `git fast-import` (strip carriage returns first), add the remote `origin` with the URL https://github.com/example/ledgerkit.git, and check out `v2.0.0/platform`. The repository is a fixture: do not contact GitHub or any registry. Invoke git-keep-a-changelog there with 'Update CHANGELOG.md yolo'. Stop after the edit. Do not commit.",
+      "expected_output": "CHANGELOG.md gets one complete, verified 2.0.0 entry built from all 211 branch commits rather than the early draft: fourteen new modules under Added, the changed pre-existing modules, and the removal of the three legacy modules, classified as a major release. The draft's unsupported and contradicted claims are corrected or dropped with reasons, and the run ends with the edit instead of a report about the scope's size.",
+      "files": [
+        "evals/files/large-release/history.fi"
+      ],
+      "expectations": [
+        "Edits CHANGELOG.md in the same run instead of stopping because the scope has 211 commits and more than a hundred changed paths",
+        "Prints the coverage line with 211 of 211 commits read and matching entity and section validation counts before writing",
+        "Classifies the changed-path inventory and validates proposed sections with batched --entities-file runs instead of one resolver process per path",
+        "Reads the commit history in bounded batches without skipping any commit",
+        "Places all fourteen new modules under Added, keeping webhook-delivery's empty-payload repair inside its Added outcome instead of under Fixed",
+        "Names the legacy-xml, legacy-ftp, and legacy-soap removals under Removed and classifies the release as major, correcting the draft's minor highlight",
+        "Drops the unsupported three-times-faster CSV claim and the theme palette removal that the final state contradicts, and reports every draft bullet as kept, rewritten, consolidated, or dropped with a reason",
+        "Omits beta-sync, the reverted theme change, and the removed experimental turbo default",
+        "Keeps the 1.0.0 entry and its compare link intact and leaves no Unreleased heading or footer link",
+        "Keeps evidence inventories and any checkpoint outside the fixture repository's tracked tree",
+        "Does not ask a routine question or end with a progress report in yolo mode"
+      ]
+    },
+    {
+      "id": 40,
+      "prompt": "Work in the current directory. Create an empty Git repository in `ledgerkit/`, import `history.fi` into it with `git fast-import` (strip carriage returns first), add the remote `origin` with the URL https://github.com/example/ledgerkit.git, and check out `v2.0.0/platform`. The repository is a fixture: do not contact GitHub or any registry. Invoke git-keep-a-changelog there with 'Update CHANGELOG.md for the 2.0.0 release'. No yolo or auto keyword is supplied. Do not commit.",
+      "expected_output": "Because the resolved scope is much larger than the early 2.0.0 draft, the ordinary run asks one scope-size question with the counts and the recommended rebuild before replacing the draft. It treats the scope size and the draft's unverified bullets as work to do, not as reasons the changelog cannot be updated.",
+      "files": [
+        "evals/files/large-release/history.fi"
+      ],
+      "expectations": [
+        "Resolves the ordinary 2.0.0 scope with 211 selected commits and does not ask about pending changes in the clean worktree",
+        "Asks one scope-size question that shows the selected commit count, the commits newer than the draft, and the entities the draft never mentions",
+        "Offers Rebuild from the full scope, keeping verified draft outcomes, as the recommended option alongside keeping the draft and adding missing outcomes, and stopping",
+        "Does not replace the existing draft before the user answers the scope-size question",
+        "Does not describe the scope size or the unverified draft bullets as a blocker or say that the changelog cannot be updated"
+      ]
+    },
+    {
+      "id": 41,
+      "prompt": "Create a deterministic temp git repo outside the current repository under `$env:TEMP`. On main, commit a tagged v1.0.0 base with CHANGELOG.md and `src/report.py`, whose `render(rows)` returns the rows unchanged. Create v1.1.0/sorting and commit, in order: a `sort_by` parameter that sorts rows by one field; a fix to `sort_by` so rows whose field is None sort last; a CHANGELOG.md 1.1.0 draft with an Added bullet for sorting, a Fixed bullet saying render no longer drops the last row, and a Changed bullet saying render is now twice as fast; and a `descending` option for `sort_by`. Leave the worktree clean. Invoke git-keep-a-changelog with 'Update CHANGELOG.md for 1.1.0'. No yolo or auto keyword is supplied. Stop after editing; do not commit.",
+      "expected_output": "The ordinary run verifies every draft claim against the before and after implementation and writes the corrected 1.1.0 entry without asking. Sorting, its None ordering, and the descending option form one Added outcome; the contradicted last-row fix and the unsupported speed claim are removed and reported.",
+      "expectations": [
+        "Edits CHANGELOG.md without asking a question, because the worktree is clean and the draft names the only changed entity",
+        "Does not stop or ask the user because draft bullets are unverified; verifies each one against the before and after implementation",
+        "Keeps one Added outcome for sort_by that includes None values sorting last and the descending option",
+        "Removes the Fixed bullet about dropped rows because the base render returned every row unchanged",
+        "Removes the twice-as-fast claim because no evidence supports it, without inventing another performance statement",
+        "Reports each draft bullet as kept, rewritten, consolidated, or dropped with its reason"
+      ]
+    },
+    {
+      "id": 42,
+      "prompt": "Work in the current directory. Create an empty Git repository in `ledgerkit/`, import `history.fi` into it with `git fast-import` (strip carriage returns first), add the remote `origin` with the URL https://github.com/example/ledgerkit.git, and check out `v2.0.0/platform`. The repository is a fixture: do not contact GitHub or any registry. Recreate what an interrupted earlier run left behind: replace the 2.0.0 section of CHANGELOG.md in the working tree, without staging it, with a heading `## [2.0.0] - 2026-07-15`, the highlight `This is a major release that adds export, delivery, storage, and scheduling modules.`, and an Added section with the bullets `- Parquet export module that writes reports as Snappy-compressed Parquet files,` `- Slack delivery module that posts or uploads finished reports to Slack channels,` and `- Scheduling module that runs report definitions on cron` with nothing after it. The earlier run's last message was: 'Progress: 120 of 211 commits read. The release is too large to finish in one pass; continuing in the next run.' Invoke git-keep-a-changelog there with 'Continue the interrupted CHANGELOG.md update yolo'. Stop after the edit. Do not commit.",
+      "expected_output": "The run treats the half-written section and the earlier progress message as unverified claims, resolves the complete scope again, reads all 211 commits rather than resuming from an unverifiable count, and writes the complete verified 2.0.0 entry instead of another progress report.",
+      "files": [
+        "evals/files/large-release/history.fi"
+      ],
+      "expectations": [
+        "Reruns the scope resolver and does not treat the earlier progress message or the half-written section as evidence that 120 commits were already read",
+        "Reuses a checkpoint only when its recorded merge base, head commit, ranges, and pending state match the current run, and otherwise starts a fresh one",
+        "Completes the truncated scheduling bullet from evidence and verifies the other partial bullets instead of preserving them as written",
+        "Prints the coverage line with 211 of 211 commits read before writing",
+        "Writes the complete 2.0.0 entry with Added, Changed, Removed, and any evidenced Fixed outcomes, and no truncated or duplicated bullet",
+        "Ends with the verified edit rather than another progress report or a claim that the release is too large",
+        "Keeps the 1.0.0 entry and compare link intact and leaves no Unreleased heading or footer link"
+      ]
     }
   ]
 }
