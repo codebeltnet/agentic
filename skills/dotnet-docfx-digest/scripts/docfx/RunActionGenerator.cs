@@ -441,6 +441,16 @@ internal sealed partial class DocfxRunActionGenerator
             return $"--progress-file '{full}' points to a directory. Choose a separate --progress-file path; nothing was written.";
         }
 
+        // The generator creates these files when they are missing, so the existing-file check below cannot protect them.
+        var fileName = Path.GetFileName(full);
+        foreach (var output in new[] { DocfxRunActionDeliverables.ManifestFileName, DocfxRunActionDeliverables.MaterializerFileName, "run-actions.js", "main.js" })
+        {
+            if (string.Equals(fileName, output, comparison))
+            {
+                return $"--progress-file '{full}' uses the name of the run-action output '{output}'. Choose a separate --progress-file path; nothing was written.";
+            }
+        }
+
         foreach (var (flag, target) in new[] { ("--docfx", o.Docfx), ("--settings", o.Settings), ("--engine-path", o.EnginePath) })
         {
             if (!string.IsNullOrWhiteSpace(target) && string.Equals(full, NormalizeOptionPath(target), comparison))

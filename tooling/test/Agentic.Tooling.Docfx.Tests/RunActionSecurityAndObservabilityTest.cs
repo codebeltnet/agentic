@@ -257,6 +257,23 @@ public sealed class RunActionSecurityAndObservabilityTest(ITestOutputHelper outp
         Assert.Equal(3, badExit);
         Assert.Equal("keep-me", File.ReadAllText(foreignFile));
 
+        // Outputs the generator creates on first generation are rejected before any snapshot exists.
+        foreach (var outputName in new[] { "run-actions.manifest.json", "BuildRunActions.ps1", "run-actions.js", "main.js" })
+        {
+            var outputPath = temp.Combine(outputName);
+            int outputExit;
+            using (DocfxOutput.Capture(new StringWriter(), new StringWriter()))
+            {
+                outputExit = DocfxRunActionGenerator.Run(
+                    [DocfxRunActionGenerator.ModeFlag, "--repo-root", temp.Path, "--run-action-plan", "--progress-file", outputPath],
+                    slowInventoryHost,
+                    TestContext.Current.CancellationToken);
+            }
+
+            Assert.Equal(3, outputExit);
+            Assert.False(File.Exists(outputPath), $"A progress snapshot was written over the run-action output '{outputName}'.");
+        }
+
         // Pre-cancelled token records terminal cancelled state.
         var cancelledProgress = temp.Combine("cancelled-progress.json");
         using var cancelledCts = new CancellationTokenSource();
