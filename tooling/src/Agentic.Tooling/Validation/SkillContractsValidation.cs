@@ -68,6 +68,24 @@ internal static partial class SkillContractsValidation
                 ("tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs", "ProgressFile.cs"),
                 ("tooling/src/Agentic.Tooling/Execution/PrivateCacheDirectory.cs", "PrivateCacheDirectory.cs"),
             ], cancellationToken)).ConfigureAwait(false);
+        await checkAsync("eval-runners vendored runtime helpers stay in sync",
+            async () =>
+            {
+                foreach (var (canonical, name) in new[]
+                         {
+                             ("tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs", "ExecutableResolver.cs"),
+                             ("tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs", "ProgressFile.cs"),
+                             ("tooling/src/Agentic.Tooling/Execution/PrivateCacheDirectory.cs", "PrivateCacheDirectory.cs"),
+                         })
+                {
+                    var expected = (await source.ReadTextAsync(canonical, cancellationToken).ConfigureAwait(false)).Replace("\r\n", "\n", StringComparison.Ordinal);
+                    var actual = (await source.ReadTextAsync($"scripts/eval-runners/{name}", cancellationToken).ConfigureAwait(false)).Replace("\r\n", "\n", StringComparison.Ordinal);
+                    if (!string.Equals(expected, actual, StringComparison.Ordinal))
+                    {
+                        throw new InvalidOperationException($"scripts/eval-runners/{name} drifted from canonical {canonical}.");
+                    }
+                }
+            }).ConfigureAwait(false);
         await checkAsync("dotnet-benchmark skill validator and .NET harness detector pass",
             () => ValidateDotnetBenchmarkRunnerAsync(source, batchResults, cancellationToken)).ConfigureAwait(false);
         await checkAsync("dotnet-benchmark enforces valid, proportionate experiments and preserves honest comparison semantics",
