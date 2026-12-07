@@ -7,8 +7,9 @@
   <ItemGroup>
     <!-- Reuse the established suspended-start Windows Job Object implementation instead of a second copy. -->
     <Compile Include="../../../scripts/eval-runners/windows-owned-process.cs" Link="Execution/windows-owned-process.cs" />
-    <!-- Prepared eval packages compile this file themselves, so its source stays with the eval runners. -->
+    <!-- Prepared eval packages compile these files themselves, so their source stays with the eval runners. -->
     <Compile Include="../../../scripts/eval-runners/eval-readiness.cs" Link="Readiness/eval-readiness.cs" />
+    <Compile Include="../../../scripts/eval-runners/src/**/*.cs" Link="Evals/Package/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Agentic.Tooling.Tests" />

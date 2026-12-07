@@ -35,7 +35,6 @@ internal static class ToolingLanguagePolicy
         // Evaluation preparation, reporting, and runner infrastructure (Wave 4 rounds a-e)
         "scripts/Get-HarnessModels.ps1",
         "scripts/generate-eval-report.ps1",
-        "scripts/prepare-eval-prerequisites.ps1",
         "scripts/prepare-skill-evals.ps1",
         "scripts/eval-runners/apply-eval-grading.ps1",
         "scripts/eval-runners/bridge-execution-result.ps1",

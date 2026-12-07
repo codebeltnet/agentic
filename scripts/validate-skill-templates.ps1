@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Ref,
     [switch]$Full,
     [switch]$MetadataOnly,
@@ -748,7 +748,7 @@ Add-ValidationResult -Results $results -Name 'Skill evaluation prepares portable
     $readme = Get-FileText -RepoRoot $repoRoot -RelativePath 'README.md' -GitRef $Ref
     $contributing = Get-FileText -RepoRoot $repoRoot -RelativePath 'CONTRIBUTING.md' -GitRef $Ref
     $runnerReadme = Get-FileText -RepoRoot $repoRoot -RelativePath 'scripts/eval-runners/README.md' -GitRef $Ref
-    $prepare = Get-FileText -RepoRoot $repoRoot -RelativePath 'scripts/prepare-skill-evals.ps1' -GitRef $Ref
+    $prepare = Get-FileText -RepoRoot $repoRoot -RelativePath 'tooling/src/Agentic.Tooling/Evals/EvalPreparationCommand.cs' -GitRef $Ref
     $liveSkill = Get-FileText -RepoRoot $repoRoot -RelativePath 'skills/skill-evaluations/SKILL.md' -GitRef $Ref
 
     Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle '## Portable Eval Handoff'
@@ -808,11 +808,11 @@ Add-ValidationResult -Results $results -Name 'Skill evaluation prepares portable
         Assert-NotContains -Name $document.Name -Content $document.Content -Needle ('OpenCode is ' + 'free-only')
         Assert-NotContains -Name $document.Name -Content $document.Content -Needle ('opencode models ' + 'opencode --verbose')
     }
-    Assert-Contains -Name 'scripts/prepare-skill-evals.ps1' -Content $prepare -Needle 'Eval packages inside this repository must live under .bot/.'
-    Assert-Contains -Name 'scripts/prepare-skill-evals.ps1' -Content $prepare -Needle 'git does not ignore it'
+    Assert-Contains -Name 'tooling/src/Agentic.Tooling/Evals/EvalPreparationCommand.cs' -Content $prepare -Needle 'Eval packages inside this repository must live under .bot/.'
+    Assert-Contains -Name 'tooling/src/Agentic.Tooling/Evals/EvalPreparationCommand.cs' -Content $prepare -Needle 'git does not ignore it'
     Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle '`.bot/<skill-name>-workspace/` — the default.'
     Assert-Contains -Name 'AGENTS.md' -Content $agents -Needle 'Anywhere else inside the repository is forbidden'
-    Assert-Contains -Name 'scripts/prepare-skill-evals.ps1' -Content $prepare -Needle 'It did not run them, and nothing here will.'
+    Assert-Contains -Name 'tooling/src/Agentic.Tooling/Evals/EvalPreparationCommand.cs' -Content $prepare -Needle 'It did not run them, and nothing here will.'
 
     if (-not [string]::IsNullOrWhiteSpace($Ref)) {
         return

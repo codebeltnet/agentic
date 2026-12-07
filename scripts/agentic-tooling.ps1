@@ -29,7 +29,8 @@ function Resolve-AgenticToolingAssembly {
                 Where-Object { [System.IO.Path]::GetRelativePath($projectDirectory, $_.FullName) -notmatch '^(bin|obj)[\\/]' }) +
             @(Get-ChildItem -LiteralPath $tooling -File -Force |
                 Where-Object { $_.Name -match '^(Directory\.(Build|Packages)\.(props|targets)|global\.json|nuget\.config)$' }) +
-            @(Get-Item -LiteralPath (Join-Path $PSScriptRoot 'eval-runners/windows-owned-process.cs'), (Join-Path $PSScriptRoot 'eval-runners/eval-readiness.cs'))
+            @(Get-Item -LiteralPath (Join-Path $PSScriptRoot 'eval-runners/windows-owned-process.cs'), (Join-Path $PSScriptRoot 'eval-runners/eval-readiness.cs')) +
+            @(if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'eval-runners/src') -PathType Container) { Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'eval-runners/src') -Recurse -File -Force } else { @() })
         $lines = [System.Collections.Generic.List[string]]::new()
         foreach ($file in @($inputs | Sort-Object { [System.IO.Path]::GetRelativePath($tooling, $_.FullName) } -Culture '')) {
             $lines.Add(('{0} {1}' -f ([System.IO.Path]::GetRelativePath($tooling, $file.FullName) -replace '\\', '/'), (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash))

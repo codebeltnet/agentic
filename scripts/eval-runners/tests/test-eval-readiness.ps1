@@ -74,7 +74,9 @@ try {
     # SourceRoot + deterministic-build probe and exercise `dotnet build`, not only restore.
     $dotnetCommand = Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($null -ne $dotnetCommand) {
-        . (Join-Path $PSScriptRoot '../../prepare-eval-prerequisites.ps1')
+        . (Join-Path $PSScriptRoot '../../agentic-tooling.ps1')
+        $toolingAssembly = Resolve-AgenticToolingAssembly -Quiet
+        $repoRootForTooling = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
         function Write-Utf8File {
             param([string]$Path, [string]$Content)
             $dir = Split-Path -Parent $Path
@@ -86,10 +88,13 @@ try {
         $buildRepo = Join-Path $buildRoot 'repo'
         $buildHome = Join-Path $buildRoot 'home'
         New-Item -ItemType Directory -Path $buildRepo, $buildHome -Force | Out-Null
-        $staged = Initialize-EvalPrerequisites -Requirements ([pscustomobject]@{
+        $requirementsJson = ([pscustomobject]@{
             executables = @('dotnet')
             restore = [pscustomobject]@{ framework = "net$targetMajor.0"; packages = @() }
-        }) -RunRoot $buildRoot -CandidateName 'readiness-test'
+        } | ConvertTo-Json -Depth 10 -Compress)
+        $stagedRaw = & $dotnetCommand.Source $toolingAssembly eval-stage-prerequisites --repository-root $repoRootForTooling --run-root $buildRoot --candidate-name 'readiness-test' --requirements-json $requirementsJson
+        if ($LASTEXITCODE -ne 0) { throw "eval-stage-prerequisites failed (exit $LASTEXITCODE): $($stagedRaw -join ' ')" }
+        $staged = ($stagedRaw -join [Environment]::NewLine) | ConvertFrom-Json
         $probeIds = @($staged.probes | ForEach-Object { $_.id })
         Assert-ReadyTest (($probeIds -contains 'nuget-restore') -and ($probeIds -contains 'dotnet-build')) 'Restore prerequisites must emit both nuget-restore and dotnet-build readiness probes.'
         # Use an empty offline source list so deterministic validation never depends on network access.

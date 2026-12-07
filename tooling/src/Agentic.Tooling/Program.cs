@@ -29,6 +29,8 @@ internal static class Program
           agentic-tooling validate-scaffold-mtp --repository-root <dir> [--scope <All|App|Library>]
           agentic-tooling run-template-regressions --repository-root <dir>
           agentic-tooling eval-models --repository-root <dir> [--runner <claude|codex|opencode>] [--catalog-path <file>] [--require-model <id>] [--refresh]
+          agentic-tooling prepare-evals --repository-root <dir> [--working-directory <dir>] (--skill <name> | --changed | --collect-results <dir>) [options]
+          agentic-tooling eval-stage-prerequisites --repository-root <dir> --run-root <dir> --candidate-name <name> --requirements-json <json>
 
         measure     Runs workloads sequentially and records one JSON line per run (runs.jsonl), per-run logs and environment.json.
                     Progress and heartbeats go to stderr and to a progress file (default <out>/progress.json); stdout receives only the runs.jsonl path.
@@ -83,6 +85,8 @@ internal static class Program
                 "validate-scaffold-mtp" => await ValidateScaffoldMtpAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "run-template-regressions" => await RunTemplateRegressionsAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "eval-models" => await EvalModelsAsync(args[1..], cancellation.Token).ConfigureAwait(false),
+                "prepare-evals" => await PrepareEvalsAsync(args[1..], cancellation.Token).ConfigureAwait(false),
+                "eval-stage-prerequisites" => await EvalStagePrerequisitesAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "--help" or "-h" or null => Help(0),
                 _ => Help(2),
             };
@@ -252,6 +256,90 @@ internal static class Program
         arguments.EnsureConsumed();
         var options = new HarnessModelsOptions(runner, catalogPath, requireModel, refresh, root);
         return HarnessModelsCommand.RunAsync(options, Console.Out, Console.Error, cancellationToken);
+    }
+
+    private static Task<int> PrepareEvalsAsync(string[] args, CancellationToken cancellationToken)
+    {
+        var arguments = new ArgumentReader(args);
+        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        var workingDirectory = arguments.Optional("--working-directory");
+        var skill = arguments.Optional("--skill");
+        var evalValues = arguments.Many("--eval")
+            .Select(text => int.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var id)
+                ? id
+                : throw new ArgumentException($"--eval must be an integer (got '{text}')."))
+            .ToArray();
+        int? iteration = arguments.Optional("--iteration") is { } iterText
+            ? int.TryParse(iterText, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var iterVal)
+                ? iterVal
+                : throw new ArgumentException($"--iteration must be an integer (got '{iterText}').")
+            : null;
+        var changed = arguments.Flag("--changed");
+        var baseRef = arguments.Optional("--base");
+        var outputRoot = arguments.Optional("--output-root");
+        var maxInlineBytes = Integer(arguments, "--max-inline-bytes", 120000, 0, int.MaxValue);
+        var skillExposure = arguments.Optional("--skill-exposure") ?? "entrypoint";
+        if (skillExposure is not ("entrypoint" or "full-inline"))
+        {
+            throw new ArgumentException("--skill-exposure must be 'entrypoint' or 'full-inline'.");
+        }
+
+        var force = arguments.Flag("--force");
+        var runner = arguments.Optional("--runner");
+        var model = arguments.Optional("--model");
+        var codebeltReference = arguments.Flag("--codebelt-reference");
+        var modelCatalogPath = arguments.Optional("--model-catalog-path");
+        var reasoningEffort = arguments.Optional("--reasoning-effort");
+        var configurationProfile = arguments.Optional("--configuration-profile") ?? "isolated-default";
+        var toolProfile = arguments.Optional("--tool-profile") ?? "default";
+        var timeoutSeconds = Integer(arguments, "--timeout-seconds", 900, 1, 86400);
+        var concurrency = Integer(arguments, "--concurrency", 16, 1, 128);
+        var concurrencyExplicit = arguments.Flag("--concurrency-explicit");
+        var collectResults = arguments.Optional("--collect-results");
+        arguments.EnsureConsumed();
+
+        var options = new EvalPreparationOptions
+        {
+            RepositoryRoot = root,
+            WorkingDirectory = workingDirectory,
+            Skill = skill,
+            Evals = evalValues,
+            Iteration = iteration,
+            Changed = changed,
+            BaseRef = baseRef,
+            OutputRoot = outputRoot,
+            MaxInlineBytes = maxInlineBytes,
+            SkillExposure = skillExposure,
+            Force = force,
+            Runner = runner,
+            Model = model,
+            CodebeltReference = codebeltReference,
+            ModelCatalogPath = modelCatalogPath,
+            ReasoningEffort = reasoningEffort,
+            ConfigurationProfile = configurationProfile,
+            ToolProfile = toolProfile,
+            TimeoutSeconds = timeoutSeconds,
+            Concurrency = concurrency,
+            ConcurrencyExplicit = concurrencyExplicit,
+            CollectResults = collectResults,
+        };
+        return EvalPreparationCommand.RunAsync(options, Console.Out, Console.Error, cancellationToken);
+    }
+
+    private static async Task<int> EvalStagePrerequisitesAsync(string[] args, CancellationToken cancellationToken)
+    {
+        var arguments = new ArgumentReader(args);
+        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        var runRoot = Path.GetFullPath(arguments.Required("--run-root"));
+        var candidateName = arguments.Required("--candidate-name");
+        var requirementsJson = arguments.Required("--requirements-json");
+        arguments.EnsureConsumed();
+
+        var node = System.Text.Json.Nodes.JsonNode.Parse(requirementsJson) as System.Text.Json.Nodes.JsonObject
+            ?? throw new ArgumentException("--requirements-json must be a JSON object.");
+        var staged = await EvalPrerequisites.InitializeAsync(node, runRoot, candidateName, root, cancellationToken).ConfigureAwait(false);
+        Console.Out.WriteLine((staged ?? new System.Text.Json.Nodes.JsonObject()).ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = false }));
+        return 0;
     }
 
     private static MeasureOptions ParseMeasure(string[] args)
