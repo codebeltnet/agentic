@@ -17,6 +17,8 @@ $runnerRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 . (Join-Path $runnerRoot 'orchestration.ps1')
 . (Join-Path $runnerRoot 'fanout-process.ps1')
 . (Join-Path $runnerRoot 'package-integrity.ps1')
+# Build eval-runner.cs once and export it (AGENTS.md: file-based apps), so staged package copies reuse it.
+[void](Resolve-EvalRunnerCliAssembly)
 
 function Assert-True {
     param([bool]$Condition, [string]$Message)
@@ -556,6 +558,7 @@ try {
     foreach ($toolItem in @(Get-ChildItem -LiteralPath $runnerRoot -Force | Where-Object { $_.Name -ne 'tests' })) {
         Copy-Item -LiteralPath $toolItem.FullName -Destination $fanoutTools -Recurse -Force
     }
+    Install-EvalRunnerCliAssembly -RunnerToolsDirectory $fanoutTools
     $fixtureRunnerDirectory = Join-Path $fanoutTools 'fixture'
     New-Item -ItemType Directory -Path $fixtureRunnerDirectory -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $runnerRoot 'tests\fixtures\runner-owned-fixture.ps1') -Destination (Join-Path $fixtureRunnerDirectory 'runner.ps1') -Force

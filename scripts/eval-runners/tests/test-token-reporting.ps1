@@ -5,6 +5,8 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $runnerRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $runnerRoot 'runner-common.ps1')
+# Build eval-runner.cs once and export it (AGENTS.md: file-based apps), so staged package copies reuse it.
+[void](Resolve-EvalRunnerCliAssembly)
 
 function Import-TestFunction {
     param([string]$Path, [string[]]$Names)

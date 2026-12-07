@@ -26,6 +26,8 @@ $repositoryRoot = (Resolve-Path (Join-Path $runnerRoot '..')).Path
 . (Join-Path $runnerRoot 'execution-freeze.ps1')
 . (Join-Path $runnerRoot 'package-integrity.ps1')
 . (Join-Path $runnerRoot 'fanout-process.ps1')
+# Build eval-runner.cs once and export it (AGENTS.md: file-based apps), so staged package copies reuse it.
+[void](Resolve-EvalRunnerCliAssembly)
 
 function Assert-True {
     param([bool]$Condition, [string]$Message)
@@ -396,6 +398,7 @@ try {
     foreach ($item in @(Get-ChildItem -LiteralPath $runnerRoot -Force)) {
         Copy-Item -LiteralPath $item.FullName -Destination $packageTools -Recurse -Force
     }
+    Install-EvalRunnerCliAssembly -RunnerToolsDirectory $packageTools
     $fixtureDirectory = Join-Path $packageTools 'fixture'
     New-Item -ItemType Directory -Path $fixtureDirectory -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $runnerRoot 'tests/fixtures/runner-owned-fixture.ps1') -Destination (Join-Path $fixtureDirectory 'runner.ps1') -Force

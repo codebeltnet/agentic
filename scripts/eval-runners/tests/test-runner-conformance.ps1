@@ -23,6 +23,8 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 . (Join-Path $runnerRoot 'manifest-paths.ps1')
 . (Join-Path $runnerRoot 'execution-freeze.ps1')
 . (Join-Path $runnerRoot 'package-integrity.ps1')
+# Build eval-runner.cs once and export it (AGENTS.md: file-based apps), so staged package copies reuse it.
+[void](Resolve-EvalRunnerCliAssembly)
 . (Join-Path $PSScriptRoot 'fixtures/readiness-cases.ps1')
 
 function Assert-True {
@@ -2222,11 +2224,8 @@ try {
     $withoutPromptText = [System.IO.File]::ReadAllText((Join-Path $without.Root 'prompt.md'), [System.Text.UTF8Encoding]::new($false))
     Assert-True (-not $withoutPromptText.Contains('candidate')) 'candidate control-plane identity is not added to the baseline prompt'
     $fakePath = Join-Path $runnerRoot 'fake\runner.ps1'
-    # Build eval-runner.cs once (AGENTS.md: file-based apps) instead of evaluating it on every fake runner call.
-    . (Join-Path $repoRoot 'scripts/agentic-tooling.ps1')
-    $fakeToolingAssembly = Resolve-AgenticToolingAssembly -Quiet
-    $script:FakeRunnerAssembly = @(& dotnet $fakeToolingAssembly build-file-app --source (Join-Path $runnerRoot 'eval-runner.cs'))[-1]
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $script:FakeRunnerAssembly -PathType Leaf)) { throw 'Building eval-runner.cs for the fake runner cases failed.' }
+    # The eval runner built once at startup serves the fake runner cases instead of evaluating eval-runner.cs per call.
+    $script:FakeRunnerAssembly = Resolve-EvalRunnerCliAssembly
 
     $descriptor = Invoke-Fake -FakePath $fakePath -Command describe -Run $with.Path -Profile $profilePath -ThroughWrapper
     [void](Assert-RunnerDescriptor -Descriptor $descriptor)
@@ -2479,9 +2478,6 @@ try {
         })
     }
     Write-TestJson -Path (Join-Path $iteration 'manifest.json') -Value $oneArmManifest
-    $oneArmManifestObject = Read-RunnerJson -Path (Join-Path $iteration 'manifest.json')
-    $oneArmRecords = @(Get-ManifestRunRecords -IterationDirectory $iteration -Manifest $oneArmManifestObject)
-    $oneArmProfile = Resolve-ExecutionProfile -ProfilePath $profilePath
     $oneArmStatePath = Join-Path $iteration 'orchestration-state.json'
     $oneArmState = [ordered]@{
         schema = 'codebeltnet/agentic/eval-orchestration-state/1'
@@ -2604,9 +2600,8 @@ try {
     Assert-True ($LASTEXITCODE -ne 0) 'legacy summary-shaped worker output is rejected by the native recording boundary'
     Assert-True (([string]::Join(' ', @($legacyOutput))) -match 'eval-native-worker-result/1') 'legacy summary rejection identifies the required native envelope'
 
-    $oneArmFreeze = New-ExecutionFreezeDocument -IterationDirectory $iteration -Manifest $oneArmManifestObject -Records $oneArmRecords -Profile $oneArmProfile
-    $oneArmFreezePath = Write-ExecutionFreezeDocument -IterationDirectory $iteration -Freeze $oneArmFreeze
-    $oneArmState.execution_freeze = [ordered]@{ schema = (Get-RunnerSchemaNames).ExecutionFreeze; path = 'execution-freeze.json'; sha256 = Get-Sha256HexFromFile -Path $oneArmFreezePath }
+    $oneArmFreeze = Write-ExecutionFreeze -IterationDirectory $iteration
+    $oneArmState.execution_freeze = [ordered]@{ schema = $oneArmFreeze.schema; path = $oneArmFreeze.path; sha256 = $oneArmFreeze.sha256 }
     Write-TestJson -Path $oneArmStatePath -Value $oneArmState
 
     Write-TestJson -Path $rawPath -Value $bridgeResult
@@ -2649,6 +2644,7 @@ try {
     foreach ($toolItem in @(Get-ChildItem -LiteralPath $runnerRoot -Force | Where-Object { $_.Name -ne 'tests' })) {
         Copy-Item -LiteralPath $toolItem.FullName -Destination $manifestPackageTools -Recurse -Force
     }
+    Install-EvalRunnerCliAssembly -RunnerToolsDirectory $manifestPackageTools
     $manifestWith = New-TestRun -IterationDirectory $manifestPackage -Configuration with_skill -EvalName 'manifest-path-regression'
     $manifestWithout = New-TestRun -IterationDirectory $manifestPackage -Configuration without_skill -EvalName 'manifest-path-regression'
     $manifestMetadataPath = Join-Path $manifestEval 'eval-metadata.json'
@@ -2758,11 +2754,8 @@ try {
         execution_freeze = $null
     }
     Write-TestJson -Path $manifestStatePath -Value $manifestState
-    $manifestRecords = @(Get-ManifestRunRecords -IterationDirectory $manifestPackage -Manifest $manifestObject)
-    $manifestProfileData = Resolve-ExecutionProfile -ProfilePath $parallelProfilePath
-    $manifestFreeze = New-ExecutionFreezeDocument -IterationDirectory $manifestPackage -Manifest $manifestObject -Records $manifestRecords -Profile $manifestProfileData
-    $manifestFreezePath = Write-ExecutionFreezeDocument -IterationDirectory $manifestPackage -Freeze $manifestFreeze
-    $manifestState.execution_freeze = [ordered]@{ schema = (Get-RunnerSchemaNames).ExecutionFreeze; path = 'execution-freeze.json'; sha256 = Get-Sha256HexFromFile -Path $manifestFreezePath }
+    $manifestFreeze = Write-ExecutionFreeze -IterationDirectory $manifestPackage
+    $manifestState.execution_freeze = [ordered]@{ schema = $manifestFreeze.schema; path = $manifestFreeze.path; sha256 = $manifestFreeze.sha256 }
     Write-TestJson -Path $manifestStatePath -Value $manifestState
 
     $shadowPath = Join-Path $manifestEval 'results\with_skill.result.json'

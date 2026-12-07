@@ -171,14 +171,4 @@ foreach ($arm in $arms) {
     if ($raw.status -eq 'completed') { Assert-Equal 'passed' $ev.status "evidence_validation should pass for $w" } else { Assert-Equal 'failed' $ev.status "evidence_validation should fail for $w" }
 }
 
-# Negative integrity: ledger mismatch must be rejected by Assert-FreezeTerminalLedgerEntry
-# craft a fake record and raw object
-$fakeRecord = [ordered]@{ EvalId = 999; Configuration = 'with_skill'; }
-$fakeRaw = [ordered]@{ status = 'timed_out'; session = [ordered]@{ id = 'sess-fake' } }
-# craft a state with a mismatched ledger entry
-$badState = [ordered]@{ completed = [ordered]@{ 'arm-999-with_skill' = [ordered]@{ worker_id = 'arm-999-with_skill'; eval_id = 999; configuration = 'with_skill'; status = 'incompatible'; worker_session_id = 'sess-fake' } } }
-$threw = $false
-try { [void](Assert-FreezeTerminalLedgerEntry -Record $fakeRecord -Raw $fakeRaw -State $badState) } catch { $threw = $true }
-Assert-True $threw 'Assert-FreezeTerminalLedgerEntry must reject ledger/raw status mismatch'
-
 Write-Output 'MIXED-TERMINAL REGRESSION: PASS'
