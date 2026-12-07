@@ -213,15 +213,10 @@ internal static class PrivateCacheDirectory
             return 1;
         }
 
-        try
-        {
-            using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            return GetFileInformationByHandle(handle, out var information) ? information.NumberOfLinks : 0;
-        }
-        catch
-        {
-            return 0;
-        }
+        // Attribute access only: unlike read access it does not conflict with a holder that opened the file with
+        // FileShare.None, such as a build lock another process is holding while this one waits.
+        using var handle = CreateFileW(path, FileReadAttributes, FileShareAll, IntPtr.Zero, OpenExisting, FileFlagOpenReparsePoint, IntPtr.Zero);
+        return !handle.IsInvalid && GetFileInformationByHandle(handle, out var information) ? information.NumberOfLinks : 0;
     }
 
     private static string NormalizeDirectoryPath(string path)
@@ -459,6 +454,14 @@ internal static class PrivateCacheDirectory
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetFileInformationByHandle(SafeFileHandle file, out ByHandleFileInformation information);
+
+    private const uint FileReadAttributes = 0x80;
+    private const uint FileShareAll = 0x7;
+    private const uint OpenExisting = 3;
+    private const uint FileFlagOpenReparsePoint = 0x00200000;
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern SafeFileHandle CreateFileW(string fileName, uint desiredAccess, uint shareMode, IntPtr securityAttributes, uint creationDisposition, uint flagsAndAttributes, IntPtr templateFile);
 
     [DllImport("libc", EntryPoint = "geteuid")]
     private static extern uint PosixGetEuid();
