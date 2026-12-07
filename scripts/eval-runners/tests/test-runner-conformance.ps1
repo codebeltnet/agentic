@@ -1996,12 +1996,20 @@ function Invoke-Fake {
         [string]$Command,
         [string]$RunPath,
         [string]$ProfilePath,
-        [string]$Scenario = ''
+        [string]$Scenario = '',
+        # Representative calls go through the package-local entry point; the others reuse the assembly built once.
+        [switch]$ThroughWrapper
     )
 
-    $arguments = @('-NoProfile', '-NonInteractive', '-File', $FakePath, $Command, '-Run', $RunPath, '-Profile', $ProfilePath)
-    if (-not [string]::IsNullOrWhiteSpace($Scenario)) { $arguments += @('-Scenario', $Scenario) }
-    $output = & pwsh @arguments
+    if ($ThroughWrapper -or [string]::IsNullOrWhiteSpace($script:FakeRunnerAssembly)) {
+        $arguments = @('-NoProfile', '-NonInteractive', '-File', $FakePath, $Command, '-Run', $RunPath, '-Profile', $ProfilePath)
+        if (-not [string]::IsNullOrWhiteSpace($Scenario)) { $arguments += @('-Scenario', $Scenario) }
+        $output = & pwsh @arguments
+    } else {
+        $arguments = @($script:FakeRunnerAssembly, 'runner', 'fake', $Command, '--run', $RunPath, '--profile', $ProfilePath)
+        if (-not [string]::IsNullOrWhiteSpace($Scenario)) { $arguments += @('--scenario', $Scenario) }
+        $output = & dotnet @arguments
+    }
     if ($LASTEXITCODE -ne 0) { throw "Fake runner '$Command' failed: $([string]::Join(' ', @($output)))" }
     $json = [string]::Join([Environment]::NewLine, @($output))
     if ([string]::IsNullOrWhiteSpace($json)) { throw "Fake runner '$Command' returned no JSON." }
@@ -2214,8 +2222,13 @@ try {
     $withoutPromptText = [System.IO.File]::ReadAllText((Join-Path $without.Root 'prompt.md'), [System.Text.UTF8Encoding]::new($false))
     Assert-True (-not $withoutPromptText.Contains('candidate')) 'candidate control-plane identity is not added to the baseline prompt'
     $fakePath = Join-Path $runnerRoot 'fake\runner.ps1'
+    # Build eval-runner.cs once (AGENTS.md: file-based apps) instead of evaluating it on every fake runner call.
+    . (Join-Path $repoRoot 'scripts/agentic-tooling.ps1')
+    $fakeToolingAssembly = Resolve-AgenticToolingAssembly -Quiet
+    $script:FakeRunnerAssembly = @(& dotnet $fakeToolingAssembly build-file-app --source (Join-Path $runnerRoot 'eval-runner.cs'))[-1]
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $script:FakeRunnerAssembly -PathType Leaf)) { throw 'Building eval-runner.cs for the fake runner cases failed.' }
 
-    $descriptor = Invoke-Fake -FakePath $fakePath -Command describe -Run $with.Path -Profile $profilePath
+    $descriptor = Invoke-Fake -FakePath $fakePath -Command describe -Run $with.Path -Profile $profilePath -ThroughWrapper
     [void](Assert-RunnerDescriptor -Descriptor $descriptor)
     Assert-Equal 'fake' $descriptor.name 'descriptor identity'
     Assert-Equal (Get-RunnerSchemaNames).Protocol $descriptor.protocol_version 'descriptor protocol'
@@ -2227,8 +2240,8 @@ try {
     Assert-Equal 'incompatible' $unsupported.status 'unsupported capability/profile must fail during preflight'
     Assert-True (@($unsupported.reasons).Count -gt 0) 'incompatible preflight must explain its reason'
 
-    $withResult = Invoke-Fake -FakePath $fakePath -Command execute -Run $with.Path -Profile $profilePath
-    $withoutResult = Invoke-Fake -FakePath $fakePath -Command execute -Run $without.Path -Profile $profilePath
+    $withResult = Invoke-Fake -FakePath $fakePath -Command execute -Run $with.Path -Profile $profilePath -ThroughWrapper
+    $withoutResult = Invoke-Fake -FakePath $fakePath -Command execute -Run $without.Path -Profile $profilePath -ThroughWrapper
     foreach ($result in @($withResult, $withoutResult)) {
         [void](Assert-ExecutionResult -Result $result)
         Assert-Equal 'completed' $result.status 'normal completion status'
