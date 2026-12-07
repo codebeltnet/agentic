@@ -406,7 +406,7 @@ The skill establishes each outcome's identity, scope, before/after state, and su
 - **Mandatory pending-worktree gate** — when a concrete release has uncommitted changes, the skill must ask a short `Yes / No / Custom` confirmation question before folding them into the changelog draft, with a `FORMS.md` definition that compatible hosts can render as native choices
 - **Trigger isolation** — yolo/auto modifies an explicit changelog request but never activates this skill for `git bot commit yolo` or another commit-execution request
 - **Scope-safe yolo/auto mode** — both keywords include staged, unstaged, and untracked work automatically without changing the committed-history boundary; omit the `[Unreleased]` heading and footer link on creation, updates, and reruns, while preserving concrete-version compare links and safely reconciling existing entries. Requires an explicit version or version-prefixed branch
-- **SemVer-aware highlight** — always writes a short release TL;DR that explicitly says `major`, `minor`, or `patch`
+- **SemVer-aware highlight** — always writes a short release TL;DR that takes `major`, `minor`, or `patch` from the version transition and states breaking changes separately from the verified evidence, so a 0.y.z minor release can contain breaking changes and a stable release whose version contradicts SemVer 2.0.0 is reported instead of relabeled
 - **Creates the file when needed** — seeds a compliant `CHANGELOG.md` if the repo does not have one yet
 - **Natural prose** — preserves human-readable line breaks without any fixed-width wrapping target
 - **Predictable bullet punctuation** — bullets end with `,` and the last bullet in each section ends with `.`
