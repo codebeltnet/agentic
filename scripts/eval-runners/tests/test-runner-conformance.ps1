@@ -2764,7 +2764,8 @@ try {
     $shadowOutput = & pwsh -NoProfile -NonInteractive -File $manifestBridgePath -IterationDirectory $manifestPackage -RequireComplete 2>&1
     $shadowExitCode = $LASTEXITCODE
     Assert-True ($shadowExitCode -ne 0) 'manifest bridge rejects an unreferenced underscore shadow result'
-    Assert-True (([string]::Join(' ', @($shadowOutput))) -match 'unreferenced result-like sibling') 'shadow rejection explains the manifest collision'
+    $shadowDiagnostic = [string]::Join(' ', @($shadowOutput))
+    Assert-True ($shadowDiagnostic -match 'unreferenced result-like sibling') "shadow rejection explains the manifest collision. Observed: $shadowDiagnostic"
     $canonicalBeforeBridge = Get-Content -LiteralPath $manifestWithResult -Raw | ConvertFrom-Json
     Assert-Equal 'unrun' $canonicalBeforeBridge.execution_status 'shadow result is never selected as the canonical result'
     Remove-Item -LiteralPath $shadowPath -Force
