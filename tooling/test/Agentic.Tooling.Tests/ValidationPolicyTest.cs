@@ -127,6 +127,30 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
     }
 
     [Theory]
+    [InlineData(null, null, false)]
+    [InlineData("skills/git-keep-a-changelog/SKILL.md", "Never infer it from the changes or change the target version.", true)]
+    [InlineData("skills/git-keep-a-changelog/references/version-classification.md", "During initial development there is no incompatibility to report", true)]
+    public async Task GitKeepAChangelogContract_ShouldRequireTheVersionClassToComeFromTheTransition(string? path, string? removedRule, bool shouldFail)
+    {
+        var repoRoot = SkillScript.RepositoryRoot;
+        var reader = new RepoSourceReader(repoRoot, string.Empty, async (relativePath, ct) =>
+        {
+            var text = await File.ReadAllTextAsync(Path.Combine(repoRoot, relativePath), ct);
+            return relativePath == path ? text.Replace(removedRule!, string.Empty, StringComparison.Ordinal) : text;
+        });
+
+        if (shouldFail)
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                SkillContractsValidation.ValidateGitKeepAChangelogAsync(reader, TestContext.Current.CancellationToken));
+        }
+        else
+        {
+            await SkillContractsValidation.ValidateGitKeepAChangelogAsync(reader, TestContext.Current.CancellationToken);
+        }
+    }
+
+    [Theory]
     [InlineData("", true)]
     [InlineData(" ", true)]
     [InlineData("HEAD", false)]

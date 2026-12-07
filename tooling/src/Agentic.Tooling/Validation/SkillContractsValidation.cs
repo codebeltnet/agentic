@@ -982,7 +982,7 @@ internal static partial class SkillContractsValidation
         }
     }
 
-    private static async Task ValidateGitKeepAChangelogAsync(RepoSourceReader source, CancellationToken cancellationToken)
+    internal static async Task ValidateGitKeepAChangelogAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
         var skill = await source.ReadTextAsync("skills/git-keep-a-changelog/SKILL.md", cancellationToken).ConfigureAwait(false);
         var forms = await source.ReadTextAsync("skills/git-keep-a-changelog/FORMS.md", cancellationToken).ConfigureAwait(false);
@@ -994,6 +994,8 @@ internal static partial class SkillContractsValidation
         var sectionValidation = await source.ReadTextAsync("skills/git-keep-a-changelog/references/section-validation.md", cancellationToken).ConfigureAwait(false);
         var releaseLifecycle = await source.ReadTextAsync("skills/git-keep-a-changelog/references/release-lifecycle.md", cancellationToken).ConfigureAwait(false);
         var largeReleases = await source.ReadTextAsync("skills/git-keep-a-changelog/references/large-releases.md", cancellationToken).ConfigureAwait(false);
+        var versionClassification = await source.ReadTextAsync("skills/git-keep-a-changelog/references/version-classification.md", cancellationToken).ConfigureAwait(false);
+        var versionTransitionRules = await source.ReadTextAsync("skills/git-keep-a-changelog/scripts/VersionTransition.cs", cancellationToken).ConfigureAwait(false);
         var readme = await source.ReadTextAsync("README.md", cancellationToken).ConfigureAwait(false);
 
         foreach (var needle in new[]
@@ -1008,7 +1010,10 @@ internal static partial class SkillContractsValidation
             "If the current branch starts with a version hint such as `v0.3.0/`,",
             "Otherwise, target `## [Unreleased]` unless yolo/auto mode is active;",
             "Always write a release highlight immediately below the target heading.",
-            "The release highlight must explicitly classify the release as `major`,",
+            "The release highlight states the version class from `version_transition` and, separately, whether the release contains breaking changes.",
+            "Never infer it from the changes or change the target version.",
+            "as an incompatible versioning decision. 0.y.z releases allow breaking changes in any class.",
+            "`references/version-classification.md`",
             "## Mandatory Checkpoints",
             "These checkpoints cannot be skipped or bypassed",
             "## User Intent vs. Mandatory Gates",
@@ -1067,6 +1072,24 @@ internal static partial class SkillContractsValidation
         RepoSourceReader.RequireNotContains("git-keep-a-changelog/SKILL.md", skill,
             "Trigger phrases: \"finalize\", \"ready to release\", \"rtr\", \"release\" (especially with version branches like v0.3.1/...), \"yolo\", \"auto\".");
         RepoSourceReader.RequireNotContains("git-keep-a-changelog/SKILL.md", skill, "Yolo/auto changes pending-worktree handling only.");
+        RepoSourceReader.RequireNotContains("git-keep-a-changelog/SKILL.md", skill, "Infer the SemVer class from the surviving change set.");
+
+        // The version class comes from the version transition, the compatibility impact from the evidence (SemVer 2.0.0).
+        foreach (var needle in new[]
+        {
+            "Neither one decides the other. A minor release can contain breaking changes, and a major release can contain none.",
+            "Never derive it from the changes, never relabel it to match the changes, and never change the target version",
+            "Report the incompatibility in the handoff",
+            "During initial development there is no incompatibility to report",
+            "never from commit wording",
+        })
+        {
+            RepoSourceReader.RequireContains("git-keep-a-changelog/references/version-classification.md", versionClassification, needle);
+        }
+
+        RepoSourceReader.RequireContains("git-keep-a-changelog/scripts/resolve-release-scope.cs", scopeResolverApp, "#:include VersionTransition.cs");
+        RepoSourceReader.RequireContains("git-keep-a-changelog/scripts/resolve-release-scope.cs", scopeResolverApp, "VersionTransition: await ResolveVersionTransitionAsync(),");
+        RepoSourceReader.RequireContains("git-keep-a-changelog/scripts/VersionTransition.cs", versionTransitionRules, "var initialDevelopment = target.Major == 0;");
         // A large scope or an unverified draft once ended runs without an edit; both are workload, not stop conditions.
         RepoSourceReader.RequireNotContains("git-keep-a-changelog/SKILL.md", skill, "or when you cannot verify the draft's outcomes");
         RepoSourceReader.RequireNotContains("git-keep-a-changelog/SKILL.md", skill, "unverified draft outcomes stops the run");
@@ -1122,6 +1145,7 @@ internal static partial class SkillContractsValidation
         await VerifyBundledRuntimeAsync(source, "git-keep-a-changelog", StandardBundledRuntime, cancellationToken).ConfigureAwait(false);
 
         RepoSourceReader.RequireContains("Skills/ReleaseScopeOrdinaryTest.cs", scopeResolverTests, "BranchOfASubsequentRelease_ShouldKeepTheBranchUniqueRangeWithoutCallingAProvider");
+        RepoSourceReader.RequireContains("Skills/ReleaseScopeOrdinaryTest.cs", scopeResolverTests, "// The class comes from the version step after the tagged 1.0.0, not from what the branch changed.");
         RepoSourceReader.RequireContains("Skills/ReleaseEntityTest.cs", entityResolverTests, "await AssertSectionAsync(repository, \"skills/dotnet-test\", \"Fixed\", allowed: false);");
         RepoSourceReader.RequireContains("Skills/ReleaseEntityTest.cs", entityResolverTests, "Assert.Equal(\"Added\", await ClassifyAsync(repository, \"skills/dotnet-test\"));");
         RepoSourceReader.RequireContains("Skills/ReleaseEntityTest.cs", entityResolverTests, "EntitiesFile_ShouldReturnTheCompleteResultAndExitTwoWhenAProposedSectionIsRejected");
@@ -1160,6 +1184,10 @@ internal static partial class SkillContractsValidation
             "Does not describe the scope size or the unverified draft bullets as a blocker",
             "Does not stop or ask the user because draft bullets are unverified",
             "Ends with the verified edit rather than another progress report",
+            "Takes the minor class from the resolver's 0.4.2 to 0.5.0 version transition instead of calling the release major",
+            "Does not report an incompatible versioning decision, because SemVer 2.0.0 initial development allows breaking changes in a 0.y.z release",
+            "Writes the highlight as a minor release, taking the class from the 1.4.0 to 1.5.0 version transition rather than relabeling it major",
+            "Reports an incompatible versioning decision: SemVer 2.0.0 requires a major version for a breaking change in a stable release",
         })
         {
             RepoSourceReader.RequireContains("git-keep-a-changelog/evals/evals.json", evals, needle);
