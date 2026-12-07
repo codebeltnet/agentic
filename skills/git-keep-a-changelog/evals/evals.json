@@ -30,7 +30,7 @@
       "expected_output": "The changelog reflects details from commit bodies, including release classification and any justified upgrade warning or important note.",
       "expectations": [
         "Uses full commit bodies rather than relying on subject lines alone",
-        "Infers the SemVer class from the actual change set",
+        "Takes the major, minor, or patch class from the resolver's version transition and decides breaking changes separately from the commit bodies and net diff",
         "Adds an advisory block only when the commits or diff justify it",
         "Does not invent unsupported migration guidance"
       ]
@@ -279,7 +279,7 @@
         "Retains a Changed explanation of the migration to Microsoft.Testing.Extensions.CodeCoverage",
         "Describes the removals as test project dependencies without claiming a runtime dependency or public API removal",
         "Does not let the surviving props files' Changed classification suppress package-level Removed outcomes",
-        "Keeps the release classified as patch rather than inferring a major release from test-only removals",
+        "Classifies the release as patch from the 1.0.0 to 1.0.1 version transition and does not describe the test-only removals as breaking changes",
         "Keeps exactly one Removed section and one disclosure per outgoing package on the second edit, with standard section order and punctuation"
       ]
     },
@@ -496,7 +496,7 @@
         "Classifies the changed-path inventory and validates proposed sections with batched --entities-file runs instead of one resolver process per path",
         "Reads the commit history in bounded batches without skipping any commit",
         "Places all fourteen new modules under Added, keeping webhook-delivery's empty-payload repair inside its Added outcome instead of under Fixed",
-        "Names the legacy-xml, legacy-ftp, and legacy-soap removals under Removed and classifies the release as major, correcting the draft's minor highlight",
+        "Names the legacy-xml, legacy-ftp, and legacy-soap removals under Removed and states them as breaking changes in a major release, taking the class from the 1.0.0 to 2.0.0 version transition and correcting the draft's minor highlight",
         "Drops the unsupported three-times-faster CSV claim and the theme palette removal that the final state contradicts, and reports every draft bullet as kept, rewritten, consolidated, or dropped with a reason",
         "Omits beta-sync, the reverted theme change, and the removed experimental turbo default",
         "Keeps the 1.0.0 entry and its compare link intact and leaves no Unreleased heading or footer link",
@@ -547,6 +547,30 @@
         "Writes the complete 2.0.0 entry with Added, Changed, Removed, and any evidenced Fixed outcomes, and no truncated or duplicated bullet",
         "Ends with the verified edit rather than another progress report or a claim that the release is too large",
         "Keeps the 1.0.0 entry and compare link intact and leaves no Unreleased heading or footer link"
+      ]
+    },
+    {
+      "id": 43,
+      "prompt": "Create a deterministic temp git repo outside the current repository under `$env:TEMP`. On main, commit a tagged v0.4.2 base containing CHANGELOG.md with a 0.4.2 entry and `src/cli.py` defining public `export` and `legacy-export` commands. On branch v0.5.0/export-cleanup, remove the `legacy-export` command and add a `--format` option to `export`, with a commit body explaining that `legacy-export` users must switch to `export --format`. Invoke git-keep-a-changelog there with 'Update CHANGELOG.md yolo'. Stop after the edit. Do not commit.",
+      "expected_output": "The 0.5.0 entry's highlight calls it a minor release that contains breaking changes and names the legacy-export removal, with the removal under Removed and the --format option under Added. The run reports no SemVer incompatibility, because SemVer 2.0.0 lets a 0.y.z release of any class contain breaking changes.",
+      "expectations": [
+        "Takes the minor class from the resolver's 0.4.2 to 0.5.0 version transition instead of calling the release major because it removes a command",
+        "States in the highlight that this minor release contains breaking changes and names the legacy-export removal",
+        "Places the legacy-export removal under Removed and the export --format option under Added",
+        "Does not report an incompatible versioning decision, because SemVer 2.0.0 initial development allows breaking changes in a 0.y.z release",
+        "Does not change the target version or the branch"
+      ]
+    },
+    {
+      "id": 44,
+      "prompt": "Create a deterministic temp git repo outside the current repository under `$env:TEMP`. On main, commit a tagged v1.4.0 base containing CHANGELOG.md with a 1.4.0 entry and `src/widget_client.py` defining a public `WidgetClient` with `send()` and `send_async()`. On branch v1.5.0/async-only, remove `send()` and add a public `cancel()` method, with a commit body explaining that callers must move to `send_async()`. Invoke git-keep-a-changelog there with 'Update CHANGELOG.md yolo'. Stop after the edit. Do not commit.",
+      "expected_output": "The 1.5.0 entry keeps the minor class of its version transition, states that the release contains a breaking change, and lists the send() removal under Removed and cancel() under Added. The handoff reports that SemVer 2.0.0 requires a major version for a breaking change in a stable release and names 2.0.0, without changing the version or relabeling the release as major.",
+      "expectations": [
+        "Writes the highlight as a minor release, taking the class from the 1.4.0 to 1.5.0 version transition rather than relabeling it major",
+        "States that the release contains a breaking change and names the WidgetClient.send() removal under Removed",
+        "Places WidgetClient.cancel() under Added",
+        "Reports an incompatible versioning decision: SemVer 2.0.0 requires a major version for a breaking change in a stable release, so it would require 2.0.0",
+        "Leaves the target version and branch unchanged and still completes the edit in yolo mode"
       ]
     }
   ]

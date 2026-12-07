@@ -37,8 +37,8 @@ The deliverable is a verified `CHANGELOG.md`, not a report explaining why it is 
 
 Only after this skill has been selected by explicit changelog or release-note intent, `yolo` or `auto` in that same request (case-insensitive) enables full-autonomy mode. Bare `yolo` / `auto`, `git bot commit yolo`, and other commit-execution requests do not activate this skill:
 
-- **Skip Step 3's confirmation.** Do not ask the confirmation question. Do not present the `Yes / No / Custom` gate. Still discover and inspect every pending change in Step 4.
-- **Include all pending changes automatically.** Staged, unstaged, and untracked files are all treated as part of the release scope without asking.
+- **Skip Step 3's confirmation.** Do not present the `Yes / No / Custom` gate, but still discover and inspect every pending change in Step 4.
+- **Include all pending changes automatically.** Staged, unstaged, and untracked files all join the release scope.
 - **Keep published history closed.** Continue without asking only on a `resolved` scope. Otherwise stop and report. Never touch tags or releases.
 - **Omit `[Unreleased]` in yolo/auto mode.** Write a concrete release entry without a `## [Unreleased]` heading or `[Unreleased]:` footer link, in new and existing changelogs and on subsequent runs. Both keywords have identical behavior.
 - **Make all scope decisions independently.** Do not pause for input at any point in the workflow, including the scope-size gate.
@@ -61,7 +61,7 @@ Only after this skill has been selected by explicit changelog or release-note in
 - Otherwise, target `## [Unreleased]` unless yolo/auto mode is active; follow Step 2's concrete-version requirement instead.
 - Never silently drop an existing draft bullet; each one is kept, rewritten, or dropped with a reason you report.
 - Always write a release highlight immediately below the target heading.
-- The release highlight must explicitly classify the release as `major`, `minor`, or `patch`.
+- The release highlight states the version class from `version_transition` and, separately, whether the release contains breaking changes.
 - Use the standard Keep a Changelog section order: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
 - Explicitly name removed dependencies under `Removed`, including test/build tooling, even when `Changed` explains their replacement. Read `references/dependency-removals.md` for classification and verification.
 - Classify each package identity independently of its containing manifest: an incoming identifier absent at the base is `Added`, an outgoing direct identifier absent from the final declarations is `Removed`, and only an identity-preserving version change is `Changed`. One manifest can carry all three. A switch between identifiers is not proof of a rename or upgrade; do not collapse it into a generic `Changed` switch.
@@ -81,7 +81,7 @@ These checkpoints cannot be skipped or bypassed, even when the user's opening re
 
 1. Step 3 confirmation gate: if pending worktree changes exist for a concrete release such as `## [1.2.3]`, present the confirmation question before drafting or writing the changelog entry. **Bypassed in yolo/auto mode — all pending changes are included automatically.**
 2. Release isolation: for branch-derived scope, every Step 3b check passes before any history or diff is read.
-3. Release highlight contract: every concrete release entry must include a release highlight paragraph that explicitly classifies the release as `major`, `minor`, or `patch`.
+3. Release highlight contract: every concrete release entry must include a release highlight paragraph that states its version class and its compatibility impact (Step 5).
 4. Bullet punctuation: all bullets must end with `,` except the final bullet in each populated section, which must end with `.` Do not finish the edit until this is consistent.
 5. Factual review: reread the written target entry and verify every factual clause against the before/after evidence, including clauses retained from an existing draft. Section validation alone does not establish that the prose is true.
 6. Scope-size gate: before replacing an existing concrete draft, compare the resolved scope with what the draft covers (Step 2). A much larger scope pauses ordinary mode for one user decision about how to rebuild; unverified draft bullets are verification work, never a trigger. **In yolo/auto mode, take the recommended rebuild without pausing.** Either way, continue to the verified edit and report the kept, rewritten, and dropped bullets.
@@ -125,13 +125,12 @@ Worked reduction examples, including draft rewrites and pre-release refinements,
 
 ## Release Highlight Contract
 
-The highlight is a short human-written release TL;DR: it explicitly says `major`, `minor`, or `patch`, and summarizes the net effect of the populated sections from the full commit bodies and net diff, not just the subjects. Example shape:
+The highlight is a short human-written release TL;DR: it states the version class and the compatibility impact (Step 5), and summarizes the net effect of the populated sections from the full commit bodies and net diff, not just the subjects. Example shape:
 
 ```md
 ## [0.3.0] - 2026-03-16
 
-This is a minor release focused on grouped git visual summaries,
-validator hardening, and clearer changelog automation guidance.
+This is a minor release that contains breaking changes: it removes the legacy summary command, and adds grouped git visual summaries and validator hardening.
 
 ### Added
 ...
@@ -146,7 +145,7 @@ Only when the commits or diff show migration risk, add an advisory block such as
 
 ## User Intent vs. Mandatory Gates
 
-Explicit instructions such as `staged only` or `exclude untracked` refine scope only after the Step 3 gate has been presented and answered. Hints such as `include everything`, `all changes`, `commit manually`, or `don't ask` do not skip Step 3, the release highlight, or its `major`/`minor`/`patch` classification. The Step 3 confirmation gate exists to prevent silent inclusion of worktree changes in a permanent release entry.
+Explicit instructions such as `staged only` or `exclude untracked` refine scope only after the Step 3 gate has been presented and answered. Hints such as `include everything`, `all changes`, `commit manually`, or `don't ask` do not skip Step 3, the release highlight, or its classification. The Step 3 confirmation gate exists to prevent silent inclusion of worktree changes in a permanent release entry.
 
 **Exception:** `yolo` or `auto` within an explicit changelog or release-note request grants full autonomy: skip Step 3 and include all pending changes.
 
@@ -186,8 +185,6 @@ Read `references/release-lifecycle.md` for that mode and for exit code 2. When p
 
 ### Step 2: Resolve the changelog target
 
-Determine whether to write a concrete release section or update `[Unreleased]`.
-
 In yolo/auto mode, use the version explicitly supplied by the user, otherwise the current branch's version prefix. If neither provides a concrete version, stop without editing and report that yolo/auto requires an explicit version or a version-prefixed branch. Do not invent a version or fall back to `[Unreleased]`.
 
 - If the branch name starts with a version prefix such as `v0.3.0/feature-name`, target `## [0.3.0] - YYYY-MM-DD` (today's date). Release-intent words ("finalize", "ready to release", "rtr", "release", "publish", "ship") use the same extraction.
@@ -205,7 +202,7 @@ Outside yolo/auto, ask the user once when the resolved scope is much larger than
 
 This is a required checkpoint. Do not proceed to Step 4 until this step is complete.
 
-After resolving the target heading, check whether the worktree contains changes that are not part of the committed history yet.
+After resolving the target heading, check the worktree for uncommitted changes.
 
 **If yolo/auto mode is active: skip the confirmation gate.** Include all pending changes (staged, unstaged, untracked) automatically and proceed to Step 4's complete inventory and content inspection.
 
@@ -290,13 +287,11 @@ Use history only to explain the surviving outcomes: investigate rationale, termi
 
 ### Step 5: Classify the release
 
-Infer the SemVer class from the surviving change set.
+Determine two independent properties; read `references/version-classification.md`.
 
-- `major` when the release includes breaking removals, required migration, incompatible contract changes, or other true breaking behavior.
-- `minor` when the release adds meaningful new capabilities without breaking existing consumers.
-- `patch` when the release is primarily fixes, service updates, docs, validation, maintenance, dependency work, or other non-breaking refinement.
-
-Classify from the surviving delta, not dramatic commit wording.
+- **Version class**: the resolver's `version_transition.class`, read from the step to the target version under SemVer 2.0.0. Never infer it from the changes or change the target version.
+- **Compatibility impact**: breaking changes, additions, or fixes only, decided from the surviving outcomes, not commit wording.
+- Report an impact outside `allowed_changes`, or a transition `problem`, as an incompatible versioning decision. 0.y.z releases allow breaking changes in any class.
 
 ### Step 6: Curate the changelog content
 
