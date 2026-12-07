@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Agentic.Evals;
 using Agentic.Tooling.Execution;
 
 namespace Agentic.Tooling.Evals;
@@ -360,7 +361,7 @@ internal static partial class HarnessModelsCommand
         string? pathOverride,
         CancellationToken cancellationToken)
     {
-        var work = Path.Combine(EvalProbeEnvironment.ResolveProbeTempRoot(), "agentic-model-discovery-" + Guid.NewGuid().ToString("N"));
+        var work = Path.Combine(ProbeEnvironment.ResolveProbeTempRoot(), "agentic-model-discovery-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(work);
         try
         {

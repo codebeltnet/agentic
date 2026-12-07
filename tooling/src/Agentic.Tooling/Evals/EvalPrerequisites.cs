@@ -387,7 +387,7 @@ internal static partial class EvalPrerequisites
 
     private static Dictionary<string, string> CreatePreparationShellEnvironment(string homeDir)
     {
-        var env = EvalProbeEnvironment.CreateProbeEnvironment();
+        var env = ProbeEnvironment.CreateProbeEnvironment();
         var tempDir = Path.Combine(homeDir, "tmp");
         var nugetDir = Path.Combine(homeDir, ".nuget", "packages") + Path.DirectorySeparatorChar;
         Directory.CreateDirectory(tempDir);

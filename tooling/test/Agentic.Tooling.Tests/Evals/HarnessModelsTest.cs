@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Agentic.Evals;
 using Agentic.Tooling.Evals;
 using Agentic.Tooling.Tests.Skills;
 using Codebelt.Extensions.Xunit;
@@ -207,7 +208,7 @@ public sealed class HarnessModelsTest(ITestOutputHelper output) : Test(output)
     [Fact]
     public void EvalProbeEnvironment_ShouldIsolateProbeAndRejectSystemTempDirectories()
     {
-        var probe = EvalProbeEnvironment.CreateProbeEnvironment();
+        var probe = ProbeEnvironment.CreateProbeEnvironment();
         Assert.True(probe.ContainsKey("TEMP") && probe.ContainsKey("TMP"));
         Assert.Equal(probe["TEMP"], probe["TMP"]);
         Assert.Equal("1", probe["CI"]);
@@ -215,8 +216,8 @@ public sealed class HarnessModelsTest(ITestOutputHelper output) : Test(output)
         Assert.False(probe.ContainsKey("HOME"));
         Assert.False(probe.ContainsKey("USERPROFILE"));
         Assert.False(probe.ContainsKey("OPENCODE_CONFIG"));
-        Assert.False(EvalProbeEnvironment.IsSystemDirectory(probe["TEMP"]));
-        Assert.True(EvalProbeEnvironment.IsDirectoryWritable(probe["TEMP"]));
+        Assert.False(ProbeEnvironment.IsSystemDirectory(probe["TEMP"]));
+        Assert.True(ProbeEnvironment.IsDirectoryWritable(probe["TEMP"]));
 
         Assert.True(EvalProbeEnvironment.IsOpenCodeV2Version("opencode v2.4.5"));
         Assert.True(EvalProbeEnvironment.IsOpenCodeV2Version("2.0.0-beta.1"));

@@ -2036,7 +2036,7 @@ internal static partial class EvalPreparationCommand
         var runnerRel = resolution["path"]?.GetValue<string>() ?? string.Empty;
         var runnerPath = EvalPaths.ResolveContainedPath(runnerToolsDir, runnerRel, "resolved runner path", "File");
 
-        var probeEnv = EvalProbeEnvironment.CreateProbeEnvironment();
+        var probeEnv = ProbeEnvironment.CreateProbeEnvironment();
 
         var describeResult = await RunPwshProbeAsync(["-NoProfile", "-NonInteractive", "-File", runnerPath, "describe"], runnerToolsDir, probeEnv, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
         if (describeResult.ExitCode != 0)

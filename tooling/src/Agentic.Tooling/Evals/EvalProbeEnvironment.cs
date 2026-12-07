@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Agentic.Evals;
 using Agentic.Tooling.Execution;
 
 namespace Agentic.Tooling.Evals;
@@ -13,149 +14,12 @@ internal sealed record ExternalCommandInfo(string FileName, IReadOnlyList<string
 /// </summary>
 internal static partial class EvalProbeEnvironment
 {
-    private static readonly string[] ProbeBaseVariables =
-        ["PATH", "SystemRoot", "WINDIR", "ComSpec", "PATHEXT", "LANG", "LC_ALL", "TZ", "SSL_CERT_FILE", "NODE_PATH"];
-
     private static readonly string[] ModelDiscoveryUserVariables =
         ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "CODEX_HOME", "GH_CONFIG_DIR", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG"];
 
-    public static HashSet<string> GetSystemDirectorySet()
-    {
-        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        string?[] folders =
-        [
-            Environment.GetEnvironmentVariable("WINDIR"),
-            Environment.GetEnvironmentVariable("SystemRoot"),
-            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-            Environment.GetFolderPath(Environment.SpecialFolder.System),
-            Environment.GetFolderPath(Environment.SpecialFolder.SystemX86),
-        ];
-
-        foreach (var folder in folders)
-        {
-            if (string.IsNullOrWhiteSpace(folder)) continue;
-            try
-            {
-                set.Add(TrimPath(Path.GetFullPath(folder)));
-            }
-            catch
-            {
-            }
-        }
-
-        return set;
-    }
-
-    public static bool IsSystemDirectory(string? path, HashSet<string>? systemDirectories = null)
-    {
-        if (string.IsNullOrWhiteSpace(path)) return false;
-        try
-        {
-            var full = TrimPath(Path.GetFullPath(path));
-            return (systemDirectories ?? GetSystemDirectorySet()).Contains(full);
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    public static bool IsDirectoryWritable(string path)
-    {
-        try
-        {
-            if (!Directory.Exists(path))
-            {
-                Directory.CreateDirectory(path);
-            }
-
-            var probe = Path.Combine(path, ".agentic-writable-probe-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(probe);
-            try
-            {
-                Directory.Delete(probe, recursive: true);
-            }
-            catch
-            {
-            }
-
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    public static string ResolveProbeTempRoot()
-    {
-        var systemDirectories = GetSystemDirectorySet();
-        var candidates = new List<string>();
-        foreach (var name in new[] { "TEMP", "TMP" })
-        {
-            var value = Environment.GetEnvironmentVariable(name);
-            if (!string.IsNullOrWhiteSpace(value)) candidates.Add(value);
-        }
-
-        var localAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
-        if (!string.IsNullOrWhiteSpace(localAppData))
-        {
-            candidates.Add(Path.Combine(localAppData, "Temp"));
-        }
-
-        try
-        {
-            var frameworkTemp = Path.GetTempPath();
-            if (!string.IsNullOrWhiteSpace(frameworkTemp)) candidates.Add(frameworkTemp);
-        }
-        catch
-        {
-        }
-
-        foreach (var candidate in candidates)
-        {
-            if (string.IsNullOrWhiteSpace(candidate)) continue;
-            string full;
-            try
-            {
-                full = Path.GetFullPath(candidate);
-            }
-            catch
-            {
-                continue;
-            }
-
-            if (systemDirectories.Contains(TrimPath(full))) continue;
-            if (IsDirectoryWritable(full)) return full;
-        }
-
-        throw new InvalidOperationException(
-            "Unable to resolve a writable model-free probe temporary directory from TEMP, TMP, or LOCALAPPDATA. A model-free harness probe must not require write access to the Windows system directory.");
-    }
-
-    public static Dictionary<string, string> CreateProbeEnvironment()
-    {
-        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var name in ProbeBaseVariables)
-        {
-            var value = Environment.GetEnvironmentVariable(name);
-            if (!string.IsNullOrWhiteSpace(value))
-            {
-                env[name] = value;
-            }
-        }
-
-        var probeTemp = ResolveProbeTempRoot();
-        env["TEMP"] = probeTemp;
-        env["TMP"] = probeTemp;
-        env["CI"] = "1";
-        env["NO_COLOR"] = "1";
-        return env;
-    }
-
     public static Dictionary<string, string> CreateModelDiscoveryEnvironment()
     {
-        var env = CreateProbeEnvironment();
+        var env = ProbeEnvironment.CreateProbeEnvironment();
         foreach (var name in ModelDiscoveryUserVariables)
         {
             var value = Environment.GetEnvironmentVariable(name);
@@ -281,8 +145,6 @@ internal static partial class EvalProbeEnvironment
 
         return null;
     }
-
-    private static string TrimPath(string path) => path.TrimEnd('\\', '/');
 
     [GeneratedRegex(@"^(?:opencode\s+)?v?2\.\d+\.\d+(?:[-+][\w.-]+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OpenCodeV2Pattern();
