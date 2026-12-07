@@ -16,7 +16,7 @@ This skill creates or updates `CHANGELOG.md` directly using the Keep a Changelog
 
 Explain what changed for the reader using verified differences between the release base and final state. Establish facts before choosing release language. A plausible description is insufficient: every factual clause in a bullet or highlight must be supported by inspected evidence.
 
-For each surviving outcome, establish the entity and scope, its before and after state, the evidence location, and the supported effect. Keep this record in context (no repository artifact), draft from it, and review the written text against it. Existing changelog prose and commit messages are claims to check, not facts to carry forward.
+For each surviving outcome, establish the entity and scope, its before and after state, the evidence location, and the supported effect. Keep this record in working context or, for a large scope, in the checkpoint from `references/large-releases.md`; never in the repository. Draft from it and review the written text against it. Existing changelog prose and commit messages are claims to check, not facts to carry forward.
 
 Use the most specific wording the evidence supports. When a reason, identity relationship, or user impact is unknown, describe the observed change without it, investigating further only when the missing fact affects classification. Do not fill gaps from naming similarities or familiar migration patterns.
 
@@ -24,17 +24,25 @@ Before drafting prose, build a complete evidence ledger in working context: ever
 
 Read `FORMS.md` when pending worktree changes require user confirmation; it defines native controls and the plain-text fallback. Yolo/auto mode does not use it.
 
+## Completion contract
+
+The deliverable is a verified `CHANGELOG.md`, not a report explaining why it is unchanged. Stop only after the verified edit (or a verified no-op), when the user pauses the run, at a genuine blocker that survives reasonable recovery, or at an unavoidable host execution limit.
+
+- A large scope, many commits or entities, and an incomplete or unverified draft are workload, not blockers. A coverage count below its denominator means continue processing. A progress report is not a terminal result.
+- Correct or remove each draft claim the evidence does not support, and continue with every independent outcome.
+- Genuine blockers stop before any edit: a `blocked` or `conflict` scope, a `published` or `unknown` target, yolo/auto without a version, and `[Unreleased]` content that cannot be reconciled. Ordinary mode pauses only for the Step 3 and scope-size questions.
+- When the work does not fit in working context, or a run resumes after an interruption, read `references/large-releases.md`. At a host limit, keep its checkpoint current and report where the next run resumes.
+
 ## Yolo / Auto Mode
 
 Only after this skill has been selected by explicit changelog or release-note intent, `yolo` or `auto` in that same request (case-insensitive) enables full-autonomy mode. Bare `yolo` / `auto`, `git bot commit yolo`, and other commit-execution requests do not activate this skill:
 
 - **Skip Step 3's confirmation.** Do not ask the confirmation question. Do not present the `Yes / No / Custom` gate. Still discover and inspect every pending change in Step 4.
 - **Include all pending changes automatically.** Staged, unstaged, and untracked files are all treated as part of the release scope without asking.
-- **Keep committed history isolated.** Use the same resolved branch ranges and bleed guard as every other invocation.
 - **Keep published history closed.** Continue without asking only on a `resolved` scope. Otherwise stop and report. Never touch tags or releases.
 - **Omit `[Unreleased]` in yolo/auto mode.** Write a concrete release entry without a `## [Unreleased]` heading or `[Unreleased]:` footer link, in new and existing changelogs and on subsequent runs. Both keywords have identical behavior.
 - **Make all scope decisions independently.** Do not pause for input at any point in the workflow, including the scope-size gate.
-- All other quality rules remain in force: the release highlight, SemVer classification, coverage proof, bullet punctuation, and compare-link footer.
+- All other rules, gates, and quality checks remain in force.
 
 ## Non-Negotiable Rules
 
@@ -49,10 +57,9 @@ Only after this skill has been selected by explicit changelog or release-note in
 - Include commits from every author/contributor in the selected scope unless the user explicitly asks for an author-filtered changelog.
 - If the current branch starts with a version hint such as `v0.3.0/`, use that to target a concrete release heading.
 - A Git tag identifies a revision; it does not, by itself, establish that a release has been published. The resolver's `release_state` decides that, not a tag, merge, heading, or branch name.
-- If a concrete target heading already exists and the resolver reports `planned` or `prepared`, treat that heading as an unreleased draft: its bullets are claims, git state is the baseline. Classify from the resolved git result, carry forward only draft outcomes verified against the resolved scope, and never preserve unverified bullets as a second baseline.
+- If a concrete target heading already exists and the resolver reports `planned` or `prepared`, treat that heading as an unreleased draft: its bullets are claims to verify, git state is the baseline, and unverified bullets are never a second baseline.
 - Otherwise, target `## [Unreleased]` unless yolo/auto mode is active; follow Step 2's concrete-version requirement instead.
-- Before replacing an existing concrete draft, pass the Step 2 scope-size gate. Never silently drop an existing bullet; each one is kept, rewritten, or dropped with a reason you report.
-- Do not write the entry until the Step 6 coverage line shows matching counts.
+- Never silently drop an existing draft bullet; each one is kept, rewritten, or dropped with a reason you report.
 - Always write a release highlight immediately below the target heading.
 - The release highlight must explicitly classify the release as `major`, `minor`, or `patch`.
 - Use the standard Keep a Changelog section order: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
@@ -64,7 +71,7 @@ Only after this skill has been selected by explicit changelog or release-note in
 - **Never hard-wrap changelog prose.** Keep every paragraph and bullet item on one physical line, regardless of length or column width. Break lines only between Markdown structures, and rejoin wraps in prose you touch.
 - End each bullet with `,` and end the last bullet in each section with `.`.
 - A `blocked` or `conflict` scope (resolver exit code 2) stops every mode before any edit. Never substitute another range.
-- Yolo/auto never widens committed history or includes the comparison boundary. Both modes also omit `[Unreleased]`.
+- Yolo/auto never widens committed history or includes the comparison boundary.
 - Do not dump commit subjects verbatim into the changelog.
 - Do not invent unsupported changes, risks, or migration guidance.
 
@@ -73,11 +80,11 @@ Only after this skill has been selected by explicit changelog or release-note in
 These checkpoints cannot be skipped or bypassed, even when the user's opening request sounds like a shortcut.
 
 1. Step 3 confirmation gate: if pending worktree changes exist for a concrete release such as `## [1.2.3]`, present the confirmation question before drafting or writing the changelog entry. **Bypassed in yolo/auto mode — all pending changes are included automatically.**
-2. Release isolation: for branch-derived scope, run the bundled resolver and require `scope_status` to be `resolved` and `base_history_bleed` to be `false`. The `excluded_boundary_commit` must not appear in `selected_commits`.
+2. Release isolation: for branch-derived scope, every Step 3b check passes before any history or diff is read.
 3. Release highlight contract: every concrete release entry must include a release highlight paragraph that explicitly classifies the release as `major`, `minor`, or `patch`.
 4. Bullet punctuation: all bullets must end with `,` except the final bullet in each populated section, which must end with `.` Do not finish the edit until this is consistent.
 5. Factual review: reread the written target entry and verify every factual clause against the before/after evidence, including clauses retained from an existing draft. Section validation alone does not establish that the prose is true.
-6. Scope-size gate: before replacing an existing concrete draft, compare the resolved scope with what the draft covers (Step 2). A much larger scope or unverified draft outcomes stops the run for a user decision. **In yolo/auto mode, take the recommended rebuild without pausing and report the kept, rewritten, and dropped bullets.**
+6. Scope-size gate: before replacing an existing concrete draft, compare the resolved scope with what the draft covers (Step 2). A much larger scope pauses ordinary mode for one user decision about how to rebuild; unverified draft bullets are verification work, never a trigger. **In yolo/auto mode, take the recommended rebuild without pausing.** Either way, continue to the verified edit and report the kept, rewritten, and dropped bullets.
 7. Coverage proof: print the Step 6 coverage line before writing. Mismatched counts block the write.
 
 ## Deterministic Reduction Model
@@ -101,12 +108,7 @@ Establish the classification baseline at the user-facing release-entity boundary
 
 ### Layered Capability Classification
 
-Do not use a top-level directory or the first framework commit as the only release entity. Classify at the smallest independently selectable user-facing boundary. For layered eval tooling, the protocol/framework and each selectable runner, CLI, TUI, or harness adapter can have different release states.
-
-- A child adapter absent at the resolved base and present at `HEAD` is `Added` even when its parent directory already existed at the base or was introduced earlier in the branch. Resolve the parent and each independent child path separately.
-- Keep implementation, fixtures, conformance tests, and wiring with the capability they introduce. Do not repeat an adapter in a parent `Added` bullet and again in `Changed` as “added to the lineup.”
-- Refinements to a pre-existing adapter or framework are `Changed` or `Fixed` from their final delta. A defect repaired before first release of a base-absent capability remains part of that capability's `Added` outcome.
-- A planned, blocked, or unsupported CLI/TUI/harness is not support and must not be listed as an `Added` adapter.
+Do not use a top-level directory or the first framework commit as the only release entity. Classify at the smallest independently selectable user-facing boundary. For layered eval tooling, the protocol/framework and each selectable runner, CLI, TUI, or harness adapter can have different release states; `references/section-validation.md` gives the adapter rules.
 
 Step 4 orders the work: manifests, cumulative diff, and pending changes first, then surviving outcomes, then history as explanation. Do not summarize commits one by one and deduplicate the prose afterward. Classify only surviving release outcomes.
 
@@ -146,7 +148,7 @@ Only when the commits or diff show migration risk, add an advisory block such as
 
 Explicit instructions such as `staged only` or `exclude untracked` refine scope only after the Step 3 gate has been presented and answered. Hints such as `include everything`, `all changes`, `commit manually`, or `don't ask` do not skip Step 3, the release highlight, or its `major`/`minor`/`patch` classification. The Step 3 confirmation gate exists to prevent silent inclusion of worktree changes in a permanent release entry.
 
-**Exception — scoped yolo/auto bypasses the gate by design.** `yolo` or `auto` passed within an explicit changelog or release-note request is a deliberate grant of full autonomy, not a vague hint: skip Step 3, include all pending changes, and proceed.
+**Exception:** `yolo` or `auto` within an explicit changelog or release-note request grants full autonomy: skip Step 3 and include all pending changes.
 
 ## Workflow
 
@@ -195,9 +197,9 @@ In yolo/auto mode, use the version explicitly supplied by the user, otherwise th
 
 #### Scope-size gate (existing concrete draft)
 
-A rebuild that starts from a few files can quietly erase most of a release. Once the Step 4a inventory exists and before drafting, measure what a populated draft covers against the resolved scope: `selected_commit_count` and how many selected commits are newer than the last commit that edited the draft (`git log -1 --format=%H <history_range> -- CHANGELOG.md`), the Step 4a path entities no draft bullet mentions, and whether the draft's outcomes were verified against this scope in the current run.
+A rebuild that starts from a few files can quietly erase most of a release. Once the Step 4a inventory exists and before drafting, measure what a populated draft covers against the resolved scope: `selected_commit_count`, how many selected commits are newer than the last commit that edited the draft (`git log -1 --format=%H <history_range> -- CHANGELOG.md`), and the Step 4a path entities no draft bullet mentions.
 
-Stop and ask the user when the resolved scope is much larger than the draft (for example, commits after the draft change entities it never mentions, or it names fewer than half of the resolved entities), or when you cannot verify the draft's outcomes. Show the counts and offer: **Rebuild from the full scope, keeping verified draft outcomes (Recommended)**, **Keep the draft and add only missing outcomes**, or **Stop**. Every option lists each existing bullet as kept, rewritten, or dropped with its reason. In yolo/auto mode, do not pause: take the recommended option and include that list in the handoff.
+Outside yolo/auto, ask the user once when the resolved scope is much larger than the draft (for example, commits after the draft change entities it never mentions, or it names fewer than half of the resolved entities). Show the counts and offer: **Rebuild from the full scope, keeping verified draft outcomes (Recommended)**, **Keep the draft and add only missing outcomes**, or **Stop**. In yolo/auto mode, do not pause: take the recommended option. The gate chooses how to rebuild, not whether to finish: Step 6 still verifies every existing bullet, and the handoff lists each as kept, rewritten, or dropped with its reason. Unverified bullets never trigger the question.
 
 ### Step 3: Confirm Pending Worktree Changes (MANDATORY GATE)
 
@@ -209,7 +211,6 @@ After resolving the target heading, check whether the worktree contains changes 
 
 - Count staged, unstaged, and untracked changes separately. With none, continue normally.
 - If there are pending changes and the target is a concrete release heading such as `## [1.2.3]`, you must ask a direct confirmation question before drafting the changelog entry.
-- When the host supports native structured input controls, use `FORMS.md` for this confirmation flow, but keep the prompt text and `Yes / No / Custom` meaning identical to the plain-text path.
 - Present this question:
 
 ```text
@@ -266,6 +267,8 @@ Resolve cumulative deltas from base to `HEAD`; never accumulate labels from indi
 dotnet run --file <skill-root>/scripts/resolve-release-entity.cs -- --repository . --base-commit <merge_base> --head-commit <head_commit> --entity-path skills/dotnet-test
 ```
 
+- For more than a few entities, use one `--entities-file <file>` run (a path per line, optionally a tab and a proposed section) instead of per-path calls; exit code 2 means some `section_valid` is `false`.
+
 - Treat the emitted `classification` as authoritative for the path entity's own existence (`Added`, `Removed`, `Changed`, or `Unchanged`). The resolver classifies whole paths, not manifest entries or source symbols. A `Changed` path can therefore carry `Added` or `Removed` sub-outcomes at package or capability level; validate those from their own before/after evidence (see both references). Use semantic analysis to group paths into user-facing entities and to choose `Fixed` or `Security` for entities that existed at the base.
 - Eliminate exact reversions and churn that returned to the base value, and merge intermediate add/change/fix churn into the final surviving outcome.
 - A new behavior introduced inside an existing source file is still an `Added` capability when that behavior was absent at the base. Validate the containing file itself as `Changed` via the resolver; place the new capability bullet under `Added` from symbol-level before/after evidence. For every changed source file, account for newly introduced public members, types, endpoints, headers, protocol constants, examples, and validation branches; `references/section-validation.md` covers keeping integral validation with the capability and naming configuration types.
@@ -281,7 +284,7 @@ git log --reverse --format=medium <history_range>
 git log --reverse --stat --format=medium <history_range>
 ```
 
-Read every selected contributor's full subject and body.
+Read every selected contributor's full subject and body. Read a large range in bounded batches (`references/large-releases.md`) without skipping any commit.
 
 Use history only to explain the surviving outcomes: investigate rationale, terminology, and intended relationships, then check those claims against the resulting files and relevant metadata. A commit that calls something a rename, upgrade, fix, or optimization does not establish that outcome. Never let an intermediate commit override contradictory final-state evidence.
 
@@ -307,7 +310,7 @@ Read `references/section-validation.md` and validate every path-entity boundary 
 Commits read: N of N; entities resolved: M of M; section validations passed: K of K.
 ```
 
-`N` is `selected_commit_count`, counted from the Step 4f log you actually read. `M` is every Step 4a path entity passed through `resolve-release-entity.cs`. `K` is every path cited in the draft, validated with `--section` (a `Changed` container of an `Added` sub-outcome validates as `Changed`). With an existing draft, add `Draft bullets: kept X, rewritten Y, dropped Z.` Do not edit `CHANGELOG.md` until every pair matches. A short count means a skipped step: do it, never lower the denominator.
+`N` is `selected_commit_count`, counted from the Step 4f log you actually read. `M` is every Step 4a path entity passed through `resolve-release-entity.cs`. `K` is every path cited in the draft, validated with `--section` (a `Changed` container of an `Added` sub-outcome validates as `Changed`). With an existing draft, add `Draft bullets: kept X, rewritten Y, dropped Z.` Do not edit `CHANGELOG.md` until every pair matches. A short count means a skipped step: do it and continue, never lower the denominator or stop there.
 
 - Map only the surviving outcomes into `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security`.
 - Keep bullets curated and human-written.

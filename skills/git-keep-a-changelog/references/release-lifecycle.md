@@ -67,7 +67,7 @@ Process the whole resolved range through Steps 3 to 8 with every existing gate: 
 - Verify each existing bullet against the full scope. Keep accurate bullets as they are; rewrite, merge, or drop only where the evidence requires it, and report each bullet as kept, rewritten, consolidated, or removed with the reason.
 - Describe what consumers receive. A defect that was introduced and repaired before publication never reached anyone, so the repair stays in the capability's `Added` outcome and does not become `Fixed`.
 - Keep the version, and leave every other version's section untouched.
-- If the range is too large to process completely, stop and report the blocker. Do not fall back to the narrower branch range.
+- A large range is workload, not a blocker: process all of it, following `large-releases.md` when it does not fit in working context. Never fall back to the narrower branch range.
 - A rerun on unchanged evidence changes nothing. If no bullet, highlight, or link needs a change, leave the file byte-for-byte as it is, including the heading date.
 
-In yolo/auto mode, collect the evidence and continue without questions when the resolver reports `resolved`. When it does not, stop, leave `CHANGELOG.md` unchanged, and report the blocker with the one decision the user has to make.
+In yolo/auto mode, collect the evidence and, when the resolver reports `resolved`, continue without questions through to the verified edit. When it does not, stop, leave `CHANGELOG.md` unchanged, and report the blocker with the one decision the user has to make.

@@ -16,7 +16,7 @@ Validate each path-entity boundary before writing it. Reuse the full release sco
 dotnet run --file <skill-root>/scripts/resolve-release-entity.cs -- --repository . --base-commit <merge_base> --head-commit <head_commit> --entity-path <entity-path> --section <proposed-section>
 ```
 
-Use `--include-worktree` for approved pending changes as in Step 4e. A nonzero exit blocks that bullet. Correct its section and consolidate the outcome, then validate again. Keep the same baseline on a subsequent invocation: the previous changelog edit, latest fix commit, and earlier invocation are draft checkpoints, not release boundaries. Re-resolve the complete branch scope even when the conversation already contains an earlier draft.
+Use `--include-worktree` for approved pending changes as in Step 4e. A nonzero exit blocks that bullet. Correct its section and consolidate the outcome, then validate again. With more than a few bullets, validate them in one `--entities-file` run (path, tab, proposed section per line): exit code 2 marks each rejected row with `section_valid: false`, the other rows stand, and only the corrected rows need another check. Keep the same baseline on a subsequent invocation: the previous changelog edit, latest fix commit, and earlier invocation are draft checkpoints, not release boundaries. Re-resolve the complete branch scope even when the conversation already contains an earlier draft.
 
 ## Reduction examples
 
@@ -30,6 +30,11 @@ Use `--include-worktree` for approved pending changes as in Step 4e. A nonzero e
 - Existing draft written from the first 40 of 100 branch commits -> verify its bullets against the full scope, keep the ones the final tree supports, add what the later 60 commits introduced, and report any dropped bullet with its reason. Rebuilding from a handful of files instead is a coverage failure, not a regeneration.
 
 ## Layered capabilities
+
+- A child adapter absent at the resolved base and present at `HEAD` is `Added` even when its parent directory already existed at the base or was introduced earlier in the branch. Resolve the parent and each independent child path separately.
+- Keep implementation, fixtures, conformance tests, and wiring with the capability they introduce. Do not repeat an adapter in a parent `Added` bullet and again in `Changed` as “added to the lineup.”
+- Refinements to a pre-existing adapter or framework are `Changed` or `Fixed` from their final delta. A defect repaired before first release of a base-absent capability remains part of that capability's `Added` outcome.
+- A planned, blocked, or unsupported CLI/TUI/harness is not support and must not be listed as an `Added` adapter.
 
 Use the final state, not commit verbs. For example, a new framework followed by GitHub Copilot and OpenCode adapters gets `Added` outcomes for the framework and adapters, while changes to an existing Codex adapter are classified separately as `Changed` or `Fixed`.
 
