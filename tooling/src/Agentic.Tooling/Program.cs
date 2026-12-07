@@ -1,3 +1,4 @@
+using Agentic.Tooling.Evals;
 using Agentic.Tooling.Execution;
 using Agentic.Tooling.Diagnostics;
 using Agentic.Tooling.Measurement;
@@ -27,6 +28,7 @@ internal static class Program
           agentic-tooling validate-agent-smith-ref --repository-root <dir>
           agentic-tooling validate-scaffold-mtp --repository-root <dir> [--scope <All|App|Library>]
           agentic-tooling run-template-regressions --repository-root <dir>
+          agentic-tooling eval-models --repository-root <dir> [--runner <claude|codex|opencode>] [--catalog-path <file>] [--require-model <id>] [--refresh]
 
         measure     Runs workloads sequentially and records one JSON line per run (runs.jsonl), per-run logs and environment.json.
                     Progress and heartbeats go to stderr and to a progress file (default <out>/progress.json); stdout receives only the runs.jsonl path.
@@ -80,6 +82,7 @@ internal static class Program
                 "validate-agent-smith-ref" => await ValidateAgentSmithRefAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "validate-scaffold-mtp" => await ValidateScaffoldMtpAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "run-template-regressions" => await RunTemplateRegressionsAsync(args[1..], cancellation.Token).ConfigureAwait(false),
+                "eval-models" => await EvalModelsAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "--help" or "-h" or null => Help(0),
                 _ => Help(2),
             };
@@ -236,6 +239,19 @@ internal static class Program
         var root = Path.GetFullPath(arguments.Required("--repository-root"));
         arguments.EnsureConsumed();
         return TemplateRegressionBatch.RunAsync(root, Console.Out, Console.Error, cancellationToken);
+    }
+
+    private static Task<int> EvalModelsAsync(string[] args, CancellationToken cancellationToken)
+    {
+        var arguments = new ArgumentReader(args);
+        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        var runner = arguments.Optional("--runner");
+        var catalogPath = arguments.Optional("--catalog-path");
+        var requireModel = arguments.Optional("--require-model");
+        var refresh = arguments.Flag("--refresh");
+        arguments.EnsureConsumed();
+        var options = new HarnessModelsOptions(runner, catalogPath, requireModel, refresh, root);
+        return HarnessModelsCommand.RunAsync(options, Console.Out, Console.Error, cancellationToken);
     }
 
     private static MeasureOptions ParseMeasure(string[] args)

@@ -4,7 +4,16 @@
 # last successful build; every orchestration responsibility lives in the .NET tool, not here.
 
 function Resolve-AgenticToolingAssembly {
-    $tooling = (Resolve-Path (Join-Path $PSScriptRoot '../tooling')).Path
+    param([switch]$Quiet)
+
+    $toolingCandidate = Join-Path $PSScriptRoot '../tooling'
+    if (-not (Test-Path -LiteralPath (Join-Path $toolingCandidate 'src/Agentic.Tooling/Agentic.Tooling.csproj') -PathType Leaf)) {
+        $overrideAssembly = [Environment]::GetEnvironmentVariable('AGENTIC_TOOLING_ASSEMBLY')
+        if (-not [string]::IsNullOrWhiteSpace($overrideAssembly) -and (Test-Path -LiteralPath $overrideAssembly -PathType Leaf)) {
+            return (Resolve-Path -LiteralPath $overrideAssembly).Path
+        }
+    }
+    $tooling = (Resolve-Path $toolingCandidate).Path
     $projectDirectory = Join-Path $tooling 'src/Agentic.Tooling'
     $project = Join-Path $projectDirectory 'Agentic.Tooling.csproj'
     $assembly = Join-Path $projectDirectory 'bin/Release/net10.0/agentic-tooling.dll'
@@ -48,7 +57,9 @@ function Resolve-AgenticToolingAssembly {
             $previous = if (Test-Path -LiteralPath $stamp -PathType Leaf) { [System.IO.File]::ReadAllText($stamp).Trim() } else { $null }
             if (-not (Test-Path -LiteralPath $assembly -PathType Leaf) -or $previous -ne $fingerprint) {
                 $clock = [System.Diagnostics.Stopwatch]::StartNew()
-                [Console]::Error.WriteLine('[START] agentic-tooling build | inputs changed since the last successful build')
+                if (-not $Quiet) {
+                    [Console]::Error.WriteLine('[START] agentic-tooling build | inputs changed since the last successful build')
+                }
                 $buildOutput = & dotnet build $project --configuration Release --verbosity quiet --nologo 2>&1
                 if ($LASTEXITCODE -ne 0) {
                     $buildOutput | ForEach-Object { [Console]::Error.WriteLine([string]$_) }
@@ -61,7 +72,9 @@ function Resolve-AgenticToolingAssembly {
                 $pending = "$stamp.$PID.tmp"
                 [System.IO.File]::WriteAllText($pending, $fingerprint)
                 Move-Item -LiteralPath $pending -Destination $stamp -Force
-                [Console]::Error.WriteLine(('[COMPLETE] agentic-tooling build | {0:0.0} s' -f $clock.Elapsed.TotalSeconds))
+                if (-not $Quiet) {
+                    [Console]::Error.WriteLine(('[COMPLETE] agentic-tooling build | {0:0.0} s' -f $clock.Elapsed.TotalSeconds))
+                }
             }
         } finally {
             $mutex.ReleaseMutex()

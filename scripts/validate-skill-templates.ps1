@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$Ref,
     [switch]$Full,
     [switch]$MetadataOnly,
@@ -664,7 +664,9 @@ Add-ValidationResult -Results $results -Name 'Eval fixtures prepare identically 
         }
     }
 
+    $previousToolingAssembly = [Environment]::GetEnvironmentVariable('AGENTIC_TOOLING_ASSEMBLY')
     try {
+        . (Join-Path $repoRoot 'scripts/agentic-tooling.ps1'); [Environment]::SetEnvironmentVariable('AGENTIC_TOOLING_ASSEMBLY', (Resolve-AgenticToolingAssembly))
         New-Item -ItemType Directory -Path (Join-Path $controlled 'skills') -Force | Out-Null
         Copy-Item -LiteralPath (Join-Path $repoRoot 'scripts') -Destination (Join-Path $controlled 'scripts') -Recurse
         Copy-Item -LiteralPath (Join-Path $repoRoot "skills/$skillName") -Destination (Join-Path $controlled "skills/$skillName") -Recurse
@@ -734,6 +736,7 @@ Add-ValidationResult -Results $results -Name 'Eval fixtures prepare identically 
             throw 'Preparation must not write a package manifest after rejecting a fixture path.'
         }
     } finally {
+        [Environment]::SetEnvironmentVariable('AGENTIC_TOOLING_ASSEMBLY', $previousToolingAssembly)
         if (Test-Path -LiteralPath $workRoot) {
             Remove-Item -LiteralPath $workRoot -Recurse -Force -ErrorAction SilentlyContinue
         }

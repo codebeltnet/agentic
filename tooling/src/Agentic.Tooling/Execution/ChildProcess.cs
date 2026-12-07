@@ -9,7 +9,8 @@ internal sealed record ChildProcessRequest(
     IReadOnlyList<string> Arguments,
     string WorkingDirectory,
     IReadOnlyDictionary<string, string>? Environment = null,
-    TimeSpan? Timeout = null);
+    TimeSpan? Timeout = null,
+    bool ClearEnvironment = false);
 
 /// <summary>Resource accounting for the whole process tree, where the platform provides it.</summary>
 internal sealed record ChildProcessAccounting(double PeakCommitMiB, long TotalProcesses, long ActiveProcesses, double CpuSeconds);
@@ -61,6 +62,11 @@ internal static class ChildProcess
         foreach (var argument in request.Arguments)
         {
             startInfo.ArgumentList.Add(argument);
+        }
+
+        if (request.ClearEnvironment)
+        {
+            startInfo.Environment.Clear();
         }
 
         foreach (var (key, value) in request.Environment ?? new Dictionary<string, string>())
