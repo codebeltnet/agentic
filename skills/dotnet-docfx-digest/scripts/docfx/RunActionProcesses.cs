@@ -251,14 +251,27 @@ internal static class RunActionProcesses
         var stderr = stderrPump.IsCompletedSuccessfully ? stderrPump.Result : string.Empty;
         var exitCode = rawExitCode;
 
+        // A faulted reader is completed but lost output: it fails the run like an unfinished drain does.
+        var readFailure = (stdoutPump.Exception ?? stderrPump.Exception)?.GetBaseException();
+        if (readFailure is not null)
+        {
+            incompleteDrain = true;
+        }
+
         if (!timedOut && !cancelled && (incompleteDrain || lingering))
         {
-            var diagnostic = incompleteDrain && lingering
-                ? "Child process left unclosed stdio pipes and surviving descendants after exit; owned process tree terminated."
-                : incompleteDrain
-                    ? "Child process left unclosed stdio pipes after exit (pipe drain timed out); owned process tree terminated."
-                    : "Child process left surviving descendants after exit; owned process tree terminated.";
-            onLine?.Invoke(diagnostic, true);
+            var diagnostic = readFailure is not null
+                ? $"Reading child process output failed ({readFailure.GetType().Name}: {readFailure.Message}); output is incomplete."
+                : incompleteDrain && lingering
+                    ? "Child process left unclosed stdio pipes and surviving descendants after exit; owned process tree terminated."
+                    : incompleteDrain
+                        ? "Child process left unclosed stdio pipes after exit (pipe drain timed out); owned process tree terminated."
+                        : "Child process left surviving descendants after exit; owned process tree terminated.";
+            if (readFailure is null)
+            {
+                onLine?.Invoke(diagnostic, true);
+            }
+
             stderr = string.IsNullOrEmpty(stderr) ? diagnostic : stderr.TrimEnd('\r', '\n') + Environment.NewLine + diagnostic;
             if (exitCode == 0)
             {

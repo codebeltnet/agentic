@@ -151,6 +151,29 @@ public sealed class RunActionSecurityAndObservabilityTest(ITestOutputHelper outp
     }
 
     [Fact]
+    public void RunActionProcesses_ShouldFailWhenAnOutputReaderFaults()
+    {
+        using var temp = new TempDirectory();
+        var result = RunActionProcesses.Run(
+            FakeProcess.Executable,
+            ["--stdout", "first line", "--exit", "0"],
+            temp.Path,
+            timeout: TimeSpan.FromSeconds(30),
+            cancellationToken: TestContext.Current.CancellationToken,
+            onLine: (_, isStderr) =>
+            {
+                if (!isStderr)
+                {
+                    throw new IOException("simulated pipe read failure");
+                }
+            });
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.True(result.IncompleteDrain, "A faulted output reader must be reported as incomplete output.");
+        Assert.Contains("simulated pipe read failure", result.StdErr, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void RunActionGenerator_ShouldEmitStartHeartbeatProgressFileAndTerminalSnapshotAcrossModes()
     {
         using var temp = new TempDirectory();
