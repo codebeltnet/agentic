@@ -114,25 +114,20 @@ function Assert-PackageRunnerIdentity {
     }
 
     $runnerToolsDirectory = Resolve-PackageRunnerToolsDirectory -IterationDirectory $IterationDirectory -Manifest $Manifest
-    $resolverPath = Join-Path $runnerToolsDirectory 'resolve-runner.ps1'
-    if (-not (Test-Path -LiteralPath $resolverPath -PathType Leaf)) {
-        throw "Package-local Eval Runner resolver is missing at '$resolverPath'."
+    # Mirrors RunnerResolver in src/RunnerResolver.cs until this check moves into eval-runner.cs.
+    if ([string]$profile.Runner -notmatch '\A[a-z0-9][a-z0-9-]*\z') {
+        throw "Runner name '$($profile.Runner)' is not a safe package-local runner name."
     }
-    $resolutionProcess = Invoke-RunnerPowerShellScript -ScriptPath $resolverPath -Arguments @([string]$profile.Runner) -Description "Package-local resolution of runner '$($profile.Runner)'" -WorkingDirectory $runnerToolsDirectory -Environment (New-RunnerProbeEnvironment) -TimeoutSeconds 30
-    try {
-        $resolution = $resolutionProcess.Stdout | ConvertFrom-Json
-    } catch {
-        throw "Selected runner '$($profile.Runner)' resolver returned invalid JSON: $($_.Exception.Message)"
+    $runnerRelative = "$([string]$profile.Runner)/runner.ps1"
+    if (-not (Test-Path -LiteralPath (Join-Path $runnerToolsDirectory $runnerRelative) -PathType Leaf)) {
+        throw "Selected Eval Runner '$($profile.Runner)' is unavailable in this package."
     }
-    if ([string](Get-JsonProperty -Object $resolution -Name 'runner' -Default '') -ne [string]$profile.Runner) {
-        throw "Package-local runner resolver returned '$($resolution.runner)' for selected runner '$($profile.Runner)'."
-    }
-    $runnerRelative = [string](Get-JsonProperty -Object $resolution -Name 'path' -Default '')
     $runnerPath = Resolve-ContainedPath -BasePath $runnerToolsDirectory -RelativePath $runnerRelative -FieldName 'resolved runner path' -Kind File
-    $expectedRunnerPath = [System.IO.Path]::GetFullPath((Join-Path (Join-Path $runnerToolsDirectory ([string]$profile.Runner)) 'runner.ps1'))
-    $pathComparison = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
-    if (-not [string]::Equals([System.IO.Path]::GetFullPath($runnerPath), $expectedRunnerPath, $pathComparison)) {
-        throw "Package-local runner resolver path '$runnerRelative' does not resolve to '$($profile.Runner)/runner.ps1'."
+    $resolution = [pscustomobject][ordered]@{
+        schema = 'codebeltnet/agentic/eval-runner-resolution/1'
+        protocol_version = (Get-RunnerSchemaNames).Protocol
+        runner = [string]$profile.Runner
+        path = $runnerRelative
     }
 
     $descriptor = Get-PackageRunnerDescriptorFromPath -RunnerName ([string]$profile.Runner) -RunnerPath $runnerPath -RunnerToolsDirectory $runnerToolsDirectory

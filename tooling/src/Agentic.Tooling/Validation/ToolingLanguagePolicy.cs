@@ -56,7 +56,6 @@ internal static class ToolingLanguagePolicy
         "scripts/eval-runners/preflight-summary.ps1",
         "scripts/eval-runners/process-ownership.ps1",
         "scripts/eval-runners/record-native-result.ps1",
-        "scripts/eval-runners/resolve-runner.ps1",
         "scripts/eval-runners/runner-common.ps1",
         "scripts/eval-runners/runner-progress.ps1",
         "scripts/eval-runners/tests/test-claude-runner.ps1",
