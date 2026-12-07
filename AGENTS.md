@@ -101,7 +101,7 @@ Agents must never commit code changes or push to remote repositories without exp
 
 An explicit grant to execute a delegated implementation, orchestration, or worktree merge lifecycle may include the local commits that lifecycle needs. A request only to implement, review, or investigate does not authorize commits by itself.
 
-A grant names its **delivery scope** by a task, feature, delivery, workspace, delegated contribution, or clearly defined set of child worktrees. It never needs to enumerate worktree identifiers, branch names, or changed paths. Within that scope, worktrees, branches, and changed paths may be discovered or created dynamically. The orchestrator ensures that every discovered resource and change belongs to the authorized delivery; unrelated changes remain outside the grant. Where a grant covers commits:
+A grant names its **delivery scope** by a task, feature, delivery, workspace, delegated contribution, or clearly defined set of child worktrees. It never needs to enumerate worktree identifiers, branch names, or changed paths. Within that scope, changed paths may be discovered dynamically, and worktrees and branches may be discovered, or created when the maintainer has authorized a worktree-based workflow under [Worktree Ownership and Coordination](#worktree-ownership-and-coordination). The orchestrator ensures that every discovered resource and change belongs to the authorized delivery; unrelated changes remain outside the grant. Where a grant covers commits:
 
 - An implementation agent may commit its assigned and validated changes on its own task branch, within the granted scope.
 - An orchestrator may relay the grant to implementation agents. A relayed grant never exceeds the scope the orchestrator received.
@@ -115,7 +115,17 @@ Without an applicable grant, the explicit approval requirement above applies unc
 
 ### Worktree Ownership and Coordination
 
-Concurrent agentic development follows a single-writer principle:
+Development is human-led until a dedicated autonomous orchestrator is operational, and simplicity is the default. Additional workflow complexity is justified only when it reduces the maintainer's cognitive workload.
+
+- Work directly in the current worktree and its active feature branch. Do not create additional branches or worktrees on your own initiative, whether for implementation, investigation, testing, migration waves, or independent subtasks.
+- Parallelize independent operations inside the current workspace where it is safe, such as reads, searches, and validation suites with isolated outputs. Parallel execution does not imply separate worktrees.
+- Create additional worktrees only when the maintainer explicitly requests or authorizes a worktree-based workflow. Worktrees the maintainer creates through their own development environment are theirs: work in the one you were started in and leave the others untouched.
+- Do not simulate orchestration by handing workspace coordination, branch integration, or worktree cleanup back to the maintainer. Work that would need such coordination stays in the current worktree.
+- For the remainder of v0.14.0, run every migration wave directly in the `v0.14.0/dotnet-pure-blood` branch and its current workspace.
+
+Before returning from a worktree-based workflow to the current workspace, account for every outstanding contribution: report uncommitted changes, unmerged branches, and remaining worktrees to their owner. Never discard uncommitted changes or delete worktrees without authorization.
+
+Autonomous multi-agent orchestration may use separate worktrees only when explicitly authorized, and its orchestrator takes full responsibility for coordination, integration, verification, and cleanup. Such orchestration follows a single-writer principle:
 
 - Give each concurrent implementation agent its own Git worktree and task branch, created within the delivery scope when needed. Multiple agent sessions sharing one worktree are not implementation isolation.
 - The designated orchestrator owns the integration worktree during integration. Before any merge or other mutating integration operation, coordinate exclusive write ownership of that worktree, then revalidate its state immediately before mutating it.
@@ -123,7 +133,7 @@ Concurrent agentic development follows a single-writer principle:
 - Coordinate directly with other agents through available native capabilities. Route routine coordination through agents rather than back to the user; involve the user only for decisions outside the grant or for remote or destructive actions.
 - Coordination ledgers, ownership records, and handover notes are working files under [Scratch File Isolation](#scratch-file-isolation).
 
-`git-worktree-merge` owns the operational procedure for discovery, readiness, dependency ordering, and conflict resolution. This section sets the ownership rules that procedure must respect.
+`git-worktree-merge` owns the operational procedure for discovery, readiness, dependency ordering, and conflict resolution. It is an opt-in capability for explicitly requested multi-agent workflows, not the default development model. This section sets the ownership rules that procedure must respect.
 
 ### Lifecycle Authorization
 
