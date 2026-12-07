@@ -32,6 +32,9 @@ internal sealed class EvalPreparationOptions
     public int Concurrency { get; init; } = 16;
     public bool ConcurrencyExplicit { get; init; }
     public string? CollectResults { get; init; }
+
+    /// <summary>The Anthropic skill-creator directory to package; when unset, SKILL_CREATOR_PATH and the local installs.</summary>
+    public string? SkillCreatorPath { get; init; }
 }
 
 internal sealed record ExecutionSelection(string Runner, string Model, string Harness, string Preset, string? DefaultReasoningEffort);
@@ -49,7 +52,7 @@ internal static partial class EvalPreparationCommand
     private const string SkillCreatorToolRelativePath = "tools/skill-creator";
     private const string EvalRunnerToolRelativePath = "tools/eval-runners";
 
-    private static readonly string[] SkillCreatorEvalFiles =
+    internal static readonly string[] SkillCreatorEvalFiles =
     [
         "LICENSE.txt",
         "agents/grader.md",
@@ -457,7 +460,7 @@ internal static partial class EvalPreparationCommand
 
         Directory.CreateDirectory(iterationDirectory);
         CopyReportTool(repoRoot, iterationDirectory);
-        var skillCreatorSource = ResolveSkillCreatorSourcePath(repoRoot);
+        var skillCreatorSource = ResolveSkillCreatorSourcePath(repoRoot, options.SkillCreatorPath);
         CopySkillCreatorEvalTools(iterationDirectory, skillCreatorSource);
         var copiedRunnerTools = CopyEvalRunnerTools(repoRoot, iterationDirectory);
         var runnerToolsIntegrity = EvalPaths.GetPackageTreeIntegrity(copiedRunnerTools);
@@ -1890,9 +1893,10 @@ internal static partial class EvalPreparationCommand
         File.Copy(template, Path.Combine(destinationDir, "eval-report-template.html"), overwrite: true);
     }
 
-    private static string ResolveSkillCreatorSourcePath(string repoRoot)
+    private static string ResolveSkillCreatorSourcePath(string repoRoot, string? requestedPath)
     {
         var candidates = new List<string>();
+        if (!string.IsNullOrWhiteSpace(requestedPath)) candidates.Add(requestedPath);
         var envPath = Environment.GetEnvironmentVariable("SKILL_CREATOR_PATH");
         if (!string.IsNullOrWhiteSpace(envPath)) candidates.Add(envPath);
         candidates.Add(Path.Combine(repoRoot, "skills", "skill-creator"));

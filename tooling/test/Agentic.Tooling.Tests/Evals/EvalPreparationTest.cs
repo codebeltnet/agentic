@@ -185,6 +185,15 @@ public sealed class EvalPreparationTest(ITestOutputHelper output) : Test(output)
             }
             """, ct);
 
+        // Placeholder skill-creator assets: preparation only copies them, and the test must not depend on a local install.
+        var skillCreator = temp.File("skill-creator");
+        foreach (var relative in EvalPreparationCommand.SkillCreatorEvalFiles)
+        {
+            var asset = Path.Combine(skillCreator, relative.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(asset)!);
+            await File.WriteAllTextAsync(asset, $"fixture {relative}", ct);
+        }
+
         // Missing runner/model must fail without creating a package
         var missingRoot = Path.Combine(temp.Path, "missing-selection");
         var stdout = new StringWriter();
@@ -230,8 +239,9 @@ public sealed class EvalPreparationTest(ITestOutputHelper output) : Test(output)
             OutputRoot = outRoot,
             Runner = "codex",
             ModelCatalogPath = catalogPath,
+            SkillCreatorPath = skillCreator,
         }, stdout, stderr, ct);
-        Assert.Equal(0, prepExit);
+        Assert.True(prepExit == 0, stderr.ToString());
         Assert.Contains("It did not run them, and nothing here will.", stdout.ToString(), StringComparison.Ordinal);
 
         var iterationDir = Path.Combine(outRoot, "iteration-1");
