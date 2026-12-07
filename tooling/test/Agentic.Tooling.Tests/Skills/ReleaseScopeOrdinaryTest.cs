@@ -38,6 +38,22 @@ public class ReleaseScopeOrdinaryTest : Test
         Assert.Equal("default-branch", scope.Text("base_source"));
         Assert.Equal(version, scope.Text("target_version"));
         Assert.Equal(state, scope.Text("release_state"));
+        var transition = scope.Json.GetProperty("version_transition");
+        if (version is null)
+        {
+            Assert.Equal(JsonValueKind.Null, transition.ValueKind);
+        }
+        else
+        {
+            // The class comes from the version step after the tagged 1.0.0, not from what the branch changed.
+            Assert.Equal("1.0.0", transition.GetProperty("previous_version").GetString());
+            Assert.Equal("release-tag", transition.GetProperty("previous_source").GetString());
+            Assert.Equal("minor", transition.GetProperty("class").GetString());
+            Assert.False(transition.GetProperty("initial_development").GetBoolean());
+            Assert.Equal(["additions", "fixes"], transition.GetProperty("allowed_changes").EnumerateArray().Select(kind => kind.GetString()));
+            Assert.Equal(JsonValueKind.Null, transition.GetProperty("problem").ValueKind);
+        }
+
         Assert.Empty(scope.SupersededTags);
         Assert.False(fixture.ProviderWasCalled);
         Assert.StartsWith("[START]", scope.Stderr, StringComparison.Ordinal);
@@ -60,6 +76,10 @@ public class ReleaseScopeOrdinaryTest : Test
         Assert.Equal("ordinary", scope.Text("scope_mode"));
         Assert.Equal("planned", scope.Text("release_state"));
         Assert.Equal(fixture.Shas(first), scope.Commits);
+        var transition = scope.Json.GetProperty("version_transition");
+        Assert.Equal("initial", transition.GetProperty("class").GetString());
+        Assert.True(transition.GetProperty("initial_development").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, transition.GetProperty("previous_version").ValueKind);
     }
 
     [Fact]

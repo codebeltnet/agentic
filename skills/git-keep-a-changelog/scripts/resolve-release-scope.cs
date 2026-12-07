@@ -7,6 +7,7 @@
 #:include windows-owned-process.cs
 #:include ExecutableResolver.cs
 #:include ProgressFile.cs
+#:include VersionTransition.cs
 
 using System.Diagnostics;
 using System.Globalization;
@@ -15,6 +16,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Agentic.Changelog;
 using Agentic.Evals;
 using Agentic.Tooling.Diagnostics;
 using Agentic.Tooling.Execution;
@@ -502,6 +504,7 @@ internal static class ReleaseScopeApp
                 SelectedCommits: selectedCommits,
                 BaseHistoryBleed: scopeStatus == "blocked" ? null : false,
                 TargetVersion: target?.ToString(),
+                VersionTransition: await ResolveVersionTransitionAsync(),
                 ReleaseState: releaseState,
                 ScopeMode: scopeMode,
                 ScopeStatus: scopeStatus,
@@ -586,6 +589,44 @@ internal static class ReleaseScopeApp
             return match.Success && TryParseReleaseVersion(match.Groups[1].Value, out var branchVersion)
                 ? branchVersion
                 : null;
+        }
+
+        /// <summary>
+        /// Reads the target's version transition from the preceding stable release: a stable release tag in the history
+        /// of HEAD, otherwise a stable version documented in CHANGELOG.md at HEAD. Publication state plays no part, and
+        /// the release evidence never changes the result.
+        /// </summary>
+        private async Task<VersionTransition?> ResolveVersionTransitionAsync()
+        {
+            if (target is null || string.IsNullOrEmpty(headCommit))
+            {
+                return null;
+            }
+
+            var targetCore = new ReleaseCore(target.Major, target.Minor, target.Patch);
+            var stableTags = (await GetReleaseTagsAsync([$"--merged={headCommit}", "refs/tags"]))
+                .Where(tag => tag.Version.PreRelease is null)
+                .Select(tag => new ReleaseCore(tag.Version.Major, tag.Version.Minor, tag.Version.Patch))
+                .ToArray();
+            ReleaseCore? latest = stableTags.Length > 0 ? stableTags.Max() : null;
+            var previous = Preceding(stableTags, targetCore);
+            var source = previous is null ? null : "release-tag";
+            if (previous is null)
+            {
+                var documented = (await GetChangelogVersionsAsync(headCommit))
+                    .Where(version => version.PreRelease is null)
+                    .Select(version => new ReleaseCore(version.Major, version.Minor, version.Patch));
+                previous = Preceding(documented, targetCore);
+                source = previous is null ? null : "changelog-heading";
+            }
+
+            return VersionTransitionRules.Classify(previous, source, target.ToString(), targetCore, latest);
+
+            static ReleaseCore? Preceding(IEnumerable<ReleaseCore> versions, ReleaseCore target)
+            {
+                var lower = versions.Where(version => version.CompareTo(target) < 0).ToArray();
+                return lower.Length > 0 ? lower.Max() : null;
+            }
         }
 
         private async Task<ReleaseTag[]> GetReleaseTagsAsync(string[] filter)
@@ -1406,6 +1447,7 @@ internal static class ReleaseScopeApp
         [property: JsonPropertyName("selected_commits")] string[] SelectedCommits,
         [property: JsonPropertyName("base_history_bleed")] bool? BaseHistoryBleed,
         [property: JsonPropertyName("target_version")] string? TargetVersion,
+        [property: JsonPropertyName("version_transition")] VersionTransition? VersionTransition,
         [property: JsonPropertyName("release_state")] string? ReleaseState,
         [property: JsonPropertyName("scope_mode")] string? ScopeMode,
         [property: JsonPropertyName("scope_status")] string ScopeStatus,

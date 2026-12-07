@@ -27,5 +27,7 @@
     <!-- The dotnet-nuget-update version logic that nuget-update.cs includes, tested in-process rather than one process per case. -->
     <Compile Include="../../../skills/dotnet-nuget-update/scripts/NuGetCore.cs" Link="Skills/NuGetUpdate/NuGetCore.cs" />
     <Compile Include="../../../skills/dotnet-nuget-update/scripts/NuGetCommands.cs" Link="Skills/NuGetUpdate/NuGetCommands.cs" />
+    <!-- The git-keep-a-changelog SemVer transition rules that resolve-release-scope.cs includes, tested in-process. -->
+    <Compile Include="../../../skills/git-keep-a-changelog/scripts/VersionTransition.cs" Link="Skills/Changelog/VersionTransition.cs" />
   </ItemGroup>
 </Project>
