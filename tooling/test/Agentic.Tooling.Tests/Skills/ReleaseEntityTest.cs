@@ -202,6 +202,146 @@ public class ReleaseEntityTest : Test
         Assert.Equal("failed", document.RootElement.GetProperty("state").GetString());
     }
 
+    [Fact]
+    public async Task EntitiesFile_ShouldClassifyEveryEntityInOneRun()
+    {
+        using var repository = await ArrangeAsync();
+        using var scratch = new TempDirectory();
+        repository.Write("skills/pending/SKILL.md", "pending");
+        repository.Write("README.md", "catalog with a pending edit");
+        Directory.Delete(repository.File("skills/legacy")); // a checkout of HEAD leaves no empty folder behind
+        var entities = scratch.File("entities.txt");
+        await File.WriteAllTextAsync(entities, "skills/dotnet-test\nskills/existing\r\nskills/existing/SKILL.md\n\nskills/legacy\nREADME.md\nskills/pending\nskills/never\n", TestContext.Current.CancellationToken);
+
+        var committed = await RunAsync(repository, "--base-commit", repository.BaseCommit, "--entities-file", entities, "--progress-file", scratch.File("committed.json"));
+        var pending = await RunAsync(repository, "--base-commit", repository.BaseCommit, "--entities-file", entities, "--include-worktree", "--progress-file", scratch.File("pending.json"));
+
+        Assert.True(committed.ExitCode == 0, committed.Stderr);
+        Assert.Equal(["Added", "Changed", "Changed", "Removed", "Unchanged", "Unchanged", "Unchanged"], Classifications(committed));
+        Assert.Contains("[COMPLETE]", committed.Stderr, StringComparison.Ordinal);
+        Assert.Contains("7 entities: 1 Added, 2 Changed, 1 Removed, 3 Unchanged; 0 of 0 sections valid", committed.Stderr, StringComparison.Ordinal);
+        var root = JsonDocument.Parse(committed.Stdout).RootElement;
+        Assert.Equal(7, root.GetProperty("entity_count").GetInt32());
+        Assert.Equal(0, root.GetProperty("section_checks").GetInt32());
+        Assert.False(root.GetProperty("entities")[0].TryGetProperty("section", out _));
+
+        Assert.True(pending.ExitCode == 0, pending.Stderr);
+        Assert.Equal(["Added", "Changed", "Changed", "Removed", "Changed", "Added", "Unchanged"], Classifications(pending));
+    }
+
+    [Fact]
+    public async Task EntitiesFile_ShouldReturnTheCompleteResultAndExitTwoWhenAProposedSectionIsRejected()
+    {
+        using var repository = await ArrangeAsync();
+        using var scratch = new TempDirectory();
+        var entities = scratch.File("entities.txt");
+        var progressFile = scratch.File("progress.json");
+        await File.WriteAllTextAsync(entities, "skills/dotnet-test\tAdded\nskills/dotnet-test\tfixed\nskills/legacy\tRemoved\nREADME.md\tChanged\nskills/existing\n", TestContext.Current.CancellationToken);
+
+        var result = await RunAsync(repository, "--base-commit", repository.BaseCommit, "--entities-file", entities, "--progress-file", progressFile);
+
+        Assert.Equal(2, result.ExitCode);
+        var root = JsonDocument.Parse(result.Stdout).RootElement;
+        Assert.Equal(4, root.GetProperty("section_checks").GetInt32());
+        Assert.Equal(2, root.GetProperty("section_failures").GetInt32());
+        var rows = root.GetProperty("entities").EnumerateArray().ToArray();
+        Assert.Equal([true, false, true, false], rows.Take(4).Select(row => row.GetProperty("section_valid").GetBoolean()));
+        Assert.Equal("Fixed", rows[1].GetProperty("section").GetString());
+        Assert.False(rows[4].TryGetProperty("section_valid", out _));
+        Assert.Contains("[FAILED]", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("2 of 4 proposed sections rejected", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("skills/dotnet-test is Added, not Fixed (allowed: Added)", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("README.md is Unchanged, not Changed (allowed: none)", result.Stderr, StringComparison.Ordinal);
+        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(progressFile, TestContext.Current.CancellationToken));
+        Assert.Equal("failed", document.RootElement.GetProperty("state").GetString());
+        Assert.Equal(2, document.RootElement.GetProperty("outcome").GetProperty("exitCode").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("skills/existing\n../outside\n", "--entities-file line 2: EntityPath must be a non-empty repository-relative path without parent traversal")]
+    [InlineData("skills/existing\tAdded\tChanged\n", "--entities-file line 1: expected a path, optionally followed by one tab and a section.")]
+    [InlineData("skills/existing\tLater\n", "--entities-file line 1: --section must be one of")]
+    [InlineData("\n \n", "lists no entities")]
+    public async Task MalformedEntitiesFile_ShouldFailWithoutAResult(string content, string message)
+    {
+        // The entities file is read before any Git process starts, so no repository history is needed.
+        using var repository = new EntityRepository();
+        using var scratch = new TempDirectory();
+        var entities = scratch.File("entities.txt");
+        await File.WriteAllTextAsync(entities, content, TestContext.Current.CancellationToken);
+
+        var result = await RunAsync(repository, "--base-commit", "HEAD", "--entities-file", entities);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(result.Stdout);
+        Assert.Contains(message, result.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task EntitiesFile_ShouldNotCombineWithASingleEntityOrOverlapTheProgressFile()
+    {
+        using var repository = await ArrangeAsync();
+        using var scratch = new TempDirectory();
+        var entities = scratch.File("entities.txt");
+        await File.WriteAllTextAsync(entities, "README.md\n", TestContext.Current.CancellationToken);
+
+        var combined = await RunAsync(repository, "--base-commit", repository.BaseCommit, "--entities-file", entities, "--entity-path", "README.md");
+        var overlap = await RunAsync(repository, "--base-commit", repository.BaseCommit, "--entities-file", entities, "--progress-file", entities);
+
+        Assert.Equal(1, combined.ExitCode);
+        Assert.Contains("--entities-file cannot be combined with --entity-path or --section.", combined.Stderr, StringComparison.Ordinal);
+        Assert.Equal(1, overlap.ExitCode);
+        Assert.Empty(overlap.Stdout);
+        Assert.Contains("overlaps --entities-file", overlap.Stderr, StringComparison.Ordinal);
+        Assert.Equal("README.md\n", await File.ReadAllTextAsync(entities, TestContext.Current.CancellationToken));
+    }
+
+    /// <summary>
+    /// The large-release eval fixture: 211 branch commits and an early, partial 2.0.0 draft. Its designed outcomes are the
+    /// truths the eval specifications grade against, and one resolver run classifies every changed path and module.
+    /// </summary>
+    [Fact]
+    public async Task LargeReleaseFixture_ShouldClassifyEveryChangedPathAndModuleInOneRun()
+    {
+        using var fixture = new ReleaseScopeFixture();
+        await fixture.ImportAsync("v2.0.0/platform", await File.ReadAllTextAsync(SkillScript.Path("skills/git-keep-a-changelog/evals/files/large-release/history.fi"), TestContext.Current.CancellationToken));
+        var baseCommit = (await fixture.GitAsync("rev-parse", "v1.0.0^{commit}")).Trim();
+        Assert.Equal("211", (await fixture.GitAsync("rev-list", "--count", $"{baseCommit}..HEAD")).Trim());
+        var paths = (await fixture.GitAsync("diff", "--name-only", "--no-renames", baseCommit, "HEAD")).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(123, paths.Length);
+        var modules = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["parquet-export"] = "Added", ["slack-delivery"] = "Added", ["webhook-delivery"] = "Added", ["s3-storage"] = "Added", ["scheduling"] = "Added",
+            ["templating"] = "Added", ["localization"] = "Added", ["charts"] = "Added", ["row-filters"] = "Added", ["column-masking"] = "Added",
+            ["encryption-at-rest"] = "Added", ["health-check"] = "Added", ["metrics"] = "Added", ["cli"] = "Added",
+            ["csv-export"] = "Changed", ["json-export"] = "Changed", ["pdf-render"] = "Changed", ["mail-delivery"] = "Changed", ["retention"] = "Changed",
+            ["audit-log"] = "Changed", ["currency"] = "Changed", ["timezone"] = "Changed", ["pagination"] = "Changed", ["auth-token"] = "Changed",
+            ["legacy-xml"] = "Removed", ["legacy-ftp"] = "Removed", ["legacy-soap"] = "Removed",
+            ["theme"] = "Unchanged", ["beta-sync"] = "Unchanged", ["rate-limit"] = "Unchanged", ["cache"] = "Unchanged",
+        };
+        using var scratch = new TempDirectory();
+        var entities = scratch.File("entities.txt");
+        await File.WriteAllLinesAsync(entities, [.. paths, .. modules.Keys.Select(name => $"modules/{name}")], TestContext.Current.CancellationToken);
+
+        var result = await SkillScript.RunAsync(
+            "dotnet",
+            [await BuiltSkillApp.GetAsync(Resolver), "--repository", fixture.Repository, "--base-commit", baseCommit, "--entities-file", entities, "--quiet"],
+            fixture.Repository,
+            null,
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.ExitCode == 0, result.Stderr);
+        var rows = JsonDocument.Parse(result.Stdout).RootElement.GetProperty("entities").EnumerateArray()
+            .Select(row => (Path: row.GetProperty("entity_path").GetString()!, Classification: row.GetProperty("classification").GetString()!)).ToArray();
+        Assert.Equal(paths.Length + modules.Count, rows.Length);
+        Assert.DoesNotContain(rows.Take(paths.Length), row => row.Classification == "Unchanged");
+        Assert.Equal(modules.Values, rows.Skip(paths.Length).Select(row => row.Classification));
+        Assert.Contains(rows, row => row is { Path: "CHANGELOG.md", Classification: "Changed" });
+    }
+
+    private static string?[] Classifications(SkillScriptResult result) =>
+        [.. JsonDocument.Parse(result.Stdout).RootElement.GetProperty("entities").EnumerateArray().Select(row => row.GetProperty("classification").GetString())];
+
     private static async Task<EntityRepository> ArrangeAsync()
     {
         var repository = new EntityRepository();

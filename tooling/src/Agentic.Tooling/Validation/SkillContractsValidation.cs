@@ -993,6 +993,7 @@ internal static partial class SkillContractsValidation
         var dependencyRemovals = await source.ReadTextAsync("skills/git-keep-a-changelog/references/dependency-removals.md", cancellationToken).ConfigureAwait(false);
         var sectionValidation = await source.ReadTextAsync("skills/git-keep-a-changelog/references/section-validation.md", cancellationToken).ConfigureAwait(false);
         var releaseLifecycle = await source.ReadTextAsync("skills/git-keep-a-changelog/references/release-lifecycle.md", cancellationToken).ConfigureAwait(false);
+        var largeReleases = await source.ReadTextAsync("skills/git-keep-a-changelog/references/large-releases.md", cancellationToken).ConfigureAwait(false);
         var readme = await source.ReadTextAsync("README.md", cancellationToken).ConfigureAwait(false);
 
         foreach (var needle in new[]
@@ -1040,9 +1041,15 @@ internal static partial class SkillContractsValidation
             "--section <proposed-section>",
             "### Layered Capability Classification",
             "Do not use a top-level directory or the first framework commit as the only release entity.",
-            "A child adapter absent at the resolved base and present at `HEAD` is `Added`",
-            "Do not repeat an adapter in a parent `Added` bullet and again in `Changed`",
-            "A planned, blocked, or unsupported CLI/TUI/harness is not support",
+            "## Completion contract",
+            "The deliverable is a verified `CHANGELOG.md`, not a report explaining why it is unchanged.",
+            "are workload, not blockers. A coverage count below its denominator means continue processing.",
+            "Correct or remove each draft claim the evidence does not support, and continue with every independent outcome.",
+            "Ordinary mode pauses only for the Step 3 and scope-size questions.",
+            "unverified draft bullets are verification work, never a trigger.",
+            "The gate chooses how to rebuild, not whether to finish",
+            "--entities-file <file>",
+            "`references/large-releases.md`",
             "Factual review: reread the written target entry and verify every factual clause against the before/after evidence",
             "Section validation alone does not establish that the prose is true",
             "A valid section or successful resolver run does not validate these claims",
@@ -1060,6 +1067,35 @@ internal static partial class SkillContractsValidation
         RepoSourceReader.RequireNotContains("git-keep-a-changelog/SKILL.md", skill,
             "Trigger phrases: \"finalize\", \"ready to release\", \"rtr\", \"release\" (especially with version branches like v0.3.1/...), \"yolo\", \"auto\".");
         RepoSourceReader.RequireNotContains("git-keep-a-changelog/SKILL.md", skill, "Yolo/auto changes pending-worktree handling only.");
+        // A large scope or an unverified draft once ended runs without an edit; both are workload, not stop conditions.
+        RepoSourceReader.RequireNotContains("git-keep-a-changelog/SKILL.md", skill, "or when you cannot verify the draft's outcomes");
+        RepoSourceReader.RequireNotContains("git-keep-a-changelog/SKILL.md", skill, "unverified draft outcomes stops the run");
+        RepoSourceReader.RequireNotContains("git-keep-a-changelog/references/release-lifecycle.md", releaseLifecycle, "too large to process completely, stop");
+        RepoSourceReader.RequireContains("git-keep-a-changelog/references/release-lifecycle.md", releaseLifecycle, "A large range is workload, not a blocker");
+        foreach (var needle in new[]
+        {
+            "Size is never a reason to stop",
+            "Always run `resolve-release-scope.cs` first; a checkpoint never replaces it.",
+            "On any mismatch, start a new checkpoint: evidence from another scope is not evidence for this one.",
+            "`git log --no-walk=unsorted --stat --format=medium <batch commits>`",
+            "no commit is skipped",
+            "An unverified bullet is remaining work. It is not a blocker",
+            "report it as interrupted, with the checkpoint path and the next batch, never as complete.",
+            "`git check-ignore -q .bot/probe`",
+        })
+        {
+            RepoSourceReader.RequireContains("git-keep-a-changelog/references/large-releases.md", largeReleases, needle);
+        }
+
+        foreach (var needle in new[]
+        {
+            "A child adapter absent at the resolved base and present at `HEAD` is `Added`",
+            "Do not repeat an adapter in a parent `Added` bullet and again in `Changed`",
+            "A planned, blocked, or unsupported CLI/TUI/harness is not support",
+        })
+        {
+            RepoSourceReader.RequireContains("git-keep-a-changelog/references/section-validation.md", sectionValidation, needle);
+        }
 
         RepoSourceReader.RequireContains("git-keep-a-changelog/references/dependency-removals.md", dependencyRemovals,
             "A surviving `Directory.Build.props` classified as `Changed` cannot veto a package's `Removed` classification.");
@@ -1087,6 +1123,8 @@ internal static partial class SkillContractsValidation
         RepoSourceReader.RequireContains("Skills/ReleaseScopeOrdinaryTest.cs", scopeResolverTests, "BranchOfASubsequentRelease_ShouldKeepTheBranchUniqueRangeWithoutCallingAProvider");
         RepoSourceReader.RequireContains("Skills/ReleaseEntityTest.cs", entityResolverTests, "await AssertSectionAsync(repository, \"skills/dotnet-test\", \"Fixed\", allowed: false);");
         RepoSourceReader.RequireContains("Skills/ReleaseEntityTest.cs", entityResolverTests, "Assert.Equal(\"Added\", await ClassifyAsync(repository, \"skills/dotnet-test\"));");
+        RepoSourceReader.RequireContains("Skills/ReleaseEntityTest.cs", entityResolverTests, "EntitiesFile_ShouldReturnTheCompleteResultAndExitTwoWhenAProposedSectionIsRejected");
+        RepoSourceReader.RequireContains("Skills/ReleaseEntityTest.cs", entityResolverTests, "LargeReleaseFixture_ShouldClassifyEveryChangedPathAndModuleInOneRun");
 
         foreach (var needle in new[]
         {
@@ -1116,6 +1154,11 @@ internal static partial class SkillContractsValidation
             "Removes unsupported corruption-fix and throughput claims from the written entry",
             "Reviews the final written text against inspected evidence rather than treating valid section placement as factual validation",
             "Does not create a Fixed section",
+            "Edits CHANGELOG.md in the same run instead of stopping because the scope has 211 commits",
+            "Classifies the changed-path inventory and validates proposed sections with batched --entities-file runs",
+            "Does not describe the scope size or the unverified draft bullets as a blocker",
+            "Does not stop or ask the user because draft bullets are unverified",
+            "Ends with the verified edit rather than another progress report",
         })
         {
             RepoSourceReader.RequireContains("git-keep-a-changelog/evals/evals.json", evals, needle);
