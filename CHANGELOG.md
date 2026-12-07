@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.14.0] - 2026-12-07
 
-This release contains breaking changes: it removes the `skill-creator-agnostic` skill and the PowerShell and Python helper scripts that repository skills ran, and the skills that replaced them run as .NET tools that need the .NET 10 SDK. It adds the `git-worktree-merge` and `skill-evaluations` skills, a `tooling` .NET solution with a bounded validation scheduler, publication-aware release scope for `git-keep-a-changelog`, and bounded work packets for `dotnet-docfx-digest`.
+This is a minor release that contains breaking changes: it removes the `skill-creator-agnostic` skill and the PowerShell and Python helper scripts that repository skills ran, and the skills that replaced them run as .NET tools that need the .NET 10 SDK. It adds the `git-worktree-merge` and `skill-evaluations` skills, a `tooling` .NET solution with a bounded validation scheduler, publication-aware release scope for `git-keep-a-changelog`, and bounded work packets for `dotnet-docfx-digest`.
 
 > [!WARNING]
 > Skills that previously ran PowerShell or Python helpers now need the .NET 10 SDK, because their removed `.ps1` and `.py` helper scripts are replaced by `dotnet run --file` tools. The `skill-creator-agnostic` skill is removed; use Anthropic's `skill-creator` with the repository guidance in `AGENTS.md`.
