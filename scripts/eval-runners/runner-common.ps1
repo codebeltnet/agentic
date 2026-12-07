@@ -86,6 +86,34 @@ function Get-RunnerPowerShellPath {
     throw 'The eval runner could not locate a PowerShell 7 executable from the current host, PSHOME, or PATH.'
 }
 
+function Get-RunnerDotnetPath {
+    # Like PowerShell, the .NET host may be installed without being on PATH for a headless orchestrator, so the
+    # package-local eval runner is started by an absolute host path whenever one can be found.
+    $executableName = if ($IsWindows) { 'dotnet.exe' } else { 'dotnet' }
+    $application = Get-Command -Name dotnet -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -ne $application) { return [string]$application.Source }
+
+    $candidates = [System.Collections.Generic.List[string]]::new()
+    $hostPath = [Environment]::GetEnvironmentVariable('DOTNET_HOST_PATH')
+    if (-not [string]::IsNullOrWhiteSpace($hostPath)) { $candidates.Add($hostPath) }
+    foreach ($name in @('DOTNET_ROOT', 'DOTNET_ROOT_X64', 'DOTNET_ROOT_ARM64')) {
+        $root = [Environment]::GetEnvironmentVariable($name)
+        if (-not [string]::IsNullOrWhiteSpace($root)) { $candidates.Add((Join-Path $root $executableName)) }
+    }
+    if ($IsWindows) {
+        if ($env:ProgramFiles) { $candidates.Add((Join-Path $env:ProgramFiles 'dotnet\dotnet.exe')) }
+        if ($env:LOCALAPPDATA) { $candidates.Add((Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe')) }
+    } else {
+        foreach ($root in @('/usr/share/dotnet', '/usr/lib/dotnet', '/usr/local/share/dotnet', '/opt/dotnet')) { $candidates.Add("$root/dotnet") }
+        if ($env:HOME) { $candidates.Add((Join-Path $env:HOME '.dotnet/dotnet')) }
+    }
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    }
+
+    throw 'The eval runner could not locate the .NET host (dotnet) from PATH, DOTNET_HOST_PATH, DOTNET_ROOT, or a standard installation directory.'
+}
+
 function Invoke-RunnerPowerShellScript {
     param(
         [Parameter(Mandatory)][string]$ScriptPath,
@@ -2521,4 +2549,81 @@ function Get-OutputTextFromFinalResponse {
         return [string]$Result.final_response.text
     }
     return $null
+}
+
+function Resolve-EvalRunnerCliAssembly {
+    # A prepared package ships the prebuilt eval runner under cli/ and always uses its own copy. Outside a package, a
+    # caller that already built eval-runner.cs passes it in AGENTIC_EVAL_RUNNER_ASSEMBLY; in the source repository the
+    # assembly is built once through agentic-tooling and exported so child processes reuse it. Returns $null when only
+    # the source entry point is available.
+    $packaged = Join-Path $PSScriptRoot 'cli/eval-runner.dll'
+    if (Test-Path -LiteralPath $packaged -PathType Leaf) { return (Resolve-Path -LiteralPath $packaged).Path }
+
+    $override = [Environment]::GetEnvironmentVariable('AGENTIC_EVAL_RUNNER_ASSEMBLY')
+    if (-not [string]::IsNullOrWhiteSpace($override) -and (Test-Path -LiteralPath $override -PathType Leaf)) { return $override }
+
+    $toolingShim = Join-Path $PSScriptRoot '../agentic-tooling.ps1'
+    $source = Join-Path $PSScriptRoot 'eval-runner.cs'
+    if ((Test-Path -LiteralPath $toolingShim -PathType Leaf) -and (Test-Path -LiteralPath $source -PathType Leaf)) {
+        . $toolingShim
+        $toolingAssembly = Resolve-AgenticToolingAssembly -Quiet
+        $built = @(& (Get-RunnerDotnetPath) $toolingAssembly build-file-app --source $source)[-1]
+        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace([string]$built) -or -not (Test-Path -LiteralPath $built -PathType Leaf)) {
+            throw 'Building eval-runner.cs failed.'
+        }
+        [Environment]::SetEnvironmentVariable('AGENTIC_EVAL_RUNNER_ASSEMBLY', [string]$built)
+        return [string]$built
+    }
+    return $null
+}
+
+function Install-EvalRunnerCliAssembly {
+    # Gives runner tools assembled outside preparation, such as test fixture packages, the cli/ build that prepared
+    # packages ship, so their scripts and runners start the eval runner exactly as a prepared package does.
+    param([Parameter(Mandatory = $true)][string]$RunnerToolsDirectory)
+
+    $assembly = Resolve-EvalRunnerCliAssembly
+    if ($null -eq $assembly) { throw 'No eval-runner build is available to install.' }
+    $cli = Join-Path $RunnerToolsDirectory 'cli'
+    New-Item -ItemType Directory -Path $cli -Force | Out-Null
+    $stem = Join-Path (Split-Path -Parent $assembly) ([System.IO.Path]::GetFileNameWithoutExtension($assembly))
+    foreach ($suffix in @('.dll', '.runtimeconfig.json', '.deps.json')) {
+        if (Test-Path -LiteralPath "$stem$suffix" -PathType Leaf) {
+            Copy-Item -LiteralPath "$stem$suffix" -Destination (Join-Path $cli "eval-runner$suffix") -Force
+        }
+    }
+}
+
+function Invoke-EvalRunnerCli {
+    # Runs one eval-runner command and returns its parsed JSON result. A failing command throws its diagnostic, so
+    # callers keep the terminating-error contract of the PowerShell functions the command replaced.
+    param([Parameter(Mandatory = $true)][string[]]$ArgumentList)
+
+    $assembly = Resolve-EvalRunnerCliAssembly
+    $previousPwsh = [Environment]::GetEnvironmentVariable('AGENTIC_EVAL_RUNNER_PWSH')
+    [Environment]::SetEnvironmentVariable('AGENTIC_EVAL_RUNNER_PWSH', (Get-RunnerPowerShellPath))
+    try {
+        $stderrPath = [System.IO.Path]::GetTempFileName()
+        try {
+            $output = if ($null -ne $assembly) {
+                & (Get-RunnerDotnetPath) $assembly @ArgumentList 2>$stderrPath
+            } else {
+                & (Get-RunnerDotnetPath) run --file (Join-Path $PSScriptRoot 'eval-runner.cs') -- @ArgumentList 2>$stderrPath
+            }
+            $exitCode = $LASTEXITCODE
+            $stderr = [System.IO.File]::ReadAllText($stderrPath).Trim()
+        } finally {
+            Remove-Item -LiteralPath $stderrPath -Force -ErrorAction SilentlyContinue
+        }
+    } finally {
+        [Environment]::SetEnvironmentVariable('AGENTIC_EVAL_RUNNER_PWSH', $previousPwsh)
+    }
+    if ($exitCode -ne 0) {
+        $message = if ([string]::IsNullOrWhiteSpace($stderr)) { "eval-runner $($ArgumentList[0]) failed with exit code $exitCode." } else { $stderr }
+        throw $message
+    }
+    $text = [string]::Join("`n", @($output))
+    $convertFromJson = Get-Command ConvertFrom-Json -ErrorAction Stop
+    if ($convertFromJson.Parameters.ContainsKey('DateKind')) { return $text | ConvertFrom-Json -DateKind String }
+    return $text | ConvertFrom-Json
 }

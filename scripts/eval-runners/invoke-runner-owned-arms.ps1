@@ -360,12 +360,12 @@ try {
     # artifacts before any bridge, grader, or report process can run. The
     # freeze is intentionally written once; later phases can validate it but
     # cannot replace it after evidence changes.
-    $freeze = New-ExecutionFreezeDocument -IterationDirectory $iteration -Manifest $manifest -Records $manifestRecords -Profile $profile
-    $freezePath = Write-ExecutionFreezeDocument -IterationDirectory $iteration -Freeze $freeze -RelativePath $freezeRelativePath
+    $freezeReference = Write-ExecutionFreeze -IterationDirectory $iteration -RelativePath $freezeRelativePath
+    $freezePath = [string]$freezeReference.full_path
     $state.execution_freeze = [ordered]@{
-        schema = (Get-RunnerSchemaNames).ExecutionFreeze
-        path = [System.IO.Path]::GetRelativePath($iteration, $freezePath).Replace('\', '/')
-        sha256 = Get-Sha256HexFromFile -Path $freezePath
+        schema = [string]$freezeReference.schema
+        path = [string]$freezeReference.path
+        sha256 = [string]$freezeReference.sha256
     }
     Save-OrchestrationState -Path $statePath -State $state
     $aggregate = Get-FanoutPhase1Aggregate -ExpectedCount @($plan.arms).Count -State $state
