@@ -1082,6 +1082,7 @@ internal static partial class SkillContractsValidation
             "An unverified bullet is remaining work. It is not a blocker",
             "report it as interrupted, with the checkpoint path and the next batch, never as complete.",
             "`git check-ignore -q .bot/probe`",
+            "including the approved selection and its selected paths, all match the current run exactly.",
         })
         {
             RepoSourceReader.RequireContains("git-keep-a-changelog/references/large-releases.md", largeReleases, needle);
