@@ -3,6 +3,9 @@ name: Validate Skill Templates
 on:
   pull_request:
 
+permissions:
+  contents: read
+
 concurrency:
   group: validate-skill-templates-${{ github.event.pull_request.number }}
   cancel-in-progress: true
