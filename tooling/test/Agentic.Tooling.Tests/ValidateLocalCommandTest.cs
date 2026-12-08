@@ -140,22 +140,27 @@ public class ValidateLocalCommandTest : Test
         Assert.Contains(result.GetProperty("Details").EnumerateArray(), detail => detail.GetString()!.StartsWith("missing terminal marker", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task RunAsync_ShouldTimeOutASuiteAndKillItsWholeProcessTree()
+    /// <summary>The per-suite timeout starts with each suite's process, so it covers starting the fixture suites.</summary>
+    [Collection(ProcessTimingCollection.Name)]
+    public sealed class SuiteTimeout(ITestOutputHelper output) : Test(output)
     {
-        using var fixture = new Fixture(("hang", "HangTree"), ("alpha", "Good"));
-        var clock = Stopwatch.StartNew();
+        [Fact]
+        public async Task RunAsync_ShouldTimeOutASuiteAndKillItsWholeProcessTree()
+        {
+            using var fixture = new Fixture(("hang", "HangTree"), ("alpha", "Good"));
+            var clock = Stopwatch.StartNew();
 
-        var (exitCode, stdout, _) = await fixture.RunAsync(timeoutSeconds: 3);
+            var (exitCode, stdout, _) = await fixture.RunAsync(timeoutSeconds: 3);
 
-        Assert.Equal(1, exitCode);
-        Assert.True(clock.Elapsed.TotalSeconds < 30, $"the timeout was enforced promptly ({clock.Elapsed.TotalSeconds:N1} s)");
-        var (statuses, coverage) = await ReadSummaryAsync(stdout);
-        Assert.Equal("TIMEOUT", statuses["hang"]);
-        Assert.Equal("PASS", statuses["alpha"]);
-        Assert.Equal(1, coverage.GetProperty("TimedOut").GetInt32());
-        var pid = int.Parse(await File.ReadAllTextAsync(fixture.Workspace.File(Path.Combine("repo", "grandchild.pid")), TestContext.Current.CancellationToken), CultureInfo.InvariantCulture);
-        Assert.False(IsRunning(pid), $"grandchild process {pid} survived the timeout");
+            Assert.Equal(1, exitCode);
+            Assert.True(clock.Elapsed.TotalSeconds < 30, $"the timeout was enforced promptly ({clock.Elapsed.TotalSeconds:N1} s)");
+            var (statuses, coverage) = await ReadSummaryAsync(stdout);
+            Assert.Equal("TIMEOUT", statuses["hang"]);
+            Assert.Equal("PASS", statuses["alpha"]);
+            Assert.Equal(1, coverage.GetProperty("TimedOut").GetInt32());
+            var pid = int.Parse(await File.ReadAllTextAsync(fixture.Workspace.File(Path.Combine("repo", "grandchild.pid")), TestContext.Current.CancellationToken), CultureInfo.InvariantCulture);
+            Assert.False(IsRunning(pid), $"grandchild process {pid} survived the timeout");
+        }
     }
 
     [Fact]

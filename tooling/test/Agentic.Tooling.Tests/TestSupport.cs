@@ -1,6 +1,17 @@
 using Agentic.Tooling.Measurement;
+using Xunit;
 
 namespace Agentic.Tooling.Tests;
+
+/// <summary>
+/// Tests whose timeout deliberately covers starting a child process tree. They run alone, after the parallel tests, so
+/// the timeout measures their own children rather than the scheduling of every other test in this process.
+/// </summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class ProcessTimingCollection
+{
+    public const string Name = "Process timing";
+}
 
 internal sealed class TempDirectory : IDisposable
 {

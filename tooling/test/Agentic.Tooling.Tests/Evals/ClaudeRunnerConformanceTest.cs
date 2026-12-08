@@ -163,19 +163,24 @@ public sealed class ClaudeRunnerConformanceTest(RunnerToolsFixture tools, ITestO
         Assert.Equal("Claude fixture final response turn 2", PackageIntegrity.JsonText(result["final_response"]!["text"]));
     }
 
-    [Fact]
-    public async Task Execute_ShouldGiveEveryScriptedTurnTheFullTimeout()
+    /// <summary>The per-turn timeout covers starting each turn's harness process.</summary>
+    [Collection(ProcessTimingCollection.Name)]
+    public sealed class TurnTimeout(RunnerToolsFixture tools, ITestOutputHelper output) : Test(output), IClassFixture<RunnerToolsFixture>
     {
-        // Two 1.6-second turns under a 3-second timeout exceed one shared deadline (3.2 s of sleep alone) but fit the per-turn
-        // budget with 1.4 s left for starting each turn on a loaded machine.
-        using var scope = new Scope(tools);
-        var profile = TestRun.WriteProfile(Path.Combine(scope.Iteration, "slow-turns-profile.json"), "claude", ReferenceModel, ReferenceEffort, timeoutSeconds: 3);
-        var run = TestRun.Create(scope.Iteration, "slow-turns", "without_skill", "slow-turns:1600", ScriptedInteraction());
+        [Fact]
+        public async Task Execute_ShouldGiveEveryScriptedTurnTheFullTimeout()
+        {
+            // Two 1.6-second turns under a 3-second timeout exceed one shared deadline (3.2 s of sleep alone) but fit the per-turn
+            // budget with 1.4 s left for starting each turn.
+            using var scope = new Scope(tools);
+            var profile = TestRun.WriteProfile(Path.Combine(scope.Iteration, "slow-turns-profile.json"), "claude", ReferenceModel, ReferenceEffort, timeoutSeconds: 3);
+            var run = TestRun.Create(scope.Iteration, "slow-turns", "without_skill", "slow-turns:1600", ScriptedInteraction());
 
-        var result = await scope.RunAsync("execute", run, profile);
+            var result = await scope.RunAsync("execute", run, profile);
 
-        Assert.Equal("completed", PackageIntegrity.JsonText(result["status"]));
-        Assert.Equal(2, ReadFakeLog(run).Count);
+            Assert.Equal("completed", PackageIntegrity.JsonText(result["status"]));
+            Assert.Equal(2, ReadFakeLog(run).Count);
+        }
     }
 
     [Fact]

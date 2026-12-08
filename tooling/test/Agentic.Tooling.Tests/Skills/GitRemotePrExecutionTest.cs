@@ -7,6 +7,8 @@ using Xunit;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>git-remote-pr execution: create, no-op, stale head and refresh, and the command-line contract.</summary>
+/// <remarks>The command-line case's 3-second prepare timeout covers the Git commands before the slow GitHub child starts.</remarks>
+[Collection(ProcessTimingCollection.Name)]
 public class GitRemotePrExecutionTest : Test
 {
     public GitRemotePrExecutionTest(ITestOutputHelper output) : base(output)

@@ -91,23 +91,28 @@ public class RunParallelCommandTest : Test
         Assert.Equal("failed", (string)fixture.Progress()!["state"]!);
     }
 
-    [Fact]
-    public async Task RunAsync_ShouldTerminateTheWholeTreeOfAnItemThatExceedsItsTimeout()
+    /// <summary>The item timeout starts with the item, so it covers starting the fake and its grandchild.</summary>
+    [Collection(ProcessTimingCollection.Name)]
+    public sealed class ItemTimeout(ITestOutputHelper output) : Test(output)
     {
-        using var fixture = new Fixture();
-        var grandchild = fixture.File("grandchild.pid");
-        fixture.Items(Item("stuck", Fake("--spawn-sleeper-pid", grandchild, "60000", "--wait-file", fixture.File("never"))));
+        [Fact]
+        public async Task RunAsync_ShouldTerminateTheWholeTreeOfAnItemThatExceedsItsTimeout()
+        {
+            using var fixture = new Fixture();
+            var grandchild = fixture.File("grandchild.pid");
+            fixture.Items(Item("stuck", Fake("--spawn-sleeper-pid", grandchild, "60000", "--wait-file", fixture.File("never"))));
 
-        var clock = Stopwatch.StartNew();
-        var run = await fixture.RunAsync(timeoutSeconds: 1);
+            var clock = Stopwatch.StartNew();
+            var run = await fixture.RunAsync(timeoutSeconds: 1);
 
-        Assert.Equal(1, run.ExitCode);
-        Assert.True(clock.Elapsed < Bound, $"the timeout ended the item ({clock.Elapsed})");
-        var result = Assert.Single(fixture.Results());
-        Assert.Equal("TIMEOUT", (string)result["status"]!);
-        Assert.Contains("exceeded the 1s item timeout", result["details"]!.ToJsonString(), StringComparison.Ordinal);
-        var pid = int.Parse(File.ReadAllText(grandchild), System.Globalization.CultureInfo.InvariantCulture);
-        await fixture.WaitUntilAsync(() => !IsRunning(pid), null);
+            Assert.Equal(1, run.ExitCode);
+            Assert.True(clock.Elapsed < Bound, $"the timeout ended the item ({clock.Elapsed})");
+            var result = Assert.Single(fixture.Results());
+            Assert.Equal("TIMEOUT", (string)result["status"]!);
+            Assert.Contains("exceeded the 1s item timeout", result["details"]!.ToJsonString(), StringComparison.Ordinal);
+            var pid = int.Parse(File.ReadAllText(grandchild), System.Globalization.CultureInfo.InvariantCulture);
+            await fixture.WaitUntilAsync(() => !IsRunning(pid), null);
+        }
     }
 
     [Fact]
