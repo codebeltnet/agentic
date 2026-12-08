@@ -21,7 +21,7 @@ Eval workspaces and test repositories must **never** become part of this reposit
 
 Anywhere else inside the repository is forbidden, including a `<skill-name>-workspace/` at the root. So are temporary git repos, test branches, throwaway commits, and local config overrides such as git aliases.
 
-`scripts/prepare-skill-evals.ps1` enforces this: it writes to `.bot/` by default, refuses an `-OutputRoot` that is inside the repository but outside `.bot/`, and refuses `.bot/` itself if git has stopped ignoring it.
+Eval preparation (`agentic-tooling prepare-evals`) enforces this: it writes to `.bot/` by default, refuses an `--output-root` that is inside the repository but outside `.bot/`, and refuses `.bot/` itself if git has stopped ignoring it.
 
 **Why:** Eval artifacts leak into the real repo history and are painful to clean up. `.bot/` is the one place inside the repository where that cannot happen, and the ignore rule is what makes it safe. Never commit a package, its prompts, or its results unless the user explicitly asks for checked-in artifacts.
 
@@ -37,21 +37,23 @@ A human-selected external Eval Orchestrator may invoke the selected package-loca
 
 ### Asking for an eval
 
-Explicit requests such as `eval <skill>` and `evaluate <skill>` authorize package preparation. Use `-Changed` for `eval` with no skill or `eval changed`. Validate routine skill changes deterministically.
+Explicit requests such as `eval <skill>` and `evaluate <skill>` authorize package preparation. Use `--changed` for `eval` with no skill or `eval changed`. Validate routine skill changes deterministically.
 
-For a live comparison, explicitly invoke [skill-evaluations](skills/skill-evaluations/SKILL.md). Its invocation supplies the authorization for one fresh evaluator handoff and defines its own model selection before using the same preparation script.
+For a live comparison, explicitly invoke [skill-evaluations](skills/skill-evaluations/SKILL.md). Its invocation supplies the authorization for one fresh evaluator handoff and defines its own model selection before using the same preparation command.
 
 Resolve the harness and model before preparation. Honor explicit choices. Normalize harness names case-insensitively as Claude Code or Claude (`claude`), Codex (`codex`), and OpenCode (`opencode`). If the user omitted the harness, offer Claude Code — Codebelt Reference (Recommended), Codex CLI, then OpenCode. If the selected configuration is unavailable, report the reason and let the user choose.
 
-- Claude Code is the canonical reference harness. Use `-CodebeltReference` for that option. `-Runner claude` without a model applies the same model and effort from `scripts/eval-runners/claude/reference.json`. Explicit Claude models require a full model ID.
-- `-Runner codex` without a model applies the repository default.
+- Claude Code is the canonical reference harness. Use `--codebelt-reference` for that option. `--runner claude` without a model applies the same model and effort from `scripts/eval-runners/claude/reference.json`. Explicit Claude models require a full model ID.
+- `--runner codex` without a model applies the repository default.
 - OpenCode requires the user's exact `provider/model` selector. If they omitted it, present the entire discovered catalog and wait for their choice. Availability is display metadata. Preserve an explicit selector verbatim even if discovery fails.
 
-Use `scripts/Get-HarnessModels.ps1 -Runner <runner-id>` for manual model selection.
+Use `dotnet run --project tooling/src/Agentic.Tooling -c Release -- eval-models --runner <runner-id>` for manual model selection.
 
-```powershell
-pwsh -NoProfile -NonInteractive -File ./scripts/prepare-skill-evals.ps1 -Skill <name> -Runner <runner-id> -Model <runner-native-model>
+```shell
+dotnet run --project tooling/src/Agentic.Tooling -c Release -- prepare-evals --skill <name> --runner <runner-id> --model <runner-native-model>
 ```
+
+Run the repository commands from the checkout root; `dotnet run` builds the tool only when it changed.
 
 Follow [Eval Isolation](#eval-isolation). Give the user the absolute path to the generated `RUN-THIS.prompt.md` and stop. Pass the file by path so package paths stay intact. If the selected harness cannot read files, the user can open the file and paste its contents directly.
 
@@ -73,11 +75,11 @@ Every repo-managed skill must include its own `evals/evals.json` file at `skills
 - Eval entries may include an optional `files` array of skill-relative fixture paths such as `evals/files/example.md`
 - When `files` is present, keep the paths relative to `skills/<name>/` and under `evals/files/`, and validate that every fixture exists; eval preparation rejects any other location, and a fixture that deterministic test drivers also use is still owned by `evals/files/`
 - Treat eval prompts, expected outcomes, and assertions as versioned review specifications; their presence never authorizes automated model execution
-- Start with `pwsh -NoProfile -File ./scripts/validate-skill-templates.ps1 -MetadataOnly` for a sub-second repository-wide metadata and fixture check
+- Start with `dotnet run --project tooling/src/Agentic.Tooling -c Release -- validate-metadata` for a fast repository-wide metadata and fixture check
 - Run only the changed skill's deterministic validator and focused regression scripts during iteration; run independent checks concurrently with bounded local parallelism, while shared-file mutations stay sequential.
-- Full local validation requires explicit human approval for that specific run. A request to create, fix, test, validate, finalize, or release a skill, including `auto` or `yolo`, does not authorize the full matrix. Default to focused deterministic checks for the changed skill or component. Complete that work before proposing a full run, explain its scope and cost, and wait for approval. Without approval, focused checks satisfy the local completion gate; state that the full matrix was not run. After approval, run the complete CI matrix locally with the permanent parallel scheduler: `pwsh -NoProfile -File ./scripts/validate-local.ps1`. It derives every suite from `.github/workflows/validate-skill-templates.yml`, so local and CI coverage stay aligned, and that matrix remains the source of truth for script paths and `-Suite` values, including the transport-specific conformance suites and phase-specific integrity suites. The scheduler (implemented in .NET as `agentic-tooling validate-local`; the script forwards to it) runs each suite in a separate PowerShell 7 process with bounded concurrency, streams a log per suite, kills timed-out process trees, isolates temporary fixtures, and exits non-zero unless every suite passed and printed its terminal success marker. It reports progress and heartbeats on stderr and in `progress.json` under the output root, and writes `summary.json` beside the logs with per-suite status, exit codes, timings, and coverage counts. The DocFX suite always receives `-Full`. A timeout or a skipped check is a failure, never a pass.
-- `scripts/validate-local.ps1` is the only sanctioned local full-run entry point. Do not hand-roll process fan-out, and do not rely on ad hoc, under-parallelized dispatch. For focused iteration, run a single suite or group directly (`-Suite Templates`, `-Suite Preparation`, `-Suite Runners`, `-Full -Suite Docfx`, plus the conformance and integrity `-Suite` values), and use `-MetadataOnly` for the sub-second metadata and fixture check. Do not invoke the sequential aggregate `scripts/validate-skill-templates.ps1` with no `-Suite` or with `-Suite All` for agent-driven validation, and do not run the CI suite matrix in a sequential loop. If concurrent execution is unavailable, report the limitation instead of silently falling back to sequential execution.
-- `scripts/validate-local.ps1` is covered by `scripts/tests/test-validate-local.ps1` (black-box) and `tooling/test/Agentic.Tooling.Tests`, which assert scheduling, concurrency bounding, failure propagation, silent-skip detection, timeout and process-tree teardown, deadline cancellation, coverage parity, and output-root safety against fixture workflows. Update those tests when the scheduler's contract changes.
+- Full local validation requires explicit human approval for that specific run. A request to create, fix, test, validate, finalize, or release a skill, including `auto` or `yolo`, does not authorize the full matrix. Default to focused deterministic checks for the changed skill or component. Complete that work before proposing a full run, explain its scope and cost, and wait for approval. Without approval, focused checks satisfy the local completion gate; state that the full matrix was not run. After approval, run the complete CI matrix locally with the permanent parallel scheduler: `dotnet run --project tooling/src/Agentic.Tooling -c Release -- validate-local`. It derives every suite from `.github/workflows/validate-skill-templates.yml`, so local and CI coverage stay aligned, and that matrix remains the source of truth for the suite names. The scheduler runs each suite as a separate `agentic-tooling validate-repository --suite <name>` process with bounded concurrency, streams a log per suite, kills timed-out process trees, isolates temporary fixtures, and exits non-zero unless every suite passed and printed its terminal success marker. It reports progress and heartbeats on stderr and in `progress.json` under the output root, and writes `summary.json` beside the logs with per-suite status, exit codes, timings, and coverage counts. A timeout or a skipped check is a failure, never a pass.
+- `validate-local` is the only sanctioned local full-run entry point. Do not hand-roll process fan-out, and do not rely on ad hoc, under-parallelized dispatch. For focused iteration, run a single suite directly (`dotnet run --project tooling/src/Agentic.Tooling -c Release -- validate-repository --suite <Templates|Pr|Docfx|Tooling|Worktrees>`), a single test class (`dotnet test --project tooling/test/Agentic.Tooling.Tests -- --filter-class <class>`), or `validate-metadata` for the metadata and fixture check. Do not run the CI suite matrix in a sequential loop. If concurrent execution is unavailable, report the limitation instead of silently falling back to sequential execution.
+- `validate-local` is covered by `ValidateLocalCommandTest` and `CiWorkflowTest` in `tooling/test/Agentic.Tooling.Tests`, which assert scheduling, concurrency bounding, failure propagation, silent-skip detection, timeout and process-tree teardown, deadline cancellation, coverage parity, and output-root safety against fixture workflows. Update those tests when the scheduler's contract changes.
 - An explicit user instruction to skip or stop testing overrides these validation gates for that session. Stop any tests you started, run no further validation, and report the unvalidated work.
 - Follow the top-level **AI/LLM Evaluation Automation Prohibition** for every eval. No per-skill or third-party requirement overrides it.
 - Deterministic scaffold/template skills must keep local deterministic validators as well; evals supplement validators, they do not replace them
@@ -282,7 +284,7 @@ Every potentially long-running operation reports what it is doing, truthfully, w
 A file-based app (`dotnet run --file <app>.cs`) evaluates the SDK, restore and MSBuild on every call. When the app is already built that costs a fraction of a second; the first build of a path costs seconds.
 
 - Test code that invokes the same file-based app repeatedly builds it once and executes the built assembly. Use `FileBasedAppBuild` in `tooling/src/Agentic.Tooling` or its `agentic-tooling build-file-app` command. It caches the build artifact by source hash and SDK version under the user temp directory and defers to MSBuild's incremental build when it cannot determine all inputs. Every validation still executes.
-- Independent work items inside a validation suite run through `agentic-tooling run-parallel` (bounded concurrency, process-tree ownership, per-item timeouts, logs and progress), not through PowerShell jobs or `ForEach-Object -Parallel`. A caller keeps only a minimal adapter that describes the items and reads `results.json`; `scripts/agentic-tooling.ps1` builds the tool when its inputs changed.
+- Independent work items inside a validation suite run through `agentic-tooling run-parallel` (bounded concurrency, process-tree ownership, per-item timeouts, logs and progress), not through PowerShell jobs or `ForEach-Object -Parallel`. A caller keeps only a minimal adapter that describes the items and reads `results.json`.
 - Do not reintroduce per-call `dotnet run --file` in a deterministic suite. Measure the suite end to end before and after any change to how it invokes a file-based app.
 
 ### Measurement

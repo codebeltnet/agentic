@@ -15,7 +15,7 @@ Codex App Server uses `command/exec` with an empty authentication home and an ex
 
 A readiness failure reports the prerequisite, attempted command, exit status, observed diagnostic, and remediation under `readiness`. Phase 1 identifies affected eval IDs and starts workers only after every arm passes preflight.
 
-Preparation defaults to `-SkillExposure entrypoint`. Each candidate receives its entry-point instructions and a path to its staged skill tree. The model can read supporting files selectively. `-SkillExposure full-inline` embeds referenced text resources up to `-MaxInlineBytes`. The manifest and benchmark record the exposure mode. Codex execution evidence also records successful shell commands that name supporting references and return output. Reads via tools or commands that cannot identify an individual file are unmeasured.
+Preparation defaults to `--skill-exposure entrypoint`. Each candidate receives its entry-point instructions and a path to its staged skill tree. The model can read supporting files selectively. `--skill-exposure full-inline` embeds referenced text resources up to `--max-inline-bytes`. The manifest and benchmark record the exposure mode. Codex execution evidence also records successful shell commands that name supporting references and return output. Reads via tools or commands that cannot identify an individual file are unmeasured.
 
 ## Native worker orchestration
 
@@ -38,28 +38,9 @@ runner-owned native execution surface directly. One arm equals one fresh
 native Eval Worker and one model-backed execution. A runner-owned process or
 thread is that worker; it must not be nested inside an outer model session.
 
-`orchestration.ps1` is the deterministic queue/state helper copied into every
-package. It creates one worker envelope per exact manifest arm, keeps unrelated
-arms dependency-free, exposes at most the requested
-`execution-profile.json.concurrency` active slots, and leaves a capacity
-rejection pending without incrementing the eval attempt count. Independent arms
-must use at least two active slots when the requested concurrency and harness
-capacity permit it. `Assert-OrchestrationConcurrency` rejects a serial run that
-has no explicit capacity-limit evidence; `bridge-manifest-results.ps1
--RequireParallelDispatch` applies that gate before completion. It contains no
-harness-specific concurrency ceiling. `Assert-NativeWorkerDelegation` is the
-fail-closed handoff gate: an unavailable/unsupported native mechanism cannot
-fall back to parent execution, while a conditional mechanism may dispatch only
-when terminal evidence will be checked. The dispatch owner is part of the
-same descriptor/preflight contract, so generic orchestration does not infer it
-from a runner name.
+The package runner's deterministic orchestration plan creates one worker envelope per exact manifest arm, keeps unrelated arms dependency-free, exposes at most the requested `execution-profile.json.concurrency` active slots, and leaves a capacity rejection pending without incrementing the eval attempt count. Independent arms must use at least two active slots when the requested concurrency and harness capacity permit it. The concurrency gate rejects a serial run that has no explicit capacity-limit evidence; `eval-runner bridge --require-parallel-dispatch` applies that gate before completion. It contains no harness-specific concurrency ceiling. The native-delegation gate fails closed: an unavailable/unsupported native mechanism cannot fall back to parent execution, while a conditional mechanism may dispatch only when terminal evidence will be checked. The dispatch owner is part of the same descriptor/preflight contract, so generic orchestration does not infer it from a runner name.
 
-For `delegation.dispatch_owner=runner`, the external handoff invokes
-`invoke-runner-owned-arms.ps1` exactly once as a foreground Phase 1 command and
-sets the caller shell/tool timeout to at least the package-computed allowance.
-The helper forwards to the package-local eval runner and returns one terminal
-JSON summary. After an interruption or caller timeout, a package without a
-valid `execution-freeze.json` requires a fresh iteration.
+For `delegation.dispatch_owner=runner`, the external handoff invokes the package-local `eval-runner fanout --iteration <directory>` exactly once as a foreground Phase 1 command and sets the caller shell/tool timeout to at least the package-computed allowance. It returns one terminal JSON summary. After an interruption or caller timeout, a package without a valid `execution-freeze.json` requires a fresh iteration.
 
 The foreground fan-out reads the manifest/profile, resolves the runner and descriptor, requires
 `delegation.dispatch_owner=runner`, preflights every pending manifest run, and
@@ -82,26 +63,20 @@ automatic completion gates.
 Behavioral evaluation for Claude Code, Codex, and OpenCode is runner-owned:
 each declares `delegation.dispatch_owner=runner`, is driven by
 the one foreground Phase 1 fan-out, and produces its own terminal
-`execution-result.json`. The orchestrator-owned envelope and
-`record-native-result.ps1` remain available for any runner that still declares
-`dispatch_owner=orchestrator` (for example the deterministic conformance fake).
+`execution-result.json`. The orchestrator-owned envelope and `eval-runner record-native-result` remain available for any runner that still declares `dispatch_owner=orchestrator` (for example the deterministic conformance fake).
 
 Phase 1 closes with `execution-freeze.json`. The shared freeze records the exact
 manifest arm paths, runner/harness/model/session identity, terminal status, and
 SHA-256 hashes for every raw `execution-result.json` and every referenced
-transcript/event artifact. `bridge-manifest-results.ps1`, grading, and reporting
-must validate that ledger; none of them can replace it or bless changed bytes.
+transcript/event artifact. `eval-runner bridge`, grading, and reporting must validate that ledger; none of them can replace it or bless changed bytes.
 If a raw result or referenced artifact changes, the package is corrupted and
 requires a fresh Phase 1 execution.
 
-The eval runner uses the same `orchestration-state.json` fingerprint when creating and verifying a freeze. `freeze-execution-evidence.ps1` forwards to `eval-runner freeze --iteration <directory>` to close an orchestrator-owned Phase 1. `eval-runner fanout` closes runner-owned Phase 1 directly. `eval-runner verify-freeze --iteration <directory> [--require-orchestration-state]` verifies the freeze and prints the Phase 1 aggregate.
+The eval runner uses the same `orchestration-state.json` fingerprint when creating and verifying a freeze. `eval-runner freeze --iteration <directory>` closes an orchestrator-owned Phase 1. `eval-runner fanout` closes runner-owned Phase 1 directly. `eval-runner verify-freeze --iteration <directory> [--require-orchestration-state]` verifies the freeze and prints the Phase 1 aggregate.
 
 The normal post-execution boundary is deterministic: the external Grader writes
 only the package-root `grading.json` artifact (`codebeltnet/agentic/eval-grading/1`)
-with exact assertion identities and `passed`/`evidence` decisions. The shared
-`apply-eval-grading.ps1` helper projects those decisions onto canonical
-`result.json` files and verifies that every non-grading field is unchanged.
-`finalize-eval-package.ps1` then validates the freeze, bridge, canonical results,
+with exact assertion identities and `passed`/`evidence` decisions. `eval-runner grading apply` projects those decisions onto canonical `result.json` files and verifies that every non-grading field is unchanged. `eval-runner finalize` then validates the freeze, bridge, canonical results,
 and complete grading, invokes the existing report adapter, and fails unless
 `report.html`, `skill-creator-report.html`, `benchmark.json`, and `benchmark.md`
 are all non-empty. A prose success message cannot substitute for its JSON
@@ -131,7 +106,7 @@ terminal envelope with schema `codebeltnet/agentic/eval-native-worker-result/1`.
 The envelope declares `capture.source = harness_native_transport`,
 `capture.terminal = true`, and `capture.worker_authored = false`; the model
 worker's answer is data inside the envelope, never its author. The
-orchestrator preserves that envelope and invokes `record-native-result.ps1`.
+orchestrator preserves that envelope and invokes `eval-runner record-native-result`.
 For `dispatch_owner=runner`, the runner's one-arm native execution surface
 produces the canonical `execution-result.json` directly; the orchestrator does
 not invoke the recorder, manufacture an envelope, or copy assistant text into
@@ -192,7 +167,7 @@ Native delegation mechanisms:
   events as terminal evidence. Scripted interactions use only help-proven
   `--session <exact-session-id>` continuation after turn 1; `--continue` is
   never used. Parallelism comes from the deterministic
-  foreground internal process fan-out (`invoke-runner-owned-arms.ps1`), not from an
+  foreground internal process fan-out (`eval-runner fanout`), not from an
   orchestrator emitting sibling Task calls in one assistant turn. OpenCode's
   native Task/General subagent (and read-only `Explore`/`Scout`) remain
   advertised harness capabilities but are not the benchmark transport.
@@ -204,7 +179,7 @@ package. It is not a model executor used by repository automation.
 The boundary is owner-dependent:
 
 ```text
-dispatch_owner=orchestrator: run.json + execution-profile.json -> native worker envelope -> record-native-result.ps1 -> execution-result.json
+dispatch_owner=orchestrator: run.json + execution-profile.json -> native worker envelope -> eval-runner record-native-result -> execution-result.json
 dispatch_owner=runner:       run.json + execution-profile.json -> runner-owned native execute -> execution-result.json
 ```
 
@@ -231,21 +206,21 @@ scripted user turns, but only a runner that advertises and preflights
 captures ordered user/assistant turns, the shared session/thread identity,
 timestamps when available, and the complete final transcript/event artifact.
 
-Every runner exposes the same process surface:
+Every runner exposes the same process surface through the package CLI:
 
 ```text
-runner.ps1 describe
-runner.ps1 preflight -Run <run.json> -Profile <execution-profile.json>
-runner.ps1 execute -Run <run.json> -Profile <execution-profile.json>
+dotnet cli/eval-runner.dll runner <name> describe
+dotnet cli/eval-runner.dll runner <name> preflight --run <run.json> --profile <execution-profile.json>
+dotnet cli/eval-runner.dll runner <name> execute --run <run.json> --profile <execution-profile.json>
 ```
 
 The native handoff additionally uses:
 
 ```text
-record-native-result.ps1 -Runner <runner> -Run <run.json> -Profile <execution-profile.json> -NativeResult <native-worker-result.json> -Output <execution-result.json>
+dotnet cli/eval-runner.dll record-native-result --runner <runner> --run <run.json> --profile <execution-profile.json> --native-result <native-worker-result.json> --output <execution-result.json> --tools-root <directory>
 ```
 
-`record-native-result.ps1` forwards to the package-local eval runner. It validates orchestrator-owned native envelopes and writes the runner's raw execution result without starting a harness or model.
+`record-native-result` validates orchestrator-owned native envelopes and writes the runner's raw execution result without starting a harness or model.
 The direct `execute` command runs exactly one arm and is the runner-owned native transport
 when the descriptor says `dispatch_owner=runner`. It must not be nested inside
 an outer model worker. A scripted interaction still uses one `execute` process
@@ -259,21 +234,13 @@ and incompatibility. Single-turn execution always starts a fresh session;
 scripted continuation is an explicit capability-gated exception inside that
 same runner-owned execution.
 
-The package resolver selects a named child directory under this directory. It
-does not guess a runner and does not fall back to an improvised worker. A
-selected runner that cannot satisfy the required contract returns
-`incompatible`. Hard OS-level filesystem confinement is a confidence signal,
-not a universal prerequisite: a run with all mandatory experimental controls
-proven reports `strict` isolation when hard confinement is proven and
-`pragmatic` isolation when it is not. A missing fresh context, controlled skill
-boundary, prompt fidelity, result capture, or other mandatory control remains
-incompatible.
+The package resolver selects a runner by name from the runners compiled into `cli/eval-runner.dll` and refuses a name it does not host. It does not guess a runner and does not fall back to an improvised worker. A selected runner that cannot satisfy the required contract returns `incompatible`. Hard OS-level filesystem confinement is a confidence signal, not a universal prerequisite: a run with all mandatory experimental controls proven reports `strict` isolation when hard confinement is proven and `pragmatic` isolation when it is not. A missing fresh context, controlled skill boundary, prompt fidelity, result capture, or other mandatory control remains incompatible.
 
-The fake runner is deterministic and is the conformance reference. It has no harness-native delegation surface and its compatibility output is never proof for a real harness. Claude Code, Codex, and OpenCode are thin harness-specific adapters. Their native CLI flags, environment setup, event parsing, authentication injection, and isolation checks stay inside their own directories. Windows is supported in pragmatic mode when the native CLI satisfies the mandatory controls.
+The fake runner is deterministic and is the conformance reference. It has no harness-native delegation surface and its compatibility output is never proof for a real harness. Claude Code, Codex, and OpenCode are thin harness-specific adapters. Their native CLI flags, environment setup, event parsing, authentication injection, and isolation checks stay inside their own runner sources under `src/`. Windows is supported in pragmatic mode when the native CLI satisfies the mandatory controls.
 
-The .NET runner CLI starts from `eval-runner.cs`. `eval-runner resolve <runner> --root <directory>` locates the selected package runner, and `eval-runner runner fake ...` runs the deterministic conformance reference. Preparation builds the CLI once and ships it under `cli/eval-runner.dll`. The package starts it with `dotnet cli/eval-runner.dll` using a .NET 10 or later runtime. `runner_tools_integrity` covers the prebuilt CLI. In a source checkout, the PowerShell entry points reuse the assembly named by `AGENTIC_EVAL_RUNNER_ASSEMBLY` or build it once through `agentic-tooling build-file-app`. The source-tree fake runner can also start through `dotnet run --file eval-runner.cs`.
+The .NET runner CLI starts from `eval-runner.cs`. `eval-runner resolve <runner> --root <directory>` locates the selected package runner, and `eval-runner runner fake ...` runs the deterministic conformance reference. Preparation builds the CLI once and ships it under `cli/eval-runner.dll`. The package starts it with `dotnet cli/eval-runner.dll` using a .NET 10 or later runtime. `runner_tools_integrity` covers the prebuilt CLI. In a source checkout, `dotnet run --file eval-runner.cs` starts the same CLI.
 
-`claude/reference.json` is the single source of truth for the Codebelt Reference: the `claude` runner, a full Claude model id, and an effort level. `-CodebeltReference` and `-Runner claude` without `-Model` both resolve from it, and an explicit model or effort is never replaced. `codex` with `gpt-6-luna` and high reasoning remains the Codex preparation default. Historical packages keep the runner, model, and preset recorded in their own manifests.
+`claude/reference.json` is the single source of truth for the Codebelt Reference: the `claude` runner, a full Claude model id, and an effort level. `--codebelt-reference` and `--runner claude` without `--model` both resolve from it, and an explicit model or effort is never replaced. `codex` with `gpt-6-luna` and high reasoning remains the Codex preparation default. Historical packages keep the runner, model, and preset recorded in their own manifests.
 
 Cross-runner and cross-model numbers are never blended into one score; a paired
 `with_skill` versus `without_skill` comparison is only meaningful within one
@@ -293,13 +260,13 @@ CLI version and passes only documented environment credentials when the selected
 runner supports them. None copies a global skill directory, memory store, plugin
 set, or normal agent profile into a run.
 
-Model discovery lives in `scripts/Get-HarnessModels.ps1`. It queries Codex through `codex debug models` and OpenCode v2 through `opencode models` and `opencode api model.list`. The v2 CLI list determines available selectors and the API supplies display names, variants, and pricing when present. Availability metadata is retained without filtering the selectable catalog. OpenCode v1 discovery uses `opencode models --verbose` and supports `-Refresh`. Claude Code verifies the installed CLI with `claude --version` and presents the catalog in `claude/reference.json`. Claude Code accepts full model IDs and proves the executed model from the `init` event. Direct package preparation requires a resolved OpenCode `provider/model` selector. The `skill-evaluations` skill can resolve an omitted OpenCode model from current availability and benchmark data.
+Model discovery lives in `agentic-tooling eval-models`. It queries Codex through `codex debug models` and OpenCode v2 through `opencode models` and `opencode api model.list`. The v2 CLI list determines available selectors and the API supplies display names, variants, and pricing when present. Availability metadata is retained without filtering the selectable catalog. OpenCode v1 discovery uses `opencode models --verbose` and supports `--refresh`. Claude Code verifies the installed CLI with `claude --version` and presents the catalog in `claude/reference.json`. Claude Code accepts full model IDs and proves the executed model from the `init` event. Direct package preparation requires a resolved OpenCode `provider/model` selector. The `skill-evaluations` skill can resolve an omitted OpenCode model from current availability and benchmark data.
 
 OpenCode v2 executes `opencode --standalone run` from the projected working directory with a private per-arm home and database. Optional reasoning effort becomes `#variant` in the CLI model selector. The runner captures structured events and reads the native session export after each successful turn to verify the exact prompt, working directory, session, model, and requested variant. It saves the export with the other execution artifacts and verifies the previous turn before sending another prompt. On Windows, the adapter resolves the npm shim's native executable to preserve the original stdin bytes. Its generated v2 config uses ordered permission rules and disables auxiliary title and compaction turns.
 
 ## Live observability
 
-Observability is part of the runner contract, so a long, quiet execution is never indistinguishable from a hung one. The C# fan-out and the PowerShell adapters use shared helpers for heartbeats, timing, lifecycle events, relay, and persistence. STDOUT stays reserved for the single machine-readable terminal result, and every progress signal goes to STDERR instead, so the existing one-terminal-JSON protocol and structured result parsing are unchanged.
+Observability is part of the runner contract, so a long, quiet execution is never indistinguishable from a hung one. The C# fan-out and the native runners use shared helpers for heartbeats, timing, lifecycle events, relay, and persistence. STDOUT stays reserved for the single machine-readable terminal result, and every progress signal goes to STDERR instead, so the existing one-terminal-JSON protocol and structured result parsing are unchanged.
 
 The shared process primitives tee each child's captured streams: every byte still reaches the exact evidence or result file while a wrapper exposes safe live activity metadata (real stdout/stderr event and byte counts, the age of the most recent real output) and pulls structured child progress out of the captured STDERR for relay. Actual model output is only ever counted, never echoed to the operator console. An actively running arm emits an operator-visible heartbeat at least every ~15 seconds (`AGENTIC_RUNNER_HEARTBEAT_SECONDS` shortens it for fast, deterministic tests) carrying the runner, worker/arm, PID, elapsed runtime, remaining timeout budget, last-activity age, phase, and observed counts. Lifecycle uses a small generic vocabulary (`queued`, `preflight`, `starting`, `running`, `active`, `idle`, `completing`, `completed`, `failed`, `timed-out`, `terminating`, `terminated`). The runner-owned fan-out relays each child's structured progress through its own STDERR, re-stamped with the correct worker identity so concurrent arms never interleave anonymously. When a runner reaches its timeout or fails, a final diagnostic snapshot is emitted before control returns, recording the last-known PID, elapsed, timeout, last-activity age, phase, counts, exit code, whether termination was required and observed, and whether the output streams drained. Observability never blocks completion and never weakens the authoritative watchdog: a dead child stays killable and Phase 1 still reaches a deterministic terminal state.
 
