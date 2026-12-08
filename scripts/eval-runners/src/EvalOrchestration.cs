@@ -244,6 +244,131 @@ internal static class EvalOrchestration
         };
     }
 
+    public static JsonObject CreateRunnerState(JsonObject plan, IReadOnlyList<JsonObject> preflights) => new()
+    {
+        ["schema"] = StateSchema,
+        ["plan_schema"] = plan["schema"]?.DeepClone(),
+        ["dispatch_owner"] = plan["dispatch_owner"]?.DeepClone(),
+        ["requested_concurrency"] = plan["requested_concurrency"]?.DeepClone(),
+        ["parallel_dispatch_required"] = plan["parallel_dispatch_required"]?.DeepClone(),
+        ["minimum_parallel_workers"] = plan["minimum_parallel_workers"]?.DeepClone(),
+        ["pending_worker_ids"] = new JsonArray(plan["arms"]!.AsArray().Select(arm => arm!["worker_id"]!.DeepClone()).ToArray()),
+        ["active"] = new JsonObject(),
+        ["completed"] = new JsonObject(),
+        ["delegation_rejections"] = new JsonObject(),
+        ["capacity_limit_reported"] = false,
+        ["eval_attempts"] = new JsonObject(),
+        ["max_observed_active"] = 0,
+        ["execution_freeze"] = null,
+        ["preflight"] = new JsonObject
+        {
+            ["status"] = "passed",
+            ["count"] = preflights.Count,
+            ["workers"] = new JsonArray(preflights.Select(record => record.DeepClone()).ToArray()),
+            ["execution_started"] = false,
+        },
+    };
+
+    public static void RegisterRunnerAccepted(JsonObject state, string workerId)
+    {
+        var active = state["active"]!.AsObject();
+        var completed = state["completed"]!.AsObject();
+        if (active.ContainsKey(workerId) || completed.ContainsKey(workerId))
+        {
+            throw new InvalidOperationException($"Worker '{workerId}' was already accepted or completed; delegation acceptance is exactly-once and must not be retried.");
+        }
+
+        var pending = state["pending_worker_ids"]!.AsArray();
+        if (pending.Count == 0 || PackageIntegrity.JsonText(pending[0]) != workerId)
+        {
+            throw new InvalidOperationException($"Worker '{workerId}' cannot be accepted because it is not next in the pending queue.");
+        }
+
+        pending.RemoveAt(0);
+        state["preflight"]!["execution_started"] = true;
+        state["eval_attempts"]![workerId] = 1;
+        active.Add(workerId, new JsonObject
+        {
+            ["worker_id"] = workerId,
+            ["worker_session_id"] = null,
+            ["accepted_utc"] = DateTime.UtcNow.ToString("o"),
+            ["attempt_count"] = 1,
+        });
+        state["max_observed_active"] = Math.Max(active.Count, EvalPaths.ReadInt(state["max_observed_active"]));
+    }
+
+    public static void RegisterRunnerTerminal(
+        JsonObject state, ManifestRunRecord record, JsonObject result, string requestedModel, string mechanism)
+    {
+        var workerId = WorkerId(record);
+        var active = state["active"]!.AsObject();
+        if (!active.ContainsKey(workerId))
+        {
+            throw new InvalidOperationException($"Worker '{workerId}' cannot become terminal because it is not active; terminal registration is exactly-once and must not be retried.");
+        }
+
+        var status = PackageIntegrity.JsonText(result["status"]);
+        if (!TerminalStatuses.Contains(status, StringComparer.Ordinal))
+        {
+            throw new InvalidOperationException($"Worker '{workerId}' returned non-terminal status '{status}'.");
+        }
+
+        var sessionId = PackageIntegrity.JsonText(result["session"]?["id"]);
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            throw new InvalidOperationException($"Runner-produced session id for '{workerId}' is empty.");
+        }
+
+        active[workerId]!["worker_session_id"] = sessionId;
+        var completed = state["completed"]!.AsObject();
+        var failures = RunnerContracts.GetNativeWorkerReportedFailures(result);
+        try
+        {
+            var run = RunnerContracts.ResolveRunContract(record.RunManifestPath);
+            var validation = RunnerContracts.ValidateNativeWorkerTerminalEvidence(result, run, requestedModel, sessionId,
+                expectedMechanism: mechanism);
+            failures.AddRange(validation.Failures.Except(failures, StringComparer.OrdinalIgnoreCase));
+            var evidenceSessionId = PackageIntegrity.JsonText(validation.Delegation?["worker_session_id"]);
+            if (failures.Count == 0 && !string.IsNullOrWhiteSpace(evidenceSessionId)
+                && completed.Any(entry => string.Equals(PackageIntegrity.JsonText(entry.Value?["worker_session_id"]),
+                    evidenceSessionId, StringComparison.OrdinalIgnoreCase)))
+            {
+                failures.Add("fresh_worker");
+            }
+        }
+        catch (Exception ex)
+        {
+            failures.Add("terminal_evidence_unresolvable");
+            failures.Add(ex.Message);
+        }
+
+        if (status == "incompatible" && failures.Count == 0)
+        {
+            failures.Add("runner_reported_incompatible");
+        }
+
+        // Keep the result file and its status authoritative. Record evidence validation in the ledger.
+        var verified = failures.Count == 0;
+        active.Remove(workerId);
+        completed.Add(workerId, new JsonObject
+        {
+            ["worker_id"] = workerId,
+            ["eval_id"] = record.EvalId,
+            ["eval_name"] = record.EvalName,
+            ["configuration"] = record.Configuration,
+            ["status"] = status,
+            ["terminal_utc"] = DateTime.UtcNow.ToString("o"),
+            ["worker_session_id"] = sessionId,
+            ["native_worker_evidence"] = verified ? "verified" : "incompatible",
+            ["native_worker_evidence_failures"] = RunnerContracts.ToStringArray(failures),
+            ["evidence_validation"] = new JsonObject
+            {
+                ["status"] = verified ? "passed" : "failed",
+                ["reasons"] = RunnerContracts.ToStringArray(failures),
+            },
+        });
+    }
+
     /// <summary>A JSON value as the PowerShell protocol casts it to <c>[bool]</c>: only a true boolean counts.</summary>
     internal static bool Bool(JsonNode? node) => node is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
 }

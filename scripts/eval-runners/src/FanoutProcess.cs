@@ -4,7 +4,7 @@ namespace Agentic.Evals;
 
 /// <summary>
 /// Headless owned child-process lifecycle, bounded draining, live relay, console-coalescing heartbeat,
-/// and wait-any fan-out primitives (ports <c>scripts/eval-runners/fanout-process.ps1</c>).
+/// and wait-any fan-out primitives used by the package's C# eval runner.
 /// </summary>
 internal sealed class RunnerChildProcess : IDisposable
 {
@@ -82,11 +82,18 @@ internal sealed class RunnerChildProcess : IDisposable
         int? turn = null,
         string progressLogPath = "",
         double heartbeatSeconds = 0,
-        TextWriter? stderrWriter = null)
+        TextWriter? stderrWriter = null,
+        bool enableModelProgress = false,
+        bool createNewStdout = false)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(stdoutPath)!);
         Directory.CreateDirectory(Path.GetDirectoryName(stderrPath)!);
         var startInfo = CreateStartInfo(filePath, arguments, workingDirectory);
+        if (enableModelProgress)
+        {
+            startInfo.Environment["AGENTIC_RUNNER_PROGRESS"] = "1";
+        }
+
         string? authScope = null;
         if (string.Equals(runner, "codex", StringComparison.OrdinalIgnoreCase))
         {
@@ -99,7 +106,7 @@ internal sealed class RunnerChildProcess : IDisposable
         FileStream? stderrStream = null;
         try
         {
-            stdoutStream = File.Open(stdoutPath, FileMode.Create, FileAccess.Write, FileShare.Read);
+            stdoutStream = File.Open(stdoutPath, createNewStdout ? FileMode.CreateNew : FileMode.Create, FileAccess.Write, FileShare.Read);
             stderrStream = File.Open(stderrPath, FileMode.Create, FileAccess.Write, FileShare.Read);
             if (!process.Start())
             {
@@ -417,7 +424,8 @@ internal sealed class RunnerChildProcess : IDisposable
         return exitCode;
     }
 
-    public static int WaitAny(IReadOnlyList<RunnerChildProcess> running, int pollMilliseconds = 25)
+    public static int WaitAny(
+        IReadOnlyList<RunnerChildProcess> running, int pollMilliseconds = 25, CancellationToken cancellationToken = default)
     {
         if (running.Count == 0)
         {
@@ -427,6 +435,7 @@ internal sealed class RunnerChildProcess : IDisposable
         var clampedPoll = Math.Clamp(pollMilliseconds, 1, 250);
         while (true)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             foreach (var child in running)
             {
                 try { child.HeartbeatTick(); } catch { }

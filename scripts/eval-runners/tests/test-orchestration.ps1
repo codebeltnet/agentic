@@ -537,17 +537,17 @@ try {
     Assert-True (([string]::Join(',', @($duplicateSessionState.completed[[string]$terminalArm.worker_id].native_worker_evidence_failures))) -match 'fresh_worker') 'reused worker session records fresh-worker failure'
 
     $fanoutPath = Join-Path $runnerRoot 'invoke-runner-owned-arms.ps1'
-    $fanoutText = [System.IO.File]::ReadAllText($fanoutPath, [System.Text.UTF8Encoding]::new($false))
-    $fanoutProcessText = [System.IO.File]::ReadAllText((Join-Path $runnerRoot 'fanout-process.ps1'), [System.Text.UTF8Encoding]::new($false))
-    foreach ($needle in @('manifest.json', 'New-EvalOrchestrationPlan', 'dispatch_owner', 'Get-OrchestrationArmByWorkerId', 'arm.parent_paths.execution_result', 'Start-RunnerChildProcess', 'Wait-AnyRunnerChild', 'Register-DelegationAccepted', 'Register-DelegationSession', 'Register-WorkerTerminal', 'Assert-OrchestrationConcurrency', 'orchestration-state.json')) {
+    $fanoutShimText = [System.IO.File]::ReadAllText($fanoutPath, [System.Text.UTF8Encoding]::new($false))
+    $fanoutText = [System.IO.File]::ReadAllText((Join-Path $runnerRoot 'src/RunnerOwnedFanout.cs'), [System.Text.UTF8Encoding]::new($false))
+    $fanoutProcessText = [System.IO.File]::ReadAllText((Join-Path $runnerRoot 'src/FanoutProcess.cs'), [System.Text.UTF8Encoding]::new($false))
+    foreach ($needle in @('manifest.json', 'EvalOrchestration.CreatePlan', 'dispatch_owner', 'ExecutionResultRelative', 'RunnerChildProcess.Start', 'RunnerChildProcess.WaitAny', 'RegisterRunnerAccepted', 'RegisterRunnerTerminal', 'EvalOrchestration.AssertConcurrency', 'ExecutionFreeze.OrchestrationStateFileName')) {
         Assert-True $fanoutText.Contains($needle) "runner-owned helper contains deterministic '$needle' behavior"
     }
-    Assert-True ($fanoutText.Contains('$($activeRun.worker_id) $($activeRun.child.TerminationReason)') -and $fanoutText.Contains('no retry or redispatch was performed')) 'runner-owned helper reports the exact timed-out worker and forbids retry or redispatch'
-    Assert-True ($fanoutProcessText.Contains('DeadlineUtc') -and $fanoutProcessText.Contains('Stop-EvalOwnedProcess')) 'runner-owned process helper has a finite child deadline and invokes owned process cleanup'
-    Assert-True (-not $fanoutText.Contains('Start-Process')) 'runner-owned helper no longer uses window-creating Start-Process for child dispatch'
+    Assert-True ($fanoutText.Contains('{terminal.WorkerId} {terminal.TerminationReason}') -and $fanoutText.Contains('no retry or redispatch was performed')) 'runner-owned helper reports the exact timed-out worker and forbids retry or redispatch'
+    Assert-True ($fanoutProcessText.Contains('DeadlineUtc') -and $fanoutProcessText.Contains('StopOwned') -and $fanoutProcessText.Contains('CreateNoWindow = true')) 'runner-owned process helper uses headless children with finite deadlines and owned cleanup'
     Assert-True ($fanoutText -notmatch '(?i)spawn[_ -]?agent|subagent|native-worker-result|with_skill.*worker_id|without_skill.*worker_id') 'runner-owned helper does not create outer subagents, synthetic envelopes, or derived worker IDs'
     Assert-True ($fanoutText -notmatch '(?i)(with[-_]skill|without[-_]skill)\.execution-result|execution_result\s*=\s*.*configuration') 'runner-owned helper does not reconstruct result filenames'
-    Assert-True ($fanoutText.Contains('[Parameter(Mandatory = $true)][string]$IterationDirectory') -and -not $fanoutText.Contains('Assert-RunnerOwnedFanoutAuthorization') -and -not $fanoutText.Contains('SupervisorId') -and -not $fanoutText.Contains('phase1-control-common.ps1')) 'runner-owned fan-out is the foreground Phase 1 surface without durable supervisor authorization'
+    Assert-True ($fanoutShimText.Contains('[Parameter(Mandatory = $true)][string]$IterationDirectory') -and $fanoutShimText.Contains('fanout --iteration') -and $fanoutText -notmatch 'Assert-RunnerOwnedFanoutAuthorization|SupervisorId|phase1-control-common\.ps1') 'runner-owned fan-out is the foreground Phase 1 surface without durable supervisor authorization'
 
     # Exercise the helper end-to-end with a deterministic runner-owned fixture.
     # The fixture is a protocol adapter only; it never calls a model or an AI

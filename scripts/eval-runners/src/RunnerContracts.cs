@@ -1157,7 +1157,7 @@ internal static partial class RunnerContracts
         DateTime? finishedUtc = null,
         double durationSeconds = 0,
         int? exitStatus = null,
-        JsonObject? failure = null,
+        JsonNode? failure = null,
         string? sessionId = null,
         JsonObject? isolationCapabilities = null,
         IReadOnlyList<string>? isolationMechanisms = null,

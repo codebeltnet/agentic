@@ -146,7 +146,7 @@ internal static class PackageIntegrity
         return descriptor;
     }
 
-    private static string ResolvePowerShell()
+    internal static string ResolvePowerShell()
     {
         var host = Environment.GetEnvironmentVariable(PowerShellPathVariable);
         return !string.IsNullOrWhiteSpace(host) && File.Exists(host) ? host : RunnerEnvironment.ResolvePowerShellPath();

@@ -2377,9 +2377,11 @@ try {
     $prepareText = [System.IO.File]::ReadAllText((Join-Path $repoRoot 'tooling\src\Agentic.Tooling\Evals\EvalPreparationCommand.cs'), [System.Text.UTF8Encoding]::new($false))
     $reportText = [System.IO.File]::ReadAllText((Join-Path $repoRoot 'scripts\generate-eval-report.ps1'), [System.Text.UTF8Encoding]::new($false))
     $bridgeText = [System.IO.File]::ReadAllText((Join-Path $runnerRoot 'bridge-execution-result.ps1'), [System.Text.UTF8Encoding]::new($false))
-    $recordText = [System.IO.File]::ReadAllText((Join-Path $runnerRoot 'record-native-result.ps1'), [System.Text.UTF8Encoding]::new($false))
+    $recordShimText = [System.IO.File]::ReadAllText((Join-Path $runnerRoot 'record-native-result.ps1'), [System.Text.UTF8Encoding]::new($false))
+    $recordText = [System.IO.File]::ReadAllText((Join-Path $runnerRoot 'src/NativeResultRecorder.cs'), [System.Text.UTF8Encoding]::new($false))
     $manifestBridgeText = [System.IO.File]::ReadAllText((Join-Path $runnerRoot 'bridge-manifest-results.ps1'), [System.Text.UTF8Encoding]::new($false))
     $runnerOwnedText = [System.IO.File]::ReadAllText((Join-Path $runnerRoot 'invoke-runner-owned-arms.ps1'), [System.Text.UTF8Encoding]::new($false))
+    $runnerOwnedCore = [System.IO.File]::ReadAllText((Join-Path $runnerRoot 'src/RunnerOwnedFanout.cs'), [System.Text.UTF8Encoding]::new($false))
     $commonText = [System.IO.File]::ReadAllText((Join-Path $runnerRoot 'runner-common.ps1'), [System.Text.UTF8Encoding]::new($false))
     $orchestrationText = [System.IO.File]::ReadAllText((Join-Path $runnerRoot 'orchestration.ps1'), [System.Text.UTF8Encoding]::new($false))
     $opencodeRunnerText = [System.IO.File]::ReadAllText((Join-Path $runnerRoot 'opencode/runner.ps1'), [System.Text.UTF8Encoding]::new($false))
@@ -2398,13 +2400,13 @@ try {
     # Generated handoff allowance & text assertions (6240s, 4410s, 6945s, 6870s) moved in-process to Agentic.Tooling.Tests/Evals/EvalPreparationTest.cs.
     Assert-True ($prepareText -notmatch '(?i)runs\.<arm>|record-native-result\.ps1|Assert-NativeWorkerDelegation|Assert-OrchestrationConcurrency|capture\.worker_authored') 'runner-owned handoff must not teach manual orchestration, recorder, or evidence repair trivia'
     Assert-True ($bridgeText.Contains('Get-PackageRunnerDescriptor') -and $bridgeText.Contains('Assert-NativeTerminalCaptureArtifact') -and $bridgeText.Contains('ExpectedMechanism')) 'native bridge must require runner-produced terminal evidence'
-    Assert-True ($recordText.Contains('eval-native-worker-result/1') -and $recordText.Contains('New-ExecutionResult')) 'native terminal recording must use the runner-owned result builder'
+    Assert-True ($recordShimText.Contains('record-native-result') -and $recordText.Contains('EvalSchemas.NativeWorkerResult') -and $recordText.Contains('RunnerContracts.CreateExecutionResult')) 'native terminal recording must use the runner-owned result builder'
     Assert-True ($commonText.Contains('exit.status must be a JSON number or null')) 'execution results must reject textual exit statuses'
     Assert-True ($commonText.Contains('requested.timeout_seconds') -and $commonText.Contains('execution-result.json run.$field')) 'raw execution results must retain the complete run and requested configuration contract'
     Assert-Equal 120 (Get-RunnerPreflightTimeoutSeconds) 'runner protocol uses the fixed 120-second model-free preflight timeout'
     Assert-True ($commonText.Contains('function Get-RunnerPreflightTimeoutSeconds') -and $commonText.Contains('return 120')) 'runner-common owns the authoritative preflight timeout contract'
-    Assert-True ($runnerOwnedText.Contains('Invoke-RunnerPreflight') -and $runnerOwnedText.Contains('Get-PreflightGateSummary') -and $runnerOwnedText.Contains('execution_started = $false')) 'runner-owned helper must gate all execute processes behind deterministic preflight'
-    Assert-True ($runnerOwnedText.Contains('-TimeoutSeconds (Get-RunnerPreflightTimeoutSeconds)') -and $runnerOwnedText -notmatch '(?m)^function Get-RunnerPreflightTimeoutSeconds\b') 'foreground fan-out uses the shared authoritative preflight timeout'
+    Assert-True ($runnerOwnedText.Contains('fanout --iteration') -and $runnerOwnedCore.Contains('InvokePreflight') -and $runnerOwnedCore.Contains('PreflightSummary.CreateGateSummary')) 'runner-owned helper must gate all execute processes behind deterministic preflight'
+    Assert-True ($runnerOwnedCore.Contains('EvalSchemas.PreflightTimeoutSeconds') -and $runnerOwnedCore -notmatch '(?m)^\s*private const int PreflightTimeoutSeconds\b') 'foreground fan-out uses the shared authoritative preflight timeout'
     Assert-True ($runnerOwnedText.Contains('This helper is the runner-owned Phase 1 external-handoff surface') -and -not $runnerOwnedText.Contains('Assert-RunnerOwnedFanoutAuthorization') -and -not $runnerOwnedText.Contains('SupervisorId') -and -not (Test-Path -LiteralPath (Join-Path $runnerRoot 'control-runner-owned-phase1.ps1') -PathType Leaf) -and -not (Test-Path -LiteralPath (Join-Path $runnerRoot 'supervise-runner-owned-phase1.ps1') -PathType Leaf) -and -not (Test-Path -LiteralPath (Join-Path $runnerRoot 'phase1-control-common.ps1') -PathType Leaf)) 'foreground fan-out replaces durable controller authorization'
     Assert-True ($prepareText -notmatch '<result-file>') 'handoff preparation must not expose an unconstrained result-file placeholder'
     Assert-True ($reportText -notmatch 'function Get-ResultPath') 'reporting must not contain a configuration-derived result path helper'
@@ -2593,6 +2595,16 @@ try {
     Assert-True ($recordedResult.telemetry.transcript.status -eq 'available') 'native terminal recording preserves transcript evidence'
     Assert-Equal 'harness_native_transport' $recordedResult.evidence.capture.source 'native terminal recording preserves capture provenance'
     Assert-True (-not [bool]$recordedResult.evidence.capture.worker_authored) 'native terminal recording rejects worker-authored capture provenance'
+
+    $nativeEnvelope.status = 'failed'
+    $nativeEnvelope.exit.status = 7
+    $nativeEnvelope.exit.failure = 'opaque native failure'
+    Write-TestJson -Path $nativeInputPath -Value $nativeEnvelope
+    $failedRecordOutput = & pwsh -NoProfile -NonInteractive -File $recordPath -Runner codex -Run $with.Path -Profile $codexProfilePath -NativeResult $nativeInputPath -Output $nativeOutputPath 2>&1
+    Assert-Equal 0 $LASTEXITCODE ('native terminal recording accepts an opaque failure value: ' + ($failedRecordOutput -join ' '))
+    $failedRecordedResult = Read-RunnerJson -Path $nativeOutputPath
+    Assert-Equal 'failed' $failedRecordedResult.status 'native terminal recording preserves a failed execution status'
+    Assert-Equal 'opaque native failure' $failedRecordedResult.exit.failure 'native terminal recording preserves the native failure value'
 
     $legacyNativeInputPath = Join-Path $iteration 'conformance\results\legacy-summary.json'
     Write-TestJson -Path $legacyNativeInputPath -Value $bridgeResult

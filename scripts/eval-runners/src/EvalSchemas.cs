@@ -12,6 +12,8 @@ internal static class EvalSchemas
     public const string Run = "codebeltnet/agentic/eval-run/1";
     public const string ExecutionProfile = "codebeltnet/agentic/eval-execution-profile/1";
     public const string ExecutionResult = "codebeltnet/agentic/eval-execution-result/1";
+    public const string NativeWorkerResult = "codebeltnet/agentic/eval-native-worker-result/1";
+    public const string NativeWorkerRecord = "codebeltnet/agentic/eval-native-worker-record/1";
     public const string Protocol = "codebeltnet/agentic/eval-runner-protocol/1";
     public const string Descriptor = "codebeltnet/agentic/eval-runner-descriptor/1";
     public const string Preflight = "codebeltnet/agentic/eval-runner-preflight/1";

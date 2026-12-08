@@ -19,6 +19,10 @@
 #:include src/PackageIntegrity.cs
 #:include src/EvalOrchestration.cs
 #:include src/ExecutionFreeze.cs
+#:include src/NativeResultRecorder.cs
+#:include src/RunnerOwnedFanout.cs
+#:include src/FanoutProcess.cs
+#:include src/PreflightSummary.cs
 #:include src/FakeRunner.cs
 
 using System.Text.Json.Nodes;
@@ -34,6 +38,8 @@ internal static class EvalRunnerCli
           eval-runner freeze --iteration <directory> [--state <relative-path>]
           eval-runner write-freeze --iteration <directory> [--path <relative-path>]
           eval-runner verify-freeze --iteration <directory> [--path <relative-path>] [--require-orchestration-state]
+          eval-runner record-native-result --runner <name> --run <path> --profile <path> --native-result <path> --output <path> --tools-root <directory>
+          eval-runner fanout --iteration <directory>
           eval-runner runner fake <describe|preflight|execute> [--run <path>] [--profile <path>] [--scenario <name>]
         """;
 
@@ -53,6 +59,9 @@ internal static class EvalRunnerCli
                 "freeze" => await FreezeAsync(ReadOptions(args[1..], ["--iteration", "--state"], [])).ConfigureAwait(false),
                 "write-freeze" => WriteFreeze(ReadOptions(args[1..], ["--iteration", "--path"], [])),
                 "verify-freeze" => VerifyFreeze(ReadOptions(args[1..], ["--iteration", "--path"], ["--require-orchestration-state"])),
+                "record-native-result" => await RecordNativeResultAsync(ReadOptions(args[1..],
+                    ["--runner", "--run", "--profile", "--native-result", "--output", "--tools-root"], [])).ConfigureAwait(false),
+                "fanout" => await FanoutAsync(ReadOptions(args[1..], ["--iteration"], [])).ConfigureAwait(false),
                 "runner" => RunRunner(args[1..]),
                 _ => FailProtocol($"Unsupported eval-runner subcommand '{args[0]}'."),
             };
@@ -195,6 +204,36 @@ internal static class EvalRunnerCli
             ["phase_one_success"] = verification.PhaseOneSuccess,
         }, indented: false);
         return 0;
+    }
+
+    private static async Task<int> RecordNativeResultAsync(Dictionary<string, string?> options)
+    {
+        var summary = await NativeResultRecorder.RecordAsync(
+            Required(options, "--runner"), Required(options, "--run"), Required(options, "--profile"),
+            Required(options, "--native-result"), Required(options, "--output"), Required(options, "--tools-root")).ConfigureAwait(false);
+        WriteJson(summary, indented: false);
+        return 0;
+    }
+
+    private static async Task<int> FanoutAsync(Dictionary<string, string?> options)
+    {
+        using var cancellation = new CancellationTokenSource();
+        ConsoleCancelEventHandler handler = (_, e) =>
+        {
+            e.Cancel = true;
+            cancellation.Cancel();
+        };
+        Console.CancelKeyPress += handler;
+        try
+        {
+            var (summary, exitCode) = await RunnerOwnedFanout.RunAsync(Required(options, "--iteration"), cancellation.Token).ConfigureAwait(false);
+            WriteJson(summary, indented: false);
+            return exitCode;
+        }
+        finally
+        {
+            Console.CancelKeyPress -= handler;
+        }
     }
 
     private static Dictionary<string, string?> ReadOptions(string[] args, string[] valued, string[] flags)
