@@ -12,12 +12,11 @@ internal static class ToolingLanguagePolicy
     };
 
     /// <summary>
-    /// Minimal parameter-forwarding / consumer-compatibility PowerShell entry points that hold no substantive logic.
+    /// Minimal parameter-forwarding PowerShell entry points that hold no substantive logic.
     /// </summary>
     internal static readonly HashSet<string> AcceptedMinimalWrappers = new(StringComparer.Ordinal)
     {
         "scripts/sync-skill-install.ps1",
-        "scripts/validate-dotnet-csrun.ps1",
     };
 
     private static bool IsExempt(string path) =>
