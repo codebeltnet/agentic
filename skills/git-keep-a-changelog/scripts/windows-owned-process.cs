@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -68,6 +69,24 @@ namespace Agentic.Evals
         private static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attribute, IntPtr value, IntPtr size, IntPtr previous, IntPtr returned);
         [DllImport("kernel32.dll")]
         private static extern void DeleteProcThreadAttributeList(IntPtr list);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetHandleInformation(IntPtr handle, uint mask, uint flags);
+        // Recorded compatibility exception (v0.14.0): this is the one place that depends on private runtime members.
+        // Process.Start creates its children with handle inheritance on, under a runtime-internal lock that keeps one
+        // start's inheritable pipe ends out of another start's child. The ends below are inheritable only while this
+        // start holds the same lock: a Process.Start child that inherited them would hold the pipes open after this
+        // child's whole tree had exited, which measurably broke concurrent run-action verification. .NET 10 uses the
+        // monitor Process.s_createProcessLock, .NET 11 the reader-writer lock ProcessUtils.s_processStartLock. A runtime
+        // that exposes neither is refused rather than started unserialized. WindowsOwnedProcessTest covers both runtimes.
+        private static readonly object MonitorStartLock = typeof(Process)
+            .GetField("s_createProcessLock", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null);
+        private static readonly ReaderWriterLockSlim ExclusiveStartLock = MonitorStartLock is null
+            ? Type.GetType("System.Diagnostics.ProcessUtils, System.Diagnostics.Process")?
+                .GetField("s_processStartLock", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null) as ReaderWriterLockSlim
+            : null;
+
+        internal static bool SerializesWithProcessStart => MonitorStartLock != null || ExclusiveStartLock != null;
+
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool CreateProcessW(string application, StringBuilder commandLine, IntPtr processAttributes,
             IntPtr threadAttributes, bool inherit, uint flags, IntPtr environment, string directory,
@@ -140,6 +159,13 @@ namespace Agentic.Evals
 
         public bool Start()
         {
+            if (!SerializesWithProcessStart)
+            {
+                throw new PlatformNotSupportedException(
+                    $"{RuntimeInformation.FrameworkDescription} exposes no Process.Start lock, so an owned child's pipes could leak into " +
+                    "concurrently started processes. Run the tool on .NET 10 or .NET 11.");
+            }
+
             job = CreateJobObject(IntPtr.Zero, IntPtr.Zero);
             Check(!job.IsInvalid, "CreateJobObject");
             var limits = new JobLimits { Flags = 0x2000 }; // KILL_ON_JOB_CLOSE
@@ -149,9 +175,12 @@ namespace Agentic.Evals
             bool initialized = false;
             try
             {
-                pipes[0] = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable);
-                pipes[1] = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
-                pipes[2] = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
+                // The handle list gives the child only these three ends, but a child of a concurrent Process.Start
+                // inherits every inheritable handle. So the ends are inheritable only under the start lock, for the
+                // CreateProcessW call, and the local copies close before the lock is released.
+                pipes[0] = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.None);
+                pipes[1] = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.None);
+                pipes[2] = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.None);
                 var clients = pipes.Select(pipe => pipe.ClientSafePipeHandle.DangerousGetHandle()).ToArray();
                 IntPtr size = IntPtr.Zero;
                 InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
@@ -173,8 +202,22 @@ namespace Agentic.Evals
                 var (application, line) = BuildCommandLine(StartInfo);
                 var commandLine = new StringBuilder(line);
                 const uint flags = 0x08000000 | 0x00080000 | 0x00000400 | 0x00000004;
-                Check(CreateProcessW(application, commandLine, IntPtr.Zero, IntPtr.Zero, true,
-                    flags, environment, StartInfo.WorkingDirectory, ref startup, out var info), "CreateProcessW");
+                ProcessInfo info;
+                var locked = false;
+                try
+                {
+                    if (MonitorStartLock is not null) Monitor.Enter(MonitorStartLock, ref locked);
+                    else if (ExclusiveStartLock is not null) { ExclusiveStartLock.EnterWriteLock(); locked = true; }
+                    foreach (var client in clients) Check(SetHandleInformation(client, 1, 1), "SetHandleInformation");
+                    Check(CreateProcessW(application, commandLine, IntPtr.Zero, IntPtr.Zero, true,
+                        flags, environment, StartInfo.WorkingDirectory, ref startup, out info), "CreateProcessW");
+                }
+                finally
+                {
+                    foreach (var pipe in pipes) pipe.DisposeLocalCopyOfClientHandle();
+                    if (locked && MonitorStartLock is not null) Monitor.Exit(MonitorStartLock);
+                    else if (locked) ExclusiveStartLock.ExitWriteLock();
+                }
                 using (var nativeProcess = new SafeFileHandle(info.Process, true))
                 using (var thread = new SafeFileHandle(info.Thread, true))
                 {
@@ -184,7 +227,6 @@ namespace Agentic.Evals
                         process = Process.GetProcessById(info.ProcessId);
                         // Acquire the handle before a fast process can exit.
                         _ = process.SafeHandle;
-                        foreach (var pipe in pipes) pipe.DisposeLocalCopyOfClientHandle();
                         var utf8 = new UTF8Encoding(false);
                         StandardInput = new StreamWriter(pipes[0], StartInfo.StandardInputEncoding ?? utf8) { AutoFlush = true };
                         StandardOutput = new StreamReader(pipes[1], StartInfo.StandardOutputEncoding ?? utf8);
