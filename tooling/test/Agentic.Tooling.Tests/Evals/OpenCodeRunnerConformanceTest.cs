@@ -527,7 +527,7 @@ public sealed class OpenCodeRunnerConformanceTest(RunnerToolsFixture tools, ITes
             Profile = TestRun.WriteProfile(Path.Combine(Iteration, "execution-profile.json"), "opencode", Model, "medium", timeoutSeconds: 30);
             _environment = new Dictionary<string, string>
             {
-                ["PATH"] = launcher + Path.PathSeparator + Bin + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"),
+                ["PATH"] = launcher + Path.PathSeparator + Bin + Path.PathSeparator + FakeHarness.HostPathWithoutSandbox(),
                 ["OPENAI_API_KEY"] = "recorded-canary-not-logged",
                 ["AGENTIC_GLOBAL_SECRET"] = "recorded-unrelated-canary-not-logged",
                 ["OPENCODE_DISABLE_PROJECT_CONFIG"] = "1",

@@ -76,6 +76,47 @@ internal static class FakeHarness
         return File.Exists(path) ? path : throw new FileNotFoundException($"Build the {project} project first.", path);
     }
 
+    private static readonly Lazy<string> MaskedHostPath = new(() => MaskSandboxLaunchers(Environment.GetEnvironmentVariable("PATH") ?? string.Empty));
+
+    /// <summary>
+    /// The host <c>PATH</c> without the OS sandbox launcher (<c>bwrap</c> on Linux, <c>sandbox-exec</c> on macOS). Recorded
+    /// fakes must not run inside an OS sandbox: it confines the harness to the staged run, where the test build of the fake
+    /// does not exist, so the result would depend on whether the host happens to have the launcher installed. Every other
+    /// host command stays resolvable through a shadow directory of links, built once per test process.
+    /// </summary>
+    public static string HostPathWithoutSandbox() => MaskedHostPath.Value;
+
+    private static string MaskSandboxLaunchers(string path)
+    {
+        var sandbox = OperatingSystem.IsLinux() ? "bwrap" : OperatingSystem.IsMacOS() ? "sandbox-exec" : null;
+        var entries = path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
+        if (sandbox is null || !entries.Any(entry => File.Exists(Path.Combine(entry, sandbox))))
+        {
+            return path;
+        }
+
+        var shadowRoot = Path.Combine(Path.GetTempPath(), $"agentic-tooling-tests-no-sandbox-{Environment.ProcessId}");
+        if (Directory.Exists(shadowRoot)) Directory.Delete(shadowRoot, recursive: true);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            try { Directory.Delete(shadowRoot, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        };
+        for (var index = 0; index < entries.Length; index++)
+        {
+            if (!File.Exists(Path.Combine(entries[index], sandbox))) continue;
+            var shadow = Directory.CreateDirectory(Path.Combine(shadowRoot, index.ToString(System.Globalization.CultureInfo.InvariantCulture))).FullName;
+            foreach (var entry in Directory.EnumerateFileSystemEntries(entries[index]))
+            {
+                var name = Path.GetFileName(entry);
+                if (name != sandbox) File.CreateSymbolicLink(Path.Combine(shadow, name), entry);
+            }
+
+            entries[index] = shadow;
+        }
+
+        return string.Join(Path.PathSeparator, entries);
+    }
+
     /// <summary>Writes a command named <paramref name="command"/> into <paramref name="bin"/> that starts <paramref name="assembly"/>.</summary>
     public static void WriteShim(string bin, string command, string assembly)
     {

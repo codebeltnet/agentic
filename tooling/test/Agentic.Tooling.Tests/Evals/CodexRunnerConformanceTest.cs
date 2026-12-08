@@ -671,7 +671,7 @@ public sealed class CodexRunnerConformanceTest(RunnerToolsFixture tools, ITestOu
 
             _environment = new Dictionary<string, string>
             {
-                ["PATH"] = launcher + Path.PathSeparator + Bin + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"),
+                ["PATH"] = launcher + Path.PathSeparator + Bin + Path.PathSeparator + FakeHarness.HostPathWithoutSandbox(),
                 ["OPENAI_API_KEY"] = auth == Auth.ApiKey ? "recorded-canary-not-logged" : string.Empty,
                 ["CODEX_HOME"] = SubscriptionHome,
                 ["AGENTIC_GLOBAL_SECRET"] = "recorded-unrelated-canary-not-logged",
