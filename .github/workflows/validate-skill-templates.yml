@@ -47,9 +47,9 @@ jobs:
         shell: pwsh
         run: |
           if (Get-Command docfx -ErrorAction SilentlyContinue) {
-            dotnet tool update --global docfx
+            dotnet tool update --global docfx --version 2.82.0
           } else {
-            dotnet tool install --global docfx
+            dotnet tool install --global docfx --version 2.82.0
           }
           "$HOME/.dotnet/tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           docfx --version
