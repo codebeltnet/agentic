@@ -54,11 +54,7 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
 
         Assert.Equal(["scripts/new.ps1", "skills/example/scripts/new.sh", "tooling/tests/new.py"],
             ToolingLanguagePolicy.FindViolations(paths, path => !path.EndsWith(".cs", StringComparison.Ordinal)));
-        Assert.DoesNotContain("scripts/validate-skill-templates.ps1", ToolingLanguagePolicy.AcceptedMinimalWrappers);
-        Assert.Contains("scripts/validate-skill-templates.ps1", ToolingLanguagePolicy.TemporaryWave4Exemptions);
-        Assert.Contains("scripts/test-validation-suites.ps1", ToolingLanguagePolicy.TemporaryWave4Exemptions);
-        Assert.Contains("scripts/tests/test-validate-local.ps1", ToolingLanguagePolicy.TemporaryWave4Exemptions);
-        Assert.Empty(ToolingLanguagePolicy.AcceptedMinimalWrappers.Intersect(ToolingLanguagePolicy.TemporaryWave4Exemptions, StringComparer.Ordinal));
+        Assert.Equal(["scripts/sync-skill-install.ps1", "scripts/validate-dotnet-csrun.ps1"], ToolingLanguagePolicy.AcceptedMinimalWrappers.Order(StringComparer.Ordinal));
     }
 
     [Fact]
