@@ -64,7 +64,8 @@ This is a minor release that contains breaking changes: it removes the `skill-cr
 
 ### Security
 
-- Restricted the validation workflow's `GITHUB_TOKEN` to `contents: read`, so pull request build code no longer runs with the repository-default token scope (`.github/workflows/validate-skill-templates.yml`),
+- Restricted the validation workflow's `GITHUB_TOKEN` to `contents: read`, so pull request build code no longer runs with the repository-default token scope, and pinned the DocFX CLI that its `docfx` job installs to 2.82.0 instead of the newest release (`.github/workflows/validate-skill-templates.yml`),
+- Kept provider API keys off the `bwrap` command line of the eval runners' Linux sandbox, where process arguments are readable by every local user, by passing them through the sandbox launcher's environment instead (`scripts/eval-runners`),
 - Restricted the Codex eval runner's auth-only home and its `auth.json` copy to the current user, so another local account can no longer read the copied subscription credential during a run (`scripts/eval-runners`),
 - Restricted `dotnet-csrun` engine release lookups and downloads to the official HTTPS GitHub release API or loopback test servers, and rejected invalid release URLs before any request, so a configured endpoint can no longer direct an engine download elsewhere (`skills/dotnet-csrun`).
 
