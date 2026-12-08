@@ -111,7 +111,7 @@ jobs:
 
       - name: Run Windows process ownership regression tests
         working-directory: tooling
-        run: dotnet test --project test/Agentic.Tooling.Tests --configuration Release -- --filter-class Agentic.Tooling.Tests.Evals.RunnerProcessOwnershipTest --filter-class Agentic.Tooling.Tests.Evals.RunnerChildProcessTest --filter-class Agentic.Tooling.Tests.Evals.RunnerObservabilityTest --filter-class Agentic.Tooling.Tests.Evals.CodexRunnerPathsTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentOverrideTest --progress off
+        run: dotnet test --project test/Agentic.Tooling.Tests --configuration Release -- --filter-class Agentic.Tooling.Tests.Evals.RunnerProcessOwnershipTest --filter-class Agentic.Tooling.Tests.Evals.RunnerChildProcessTest --filter-class Agentic.Tooling.Tests.Evals.RunnerObservabilityTest --filter-class Agentic.Tooling.Tests.Evals.CodexRunnerPathsTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentOverrideTest --filter-class Agentic.Tooling.Tests.WindowsOwnedProcessTest --progress off
 
   validate-arm64:
     name: Validate (linux-arm64)
