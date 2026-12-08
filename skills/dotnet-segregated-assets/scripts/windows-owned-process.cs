@@ -90,6 +90,40 @@ namespace Agentic.Evals
             if (!success) throw new Win32Exception(Marshal.GetLastWin32Error(), operation + " failed (" + Marshal.GetLastWin32Error() + ").");
         }
 
+        // CreateProcessW cannot start a batch file (such as an npm command shim) as the application. It runs through the
+        // command interpreter instead: /s strips only the outer pair of quotes, so the script path and its arguments keep
+        // their own quoting. Inside quotes cmd treats & | < > ^ literally, but a quote, percent sign or line break cannot
+        // be passed safely, so an argument carrying one is refused rather than reinterpreted.
+        private static (string Application, string CommandLine) BuildCommandLine(ProcessStartInfo info)
+        {
+            var extension = Path.GetExtension(info.FileName);
+            if (!extension.Equals(".cmd", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".bat", StringComparison.OrdinalIgnoreCase))
+            {
+                return (info.FileName, string.Join(" ", new[] { info.FileName }.Concat(info.ArgumentList).Select(Quote)));
+            }
+
+            var shell = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+            var parts = new[] { info.FileName }.Concat(info.ArgumentList).Select(QuoteForBatch);
+            return (shell, "\"" + shell + "\" /d /s /c \"" + string.Join(" ", parts) + "\"");
+        }
+
+        private static string QuoteForBatch(string argument)
+        {
+            if (argument.IndexOfAny(new[] { '"', '%', '\r', '\n', '\0' }) >= 0)
+            {
+                throw new ArgumentException("A batch file argument cannot safely carry a quote, percent sign or line break: " + argument);
+            }
+
+            if (argument.Length > 0 && argument.IndexOfAny(new[] { ' ', '\t', '&', '|', '<', '>', '^', '(', ')', ',', ';', '=' }) < 0)
+            {
+                return argument;
+            }
+
+            // A trailing backslash would escape the closing quote for the program the script starts.
+            var trailing = argument.Length - argument.TrimEnd('\\').Length;
+            return "\"" + argument + new string('\\', trailing) + "\"";
+        }
+
         private static string Quote(string argument)
         {
             var result = new StringBuilder("\"");
@@ -136,9 +170,10 @@ namespace Agentic.Evals
                 environment = Marshal.StringToHGlobalUni(string.Join("\0", StartInfo.Environment
                     .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
                     .Select(pair => pair.Key + "=" + pair.Value)) + "\0\0");
-                var commandLine = new StringBuilder(string.Join(" ", new[] { StartInfo.FileName }.Concat(StartInfo.ArgumentList).Select(Quote)));
+                var (application, line) = BuildCommandLine(StartInfo);
+                var commandLine = new StringBuilder(line);
                 const uint flags = 0x08000000 | 0x00080000 | 0x00000400 | 0x00000004;
-                Check(CreateProcessW(StartInfo.FileName, commandLine, IntPtr.Zero, IntPtr.Zero, true,
+                Check(CreateProcessW(application, commandLine, IntPtr.Zero, IntPtr.Zero, true,
                     flags, environment, StartInfo.WorkingDirectory, ref startup, out var info), "CreateProcessW");
                 using (var nativeProcess = new SafeFileHandle(info.Process, true))
                 using (var thread = new SafeFileHandle(info.Thread, true))
