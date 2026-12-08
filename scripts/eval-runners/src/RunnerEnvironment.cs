@@ -478,6 +478,13 @@ internal static partial class RunnerEnvironment
         args.AddRange(["--chdir", "/run/repo"]);
         foreach (var kv in insideEnvironment)
         {
+            // A provider credential never becomes an argument: /proc/<pid>/cmdline is readable by every local user. bwrap
+            // passes its own environment through, and the runner starts it with the same credential values.
+            if (kv.Key.EndsWith("_API_KEY", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
             args.AddRange(["--setenv", kv.Key, kv.Value]);
         }
 
