@@ -75,12 +75,15 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
             ("CHANGELOG.md", "Removed `scripts/retired.ps1`."),
             ("skills/example/evals/files/fixture/BUILDING.md", "Run scripts/consumer.ps1."),
             ("skills/example/references/notes.txt", "scripts/not-markdown.ps1"),
+            ("CONTRIBUTING.md", "See `scripts/../../outside/secret.sh` and skills/example/scripts/../../../probe.py."),
         ];
 
-        var missing = RepositoryPoliciesValidation.FindMissingScriptReferences(documents, existing.Contains);
+        var missing = RepositoryPoliciesValidation.FindMissingScriptReferences(documents,
+            reference => reference.Contains("..", StringComparison.Ordinal) ? throw new InvalidOperationException($"'{reference}' reached the file system.") : existing.Contains(reference));
 
         Assert.Equal(
-            ["README.md: scripts/retired.ps1", "skills/example/SKILL.md: scripts/old-helper.py", "skills/other/FORMS.md: scripts/tool.ps1"],
+            ["README.md: scripts/retired.ps1", "skills/example/SKILL.md: scripts/old-helper.py", "skills/other/FORMS.md: scripts/tool.ps1",
+             "CONTRIBUTING.md: scripts/../../outside/secret.sh (parent segments are not allowed)", "CONTRIBUTING.md: skills/example/scripts/../../../probe.py (parent segments are not allowed)"],
             missing);
     }
 
