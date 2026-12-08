@@ -158,6 +158,7 @@ internal static class CsrunIntegrationCommand
                     ["fixture"] = item.Name,
                     ["exitCode"] = output.ExitCode,
                     ["timedOut"] = output.TimedOut,
+                    ["lingeringProcesses"] = output.LingeringProcesses,
                     ["transport"] = docker ? image : enginePath,
                     ["sourceSha256"] = Field("SourceSha256"),
                     ["manifestSha256"] = Field("ManifestSha256"),
@@ -169,6 +170,10 @@ internal static class CsrunIntegrationCommand
                     ["stderr"] = $"{item.Name}.stderr.log",
                 };
                 await WriteTextAsync(Path.Combine(evidence, $"{item.Name}.evidence.json"), record.ToJsonString(Indented), cancellationToken).ConfigureAwait(false);
+                if (output.LingeringProcesses)
+                {
+                    progress.Warning($"{item.Name}: descendant processes outlived the engine process or held its output open");
+                }
 
                 if (!item.Accepts(output.ExitCode, combined))
                 {
@@ -300,9 +305,9 @@ internal static class CsrunIntegrationCommand
         return output.Stdout;
     }
 
-    private sealed record Captured(int? ExitCode, bool TimedOut, string Stdout, string Stderr);
+    internal sealed record Captured(int? ExitCode, bool TimedOut, bool LingeringProcesses, string Stdout, string Stderr);
 
-    private static async Task<Captured> CaptureAsync(ChildProcessRequest request, CancellationToken cancellationToken)
+    internal static async Task<Captured> CaptureAsync(ChildProcessRequest request, CancellationToken cancellationToken)
     {
         var stdout = new StringBuilder();
         var stderr = new StringBuilder();
@@ -315,7 +320,7 @@ internal static class CsrunIntegrationCommand
             }
         }, onStarted: null, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        return new Captured(outcome.ExitCode, outcome.TimedOut, stdout.ToString(), stderr.ToString());
+        return new Captured(outcome.ExitCode, outcome.TimedOut, outcome.LingeringProcesses, stdout.ToString(), stderr.ToString());
     }
 
     private static Task WriteTextAsync(string path, string text, CancellationToken cancellationToken) =>
