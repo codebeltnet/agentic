@@ -1,27 +1,19 @@
-<#!
+<#
 .SYNOPSIS
-    Headless child-process helpers for the runner-owned behavioral fan-out.
+    Headless child-process helpers for the PowerShell runner regression tests.
 
 .DESCRIPTION
-    The runner-owned fan-out starts one fresh child pwsh process per preflight
-    and per eval execution. These helpers keep those children as real process
-    isolation boundaries while making them headless on Windows: no visible
-    console window flashes for each child, and stdout/stderr are streamed to the
-    declared files as raw bytes. They also provide a wait-any primitive so a
-    completed child frees its concurrency slot immediately, regardless of the
-    order children were started.
-
-    This file is dot-sourced by invoke-runner-owned-arms.ps1 and by the
-    orchestration tests. It never runs during preparation, validation, CI,
-    hooks, or reporting, and it never invokes a model.
+    Starts bounded test processes, captures their raw output, and exercises the
+    PowerShell ownership and progress helpers used by the remaining adapters.
+    Prepared packages use the C# fan-out process helper.
 #>
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 if (-not (Get-Command Write-RunnerProgress -ErrorAction SilentlyContinue)) {
-    . (Join-Path $PSScriptRoot 'runner-progress.ps1')
+    . (Join-Path $PSScriptRoot '../runner-progress.ps1')
 }
-. (Join-Path $PSScriptRoot 'process-ownership.ps1')
+. (Join-Path $PSScriptRoot '../process-ownership.ps1')
 
 function New-RunnerChildProcessStartInfo {
     <#

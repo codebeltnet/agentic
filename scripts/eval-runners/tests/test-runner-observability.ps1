@@ -19,7 +19,7 @@ Set-StrictMode -Version Latest
 $runnerRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 . (Join-Path $runnerRoot 'runner-common.ps1')
 . (Join-Path $runnerRoot 'runner-progress.ps1')
-. (Join-Path $runnerRoot 'fanout-process.ps1')
+. (Join-Path $PSScriptRoot 'fanout-process.ps1')
 . (Join-Path $runnerRoot 'manifest-paths.ps1')
 . (Join-Path $runnerRoot 'package-integrity.ps1')
 . (Join-Path $runnerRoot 'execution-freeze.ps1')

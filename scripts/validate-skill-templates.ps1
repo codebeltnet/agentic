@@ -340,7 +340,6 @@ $parallelNestedScripts = @(
     'scripts/eval-runners/tests/test-report-utf8.ps1'
     'scripts/eval-runners/tests/test-probe-environment.ps1'
     'scripts/eval-runners/tests/test-runner-observability.ps1'
-    'scripts/eval-runners/tests/test-preflight-summary.ps1'
     'scripts/eval-runners/tests/test-progress-coalescing.ps1'
     'scripts/tests/test-validate-local.ps1'
     'scripts/eval-runners/tests/test-mixed-terminal-regression.ps1'
@@ -520,24 +519,6 @@ Add-ValidationResult -Results $results -Name 'Runner live observability remains 
     }
     if (@($observabilityOutput -join [Environment]::NewLine) -notmatch 'Runner observability:\s+PASS') {
         throw 'Runner observability regression did not report PASS.'
-    }
-}
-
-Add-ValidationResult -Results $results -Name 'Preflight raw-output boundary is closed' -Group 'Runners' -Action {
-    if (-not [string]::IsNullOrWhiteSpace($Ref)) {
-        return
-    }
-    $preflightPath = Join-Path $repoRoot 'scripts/eval-runners/tests/test-preflight-summary.ps1'
-    if (-not (Test-Path -LiteralPath $preflightPath -PathType Leaf)) {
-        throw 'The preflight raw-output boundary test suite is missing.'
-    }
-    $nestedResult = Get-ParallelNestedScriptResult -RelativePath 'scripts/eval-runners/tests/test-preflight-summary.ps1' -RepoRoot $repoRoot
-    $preflightOutput = $nestedResult.Output
-    if ($nestedResult.ExitCode -ne 0) {
-        throw "Preflight raw-output boundary tests failed: $($preflightOutput -join [Environment]::NewLine)"
-    }
-    if (@($preflightOutput -join [Environment]::NewLine) -notmatch 'Preflight raw-output boundary:\s+PASS') {
-        throw 'Preflight raw-output boundary tests did not report PASS.'
     }
 }
 

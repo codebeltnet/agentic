@@ -257,6 +257,8 @@ public sealed class EvalPreparationTest(ITestOutputHelper output) : Test(output)
 
         // The package ships eval-runner.cs prebuilt, and its runtime configuration carries no path of this machine.
         var runnerTools = Path.Combine(iterationDir, "tools", "eval-runners");
+        Assert.False(File.Exists(Path.Combine(runnerTools, "fanout-process.ps1")));
+        Assert.False(Directory.Exists(Path.Combine(runnerTools, "tests")));
         var cli = Path.Combine(runnerTools, "cli", "eval-runner.dll");
         var runtimeConfig = await File.ReadAllTextAsync(Path.Combine(runnerTools, "cli", "eval-runner.runtimeconfig.json"), ct);
         Assert.DoesNotContain("EntryPointFilePath", runtimeConfig, StringComparison.Ordinal);

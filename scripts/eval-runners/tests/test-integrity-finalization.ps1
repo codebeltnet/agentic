@@ -25,7 +25,7 @@ $repositoryRoot = (Resolve-Path (Join-Path $runnerRoot '..')).Path
 . (Join-Path $runnerRoot 'orchestration.ps1')
 . (Join-Path $runnerRoot 'execution-freeze.ps1')
 . (Join-Path $runnerRoot 'package-integrity.ps1')
-. (Join-Path $runnerRoot 'fanout-process.ps1')
+. (Join-Path $PSScriptRoot 'fanout-process.ps1')
 # Build eval-runner.cs once and export it (AGENTS.md: file-based apps), so staged package copies reuse it.
 [void](Resolve-EvalRunnerCliAssembly)
 

@@ -4,7 +4,7 @@ if (-not $IsWindows) { return }
 
 $runnerRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $runnerRoot 'runner-common.ps1')
-. (Join-Path $runnerRoot 'fanout-process.ps1')
+. (Join-Path $PSScriptRoot 'fanout-process.ps1')
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $runnerRoot 'codex/runner.ps1'), [ref]$null, [ref]$null)
 foreach ($name in @('ConvertTo-CodexComparablePath', 'Remove-CodexExecutionProjection')) {
     $definition = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
