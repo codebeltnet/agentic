@@ -49,9 +49,12 @@ internal static class VersionTransitionRules
     {
         // SemVer 2.0.0 item 4: during initial development (0.y.z) anything may change at any time.
         var initialDevelopment = target.Major == 0;
+        var problem = latest is { } highest && highest.CompareTo(target) > 0
+            ? $"{targetVersion} does not follow {highest}, a stable release that is already in the history of HEAD."
+            : null;
         if (previous is not { } from)
         {
-            return new VersionTransition(null, null, targetVersion, "initial", initialDevelopment, [Breaking, Additions, Fixes], null);
+            return new VersionTransition(null, null, targetVersion, "initial", initialDevelopment, [Breaking, Additions, Fixes], problem);
         }
 
         var transitionClass = target.Major != from.Major ? "major" : target.Minor != from.Minor ? "minor" : "patch";
@@ -59,17 +62,12 @@ internal static class VersionTransitionRules
             ? [Breaking, Additions, Fixes]
             : transitionClass == "minor" ? [Additions, Fixes] : [Fixes];
 
-        string? problem = null;
-        if (latest is { } highest && highest.CompareTo(target) > 0)
-        {
-            problem = $"{targetVersion} does not follow {highest}, a stable release that is already in the history of HEAD.";
-        }
-        else if (!initialDevelopment && transitionClass == "major" && (target.Minor != 0 || target.Patch != 0))
+        if (problem is null && !initialDevelopment && transitionClass == "major" && (target.Minor != 0 || target.Patch != 0))
         {
             // Items 7 and 8 apply once the major version is above zero.
             problem = $"SemVer 2.0.0 resets minor and patch to 0 when the major version increments: {from} is followed by {target.Major}.0.0, not {target}.";
         }
-        else if (!initialDevelopment && transitionClass == "minor" && target.Patch != 0)
+        else if (problem is null && !initialDevelopment && transitionClass == "minor" && target.Patch != 0)
         {
             problem = $"SemVer 2.0.0 resets patch to 0 when the minor version increments: {from} is followed by {target.Major}.{target.Minor}.0, not {target}.";
         }

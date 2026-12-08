@@ -64,6 +64,15 @@ public class ReleaseVersionTransitionTest : Test
     }
 
     [Fact]
+    public void Classify_ShouldReportAnOlderTargetWhenThereIsNoPredecessor()
+    {
+        var transition = VersionTransitionRules.Classify(null, null, "1.0.0", Core("1.0.0"), Core("2.0.0"));
+
+        Assert.Null(transition.PreviousVersion);
+        Assert.Contains("1.0.0 does not follow 2.0.0", transition.Problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Classify_ShouldNotApplyStableIncrementRulesDuringInitialDevelopment()
     {
         var transition = VersionTransitionRules.Classify(Core("0.13.3"), "release-tag", "0.14.1", Core("0.14.1"), Core("0.13.3"));
