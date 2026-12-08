@@ -33,6 +33,7 @@ public class ValidateLocalCommandTest : Test
                 exit 1
             }
             'Silent' { exit 0 }
+            'Processors' { [IO.File]::WriteAllText((Join-Path $root ('processors-' + $PID)), [string]$env:DOTNET_PROCESSOR_COUNT); Complete 1 }
             'Noisy' { [Console]::Error.WriteLine('[FAILED] eval-runner fanout | preflight_incompatible (exit 2) | elapsed: 0.1s'); Complete 1 }
             'Empty' { [Console]::Out.WriteLine('[]'); [Console]::Error.WriteLine('[COMPLETE] validate-repository | 0 checks passed | elapsed: 0.1 s'); exit 0 }
             'Timed' {
@@ -191,6 +192,31 @@ public class ValidateLocalCommandTest : Test
         Assert.True(overlap >= 2, $"independent suites never overlapped (observed {overlap})");
         using var summary = JsonDocument.Parse(await File.ReadAllTextAsync(stdout.Trim(), TestContext.Current.CancellationToken));
         Assert.All(summary.RootElement.GetProperty("Results").EnumerateArray(), result => Assert.True(result.GetProperty("Seconds").GetDouble() >= 0));
+    }
+
+    [Theory]
+    [InlineData(32, 64, 32, 5, 5, 6)]
+    [InlineData(8, 64, 32, 5, 2, 4)]
+    [InlineData(4, 64, 32, 5, 1, 4)]
+    [InlineData(2, 64, 32, 5, 1, 2)]
+    [InlineData(32, 4, 32, 5, 2, 16)]
+    [InlineData(32, 64, 1, 5, 1, 32)]
+    public void ResourceBudget_ShouldGiveEveryConcurrentSuiteAtLeastACiRunnerShare(int processors, long memoryGiB, int maxConcurrency, int suites, int concurrency, int perSuite)
+    {
+        Assert.Equal((concurrency, perSuite), ResourceBudget.For(processors, memoryGiB << 30, maxConcurrency, suites));
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldLimitConcurrencyToTheHostAndGiveEachSuiteItsProcessorShare()
+    {
+        using var fixture = new Fixture(("p1", "Processors"), ("p2", "Processors"), ("p3", "Processors"));
+
+        var (exitCode, _, stderr) = await fixture.RunAsync(maxConcurrency: 8, processors: 8);
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("concurrency: 2 | processors per suite: 4", stderr, StringComparison.Ordinal);
+        var shares = Directory.GetFiles(fixture.Workspace.File("repo"), "processors-*").Select(File.ReadAllText).ToArray();
+        Assert.Equal(["4", "4", "4"], shares);
     }
 
     [Fact]
@@ -480,7 +506,7 @@ public class ValidateLocalCommandTest : Test
 
         public async Task<(int ExitCode, string Stdout, string Stderr)> RunAsync(
             int maxConcurrency = 4, int timeoutSeconds = 60, int deadlineSeconds = 0, int heartbeatSeconds = 10, string? progressFile = null,
-            CancellationTokenSource? cancellation = null, IReadOnlyList<string>? launcher = null, string? outputRoot = null, bool defaultLauncher = false)
+            CancellationTokenSource? cancellation = null, IReadOnlyList<string>? launcher = null, string? outputRoot = null, bool defaultLauncher = false, int processors = 64)
         {
             var stdout = new StringWriter();
             var stderr = new StringWriter();
@@ -491,6 +517,8 @@ public class ValidateLocalCommandTest : Test
                 OutputRoot = outputRoot ?? Workspace.File("out"),
                 ProgressFile = progressFile,
                 MaxConcurrency = maxConcurrency,
+                Processors = processors,
+                AvailableMemoryBytes = 64L << 30,
                 TimeoutSeconds = timeoutSeconds,
                 DeadlineSeconds = deadlineSeconds,
                 HeartbeatSeconds = heartbeatSeconds,

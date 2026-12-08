@@ -11,8 +11,10 @@ internal sealed record SuiteEntry(string Name, string Suite)
 
     public string Command => $"validate-repository --suite {Suite}";
 
-    public ChildProcessRequest CreateRequest(string repoRoot, IReadOnlyList<string> launcher, TimeSpan? timeout) =>
-        new(launcher[0], [.. launcher.Skip(1), "validate-repository", "--repository-root", repoRoot, "--suite", Suite], repoRoot, Timeout: timeout);
+    public ChildProcessRequest CreateRequest(string repoRoot, IReadOnlyList<string> launcher, TimeSpan? timeout, int? processors = null) =>
+        new(launcher[0], [.. launcher.Skip(1), "validate-repository", "--repository-root", repoRoot, "--suite", Suite], repoRoot,
+            Environment: processors is { } count ? new Dictionary<string, string>(StringComparer.Ordinal) { ["DOTNET_PROCESSOR_COUNT"] = count.ToString(System.Globalization.CultureInfo.InvariantCulture) } : null,
+            Timeout: timeout);
 }
 
 /// <summary>

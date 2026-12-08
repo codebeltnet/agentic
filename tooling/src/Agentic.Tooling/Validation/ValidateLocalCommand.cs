@@ -11,6 +11,11 @@ internal sealed class ValidateLocalOptions
 {
     public int MaxConcurrency { get; init; } = Environment.ProcessorCount;
 
+    /// <summary>The host's processors and memory that <see cref="ResourceBudget"/> divides between suites.</summary>
+    public int Processors { get; init; } = Environment.ProcessorCount;
+
+    public long AvailableMemoryBytes { get; init; } = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+
     public int TimeoutSeconds { get; init; } = 900;
 
     public int DeadlineSeconds { get; init; }
@@ -91,12 +96,12 @@ internal static class ValidateLocalCommand
 
         var logRoot = Path.Combine(outputRoot, DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(logRoot);
-        var activeLimit = Math.Max(1, Math.Min(options.MaxConcurrency, matrix.Count));
+        var (activeLimit, processorsPerSuite) = ResourceBudget.For(options.Processors, options.AvailableMemoryBytes, options.MaxConcurrency, matrix.Count);
         var progress = new ProgressWriter(stderr, "validate-local", options.Quiet, !options.NoHeartbeat, TimeSpan.FromSeconds(options.HeartbeatSeconds));
         var progressFile = new ProgressFile(options.ProgressFile ?? Path.Combine(outputRoot, "progress.json"), "validate-local", progress.HeartbeatInterval, progress.Warning);
-        var run = new MatrixRun(matrix, repositoryRoot, logRoot, options.TimeoutSeconds, options.SuiteLauncher ?? SuiteEntry.DefaultLauncher, progress, progressFile);
+        var run = new MatrixRun(matrix, repositoryRoot, logRoot, options.TimeoutSeconds, options.SuiteLauncher ?? SuiteEntry.DefaultLauncher, processorsPerSuite, progress, progressFile);
 
-        progress.Start($"{matrix.Count} CI-matrix suites | concurrency: {activeLimit} | per-suite timeout: {Describe(options.TimeoutSeconds)} | logs: {logRoot} | progress file: {progressFile.Path}");
+        progress.Start($"{matrix.Count} CI-matrix suites | concurrency: {activeLimit} | processors per suite: {processorsPerSuite} | per-suite timeout: {Describe(options.TimeoutSeconds)} | logs: {logRoot} | progress file: {progressFile.Path}");
         run.Publish("started");
 
         var startedUtc = DateTime.UtcNow;
@@ -178,6 +183,7 @@ internal static class ValidateLocalCommand
             RepositoryRoot = repositoryRoot,
             Workflow = workflow,
             MaxConcurrency = activeLimit,
+            ProcessorsPerSuite = processorsPerSuite,
             PerSuiteTimeoutSeconds = options.TimeoutSeconds,
             options.DeadlineSeconds,
             Interrupted = interrupted,
@@ -238,7 +244,7 @@ internal static class ValidateLocalCommand
 
     /// <summary>Shared state of one matrix run: completed results, live suites, and progress reporting.</summary>
     private sealed class MatrixRun(
-        IReadOnlyList<SuiteEntry> matrix, string repositoryRoot, string logRoot, int timeoutSeconds, IReadOnlyList<string> suiteLauncher, ProgressWriter progress, ProgressFile progressFile)
+        IReadOnlyList<SuiteEntry> matrix, string repositoryRoot, string logRoot, int timeoutSeconds, IReadOnlyList<string> suiteLauncher, int processorsPerSuite, ProgressWriter progress, ProgressFile progressFile)
     {
         private readonly Lock gate = new();
         private readonly List<SuiteResult> results = [];
@@ -274,7 +280,7 @@ internal static class ValidateLocalCommand
                 {
                     var logGate = new Lock();
                     outcome = await ChildProcess.RunAsync(
-                        entry.CreateRequest(repositoryRoot, suiteLauncher, timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : null),
+                        entry.CreateRequest(repositoryRoot, suiteLauncher, timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : null, processorsPerSuite),
                         (line, _) =>
                         {
                             lock (logGate)
@@ -463,5 +469,26 @@ internal static class AtomicFile
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         File.WriteAllText(temporary, content, new UTF8Encoding(false));
         File.Move(temporary, path, overwrite: true);
+    }
+}
+
+/// <summary>
+/// How much of the host the matrix may use. Every suite sizes its own parallelism from the processor count (xUnit worker
+/// threads, MSBuild nodes, bounded tool fan-out), so suites running together would each claim the whole machine. CI gives
+/// every suite a four-processor runner; locally, suites run together only while each keeps at least that share (and
+/// 2 GiB of memory), and each sees its share as its processor count through DOTNET_PROCESSOR_COUNT.
+/// </summary>
+internal static class ResourceBudget
+{
+    public const int ProcessorsPerSuiteFloor = 4;
+
+    public const long MemoryPerSuiteBytes = 2L * 1024 * 1024 * 1024;
+
+    public static (int Concurrency, int ProcessorsPerSuite) For(int processors, long availableMemoryBytes, int maxConcurrency, int suites)
+    {
+        var byProcessors = Math.Max(1, processors / ProcessorsPerSuiteFloor);
+        var byMemory = Math.Max(1, (int)Math.Min(int.MaxValue, availableMemoryBytes / MemoryPerSuiteBytes));
+        var concurrency = Math.Max(1, Math.Min(Math.Min(maxConcurrency, suites), Math.Min(byProcessors, byMemory)));
+        return (concurrency, Math.Max(1, processors / concurrency));
     }
 }
