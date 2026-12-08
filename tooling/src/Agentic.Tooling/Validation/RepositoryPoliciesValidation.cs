@@ -189,6 +189,14 @@ internal static class RepositoryPoliciesValidation
             var skillRoot = parts is ["skills", var skill, ..] ? $"skills/{skill}/" : null;
             foreach (var reference in ScriptReference.Matches(content).Select(match => match.Groups[1].Value).Distinct(StringComparer.Ordinal))
             {
+                // A parent segment could leave the repository, and the result would tell a pull request author whether
+                // that path exists on the runner, so it is reported without asking the file system.
+                if (reference.Split('/').Contains("..", StringComparer.Ordinal))
+                {
+                    findings.Add($"{path}: {reference} (parent segments are not allowed)");
+                    continue;
+                }
+
                 if (!exists(reference) && (skillRoot is null || !exists(skillRoot + reference)))
                 {
                     findings.Add($"{path}: {reference}");
