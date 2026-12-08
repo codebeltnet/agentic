@@ -31,8 +31,7 @@ internal sealed record HarnessModelsOutput(
 
 /// <summary>
 /// Lists current model selectors for a supported eval harness (<c>claude</c>, <c>codex</c>, <c>opencode</c>) without
-/// ever executing a model prompt. Replaces <c>scripts/Get-HarnessModels.ps1</c>'s logic while preserving its exact
-/// JSON schema (<c>codebeltnet/agentic/harness-models/1</c>) and CLI contract.
+/// ever executing a model prompt (<c>agentic-tooling eval-models</c>, JSON schema <c>codebeltnet/agentic/harness-models/1</c>).
 /// </summary>
 internal static partial class HarnessModelsCommand
 {
@@ -282,7 +281,7 @@ internal static partial class HarnessModelsCommand
         {
             if (options.Refresh)
             {
-                throw new InvalidOperationException("OpenCode v2 model discovery has no explicit refresh flag. Retry without -Refresh.");
+                throw new InvalidOperationException("OpenCode v2 model discovery has no explicit refresh flag. Retry without --refresh.");
             }
 
             var listStdout = await RunDiscoveryCommandAsync(command, ["models"], TimeSpan.FromSeconds(60), options.PathOverride, cancellationToken).ConfigureAwait(false);

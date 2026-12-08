@@ -18,8 +18,10 @@ try {
     Pop-Location
 }
 if (-not $EnginePath -and -not $Docker) { return }
-. (Join-Path $PSScriptRoot 'agentic-tooling.ps1')
-$toolingAssembly = Resolve-AgenticToolingAssembly
+$toolingProject = Join-Path $PSScriptRoot '../tooling/src/Agentic.Tooling'
+& dotnet build $toolingProject --configuration Release --verbosity quiet --nologo | Out-Host
+if ($LASTEXITCODE -ne 0) { throw "agentic-tooling build failed with exit code $LASTEXITCODE." }
+$toolingAssembly = Join-Path $toolingProject 'bin/Release/net10.0/agentic-tooling.dll'
 $sampleToolsAssembly = & dotnet $toolingAssembly build-file-app --source (Join-Path $root 'scripts/sample-tools.cs')
 if ($LASTEXITCODE -ne 0) { throw "sample-tools build failed with exit code $LASTEXITCODE." }
 if ($EnginePath) { $EnginePath = (Resolve-Path $EnginePath).Path }

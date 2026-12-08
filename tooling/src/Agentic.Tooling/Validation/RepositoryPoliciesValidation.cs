@@ -162,8 +162,8 @@ internal static class RepositoryPoliciesValidation
         RepoSourceReader.RequireContains("AGENTS.md", agents, "### Local Shell Execution");
         RepoSourceReader.RequireContains("AGENTS.md", agents, "Agents may use any appropriate local shell.");
         RepoSourceReader.RequireContains("AGENTS.md", agents, "use PowerShell 7+ through `pwsh`; never invoke `powershell` or `powershell.exe`");
-        RepoSourceReader.RequireContains("CONTRIBUTING.md", contributing, "pwsh -NoProfile -File ./scripts/validate-skill-templates.ps1");
-        RepoSourceReader.RequireContains("CONTRIBUTING.md", contributing, "pwsh -NoProfile -File ./scripts/validate-skill-templates.ps1 -Ref HEAD");
+        RepoSourceReader.RequireContains("CONTRIBUTING.md", contributing, "dotnet run --project tooling/src/Agentic.Tooling -c Release -- validate-repository --suite Templates");
+        RepoSourceReader.RequireContains("CONTRIBUTING.md", contributing, "dotnet run --project tooling/src/Agentic.Tooling -c Release -- validate-repository --suite Templates --ref HEAD");
     }
 
     public static bool MatchesAiCliLaunch(string content) => AiCliLaunchPatterns.Any(pattern => pattern.IsMatch(content));
@@ -232,7 +232,7 @@ internal static class RepositoryPoliciesValidation
         RepoSourceReader.RequireContains("AGENTS.md", agents, "A human-selected external Eval Orchestrator may invoke the selected package-local Eval Runner for an exact package.");
         RepoSourceReader.RequireContains("README.md", readme, "Repository automation never invokes a model.");
         RepoSourceReader.RequireContains("README.md", readme, "Eval Runner");
-        RepoSourceReader.RequireContains("README.md", readme, "validate-skill-templates.ps1 -MetadataOnly");
+        RepoSourceReader.RequireContains("README.md", readme, "dotnet run --project tooling/src/Agentic.Tooling -c Release -- validate-metadata");
     }
 
     internal sealed record ShellPolicyFinding(string Path, int LineNumber, string Line, string Message);

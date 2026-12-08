@@ -3,32 +3,27 @@ using Agentic.Tooling.Execution;
 
 namespace Agentic.Tooling.Validation;
 
-/// <summary>One CI matrix entry: <c>{ name: ..., script: ..., suite: ... }</c>.</summary>
-internal sealed record SuiteEntry(string Name, string Script, string Suite)
+/// <summary>One CI matrix entry: <c>{ name: ..., suite: ... }</c>, run as <c>agentic-tooling validate-repository --suite</c>.</summary>
+internal sealed record SuiteEntry(string Name, string Suite)
 {
-    public ChildProcessRequest CreateRequest(string repoRoot, string pwsh, TimeSpan? timeout)
-    {
-        var arguments = new List<string> { "-NoProfile", "-NonInteractive", "-File", Path.Combine(repoRoot, Script) };
-        if (Suite.Length > 0)
-        {
-            arguments.AddRange(["-Suite", Suite]);
-        }
+    /// <summary>The command that runs a suite: the .NET host and this tool's own built assembly.</summary>
+    public static IReadOnlyList<string> DefaultLauncher { get; } = ["dotnet", typeof(SuiteEntry).Assembly.Location];
 
-        if (Suite == "Docfx")
-        {
-            arguments.Add("-Full");
-        }
+    public string Command => $"validate-repository --suite {Suite}";
 
-        return new ChildProcessRequest(pwsh, arguments, repoRoot, Timeout: timeout);
-    }
+    public ChildProcessRequest CreateRequest(string repoRoot, IReadOnlyList<string> launcher, TimeSpan? timeout) =>
+        new(launcher[0], [.. launcher.Skip(1), "validate-repository", "--repository-root", repoRoot, "--suite", Suite], repoRoot, Timeout: timeout);
 }
 
 /// <summary>
-/// The CI workflow is the coverage source of truth: every literal <c>{ name, script, suite }</c> entry is one
-/// independently scheduled suite, so local runs and CI cover the same checks.
+/// The CI workflow is the coverage source of truth: every literal <c>{ name, suite }</c> entry is one independently
+/// scheduled suite, so local runs and CI cover the same checks.
 /// </summary>
 internal static partial class SuiteMatrix
 {
+    /// <summary>Every suite <c>validate-repository</c> runs; CI schedules each exactly once.</summary>
+    public static IReadOnlyList<string> RepositorySuites { get; } = ["Templates", "Pr", "Docfx", "Tooling", "Worktrees"];
+
     public static IReadOnlyList<SuiteEntry> Load(string workflowPath)
     {
         if (!File.Exists(workflowPath))
@@ -37,7 +32,7 @@ internal static partial class SuiteMatrix
         }
 
         var entries = EntryPattern().Matches(File.ReadAllText(workflowPath))
-            .Select(match => new SuiteEntry(match.Groups["name"].Value, match.Groups["script"].Value, match.Groups["suite"].Value))
+            .Select(match => new SuiteEntry(match.Groups["name"].Value, match.Groups["suite"].Value))
             .ToArray();
         if (entries.Length == 0)
         {
@@ -52,44 +47,22 @@ internal static partial class SuiteMatrix
         return entries;
     }
 
-    [GeneratedRegex(@"\{ name: (?<name>[\w-]+), script: (?<script>[\w/.-]+), suite: (?<suite>\w+) \}")]
+    [GeneratedRegex(@"\{ name: (?<name>[\w-]+), suite: (?<suite>\w+) \}")]
     private static partial Regex EntryPattern();
 }
 
 /// <summary>
-/// Terminal markers prove a suite executed its checks instead of exiting early. They are the public summary lines each
-/// scheduled script already prints, asserted on top of the exit code, so a no-op or partially skipped suite is never a pass.
+/// A suite passes only when <c>validate-repository</c> exits zero and also reports its terminal line with at least one
+/// passed check, so a no-op or partially skipped suite is never a pass.
 /// </summary>
 internal static partial class SuiteLogVerifier
 {
-    private static readonly Dictionary<string, (Regex Pattern, string Description)[]> Expectations = new(StringComparer.Ordinal)
-    {
-        ["scripts/validate-skill-templates.ps1"] =
-        [
-            (new Regex(@"(?m)^Failed: 0\s*$", RegexOptions.CultureInvariant), "reports 'Failed: 0'"),
-            (new Regex(@"(?m)^Passed: [1-9][0-9]*\s*$", RegexOptions.CultureInvariant), "reports at least one passing check"),
-        ],
-        ["scripts/eval-runners/tests/test-runner-conformance.ps1"] =
-        [
-            (new Regex(@"(?m)conformance( \([A-Za-z]+\))?: PASS\s*$", RegexOptions.CultureInvariant), "reports conformance PASS"),
-        ],
-        ["scripts/eval-runners/tests/test-integrity-finalization.ps1"] =
-        [
-            (new Regex(@"(?m)Eval package integrity and finalization: PASS \([A-Za-z]+\)\s*$", RegexOptions.CultureInvariant), "reports integrity PASS"),
-        ],
-        ["scripts/eval-runners/tests/test-windows-process-ownership.ps1"] =
-        [
-            (new Regex(@"(?m)^Windows process ownership:\s+PASS\s*$", RegexOptions.CultureInvariant), "reports Windows process ownership PASS"),
-        ],
-    };
-
-    public static (bool Verified, IReadOnlyList<string> Details) Verify(string script, string content)
+    public static (bool Verified, IReadOnlyList<string> Details) Verify(string content)
     {
         var details = new List<string>();
-        if (Expectations.TryGetValue(script, out var expectations))
+        if (!CompleteMarker().IsMatch(content))
         {
-            details.AddRange(expectations.Where(expectation => !expectation.Pattern.IsMatch(content))
-                .Select(expectation => $"missing terminal marker: {expectation.Description}"));
+            details.Add("missing terminal marker: reports [COMPLETE] with at least one passed check");
         }
 
         if (FailureMarker().IsMatch(content))
@@ -100,7 +73,11 @@ internal static partial class SuiteLogVerifier
         return (details.Count == 0, details);
     }
 
-    [GeneratedRegex(@"(?m)^\[FAIL\]|:\s*FAIL\s*$|^Failed: [1-9][0-9]*\s*$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?m)^\[COMPLETE\] validate-repository \| [1-9][0-9]* checks passed", RegexOptions.CultureInvariant)]
+    private static partial Regex CompleteMarker();
+
+    // Only the suite's own terminal line and check results count: a suite's tests legitimately print other tools' [FAILED] lines.
+    [GeneratedRegex(@"(?m)^\[FAILED\] validate-repository |""Status"":""FAIL""", RegexOptions.CultureInvariant)]
     private static partial Regex FailureMarker();
 }
 

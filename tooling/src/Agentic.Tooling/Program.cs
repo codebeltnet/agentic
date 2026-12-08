@@ -14,23 +14,23 @@ internal static class Program
                                   [--progress-file <file>] [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
           agentic-tooling summarize --runs-file <runs.jsonl> [--json]
           agentic-tooling validate-local [--max-concurrency <n>] [--timeout-seconds <n>] [--deadline-seconds <n>] [--output-root <dir>]
-                                         [--workflow-path <file>] [--repository-root <dir>] [--progress-file <file>] [--list-suites] [--json]
+                                         [--workflow-path <file>] [--repository-root <dir>] [--suite-launcher <token>]... [--progress-file <file>] [--list-suites] [--json]
                                          [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
           agentic-tooling run-parallel --items <file> --out <dir> [--max-concurrency <n>] [--timeout-seconds <n>] [--label <text>]
                                        [--progress-file <file>] [--json] [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
-          agentic-tooling sync-skill-install --repository-root <dir> [--skill <name>]... [--verify-only] [--prune] [observability]
+          agentic-tooling sync-skill-install [--repository-root <dir>] [--skill <name>]... [--verify-only] [--prune] [observability]
           agentic-tooling build-file-app --source <file>
-          agentic-tooling validate-metadata --repository-root <dir> [--ref <ref>]
-          agentic-tooling verify-tooling-language --repository-root <dir>
-          agentic-tooling run-ci-suite --repository-root <dir> --name <matrix-entry> [observability]
-          agentic-tooling validate-repository --repository-root <dir> --suite <Templates|Worktrees|Tooling|Docfx|Pr> [--ref <ref>] [observability]
-          agentic-tooling validate-agent-smith --repository-root <dir> [--ref <ref>]
-          agentic-tooling validate-agent-smith-ref --repository-root <dir>
-          agentic-tooling validate-scaffold-mtp --repository-root <dir> [--scope <All|App|Library>]
-          agentic-tooling run-template-regressions --repository-root <dir>
-          agentic-tooling eval-models --repository-root <dir> [--runner <claude|codex|opencode>] [--catalog-path <file>] [--require-model <id>] [--refresh] [observability]
-          agentic-tooling prepare-evals --repository-root <dir> [--working-directory <dir>] (--skill <name> | --changed | --collect-results <dir>) [options] [observability]
-          agentic-tooling eval-stage-prerequisites --repository-root <dir> --run-root <dir> --candidate-name <name> --requirements-json <json> [observability]
+          agentic-tooling validate-metadata [--repository-root <dir>] [--ref <ref>]
+          agentic-tooling verify-tooling-language [--repository-root <dir>]
+          agentic-tooling run-ci-suite [--repository-root <dir>] --name <matrix-entry> [observability]
+          agentic-tooling validate-repository [--repository-root <dir>] --suite <Templates|Worktrees|Tooling|Docfx|Pr> [--ref <ref>] [observability]
+          agentic-tooling validate-agent-smith [--repository-root <dir>] [--ref <ref>]
+          agentic-tooling validate-agent-smith-ref [--repository-root <dir>]
+          agentic-tooling validate-scaffold-mtp [--repository-root <dir>] [--scope <All|App|Library>]
+          agentic-tooling run-template-regressions [--repository-root <dir>]
+          agentic-tooling eval-models [--repository-root <dir>] [--runner <claude|codex|opencode>] [--catalog-path <file>] [--require-model <id>] [--refresh] [observability]
+          agentic-tooling prepare-evals [--repository-root <dir>] [--working-directory <dir>] (--skill <name> | --changed | --collect-results <dir>) [options] [observability]
+          agentic-tooling eval-stage-prerequisites [--repository-root <dir>] --run-root <dir> --candidate-name <name> --requirements-json <json> [observability]
 
         [observability] is [--progress-file <file>] [--quiet] [--no-heartbeat]. These commands report [START], heartbeats and a
                     terminal line on stderr, and keep an atomic progress snapshot for hosts that buffer stderr, by default at
@@ -50,6 +50,8 @@ internal static class Program
                     per-suite timeouts that kill whole process trees, and terminal-marker verification. Progress and
                     heartbeats go to stderr and to a progress file (default <output-root>/progress.json); stdout receives
                     the summary.json path, or the summary itself with --json. Exit 0 only when every suite passed verified.
+                    Each suite runs `validate-repository --suite <name>` of this tool; --suite-launcher, repeated once per
+                    token, names another command to run it under.
         run-parallel
                     Runs independent work items with bounded concurrency, per-item timeouts that kill whole process trees,
                     per-item logs (<name>.log, <name>.stdout) and an atomic results.json. A step either builds a file-based
@@ -116,7 +118,7 @@ internal static class Program
     private static Task<int> SyncSkillInstallAsync(string[] args, CancellationToken cancellationToken)
     {
         var arguments = new ArgumentReader(args);
-        var repositoryRoot = Path.GetFullPath(arguments.Required("--repository-root"));
+        var repositoryRoot = arguments.RepositoryRoot();
         var skills = arguments.Many("--skill");
         var verifyOnly = arguments.Flag("--verify-only");
         var prune = arguments.Flag("--prune");
@@ -164,7 +166,7 @@ internal static class Program
     private static Task<int> ValidateMetadataAsync(string[] args, CancellationToken cancellationToken)
     {
         var arguments = new ArgumentReader(args);
-        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        var root = arguments.RepositoryRoot();
         var reference = arguments.Optional("--ref");
         arguments.EnsureConsumed();
         return SkillMetadataValidation.RunAsync(root, reference, Console.Out, Console.Error, cancellationToken);
@@ -173,7 +175,7 @@ internal static class Program
     private static async Task<int> VerifyToolingLanguageAsync(string[] args, CancellationToken cancellationToken)
     {
         var arguments = new ArgumentReader(args);
-        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        var root = arguments.RepositoryRoot();
         arguments.EnsureConsumed();
         var progress = new ProgressWriter(Console.Error, "verify-tooling-language", quiet: false, heartbeats: false,
             ProgressWriter.DefaultHeartbeatInterval);
@@ -205,7 +207,7 @@ internal static class Program
     private static Task<int> RunCiSuiteAsync(string[] args, CancellationToken cancellationToken)
     {
         var arguments = new ArgumentReader(args);
-        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        var root = arguments.RepositoryRoot();
         var name = arguments.Required("--name");
         var progress = CommandProgress(arguments, "run-ci-suite");
         arguments.EnsureConsumed();
@@ -215,7 +217,7 @@ internal static class Program
     private static Task<int> ValidateRepositoryAsync(string[] args, CancellationToken cancellationToken)
     {
         var arguments = new ArgumentReader(args);
-        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        var root = arguments.RepositoryRoot();
         var suite = arguments.Required("--suite");
         var reference = arguments.Optional("--ref");
         var progress = CommandProgress(arguments, "validate-repository");
@@ -226,7 +228,7 @@ internal static class Program
     private static Task<int> ValidateAgentSmithAsync(string[] args, CancellationToken cancellationToken)
     {
         var arguments = new ArgumentReader(args);
-        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        var root = arguments.RepositoryRoot();
         var reference = arguments.Optional("--ref");
         arguments.EnsureConsumed();
         return AgentSmithValidation.RunAsync(root, reference, Console.Out, Console.Error, cancellationToken);
@@ -235,7 +237,7 @@ internal static class Program
     private static Task<int> ValidateAgentSmithRefAsync(string[] args, CancellationToken cancellationToken)
     {
         var arguments = new ArgumentReader(args);
-        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        var root = arguments.RepositoryRoot();
         arguments.EnsureConsumed();
         return AgentSmithValidation.RunRefIsolationAsync(root, Console.Out, Console.Error, cancellationToken);
     }
@@ -243,7 +245,7 @@ internal static class Program
     private static Task<int> ValidateScaffoldMtpAsync(string[] args, CancellationToken cancellationToken)
     {
         var arguments = new ArgumentReader(args);
-        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        var root = arguments.RepositoryRoot();
         var scope = arguments.Optional("--scope") ?? "All";
         arguments.EnsureConsumed();
         return ScaffoldMtpValidation.RunAsync(root, scope, Console.Out, Console.Error, cancellationToken);
@@ -252,7 +254,7 @@ internal static class Program
     private static Task<int> RunTemplateRegressionsAsync(string[] args, CancellationToken cancellationToken)
     {
         var arguments = new ArgumentReader(args);
-        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        var root = arguments.RepositoryRoot();
         arguments.EnsureConsumed();
         return TemplateRegressionBatch.RunAsync(root, Console.Out, Console.Error, cancellationToken);
     }
@@ -260,7 +262,7 @@ internal static class Program
     private static Task<int> EvalModelsAsync(string[] args, CancellationToken cancellationToken)
     {
         var arguments = new ArgumentReader(args);
-        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        var root = arguments.RepositoryRoot();
         var runner = arguments.Optional("--runner");
         var catalogPath = arguments.Optional("--catalog-path");
         var requireModel = arguments.Optional("--require-model");
@@ -275,7 +277,7 @@ internal static class Program
     private static Task<int> PrepareEvalsAsync(string[] args, CancellationToken cancellationToken)
     {
         var arguments = new ArgumentReader(args);
-        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        var root = arguments.RepositoryRoot();
         var workingDirectory = arguments.Optional("--working-directory");
         var skill = arguments.Optional("--skill");
         var evalValues = arguments.Many("--eval")
@@ -308,7 +310,7 @@ internal static class Program
         var toolProfile = arguments.Optional("--tool-profile") ?? "default";
         var timeoutSeconds = Integer(arguments, "--timeout-seconds", 900, 1, 86400);
         var concurrency = Integer(arguments, "--concurrency", 16, 1, 128);
-        var concurrencyExplicit = arguments.Flag("--concurrency-explicit");
+        var concurrencyExplicit = arguments.Optional("--concurrency") is not null;
         var collectResults = arguments.Optional("--collect-results");
         // Package outputs: the explicit output root, otherwise every skill's default .bot workspace, and a collected package.
         var outputDirectory = string.IsNullOrWhiteSpace(workingDirectory) ? Environment.CurrentDirectory : workingDirectory;
@@ -355,7 +357,7 @@ internal static class Program
     private static async Task<int> EvalStagePrerequisitesAsync(string[] args, CancellationToken cancellationToken)
     {
         var arguments = new ArgumentReader(args);
-        var root = Path.GetFullPath(arguments.Required("--repository-root"));
+        var root = arguments.RepositoryRoot();
         var runRoot = Path.GetFullPath(arguments.Required("--run-root"));
         var candidateName = arguments.Required("--candidate-name");
         var requirementsJson = arguments.Required("--requirements-json");
@@ -498,6 +500,7 @@ internal static class Program
             WorkflowPath = arguments.Optional("--workflow-path"),
             RepositoryRoot = arguments.Optional("--repository-root"),
             ProgressFile = arguments.Optional("--progress-file"),
+            SuiteLauncher = arguments.Many("--suite-launcher") is { Length: > 0 } launcher ? launcher : null,
             ListSuites = arguments.Flag("--list-suites"),
             Json = arguments.Flag("--json"),
             Quiet = arguments.Flag("--quiet"),
@@ -564,6 +567,9 @@ internal sealed class ArgumentReader(string[] args)
     private readonly bool[] consumed = new bool[args.Length];
 
     public string Required(string name) => Optional(name) ?? throw new ArgumentException($"Missing required option {name}.");
+
+    /// <summary><c>--repository-root</c>, or else the repository that contains the current directory.</summary>
+    public string RepositoryRoot() => RepositoryLocator.Resolve(Optional("--repository-root"));
 
     public string? Optional(string name) => Many(name) is [var single] ? single : Many(name) is [] ? null : throw new ArgumentException($"Option {name} may be given only once.");
 

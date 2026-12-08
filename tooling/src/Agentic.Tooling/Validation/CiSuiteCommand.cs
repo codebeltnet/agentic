@@ -15,13 +15,15 @@ internal static class CiSuiteCommand
         try
         {
             var workflow = Path.Combine(root, ".github", "workflows", "validate-skill-templates.yml");
-            var entry = name == "windows-process-ownership"
-                ? new SuiteEntry(name, "scripts/eval-runners/tests/test-windows-process-ownership.ps1", string.Empty)
-                : SuiteMatrix.Load(workflow).SingleOrDefault(item => item.Name == name)
-                    ?? throw new ValidationSetupException($"No CI validation suite named '{name}' exists.");
+            var entry = SuiteMatrix.Load(workflow).SingleOrDefault(item => item.Name == name)
+                ?? throw new ValidationSetupException($"No CI validation suite named '{name}' exists.");
+            if (!SuiteMatrix.RepositorySuites.Contains(entry.Suite, StringComparer.Ordinal))
+            {
+                throw new ValidationSetupException($"CI validation suite '{name}' names the unknown suite '{entry.Suite}'.");
+            }
             var log = new StringBuilder();
             var gate = new Lock();
-            var outcome = await ChildProcess.RunAsync(entry.CreateRequest(root, "pwsh", TimeSpan.FromMinutes(entry.Suite == "Docfx" ? 15 : 5)),
+            var outcome = await ChildProcess.RunAsync(entry.CreateRequest(root, SuiteEntry.DefaultLauncher, TimeSpan.FromMinutes(entry.Suite == "Docfx" ? 15 : 5)),
                 (line, _) =>
                 {
                     lock (gate)
@@ -31,7 +33,7 @@ internal static class CiSuiteCommand
                     }
                 }, onStarted: null, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            var (verified, details) = SuiteLogVerifier.Verify(entry.Script, log.ToString());
+            var (verified, details) = SuiteLogVerifier.Verify(log.ToString());
             var exitCode = outcome.TimedOut || !verified ? 1 : outcome.ExitCode ?? 1;
             var terminal = $"Validation suite {entry.Name} finished in {ProgressWriter.FormatElapsed(outcome.Elapsed)} (exit {exitCode}).";
             if (summaryPath is not null)

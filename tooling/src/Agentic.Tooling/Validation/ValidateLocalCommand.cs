@@ -33,12 +33,16 @@ internal sealed class ValidateLocalOptions
 
     public int HeartbeatSeconds { get; init; } = (int)ProgressWriter.DefaultHeartbeatInterval.TotalSeconds;
 
-    internal string PwshExecutable { get; init; } = "pwsh";
+    /// <summary>
+    /// The command each suite runs under, given <c>validate-repository --repository-root &lt;root&gt; --suite &lt;name&gt;</c>;
+    /// <see langword="null"/> runs this tool's own <c>validate-repository</c> and refuses suite names it does not define.
+    /// </summary>
+    public IReadOnlyList<string>? SuiteLauncher { get; init; }
 }
 
-/// <summary>One row of <c>summary.json</c> (schema <c>codebeltnet/agentic/local-validation/1</c>).</summary>
+/// <summary>One row of <c>summary.json</c> (schema <c>codebeltnet/agentic/local-validation/2</c>).</summary>
 internal sealed record SuiteResult(
-    string Name, string Script, string Suite, string Status, int? ExitCode, double Seconds, string? Log, bool Verified, IReadOnlyList<string> Details);
+    string Name, string Command, string Suite, string Status, int? ExitCode, double Seconds, string? Log, bool Verified, IReadOnlyList<string> Details);
 
 /// <summary>
 /// Runs the complete deterministic CI validation matrix locally: one process per suite, bounded concurrency, per-suite
@@ -48,7 +52,7 @@ internal sealed record SuiteResult(
 /// </summary>
 internal static class ValidateLocalCommand
 {
-    public const string SummarySchema = "codebeltnet/agentic/local-validation/1";
+    public const string SummarySchema = "codebeltnet/agentic/local-validation/2";
 
     private static readonly JsonSerializerOptions SummaryJson = new() { WriteIndented = true };
 
@@ -65,16 +69,16 @@ internal static class ValidateLocalCommand
             {
                 foreach (var entry in matrix)
                 {
-                    stdout.WriteLine($"{entry.Name} -> {entry.Script} -Suite {entry.Suite}");
+                    stdout.WriteLine($"{entry.Name} -> {entry.Command}");
                 }
 
                 return 0;
             }
 
-            var missing = matrix.Where(entry => !File.Exists(Path.Combine(repositoryRoot, entry.Script))).Select(entry => entry.Script).ToArray();
-            if (missing.Length > 0)
+            var unknown = matrix.Where(entry => options.SuiteLauncher is null && !SuiteMatrix.RepositorySuites.Contains(entry.Suite, StringComparer.Ordinal)).Select(entry => entry.Suite).ToArray();
+            if (unknown.Length > 0)
             {
-                throw new ValidationSetupException($"Validation workflow references missing script(s): {string.Join(", ", missing)}.");
+                throw new ValidationSetupException($"Validation workflow references unknown suite(s): {string.Join(", ", unknown)}.");
             }
 
             outputRoot = OutputRootGuard.Resolve(repositoryRoot, options.OutputRoot ?? Path.Combine(repositoryRoot, ".bot", "validation-workspace"));
@@ -90,7 +94,7 @@ internal static class ValidateLocalCommand
         var activeLimit = Math.Max(1, Math.Min(options.MaxConcurrency, matrix.Count));
         var progress = new ProgressWriter(stderr, "validate-local", options.Quiet, !options.NoHeartbeat, TimeSpan.FromSeconds(options.HeartbeatSeconds));
         var progressFile = new ProgressFile(options.ProgressFile ?? Path.Combine(outputRoot, "progress.json"), "validate-local", progress.HeartbeatInterval, progress.Warning);
-        var run = new MatrixRun(matrix, repositoryRoot, logRoot, options.TimeoutSeconds, options.PwshExecutable, progress, progressFile);
+        var run = new MatrixRun(matrix, repositoryRoot, logRoot, options.TimeoutSeconds, options.SuiteLauncher ?? SuiteEntry.DefaultLauncher, progress, progressFile);
 
         progress.Start($"{matrix.Count} CI-matrix suites | concurrency: {activeLimit} | per-suite timeout: {Describe(options.TimeoutSeconds)} | logs: {logRoot} | progress file: {progressFile.Path}");
         run.Publish("started");
@@ -157,7 +161,7 @@ internal static class ValidateLocalCommand
 
         foreach (var entry in pending)
         {
-            run.Record(new SuiteResult(entry.Name, entry.Script, entry.Suite, "NOT RUN", null, 0, null, false, ["suite did not start"]));
+            run.Record(new SuiteResult(entry.Name, entry.Command, entry.Suite, "NOT RUN", null, 0, null, false, ["suite did not start"]));
         }
 
         var results = run.Results.OrderBy(result => result.Name, StringComparer.Ordinal).ToArray();
@@ -234,7 +238,7 @@ internal static class ValidateLocalCommand
 
     /// <summary>Shared state of one matrix run: completed results, live suites, and progress reporting.</summary>
     private sealed class MatrixRun(
-        IReadOnlyList<SuiteEntry> matrix, string repositoryRoot, string logRoot, int timeoutSeconds, string pwshExecutable, ProgressWriter progress, ProgressFile progressFile)
+        IReadOnlyList<SuiteEntry> matrix, string repositoryRoot, string logRoot, int timeoutSeconds, IReadOnlyList<string> suiteLauncher, ProgressWriter progress, ProgressFile progressFile)
     {
         private readonly Lock gate = new();
         private readonly List<SuiteResult> results = [];
@@ -262,7 +266,7 @@ internal static class ValidateLocalCommand
 
             try
             {
-                progress.Progress($"{Completed()}/{matrix.Count} completed | started {entry.Name} ({entry.Script} -Suite {entry.Suite})");
+                progress.Progress($"{Completed()}/{matrix.Count} completed | started {entry.Name} ({entry.Command})");
                 Publish($"started {entry.Name}");
 
                 ChildProcessOutcome outcome;
@@ -270,7 +274,7 @@ internal static class ValidateLocalCommand
                 {
                     var logGate = new Lock();
                     outcome = await ChildProcess.RunAsync(
-                        entry.CreateRequest(repositoryRoot, pwshExecutable, timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : null),
+                        entry.CreateRequest(repositoryRoot, suiteLauncher, timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : null),
                         (line, _) =>
                         {
                             lock (logGate)
@@ -285,7 +289,7 @@ internal static class ValidateLocalCommand
                 }
 
                 var status = outcome.Cancelled ? "ABORTED" : outcome.TimedOut ? "TIMEOUT" : outcome.ExitCode != 0 ? "FAIL" : "PASS";
-                var (verified, verificationDetails) = SuiteLogVerifier.Verify(entry.Script, File.ReadAllText(logPath, Encoding.UTF8));
+                var (verified, verificationDetails) = SuiteLogVerifier.Verify(File.ReadAllText(logPath, Encoding.UTF8));
                 var details = verificationDetails.ToList();
                 if (outcome.LingeringProcesses)
                 {
@@ -299,13 +303,13 @@ internal static class ValidateLocalCommand
                     status = "FAIL";
                 }
 
-                return new SuiteResult(entry.Name, entry.Script, entry.Suite, status, outcome.ExitCode, Math.Round(outcome.Elapsed.TotalSeconds, 2), logPath, verified, details);
+                return new SuiteResult(entry.Name, entry.Command, entry.Suite, status, outcome.ExitCode, Math.Round(outcome.Elapsed.TotalSeconds, 2), logPath, verified, details);
             }
             catch (Exception exception)
             {
                 return new SuiteResult(
                     entry.Name,
-                    entry.Script,
+                    entry.Command,
                     entry.Suite,
                     "FAIL",
                     null,
