@@ -1,7 +1,7 @@
-using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
 using Agentic.Evals;
+using Agentic.Tooling.Execution;
 using Agentic.Tooling.Tests.Skills;
 using Codebelt.Extensions.Xunit;
 using Xunit;
@@ -59,54 +59,40 @@ public sealed partial class EvalFinalizationCliTest(ITestOutputHelper output) : 
         var bin = Directory.CreateDirectory(Path.Combine(fakes.Path, "bin")).FullName;
         WriteHeldPython(bin, release);
 
-        var start = new ProcessStartInfo(DotnetHost.Resolve())
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            WorkingDirectory = package.Iteration,
-        };
-        foreach (var argument in new[] { Path.Combine(package.Tools, NativeEvalRunners.CliRelativePath), "finalize", "--iteration", package.Iteration })
-        {
-            start.ArgumentList.Add(argument);
-        }
-
-        start.Environment["PATH"] = bin + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
-        start.Environment["AGENTIC_RUNNER_HEARTBEAT_SECONDS"] = "0.05";
-        start.Environment["SKILL_CREATOR_PATH"] = skillCreator;
+        // The repository's owned child process: suspended start and a Job Object on Windows, tree kill elsewhere, and a
+        // bounded timeout; its line callback releases the stand-in once a heartbeat has been read.
+        var stdout = new StringBuilder();
         var stderr = new StringBuilder();
-        using var process = new Process { StartInfo = start };
-        process.ErrorDataReceived += (_, e) =>
-        {
-            if (e.Data is null) return;
-            lock (stderr) stderr.AppendLine(e.Data);
-            if (e.Data.StartsWith("[HEARTBEAT] eval-runner finalize | finalizing the package", StringComparison.Ordinal) && !File.Exists(release))
+        var outcome = await ChildProcess.RunAsync(
+            new ChildProcessRequest(
+                DotnetHost.Resolve(),
+                [Path.Combine(package.Tools, NativeEvalRunners.CliRelativePath), "finalize", "--iteration", package.Iteration],
+                package.Iteration,
+                new Dictionary<string, string>
+                {
+                    ["PATH"] = bin + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"),
+                    ["AGENTIC_RUNNER_HEARTBEAT_SECONDS"] = "0.05",
+                    ["SKILL_CREATOR_PATH"] = skillCreator,
+                },
+                Timeout: TimeSpan.FromMinutes(2)),
+            (line, isStderr) =>
             {
-                File.WriteAllText(release, string.Empty);
-            }
-        };
-        process.Start();
-        process.BeginErrorReadLine();
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromMinutes(2));
-        try
-        {
-            await process.WaitForExitAsync(deadline.Token);
-        }
-        finally
-        {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
-        }
-
-        process.WaitForExit();
-        var stdout = await stdoutTask;
+                var target = isStderr ? stderr : stdout;
+                lock (target) target.AppendLine(line);
+                if (isStderr && line.StartsWith("[HEARTBEAT] eval-runner finalize | finalizing the package", StringComparison.Ordinal) && !File.Exists(release))
+                {
+                    File.WriteAllText(release, string.Empty);
+                }
+            },
+            onStarted: null,
+            ct);
         string log;
         lock (stderr) log = stderr.ToString();
 
+        Assert.False(outcome.TimedOut, log);
         Assert.True(File.Exists(release), "Finalization ended before report generation produced a heartbeat:\n" + log);
-        Assert.Equal(2, process.ExitCode);
-        Assert.Equal(string.Empty, stdout.Trim());
+        Assert.Equal(2, outcome.ExitCode);
+        Assert.Equal(string.Empty, stdout.ToString().Trim());
         Assert.Matches(@"(?m)^\[START\] eval-runner finalize \|", log);
         Assert.Contains("[COMPLETE] Grading application", log, StringComparison.Ordinal);
         Assert.Single(Regex.Matches(log, @"(?m)^\[(COMPLETE|FAILED|CANCELLED)\] eval-runner finalize "));
