@@ -61,6 +61,6 @@ Console.WriteLine(42);
 } | ConvertTo-Json -Depth 8
 ```
 
-For tests, use the [passing fixture](evals/files/passing.json) as a small source reference, not a replacement test engine. The fixtures also cover deliberate failures, no discovered tests, invalid source, exact packages, and Unicode/raw strings. Repository maintainers can run `scripts/validate-dotnet-csrun.ps1` for deterministic artifact checks; optional engine execution is documented in [verification](references/verification.md).
+For tests, use the [passing fixture](evals/files/passing.json) as a small source reference, not a replacement test engine. The fixtures also cover deliberate failures, no discovered tests, invalid source, exact packages, and Unicode/raw strings. Repository maintainers run the `Csrun*` tests of the repository tooling solution for deterministic artifact checks; optional engine execution is documented in [verification](references/verification.md).
 
 See the [standalone host example](references/standalone-example.md) for a complete genuine xUnit test and both ready-to-paste execution blocks. It tests its own host's registration/resolution, not application-entrypoint integration.
