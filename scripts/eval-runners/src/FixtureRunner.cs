@@ -361,7 +361,9 @@ internal sealed class FixtureRunner : NativeEvalRunner
         {
             try
             {
-                using var stream = new FileStream(logPath, FileMode.Append, FileAccess.Write, FileShare.Read);
+                // FileShare.None is the exclusive lock on every platform (an exclusive flock on Unix, where FileShare.Read
+                // is a shared lock); Append writes at the end it found on open, so two holders would overwrite each other.
+                using var stream = new FileStream(logPath, FileMode.Append, FileAccess.Write, FileShare.None);
                 stream.Write(bytes);
                 return;
             }
