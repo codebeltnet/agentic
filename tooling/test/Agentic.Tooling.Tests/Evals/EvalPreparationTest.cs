@@ -50,12 +50,16 @@ public sealed class EvalPreparationTest(ITestOutputHelper output) : Test(output)
         Assert.Contains("delete or replace `execution-freeze.json`", handoff, StringComparison.Ordinal);
         Assert.Contains("rerun Phase 1", handoff, StringComparison.Ordinal);
         Assert.Contains("manually broaden a capability check", handoff, StringComparison.Ordinal);
-        Assert.Contains("invoke-runner-owned-arms.ps1", handoff, StringComparison.Ordinal);
+        Assert.Contains($"dotnet \"{Path.Combine(temp.Path, "tools", "eval-runners", "cli", "eval-runner.dll")}\" fanout --iteration", handoff, StringComparison.Ordinal);
         Assert.Contains("package-computed Phase 1 allowance", handoff, StringComparison.Ordinal);
         Assert.Contains("must be started exactly once", handoff, StringComparison.Ordinal);
         Assert.Contains("If execution is interrupted and no valid `execution-freeze.json` exists", handoff, StringComparison.Ordinal);
-        Assert.Contains("validate-eval-grading.ps1", handoff, StringComparison.Ordinal);
-        Assert.Contains("-ShowSkeleton", handoff, StringComparison.Ordinal);
+        Assert.Contains("eval-runner.dll\" grading skeleton", handoff, StringComparison.Ordinal);
+        Assert.Contains("eval-runner.dll\" grading validate --iteration", handoff, StringComparison.Ordinal);
+        Assert.Contains("eval-runner.dll\" bridge --iteration", handoff, StringComparison.Ordinal);
+        Assert.Contains("eval-runner.dll\" finalize --iteration", handoff, StringComparison.Ordinal);
+        Assert.DoesNotContain("pwsh", handoff, StringComparison.Ordinal);
+        Assert.DoesNotContain(".ps1", handoff, StringComparison.Ordinal);
         Assert.Contains("Write `grading.json`, then validate it before finalization", handoff, StringComparison.Ordinal);
         Assert.Contains("Grading validation is retryable; finalization is not", handoff, StringComparison.Ordinal);
         Assert.Contains("only after grading validation succeeds", handoff, StringComparison.Ordinal);
@@ -257,7 +261,7 @@ public sealed class EvalPreparationTest(ITestOutputHelper output) : Test(output)
 
         // The package ships eval-runner.cs prebuilt, and its runtime configuration carries no path of this machine.
         var runnerTools = Path.Combine(iterationDir, "tools", "eval-runners");
-        Assert.False(File.Exists(Path.Combine(runnerTools, "fanout-process.ps1")));
+        Assert.Empty(Directory.GetFiles(runnerTools, "*.ps1", SearchOption.AllDirectories));
         Assert.False(Directory.Exists(Path.Combine(runnerTools, "tests")));
         var cli = Path.Combine(runnerTools, "cli", "eval-runner.dll");
         var runtimeConfig = await File.ReadAllTextAsync(Path.Combine(runnerTools, "cli", "eval-runner.runtimeconfig.json"), ct);
@@ -266,7 +270,8 @@ public sealed class EvalPreparationTest(ITestOutputHelper output) : Test(output)
         var resolved = await SkillScript.RunAsync("dotnet", [cli, "resolve", "codex", "--root", runnerTools], temp.Path, null, ct);
         Assert.True(resolved.ExitCode == 0, resolved.Stderr);
         var resolution = JsonNode.Parse(resolved.Stdout)!.AsObject();
-        Assert.Equal("codex/runner.ps1", resolution["path"]!.GetValue<string>());
+        Assert.Equal(NativeEvalRunners.CliRelativePath, resolution["path"]!.GetValue<string>());
+        Assert.Equal(RunnerResolver.NativeEntrypoint, resolution["entrypoint"]!.GetValue<string>());
         var refused = await SkillScript.RunAsync("dotnet", [cli, "resolve", "../codex", "--root", runnerTools], temp.Path, null, ct);
         Assert.Equal(2, refused.ExitCode);
         Assert.Equal(string.Empty, refused.Stdout);

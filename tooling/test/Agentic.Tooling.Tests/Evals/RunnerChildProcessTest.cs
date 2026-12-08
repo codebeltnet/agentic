@@ -89,8 +89,32 @@ public sealed class RunnerChildProcessTest(ITestOutputHelper output) : Test(outp
         Assert.Equal(expectedState, ReadEvents(scratch)[^1]["state"]!.GetValue<string>());
     }
 
+    [Fact]
+    public void WaitAny_ShouldReturnWhicheverChildExitsFirstSoAFreedSlotIsRefilled()
+    {
+        using var slowScratch = new TempDirectory();
+        using var fastScratch = new TempDirectory();
+        using var console = new StringWriter();
+        using var slow = StartChild(slowScratch, console, "Start-Sleep -Seconds 30");
+        using var fast = StartChild(fastScratch, console, "'{}'");
+
+        Assert.Equal(1, RunnerChildProcess.WaitAny([slow, fast], cancellationToken: TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void CreateStartInfo_ShouldStartAHeadlessChildWithCapturedStreamsAndAnExactArgumentVector()
+    {
+        var info = RunnerChildProcess.CreateStartInfo("dotnet", ["cli/eval-runner.dll", "runner", "fixture", "execute", "--run", "a b/run.json"], Path.GetTempPath());
+
+        Assert.False(info.UseShellExecute);
+        Assert.True(info.CreateNoWindow);
+        Assert.True(info.RedirectStandardOutput);
+        Assert.True(info.RedirectStandardError);
+        Assert.Equal(["cli/eval-runner.dll", "runner", "fixture", "execute", "--run", "a b/run.json"], info.ArgumentList);
+    }
+
     private static RunnerChildProcess StartChild(TempDirectory scratch, StringWriter console, string script, int timeoutSeconds = 30) =>
-        RunnerChildProcess.Start(PackageIntegrity.ResolvePowerShell(), ["-NoProfile", "-NonInteractive", "-Command", script],
+        RunnerChildProcess.Start(RunnerEnvironment.ResolvePowerShellPath(), ["-NoProfile", "-NonInteractive", "-Command", script],
             scratch.Path, scratch.File("result.json"), scratch.File("child.stderr"), timeoutSeconds,
             runner: "fixture", workerId: "arm-1-with_skill", progressLogPath: scratch.File("progress.jsonl"),
             heartbeatSeconds: 5, stderrWriter: console);

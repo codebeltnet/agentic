@@ -11,18 +11,30 @@ namespace Agentic.Tooling.Tests.Evals;
 public sealed class RunnerResolverTest(ITestOutputHelper output) : Test(output)
 {
     [Fact]
-    public void Resolve_ShouldReturnTheSelectedRunnerScriptRelativeToTheToolsDirectory()
+    public void Resolve_ShouldRefuseAScriptAdapterThatNoNativeRunnerHosts()
     {
         using var temp = new TempDirectory();
+        Directory.CreateDirectory(temp.File("cli"));
+        File.WriteAllText(temp.File(NativeEvalRunners.CliRelativePath), "fixture");
         Directory.CreateDirectory(temp.File("fake-cli"));
         File.WriteAllText(Path.Combine(temp.File("fake-cli"), "runner.ps1"), "# fixture");
 
-        var resolution = RunnerResolver.Resolve("fake-cli", temp.Path);
+        var failure = Assert.Throws<InvalidOperationException>(() => RunnerResolver.Resolve("fake-cli", temp.Path));
 
-        Assert.Equal(EvalSchemas.RunnerResolution, resolution["schema"]!.GetValue<string>());
-        Assert.Equal(EvalSchemas.Protocol, resolution["protocol_version"]!.GetValue<string>());
-        Assert.Equal("fake-cli", resolution["runner"]!.GetValue<string>());
-        Assert.Equal("fake-cli/runner.ps1", resolution["path"]!.GetValue<string>());
+        Assert.Contains("is unavailable in this package", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Resolve_ShouldReturnTheShippedCliForANativeRunner()
+    {
+        using var temp = new TempDirectory();
+        Directory.CreateDirectory(temp.File("cli"));
+        File.WriteAllText(temp.File(NativeEvalRunners.CliRelativePath), "fixture");
+
+        var resolution = RunnerResolver.Resolve("fake", temp.Path);
+
+        Assert.Equal(NativeEvalRunners.CliRelativePath, resolution["path"]!.GetValue<string>());
+        Assert.Equal(RunnerResolver.NativeEntrypoint, resolution["entrypoint"]!.GetValue<string>());
     }
 
     [Theory]
