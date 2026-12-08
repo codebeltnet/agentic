@@ -33,6 +33,28 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
     }
 
     [Fact]
+    public async Task TemplatesMetadataGate_ShouldRejectASkillWithoutEvalsAndKeepTheResultOffTheSuiteOutput()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var temp = new TempDirectory();
+        var skill = Path.Combine(temp.Path, "skills", "example");
+        Directory.CreateDirectory(Path.Combine(skill, "evals"));
+        File.WriteAllText(Path.Combine(skill, "SKILL.md"), "---\nname: example\ndescription: >\n  Use when testing the metadata gate.\n---\n# Example\n");
+        File.WriteAllText(Path.Combine(skill, "evals", "evals.json"), """
+            { "skill_name": "example", "evals": [{ "id": 1, "prompt": "Prompt", "expected_output": "Output", "workspace": { "git": false } }] }
+            """);
+        using var diagnostics = new StringWriter();
+
+        await RepositoryValidation.ValidateSkillMetadataAsync(temp.Path, null, diagnostics, ct);
+
+        File.Delete(Path.Combine(skill, "evals", "evals.json"));
+        var failure = await Assert.ThrowsAsync<InvalidDataException>(() => RepositoryValidation.ValidateSkillMetadataAsync(temp.Path, null, diagnostics, ct));
+        Assert.Contains("validate-metadata failed", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("evals.json", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("[FAILED] validate-metadata", diagnostics.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Metadata_ShouldCountFoldedDescriptionText()
     {
         var limit = new string('a', 1022);

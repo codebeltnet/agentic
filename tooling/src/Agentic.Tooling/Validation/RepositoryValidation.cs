@@ -10,6 +10,19 @@ internal static class RepositoryValidation
     private const string WorktreesSkill = "skills/git-worktree-merge";
     private static readonly TimeSpan BuildTimeout = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// Runs <c>validate-metadata</c> for the same tree as the suite. Its machine-readable result stays out of the suite's
+    /// stdout; its own progress lines go to the diagnostics stream, where only the suite's terminal line decides the outcome.
+    /// </summary>
+    internal static async Task ValidateSkillMetadataAsync(string root, string? gitRef, TextWriter diagnostics, CancellationToken cancellationToken)
+    {
+        using var result = new StringWriter();
+        if (await SkillMetadataValidation.RunAsync(root, gitRef, result, diagnostics, cancellationToken).ConfigureAwait(false) != 0)
+        {
+            throw new InvalidDataException($"validate-metadata failed: {result.ToString().Trim()}");
+        }
+    }
+
     public static async Task<int> RunAsync(string root, string suite, string? gitRef, TextWriter output, TextWriter diagnostics, CancellationToken cancellationToken, ProgressWriter? progress = null)
     {
         progress ??= new ProgressWriter(diagnostics, "validate-repository", quiet: false, heartbeats: true, ProgressWriter.DefaultHeartbeatInterval);
@@ -21,6 +34,8 @@ internal static class RepositoryValidation
         {
             if (suite == "Templates")
             {
+                await CheckAsync("All repo-managed skills keep valid metadata, evals and eval fixtures",
+                    () => ValidateSkillMetadataAsync(root, gitRef, diagnostics, cancellationToken)).ConfigureAwait(false);
                 var source = new RepoSourceReader(root, gitRef);
                 IReadOnlyDictionary<string, TemplateBatchCheck>? batchResults = null;
                 if (source.IsWorkingTree)
