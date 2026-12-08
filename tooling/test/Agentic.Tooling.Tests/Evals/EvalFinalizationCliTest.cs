@@ -1,4 +1,5 @@
-using System.Text.Json.Nodes;
+using System.Diagnostics;
+using System.Text;
 using System.Text.RegularExpressions;
 using Agentic.Evals;
 using Agentic.Tooling.Tests.Skills;
@@ -10,7 +11,7 @@ namespace Agentic.Tooling.Tests.Evals;
 /// <summary>
 /// Black-box test of the package's <c>eval-runner finalize</c> and <c>report</c> commands: each reports a start, timed
 /// heartbeats and exactly one terminal line on stderr, mirrors them into a progress snapshot, and keeps stdout for the
-/// JSON result alone, whether the step succeeds or fails.
+/// JSON result alone.
 /// </summary>
 public sealed partial class EvalFinalizationCliTest(ITestOutputHelper output) : Test(output)
 {
@@ -21,7 +22,12 @@ public sealed partial class EvalFinalizationCliTest(ITestOutputHelper output) : 
         using var package = await RunnerOwnedPackage.CreateAsync(ct, new RunnerOwnedPackageOptions(EvalCount: 1, WithConfirmationEval: false));
         using var notAPackage = new TempDirectory();
 
-        var run = await RunAsync(package, ["report", "--iteration", notAPackage.Path], ct);
+        var run = await SkillScript.RunAsync(
+            DotnetHost.Resolve(),
+            [Path.Combine(package.Tools, NativeEvalRunners.CliRelativePath), "report", "--iteration", notAPackage.Path],
+            package.Iteration,
+            new Dictionary<string, string> { ["AGENTIC_RUNNER_HEARTBEAT_SECONDS"] = "0.05" },
+            ct);
 
         Assert.Equal(2, run.ExitCode);
         Assert.Equal(string.Empty, run.Stdout.Trim());
@@ -32,42 +38,95 @@ public sealed partial class EvalFinalizationCliTest(ITestOutputHelper output) : 
     }
 
     [Fact]
-    public async Task Finalize_ShouldHeartbeatAndEndWithOneTerminalLineThatMatchesItsResult()
+    public async Task Finalize_ShouldHeartbeatWhileReportGenerationIsHeldAndEndWithOneTerminalLine()
     {
         var ct = TestContext.Current.CancellationToken;
         using var package = await RunnerOwnedPackage.CreateFrozenAsync(ct);
         package.WriteGrading(package.ValidGrading());
+        File.Copy(SkillScript.Path("scripts/eval-report-template.html"), Path.Combine(package.Iteration, "eval-report-template.html"));
 
-        // Report generation needs Python and skill-creator: where the host lacks them finalization fails, and either
-        // outcome must still be reported exactly once and agree with the exit code, the snapshot and stdout.
-        var run = await RunAsync(package, ["finalize", "--iteration", package.Iteration], ct);
+        // Report generation is held open by a stand-in Python that waits until the test has seen a heartbeat, then
+        // exits non-zero: the heartbeat is observed, not raced, and the outcome is the same on every host.
+        using var fakes = new TempDirectory();
+        var release = Path.Combine(fakes.Path, "release");
+        var skillCreator = Path.Combine(fakes.Path, "skill-creator");
+        foreach (var file in new[] { "scripts/aggregate_benchmark.py", "eval-viewer/generate_review.py", "eval-viewer/viewer.html" })
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(skillCreator, file))!);
+            File.WriteAllText(Path.Combine(skillCreator, file), string.Empty);
+        }
 
-        Assert.Matches(@"(?m)^\[START\] eval-runner finalize \|", run.Stderr);
-        Assert.Matches(@"(?m)^\[HEARTBEAT\] eval-runner finalize \| finalizing the package", run.Stderr);
-        Assert.Single(Regex.Matches(run.Stderr, @"(?m)^\[(COMPLETE|FAILED|CANCELLED)\] eval-runner finalize "));
-        var state = PackageIntegrity.JsonText(EvalPaths.ReadJsonNode(SnapshotPath(run.Stderr))["state"]);
-        Assert.StartsWith(Path.Combine(package.Iteration, "progress"), SnapshotPath(run.Stderr), StringComparison.Ordinal);
-        if (run.ExitCode == 0)
+        var bin = Directory.CreateDirectory(Path.Combine(fakes.Path, "bin")).FullName;
+        WriteHeldPython(bin, release);
+
+        var start = new ProcessStartInfo(DotnetHost.Resolve())
         {
-            Assert.Matches(@"(?m)^\[COMPLETE\] eval-runner finalize \|", run.Stderr);
-            Assert.Equal("succeeded", state);
-            Assert.Equal(EvalSchemas.Finalization, PackageIntegrity.JsonText(JsonNode.Parse(run.Stdout)!["schema"]));
-        }
-        else
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            WorkingDirectory = package.Iteration,
+        };
+        foreach (var argument in new[] { Path.Combine(package.Tools, NativeEvalRunners.CliRelativePath), "finalize", "--iteration", package.Iteration })
         {
-            Assert.Equal(2, run.ExitCode);
-            Assert.Matches(@"(?m)^\[FAILED\] eval-runner finalize \|", run.Stderr);
-            Assert.Equal("failed", state);
-            Assert.Equal(string.Empty, run.Stdout.Trim());
+            start.ArgumentList.Add(argument);
         }
+
+        start.Environment["PATH"] = bin + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
+        start.Environment["AGENTIC_RUNNER_HEARTBEAT_SECONDS"] = "0.05";
+        start.Environment["SKILL_CREATOR_PATH"] = skillCreator;
+        var stderr = new StringBuilder();
+        using var process = new Process { StartInfo = start };
+        process.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is null) return;
+            lock (stderr) stderr.AppendLine(e.Data);
+            if (e.Data.StartsWith("[HEARTBEAT] eval-runner finalize | finalizing the package", StringComparison.Ordinal) && !File.Exists(release))
+            {
+                File.WriteAllText(release, string.Empty);
+            }
+        };
+        process.Start();
+        process.BeginErrorReadLine();
+        var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromMinutes(2));
+        try
+        {
+            await process.WaitForExitAsync(deadline.Token);
+        }
+        finally
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+        }
+
+        process.WaitForExit();
+        var stdout = await stdoutTask;
+        string log;
+        lock (stderr) log = stderr.ToString();
+
+        Assert.True(File.Exists(release), "Finalization ended before report generation produced a heartbeat:\n" + log);
+        Assert.Equal(2, process.ExitCode);
+        Assert.Equal(string.Empty, stdout.Trim());
+        Assert.Matches(@"(?m)^\[START\] eval-runner finalize \|", log);
+        Assert.Contains("[COMPLETE] Grading application", log, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(log, @"(?m)^\[(COMPLETE|FAILED|CANCELLED)\] eval-runner finalize "));
+        Assert.Matches(@"(?m)^\[FAILED\] eval-runner finalize \|", log);
+        Assert.StartsWith(Path.Combine(package.Iteration, "progress"), SnapshotPath(log), StringComparison.Ordinal);
+        Assert.Equal("failed", PackageIntegrity.JsonText(EvalPaths.ReadJsonNode(SnapshotPath(log))["state"]));
     }
 
-    private static Task<SkillScriptResult> RunAsync(RunnerOwnedPackage package, string[] arguments, CancellationToken ct) => SkillScript.RunAsync(
-        DotnetHost.Resolve(),
-        [Path.Combine(package.Tools, NativeEvalRunners.CliRelativePath), .. arguments],
-        package.Iteration,
-        new Dictionary<string, string> { ["AGENTIC_RUNNER_HEARTBEAT_SECONDS"] = "0.05" },
-        ct);
+    private static void WriteHeldPython(string bin, string release)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            File.WriteAllText(Path.Combine(bin, "python.cmd"), $"@\"{FakeProcess.Executable}\" --wait-file \"{release}\" --exit 3\r\n");
+            return;
+        }
+
+        var path = Path.Combine(bin, "python");
+        File.WriteAllText(path, $"#!/bin/sh\nexec \"{FakeProcess.Executable}\" --wait-file \"{release}\" --exit 3\n");
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
 
     private static string SnapshotPath(string stderr) => SnapshotPattern().Match(stderr) is { Success: true } match
         ? match.Groups[1].Value
