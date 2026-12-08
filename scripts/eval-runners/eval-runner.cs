@@ -7,6 +7,7 @@
 #:property DebugType=none
 #:include windows-owned-process.cs
 #:include ExecutableResolver.cs
+#:include PrivateCacheDirectory.cs
 #:include ProgressFile.cs
 #:include ProgressWriter.cs
 #:include eval-readiness.cs

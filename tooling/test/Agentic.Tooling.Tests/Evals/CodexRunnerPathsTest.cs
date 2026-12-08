@@ -17,6 +17,32 @@ public sealed class CodexRunnerPathsTest(ITestOutputHelper output) : Test(output
     private static readonly string Staged = Path.Combine(Path.GetTempPath(), "isolated-run", "skill", "candidate");
 
     [Fact]
+    public async Task AuthOnlyHome_ShouldKeepTheSubscriptionCredentialCopyOwnerOnly()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var source = new TempDirectory();
+        var credential = source.File("auth.json");
+        File.WriteAllText(credential, "{\"tokens\":\"secret\"}");
+
+        var home = CodexEvalRunner.CreateAuthOnlyHome(new CodexEvalRunner.AuthSource("subscription_file", "auth.json", credential));
+        try
+        {
+            Assert.Equal("{\"tokens\":\"secret\"}", File.ReadAllText(home.AuthPath));
+            Assert.True(await Agentic.Tooling.Execution.PrivateCacheDirectory.IsPrivatePathAsync(home.Path, isDirectory: true, requirePrivateRead: true, ct), home.Path);
+            Assert.True(await Agentic.Tooling.Execution.PrivateCacheDirectory.IsPrivatePathAsync(home.AuthPath, isDirectory: false, requirePrivateRead: true, ct), home.AuthPath);
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(home.Path));
+                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(home.AuthPath));
+            }
+        }
+        finally
+        {
+            Directory.Delete(home.Path, recursive: true);
+        }
+    }
+
+    [Fact]
     public void ComparablePaths_ShouldBeIdempotentAndContainOnlyTrueDescendants()
     {
         var comparable = CodexEvalRunner.ToComparablePath(Ambient);

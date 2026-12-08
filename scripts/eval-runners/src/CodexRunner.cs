@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Agentic.Tooling.Execution;
 
 namespace Agentic.Evals;
 
@@ -143,7 +144,7 @@ internal sealed partial class CodexEvalRunner : NativeEvalRunner
     /// A temporary CODEX_HOME outside the prepared package that holds exactly one copied file, auth.json. The caller
     /// removes it in its finally block, including start and timeout failures.
     /// </summary>
-    private static AuthOnlyHome CreateAuthOnlyHome(AuthSource auth)
+    internal static AuthOnlyHome CreateAuthOnlyHome(AuthSource auth)
     {
         if (auth.Kind != "subscription_file" || string.IsNullOrWhiteSpace(auth.Path))
         {
@@ -170,11 +171,14 @@ internal sealed partial class CodexEvalRunner : NativeEvalRunner
         }
 
         var homePath = System.IO.Path.Combine(tempRoot, "agentic-codex-auth-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(homePath);
         var authDestination = System.IO.Path.Combine(homePath, "auth.json");
         try
         {
+            // The copy is the user's subscription credential: the home is created owner-only and verified before the
+            // copy lands in it, and the copy itself is owner-only, so no other local account can traverse to or read it.
+            PrivateCacheDirectory.EnsurePrivateDirectoryAsync(homePath, "Codex auth-only home", CancellationToken.None).GetAwaiter().GetResult();
             File.Copy(auth.Path, authDestination, overwrite: true);
+            PrivateCacheDirectory.SetPrivateFilePermissions(authDestination);
             var entries = Directory.EnumerateFileSystemEntries(homePath).ToList();
             if (entries.Count != 1 || System.IO.Path.GetFileName(entries[0]) != "auth.json" || !File.Exists(authDestination))
             {
