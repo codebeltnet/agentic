@@ -179,6 +179,26 @@ public sealed class RunnerShellEnvironmentTest(ITestOutputHelper output) : Test(
     private static string[] PathEntries(string path) => path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
 
     [Fact]
+    public void GetLinuxSandboxArguments_ShouldLeaveProviderCredentialsOffTheCommandLine()
+    {
+        using var temp = new TempDirectory();
+        var run = RunnerReadinessTest.CreateRun(temp.File("iteration-1"), RunnerReadinessTest.PwshPrerequisites);
+        var command = new ResolvedExternalCommand("/usr/bin/codex", [], "/usr/bin/codex");
+        var inside = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["HOME"] = "/run/home",
+            ["OPENAI_API_KEY"] = "sandbox-test-sentinel",
+            ["ANTHROPIC_API_KEY"] = "sandbox-test-sentinel",
+        };
+
+        var arguments = RunnerEnvironment.GetLinuxSandboxArguments(run, command, inside, readOnlyRoots: []);
+
+        var home = arguments.IndexOf("HOME");
+        Assert.True(home > 0 && arguments[home - 1] == "--setenv" && arguments[home + 1] == "/run/home", "ordinary variables are still set inside the sandbox");
+        Assert.DoesNotContain(arguments, argument => argument.Contains("sandbox-test-sentinel", StringComparison.Ordinal) || argument.EndsWith("_API_KEY", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void CreateShellEnvironment_ShouldKeepCredentialsWithTheParentAndHostPathOrder()
     {
         using var temp = new TempDirectory();
