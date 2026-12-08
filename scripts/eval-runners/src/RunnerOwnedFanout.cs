@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Agentic.Tooling.Diagnostics;
 using static Agentic.Evals.PackageIntegrity;
 
 namespace Agentic.Evals;
@@ -12,6 +13,46 @@ internal static class RunnerOwnedFanout
 
     public static async Task<(JsonObject Summary, int ExitCode)> RunAsync(string directory, CancellationToken cancellationToken)
     {
+        var iteration = EvalPaths.ResolveRealPath(directory);
+        var heartbeatSeconds = Math.Min(RunnerProgress.GetHeartbeatIntervalSeconds(), ProgressWriter.DefaultHeartbeatInterval.TotalSeconds);
+        var interval = TimeSpan.FromSeconds(heartbeatSeconds);
+        var progress = new ProgressWriter(Console.Error, "eval-runner fanout", quiet: false, heartbeats: true, interval);
+        var snapshot = new ProgressFile(GetSnapshotPath(iteration), "eval-runner fanout", interval, progress.Warning);
+        progress.MirrorTo(snapshot);
+        progress.Start($"iteration {iteration} | snapshot {snapshot.Path}");
+        using var heartbeatStop = new CancellationTokenSource();
+        var heartbeat = progress.HeartbeatUntilCancelledAsync(() => "foreground Phase 1", heartbeatStop.Token);
+        try
+        {
+            var (summary, exitCode) = await RunCoreAsync(iteration, progress, cancellationToken).ConfigureAwait(false);
+            summary["progress_snapshot"] = snapshot.Path;
+            var detail = $"{JsonText(summary["status"])} (exit {exitCode})";
+            if (exitCode == 0)
+            {
+                progress.Complete(detail);
+            }
+            else if (cancellationToken.IsCancellationRequested)
+            {
+                progress.Cancelled(detail);
+            }
+            else
+            {
+                progress.Failed(detail);
+            }
+
+            return (summary, exitCode);
+        }
+        finally
+        {
+            await heartbeatStop.CancelAsync().ConfigureAwait(false);
+            await heartbeat.ConfigureAwait(false);
+            progress.EndIfUnfinished(cancellationToken);
+        }
+    }
+
+    private static async Task<(JsonObject Summary, int ExitCode)> RunCoreAsync(
+        string iteration, ProgressWriter progress, CancellationToken cancellationToken)
+    {
         PackageRunnerIdentity? identity = null;
         JsonObject? plan = null;
         JsonObject? state = null;
@@ -20,7 +61,7 @@ internal static class RunnerOwnedFanout
         RunnerChildProcess? terminal = null;
         try
         {
-            var iteration = EvalPaths.ResolveRealPath(directory);
+            cancellationToken.ThrowIfCancellationRequested();
             var manifest = EvalPaths.ReadJsonNode(Path.Combine(iteration, "manifest.json")).AsObject();
             var freezeRelative = JsonText(manifest["execution_freeze"]);
             if (string.IsNullOrWhiteSpace(freezeRelative))
@@ -50,18 +91,27 @@ internal static class RunnerOwnedFanout
                 throw new InvalidOperationException($"Runner-owned fan-out refuses to replace an existing orchestration state at '{statePath}'.");
             }
 
-            var progressPath = Path.Combine(iteration, ProgressLog);
+            var progressPath = Path.Combine(ResolveProgressDirectory(iteration), "phase1-progress.jsonl");
             Directory.CreateDirectory(Path.GetDirectoryName(progressPath)!);
             var powerShell = ResolvePowerShell();
             var records = EvalManifestPaths.GetRunRecords(iteration, manifest);
+            progress.Progress($"preflight started for {records.Count} arms");
+            var incompatibleCount = 0;
             foreach (var record in records)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var preflight = InvokePreflight(identity, powerShell, record, progressPath, cancellationToken);
-                preflights.Add(PreflightSummary.CreateWorkerSummary(record, preflight, identity.Descriptor));
+                var preflightSummary = PreflightSummary.CreateWorkerSummary(record, preflight, identity.Descriptor);
+                preflights.Add(preflightSummary);
+                if (JsonText(preflightSummary["status"]) != "compatible")
+                {
+                    incompatibleCount++;
+                }
+
+                progress.Progress($"preflight {preflights.Count}/{records.Count} assessed, {incompatibleCount} incompatible");
             }
 
-            if (preflights.Any(preflight => JsonText(preflight["status"]) != "compatible"))
+            if (incompatibleCount > 0)
             {
                 return (PreflightSummary.CreateGateSummary(identity.Profile.Profile, preflights), 2);
             }
@@ -76,6 +126,8 @@ internal static class RunnerOwnedFanout
 
             var pending = new Queue<ManifestRunRecord>(records);
             var recordsByWorker = records.ToDictionary(EvalOrchestration.WorkerId, StringComparer.Ordinal);
+            var completedCount = 0;
+            var failedCount = 0;
             while (pending.Count > 0 || running.Count > 0)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -100,6 +152,7 @@ internal static class RunnerOwnedFanout
                     EvalPaths.WriteJsonFile(statePath, state);
                 }
 
+                progress.Progress($"execute {completedCount}/{records.Count} terminal, {failedCount} unsuccessful, {running.Count} active");
                 var index = RunnerChildProcess.WaitAny(running, cancellationToken: cancellationToken);
                 terminal = running[index];
                 running.RemoveAt(index);
@@ -125,12 +178,20 @@ internal static class RunnerOwnedFanout
                 RunnerContracts.AssertExecutionResult(result);
                 EvalOrchestration.RegisterRunnerTerminal(state, recordsByWorker[terminal.WorkerId], result,
                     identity.Profile.Model, JsonText(identity.Descriptor["delegation"]?["mechanism"]));
+                completedCount++;
+                var validated = state["completed"]?[terminal.WorkerId]?["evidence_validation"];
+                if (JsonText(result["status"]) != "completed" || JsonText(validated?["status"]) != "passed")
+                {
+                    failedCount++;
+                }
+
                 EvalPaths.WriteJsonFile(statePath, state);
                 DeleteScratchFile(terminal.StderrPath);
                 terminal = null;
             }
 
             cancellationToken.ThrowIfCancellationRequested();
+            progress.Progress($"freezing evidence for {completedCount} terminal arms, {failedCount} unsuccessful");
             var concurrency = EvalOrchestration.AssertConcurrency(plan, state);
             var freeze = ExecutionFreeze.Create(iteration, manifest, identity.Profile);
             freezePath = ExecutionFreeze.Write(iteration, freeze, freezeRelative);
@@ -298,4 +359,25 @@ internal static class RunnerOwnedFanout
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
     }
+
+    private static string GetSnapshotPath(string iteration)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "agentic-eval-runner", "progress");
+        if (File.Exists(Path.Combine(iteration, "manifest.json")))
+        {
+            try
+            {
+                root = ResolveProgressDirectory(iteration);
+            }
+            catch (InvalidOperationException)
+            {
+                // Keep diagnostics outside the package when its progress path points outside the iteration.
+            }
+        }
+
+        return Path.Combine(root, $"phase1-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
+    }
+
+    private static string ResolveProgressDirectory(string iteration) =>
+        EvalPaths.ResolveContainedPath(iteration, "progress", "progress directory", "Directory", requireExists: false);
 }

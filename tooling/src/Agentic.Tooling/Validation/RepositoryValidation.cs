@@ -60,6 +60,15 @@ internal static class RepositoryValidation
                         throw new InvalidDataException($"First-party tooling must use C#: {string.Join(", ", violations)}");
                     }
                 }).ConfigureAwait(false);
+                await CheckAsync("The package runner progress helpers match their canonical sources", () =>
+                {
+                    foreach (var name in new[] { "ProgressFile.cs", "ProgressWriter.cs" })
+                    {
+                        CheckCopy(root, $"tooling/src/Agentic.Tooling/Diagnostics/{name}", $"scripts/eval-runners/{name}");
+                    }
+
+                    return Task.CompletedTask;
+                }).ConfigureAwait(false);
                 await CheckAsync(".NET tooling and skill characterization tests pass",
                     () => RunTestsAsync(root, "Agentic.Tooling.Tests", diagnostics, BuildTimeout, cancellationToken)).ConfigureAwait(false);
             }

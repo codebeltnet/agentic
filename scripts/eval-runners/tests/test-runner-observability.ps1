@@ -911,6 +911,10 @@ exit 9
     Assert-True ($stdoutTrimmed.StartsWith('{') -and $stdoutTrimmed.EndsWith('}')) 'STDOUT is a single JSON object with no surrounding progress text'
 
     # Progress is also persisted for post-mortem inspection at the advertised path.
+    Assert-True ([string]$fanoutResult.Stderr -match '(?m)^\[HEARTBEAT\] eval-runner fanout \|') 'foreground Phase 1 reports timed liveness while the fixture runs'
+    Assert-True ([string]$fanoutResult.Stderr -match [regex]::Escape([string]$terminal.progress_snapshot)) 'stderr identifies the snapshot before the command completes'
+    $snapshot = Get-Content -LiteralPath ([string]$terminal.progress_snapshot) -Raw | ConvertFrom-Json
+    Assert-Equal 'succeeded' $snapshot.state 'the latest progress snapshot records the final outcome'
     Assert-Equal 'progress/phase1-progress.jsonl' ([string]$terminal.progress_log) 'the terminal summary advertises where progress is persisted'
     $persistedLog = Join-Path $fanoutResult.IterationDirectory ([string]$terminal.progress_log)
     Assert-True (Test-Path -LiteralPath $persistedLog -PathType Leaf) 'the persisted progress log exists at the advertised path'

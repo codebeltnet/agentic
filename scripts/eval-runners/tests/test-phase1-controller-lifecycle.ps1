@@ -182,6 +182,10 @@ try {
     Assert-Equal 0 $first.ExitCode 'foreground Phase 1 exits successfully'
     Assert-Equal 'phase1' ([string]$first.Document.phase) 'foreground Phase 1 returns the fan-out summary directly'
     Assert-Equal 'completed' ([string]$first.Document.status) 'foreground Phase 1 completes'
+    $snapshot = Read-TestJson -Path ([string]$first.Document.progress_snapshot)
+    Assert-Equal 'codebeltnet/agentic/progress/1' $snapshot.schema 'foreground Phase 1 publishes the standard progress snapshot'
+    Assert-Equal 'succeeded' $snapshot.state 'the completed Phase 1 snapshot is terminal'
+    Assert-True ([string]$snapshot.operationId -match '^[0-9a-f]{32}$' -and [int]$snapshot.pid -gt 0) 'snapshot correlates the operation and process'
     Assert-Equal 4 ([int]$first.Document.expected_count) 'foreground Phase 1 sees four paired arms'
     Assert-Equal 4 ([int]$first.Document.terminal_count) 'foreground Phase 1 registers every arm terminal'
     Assert-Equal 4 ([int]$first.Document.execution_count) 'foreground Phase 1 executes every compatible arm'
@@ -205,6 +209,10 @@ try {
     $second = Invoke-ForegroundPhaseOne -IterationDirectory $success.IterationDirectory
     Assert-Equal 2 $second.ExitCode 'foreground Phase 1 refuses a second invocation after freeze'
     Assert-True ([string]$second.Document.error -match 'already frozen|existing orchestration state') 'foreground Phase 1 reports why rerun is refused'
+    $secondSnapshot = Read-TestJson -Path ([string]$second.Document.progress_snapshot)
+    Assert-Equal 'failed' $secondSnapshot.state 'a rejected invocation records its own terminal snapshot'
+    Assert-True ([string]$snapshot.operationId -ne [string]$secondSnapshot.operationId) 'a rejected invocation preserves the earlier operation snapshot'
+    Assert-Equal 'succeeded' (Read-TestJson -Path ([string]$first.Document.progress_snapshot)).state 'the original successful snapshot remains available'
     $eventsAfterSecond = @(Get-Content -LiteralPath $success.LogPath | ForEach-Object { $_ | ConvertFrom-Json })
     Assert-Equal 4 @($eventsAfterSecond | Where-Object { $_.kind -eq 'execute' }).Count 'foreground Phase 1 rerun starts zero additional executions'
 
@@ -233,6 +241,9 @@ try {
     Assert-Equal 2 $gate.ExitCode 'foreground Phase 1 exits non-zero for incompatible preflight'
     Assert-Equal 'preflight' ([string]$gate.Document.phase) "foreground Phase 1 reports preflight phase failure: $($gate.Text)"
     Assert-Equal 'preflight_incompatible' ([string]$gate.Document.status) 'foreground Phase 1 reports incompatible preflight'
+    $gateSnapshot = Read-TestJson -Path ([string]$gate.Document.progress_snapshot)
+    Assert-Equal 'failed' $gateSnapshot.state 'incompatible preflight records a terminal failure snapshot'
+    Assert-True ([string]$gateSnapshot.outcome.detail -match 'preflight_incompatible') 'the snapshot records the preflight outcome'
     Assert-Equal 2 ([int]$gate.Document.infrastructure_blocked_eval_ids[0]) 'foreground Phase 1 identifies the prerequisite-blocked eval'
     Assert-Equal 4 ([int]$gate.Document.preflight_count) 'foreground Phase 1 still probes every arm'
     Assert-True (-not [bool]$gate.Document.execution_started) 'foreground Phase 1 starts zero executions when any preflight is incompatible'
