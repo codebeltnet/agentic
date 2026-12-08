@@ -258,6 +258,7 @@ Agents may use any appropriate local shell. When using PowerShell syntax or exec
 ### Process lifecycle
 
 - Own the whole process tree. On Windows, create the child suspended and assign it to a Job Object before it runs (`scripts/eval-runners/windows-owned-process.cs`); elsewhere, kill it as a tree. Timeouts and cancellation terminate the whole tree, and a timeout is a failure, never a pass.
+- Recorded exception: on Windows that file serializes its starts with the .NET runtime's private `Process.Start` lock, so a concurrently started process cannot inherit an owned child's pipe ends. It is the only dependency on private runtime members, verified for .NET 10 and .NET 11 by `WindowsOwnedProcessTest`, and a runtime without the lock is refused rather than started unserialized. Supported process APIs replace it after v0.14.0.
 - Drain stdout and stderr concurrently, bound the wait for the pipes after the process exits, and report descendants that outlive it.
 - Give each run its own temporary directory, keep diagnostics when an operation fails, and report a deterministic terminal state.
 
