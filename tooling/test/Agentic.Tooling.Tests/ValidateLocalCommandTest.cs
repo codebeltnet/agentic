@@ -39,6 +39,9 @@ public class ValidateLocalCommandTest : Test
             'Timed' {
                 $marker = Join-Path $root ('interval-' + $PID)
                 [IO.File]::WriteAllText("$marker.start", [DateTime]::UtcNow.Ticks.ToString())
+                # Two suites the scheduler runs together overlap however far apart their processes start; a serial scheduler waits out the bound and fails.
+                $deadline = [DateTime]::UtcNow.AddSeconds(30)
+                while (@(Get-ChildItem -LiteralPath $root -Filter 'interval-*.start').Count -lt 2 -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 20 }
                 Start-Sleep -Milliseconds 700
                 [IO.File]::WriteAllText("$marker.end", [DateTime]::UtcNow.Ticks.ToString())
                 Complete 1
