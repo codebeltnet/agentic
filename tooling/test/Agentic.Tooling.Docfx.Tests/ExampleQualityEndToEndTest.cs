@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Codebelt.Extensions.Xunit;
 using Xunit;
 
@@ -237,7 +238,11 @@ public sealed class QualityConfigAndSkipAllowlistTest(ITestOutputHelper output) 
             newSkip.Write("src/Utility/Utility.cs", "namespace Acme.Utility;\npublic sealed class Tool { public int Attempts { get; set; } }");
             newSkip.Write(".docfx/docfx.json", QualityFixtures.NewDocfxJson("src/Utility/Utility.csproj"));
             newSkip.Write(".docfx/api/namespaces/Acme.Utility.md", nsPage);
-            newSkip.Write(".docfx/api/types/Acme.Utility.Tool.md", typeHeader + "\n" + skipFence.Replace("// dotnet-docfx-digest:skip-compile - requires a provisioned SQL Server schema managed outside the isolated sample compiler\n", string.Empty, StringComparison.Ordinal));
+            // The raw literals carry the checkout's line endings (CRLF where Git converts on checkout), so the marker line is
+            // removed whatever its ending, and the baseline is checked to have lost it.
+            var unmarkedFence = Regex.Replace(skipFence, @"^// dotnet-docfx-digest:skip-compile - [^\r\n]*\r?\n", string.Empty, RegexOptions.Multiline);
+            Assert.DoesNotContain("dotnet-docfx-digest:skip-compile", unmarkedFence, StringComparison.Ordinal);
+            newSkip.Write(".docfx/api/types/Acme.Utility.Tool.md", typeHeader + "\n" + unmarkedFence);
             await DocfxEnvironment.InitGitRepoAsync(newSkip.Path, ct);
 
             newSkip.Write(".docfx/api/types/Acme.Utility.Tool.md", typeHeader + "\n" + skipFence);
