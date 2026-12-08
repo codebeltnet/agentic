@@ -17,7 +17,7 @@ internal static class RunnerOwnedFanout
         var heartbeatSeconds = Math.Min(RunnerProgress.GetHeartbeatIntervalSeconds(), ProgressWriter.DefaultHeartbeatInterval.TotalSeconds);
         var interval = TimeSpan.FromSeconds(heartbeatSeconds);
         var progress = new ProgressWriter(Console.Error, "eval-runner fanout", quiet: false, heartbeats: true, interval);
-        var snapshot = new ProgressFile(GetSnapshotPath(iteration), "eval-runner fanout", interval, progress.Warning);
+        var snapshot = new ProgressFile(GetSnapshotPath(iteration, "phase1"), "eval-runner fanout", interval, progress.Warning);
         progress.MirrorTo(snapshot);
         progress.Start($"iteration {iteration} | snapshot {snapshot.Path}");
         using var heartbeatStop = new CancellationTokenSource();
@@ -360,7 +360,8 @@ internal static class RunnerOwnedFanout
         catch (UnauthorizedAccessException) { }
     }
 
-    private static string GetSnapshotPath(string iteration)
+    /// <summary>A unique progress snapshot under the package's progress directory, or under the temp root when it has none.</summary>
+    internal static string GetSnapshotPath(string iteration, string prefix)
     {
         var root = Path.Combine(Path.GetTempPath(), "agentic-eval-runner", "progress");
         if (File.Exists(Path.Combine(iteration, "manifest.json")))
@@ -375,7 +376,7 @@ internal static class RunnerOwnedFanout
             }
         }
 
-        return Path.Combine(root, $"phase1-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
+        return Path.Combine(root, $"{prefix}-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
     }
 
     private static string ResolveProgressDirectory(string iteration) =>

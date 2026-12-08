@@ -45,6 +45,7 @@
 
 using System.Text.Json.Nodes;
 using Agentic.Evals;
+using Agentic.Tooling.Diagnostics;
 
 return await EvalRunnerCli.RunAsync(args);
 
@@ -154,21 +155,70 @@ internal static class EvalRunnerCli
         }
     }
 
-    private static async Task<int> FinalizeAsync(Dictionary<string, string?> options)
+    private static Task<int> FinalizeAsync(Dictionary<string, string?> options)
     {
-        WriteJson(await EvalFinalizer.FinalizeAsync(Required(options, "--iteration"), options.GetValueOrDefault("--grading") ?? "grading.json", Console.Error).ConfigureAwait(false));
-        return 0;
+        var iteration = Required(options, "--iteration");
+        return ObserveAsync("eval-runner finalize", iteration, "finalizing the package", (log, token) =>
+            EvalFinalizer.FinalizeAsync(iteration, options.GetValueOrDefault("--grading") ?? "grading.json", log, cancellationToken: token));
     }
 
-    private static async Task<int> ReportAsync(Dictionary<string, string?> options)
+    private static Task<int> ReportAsync(Dictionary<string, string?> options)
     {
-        WriteJson(await EvalReport.GenerateAsync(Required(options, "--iteration"), new EvalReportOptions(
+        var iteration = Required(options, "--iteration");
+        return ObserveAsync("eval-runner report", iteration, "generating the reports", (log, token) => EvalReport.GenerateAsync(iteration, new EvalReportOptions(
             OutputPath: options.GetValueOrDefault("--output"),
             BenchmarkPath: options.GetValueOrDefault("--benchmark"),
             BenchmarkMarkdownPath: options.GetValueOrDefault("--benchmark-markdown"),
             SkillCreatorPath: options.GetValueOrDefault("--skill-creator"),
-            RequireComplete: options.ContainsKey("--require-complete")), Console.Error).ConfigureAwait(false));
-        return 0;
+            RequireComplete: options.ContainsKey("--require-complete")), log, token));
+    }
+
+    /// <summary>
+    /// Runs a long package step the way <c>fanout</c> runs Phase 1: a <c>[START]</c> line naming the progress snapshot,
+    /// timed heartbeats while a step or a buffered Python helper is silent, an atomic progress file, and exactly one
+    /// terminal line, also on failure or Ctrl+C. Stdout carries only the step's JSON result.
+    /// </summary>
+    private static async Task<int> ObserveAsync(string operation, string iteration, string activity, Func<TextWriter, CancellationToken, Task<JsonObject>> step)
+    {
+        var interval = TimeSpan.FromSeconds(Math.Min(RunnerProgress.GetHeartbeatIntervalSeconds(), ProgressWriter.DefaultHeartbeatInterval.TotalSeconds));
+        var progress = new ProgressWriter(Console.Error, operation, quiet: false, heartbeats: true, interval);
+        var snapshot = new ProgressFile(RunnerOwnedFanout.GetSnapshotPath(Path.GetFullPath(iteration), operation.Split(' ')[^1]), operation, interval, progress.Warning);
+        progress.MirrorTo(snapshot);
+        progress.Start($"iteration {iteration} | snapshot {snapshot.Path}");
+        using var cancellation = new CancellationTokenSource();
+        ConsoleCancelEventHandler handler = (_, e) =>
+        {
+            e.Cancel = true;
+            cancellation.Cancel();
+        };
+        Console.CancelKeyPress += handler;
+        using var heartbeatStop = new CancellationTokenSource();
+        var heartbeat = progress.HeartbeatUntilCancelledAsync(() => activity, heartbeatStop.Token);
+        try
+        {
+            var result = await step(Console.Error, cancellation.Token).ConfigureAwait(false);
+            progress.Complete(activity[..1].ToUpperInvariant() + activity[1..] + " succeeded");
+            WriteJson(result);
+            return 0;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            progress.Cancelled($"{activity} was cancelled");
+            return 2;
+        }
+        catch (Exception ex)
+        {
+            // The top-level handler prints the complete message; the terminal line carries its first line.
+            progress.Failed(ex.Message.Split('\n')[0].TrimEnd('\r'));
+            throw;
+        }
+        finally
+        {
+            Console.CancelKeyPress -= handler;
+            await heartbeatStop.CancelAsync().ConfigureAwait(false);
+            await heartbeat.ConfigureAwait(false);
+            progress.EndIfUnfinished(cancellation.Token);
+        }
     }
 
     private static int Resolve(string[] args)
