@@ -10,7 +10,8 @@ namespace Agentic.Tooling.Tests;
 /// <summary>
 /// WindowsOwnedProcess serializes its starts with the runtime's private Process.Start lock (a recorded v0.14.0
 /// compatibility exception) and refuses a runtime that does not expose it. These cases keep that dependency verified on
-/// both supported runtimes: the .NET 10 test host, and the built tool rolled forward to .NET 11.
+/// both supported runtimes: the test host (.NET 10, or .NET 11 where it rolls forward), and the built tool rolled forward
+/// to the latest major runtime.
 /// </summary>
 public class WindowsOwnedProcessTest : Test
 {
@@ -19,10 +20,10 @@ public class WindowsOwnedProcessTest : Test
     }
 
     [Fact]
-    public void SerializesWithProcessStart_ShouldFindTheStartLockOnDotNet10()
+    public void SerializesWithProcessStart_ShouldFindTheStartLockOnTheTestHostRuntime()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "WindowsOwnedProcess runs only on Windows.");
-        Assert.Equal(10, Environment.Version.Major);
+        Assert.SkipUnless(Environment.Version.Major is 10 or 11, $"{RuntimeInformation.FrameworkDescription} is not a runtime the start lock is verified for; Start refuses it.");
 
         Assert.True(WindowsOwnedProcess.SerializesWithProcessStart, $"{RuntimeInformation.FrameworkDescription} exposes the Process.Start lock");
     }
