@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="800" viewBox="0 0 1000 800" role="img" aria-labelledby="title desc">
+  <title id="title">Agentic at a glance</title>
+  <desc id="desc">.NET First: Built for .NET developers, powered by .NET. Skill tools are C# apps with minimal runtime dependencies. Agent Agnostic: Your conventions, your choice of agent. Portable skills for Claude Code, Codex, GitHub Copilot, OpenCode and more. Production-Ready Scaffolding: Create .NET applications and libraries with testing, signing, packaging, docs and CI/CD in place. Intelligent Git Workflows: Consistent commits, pull requests, changelogs, release notes and scaled trunk-based development. Dependency Confidence: NuGet audits and safe updates, API compatibility analysis and evidence-based versioning. Testing &amp; Benchmarking: Modern xUnit v3 testing, native and containerized runs, and trustworthy BenchmarkDotNet experiments. Living Documentation: Verified API docs, executable C# examples, repository digests, illustrations and package READMEs. Engineering Confidence: Evidence-driven decisions, deterministic validation, controlled evaluations, explicit failure. Performance by Design: Asynchronous execution, bounded parallelism, build caching and improvements you can measure. Observable by Default: Progress, heartbeats and actionable diagnostics from every long-running tool. Never left wondering.</desc>
+  <g transform="translate(10 10)">
+    <rect x="0.5" y="0.5" width="479" height="139" rx="10" fill="#151b23" stroke="#3d444d"/>
+    <g transform="translate(24 24) scale(1.6667)" fill="none" stroke="#d1d7e0" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></g>
+    <text x="82" y="47" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="19" font-weight="600" fill="#f0f6fc">.NET First</text>
+    <text font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="15" fill="#9198a1">
+      <tspan x="82" y="78">Built for .NET developers, powered by</tspan>
+      <tspan x="82" y="100">.NET. Skill tools are C# apps with</tspan>
+      <tspan x="82" y="122">minimal runtime dependencies.</tspan>
+    </text>
+  </g>
+  <g transform="translate(510 10)">
+    <rect x="0.5" y="0.5" width="479" height="139" rx="10" fill="#151b23" stroke="#3d444d"/>
+    <g transform="translate(24 24) scale(1.6667)" fill="none" stroke="#d1d7e0" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18.5" r="2.5"/><circle cx="19" cy="18.5" r="2.5"/><path d="M10.8 7.3 6.2 16.2M13.2 7.3l4.6 8.9M7.5 18.5h9"/></g>
+    <text x="82" y="47" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="19" font-weight="600" fill="#f0f6fc">Agent Agnostic</text>
+    <text font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="15" fill="#9198a1">
+      <tspan x="82" y="78">Your conventions, your choice of agent.</tspan>
+      <tspan x="82" y="100">Portable skills for Claude Code, Codex,</tspan>
+      <tspan x="82" y="122">GitHub Copilot, OpenCode and more.</tspan>
+    </text>
+  </g>
+  <g transform="translate(10 170)">
+    <rect x="0.5" y="0.5" width="479" height="139" rx="10" fill="#151b23" stroke="#3d444d"/>
+    <g transform="translate(24 24) scale(1.6667)" fill="none" stroke="#d1d7e0" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5M3 16.5l9 5 9-5"/></g>
+    <text x="82" y="47" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="19" font-weight="600" fill="#f0f6fc">Production-Ready Scaffolding</text>
+    <text font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="15" fill="#9198a1">
+      <tspan x="82" y="78">Create .NET applications and libraries</tspan>
+      <tspan x="82" y="100">with testing, signing, packaging, docs</tspan>
+      <tspan x="82" y="122">and CI/CD in place.</tspan>
+    </text>
+  </g>
+  <g transform="translate(510 170)">
+    <rect x="0.5" y="0.5" width="479" height="139" rx="10" fill="#151b23" stroke="#3d444d"/>
+    <g transform="translate(24 24) scale(1.6667)" fill="none" stroke="#d1d7e0" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="7" r="2.2"/><path d="M6 7.2v9.6M18 9.2c0 4.6-4.2 6.2-11.2 7.8"/></g>
+    <text x="82" y="47" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="19" font-weight="600" fill="#f0f6fc">Intelligent Git Workflows</text>
+    <text font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="15" fill="#9198a1">
+      <tspan x="82" y="78">Consistent commits, pull requests,</tspan>
+      <tspan x="82" y="100">changelogs, release notes and scaled</tspan>
+      <tspan x="82" y="122">trunk-based development.</tspan>
+    </text>
+  </g>
+  <g transform="translate(10 330)">
+    <rect x="0.5" y="0.5" width="479" height="139" rx="10" fill="#151b23" stroke="#3d444d"/>
+    <g transform="translate(24 24) scale(1.6667)" fill="none" stroke="#d1d7e0" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.8l8 4.4v9.6l-8 4.4-8-4.4V7.2z"/><path d="M4 7.2l8 4.4 8-4.4M12 11.6v9.6"/></g>
+    <text x="82" y="47" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="19" font-weight="600" fill="#f0f6fc">Dependency Confidence</text>
+    <text font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="15" fill="#9198a1">
+      <tspan x="82" y="78">NuGet audits and safe updates, API</tspan>
+      <tspan x="82" y="100">compatibility analysis and</tspan>
+      <tspan x="82" y="122">evidence-based versioning.</tspan>
+    </text>
+  </g>
+  <g transform="translate(510 330)">
+    <rect x="0.5" y="0.5" width="479" height="139" rx="10" fill="#151b23" stroke="#3d444d"/>
+    <g transform="translate(24 24) scale(1.6667)" fill="none" stroke="#d1d7e0" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6.5L4.8 18.6A1.6 1.6 0 0 0 6.2 21h11.6a1.6 1.6 0 0 0 1.4-2.4L14 9.5V3M7.2 15h9.6"/></g>
+    <text x="82" y="47" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="19" font-weight="600" fill="#f0f6fc">Testing &amp; Benchmarking</text>
+    <text font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="15" fill="#9198a1">
+      <tspan x="82" y="78">Modern xUnit v3 testing, native and</tspan>
+      <tspan x="82" y="100">containerized runs, and trustworthy</tspan>
+      <tspan x="82" y="122">BenchmarkDotNet experiments.</tspan>
+    </text>
+  </g>
+  <g transform="translate(10 490)">
+    <rect x="0.5" y="0.5" width="479" height="139" rx="10" fill="#151b23" stroke="#3d444d"/>
+    <g transform="translate(24 24) scale(1.6667)" fill="none" stroke="#d1d7e0" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5C10 5 7 4.5 3.5 5v13c3.5-.5 6.5 0 8.5 1.5 2-1.5 5-2 8.5-1.5V5C17 4.5 14 5 12 6.5zM12 6.5v13"/></g>
+    <text x="82" y="47" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="19" font-weight="600" fill="#f0f6fc">Living Documentation</text>
+    <text font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="15" fill="#9198a1">
+      <tspan x="82" y="78">Verified API docs, executable C#</tspan>
+      <tspan x="82" y="100">examples, repository digests,</tspan>
+      <tspan x="82" y="122">illustrations and package READMEs.</tspan>
+    </text>
+  </g>
+  <g transform="translate(510 490)">
+    <rect x="0.5" y="0.5" width="479" height="139" rx="10" fill="#151b23" stroke="#3d444d"/>
+    <g transform="translate(24 24) scale(1.6667)" fill="none" stroke="#d1d7e0" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.9-7.5-9.5V6z"/><path d="M8.8 12.2l2.2 2.2 4.4-4.6"/></g>
+    <text x="82" y="47" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="19" font-weight="600" fill="#f0f6fc">Engineering Confidence</text>
+    <text font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="15" fill="#9198a1">
+      <tspan x="82" y="78">Evidence-driven decisions, deterministic</tspan>
+      <tspan x="82" y="100">validation, controlled evaluations,</tspan>
+      <tspan x="82" y="122">explicit failure.</tspan>
+    </text>
+  </g>
+  <g transform="translate(10 650)">
+    <rect x="0.5" y="0.5" width="479" height="139" rx="10" fill="#151b23" stroke="#3d444d"/>
+    <g transform="translate(24 24) scale(1.6667)" fill="none" stroke="#d1d7e0" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 17.5a8.5 8.5 0 1 1 15.6 0M12 14l4.2-4.6"/><circle cx="12" cy="14.2" r="1.3"/></g>
+    <text x="82" y="47" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="19" font-weight="600" fill="#f0f6fc">Performance by Design</text>
+    <text font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="15" fill="#9198a1">
+      <tspan x="82" y="78">Asynchronous execution, bounded</tspan>
+      <tspan x="82" y="100">parallelism, build caching and</tspan>
+      <tspan x="82" y="122">improvements you can measure.</tspan>
+    </text>
+  </g>
+  <g transform="translate(510 650)">
+    <rect x="0.5" y="0.5" width="479" height="139" rx="10" fill="#151b23" stroke="#3d444d"/>
+    <g transform="translate(24 24) scale(1.6667)" fill="none" stroke="#d1d7e0" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12h4l2.5-6 4.5 12 2.5-6h5.5"/></g>
+    <text x="82" y="47" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="19" font-weight="600" fill="#f0f6fc">Observable by Default</text>
+    <text font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="15" fill="#9198a1">
+      <tspan x="82" y="78">Progress, heartbeats and actionable</tspan>
+      <tspan x="82" y="100">diagnostics from every long-running</tspan>
+      <tspan x="82" y="122">tool. Never left wondering.</tspan>
+    </text>
+  </g>
+</svg>
