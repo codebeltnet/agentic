@@ -106,4 +106,18 @@ public class CsrunIntegrationCommandTest : Test
         Assert.Equal(0, outcome.ExitCode);
         Assert.Equal(input, stdout.ToString());
     }
+
+    [Fact]
+    public async Task CaptureAsync_ShouldReportADescendantThatOutlivesTheEngineProcess()
+    {
+        // The engine exits at once and successfully, while a descendant it started keeps its output pipes open past the
+        // bounded drain, so the case would otherwise look clean.
+        var request = new ChildProcessRequest(FakeProcess.Executable, ["--spawn-sleeper", "20000", "--stdout", "engine done"], Directory.GetCurrentDirectory(), Timeout: TimeSpan.FromSeconds(60));
+
+        var output = await CsrunIntegrationCommand.CaptureAsync(request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, output.ExitCode);
+        Assert.Contains("engine done", output.Stdout, StringComparison.Ordinal);
+        Assert.True(output.LingeringProcesses, "a descendant holding the engine's output open is reported");
+    }
 }
