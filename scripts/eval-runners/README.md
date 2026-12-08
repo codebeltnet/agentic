@@ -57,14 +57,13 @@ from a runner name.
 For `delegation.dispatch_owner=runner`, the external handoff invokes
 `invoke-runner-owned-arms.ps1` exactly once as a foreground Phase 1 command and
 sets the caller shell/tool timeout to at least the package-computed allowance.
-The helper returns one terminal JSON summary. A caller/tool timeout or
-interrupted conversation is not permission to invoke Phase 1 again; if execution
-was interrupted and no valid `execution-freeze.json` exists, the package is
-incomplete and requires a fresh iteration.
+The helper forwards to the package-local eval runner and returns one terminal
+JSON summary. After an interruption or caller timeout, a package without a
+valid `execution-freeze.json` requires a fresh iteration.
 
 The foreground fan-out reads the manifest/profile, resolves the runner and descriptor, requires
 `delegation.dispatch_owner=runner`, preflights every pending manifest run, and
-invokes `Assert-NativeWorkerDelegation` for every preflight result. Any
+validates the native delegation contract for every preflight result. Any
 incompatible preflight produces a concise machine-readable summary, starts zero
 `execute` processes, and exits non-zero. Preflight has its own deterministic
 120-second model-free capability-probe timeout; it does not inherit the model
@@ -75,7 +74,7 @@ redirect each process's single JSON stdout directly to its declared path,
 register the runner-produced session/result once, persist
 `orchestration-state.json`, and enforce the parallel-dispatch gate. Child
 processes are headless isolation boundaries: they start through
-`fanout-process.ps1` with `CreateNoWindow` so no per-child console window
+the C# process helper with `CreateNoWindow` so no per-child console window
 appears on Windows, and a freed slot is refilled as soon as ANY child completes
 (not only the oldest), so a slow eval execution never blocks a faster sibling.
 The foreground helper is not called by preparation, validation, CI, hooks, or
@@ -94,6 +93,8 @@ transcript/event artifact. `bridge-manifest-results.ps1`, grading, and reporting
 must validate that ledger; none of them can replace it or bless changed bytes.
 If a raw result or referenced artifact changes, the package is corrupted and
 requires a fresh Phase 1 execution.
+
+The eval runner uses the same `orchestration-state.json` fingerprint when creating and verifying a freeze. `freeze-execution-evidence.ps1` forwards to `eval-runner freeze --iteration <directory>` to close an orchestrator-owned Phase 1. `eval-runner fanout` closes runner-owned Phase 1 directly. `eval-runner verify-freeze --iteration <directory> [--require-orchestration-state]` verifies the freeze and prints the Phase 1 aggregate.
 
 The normal post-execution boundary is deterministic: the external Grader writes
 only the package-root `grading.json` artifact (`codebeltnet/agentic/eval-grading/1`)
@@ -244,9 +245,8 @@ The native handoff additionally uses:
 record-native-result.ps1 -Runner <runner> -Run <run.json> -Profile <execution-profile.json> -NativeResult <native-worker-result.json> -Output <execution-result.json>
 ```
 
-`record-native-result.ps1` is deterministic and never starts a harness or a
-model; it is used only for orchestrator-owned native envelopes. The direct
-`execute` command runs exactly one arm and is the runner-owned native transport
+`record-native-result.ps1` forwards to the package-local eval runner. It validates orchestrator-owned native envelopes and writes the runner's raw execution result without starting a harness or model.
+The direct `execute` command runs exactly one arm and is the runner-owned native transport
 when the descriptor says `dispatch_owner=runner`. It must not be nested inside
 an outer model worker. A scripted interaction still uses one `execute` process
 and one exact native session identity; later turns are runner-owned
@@ -271,7 +271,7 @@ incompatible.
 
 The fake runner is deterministic and is the conformance reference. It has no harness-native delegation surface and its compatibility output is never proof for a real harness. Claude Code, Codex, and OpenCode are thin harness-specific adapters. Their native CLI flags, environment setup, event parsing, authentication injection, and isolation checks stay inside their own directories. Windows is supported in pragmatic mode when the native CLI satisfies the mandatory controls.
 
-`eval-runner.cs` is the .NET entry point of the runner core: `eval-runner resolve <runner> --root <directory>` resolves a package-local runner, and `eval-runner runner fake ...` runs the fake runner. Preparation builds it once and ships it in the package as `cli/eval-runner.dll`, with a runtime configuration that targets .NET 10 and rolls forward to newer major versions; package scripts start it with `dotnet cli/eval-runner.dll`, which needs a .NET 10 or newer runtime but no SDK. The `runner_tools_integrity` hash covers `cli/` like every other package-local tool. In this source tree, where no build is shipped, the fake runner falls back to `dotnet run --file eval-runner.cs`.
+The .NET runner CLI starts from `eval-runner.cs`. `eval-runner resolve <runner> --root <directory>` locates the selected package runner, and `eval-runner runner fake ...` runs the deterministic conformance reference. Preparation builds the CLI once and ships it under `cli/eval-runner.dll`. The package starts it with `dotnet cli/eval-runner.dll` using a .NET 10 or later runtime. `runner_tools_integrity` covers the prebuilt CLI. In a source checkout, the PowerShell entry points reuse the assembly named by `AGENTIC_EVAL_RUNNER_ASSEMBLY` or build it once through `agentic-tooling build-file-app`. The source-tree fake runner can also start through `dotnet run --file eval-runner.cs`.
 
 `claude/reference.json` is the single source of truth for the Codebelt Reference: the `claude` runner, a full Claude model id, and an effort level. `-CodebeltReference` and `-Runner claude` without `-Model` both resolve from it, and an explicit model or effort is never replaced. `codex` with `gpt-6-luna` and high reasoning remains the Codex preparation default. Historical packages keep the runner, model, and preset recorded in their own manifests.
 
@@ -299,8 +299,8 @@ OpenCode v2 executes `opencode --standalone run` from the projected working dire
 
 ## Live observability
 
-Observability is part of the runner contract, so a long, quiet execution is never indistinguishable from a hung one. It is a shared concern owned by `runner-progress.ps1`, `fanout-process.ps1`, and `Invoke-RunnerProcess`; runners never implement their own heartbeat, elapsed-time, lifecycle, relay, or persistence machinery. STDOUT stays reserved for the single machine-readable terminal result, and every progress signal goes to STDERR instead, so the existing one-terminal-JSON protocol and structured result parsing are unchanged.
+Observability is part of the runner contract, so a long, quiet execution is never indistinguishable from a hung one. The C# fan-out and the PowerShell adapters use shared helpers for heartbeats, timing, lifecycle events, relay, and persistence. STDOUT stays reserved for the single machine-readable terminal result, and every progress signal goes to STDERR instead, so the existing one-terminal-JSON protocol and structured result parsing are unchanged.
 
-The shared process primitives tee each child's captured streams: every byte still reaches the exact evidence or result file while a wrapper exposes safe live activity metadata (real stdout/stderr event and byte counts, the age of the most recent real output) and pulls structured child progress out of the captured STDERR for relay. Actual model output is only ever counted, never echoed to the operator console. An actively running arm emits an operator-visible heartbeat at least every ~15 seconds (`AGENTIC_RUNNER_HEARTBEAT_SECONDS` shortens it for fast, deterministic tests) carrying the runner, worker/arm, PID, elapsed runtime, remaining timeout budget, last-activity age, phase, and observed counts. Lifecycle uses a small generic vocabulary (`queued`, `preflight`, `starting`, `running`, `active`, `idle`, `completing`, `completed`, `failed`, `timed-out`, `terminating`, `terminated`). The runner-owned fan-out relays each child's structured progress through its own STDERR, re-stamped with the correct worker identity so concurrent arms never interleave anonymously. When a runner reaches its timeout or fails, a final diagnostic snapshot is emitted before control returns, recording the last-known PID, elapsed, timeout, last-activity age, phase, counts, exit code, whether termination was required and observed, and a bounded, sanitized STDERR tail. Observability never blocks completion and never weakens the authoritative watchdog: a dead child stays killable and Phase 1 still reaches a deterministic terminal state.
+The shared process primitives tee each child's captured streams: every byte still reaches the exact evidence or result file while a wrapper exposes safe live activity metadata (real stdout/stderr event and byte counts, the age of the most recent real output) and pulls structured child progress out of the captured STDERR for relay. Actual model output is only ever counted, never echoed to the operator console. An actively running arm emits an operator-visible heartbeat at least every ~15 seconds (`AGENTIC_RUNNER_HEARTBEAT_SECONDS` shortens it for fast, deterministic tests) carrying the runner, worker/arm, PID, elapsed runtime, remaining timeout budget, last-activity age, phase, and observed counts. Lifecycle uses a small generic vocabulary (`queued`, `preflight`, `starting`, `running`, `active`, `idle`, `completing`, `completed`, `failed`, `timed-out`, `terminating`, `terminated`). The runner-owned fan-out relays each child's structured progress through its own STDERR, re-stamped with the correct worker identity so concurrent arms never interleave anonymously. When a runner reaches its timeout or fails, a final diagnostic snapshot is emitted before control returns, recording the last-known PID, elapsed, timeout, last-activity age, phase, counts, exit code, whether termination was required and observed, and whether the output streams drained. Observability never blocks completion and never weakens the authoritative watchdog: a dead child stays killable and Phase 1 still reaches a deterministic terminal state.
 
 Progress is also persisted for post-mortem inspection. The fan-out appends every event as one JSON line to `progress/phase1-progress.jsonl` inside the iteration and advertises that relative path as `progress_log` in the terminal summary, so a caller can always discover where ongoing and recent activity can be inspected. A runner's own model-process lifecycle and heartbeats are opt-in through the orchestration environment: the fan-out sets `AGENTIC_RUNNER_PROGRESS`, every runner's model-CLI call relays its process lifecycle through STDERR, and a runner invoked standalone or under the conformance tests stays byte-identical and silent. Observability never prints authentication tokens, API keys, environment values, credential contents, full prompts, candidate skill contents, or full model responses; it prefers safe activity metadata and redacts secret-looking values in any surfaced tail.
