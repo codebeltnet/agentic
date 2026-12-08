@@ -307,6 +307,32 @@ public sealed class EvalPipelineTest(ITestOutputHelper output) : Test(output)
     }
 
     [Fact]
+    public async Task Report_ShouldWriteAPartialReportBeforeGradingAndRequireEveryGradedRunOnlyWhenComplete()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tools = UpstreamReportTools.Find();
+        if (tools is null)
+        {
+            Assert.Skip("Python and Anthropic skill-creator are unavailable on this host; CI provisions both and requires this test.");
+        }
+
+        // Collecting results between Phase 1 and grading writes a partial report; finalization must refuse the same package.
+        using var package = await RunnerOwnedPackage.CreateFrozenAsync(ct);
+        await EvalResultBridge.BridgeManifestAsync(package.Iteration, StrictBridge, ct);
+        File.Copy(SkillScript.Path("scripts/eval-report-template.html"), Path.Combine(package.Iteration, "eval-report-template.html"));
+        EvalReportOptions Options(bool requireComplete) => new(
+            SkillCreatorPath: tools.Value.SkillCreator, PythonPath: tools.Value.Python,
+            TemplatePath: Path.Combine(package.Iteration, "eval-report-template.html"), RequireComplete: requireComplete);
+
+        var partial = await EvalReport.GenerateAsync(package.Iteration, Options(requireComplete: false), cancellationToken: ct);
+        Assert.Equal(6, partial["bridged_arms"]!.GetValue<int>());
+        Assert.True(new FileInfo(Path.Combine(package.Iteration, "report.html")).Length > 0);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => EvalReport.GenerateAsync(package.Iteration, Options(requireComplete: true), cancellationToken: ct));
+        Assert.Contains("zero completed runs", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void SkillStats_ShouldReadTheDeclaredSkillDirectoryAndIgnoreOneThatEscapesTheRun()
     {
         using var temp = new TempDirectory();

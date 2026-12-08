@@ -13,7 +13,8 @@ internal sealed record EvalReportOptions(
     string? SkillCreatorPath = null,
     string? TemplatePath = null,
     string? PythonPath = null,
-    int PythonTimeoutSeconds = 600);
+    int PythonTimeoutSeconds = 600,
+    bool RequireComplete = false);
 
 /// <summary>
 /// Adapts the canonical results of a finalized package to Anthropic skill-creator's benchmark and viewer tools and writes
@@ -87,12 +88,14 @@ internal static partial class EvalReport
 
         var benchmark = EvalPaths.ReadJsonNode(workspaceBenchmark).AsObject();
         var runs = (benchmark["runs"] as JsonArray ?? []).OfType<JsonObject>().ToList();
-        if (runs.Count == 0)
+        // Collecting results before grading writes a partial report; only finalization asserts that every arm was graded
+        // into the benchmark and that every report artifact exists.
+        if (options.RequireComplete && runs.Count == 0)
         {
             throw new InvalidOperationException("Evaluation completion gate failed: benchmark output contains zero completed runs.");
         }
 
-        if (runs.Count != validation.ExpectedArmCount || runs.Count != validation.BridgedResults)
+        if (options.RequireComplete && (runs.Count != validation.ExpectedArmCount || runs.Count != validation.BridgedResults))
         {
             throw new InvalidOperationException($"Evaluation completion gate failed: benchmark completed-run count {runs.Count} does not match expected bridged count {validation.BridgedResults} of {validation.ExpectedArmCount}.");
         }
@@ -141,7 +144,7 @@ internal static partial class EvalReport
 
         WriteFirstPartyReport(manifest, records, validation, iteration, htmlOutput, template, benchmark);
 
-        foreach (var output in new[] { benchmarkOutput, markdownOutput, upstreamHtml, htmlOutput })
+        foreach (var output in options.RequireComplete ? new[] { benchmarkOutput, markdownOutput, upstreamHtml, htmlOutput } : Array.Empty<string>())
         {
             if (!File.Exists(output) || new FileInfo(output).Length == 0)
             {

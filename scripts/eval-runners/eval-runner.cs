@@ -65,7 +65,7 @@ internal static class EvalRunnerCli
           eval-runner grading validate --iteration <directory> [--grading <relative-path>]
           eval-runner grading apply --iteration <directory> [--grading <relative-path>]
           eval-runner finalize --iteration <directory> [--grading <relative-path>]
-          eval-runner report --iteration <directory> [--output <path>] [--benchmark <path>] [--benchmark-markdown <path>] [--skill-creator <directory>]
+          eval-runner report --iteration <directory> [--output <path>] [--benchmark <path>] [--benchmark-markdown <path>] [--skill-creator <directory>] [--require-complete]
         """;
 
     public static async Task<int> RunAsync(string[] args)
@@ -97,7 +97,7 @@ internal static class EvalRunnerCli
                 "bridge-arm" => await BridgeArmAsync(ReadOptions(args[1..], ["--run", "--execution-result", "--result"], ["--require-native-delegation"])).ConfigureAwait(false),
                 "grading" => await GradingAsync(args[1..]).ConfigureAwait(false),
                 "finalize" => await FinalizeAsync(ReadOptions(args[1..], ["--iteration", "--grading"], [])).ConfigureAwait(false),
-                "report" => await ReportAsync(ReadOptions(args[1..], ["--iteration", "--output", "--benchmark", "--benchmark-markdown", "--skill-creator"], [])).ConfigureAwait(false),
+                "report" => await ReportAsync(ReadOptions(args[1..], ["--iteration", "--output", "--benchmark", "--benchmark-markdown", "--skill-creator"], ["--require-complete"])).ConfigureAwait(false),
                 _ => FailProtocol($"Unsupported eval-runner subcommand '{args[0]}'."),
             };
         }
@@ -166,7 +166,8 @@ internal static class EvalRunnerCli
             OutputPath: options.GetValueOrDefault("--output"),
             BenchmarkPath: options.GetValueOrDefault("--benchmark"),
             BenchmarkMarkdownPath: options.GetValueOrDefault("--benchmark-markdown"),
-            SkillCreatorPath: options.GetValueOrDefault("--skill-creator")), Console.Error).ConfigureAwait(false));
+            SkillCreatorPath: options.GetValueOrDefault("--skill-creator"),
+            RequireComplete: options.ContainsKey("--require-complete")), Console.Error).ConfigureAwait(false));
         return 0;
     }
 

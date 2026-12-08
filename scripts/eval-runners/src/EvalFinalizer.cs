@@ -24,7 +24,7 @@ internal static class EvalFinalizer
         CancellationToken cancellationToken = default)
     {
         log ??= TextWriter.Null;
-        reportGenerator ??= async (iteration, writer, token) => await EvalReport.GenerateAsync(iteration, log: writer, cancellationToken: token).ConfigureAwait(false);
+        reportGenerator ??= async (iteration, writer, token) => await EvalReport.GenerateAsync(iteration, new EvalReportOptions(RequireComplete: true), writer, token).ConfigureAwait(false);
         var iteration = EvalResultBridge.RequireIteration(iterationDirectory);
         var manifestPath = Path.Combine(iteration, "manifest.json");
         if (!File.Exists(manifestPath)) throw new InvalidOperationException("Finalization failed: manifest.json is missing.");
