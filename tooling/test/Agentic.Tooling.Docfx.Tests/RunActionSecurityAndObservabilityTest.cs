@@ -189,12 +189,15 @@ public sealed class RunActionSecurityAndObservabilityTest(ITestOutputHelper outp
         temp.Write("docs/Example.md", "---\nuid: Demo.Example\n---\n# Example\n\n```csharp\nusing System;\nConsole.WriteLine(\"hello\");\n```");
 
         var progressPath = temp.Combine("run-actions-progress.json");
+        // The inventory holds the plan open until the generator's timer has written a heartbeat, however long a loaded
+        // host takes to run it; a missing heartbeat ends the wait at the bound and fails the assertion below.
+        var stderrCapture = new SignalingWriter("[heartbeat] run-actions plan:");
         var slowInventoryHost = new RunActionGeneratorHost
         {
             ScriptsDirectory = Path.Combine(RepositoryPaths.Root, "skills", "dotnet-docfx-digest", "scripts"),
             Inventory = (root, docfx) =>
             {
-                Thread.Sleep(1300);
+                stderrCapture.WaitForSignal(TimeSpan.FromSeconds(30));
                 var stdout = new StringWriter();
                 var stderr = new StringWriter();
                 using var _ = DocfxOutput.Capture(stdout, stderr);
@@ -206,7 +209,6 @@ public sealed class RunActionSecurityAndObservabilityTest(ITestOutputHelper outp
         };
 
         var stdoutCapture = new StringWriter();
-        var stderrCapture = new StringWriter();
         int exitCode;
         using (DocfxOutput.Capture(stdoutCapture, stderrCapture))
         {
@@ -340,5 +342,34 @@ public sealed class RunActionSecurityAndObservabilityTest(ITestOutputHelper outp
         var acl = info.GetAccessControl(AccessControlSections.Access);
         acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), FileSystemRights.Modify, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
         info.SetAccessControl(acl);
+    }
+
+    // Text written from the generator's timer and from the test thread, signaled once a line contains the given text.
+    private sealed class SignalingWriter(string signal) : StringWriter
+    {
+        private readonly ManualResetEventSlim signaled = new();
+
+        public void WaitForSignal(TimeSpan timeout) => signaled.Wait(timeout);
+
+        public override void Write(char value)
+        {
+            lock (signaled) base.Write(value);
+        }
+
+        public override void Write(string? value)
+        {
+            lock (signaled) base.Write(value);
+        }
+
+        public override void WriteLine(string? value)
+        {
+            lock (signaled) base.WriteLine(value);
+            if (value?.Contains(signal, StringComparison.Ordinal) == true) signaled.Set();
+        }
+
+        public override string ToString()
+        {
+            lock (signaled) return base.ToString();
+        }
     }
 }
