@@ -16,8 +16,8 @@ using System.Threading.Tasks;
 
 namespace Agentic.Evals
 {
-    // Prerequisite readiness for prepared eval packages. Packages contain no SDK project, so process-ownership.ps1
-    // compiles this file on the execution host; tooling/ compiles the same file for its deterministic tests.
+    // Prerequisite readiness for prepared eval packages. The package-local eval runner compiles this file in, and
+    // tooling/ compiles the same file for its deterministic tests.
     public static class EvalReadiness
     {
         private const int DefaultTimeoutMs = 10000;

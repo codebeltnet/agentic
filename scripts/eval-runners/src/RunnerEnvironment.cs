@@ -127,15 +127,54 @@ internal static partial class RunnerEnvironment
         return "/run/" + relative;
     }
 
-    public static string? GetObservableVersionFromText(string? text)
+    /// <summary>The first non-empty line a harness prints for <c>--version</c>, recorded verbatim as the observed version.</summary>
+    public static string? GetObservableVersionFromText(string? text) =>
+        string.IsNullOrWhiteSpace(text)
+            ? null
+            : text.Split('\n').Select(line => line.Trim()).FirstOrDefault(line => line.Length > 0);
+
+    /// <summary>
+    /// Runs the model-free <c>--version</c> probe with the probe environment from a throwaway directory under its explicit
+    /// writable temp, and returns the observed version or <c>unavailable</c>.
+    /// </summary>
+    /// <remarks>A caller that supplies <paramref name="workingDirectory"/> and <paramref name="environment"/> runs the probe there instead.</remarks>
+    public static async Task<string> GetExternalCommandVersionAsync(ResolvedExternalCommand command, CancellationToken cancellationToken = default,
+        string? workingDirectory = null, IReadOnlyDictionary<string, string>? environment = null)
     {
-        if (string.IsNullOrWhiteSpace(text))
+        environment ??= ProbeEnvironment.CreateProbeEnvironment();
+        string? probeDirectory = null;
+        if (string.IsNullOrWhiteSpace(workingDirectory))
         {
-            return null;
+            var tempRoot = environment.TryGetValue("TEMP", out var temp) && !string.IsNullOrWhiteSpace(temp) ? temp : ProbeEnvironment.ResolveProbeTempRoot();
+            probeDirectory = Path.Combine(tempRoot, "agentic-version-probe-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(probeDirectory);
+            workingDirectory = probeDirectory;
         }
 
-        var match = SemVerPattern().Match(text);
-        return match.Success ? match.Value : null;
+        try
+        {
+            var process = await InvokeProcessAsync(command.FileName, [.. command.Prefix, "--version"], workingDirectory, environment,
+                timeoutSeconds: 30, ownWindowsProcessTree: true, utf8Output: true, cancellationToken: cancellationToken).ConfigureAwait(false);
+            var version = GetObservableVersionFromText(process.Stdout + "\n" + process.Stderr);
+            return process.TimedOut || process.ExitCode != 0 || string.IsNullOrWhiteSpace(version) ? "unavailable" : version;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+        {
+            return "unavailable";
+        }
+        finally
+        {
+            try
+            {
+                if (probeDirectory is not null) Directory.Delete(probeDirectory, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
     }
 
     private static string? TryResolveExecutable(string name)
@@ -150,7 +189,13 @@ internal static partial class RunnerEnvironment
         }
     }
 
-    public static string ResolvePowerShellPath()
+    public static string ResolvePowerShellPath() => TryResolvePowerShellPath() ?? (OperatingSystem.IsWindows() ? "pwsh.exe" : "pwsh");
+
+    /// <summary>
+    /// PowerShell 7 from PATH, or from its default installation when a headless host starts the runner without it on PATH,
+    /// so a package manager's PowerShell launcher still runs.
+    /// </summary>
+    private static string? TryResolvePowerShellPath()
     {
         var resolved = TryResolveExecutable("pwsh");
         if (!string.IsNullOrWhiteSpace(resolved))
@@ -158,7 +203,10 @@ internal static partial class RunnerEnvironment
             return resolved;
         }
 
-        return OperatingSystem.IsWindows() ? "pwsh.exe" : "pwsh";
+        var installed = OperatingSystem.IsWindows()
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PowerShell", "7", "pwsh.exe")
+            : "/opt/microsoft/powershell/7/pwsh";
+        return File.Exists(installed) ? installed : null;
     }
 
     public static ResolvedExternalCommand? ResolveExternalCommand(string name)
@@ -173,6 +221,14 @@ internal static partial class RunnerEnvironment
         if (direct is null && OperatingSystem.IsWindows())
         {
             direct = TryResolveOnPath(name + ".ps1");
+        }
+        else if (direct is not null && OperatingSystem.IsWindows() && Path.GetExtension(direct).ToLowerInvariant() is ".cmd" or ".bat")
+        {
+            // A package manager launcher (npm writes name, name.cmd and name.ps1 side by side) runs through its PowerShell
+            // sibling, as PowerShell's own command precedence chooses it: cmd.exe cannot carry quoted arguments safely.
+            // Without PowerShell the batch launcher is the only one that can start.
+            var sibling = Path.ChangeExtension(direct, ".ps1");
+            if (File.Exists(sibling) && TryResolvePowerShellPath() is not null) direct = sibling;
         }
 
         if (string.IsNullOrWhiteSpace(direct))
@@ -1013,9 +1069,6 @@ internal static partial class RunnerEnvironment
     {
         try { return process.ExitCode; } catch { return null; }
     }
-
-    [GeneratedRegex(@"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", RegexOptions.CultureInvariant)]
-    private static partial Regex SemVerPattern();
 
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._+-]*$", RegexOptions.CultureInvariant)]
     private static partial Regex ExecutableNamePattern();

@@ -25,7 +25,23 @@
 #:include src/RunnerOwnedFanout.cs
 #:include src/FanoutProcess.cs
 #:include src/PreflightSummary.cs
+#:include src/ClaudeRunner.cs
+#:include src/CodexRunner.cs
+#:include src/CodexAppServer.cs
+#:include src/CodexAppServerSession.cs
+#:include src/CodexSchema.cs
+#:include src/CodexExecution.cs
+#:include src/CodexResult.cs
+#:include src/OpenCodeRunner.cs
+#:include src/OpenCodeProjection.cs
+#:include src/OpenCodeExecution.cs
 #:include src/FakeRunner.cs
+#:include src/FixtureRunner.cs
+#:include src/NativeEvalRunners.cs
+#:include src/EvalResultBridge.cs
+#:include src/EvalGrading.cs
+#:include src/EvalReport.cs
+#:include src/EvalFinalizer.cs
 
 using System.Text.Json.Nodes;
 using Agentic.Evals;
@@ -42,11 +58,22 @@ internal static class EvalRunnerCli
           eval-runner verify-freeze --iteration <directory> [--path <relative-path>] [--require-orchestration-state]
           eval-runner record-native-result --runner <name> --run <path> --profile <path> --native-result <path> --output <path> --tools-root <directory>
           eval-runner fanout --iteration <directory>
-          eval-runner runner fake <describe|preflight|execute> [--run <path>] [--profile <path>] [--scenario <name>]
+          eval-runner runner <name> <describe|preflight|execute> [--run <path>] [--profile <path>] [--scenario <name>]
+          eval-runner bridge --iteration <directory> [--require-complete] [--require-native-delegation] [--require-parallel-dispatch] [--state <relative-path>]
+          eval-runner bridge-arm --run <path> --execution-result <path> --result <path> [--require-native-delegation]
+          eval-runner grading skeleton
+          eval-runner grading validate --iteration <directory> [--grading <relative-path>]
+          eval-runner grading apply --iteration <directory> [--grading <relative-path>]
+          eval-runner finalize --iteration <directory> [--grading <relative-path>]
+          eval-runner report --iteration <directory> [--output <path>] [--benchmark <path>] [--benchmark-markdown <path>] [--skill-creator <directory>]
         """;
 
     public static async Task<int> RunAsync(string[] args)
     {
+        // Every document is UTF-8, which is what its consumers decode. Console.Out would otherwise encode with the
+        // Windows OEM code page and turn non-ASCII evidence into '?'; replacing the writer leaves a shared console's code
+        // page untouched, which setting Console.OutputEncoding would not.
+        Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), EvalPaths.Utf8NoBom) { AutoFlush = true });
         try
         {
             if (args.Length == 0 || args[0] is "--help" or "-h")
@@ -64,7 +91,13 @@ internal static class EvalRunnerCli
                 "record-native-result" => await RecordNativeResultAsync(ReadOptions(args[1..],
                     ["--runner", "--run", "--profile", "--native-result", "--output", "--tools-root"], [])).ConfigureAwait(false),
                 "fanout" => await FanoutAsync(ReadOptions(args[1..], ["--iteration"], [])).ConfigureAwait(false),
-                "runner" => RunRunner(args[1..]),
+                "runner" => await RunRunnerAsync(args[1..]).ConfigureAwait(false),
+                "bridge" => await BridgeAsync(ReadOptions(args[1..], ["--iteration", "--state"],
+                    ["--require-complete", "--require-native-delegation", "--require-parallel-dispatch"])).ConfigureAwait(false),
+                "bridge-arm" => await BridgeArmAsync(ReadOptions(args[1..], ["--run", "--execution-result", "--result"], ["--require-native-delegation"])).ConfigureAwait(false),
+                "grading" => await GradingAsync(args[1..]).ConfigureAwait(false),
+                "finalize" => await FinalizeAsync(ReadOptions(args[1..], ["--iteration", "--grading"], [])).ConfigureAwait(false),
+                "report" => await ReportAsync(ReadOptions(args[1..], ["--iteration", "--output", "--benchmark", "--benchmark-markdown", "--skill-creator"], [])).ConfigureAwait(false),
                 _ => FailProtocol($"Unsupported eval-runner subcommand '{args[0]}'."),
             };
         }
@@ -72,6 +105,69 @@ internal static class EvalRunnerCli
         {
             return FailProtocol(ex.Message);
         }
+    }
+
+    private static async Task<int> BridgeAsync(Dictionary<string, string?> options)
+    {
+        var summary = await EvalResultBridge.BridgeManifestAsync(Required(options, "--iteration"), new ManifestBridgeOptions(
+            RequireComplete: options.ContainsKey("--require-complete"),
+            RequireNativeDelegation: options.ContainsKey("--require-native-delegation"),
+            RequireParallelDispatch: options.ContainsKey("--require-parallel-dispatch"),
+            OrchestrationStatePath: options.GetValueOrDefault("--state") ?? "orchestration-state.json")).ConfigureAwait(false);
+        WriteJson(summary);
+        return 0;
+    }
+
+    private static async Task<int> BridgeArmAsync(Dictionary<string, string?> options)
+    {
+        WriteJson(await EvalResultBridge.BridgeArmAsync(
+            Path.GetFullPath(Required(options, "--run")),
+            Path.GetFullPath(Required(options, "--execution-result")),
+            Path.GetFullPath(Required(options, "--result")),
+            options.ContainsKey("--require-native-delegation")).ConfigureAwait(false));
+        return 0;
+    }
+
+    private static async Task<int> GradingAsync(string[] args)
+    {
+        if (args.Length == 0) return FailProtocol(Usage);
+        switch (args[0])
+        {
+            case "skeleton":
+                ReadOptions(args[1..], [], []);
+                WriteJson(EvalGrading.Skeleton());
+                return 0;
+            case "validate":
+            {
+                var options = ReadOptions(args[1..], ["--iteration", "--grading"], []);
+                WriteJson(EvalGrading.DescribeValidation(EvalGrading.Validate(Required(options, "--iteration"), options.GetValueOrDefault("--grading") ?? "grading.json")));
+                return 0;
+            }
+            case "apply":
+            {
+                var options = ReadOptions(args[1..], ["--iteration", "--grading"], []);
+                WriteJson(await EvalGrading.ApplyAsync(Required(options, "--iteration"), options.GetValueOrDefault("--grading") ?? "grading.json").ConfigureAwait(false));
+                return 0;
+            }
+            default:
+                return FailProtocol($"Unsupported grading command '{args[0]}'.");
+        }
+    }
+
+    private static async Task<int> FinalizeAsync(Dictionary<string, string?> options)
+    {
+        WriteJson(await EvalFinalizer.FinalizeAsync(Required(options, "--iteration"), options.GetValueOrDefault("--grading") ?? "grading.json", Console.Error).ConfigureAwait(false));
+        return 0;
+    }
+
+    private static async Task<int> ReportAsync(Dictionary<string, string?> options)
+    {
+        WriteJson(await EvalReport.GenerateAsync(Required(options, "--iteration"), new EvalReportOptions(
+            OutputPath: options.GetValueOrDefault("--output"),
+            BenchmarkPath: options.GetValueOrDefault("--benchmark"),
+            BenchmarkMarkdownPath: options.GetValueOrDefault("--benchmark-markdown"),
+            SkillCreatorPath: options.GetValueOrDefault("--skill-creator")), Console.Error).ConfigureAwait(false));
+        return 0;
     }
 
     private static int Resolve(string[] args)
@@ -87,7 +183,7 @@ internal static class EvalRunnerCli
 
     /// <summary>
     /// Closes Phase 1 for an orchestrator-owned package by writing its execution freeze once: every worker must be
-    /// terminal, the runner tools unchanged and the runner identity proven (ports <c>freeze-execution-evidence.ps1</c>).
+    /// terminal, the runner tools unchanged and the runner identity proven.
     /// </summary>
     private static async Task<int> FreezeAsync(Dictionary<string, string?> options)
     {
@@ -265,7 +361,7 @@ internal static class EvalRunnerCli
             ? value
             : throw new ArgumentException($"{name} is required.{Environment.NewLine}{Usage}");
 
-    private static int RunRunner(string[] args)
+    private static async Task<int> RunRunnerAsync(string[] args)
     {
         if (args.Length < 2)
         {
@@ -295,34 +391,50 @@ internal static class EvalRunnerCli
             }
         }
 
-        if (runner != "fake")
+        var native = NativeEvalRunners.Find(runner);
+        if (native is null)
         {
-            return FailProtocol($"Runner '{runner}' is not yet routed through eval-runner.cs.");
+            return FailProtocol($"Runner '{runner}' is not hosted by this eval runner.");
         }
 
-        switch (command)
+        if (command is "preflight" or "execute" && (string.IsNullOrWhiteSpace(runPath) || string.IsNullOrWhiteSpace(profilePath)))
         {
-            case "describe":
-                WriteJson(FakeRunner.Describe());
-                return 0;
-            case "preflight":
-                if (string.IsNullOrWhiteSpace(runPath) || string.IsNullOrWhiteSpace(profilePath))
-                {
-                    return FailProtocol("preflight and execute require --run and --profile.");
-                }
+            return FailProtocol("preflight and execute require --run and --profile.");
+        }
 
-                WriteJson(FakeRunner.Preflight(RunnerContracts.ResolveRunContract(runPath), RunnerContracts.ResolveExecutionProfile(profilePath), scenario));
-                return 0;
-            case "execute":
-                if (string.IsNullOrWhiteSpace(runPath) || string.IsNullOrWhiteSpace(profilePath))
-                {
-                    return FailProtocol("preflight and execute require --run and --profile.");
-                }
-
-                WriteJson(FakeRunner.Execute(RunnerContracts.ResolveRunContract(runPath), RunnerContracts.ResolveExecutionProfile(profilePath), scenario));
-                return 0;
-            default:
+        using var cancellation = new CancellationTokenSource();
+        ConsoleCancelEventHandler handler = (_, e) =>
+        {
+            e.Cancel = true;
+            cancellation.Cancel();
+        };
+        Console.CancelKeyPress += handler;
+        try
+        {
+            var invocation = new RunnerInvocation(runPath ?? string.Empty, profilePath ?? string.Empty, scenario);
+            var document = command switch
+            {
+                "describe" => await native.DescribeAsync(cancellation.Token).ConfigureAwait(false),
+                "preflight" => await native.PreflightAsync(invocation, cancellation.Token).ConfigureAwait(false),
+                "execute" => await native.ExecuteAsync(invocation, cancellation.Token).ConfigureAwait(false),
+                _ => null,
+            };
+            if (document is null)
+            {
                 return FailProtocol($"Unsupported runner command '{command}'.");
+            }
+
+            WriteJson(document);
+            return 0;
+        }
+        catch (RunnerExitException ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return ex.ExitCode;
+        }
+        finally
+        {
+            Console.CancelKeyPress -= handler;
         }
     }
 

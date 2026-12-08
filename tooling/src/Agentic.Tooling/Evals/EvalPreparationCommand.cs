@@ -8,7 +8,7 @@ using Agentic.Tooling.Execution;
 
 namespace Agentic.Tooling.Evals;
 
-internal sealed class EvalPreparationOptions
+internal sealed record EvalPreparationOptions
 {
     public required string RepositoryRoot { get; init; }
     public string? WorkingDirectory { get; init; }
@@ -43,15 +43,16 @@ internal sealed record EffectiveConcurrency(int Value, string Source, bool Expli
 
 /// <summary>
 /// Prepares portable with-skill and baseline evaluation packages and collects externally produced results
-/// (ports <c>scripts/prepare-skill-evals.ps1</c>). Never executes prompts, spawns agents, or calls models.
+/// (the <c>prepare-evals</c> command). Never executes prompts, spawns agents, or calls models.
 /// </summary>
 internal static partial class EvalPreparationCommand
 {
     private const int MaxFixtureInlineBytes = 32768;
-    private const string ReportToolRelativePath = "tools/generate-eval-report.ps1";
+    private const string ReportTemplateRelativePath = "tools/eval-report-template.html";
     private const string SkillCreatorToolRelativePath = "tools/skill-creator";
     private const string EvalRunnerToolRelativePath = "tools/eval-runners";
     private const string EvalRunnerCliDirectory = "cli";
+    private const string EvalRunnerCliRelativePath = EvalRunnerToolRelativePath + "/" + EvalRunnerCliDirectory + "/eval-runner.dll";
     private static readonly TimeSpan EvalRunnerBuildTimeout = TimeSpan.FromMinutes(5);
 
     private const string EvalRunnerRuntimeConfig = """
@@ -123,7 +124,7 @@ internal static partial class EvalPreparationCommand
         {
             if (!string.IsNullOrWhiteSpace(options.CollectResults))
             {
-                return await CollectAsync(options, stdout, cancellationToken).ConfigureAwait(false);
+                return await CollectAsync(options, stdout, stderr, cancellationToken).ConfigureAwait(false);
             }
 
             if (options.Changed)
@@ -251,10 +252,8 @@ internal static partial class EvalPreparationCommand
         int runnerGraceSeconds = 30)
     {
         var profilePath = Path.Combine(iterationDirectory, "execution-profile.json");
-        var runnerOwnedFanoutPath = Path.Combine(iterationDirectory, EvalRunnerToolRelativePath.Replace('/', Path.DirectorySeparatorChar), "invoke-runner-owned-arms.ps1");
-        var manifestBridgePath = Path.Combine(iterationDirectory, EvalRunnerToolRelativePath.Replace('/', Path.DirectorySeparatorChar), "bridge-manifest-results.ps1");
-        var gradingValidatorPath = Path.Combine(iterationDirectory, EvalRunnerToolRelativePath.Replace('/', Path.DirectorySeparatorChar), "validate-eval-grading.ps1");
-        var finalizerPath = Path.Combine(iterationDirectory, EvalRunnerToolRelativePath.Replace('/', Path.DirectorySeparatorChar), "finalize-eval-package.ps1");
+        var cliPath = Path.Combine(iterationDirectory, EvalRunnerToolRelativePath.Replace('/', Path.DirectorySeparatorChar), EvalRunnerCliDirectory, "eval-runner.dll");
+        var cli = $"dotnet \"{cliPath}\"";
 
         var maxScriptedUserTurns = ComputeMaxScriptedUserTurns(iterationDirectory, manifestEvals);
         var armCount = Math.Max(1, manifestEvals.Count * 2);
@@ -286,7 +285,7 @@ internal static partial class EvalPreparationCommand
         sb.AppendLine($"Profile: {profilePath}");
         sb.AppendLine($"Selected runner: {selection.Runner}");
         sb.AppendLine($"Selected model: {selection.Model}");
-        sb.AppendLine("Use PowerShell 7 for the commands below. If the current PowerShell 7 session cannot resolve `pwsh` on PATH, invoke its executable by using `& ([Environment]::ProcessPath)` in place of `pwsh`.");
+        sb.AppendLine("Run the commands below from any shell. They need only the .NET 10 runtime (or newer); the package tools are prebuilt. Each command prints one JSON document on stdout and reports progress on stderr.");
         sb.AppendLine();
         sb.AppendLine("## Phase 1 — blind execution");
         sb.AppendLine();
@@ -296,24 +295,24 @@ internal static partial class EvalPreparationCommand
             phaseOneAllowanceSeconds, armCount, preflightTimeoutSeconds, serialPreflightAllowanceSeconds,
             executionAllowanceSeconds, executionBatches, effectiveConcurrency, maxScriptedUserTurns,
             perArmTimeoutSeconds, clampedGrace, orchestrationGraceSeconds, startupDetail));
-        sb.AppendLine("A caller-side shell timeout is not permission to invoke Phase 1 again. `invoke-runner-owned-arms.ps1` must be started exactly once for this iteration. If execution is interrupted and no valid `execution-freeze.json` exists, the package is incomplete and requires a fresh iteration.");
+        sb.AppendLine("A caller-side shell timeout is not permission to invoke Phase 1 again. The `fanout` command must be started exactly once for this iteration. If execution is interrupted and no valid `execution-freeze.json` exists, the package is incomplete and requires a fresh iteration.");
         sb.AppendLine();
         sb.AppendLine("Read the selected runner descriptor and its `delegation.dispatch_owner`. For runner-owned behavioral transport, invoke:");
-        sb.AppendLine($"pwsh -NoProfile -NonInteractive -File \"{runnerOwnedFanoutPath}\" -IterationDirectory \"{iterationDirectory}\"");
+        sb.AppendLine($"{cli} fanout --iteration \"{iterationDirectory}\"");
         sb.AppendLine("It performs every preflight before any execute process, preserves exact manifest paths, owns concurrency/backpressure, timeout/watchdog handling, terminal registration, orchestration evidence, and immutable `execution-freeze.json` before Phase 2. Consume its terminal JSON summary. If Phase 1 reports incompatible or fails, stop: the evaluation is incomplete and must fail closed. The evaluation is incomplete and a fresh package/code fix is required. Never patch package-local runner code, delete orchestration state, delete execution results, delete or replace `execution-freeze.json`, rerun Phase 1, or manually broaden a capability check. Do not create outer workers, execute an arm yourself, write orchestration state, or edit raw result/evidence files. If dispatch ownership is orchestrator-owned, use only the descriptor-declared native worker transport, the exact manifest paths, and then run the shared freeze boundary; do not synthesize or repair transport evidence. Only persisted runner-produced evidence at the manifest-declared paths may proceed.");
         sb.AppendLine("Workers receive only their isolated run directory. Keep the paired arm, metadata, expected output, assertions, grading, reports, and orchestration files out of Phase 1. Preserve runner-owned terminal results and all referenced raw transcript/event artifacts exactly as written.");
         sb.AppendLine();
         sb.AppendLine("## Phase 2 — grading and finalization");
         sb.AppendLine();
         sb.AppendLine("Only after Phase 1 returns a successful terminal JSON summary, invoke the deterministic manifest bridge to validate the freeze and populate the canonical result paths before grading:");
-        sb.AppendLine($"pwsh -NoProfile -NonInteractive -File \"{manifestBridgePath}\" -IterationDirectory \"{iterationDirectory}\" -RequireComplete -RequireParallelDispatch");
+        sb.AppendLine($"{cli} bridge --iteration \"{iterationDirectory}\" --require-complete --require-parallel-dispatch");
         sb.AppendLine("Only if that bridge succeeds, reveal the grading key in `eval-metadata.json` to the Grader. The Grader may author exactly one package-root `grading.json` with schema `codebeltnet/agentic/eval-grading/1`; each entry contains only `eval_id`, `eval_name`, `configuration`, `assertion_index`, `assertion`, `passed`, and `evidence`. It must not edit raw execution results, canonical non-grading fields, hashes, paths, telemetry, or orchestration state.");
         sb.AppendLine("To display the authoritative top-level grading skeleton, run:");
-        sb.AppendLine($"pwsh -NoProfile -NonInteractive -File \"{gradingValidatorPath}\" -ShowSkeleton");
+        sb.AppendLine($"{cli} grading skeleton");
         sb.AppendLine("Write `grading.json`, then validate it before finalization:");
-        sb.AppendLine($"pwsh -NoProfile -NonInteractive -File \"{gradingValidatorPath}\" -IterationDirectory \"{iterationDirectory}\" -GradingPath \"grading.json\"");
-        sb.AppendLine("Grading validation is retryable; finalization is not. If validation fails, correct `grading.json` and rerun the validation command as many times as required. Do not invoke the application helper separately; the finalizer invokes `apply-eval-grading.ps1` deterministically after revalidating grading. Invoke finalization exactly once, and only after grading validation succeeds:");
-        sb.AppendLine($"pwsh -NoProfile -NonInteractive -File \"{finalizerPath}\" -IterationDirectory \"{iterationDirectory}\"");
+        sb.AppendLine($"{cli} grading validate --iteration \"{iterationDirectory}\" --grading \"grading.json\"");
+        sb.AppendLine("Grading validation is retryable; finalization is not. If validation fails, correct `grading.json` and rerun the validation command as many times as required. Do not invoke `grading apply` separately; the finalizer applies grading deterministically after revalidating it. Invoke finalization exactly once, and only after grading validation succeeds:");
+        sb.AppendLine($"{cli} finalize --iteration \"{iterationDirectory}\"");
         sb.AppendLine("The finalizer revalidates the manifest, profile, terminal orchestration/concurrency evidence, immutable freeze, raw artifacts, bridge, canonical results, and grading; it then generates and verifies all required reports. Return only its machine-readable JSON summary and artifact paths. A non-zero exit, missing artifact, integrity error, or report error means the evaluation is incomplete. Never repair, re-freeze, re-bridge a changed raw result, or report prose success.");
         sb.AppendLine();
         sb.AppendLine("The four required package-root artifacts are `report.html`, `skill-creator-report.html`, `benchmark.json`, and `benchmark.md`. Same-session scripted evals, when present in a run, are handled by the selected runner only if its descriptor/preflight proves `scripted_multi_turn_same_session`; otherwise preflight fails before execution. The paired configurations receive identical scripted user turns.");
@@ -468,7 +467,7 @@ internal static partial class EvalPreparationCommand
         {
             if (!options.Force)
             {
-                throw new InvalidOperationException($"'{iterationDirectory}' already exists. Pass -Force to replace it, or -Iteration <n> to write a new one.");
+                throw new InvalidOperationException($"'{iterationDirectory}' already exists. Pass --force to replace it, or --iteration <n> to write a new one.");
             }
 
             Directory.Delete(iterationDirectory, recursive: true);
@@ -795,13 +794,13 @@ internal static partial class EvalPreparationCommand
             ["execution_result_schema"] = EvalSchemas.ExecutionResult,
             ["execution_freeze"] = "execution-freeze.json",
             ["grading"] = "grading.json",
-            ["grading_validator"] = $"{EvalRunnerToolRelativePath}/validate-eval-grading.ps1",
+            ["grading_validator"] = $"{EvalRunnerCliRelativePath} grading validate",
             ["grading_contract"] = $"{EvalRunnerToolRelativePath}/contracts/grading.schema.json",
-            ["finalizer"] = $"{EvalRunnerToolRelativePath}/finalize-eval-package.ps1",
+            ["finalizer"] = $"{EvalRunnerCliRelativePath} finalize",
             ["report"] = new JsonObject
             {
-                ["tool"] = ReportToolRelativePath,
-                ["template"] = "tools/eval-report-template.html",
+                ["tool"] = $"{EvalRunnerCliRelativePath} report",
+                ["template"] = ReportTemplateRelativePath,
                 ["skill_creator"] = SkillCreatorToolRelativePath,
                 ["aggregator"] = $"{SkillCreatorToolRelativePath}/scripts/aggregate_benchmark.py",
                 ["viewer"] = $"{SkillCreatorToolRelativePath}/eval-viewer/generate_review.py",
@@ -892,7 +891,7 @@ internal static partial class EvalPreparationCommand
         await stdout.WriteLineAsync("the manifest-declared paths may proceed.").ConfigureAwait(false);
     }
 
-    private static async Task<int> CollectAsync(EvalPreparationOptions options, TextWriter stdout, CancellationToken cancellationToken)
+    private static async Task<int> CollectAsync(EvalPreparationOptions options, TextWriter stdout, TextWriter stderr, CancellationToken cancellationToken)
     {
         var collectPath = options.CollectResults!;
         if (!Directory.Exists(collectPath))
@@ -916,43 +915,26 @@ internal static partial class EvalPreparationCommand
         var runnerAware = manifest.ContainsKey("execution_profile");
         if (runnerAware)
         {
-            var runnerToolsRel = manifest["runner_tools"]?.GetValue<string>() ?? EvalRunnerToolRelativePath;
-            var packageBridgePath = Path.Combine(iterationDirectory, runnerToolsRel.Replace('/', Path.DirectorySeparatorChar), "bridge-manifest-results.ps1");
-            if (!File.Exists(packageBridgePath))
+            var requireNativeDelegation = true;
+            var profileRel = manifest["execution_profile"]?.GetValue<string>() ?? string.Empty;
+            var profilePath = Path.Combine(iterationDirectory, profileRel.Replace('/', Path.DirectorySeparatorChar));
+            if (File.Exists(profilePath))
             {
-                packageBridgePath = Path.Combine(options.RepositoryRoot, "scripts", "eval-runners", "bridge-manifest-results.ps1");
+                var profileDoc = EvalPaths.ReadJsonNode(profilePath).AsObject();
+                if (string.Equals(profileDoc["runner"]?.GetValue<string>(), "fake", StringComparison.OrdinalIgnoreCase))
+                {
+                    requireNativeDelegation = false;
+                }
             }
 
-            if (!File.Exists(packageBridgePath))
+            try
             {
-                errors.Add($"Manifest-driven bridge is missing at '{packageBridgePath}'.");
+                var bridged = await EvalResultBridge.BridgeManifestAsync(iterationDirectory, new ManifestBridgeOptions(RequireNativeDelegation: requireNativeDelegation), cancellationToken).ConfigureAwait(false);
+                await stdout.WriteLineAsync(bridged.ToJsonString(EvalPaths.CompactJson)).ConfigureAwait(false);
             }
-            else
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
             {
-                var requireNativeDelegation = true;
-                var profileRel = manifest["execution_profile"]?.GetValue<string>() ?? string.Empty;
-                var profilePath = Path.Combine(iterationDirectory, profileRel.Replace('/', Path.DirectorySeparatorChar));
-                if (File.Exists(profilePath))
-                {
-                    var profileDoc = EvalPaths.ReadJsonNode(profilePath).AsObject();
-                    if (string.Equals(profileDoc["runner"]?.GetValue<string>(), "fake", StringComparison.OrdinalIgnoreCase))
-                    {
-                        requireNativeDelegation = false;
-                    }
-                }
-
-                var bridgeArgs = new List<string> { "-NoProfile", "-NonInteractive", "-File", packageBridgePath, "-IterationDirectory", iterationDirectory };
-                if (requireNativeDelegation) bridgeArgs.Add("-RequireNativeDelegation");
-                var bridgeOutcome = await RunPwshHelperAsync(bridgeArgs, iterationDirectory, TimeSpan.FromMinutes(2), cancellationToken).ConfigureAwait(false);
-                if (bridgeOutcome.ExitCode != 0)
-                {
-                    var detail = string.IsNullOrWhiteSpace(bridgeOutcome.Stderr) ? bridgeOutcome.Stdout.Trim() : bridgeOutcome.Stderr.Trim();
-                    errors.Add($"Manifest-driven execution-result bridge failed (exit {bridgeOutcome.ExitCode}). {detail}");
-                }
-                else if (!string.IsNullOrWhiteSpace(bridgeOutcome.Stdout))
-                {
-                    await stdout.WriteLineAsync(bridgeOutcome.Stdout.TrimEnd()).ConfigureAwait(false);
-                }
+                errors.Add($"Manifest-driven execution-result bridge failed. {ex.Message}");
             }
         }
 
@@ -1172,20 +1154,14 @@ internal static partial class EvalPreparationCommand
 
         if (errors.Count == 0)
         {
-            var reportScript = Path.Combine(options.RepositoryRoot, "scripts", "generate-eval-report.ps1");
-            var reportOutcome = await RunPwshHelperAsync(
-                ["-NoProfile", "-NonInteractive", "-File", reportScript, "-IterationDirectory", iterationDirectory],
-                iterationDirectory,
-                TimeSpan.FromMinutes(2),
-                cancellationToken).ConfigureAwait(false);
-            if (reportOutcome.ExitCode != 0)
+            try
             {
-                var detail = string.IsNullOrWhiteSpace(reportOutcome.Stderr) ? reportOutcome.Stdout.Trim() : reportOutcome.Stderr.Trim();
-                errors.Add($"Report generation failed (exit {reportOutcome.ExitCode}). {detail}");
+                var report = await EvalReport.GenerateAsync(iterationDirectory, log: stderr, cancellationToken: cancellationToken).ConfigureAwait(false);
+                await stdout.WriteLineAsync(report.ToJsonString(EvalPaths.CompactJson)).ConfigureAwait(false);
             }
-            else if (!string.IsNullOrWhiteSpace(reportOutcome.Stdout))
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
             {
-                await stdout.WriteLineAsync(reportOutcome.Stdout.TrimEnd()).ConfigureAwait(false);
+                errors.Add($"Report generation failed. {ex.Message}");
             }
         }
         else
@@ -1223,12 +1199,12 @@ internal static partial class EvalPreparationCommand
         var referenceEffort = reference["reasoning_effort"]?.GetValue<string>();
         const string codexDefaultModel = "gpt-6-luna";
 
-        var supportedRunners = GetSupportedRunnerIds(repoRoot);
+        var supportedRunners = NativeEvalRunners.SelectableNames;
         var supportedText = supportedRunners.Count > 0 ? string.Join(", ", supportedRunners) : "(none found)";
 
         if (options.CodebeltReference && (!string.IsNullOrWhiteSpace(options.Runner) || !string.IsNullOrWhiteSpace(options.Model)))
         {
-            throw new InvalidOperationException("Choose either -CodebeltReference or an explicit -Runner/-Model pair, not both.");
+            throw new InvalidOperationException("Choose either --codebelt-reference or an explicit --runner/--model pair, not both.");
         }
 
         if (options.CodebeltReference)
@@ -1247,12 +1223,12 @@ internal static partial class EvalPreparationCommand
         if (!hasRunner && !hasModel)
         {
             throw new InvalidOperationException(
-                $"Evaluation preparation requires a resolved Harness + Model before RUN-THIS.prompt.md can be generated. Pass -Runner with an explicit model or a runner that has a repository-defined default, or use -CodebeltReference. Supported runner IDs: {supportedText}.");
+                $"Evaluation preparation requires a resolved Harness + Model before RUN-THIS.prompt.md can be generated. Pass --runner with an explicit model or a runner that has a repository-defined default, or use --codebelt-reference. Supported runner IDs: {supportedText}.");
         }
 
         if (!hasRunner && hasModel)
         {
-            throw new InvalidOperationException("Runner/model selection requires -Runner when -Model is supplied.");
+            throw new InvalidOperationException("Runner/model selection requires --runner when --model is supplied.");
         }
 
         var resolvedRunner = supportedRunners.FirstOrDefault(r => string.Equals(r, options.Runner, StringComparison.OrdinalIgnoreCase));
@@ -1276,9 +1252,9 @@ internal static partial class EvalPreparationCommand
                     preset = "Codex default";
                     break;
                 case "opencode":
-                    throw new InvalidOperationException("OpenCode requires an explicit -Model selector from the discovered provider/model catalog.");
+                    throw new InvalidOperationException("OpenCode requires an explicit --model selector from the discovered provider/model catalog.");
                 default:
-                    throw new InvalidOperationException($"Runner '{resolvedRunner}' has no repository-defined default model. Pass -Model.");
+                    throw new InvalidOperationException($"Runner '{resolvedRunner}' has no repository-defined default model. Pass --model.");
             }
         }
 
@@ -1315,19 +1291,6 @@ internal static partial class EvalPreparationCommand
         }
     }
 
-    private static List<string> GetSupportedRunnerIds(string repoRoot)
-    {
-        var runnerRoot = Path.Combine(repoRoot, "scripts", "eval-runners");
-        if (!Directory.Exists(runnerRoot)) return [];
-        return Directory.EnumerateDirectories(runnerRoot)
-            .Where(d => File.Exists(Path.Combine(d, "runner.ps1")))
-            .Select(Path.GetFileName)
-            .Where(name => !string.IsNullOrWhiteSpace(name))
-            .Select(name => name!)
-            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-    }
-
     private static string GetHarnessName(string runner) => runner switch
     {
         "claude" => "Claude Code",
@@ -1340,7 +1303,7 @@ internal static partial class EvalPreparationCommand
     private static EffectiveConcurrency ResolveEffectiveConcurrency(string runner, int requested, bool explicitFlag) =>
         runner == "opencode" && !explicitFlag
             ? new EffectiveConcurrency(2, "OpenCode safe default", false)
-            : new EffectiveConcurrency(requested, explicitFlag ? "explicit -Concurrency" : "repository default", explicitFlag);
+            : new EffectiveConcurrency(requested, explicitFlag ? "explicit --concurrency" : "repository default", explicitFlag);
 
     private static string GetEvalName(JsonObject evalEntry)
     {
@@ -1898,16 +1861,11 @@ internal static partial class EvalPreparationCommand
 
     private static void CopyReportTool(string repoRoot, string iterationDirectory)
     {
-        var source = Path.Combine(repoRoot, "scripts", "generate-eval-report.ps1");
-        if (!File.Exists(source)) throw new InvalidOperationException($"Missing report tool '{source}'.");
-        var destination = Path.Combine(iterationDirectory, ReportToolRelativePath.Replace('/', Path.DirectorySeparatorChar));
-        var destinationDir = Path.GetDirectoryName(destination)!;
-        Directory.CreateDirectory(destinationDir);
-        File.Copy(source, destination, overwrite: true);
-
         var template = Path.Combine(repoRoot, "scripts", "eval-report-template.html");
         if (!File.Exists(template)) throw new InvalidOperationException($"Missing first-party eval report template '{template}'.");
-        File.Copy(template, Path.Combine(destinationDir, "eval-report-template.html"), overwrite: true);
+        var destination = Path.Combine(iterationDirectory, ReportTemplateRelativePath.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        File.Copy(template, destination, overwrite: true);
     }
 
     private static string ResolveSkillCreatorSourcePath(string repoRoot, string? requestedPath)
@@ -2034,23 +1992,8 @@ internal static partial class EvalPreparationCommand
         var runnerToolsDir = EvalPaths.ResolveContainedPath(iterationDirectory, runnerToolsRel, "runner_tools", "Directory");
         var resolution = RunnerResolver.Resolve(expectedRunner, runnerToolsDir);
         var runnerRel = resolution["path"]?.GetValue<string>() ?? string.Empty;
-        var runnerPath = EvalPaths.ResolveContainedPath(runnerToolsDir, runnerRel, "resolved runner path", "File");
-
-        var probeEnv = ProbeEnvironment.CreateProbeEnvironment();
-
-        var describeResult = await RunPwshProbeAsync(["-NoProfile", "-NonInteractive", "-File", runnerPath, "describe"], runnerToolsDir, probeEnv, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
-        if (describeResult.ExitCode != 0)
-        {
-            throw new InvalidOperationException($"Package-local runner '{expectedRunner}' descriptor failed: {describeResult.Stdout} {describeResult.Stderr}");
-        }
-
-        var descriptor = JsonNode.Parse(describeResult.Stdout)?.AsObject()
-            ?? throw new InvalidOperationException($"Package-local runner '{expectedRunner}' returned invalid descriptor JSON.");
-        var descriptorName = descriptor["name"]?.GetValue<string>() ?? string.Empty;
-        if (!string.Equals(descriptorName, expectedRunner, StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException($"Package-local runner descriptor name '{descriptorName}' does not match selected runner '{expectedRunner}'.");
-        }
+        _ = EvalPaths.ResolveContainedPath(runnerToolsDir, runnerRel, "resolved runner path", "File");
+        _ = await PackageIntegrity.DescribeAsync(expectedRunner, cancellationToken).ConfigureAwait(false);
     }
 
     private static string BuildPackageReadme(
@@ -2077,10 +2020,11 @@ internal static partial class EvalPreparationCommand
         var phaseOneAllowanceSeconds = serialPreflightAllowanceSeconds + executionAllowanceSeconds + runnerGraceSeconds;
 
         var toolsDir = Path.Combine(iterationDirectory, EvalRunnerToolRelativePath.Replace('/', Path.DirectorySeparatorChar));
+        var cli = $"`dotnet \"{Path.Combine(toolsDir, EvalRunnerCliDirectory, "eval-runner.dll")}\"`";
         var sb = new StringBuilder();
         sb.AppendLine($"# Eval package: {skillName} (iteration {iterationNumber})");
         sb.AppendLine();
-        sb.AppendLine("Prepared by `scripts/prepare-skill-evals.ps1` in `codebeltnet/agentic`. Nothing in this package was executed. `execution-profile.json` selects the user-chosen Eval Runner, runner-native model, and limits; the external Eval Orchestrator follows the selected descriptor's `delegation.dispatch_owner`, using either orchestrator-owned native workers or runner-owned native transports, then grades and generates the report.");
+        sb.AppendLine("Prepared by `agentic-tooling prepare-evals` in `codebeltnet/agentic`. Nothing in this package was executed. `execution-profile.json` selects the user-chosen Eval Runner, runner-native model, and limits; the external Eval Orchestrator follows the selected descriptor's `delegation.dispatch_owner`, using either orchestrator-owned native workers or runner-owned native transports, then grades and generates the report.");
         sb.AppendLine();
         sb.AppendLine($"Execution selection: runner={selection.Runner}; model={selection.Model}; timeout_seconds={timeoutSeconds}; concurrency={effectiveConcurrency.Value}; concurrency_source={effectiveConcurrency.Source}.");
         sb.AppendLine();
@@ -2123,11 +2067,11 @@ internal static partial class EvalPreparationCommand
             executionAllowanceSeconds, executionBatches, requestedConcurrency, maxScriptedUserTurns,
             timeoutSeconds, runnerGraceSeconds, runnerGraceSeconds));
         sb.AppendLine();
-        sb.AppendLine($"1. Read `execution-profile.json` and the selected runner descriptor. If `runner` or `model` is missing or unsupported, fail clearly instead of guessing. For `delegation.dispatch_owner=runner`, invoke {Path.Combine(toolsDir, "invoke-runner-owned-arms.ps1")} exactly once with the caller shell/tool timeout set to at least the package-computed Phase 1 allowance. It performs all preflight, native dispatch, concurrency, terminal registration, timeout handling, and raw-evidence freezing. For `delegation.dispatch_owner=orchestrator`, use only the descriptor-declared native worker mechanism, then invoke {Path.Combine(toolsDir, "freeze-execution-evidence.ps1")} after every arm is terminal.");
+        sb.AppendLine($"1. Read `execution-profile.json` and the selected runner descriptor. If `runner` or `model` is missing or unsupported, fail clearly instead of guessing. For `delegation.dispatch_owner=runner`, invoke {cli} `fanout --iteration` exactly once with the caller shell/tool timeout set to at least the package-computed Phase 1 allowance. It performs all preflight, native dispatch, concurrency, terminal registration, timeout handling, and raw-evidence freezing. For `delegation.dispatch_owner=orchestrator`, use only the descriptor-declared native worker mechanism, then invoke {cli} `freeze --iteration` after every arm is terminal.");
         sb.AppendLine("2. A caller/tool timeout or interrupted conversation does not authorize rerunning Phase 1. Do not execute an arm in the parent context, create a second worker for a runner-owned arm, expose grading material during execution, or author/repair raw evidence. If Phase 1 reports incompatible or Phase 1/freezing fails, stop: the evaluation is incomplete and a fresh package/code fix is required. Never patch package-local runner code, delete orchestration state, delete execution results, delete or replace `execution-freeze.json`, rerun Phase 1, or manually broaden a capability check.");
-        sb.AppendLine($"3. After the freeze succeeds, invoke {Path.Combine(toolsDir, "bridge-manifest-results.ps1")} with `-RequireComplete -RequireParallelDispatch` and add `-RequireNativeDelegation` when the selected descriptor has `dispatch_owner=runner`. Only after that deterministic bridge succeeds, give the grading key to the Grader. The Grader writes only the package-root `grading.json` grading-only artifact. It must not modify execution results, canonical non-grading fields, hashes, paths, telemetry, or orchestration state.");
-        sb.AppendLine($"4. To display the authoritative grading skeleton, invoke {Path.Combine(toolsDir, "validate-eval-grading.ps1")} with `-ShowSkeleton`. After writing `grading.json`, invoke the same helper with `-IterationDirectory \"{iterationDirectory}\" -GradingPath \"grading.json\"` before finalization. Grading validation is retryable; finalization is not. Correct and rerun validation until it succeeds.");
-        sb.AppendLine($"5. Invoke {Path.Combine(toolsDir, "finalize-eval-package.ps1")} exactly once, only after grading validation succeeds. It invokes the deterministic apply-eval-grading boundary, validates the frozen evidence, idempotent bridge, complete grading, and report outputs. Return only its machine-readable summary.");
+        sb.AppendLine($"3. After the freeze succeeds, invoke {cli} `bridge --iteration` with `--require-complete --require-parallel-dispatch` and add `--require-native-delegation` when the selected descriptor has `dispatch_owner=runner`. Only after that deterministic bridge succeeds, give the grading key to the Grader. The Grader writes only the package-root `grading.json` grading-only artifact. It must not modify execution results, canonical non-grading fields, hashes, paths, telemetry, or orchestration state.");
+        sb.AppendLine($"4. To display the authoritative grading skeleton, invoke {cli} `grading skeleton`. After writing `grading.json`, invoke {cli} `grading validate --iteration \"{iterationDirectory}\" --grading grading.json` before finalization. Grading validation is retryable; finalization is not. Correct and rerun validation until it succeeds.");
+        sb.AppendLine($"5. Invoke {cli} `finalize --iteration` exactly once, only after grading validation succeeds. It applies grading through the deterministic grading boundary, validates the frozen evidence, idempotent bridge, complete grading, and report outputs. Return only its machine-readable summary.");
         sb.AppendLine();
         sb.AppendLine("`RUN-THIS.prompt.md` is the external Eval Orchestrator handoff. It never executes an eval arm in its own model context. Same-session scripted interactions are allowed only when the selected runner proves that capability; paired runs receive identical deterministic turns. The package is complete only when the finalizer exits successfully.");
         sb.AppendLine();
@@ -2256,45 +2200,6 @@ internal static partial class EvalPreparationCommand
             .Where(name => Directory.Exists(Path.Combine(repoRoot, "skills", name)))
             .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
             .ToList();
-    }
-
-    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunPwshProbeAsync(
-        IReadOnlyList<string> args,
-        string workingDir,
-        IReadOnlyDictionary<string, string> env,
-        TimeSpan timeout,
-        CancellationToken cancellationToken)
-    {
-        var pwsh = EvalProbeEnvironment.ResolveExternalCommand("pwsh")?.FileName ?? "pwsh";
-        var stdout = new StringBuilder();
-        var stderr = new StringBuilder();
-        var gate = new Lock();
-        var outcome = await ChildProcess.RunAsync(
-            new ChildProcessRequest(pwsh, args, workingDir, env, timeout, ClearEnvironment: true),
-            (line, isErr) => { lock (gate) (isErr ? stderr : stdout).AppendLine(line); },
-            null,
-            cancellationToken).ConfigureAwait(false);
-        if (outcome.Cancelled) throw new OperationCanceledException(cancellationToken);
-        return (outcome.TimedOut ? 124 : outcome.ExitCode ?? 1, stdout.ToString(), stderr.ToString());
-    }
-
-    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunPwshHelperAsync(
-        IReadOnlyList<string> args,
-        string workingDir,
-        TimeSpan timeout,
-        CancellationToken cancellationToken)
-    {
-        var pwsh = EvalProbeEnvironment.ResolveExternalCommand("pwsh")?.FileName ?? "pwsh";
-        var stdout = new StringBuilder();
-        var stderr = new StringBuilder();
-        var gate = new Lock();
-        var outcome = await ChildProcess.RunAsync(
-            new ChildProcessRequest(pwsh, args, workingDir, Environment: null, Timeout: timeout),
-            (line, isErr) => { lock (gate) (isErr ? stderr : stdout).AppendLine(line); },
-            null,
-            cancellationToken).ConfigureAwait(false);
-        if (outcome.Cancelled) throw new OperationCanceledException(cancellationToken);
-        return (outcome.TimedOut ? 124 : outcome.ExitCode ?? 1, stdout.ToString(), stderr.ToString());
     }
 
     private static string FormatIsolationReport(JsonObject? isolation)

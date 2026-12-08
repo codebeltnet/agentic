@@ -18,11 +18,6 @@ internal sealed record PackageRunnerIdentity(
 /// </summary>
 internal static class PackageIntegrity
 {
-    /// <summary>The PowerShell host that launched the CLI, so a descriptor probe uses the same PowerShell 7.</summary>
-    public const string PowerShellPathVariable = "AGENTIC_EVAL_RUNNER_PWSH";
-
-    private const int DescriptorTimeoutSeconds = 30;
-
     public static PackageTreeIntegrity AssertRunnerToolsIntegrity(string iterationDirectory, JsonObject manifest)
     {
         var declared = manifest["runner_tools_integrity"] as JsonObject;
@@ -99,40 +94,38 @@ internal static class PackageIntegrity
         var runnerTools = ResolveRunnerToolsDirectory(iterationDirectory, manifest);
         var resolution = RunnerResolver.Resolve(profile.Runner, runnerTools);
         var runnerPath = EvalPaths.ResolveContainedPath(runnerTools, JsonText(resolution["path"]), "resolved runner path", "File");
-        var descriptor = await DescribeAsync(profile.Runner, runnerPath, runnerTools, cancellationToken).ConfigureAwait(false);
+        var descriptor = await DescribeAsync(profile.Runner, cancellationToken).ConfigureAwait(false);
         return new PackageRunnerIdentity(profile.Runner, profile, manifestRunner, runnerTools, runnerPath, resolution, descriptor);
     }
 
-    /// <summary>Runs the runner's model-free <c>describe</c> command and proves the descriptor names that runner.</summary>
-    public static async Task<JsonObject> DescribeAsync(string runnerName, string runnerPath, string runnerToolsDirectory, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Runs the runner's model-free <c>describe</c> command and proves the descriptor names that runner. Every runner is
+    /// native and answers in process: the package-local eval runner that performs this check is the code that hosts it.
+    /// </summary>
+    public static async Task<JsonObject> DescribeAsync(string runnerName, CancellationToken cancellationToken = default)
     {
-        var result = await RunnerEnvironment.InvokeProcessAsync(
-            ResolvePowerShell(),
-            ["-NoProfile", "-NonInteractive", "-File", runnerPath, "describe"],
-            runnerToolsDirectory,
-            ProbeEnvironment.CreateProbeEnvironment(),
-            timeoutSeconds: DescriptorTimeoutSeconds,
-            ownWindowsProcessTree: true,
-            utf8Output: true,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (result.TimedOut)
-        {
-            throw new InvalidOperationException($"Package-local runner '{runnerName}' descriptor exceeded the {DescriptorTimeoutSeconds}-second model-free probe timeout.");
-        }
-
-        if (result.ExitCode != 0)
-        {
-            throw new InvalidOperationException($"Package-local runner '{runnerName}' descriptor failed: {result.Stdout} {result.Stderr}");
-        }
-
-        JsonObject descriptor;
+        var native = NativeEvalRunners.Find(runnerName)
+            ?? throw new InvalidOperationException($"Selected Eval Runner '{runnerName}' is unavailable in this package.");
+        JsonObject described;
         try
         {
-            descriptor = JsonNode.Parse(result.Stdout) as JsonObject
-                ?? throw new InvalidOperationException("The descriptor is not a JSON object.");
+            described = await native.DescribeAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new InvalidOperationException($"Package-local runner '{runnerName}' descriptor failed: {ex.Message}", ex);
+        }
+
+        return ValidateDescriptor(runnerName, described);
+    }
+
+    private static JsonObject ValidateDescriptor(string runnerName, JsonObject descriptor)
+    {
+        try
+        {
             RunnerContracts.AssertRunnerDescriptor(descriptor);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or System.Text.Json.JsonException)
+        catch (InvalidOperationException ex)
         {
             throw new InvalidOperationException($"Package-local runner '{runnerName}' returned an invalid descriptor: {ex.Message}", ex);
         }
@@ -144,12 +137,6 @@ internal static class PackageIntegrity
         }
 
         return descriptor;
-    }
-
-    internal static string ResolvePowerShell()
-    {
-        var host = Environment.GetEnvironmentVariable(PowerShellPathVariable);
-        return !string.IsNullOrWhiteSpace(host) && File.Exists(host) ? host : RunnerEnvironment.ResolvePowerShellPath();
     }
 
     /// <summary>The text of a JSON value the way the PowerShell protocol reads it: strings as-is, other values as JSON, null as empty.</summary>

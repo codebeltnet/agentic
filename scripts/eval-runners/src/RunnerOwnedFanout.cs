@@ -93,14 +93,13 @@ internal static class RunnerOwnedFanout
 
             var progressPath = Path.Combine(ResolveProgressDirectory(iteration), "phase1-progress.jsonl");
             Directory.CreateDirectory(Path.GetDirectoryName(progressPath)!);
-            var powerShell = ResolvePowerShell();
             var records = EvalManifestPaths.GetRunRecords(iteration, manifest);
             progress.Progress($"preflight started for {records.Count} arms");
             var incompatibleCount = 0;
             foreach (var record in records)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var preflight = InvokePreflight(identity, powerShell, record, progressPath, cancellationToken);
+                var preflight = InvokePreflight(identity, record, progressPath, cancellationToken);
                 var preflightSummary = PreflightSummary.CreateWorkerSummary(record, preflight, identity.Descriptor);
                 preflights.Add(preflightSummary);
                 if (JsonText(preflightSummary["status"]) != "compatible")
@@ -145,7 +144,7 @@ internal static class RunnerOwnedFanout
 
                     var budget = GetChildBudget(record.RunManifestPath, identity.Profile.TimeoutSeconds, identity.Runner);
                     var stderrPath = Path.Combine(Path.GetDirectoryName(progressPath)!, $"{workerId}.stderr");
-                    var child = StartChild(identity, powerShell, record, "execute", resultPath, stderrPath,
+                    var child = StartChild(identity, record, "execute", resultPath, stderrPath,
                         progressPath, budget.TimeoutSeconds, budget.TurnCount);
                     running.Add(child);
                     EvalOrchestration.RegisterRunnerAccepted(state, workerId);
@@ -250,14 +249,14 @@ internal static class RunnerOwnedFanout
     }
 
     private static PreflightSummary.PreflightInvocation InvokePreflight(
-        PackageRunnerIdentity identity, string powerShell, ManifestRunRecord record, string progressPath, CancellationToken cancellationToken)
+        PackageRunnerIdentity identity, ManifestRunRecord record, string progressPath, CancellationToken cancellationToken)
     {
         var prefix = Path.Combine(Path.GetTempPath(), $"agentic-runner-preflight-{Guid.NewGuid():N}");
         var stdout = prefix + ".stdout";
         var stderr = prefix + ".stderr";
         try
         {
-            using var child = StartChild(identity, powerShell, record, "preflight", stdout, stderr,
+            using var child = StartChild(identity, record, "preflight", stdout, stderr,
                 progressPath, EvalSchemas.PreflightTimeoutSeconds);
             _ = RunnerChildProcess.WaitAny([child], cancellationToken: cancellationToken);
             var exitCode = child.Complete();
@@ -290,10 +289,11 @@ internal static class RunnerOwnedFanout
     }
 
     private static RunnerChildProcess StartChild(
-        PackageRunnerIdentity identity, string powerShell, ManifestRunRecord record, string command,
+        PackageRunnerIdentity identity, ManifestRunRecord record, string command,
         string stdout, string stderr, string progressPath, int timeout, int? turns = null) =>
-        RunnerChildProcess.Start(powerShell,
-            ["-NoProfile", "-File", identity.RunnerPath, command, "-Run", record.RunManifestPath, "-Profile", identity.Profile.Path],
+        RunnerChildProcess.Start(
+            DotnetHost.Resolve(),
+            [identity.RunnerPath, "runner", identity.Runner, command, "--run", record.RunManifestPath, "--profile", identity.Profile.Path],
             Path.GetDirectoryName(record.RunManifestPath)!, stdout, stderr, timeout,
             identity.Runner, EvalOrchestration.WorkerId(record), record.EvalId, record.Configuration,
             command == "execute" ? "runner-cli" : "preflight", turns, progressPath, enableModelProgress: true,

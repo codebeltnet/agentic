@@ -47,9 +47,8 @@ internal static class NativeResultRecorder
         var native = EvalPaths.ReadJsonNode(EvalPaths.ResolveContainedPath(
             iteration, Path.GetRelativePath(iteration, nativePath).Replace('\\', '/'), "Native worker result input", "File")).AsObject();
         var (started, finished, duration) = ValidateEnvelope(native, run);
-        var resolution = RunnerResolver.Resolve(profile.Runner, toolsRoot);
-        var runnerPath = EvalPaths.ResolveContainedPath(toolsRoot, JsonText(resolution["path"]), "resolved runner path", "File");
-        var descriptor = await DescribeAsync(profile.Runner, runnerPath, toolsRoot).ConfigureAwait(false);
+        _ = RunnerResolver.Resolve(profile.Runner, toolsRoot);
+        var descriptor = await DescribeAsync(profile.Runner).ConfigureAwait(false);
         var result = BuildResult(native, descriptor, profile, run, started, finished, duration);
 
         RunnerContracts.AssertPhaseOneEvidenceWritable(run);

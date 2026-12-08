@@ -6,7 +6,7 @@ namespace Agentic.Evals;
 /// </summary>
 internal static class EvalSchemas
 {
-    public const string Package = "codebeltnet/agentic/eval-package/2";
+    public const string Package = "codebeltnet/agentic/eval-package/3";
     public const string Metadata = "codebeltnet/agentic/eval-metadata/2";
     public const string PortableResult = "codebeltnet/agentic/eval-result/2";
     public const string Run = "codebeltnet/agentic/eval-run/1";
