@@ -7,8 +7,6 @@ using Xunit;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>git-remote-pr execution: create, no-op, stale head and refresh, and the command-line contract.</summary>
-/// <remarks>The command-line case's 3-second prepare timeout covers the Git commands before the slow GitHub child starts.</remarks>
-[Collection(ProcessTimingCollection.Name)]
 public class GitRemotePrExecutionTest : Test
 {
     public GitRemotePrExecutionTest(ITestOutputHelper output) : base(output)
@@ -41,7 +39,7 @@ public class GitRemotePrExecutionTest : Test
     }
 
     [Fact]
-    public async Task CommandLine_ShouldKeepStreamsProgressOverlapRefusalAndTimeout()
+    public async Task CommandLine_ShouldKeepStreamsProgressOverlapAndRefusal()
     {
         using var f = await GitRemotePrFixture.CreateAsync();
         var progressFile = Path.Combine(f.Root, "progress.json");
@@ -104,21 +102,32 @@ public class GitRemotePrExecutionTest : Test
             var bad = await f.RunAsync(arguments);
             Assert.True(bad.Code == 1 && bad.Stdout.StartsWith("ERROR: ") && bad.Stderr.Length > 0, $"'{string.Join(' ', arguments)}' fails on both streams");
         }
+    }
 
-        f.Mark("slow");
-        var slowProgress = Path.Combine(f.Root, "slow.json");
-        var clock = Stopwatch.StartNew();
-        var slow = await f.RunAsync("prepare", "--output-directory", Path.Combine(f.Root, "slow"), "--timeout-seconds", "3", "--heartbeat-seconds", "1", "--progress-file", slowProgress);
-        Assert.True(slow.Code == 1 && slow.Stdout.Contains("timed out after 3 seconds") && clock.Elapsed < TimeSpan.FromSeconds(20), $"a timeout is a failure: {slow.Stdout}");
-        Assert.True(slow.Stderr.Contains("[HEARTBEAT]") && slow.Stderr.TrimEnd().Split('\n')[^1].StartsWith("[FAILED]"), "a silent child still produces heartbeats");
-        Assert.True(JsonNode.Parse(File.ReadAllText(slowProgress))!.AsObject().Text("state") == "failed", "a timeout ends the progress file");
-        var child = int.Parse(File.ReadAllText(Path.Combine(f.State, "slow-pid")));
-        var gone = false;
-        for (var attempt = 0; attempt < 40 && !gone; attempt++)
+    /// <summary>The prepare timeout of the command line.</summary>
+    /// <remarks>Its 3-second timeout covers the Git commands before the slow GitHub child starts, so it runs alone.</remarks>
+    [Collection(ProcessTimingCollection.Name)]
+    public sealed class PrepareTimeout(ITestOutputHelper output) : Test(output)
+    {
+        [Fact]
+        public async Task CommandLine_ShouldFailATimedOutPrepareAndStopItsChild()
         {
-            try { using var process = Process.GetProcessById(child); gone = process.HasExited; } catch (ArgumentException) { gone = true; }
-            if (!gone) await Task.Delay(50, TestContext.Current.CancellationToken);
+            using var f = await GitRemotePrFixture.CreateAsync();
+            f.Mark("slow");
+            var slowProgress = Path.Combine(f.Root, "slow.json");
+            var clock = Stopwatch.StartNew();
+            var slow = await f.RunAsync("prepare", "--output-directory", Path.Combine(f.Root, "slow"), "--timeout-seconds", "3", "--heartbeat-seconds", "1", "--progress-file", slowProgress);
+            Assert.True(slow.Code == 1 && slow.Stdout.Contains("timed out after 3 seconds") && clock.Elapsed < TimeSpan.FromSeconds(20), $"a timeout is a failure: {slow.Stdout}");
+            Assert.True(slow.Stderr.Contains("[HEARTBEAT]") && slow.Stderr.TrimEnd().Split('\n')[^1].StartsWith("[FAILED]"), "a silent child still produces heartbeats");
+            Assert.True(JsonNode.Parse(File.ReadAllText(slowProgress))!.AsObject().Text("state") == "failed", "a timeout ends the progress file");
+            var child = int.Parse(File.ReadAllText(Path.Combine(f.State, "slow-pid")));
+            var gone = false;
+            for (var attempt = 0; attempt < 40 && !gone; attempt++)
+            {
+                try { using var process = Process.GetProcessById(child); gone = process.HasExited; } catch (ArgumentException) { gone = true; }
+                if (!gone) await Task.Delay(50, TestContext.Current.CancellationToken);
+            }
+            Assert.True(gone, "a timeout stops the child process");
         }
-        Assert.True(gone, "a timeout stops the child process");
     }
 }
