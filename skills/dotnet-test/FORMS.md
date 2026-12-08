@@ -1,6 +1,6 @@
 # .NET Test Input Form
 
-This form is a fallback for genuine ambiguity, not an intake step. `scripts/inspect-dotnet-tests.ps1` already answers every field below from the repository, so in the normal case you run it, resolve the fields from its JSON, and never open this file. The mapping from inspector output to field is in `SKILL.md` Step 1.
+This form is a fallback for genuine ambiguity, not an intake step. The inspector (`scripts/dotnet-test.cs inspect`) already answers every field below from the repository, so in the normal case you run it, resolve the fields from its JSON, and never open this file. The mapping from inspector output to field is in `SKILL.md` Step 1.
 
 Ask a field only when the inspector's evidence leaves it genuinely open. When that happens, ask that one field on its own, say what made it ambiguous, and keep the resolved fields silent — re-asking something the JSON already stated reads as if the inspection never ran.
 
