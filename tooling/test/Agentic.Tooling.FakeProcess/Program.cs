@@ -7,6 +7,7 @@ using System.Diagnostics;
 //   --spawn-sleeper <ms> (detached grandchild that sleeps)
 //   --spawn-sleeper-pid <path> <ms> (grandchild that records its PID, inherits stdio pipes and sleeps)
 //   --spawn-stream-holder <dir> (grandchild that writes stdout/stderr and holds pipes while directory exists)
+//   --echo-stdin (copies standard input to stdout, as UTF-8, until end of input)
 //   --exit <code>
 var exitCode = 0;
 for (var i = 0; i < args.Length; i++)
@@ -99,6 +100,14 @@ for (var i = 0; i < args.Length; i++)
                 Thread.Sleep(10);
             }
             i++;
+            break;
+        case "--echo-stdin":
+            using (var input = new StreamReader(Console.OpenStandardInput(), new System.Text.UTF8Encoding(false)))
+            using (var output = new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false)))
+            {
+                output.Write(input.ReadToEnd());
+            }
+
             break;
         case "--exit":
             exitCode = int.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
