@@ -286,9 +286,9 @@ internal sealed class FeedServer : IAsyncDisposable
                 {
                 }
 
+                var (status, body, wait) = Routes.TryGetValue(path, out var route) ? route : (404, "not found", 0);
                 try
                 {
-                    var (status, body, wait) = Routes.TryGetValue(path, out var route) ? route : (404, "not found", 0);
                     if (wait > 0)
                     {
                         await Task.Delay(wait, stop.Token);
@@ -298,16 +298,18 @@ internal sealed class FeedServer : IAsyncDisposable
                     {
                         await Volatile.Read(ref released).Task.WaitAsync(stop.Token);
                     }
-
-                    var bytes = Encoding.UTF8.GetBytes(body);
-                    var head = $"HTTP/1.1 {status} {(status == 200 ? "OK" : status == 404 ? "Not Found" : "Error")}\r\nContent-Type: application/json\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n";
-                    await stream.WriteAsync(Encoding.ASCII.GetBytes(head), stop.Token);
-                    await stream.WriteAsync(bytes, stop.Token);
                 }
                 finally
                 {
+                    // Leave the count before answering: a client that has its response may start its next read at once, and
+                    // counting the answered read until its socket closes would report more reads at once than the client ran.
                     Interlocked.Decrement(ref active);
                 }
+
+                var bytes = Encoding.UTF8.GetBytes(body);
+                var head = $"HTTP/1.1 {status} {(status == 200 ? "OK" : status == 404 ? "Not Found" : "Error")}\r\nContent-Type: application/json\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n";
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(head), stop.Token);
+                await stream.WriteAsync(bytes, stop.Token);
             }
             catch (Exception exception) when (exception is IOException or OperationCanceledException or ObjectDisposedException or SocketException)
             {
