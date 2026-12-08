@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Agentic.Tooling.Execution;
 using Codebelt.Extensions.Xunit;
 using Xunit;
 
@@ -776,9 +777,12 @@ public sealed class WorkPacketsTest(ITestOutputHelper output) : Test(output)
         Assert.NotEqual(repository, Resolve("repair", true, true));
         Assert.StartsWith(Path.Combine(_temp.Path, ".bot", "dotnet-docfx-digest"), repository, StringComparison.Ordinal);
 
+        // Outside the repository the ledger lives under a per-user root, never a directory other accounts can predict.
         var tempPath = Resolve("repair", false, false);
+        var privateRoot = DocfxWorkPackets.PrivateLedgerRoot();
+        Assert.Equal(Path.Combine(Path.GetTempPath(), "dotnet-docfx-digest-" + PrivateCacheDirectory.CurrentUserTag()), privateRoot);
         Assert.StartsWith(
-            Path.Combine(Path.GetTempPath(), "dotnet-docfx-digest", Path.GetFileName(_temp.Path) + "-"),
+            Path.Combine(privateRoot, Path.GetFileName(_temp.Path) + "-"),
             tempPath,
             StringComparison.OrdinalIgnoreCase);
     }

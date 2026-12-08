@@ -6,6 +6,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Agentic.Tooling.Execution;
 using static DocfxBehavioralEvidence;
 using static DocfxConfigLayout;
 
@@ -90,9 +91,14 @@ internal static class DocfxWorkPackets
 
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(repoRoot));
         var rootKey = OperatingSystem.IsWindows() ? root.ToUpperInvariant() : root;
-        return Path.Combine(Path.GetTempPath(), "dotnet-docfx-digest",
+        return Path.Combine(PrivateLedgerRoot(),
             $"{Path.GetFileName(root)}-{ShortHash(rootKey, 12)}", session, "ledger.json");
     }
+
+    // Recorded reviews are trusted by the final gate, so a ledger outside the repository lives under a per-user
+    // directory that the caller verifies is private (owner, ACL or mode, no link) before the ledger is used.
+    // Another account can neither predict that directory nor write into it.
+    public static string PrivateLedgerRoot() => PrivateCacheDirectory.GetUserScopedTempDirectory("dotnet-docfx-digest");
 
     public static string Revision(BehavioralInventoryItem item) =>
         ShortHash(string.Join('\n', item.File, item.SourceSha256, item.ClaimSha256, item.DependencySha256, item.RecipeSha256,

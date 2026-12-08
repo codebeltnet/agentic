@@ -11,6 +11,7 @@ using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Agentic.Tooling.Execution;
 using static DocfxMarkdownParser;
 using static DocfxCliReport;
 using static DocfxSampleValidation;
@@ -1744,6 +1745,14 @@ internal static class DocfxValidator
         // Session state may live in the repository only where git already ignores an existing .bot directory.
         var useBotDirectory = Directory.Exists(Path.Combine(repoRoot, ".bot")) &&
             processRunner.Run("git", "check-ignore -q .bot/dotnet-docfx-digest/ledger.json", repoRoot, permission: ProcessPermission.Git).ExitCode == 0;
+        if (!useBotDirectory)
+        {
+            // Throws when the directory fails ownership, ACL or link checks, so a planted directory is refused, not used.
+            PrivateCacheDirectory.EnsurePrivateDirectoryAsync(
+                DocfxWorkPackets.PrivateLedgerRoot(), "dotnet-docfx-digest behavioral ledger directory", CancellationToken.None)
+                .GetAwaiter().GetResult();
+        }
+
         var path = DocfxWorkPackets.ResolveAutoLedgerPath(options, repoRoot, docfxPath, scope, useBotDirectory);
         if (automatic || options.BehavioralLedgerPath == DocfxWorkPackets.AutoLedger)
         {
