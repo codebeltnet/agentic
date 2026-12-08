@@ -122,8 +122,10 @@ internal static class RunActionProcesses
         var cancelled = killed && cancellationToken.IsCancellationRequested;
 
         var incompleteDrain = !DrainPumps(stdoutPump, stderrPump, drainTimeout);
+        string? drainState = null;
         if (incompleteDrain)
         {
+            drainState = DescribeDrain(stdoutPump, stderrPump, process.QueryAccounting().ActiveProcesses > 0);
             process.StopOwnedProcesses(5000);
             _ = DrainPumps(stdoutPump, stderrPump, TimeSpan.FromSeconds(1));
         }
@@ -148,7 +150,7 @@ internal static class RunActionProcesses
         }
 
         var rawExitCode = killed ? (timedOut ? 124 : 130) : process.ExitCode;
-        return FinalizeResult(rawExitCode, stdoutPump, stderrPump, timedOut, cancelled, lingering, incompleteDrain, onLine);
+        return FinalizeResult(rawExitCode, stdoutPump, stderrPump, timedOut, cancelled, lingering, incompleteDrain, onLine, drainState);
     }
 
     private static RunActionProcessResult RunOwnedUnix(
@@ -209,8 +211,10 @@ internal static class RunActionProcesses
         var cancelled = killed && cancellationToken.IsCancellationRequested;
 
         var incompleteDrain = !DrainPumps(stdoutPump, stderrPump, drainTimeout);
+        string? drainState = null;
         if (incompleteDrain)
         {
+            drainState = DescribeDrain(stdoutPump, stderrPump, isolatedProcessGroup ? PosixKill(-pgid, 0) == 0 : null);
             StopUnix();
             _ = DrainPumps(stdoutPump, stderrPump, TimeSpan.FromSeconds(1));
         }
@@ -234,7 +238,7 @@ internal static class RunActionProcesses
         }
 
         var rawExitCode = killed ? (timedOut ? 124 : 130) : root.ExitCode;
-        return FinalizeResult(rawExitCode, stdoutPump, stderrPump, timedOut, cancelled, lingering, incompleteDrain, onLine);
+        return FinalizeResult(rawExitCode, stdoutPump, stderrPump, timedOut, cancelled, lingering, incompleteDrain, onLine, drainState);
     }
 
     private static RunActionProcessResult FinalizeResult(
@@ -245,7 +249,8 @@ internal static class RunActionProcesses
         bool cancelled,
         bool lingering,
         bool incompleteDrain,
-        Action<string, bool>? onLine)
+        Action<string, bool>? onLine,
+        string? drainState = null)
     {
         var stdout = stdoutPump.IsCompletedSuccessfully ? stdoutPump.Result : string.Empty;
         var stderr = stderrPump.IsCompletedSuccessfully ? stderrPump.Result : string.Empty;
@@ -265,7 +270,7 @@ internal static class RunActionProcesses
                 : incompleteDrain && lingering
                     ? "Child process left unclosed stdio pipes and surviving descendants after exit; owned process tree terminated."
                     : incompleteDrain
-                        ? "Child process left unclosed stdio pipes after exit (pipe drain timed out); owned process tree terminated."
+                        ? $"Child process left unclosed stdio pipes after exit (pipe drain timed out{(drainState is null ? string.Empty : "; " + drainState)}); owned process tree terminated."
                         : "Child process left surviving descendants after exit; owned process tree terminated.";
             if (readFailure is null)
             {
@@ -319,16 +324,22 @@ internal static class RunActionProcesses
         return completion.Task;
     }
 
-    private static bool DrainPumps(Task<string> stdoutPump, Task<string> stderrPump, TimeSpan timeout)
+    // Which pipe was still open, and whether anything the child started was still running, when the drain window ended.
+    private static string DescribeDrain(Task stdoutPump, Task stderrPump, bool? ownedProcessesRunning) =>
+        $"stdout {(stdoutPump.IsCompleted ? "closed" : "open")}, stderr {(stderrPump.IsCompleted ? "closed" : "open")}"
+        + (ownedProcessesRunning is { } running ? (running ? ", owned processes still running" : ", no owned process running") : string.Empty);
+
+    // Task.WaitAll wakes as soon as the pump threads finish. A Task.WhenAll promise over these asynchronously completing
+    // sources needs a thread-pool thread to complete, so a starved pool would report closed pipes as a drain timeout.
+    internal static bool DrainPumps(Task<string> stdoutPump, Task<string> stderrPump, TimeSpan timeout)
     {
-        var all = Task.WhenAll(stdoutPump, stderrPump);
         try
         {
-            return all.Wait(timeout);
+            return Task.WaitAll([stdoutPump, stderrPump], timeout);
         }
         catch (AggregateException)
         {
-            return all.IsCompleted;
+            return stdoutPump.IsCompleted && stderrPump.IsCompleted;
         }
     }
 
