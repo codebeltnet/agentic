@@ -357,7 +357,7 @@ internal static class PrivateCacheDirectory
     [SupportedOSPlatform("windows")]
     private static bool TestPrivateWindowsAcl(string path, bool isDirectory)
     {
-        var trusted = GetWindowsTrustedSids(out var currentOwner);
+        var trusted = GetWindowsTrustedSids(out _);
         const long writeMask =
             (long)(FileSystemRights.WriteData |
                    FileSystemRights.AppendData |
@@ -373,7 +373,10 @@ internal static class PrivateCacheDirectory
             ? new DirectoryInfo(path).GetAccessControl()
             : new FileInfo(path).GetAccessControl();
         var owner = acl.GetOwner(typeof(SecurityIdentifier))?.Value;
-        if (!string.Equals(owner, currentOwner, StringComparison.OrdinalIgnoreCase)) return false;
+        // An elevated administrator token gives new objects BUILTIN\Administrators as their owner, not the user. Only an
+        // account that holds that group (or SYSTEM) can create such an object, and both are already trusted below, so
+        // another unprivileged account still cannot plant or own the path.
+        if (owner is null || !trusted.Contains(owner)) return false;
 
         foreach (FileSystemAccessRule rule in acl.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier)))
         {
