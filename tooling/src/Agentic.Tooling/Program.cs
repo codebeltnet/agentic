@@ -31,6 +31,7 @@ internal static class Program
           agentic-tooling eval-models [--repository-root <dir>] [--runner <claude|codex|opencode>] [--catalog-path <file>] [--require-model <id>] [--refresh] [observability]
           agentic-tooling prepare-evals [--repository-root <dir>] [--working-directory <dir>] (--skill <name> | --changed | --collect-results <dir>) [options] [observability]
           agentic-tooling eval-stage-prerequisites [--repository-root <dir>] --run-root <dir> --candidate-name <name> --requirements-json <json> [observability]
+          agentic-tooling csrun-integration [--repository-root <dir>] (--engine-path <csrun.ps1> | --docker) [observability]
 
         [observability] is [--progress-file <file>] [--quiet] [--no-heartbeat]. These commands report [START], heartbeats and a
                     terminal line on stderr, and keep an atomic progress snapshot for hosts that buffer stderr, by default at
@@ -61,6 +62,12 @@ internal static class Program
                     Item file: { "schema": "codebeltnet/agentic/parallel-items/1",
                                  "items": [ { "name": "x", "workingDirectory": "dir", "environment": { }, "steps": [ ] } ] }
                     Exit 0 only when every item passed; 1 when one failed or timed out; 2 for an invalid item file.
+        csrun-integration
+                    Optional maintainer integration for dotnet-csrun: runs the focused fixtures through a trusted local csrun.ps1
+                    engine (--engine-path) or the codebeltnet/csrun:10 and :11 images (--docker), one case at a time, and keeps
+                    manifests, generated blocks, stdout, stderr and identities under a new OS temp directory, whose path is the
+                    only stdout. Positive cases run the generated copy/paste block in a fresh pwsh process. Nothing is downloaded.
+                    The deterministic checks are the Csrun* tests of tooling/test/Agentic.Tooling.Tests.
         """;
 
     public static async Task<int> Main(string[] args)
@@ -93,6 +100,7 @@ internal static class Program
                 "eval-models" => await EvalModelsAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "prepare-evals" => await PrepareEvalsAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "eval-stage-prerequisites" => await EvalStagePrerequisitesAsync(args[1..], cancellation.Token).ConfigureAwait(false),
+                "csrun-integration" => await CsrunIntegrationAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "--help" or "-h" or null => Help(0),
                 _ => Help(2),
             };
@@ -223,6 +231,24 @@ internal static class Program
         var progress = CommandProgress(arguments, "validate-repository");
         arguments.EnsureConsumed();
         return RepositoryValidation.RunAsync(root, suite, reference, Console.Out, Console.Error, cancellationToken, progress);
+    }
+
+    private static async Task<int> CsrunIntegrationAsync(string[] args, CancellationToken cancellationToken)
+    {
+        var arguments = new ArgumentReader(args);
+        var root = arguments.RepositoryRoot();
+        var enginePath = arguments.Optional("--engine-path");
+        var docker = arguments.Flag("--docker");
+        var progress = CommandProgress(arguments, "csrun-integration");
+        arguments.EnsureConsumed();
+        try
+        {
+            return await CsrunIntegrationCommand.RunAsync(root, enginePath, docker, Console.Out, Console.Error, progress, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            progress.EndIfUnfinished(cancellationToken);
+        }
     }
 
     private static Task<int> ValidateAgentSmithAsync(string[] args, CancellationToken cancellationToken)

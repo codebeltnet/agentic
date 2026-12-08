@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using Agentic.Evals;
 
 namespace Agentic.Tooling.Execution;
@@ -10,7 +11,8 @@ internal sealed record ChildProcessRequest(
     string WorkingDirectory,
     IReadOnlyDictionary<string, string>? Environment = null,
     TimeSpan? Timeout = null,
-    bool ClearEnvironment = false);
+    bool ClearEnvironment = false,
+    string? StandardInput = null); // Written as UTF-8 and then closed; null closes standard input at once.
 
 /// <summary>Resource accounting for the whole process tree, where the platform provides it.</summary>
 internal sealed record ChildProcessAccounting(double PeakCommitMiB, long TotalProcesses, long ActiveProcesses, double CpuSeconds);
@@ -54,6 +56,7 @@ internal static class ChildProcess
             FileName = ExecutableResolver.Resolve(request.FileName),
             WorkingDirectory = request.WorkingDirectory,
             RedirectStandardInput = true,
+            StandardInputEncoding = request.StandardInput is null ? null : new UTF8Encoding(false),
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -81,19 +84,19 @@ internal static class ChildProcess
         }
 
         return OperatingSystem.IsWindows()
-            ? await RunOwnedAsync(startInfo, onLine, onStarted, timeout.Token, cancellationToken).ConfigureAwait(false)
-            : await RunPortableAsync(startInfo, onLine, onStarted, timeout.Token, cancellationToken).ConfigureAwait(false);
+            ? await RunOwnedAsync(startInfo, request.StandardInput, onLine, onStarted, timeout.Token, cancellationToken).ConfigureAwait(false)
+            : await RunPortableAsync(startInfo, request.StandardInput, onLine, onStarted, timeout.Token, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<ChildProcessOutcome> RunOwnedAsync(
-        ProcessStartInfo startInfo, Action<string, bool> onLine, Action? onStarted, CancellationToken stop, CancellationToken cancellation)
+        ProcessStartInfo startInfo, string? input, Action<string, bool> onLine, Action? onStarted, CancellationToken stop, CancellationToken cancellation)
     {
         var clock = Stopwatch.StartNew();
         using var process = new WindowsOwnedProcess { StartInfo = startInfo };
         process.Start();
-        process.StandardInput.Close();
         var stdoutPump = PumpAsync(process.StandardOutput, onLine, false);
         var stderrPump = PumpAsync(process.StandardError, onLine, true);
+        await WriteInputAsync(process.StandardInput, input).ConfigureAwait(false);
         onStarted?.Invoke();
 
         var killed = false;
@@ -126,14 +129,14 @@ internal static class ChildProcess
     }
 
     private static async Task<ChildProcessOutcome> RunPortableAsync(
-        ProcessStartInfo startInfo, Action<string, bool> onLine, Action? onStarted, CancellationToken stop, CancellationToken cancellation)
+        ProcessStartInfo startInfo, string? input, Action<string, bool> onLine, Action? onStarted, CancellationToken stop, CancellationToken cancellation)
     {
         var clock = Stopwatch.StartNew();
         using var process = new Process { StartInfo = startInfo };
         process.Start();
-        process.StandardInput.Close();
         var stdoutPump = PumpAsync(process.StandardOutput, onLine, false);
         var stderrPump = PumpAsync(process.StandardError, onLine, true);
+        await WriteInputAsync(process.StandardInput, input).ConfigureAwait(false);
         onStarted?.Invoke();
 
         var killed = false;
@@ -158,6 +161,35 @@ internal static class ChildProcess
             elapsed,
             PortableOwnership,
             Accounting: null);
+    }
+
+    /// <summary>
+    /// Writes the request's standard input, if any, after both output pumps run, then closes the pipe so the child sees
+    /// end of input. A child that exits without reading everything closes its end; that is its outcome, not ours.
+    /// </summary>
+    private static async Task WriteInputAsync(StreamWriter stdin, string? input)
+    {
+        try
+        {
+            if (input is not null)
+            {
+                await stdin.WriteAsync(input).ConfigureAwait(false);
+                await stdin.FlushAsync().ConfigureAwait(false);
+            }
+        }
+        catch (IOException)
+        {
+        }
+        finally
+        {
+            try
+            {
+                stdin.Close();
+            }
+            catch (IOException)
+            {
+            }
+        }
     }
 
     /// <summary>
