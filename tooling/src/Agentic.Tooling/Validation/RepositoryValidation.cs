@@ -54,6 +54,8 @@ internal static class RepositoryValidation
                 }).ConfigureAwait(false);
                 await CheckAsync("Repository docs define the local shell execution policy",
                     () => RepositoryPoliciesValidation.ValidateLocalShellDocsAsync(source, cancellationToken)).ConfigureAwait(false);
+                await CheckAsync("Maintained documentation names only scripts that exist",
+                    () => RepositoryPoliciesValidation.ValidateScriptReferencesAsync(source, cancellationToken)).ConfigureAwait(false);
                 await ScaffoldTemplatesValidation.RegisterAsync(source, batchResults, CheckAsync, diagnostics, cancellationToken).ConfigureAwait(false);
                 await CheckAsync("Repository automation cannot launch AI or LLM evaluation sessions",
                     () => RepositoryPoliciesValidation.ValidateAiAutomationProhibitionAsync(source, cancellationToken)).ConfigureAwait(false);

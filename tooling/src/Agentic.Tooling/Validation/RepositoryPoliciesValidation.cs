@@ -46,7 +46,7 @@ internal static class RepositoryPoliciesValidation
     public static bool IsLocalShellScanCandidate(string relativePath)
     {
         var normalized = RepoSourceReader.NormalizeRelativePath(relativePath);
-        if (normalized is "CHANGELOG.md" or "scripts/validate-skill-templates.ps1")
+        if (normalized is "CHANGELOG.md")
         {
             return false;
         }
@@ -166,6 +166,63 @@ internal static class RepositoryPoliciesValidation
         RepoSourceReader.RequireContains("CONTRIBUTING.md", contributing, "dotnet run --project tooling/src/Agentic.Tooling -c Release -- validate-repository --suite Templates --ref HEAD");
     }
 
+    private static readonly Regex ScriptReference = new(
+        @"(?<![\w/.<>-])(?:\./)?((?:[\w.-]+/)*scripts/[\w./-]+\.(?:ps1|psm1|py|cjs|mjs|sh))\b",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Finds script paths that maintained Markdown names but that do not exist, relative to the repository root or, for a
+    /// document inside <c>skills/&lt;name&gt;/</c>, to that skill. The changelog keeps history and eval fixtures keep the
+    /// consumer repositories they describe, so neither is scanned.
+    /// </summary>
+    public static IReadOnlyList<string> FindMissingScriptReferences(IEnumerable<(string Path, string Content)> documents, Func<string, bool> exists)
+    {
+        var findings = new List<string>();
+        foreach (var (path, content) in documents)
+        {
+            if (!IsScriptReferenceScanCandidate(path))
+            {
+                continue;
+            }
+
+            var parts = path.Split('/');
+            var skillRoot = parts is ["skills", var skill, ..] ? $"skills/{skill}/" : null;
+            foreach (var reference in ScriptReference.Matches(content).Select(match => match.Groups[1].Value).Distinct(StringComparer.Ordinal))
+            {
+                if (!exists(reference) && (skillRoot is null || !exists(skillRoot + reference)))
+                {
+                    findings.Add($"{path}: {reference}");
+                }
+            }
+        }
+
+        return findings;
+    }
+
+    private static bool IsScriptReferenceScanCandidate(string path) =>
+        path.EndsWith(".md", StringComparison.OrdinalIgnoreCase) &&
+        path != "CHANGELOG.md" &&
+        !path.Contains("/evals/", StringComparison.Ordinal);
+
+    public static async Task ValidateScriptReferencesAsync(RepoSourceReader source, CancellationToken cancellationToken)
+    {
+        var tracked = (await source.ListTrackedPathsAsync(cancellationToken).ConfigureAwait(false)).ToHashSet(StringComparer.Ordinal);
+        var documents = new List<(string, string)>();
+        foreach (var path in tracked.Where(IsScriptReferenceScanCandidate).Order(StringComparer.Ordinal))
+        {
+            documents.Add((path, await source.ReadTextAsync(path, cancellationToken).ConfigureAwait(false)));
+        }
+
+        Func<string, bool> exists = source.IsWorkingTree
+            ? reference => File.Exists(Path.Combine(source.RepositoryRoot, reference))
+            : tracked.Contains;
+        var missing = FindMissingScriptReferences(documents, exists);
+        if (missing.Count > 0)
+        {
+            throw new InvalidDataException($"Documentation names scripts that do not exist: {string.Join("; ", missing)}");
+        }
+    }
+
     public static bool MatchesAiCliLaunch(string content) => AiCliLaunchPatterns.Any(pattern => pattern.IsMatch(content));
 
     public static async Task ValidateAiAutomationProhibitionAsync(RepoSourceReader source, CancellationToken cancellationToken)
@@ -206,7 +263,6 @@ internal static class RepositoryPoliciesValidation
         var candidatePaths = (await source.ListWorktreeOrTrackedSubtreesAsync(["scripts", ".github"], cancellationToken).ConfigureAwait(false))
             .Where(path => (path.StartsWith("scripts/", StringComparison.Ordinal) || path.StartsWith(".github/", StringComparison.Ordinal)) &&
                 !path.StartsWith("scripts/eval-runners/", StringComparison.Ordinal) &&
-                path != "scripts/validate-skill-templates.ps1" &&
                 AutomationExtensions.Contains(Path.GetExtension(path)))
             .ToArray();
 

@@ -64,6 +64,27 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
     }
 
     [Fact]
+    public void ScriptReferences_ShouldResolveAgainstTheRepositoryOrTheOwningSkillAndSkipHistoryAndFixtures()
+    {
+        string[] existing = ["scripts/sync-skill-install.ps1", "skills/example/scripts/tool.ps1"];
+        (string Path, string Content)[] documents =
+        [
+            ("README.md", "Run `pwsh -File ./scripts/sync-skill-install.ps1` and `scripts/retired.ps1`."),
+            ("skills/example/SKILL.md", "Run `scripts/tool.ps1`, not `scripts/old-helper.py`; see <skill-root>/scripts/tool.ps1."),
+            ("skills/other/FORMS.md", "`scripts/tool.ps1` belongs to another skill."),
+            ("CHANGELOG.md", "Removed `scripts/retired.ps1`."),
+            ("skills/example/evals/files/fixture/BUILDING.md", "Run scripts/consumer.ps1."),
+            ("skills/example/references/notes.txt", "scripts/not-markdown.ps1"),
+        ];
+
+        var missing = RepositoryPoliciesValidation.FindMissingScriptReferences(documents, existing.Contains);
+
+        Assert.Equal(
+            ["README.md: scripts/retired.ps1", "skills/example/SKILL.md: scripts/old-helper.py", "skills/other/FORMS.md: scripts/tool.ps1"],
+            missing);
+    }
+
+    [Fact]
     public void ToolingLanguagePolicy_ShouldExemptFixturesThirdPartyAssetsAndRecordedLaunchers()
     {
         string[] paths =
