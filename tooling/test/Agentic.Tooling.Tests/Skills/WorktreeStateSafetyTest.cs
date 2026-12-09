@@ -153,5 +153,11 @@ public class WorktreeStateSafetyTest : Test
         Assert.Contains("[START]", defaultRun.Error, StringComparison.Ordinal);
         Assert.DoesNotContain("progressFile=", defaultRun.Error, StringComparison.Ordinal);
         Assert.False(Directory.Exists(Path.Combine(privateTemp, "git-worktree-merge")), "an unrequested progress snapshot was written");
+
+        // Options without a command print usage, as an empty command line does.
+        var bare = await f.Tool("--quiet");
+        Assert.Equal(0, bare.Code);
+        Assert.Equal(string.Empty, bare.Output);
+        Assert.Contains("inspect <target-directory>", bare.Error, StringComparison.Ordinal);
     }
 }
