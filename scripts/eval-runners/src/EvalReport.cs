@@ -71,7 +71,7 @@ internal static partial class EvalReport
             throw new InvalidOperationException($"Evaluation completion gate failed: expected {validation.ExpectedArmCount} bridged terminal arms, found {validation.BridgedResults}.");
         }
 
-        var skillCreator = ResolveSkillCreator(iteration, manifest, options.SkillCreatorPath);
+        var skillCreator = ResolveSkillCreator(iteration, options.SkillCreatorPath);
         var template = ResolveTemplate(iteration, manifest, options.TemplatePath);
         var python = options.PythonPath ?? ResolvePython();
         var workspace = Path.Combine(iteration, ".skill-creator-report");
@@ -166,12 +166,13 @@ internal static partial class EvalReport
         };
     }
 
-    internal static string ResolveSkillCreator(string iteration, JsonObject manifest, string? requested)
+    internal static string ResolveSkillCreator(string iteration, string? requested)
     {
         var candidates = new List<string>();
         if (!string.IsNullOrWhiteSpace(requested)) candidates.Add(requested);
-        var packaged = Text((manifest["report"] as JsonObject)?["skill_creator"]);
-        candidates.Add(Path.Combine(iteration, string.IsNullOrWhiteSpace(packaged) ? "tools/skill-creator" : packaged));
+        // Preparation always packages the tools at this fixed path. The manifest value is not trusted: it would let a
+        // package name any directory, inside or outside it, whose Python scripts then run.
+        candidates.Add(EvalPaths.ResolveContainedPath(iteration, "tools/skill-creator", "report.skill_creator", "Directory", requireExists: false));
         var environmentPath = Environment.GetEnvironmentVariable("SKILL_CREATOR_PATH");
         if (!string.IsNullOrWhiteSpace(environmentPath)) candidates.Add(environmentPath);
         var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -211,8 +212,9 @@ internal static partial class EvalReport
         var path = requested;
         if (string.IsNullOrWhiteSpace(path))
         {
+            // A package-declared template stays a safe relative path inside the iteration, also through links.
             var declared = Text((manifest["report"] as JsonObject)?["template"]);
-            path = Path.Combine(iteration, string.IsNullOrWhiteSpace(declared) ? "tools/eval-report-template.html" : declared);
+            path = EvalPaths.ResolveContainedPath(iteration, string.IsNullOrWhiteSpace(declared) ? "tools/eval-report-template.html" : declared, "report.template", "File", requireExists: false);
         }
 
         if (!File.Exists(path))

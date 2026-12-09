@@ -138,42 +138,68 @@ internal static partial class EvalPaths
             throw new InvalidOperationException($"{fieldName} '{relativePath}' does not exist.");
         }
 
-        if (exists)
+        // Every existing segment counts, not only the last: a linked parent directory would otherwise lead outside,
+        // also for a path that does not exist yet and is about to be written.
+        var resolvedCandidate = ResolveRealPath(candidate);
+        if (!IsPathInside(resolvedBase, resolvedCandidate))
         {
-            var resolvedCandidate = ResolveRealPath(candidate);
-            if (!IsPathInside(resolvedBase, resolvedCandidate))
-            {
-                throw new InvalidOperationException($"{fieldName} resolves through a link outside its container.");
-            }
-
-            return resolvedCandidate;
+            throw new InvalidOperationException($"{fieldName} resolves through a link outside its container.");
         }
 
-        return candidate;
+        return resolvedCandidate;
     }
 
-    public static string ResolveRealPath(string path)
+    /// <summary>
+    /// Resolves <paramref name="path"/> to the path it really reaches: every existing segment that is a symbolic link
+    /// or junction is replaced by its final target, and the segments that do not exist yet are appended unchanged.
+    /// </summary>
+    public static string ResolveRealPath(string path) => ResolveRealPath(Path.GetFullPath(path), depth: 0);
+
+    /// <summary>
+    /// Requires <paramref name="path"/> to lie inside <paramref name="container"/> both as written and where its links
+    /// really lead, and returns its full path as written, so that paths derived from it stay relative to the container.
+    /// </summary>
+    public static string RequireInside(string container, string path, string message)
     {
         var full = Path.GetFullPath(path);
-        try
-        {
-            if (File.Exists(full))
-            {
-                var target = File.ResolveLinkTarget(full, returnFinalTarget: true);
-                return target?.FullName ?? full;
-            }
+        return IsPathInside(container, full) && IsPathInside(ResolveRealPath(container), ResolveRealPath(full))
+            ? full
+            : throw new InvalidOperationException(message);
+    }
 
-            if (Directory.Exists(full))
-            {
-                var target = Directory.ResolveLinkTarget(full, returnFinalTarget: true);
-                return target?.FullName ?? full;
-            }
-        }
-        catch
+    private static string ResolveRealPath(string full, int depth)
+    {
+        // The same bound as the usual ELOOP limit: a link cycle ends here instead of recursing forever.
+        if (depth > 40)
         {
+            throw new InvalidOperationException($"Too many levels of links while resolving '{full}'.");
         }
 
-        return full;
+        var root = Path.GetPathRoot(full) ?? string.Empty;
+        var segments = full[root.Length..].Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        var current = root;
+        for (var index = 0; index < segments.Length; index++)
+        {
+            var next = Path.Combine(current, segments[index]);
+            FileSystemInfo info = Directory.Exists(next) ? new DirectoryInfo(next) : new FileInfo(next);
+            if (!info.Exists)
+            {
+                return Path.Combine([current, .. segments[index..]]);
+            }
+
+            if (info.LinkTarget is not null)
+            {
+                var target = info.ResolveLinkTarget(returnFinalTarget: true);
+                if (target is not null)
+                {
+                    next = ResolveRealPath(Path.GetFullPath(target.FullName), depth + 1);
+                }
+            }
+
+            current = next;
+        }
+
+        return current;
     }
 
     public static void WriteUtf8Lf(string path, string content)
@@ -203,9 +229,10 @@ internal static partial class EvalPaths
             return i;
         }
 
+        // An integral number such as 2.0 is an integer; 1.5 is not, and is never rounded into one.
         if (value.TryGetValue<double>(out var d))
         {
-            return Convert.ToInt32(d);
+            return double.IsInteger(d) && d >= int.MinValue && d <= int.MaxValue ? (int)d : fallback;
         }
 
         if (value.TryGetValue<string>(out var s) && int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))

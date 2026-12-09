@@ -146,18 +146,10 @@ internal static partial class EvalResultBridge
             throw new InvalidOperationException($"execution-result.json '{executionResultPath}' does not exist.");
         }
 
-        var executionPath = Path.GetFullPath(executionResultPath);
+        // Real paths, not lexical ones: a linked directory inside the package must not lead a read or the canonical write outside it.
+        var executionPath = EvalPaths.RequireInside(iteration, executionResultPath, "execution-result.json must remain inside the prepared iteration package.");
+        var canonicalPath = EvalPaths.RequireInside(iteration, resultPath, "eval-result output must remain inside the prepared iteration package.");
         var executionHash = EvalPaths.FileSha256Hex(executionPath);
-        var canonicalPath = Path.GetFullPath(resultPath);
-        if (!EvalPaths.IsPathInside(iteration, executionPath))
-        {
-            throw new InvalidOperationException("execution-result.json must remain inside the prepared iteration package.");
-        }
-
-        if (!EvalPaths.IsPathInside(iteration, canonicalPath))
-        {
-            throw new InvalidOperationException("eval-result output must remain inside the prepared iteration package.");
-        }
 
         var raw = EvalPaths.ReadJsonNode(executionPath).AsObject();
         RunnerContracts.AssertExecutionResult(raw);

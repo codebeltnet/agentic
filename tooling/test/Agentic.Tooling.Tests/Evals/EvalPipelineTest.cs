@@ -429,7 +429,7 @@ internal static class UpstreamReportTools
         string python;
         try
         {
-            skillCreator = EvalReport.ResolveSkillCreator(Path.GetTempPath(), new JsonObject(), null);
+            skillCreator = EvalReport.ResolveSkillCreator(Path.GetTempPath(), null);
             python = EvalReport.ResolvePython();
         }
         catch (InvalidOperationException) when (!IsContinuousIntegration())
