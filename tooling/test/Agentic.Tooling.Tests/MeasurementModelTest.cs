@@ -96,6 +96,24 @@ public class MeasurementModelTest : Test
     }
 
     [Fact]
+    public void Timeline_ShouldIgnoreLinesFromADescendantThatOutlivesTheRun()
+    {
+        // ChildProcess returns while a lingering descendant still feeds its pumps; the caller then disposes the log.
+        var log = new StringWriter();
+        var timeline = new OutputTimeline(System.Diagnostics.Stopwatch.StartNew(), log);
+        timeline.Record("during the run", isStderr: false);
+        timeline.Complete(1);
+        log.Dispose();
+
+        timeline.Record("after the run", isStderr: true);
+
+        Assert.Equal(1, timeline.TotalLines());
+        Assert.Equal(0, timeline.StderrLines);
+        Assert.Null(timeline.FirstStderr);
+        Assert.DoesNotContain("after the run", log.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ProgressWriter_ShouldHeartbeatOnScheduleAndHonourQuiet()
     {
         var loud = new StringWriter();

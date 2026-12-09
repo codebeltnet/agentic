@@ -13,6 +13,7 @@ internal sealed class OutputTimeline(Stopwatch clock, TextWriter log)
     private double lastStderr;
     private double maxSilence;
     private double maxStderrSilence;
+    private bool completed;
 
     public double? FirstOutput { get; private set; }
 
@@ -26,6 +27,9 @@ internal sealed class OutputTimeline(Stopwatch clock, TextWriter log)
     {
         lock (gate)
         {
+            // A descendant that outlives the run still feeds the pumps after the caller read the result and closed the log.
+            if (completed) return;
+
             var now = clock.Elapsed.TotalSeconds;
             maxSilence = Math.Max(maxSilence, now - lastAny);
             lastAny = now;
@@ -65,11 +69,15 @@ internal sealed class OutputTimeline(Stopwatch clock, TextWriter log)
         }
     }
 
-    /// <summary>Closes the timeline at <paramref name="end"/> seconds and returns the silence maxima including the tail.</summary>
+    /// <summary>
+    /// Closes the timeline at <paramref name="end"/> seconds and returns the silence maxima including the tail. Lines that
+    /// arrive later are ignored.
+    /// </summary>
     public (double MaxSilence, double MaxStderrSilence) Complete(double end)
     {
         lock (gate)
         {
+            completed = true;
             return (Math.Max(maxSilence, end - lastAny), Math.Max(maxStderrSilence, end - lastStderr));
         }
     }
