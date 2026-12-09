@@ -103,6 +103,19 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
         Assert.Equal(["scripts/sync-skill-install.ps1"], ToolingLanguagePolicy.AcceptedMinimalWrappers.Order(StringComparer.Ordinal));
     }
 
+    [Theory]
+    [InlineData("scripts/tool.java", true)]
+    [InlineData("scripts/tool.cpp", true)]
+    [InlineData("scripts/tool.kt", true)]
+    [InlineData("scripts/native.dll", true)]
+    [InlineData("scripts/tool.ps1", true)]
+    [InlineData("scripts/tool.cs", false)]
+    [InlineData("scripts/data.json", false)]
+    public void HasForeignExtension_ShouldFlagExecutableSourcesInEveryLanguageButCSharp(string path, bool expected)
+    {
+        Assert.Equal(expected, ToolingLanguagePolicy.HasForeignExtension(path));
+    }
+
     [Fact]
     public void IsolatedDotNetEnvironment_ShouldDisableGlobalToolPathAndUseTrailingSeparatorForNuGetPackages()
     {

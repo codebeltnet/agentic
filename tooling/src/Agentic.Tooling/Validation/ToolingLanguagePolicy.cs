@@ -7,8 +7,14 @@ internal static class ToolingLanguagePolicy
 {
     private static readonly HashSet<string> OtherLanguages = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".ps1", ".psm1", ".sh", ".bash", ".zsh", ".fish", ".cmd", ".bat", ".py", ".js", ".mjs", ".cjs",
-        ".ts", ".go", ".rs", ".fs", ".fsx", ".vb", ".rb", ".pl", ".php", ".exe",
+        // Shells and scripting languages.
+        ".ps1", ".psm1", ".sh", ".bash", ".zsh", ".fish", ".ksh", ".csh", ".cmd", ".bat", ".vbs", ".wsf", ".py", ".js", ".mjs", ".cjs",
+        ".jsx", ".ts", ".tsx", ".rb", ".pl", ".php", ".lua", ".r", ".jl", ".tcl", ".awk", ".groovy",
+        // Compiled languages other than C#.
+        ".go", ".rs", ".fs", ".fsx", ".vb", ".java", ".kt", ".kts", ".scala", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp",
+        ".m", ".swift", ".dart", ".ex", ".exs", ".zig",
+        // Prebuilt executables and libraries.
+        ".exe", ".dll", ".so", ".dylib", ".jar",
     };
 
     /// <summary>
@@ -45,13 +51,15 @@ internal static class ToolingLanguagePolicy
 
             if (Path.HasExtension(path))
             {
-                return OtherLanguages.Contains(Path.GetExtension(path));
+                return HasForeignExtension(path);
             }
 
             using var reader = File.OpenText(file);
             return reader.Read() == '#' && reader.Read() == '!';
         });
     }
+
+    internal static bool HasForeignExtension(string path) => OtherLanguages.Contains(Path.GetExtension(path));
 
     internal static string[] FindViolations(IEnumerable<string> paths, Func<string, bool> isForeignExecutable) => paths
         .Where(IsFirstPartyToolPath)
