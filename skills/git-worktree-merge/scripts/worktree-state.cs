@@ -6,12 +6,14 @@
 #:include ExecutableResolver.cs
 #:include GitProcess.cs
 #:include ProgressFile.cs
+#:include ProgressWriter.cs
+#:include CommandArguments.cs
 
-using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using Agentic.Tooling.CommandLine;
 using Agentic.Tooling.Diagnostics;
 
 return await WorktreeState.RunAsync(args);
@@ -27,107 +29,47 @@ internal static class WorktreeState
         "rebase-merge", "sequencer", "BISECT_START", "index.lock", "HEAD.lock"
     ];
 
+    private const string Usage = "inspect <target-directory> [<source> ...] [--progress-file <path>] [--heartbeat-seconds <n>] [--quiet] [--no-heartbeat] | cleanup-check <target-directory> <target-ref> <validated-target-oid> <source-ref> <integrated-source-oid> <source-path-or-> <default-ref> [<protected-ref> ...] [--progress-file <path>] [--heartbeat-seconds <n>] [--quiet] [--no-heartbeat]";
+
     public static async Task<int> RunAsync(string[] arguments)
     {
-        var clock = Stopwatch.StartNew();
-        var quiet = false;
-        var noHeartbeat = false;
-        var heartbeatSeconds = 10;
-        string? progressFileOption = null;
-        var positional = new List<string>();
-        string? parseError = null;
-
-        for (var index = 0; index < arguments.Length; index++)
+        if (arguments is [] or ["help" or "--help" or "-h", ..])
         {
-            var value = arguments[index];
-            switch (value)
-            {
-                case "--quiet":
-                    quiet = true;
-                    break;
-                case "--no-heartbeat":
-                    noHeartbeat = true;
-                    break;
-                case "--progress-file":
-                    if (index + 1 >= arguments.Length || string.IsNullOrWhiteSpace(arguments[index + 1]))
-                    {
-                        parseError = "Missing value for --progress-file.";
-                    }
-                    else
-                    {
-                        progressFileOption = arguments[++index];
-                    }
-                    break;
-                case "--heartbeat-seconds":
-                    if (index + 1 >= arguments.Length || !int.TryParse(arguments[++index], NumberStyles.Integer, CultureInfo.InvariantCulture, out heartbeatSeconds)
-                        || heartbeatSeconds < 1 || heartbeatSeconds > 300)
-                    {
-                        parseError = "--heartbeat-seconds must be an integer between 1 and 300.";
-                    }
-                    break;
-                default:
-                    positional.Add(value);
-                    break;
-            }
-            if (parseError is not null) break;
-        }
-
-        noHeartbeat = noHeartbeat || quiet;
-        var args = positional.ToArray();
-        var command = args.FirstOrDefault() ?? "help";
-        if (parseError is null && command is "help" or "--help")
-        {
-            Console.Error.WriteLine("inspect <target-directory> [<source> ...] [--progress-file <path>] [--heartbeat-seconds <n>] [--quiet] [--no-heartbeat] | cleanup-check <target-directory> <target-ref> <validated-target-oid> <source-ref> <integrated-source-oid> <source-path-or-> <default-ref> [<protected-ref> ...] [--progress-file <path>] [--heartbeat-seconds <n>] [--quiet] [--no-heartbeat]");
+            Console.Error.WriteLine(Usage);
             return 0;
         }
 
-        if (parseError is not null)
+        CommandArguments options;
+        string? progressPath;
+        try
         {
-            await WriteAsync(new ErrorResult(parseError), ResultJson.Default.ErrorResult);
-            Report("FAILED", parseError);
+            options = CommandArguments.Parse(arguments, CommandArguments.ObservabilityValues, CommandArguments.ObservabilitySwitches, positional: true);
+            progressPath = options.ProgressTarget();
+        }
+        catch (UsageException exception)
+        {
+            await WriteAsync(new ErrorResult(exception.Message), ResultJson.Default.ErrorResult);
+            new ProgressWriter(Console.Error, "worktree-state", quiet: true, heartbeats: false, ProgressWriter.DefaultHeartbeatInterval).Failed(exception.Message);
             return 2;
         }
 
-        var heartbeatInterval = TimeSpan.FromSeconds(heartbeatSeconds);
-        var progressPath = string.IsNullOrWhiteSpace(progressFileOption) ? null : Path.GetFullPath(progressFileOption);
-
-        if (progressPath is not null && !IsReplaceableProgressFile(progressPath))
-        {
-            var conflict = $"--progress-file '{progressPath}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.";
-            await WriteAsync(new ErrorResult(conflict), ResultJson.Default.ErrorResult);
-            Report("FAILED", conflict);
-            return 2;
-        }
-
+        var args = options.Positional.ToArray();
+        var command = args[0];
         var totalUnits = command == "inspect" && args.Length >= 2 ? 1 + (args.Length - 2) : 1;
-        var progressGate = new Lock();
-        var finished = false;
         var completedUnits = 0;
-        var activeUnits = 1;
-        var activeName = command is "inspect" or "cleanup-check" ? $"{command} Git worktree state" : "verify arguments";
-        var progress = progressPath is null ? null : new ProgressFile(progressPath, $"worktree-state:{command}", heartbeatInterval, warning => Report("WARNING", warning));
-
-        PublishRunning("started");
-
+        using var progress = ProgressWriter.Begin("worktree-state", command is "inspect" or "cleanup-check" ? $"{command} Git worktree state" : "verify arguments",
+            progressPath, $"worktree-state:{command}", options.HeartbeatInterval, options.Quiet, options.NoHeartbeat);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         ConsoleCancelEventHandler cancel = (_, eventArgs) => { eventArgs.Cancel = true; cancellation.Cancel(); };
         Console.CancelKeyPress += cancel;
-        using var heartbeat = new Timer(_ =>
-        {
-            var current = PublishRunning("heartbeat");
-            if (current is not null && !noHeartbeat) Report("HEARTBEAT", $"{command} is still {current}");
-        }, null, heartbeatInterval, heartbeatInterval);
-        if (!quiet) Report("START", $"{(command is "inspect" or "cleanup-check" ? command + " Git worktree state" : "Verify arguments")}{(progress is null ? string.Empty : $" | progressFile={progress.Path}")}");
-
         try
         {
             if (command == "inspect" && args.Length >= 2)
             {
                 var inspection = await InspectAsync(args[1], args[2..], OnInspectStep, cancellation.Token);
                 await WriteAsync(inspection, ResultJson.Default.Inspection);
-                PublishTerminal("succeeded", completed: totalUnits, failed: 0, "Git inventory recorded",
-                    new { exitCode = 0, command, sources = inspection.Sources.Length });
-                Report("COMPLETE", "Git inventory recorded");
+                progress.Count("inspecting", new ProgressCounts(totalUnits, totalUnits, 0, 0, 0), "Git inventory read");
+                progress.Complete("Git inventory recorded", new { exitCode = 0, command, sources = inspection.Sources.Length });
                 return 0;
             }
 
@@ -138,9 +80,8 @@ internal static class WorktreeState
                 var message = blockers.Count == 0
                     ? "Git cleanup checks passed"
                     : $"Git cleanup checks found {blockers.Count} blocker(s)";
-                PublishTerminal(blockers.Count == 0 ? "succeeded" : "failed", completed: 1, failed: blockers.Count == 0 ? 0 : 1, message,
+                progress.Finish(blockers.Count == 0, message,
                     new { exitCode = blockers.Count == 0 ? 0 : 1, command, gitEligible = blockers.Count == 0, blockerCount = blockers.Count });
-                Report(blockers.Count == 0 ? "COMPLETE" : "FAILED", message);
                 return blockers.Count == 0 ? 0 : 1;
             }
 
@@ -152,9 +93,9 @@ internal static class WorktreeState
             var cancelled = exception is OperationCanceledException;
             var message = cancelled ? "Git verification timed out or was cancelled." : exception.Message;
             await WriteAsync(new ErrorResult(message), ResultJson.Default.ErrorResult);
-            PublishTerminal(cancelled ? "cancelled" : "failed", completed: Volatile.Read(ref completedUnits), failed: 1, message,
-                new { exitCode = 2, command, error = message });
-            Report("FAILED", message);
+            var outcome = new { exitCode = 2, command, error = message };
+            if (cancelled) progress.Cancelled(message, outcome);
+            else progress.Failed(message, outcome);
             return 2;
         }
         finally
@@ -162,70 +103,13 @@ internal static class WorktreeState
             Console.CancelKeyPress -= cancel;
         }
 
+        // The target and every selected source are one unit each; the step names the unit being inspected.
         void OnInspectStep(string step, bool incrementCompleted)
         {
-            lock (progressGate)
-            {
-                if (finished) return;
-                if (incrementCompleted) completedUnits = Math.Min(totalUnits, completedUnits + 1);
-                activeName = step;
-                activeUnits = Math.Max(0, Math.Min(1, totalUnits - completedUnits));
-                progress?.Running(BuildCountsLocked(), BuildActiveLocked(), step);
-            }
-        }
-
-        string? PublishRunning(string lastEvent)
-        {
-            lock (progressGate)
-            {
-                if (finished) return null;
-                progress?.Running(BuildCountsLocked(), BuildActiveLocked(), lastEvent);
-                return activeName;
-            }
-        }
-
-        void PublishTerminal(string state, int completed, int failed, string lastEvent, object outcome)
-        {
-            lock (progressGate)
-            {
-                if (finished) return;
-                finished = true;
-                completedUnits = completed;
-                activeUnits = 0;
-                var pending = Math.Max(0, totalUnits - completed);
-                progress?.Terminal(state, new ProgressCounts(totalUnits, completed, failed, 0, pending), lastEvent, outcome);
-            }
-        }
-
-        ProgressCounts BuildCountsLocked() => new(totalUnits, completedUnits, 0, activeUnits, Math.Max(0, totalUnits - completedUnits - activeUnits));
-
-        ActiveWork[] BuildActiveLocked() => activeUnits > 0
-            ? [new ActiveWork(activeName, Math.Round(clock.Elapsed.TotalSeconds, 1), null)]
-            : [];
-
-        void Report(string kind, string message) => Console.Error.WriteLine(
-            FormattableString.Invariant($"[{kind}] +{clock.Elapsed.TotalSeconds:F2}s {message}"));
-    }
-
-    private static bool IsReplaceableProgressFile(string path)
-    {
-        try
-        {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (stream.Length == 0) return true;
-            using var document = JsonDocument.Parse(stream);
-            return document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty("schema", out var schema)
-                && schema.ValueKind == JsonValueKind.String
-                && schema.GetString() == ProgressFile.Schema;
-        }
-        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return true;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
-        {
-            return false;
+            var completed = incrementCompleted ? Interlocked.Increment(ref completedUnits) : Volatile.Read(ref completedUnits);
+            completed = Math.Min(totalUnits, completed);
+            var active = Math.Min(1, totalUnits - completed);
+            progress.Count(step, new ProgressCounts(totalUnits, completed, 0, active, Math.Max(0, totalUnits - completed - active)), step);
         }
     }
 

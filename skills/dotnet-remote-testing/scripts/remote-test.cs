@@ -7,6 +7,8 @@
 #:include ExecutableResolver.cs
 #:include GitProcess.cs
 #:include ProgressFile.cs
+#:include ProgressWriter.cs
+#:include CommandArguments.cs
 #:include windows-owned-process.cs
 
 // dotnet-remote-testing deterministic runner.
@@ -31,6 +33,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Agentic.Tooling.CommandLine;
 using Agentic.Tooling.Diagnostics;
 using Agentic.Tooling.Execution;
 
@@ -84,12 +87,10 @@ internal static class RemoteTestProgram
             return SelfTest.Run();
         }
 
+        string? progressPath;
         try
         {
-            if (options.ProgressFile is not null)
-            {
-                Options.ValidateProgressPath(options.ProgressFile, options);
-            }
+            progressPath = options.ProgressTarget();
         }
         catch (OptionException ex)
         {
@@ -110,15 +111,9 @@ internal static class RemoteTestProgram
         }
         Console.CancelKeyPress += OnCancel;
 
-        var progressPath = options.ProgressFile;
-
-        using var reporter = new RemoteTestReporter(
-            options.Command.ToString().ToLowerInvariant(),
-            options.EnvironmentName ?? options.RepoRoot,
-            progressPath,
-            TimeSpan.FromSeconds(options.HeartbeatSeconds),
-            options.Quiet,
-            options.NoHeartbeat);
+        var command = options.Command.ToString().ToLowerInvariant();
+        using var reporter = ProgressWriter.Begin($"remote-test {command}", options.EnvironmentName ?? options.RepoRoot, progressPath,
+            $"dotnet-remote-testing:{command}", options.HeartbeatInterval, options.Quiet, options.NoHeartbeat);
 
         try
         {
@@ -129,17 +124,17 @@ internal static class RemoteTestProgram
                 Command.Run => await Commands.RunAsync(options, reporter, cts.Token),
                 _ => Fail(options, ExitCode.InvalidArguments, "No command specified. Use list, plan, run, or --self-test."),
             };
-            reporter.Finish(exitCode == (int)ExitCode.Success, $"exit={exitCode}");
+            reporter.Finish(exitCode == (int)ExitCode.Success, $"exit={exitCode}", new { succeeded = exitCode == (int)ExitCode.Success, summary = $"exit={exitCode}" });
             return exitCode;
         }
         catch (OperationCanceledException)
         {
-            reporter.Finish(false, "cancelled before it finished");
+            reporter.Cancelled("cancelled before it finished", new { succeeded = false, summary = "cancelled before it finished" });
             return Fail(options, ExitCode.Cancelled, "The remote test command was cancelled.");
         }
         catch (Exception ex)
         {
-            reporter.Finish(false, ex.Message);
+            reporter.Failed(ex.Message, new { succeeded = false, summary = ex.Message });
             return Fail(options, ExitCode.ResultProcessing, $"Unhandled error: {ex.Message}");
         }
         finally
@@ -219,58 +214,83 @@ internal sealed class Options
     // Staging/reporting fidelity switches. Defaults reproduce what the developer sees locally.
     public bool NoGitMetadata { get; private set; }
     public bool ShowLog { get; private set; }
-    public bool Quiet { get; private set; }
-    public bool NoHeartbeat { get; private set; }
-    public int HeartbeatSeconds { get; private set; } = 10;
-    public string? ProgressFile { get; private set; }
+    public bool Quiet => arguments.Quiet;
+    public bool NoHeartbeat => arguments.NoHeartbeat;
+    public TimeSpan HeartbeatInterval { get; private set; }
+
+    private CommandArguments arguments = null!;
+
+    private static readonly string[] ValueOptions =
+    [
+        "reporoot", "configpath", "environment", "releasesindexfile", "multisdktagsfile", "cacheroot",
+        "project", "filter", "test", "configuration", "framework", "timeoutseconds", .. CommandArguments.ObservabilityValues,
+    ];
+
+    private static readonly string[] SwitchOptions =
+        ["selftest", "help", "json", "offline", "noregistrycheck", "coverage", "nogitmetadata", "showlog", .. CommandArguments.ObservabilitySwitches];
+
+    // The short names and the --timeout spelling of the dotnet CLI.
+    private static readonly Dictionary<string, string> Aliases = new(StringComparer.Ordinal)
+    {
+        ["e"] = "environment", ["p"] = "project", ["c"] = "configuration", ["f"] = "framework", ["h"] = "help", ["timeout"] = "timeoutseconds",
+    };
 
     public static Options Parse(string[] args)
     {
-        var o = new Options();
-        for (var i = 0; i < args.Length; i++)
+        try
         {
-            var a = args[i];
-            switch (a)
+            var a = CommandArguments.Parse(args, ValueOptions, SwitchOptions, positional: true, aliases: Aliases);
+            var o = new Options
             {
-                case "list": o.SetCommand(Command.List); break;
-                case "plan": o.SetCommand(Command.Plan); break;
-                case "run": o.SetCommand(Command.Run); break;
-                case "--self-test": o.SetCommand(Command.SelfTest); break;
-                case "-h" or "--help": o.ShowHelp = true; break;
-                case "--json": o.Json = true; break;
-                case "--offline": o.Offline = true; break;
-                case "--no-registry-check": o.NoRegistryCheck = true; break;
-                case "--coverage": o.Coverage = true; break;
-                case "--no-git-metadata": o.NoGitMetadata = true; break;
-                case "--show-log": o.ShowLog = true; break;
-                case "--quiet": o.Quiet = true; break;
-                case "--no-heartbeat": o.NoHeartbeat = true; break;
-                case "--heartbeat-seconds": o.HeartbeatSeconds = ParseBoundedInt(Next(args, ref i, a), a, 1, 300); break;
-                case "--progress-file": o.ProgressFile = Next(args, ref i, a); break;
-                case "--repo-root": o.RepoRoot = Path.GetFullPath(Next(args, ref i, a)); break;
-                case "--config-path": o.ConfigPath = Next(args, ref i, a); break;
-                case "--environment" or "-e": o.EnvironmentName = Next(args, ref i, a); break;
-                case "--releases-index-file": o.ReleasesIndexFile = Next(args, ref i, a); break;
-                case "--multi-sdk-tags-file": o.MultiSdkTagsFile = Next(args, ref i, a); break;
-                case "--cache-root": o.CacheRoot = Next(args, ref i, a); break;
-                case "--project" or "-p": o.Project = Next(args, ref i, a); break;
-                case "--filter": o.Filter = Next(args, ref i, a); break;
-                case "--test": o.Test = Next(args, ref i, a); break;
-                case "--configuration" or "-c": o.Configuration = Next(args, ref i, a); break;
-                case "--framework" or "-f": o.Framework = Next(args, ref i, a); break;
-                case "--timeout" or "--timeout-seconds": o.TimeoutSeconds = ParseInt(Next(args, ref i, a)); break;
-                default:
-                    if (a.StartsWith("--repo-root=", StringComparison.Ordinal)) { o.RepoRoot = Path.GetFullPath(a["--repo-root=".Length..]); break; }
-                    throw new OptionException($"Unknown argument: {a}");
+                arguments = a,
+                ShowHelp = a.Has("help"),
+                Json = a.Has("json"),
+                Offline = a.Has("offline"),
+                NoRegistryCheck = a.Has("noregistrycheck"),
+                Coverage = a.Has("coverage"),
+                NoGitMetadata = a.Has("nogitmetadata"),
+                ShowLog = a.Has("showlog"),
+                HeartbeatInterval = a.HeartbeatInterval,
+                RepoRoot = Path.GetFullPath(a.Single("reporoot") ?? Directory.GetCurrentDirectory()),
+                ConfigPath = a.Single("configpath"),
+                EnvironmentName = a.Single("environment"),
+                ReleasesIndexFile = a.Single("releasesindexfile"),
+                MultiSdkTagsFile = a.Single("multisdktagsfile"),
+                CacheRoot = a.Single("cacheroot"),
+                Project = a.Single("project"),
+                Filter = a.Single("filter"),
+                Test = a.Single("test"),
+                Configuration = a.Single("configuration") ?? "Debug",
+                Framework = a.Single("framework"),
+                TimeoutSeconds = a.Number("timeoutseconds", 0, 0, int.MaxValue),
+            };
+            foreach (var verb in a.Positional)
+            {
+                o.SetCommand(verb switch
+                {
+                    "list" => Command.List,
+                    "plan" => Command.Plan,
+                    "run" => Command.Run,
+                    _ => throw new OptionException($"Unknown argument: {verb}"),
+                });
             }
-        }
 
-        if (o.Command == Command.None && !o.ShowHelp)
+            if (a.Has("selftest"))
+            {
+                o.SetCommand(Command.SelfTest);
+            }
+
+            if (o.Command == Command.None && !o.ShowHelp)
+            {
+                throw new OptionException("No command specified.");
+            }
+
+            return o;
+        }
+        catch (UsageException exception)
         {
-            throw new OptionException("No command specified.");
+            throw new OptionException(exception.Message);
         }
-
-        return o;
     }
 
     private void SetCommand(Command c)
@@ -283,107 +303,25 @@ internal sealed class Options
         Command = c;
     }
 
-    private static string Next(string[] args, ref int i, string flag)
+    /// <summary>
+    /// The checked <c>--progress-file</c>: it must replace neither an input file nor anything in the runner cache, nor
+    /// an existing file in the repository.
+    /// </summary>
+    public string? ProgressTarget()
     {
-        if (i + 1 >= args.Length)
+        try
         {
-            throw new OptionException($"Missing value for {flag}.");
+            return arguments.ProgressTarget(
+                new ProgressGuardPath("--config-path", ConfigPath),
+                new ProgressGuardPath("--releases-index-file", ReleasesIndexFile),
+                new ProgressGuardPath("--multi-sdk-tags-file", MultiSdkTagsFile),
+                new ProgressGuardPath("--project", Project is null ? null : Path.IsPathRooted(Project) ? Project : Path.Combine(RepoRoot, Project)),
+                new ProgressGuardPath("the runner cache directory", CacheDirectory, ProgressGuard.Tree),
+                new ProgressGuardPath("--repo-root", RepoRoot, ProgressGuard.ExistingFiles));
         }
-
-        return args[++i];
-    }
-
-    private static int ParseInt(string s) =>
-        int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) && v >= 0
-            ? v
-            : throw new OptionException($"Invalid integer: {s}");
-
-    private static int ParseBoundedInt(string s, string flag, int min, int max)
-    {
-        var parsed = ParseInt(s);
-        return parsed >= min && parsed <= max
-            ? parsed
-            : throw new OptionException($"{flag} must be between {min} and {max} (got {s}).");
-    }
-
-    public static void ValidateProgressPath(string requested, Options options)
-    {
-        if (string.IsNullOrWhiteSpace(requested))
+        catch (UsageException exception)
         {
-            throw new OptionException("--progress-file cannot be empty.");
-        }
-
-        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
-            ? StringComparison.OrdinalIgnoreCase
-            : StringComparison.Ordinal;
-        var full = NormalizePath(requested);
-        if (Directory.Exists(full))
-        {
-            throw new OptionException($"--progress-file '{full}' points to a directory. Choose a separate --progress-file path; nothing was written.");
-        }
-
-        foreach (var (name, rawPath) in new[]
-        {
-            ("--config-path", options.ConfigPath),
-            ("--releases-index-file", options.ReleasesIndexFile),
-            ("--multi-sdk-tags-file", options.MultiSdkTagsFile),
-            ("--project", options.Project is null ? null : (Path.IsPathRooted(options.Project) ? options.Project : Path.Combine(options.RepoRoot, options.Project))),
-        })
-        {
-            if (string.IsNullOrWhiteSpace(rawPath)) continue;
-            var target = NormalizePath(rawPath);
-            if (string.Equals(full, target, comparison))
-            {
-                throw new OptionException($"--progress-file '{full}' overlaps {name} '{target}'. Choose a separate --progress-file path; nothing was written.");
-            }
-        }
-
-        var cacheDir = NormalizePath(options.CacheDirectory);
-        var cachePrefix = cacheDir.EndsWith(Path.DirectorySeparatorChar) ? cacheDir : cacheDir + Path.DirectorySeparatorChar;
-        if (full.Equals(cacheDir, comparison) || full.StartsWith(cachePrefix, comparison))
-        {
-            throw new OptionException($"--progress-file '{full}' overlaps the runner cache directory '{cacheDir}'. Choose a separate --progress-file path; nothing was written.");
-        }
-
-        var repoDir = NormalizePath(options.RepoRoot);
-        var repoPrefix = repoDir.EndsWith(Path.DirectorySeparatorChar) ? repoDir : repoDir + Path.DirectorySeparatorChar;
-        if (full.Equals(repoDir, comparison) || (full.StartsWith(repoPrefix, comparison) && File.Exists(full) && !IsReplaceableProgressFile(full)))
-        {
-            throw new OptionException($"--progress-file '{full}' overlaps an existing file under '{repoDir}'. Choose a separate --progress-file path; nothing was written.");
-        }
-
-        if (!IsReplaceableProgressFile(full))
-        {
-            throw new OptionException($"--progress-file '{full}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.");
-        }
-
-        static string NormalizePath(string path)
-        {
-            var expanded = Path.GetFullPath(path);
-            var trimmed = expanded.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            return trimmed.Length == 0 || trimmed.EndsWith(':') ? expanded : trimmed;
-        }
-
-        static bool IsReplaceableProgressFile(string path)
-        {
-            try
-            {
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                if (stream.Length == 0) return true;
-                using var document = JsonDocument.Parse(stream);
-                return document.RootElement.ValueKind == JsonValueKind.Object
-                    && document.RootElement.TryGetProperty("schema", out var schema)
-                    && schema.ValueKind == JsonValueKind.String
-                    && schema.GetString() == Agentic.Tooling.Diagnostics.ProgressFile.Schema;
-            }
-            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-            {
-                return true;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-            {
-                return false;
-            }
+            throw new OptionException(exception.Message);
         }
     }
 
@@ -443,7 +381,7 @@ internal sealed class Options
               --show-log             Print the container's restore/build/test log in full.
               --quiet                Suppress routine stderr progress and heartbeats (keep final status).
               --no-heartbeat         Suppress periodic stderr heartbeat lines.
-              --heartbeat-seconds <n>  Heartbeat interval in seconds (1-300, default 10).
+              --heartbeat-seconds <n>  Heartbeat interval in seconds (1-3600, default 10).
               --progress-file <path> Write atomic JSON progress snapshots to a separate file.
           -h, --help                 Show this help.
 
@@ -3058,9 +2996,9 @@ internal static class Commands
         return info with { TargetFrameworks = match is null ? [framework] : [match] };
     }
 
-    public static async Task<int> ListAsync(Options options, RemoteTestReporter reporter, CancellationToken ct)
+    public static async Task<int> ListAsync(Options options, ProgressWriter reporter, CancellationToken ct)
     {
-        reporter.Phase("resolving test environments");
+        reporter.Progress("resolving test environments");
         var configPath = TestEnvironmentsConfigReader.Locate(options.RepoRoot, options.ConfigPath);
         TestEnvironmentsConfig? config = configPath is not null
             ? TestEnvironmentsConfigReader.Parse(await File.ReadAllTextAsync(configPath, ct), configPath)
@@ -3097,7 +3035,7 @@ internal static class Commands
                 }
             }
         }
-        reporter.Phase($"listed {environments.Count} environment(s)");
+        reporter.Progress($"listed {environments.Count} environment(s)");
 
         if (options.Json)
         {
@@ -3181,9 +3119,9 @@ internal static class Commands
         return (int)ExitCode.Success;
     }
 
-    public static async Task<int> PlanAsync(Options options, RemoteTestReporter reporter, CancellationToken ct)
+    public static async Task<int> PlanAsync(Options options, ProgressWriter reporter, CancellationToken ct)
     {
-        reporter.Phase("resolving test environment");
+        reporter.Progress("resolving test environment");
         var ctx = await BuildContextAsync(options, ct);
 
         if (ctx.Resolution.Status != ResolutionStatus.Resolved)
@@ -3227,7 +3165,7 @@ internal static class Commands
             }
             else
             {
-                reporter.Phase($"checking registry for {env.Name}");
+                reporter.Progress($"checking registry for {env.Name}");
                 var (tag, resolution) = await RegistryClient.ResolveFirstAsync(RemoteTestProgram.SdkRepositoryPath, candidates, ct);
                 if (tag is null)
                 {
@@ -3417,7 +3355,7 @@ internal static class Commands
 
     private sealed record CleanupReport(bool ContainerRemoved, bool WorkspaceRemoved, IReadOnlyList<string> Leftovers);
 
-    public static async Task<int> RunAsync(Options options, RemoteTestReporter reporter, CancellationToken ct)
+    public static async Task<int> RunAsync(Options options, ProgressWriter reporter, CancellationToken ct)
     {
         var cancelled = false;
 
@@ -3431,7 +3369,7 @@ internal static class Commands
 
         try
         {
-            reporter.Phase("resolving test environment");
+            reporter.Progress("resolving test environment");
             var ctx = await BuildContextAsync(options, ct);
             if (ctx.Resolution.Status != ResolutionStatus.Resolved)
             {
@@ -3440,14 +3378,14 @@ internal static class Commands
 
             var env = ctx.Resolution.Environment!;
 
-            reporter.Phase("checking docker daemon");
+            reporter.Progress("checking docker daemon");
             if (!await DockerClient.IsAvailableAsync(ct))
             {
                 return Error(options, FailureKind.DockerUnavailable,
                     "Docker is not available. Start Docker Desktop / the Docker daemon and retry. Remote testing never falls back to the local host.");
             }
 
-            reporter.Phase("checking sdk compatibility");
+            reporter.Progress("checking sdk compatibility");
             var sourceRoot = ResolveSourceRoot(options, env);
             var tfmInfo = NarrowToRequestedFramework(
                 TargetFrameworkInspector.Inspect(sourceRoot, options.Project), options.Framework);
@@ -3458,7 +3396,7 @@ internal static class Commands
                 return Error(options, FailureKind.SdkIncompatibility, compat.Reason ?? "The selected SDK cannot build the requested target framework.");
             }
 
-            reporter.Phase($"resolving container image for {env.Name}");
+            reporter.Progress($"resolving container image for {env.Name}");
             var image = await ResolveImageForRunAsync(options, env, channelSdk, ct);
             if (image.Error is not null)
             {
@@ -3466,12 +3404,12 @@ internal static class Commands
             }
 
             // The image runs the build, not just the tests, so it must carry what the build shells out to.
-            reporter.Phase("provisioning container build tooling");
+            reporter.Progress("provisioning container build tooling");
             var prepared = await ImageProvisioner.EnsureAsync(
                 image.Reference!, image.Digest, runRoot, options.Offline, ct);
             image = image with { PreparedReference = prepared.Provisioned ? prepared.Reference : null, ProvisionNote = prepared.Note };
 
-            reporter.Phase("staging isolated workspace");
+            reporter.Progress("staging isolated workspace");
             var resultsRoot = Path.Combine(runRoot, "results");
             stagingRoot = Path.Combine(runRoot, "workspace");
             Directory.CreateDirectory(resultsRoot);
@@ -3525,7 +3463,7 @@ internal static class Commands
             };
             var plan = ContainerPlanner.Build(prepared.Reference, containerName, mounts, testOptions);
 
-            reporter.Phase($"running tests in {env.Name}");
+            reporter.Progress($"running tests in {env.Name}");
             ProcessResult proc;
             try
             {
@@ -3539,12 +3477,12 @@ internal static class Commands
 
             cancelled |= proc.TimedOut;
 
-            reporter.Phase("collecting trx results");
+            reporter.Progress("collecting trx results");
             var results = TrxParser.ParseDirectory(resultsRoot, AssemblyNameIndex.Build(sourceRoot));
             var phaseMarkers = FailureClassifier.ParsePhaseMarkers(proc.StdOut);
             var outcome = FailureClassifier.Classify(phaseMarkers, proc.ExitCode, cancelled, results);
 
-            reporter.Phase("cleaning up container and workspace");
+            reporter.Progress("cleaning up container and workspace");
             var cleanup = await CleanupAsync(containerName, runRoot, CancellationToken.None);
 
             return EmitRunResult(
@@ -4677,83 +4615,5 @@ internal static class SelfTest
             _failed++;
             Console.WriteLine($"  FAIL  {description}");
         }
-    }
-}
-
-internal sealed class RemoteTestReporter : IDisposable
-{
-    private readonly string command;
-    private readonly bool quiet;
-    private readonly bool noHeartbeat;
-    private readonly Stopwatch watch = Stopwatch.StartNew();
-    private readonly Lock gate = new();
-    private readonly ProgressFile? file;
-    private readonly Timer timer;
-    private string current = "starting";
-    private double lastLine;
-    private bool finished;
-
-    public RemoteTestReporter(string command, string scope, string? progressPath, TimeSpan heartbeat, bool quiet, bool noHeartbeat)
-    {
-        this.command = command;
-        this.quiet = quiet;
-        this.noHeartbeat = noHeartbeat;
-        if (progressPath is not null)
-        {
-            file = new ProgressFile(progressPath, $"dotnet-remote-testing:{command}", heartbeat, warning => Write("WARNING", warning));
-        }
-
-        if (!quiet)
-        {
-            Write("START", $"{command} {scope}{(file is null ? string.Empty : $" | progressFile={file.Path}")}");
-        }
-
-        Publish("started");
-        timer = new Timer(_ => Beat(heartbeat), null, heartbeat, heartbeat);
-    }
-
-    public void Phase(string name)
-    {
-        lock (gate)
-        {
-            current = name;
-            Publish(name);
-            if (!quiet) Write("PROGRESS", name);
-        }
-    }
-
-    public void Finish(bool succeeded, string summary)
-    {
-        lock (gate)
-        {
-            if (finished) return;
-            finished = true;
-            file?.Terminal(succeeded ? "succeeded" : "failed", new ProgressCounts(1, succeeded ? 1 : 0, succeeded ? 0 : 1, 0, 0), summary, new { succeeded, summary });
-            Write(succeeded ? "COMPLETE" : "FAILED", summary);
-        }
-    }
-
-    public void Dispose() => timer.Dispose();
-
-    private void Beat(TimeSpan interval)
-    {
-        lock (gate)
-        {
-            if (finished) return;
-            Publish("heartbeat");
-            if (!quiet && !noHeartbeat && watch.Elapsed.TotalSeconds - lastLine >= interval.TotalSeconds * 0.9)
-            {
-                Write("HEARTBEAT", $"still {current}");
-            }
-        }
-    }
-
-    private void Publish(string lastEvent) =>
-        file?.Running(new ProgressCounts(1, 0, 0, 1, 0), [new ActiveWork(current, Math.Round(watch.Elapsed.TotalSeconds, 1), null)], lastEvent);
-
-    private void Write(string kind, string message)
-    {
-        lastLine = watch.Elapsed.TotalSeconds;
-        Console.Error.WriteLine(FormattableString.Invariant($"[{kind}] {watch.Elapsed.TotalSeconds:0.0}s remote-test {command} | {message}"));
     }
 }

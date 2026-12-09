@@ -7,15 +7,17 @@
 #:include ExecutableResolver.cs
 #:include GitProcess.cs
 #:include ProgressFile.cs
+#:include ProgressWriter.cs
+#:include CommandArguments.cs
 #:include windows-owned-process.cs
 
-using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Agentic.Tooling.CommandLine;
 using Agentic.Tooling.Diagnostics;
 using Agentic.Tooling.Execution;
 
@@ -29,8 +31,8 @@ const string usage = """
     Exit codes: 0 inspected, 1 failed, 2 usage error.
     """;
 
-string[] valueOptions = ["reporoot", "benchmarktype", "timeoutseconds", "heartbeatseconds", "progressfile"];
-string[] switchOptions = ["skipsdkcheck", "quiet", "noheartbeat"];
+string[] valueOptions = ["reporoot", "benchmarktype", "timeoutseconds", .. CommandArguments.ObservabilityValues];
+string[] switchOptions = ["skipsdkcheck", .. CommandArguments.ObservabilitySwitches];
 
 Console.OutputEncoding = new UTF8Encoding(false);
 if (args is ["help" or "--help" or "-h"])
@@ -39,11 +41,10 @@ if (args is ["help" or "--help" or "-h"])
     return 0;
 }
 
-Dictionary<string, string> values;
-HashSet<string> switches;
+CommandArguments options;
 try
 {
-    (values, switches) = Parse(args);
+    options = CommandArguments.Parse(args, valueOptions, switchOptions);
 }
 catch (ArgumentException exception)
 {
@@ -58,7 +59,7 @@ Console.CancelKeyPress += (_, eventArgs) =>
     stop.Cancel();
 };
 
-Reporter? reporter = null;
+ProgressWriter? reporter = null;
 try
 {
     var repoRootArg = Single("reporoot") ?? Directory.GetCurrentDirectory();
@@ -69,17 +70,11 @@ try
     }
 
     var benchmarkType = Single("benchmarktype");
-    var skipSdkCheck = switches.Contains("skipsdkcheck");
-    var timeout = TimeSpan.FromSeconds(Number("timeoutseconds", 10, 1, 120));
-    var heartbeat = TimeSpan.FromSeconds(Number("heartbeatseconds", 10, 1, 3600));
-    var quiet = switches.Contains("quiet");
-    var noHeartbeat = switches.Contains("noheartbeat");
-
-    var requestedProgressPath = Single("progressfile");
-    if (requestedProgressPath is not null) ValidateProgressPath(requestedProgressPath, repoRoot);
-    var progressPath = requestedProgressPath;
-
-    reporter = new Reporter(repoRoot, progressPath, heartbeat, quiet, noHeartbeat);
+    var skipSdkCheck = options.Has("skipsdkcheck");
+    var timeout = TimeSpan.FromSeconds(options.Number("timeoutseconds", 10, 1, 120));
+    var progressPath = options.ProgressTarget(new ProgressGuardPath("--repo-root", repoRoot, ProgressGuard.ExistingFiles));
+    reporter = ProgressWriter.Begin("check-benchmark-requirements", $"repoRoot={repoRoot}", progressPath, "dotnet-benchmark:check-requirements",
+        options.HeartbeatInterval, options.Quiet, options.NoHeartbeat);
 
     // --- .NET SDK ---
     var sdkAvailable = false;
@@ -87,13 +82,13 @@ try
     var sdkStatus = skipSdkCheck ? "skipped" : "not-found";
     if (!skipSdkCheck)
     {
-        reporter.Phase("probing dotnet SDK");
+        reporter.Progress("probing dotnet SDK");
         (sdkStatus, sdkVersion) = await ProbeDotNetSdkAsync(repoRoot, timeout, stop.Token);
         sdkAvailable = !string.IsNullOrWhiteSpace(sdkVersion);
     }
 
     // --- Solution files ---
-    reporter.Phase("scanning repository layout");
+    reporter.Progress("scanning repository layout");
     var rootFiles = Directory.EnumerateFiles(repoRoot).Select(f => new FileInfo(f)).ToList();
     var slnx = rootFiles.Where(f => string.Equals(f.Extension, ".slnx", StringComparison.OrdinalIgnoreCase)).Select(f => f.Name).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
     var sln = rootFiles.Where(f => string.Equals(f.Extension, ".sln", StringComparison.OrdinalIgnoreCase)).Select(f => f.Name).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
@@ -313,169 +308,4 @@ static JsonArray ToJsonArray(IEnumerable<string> items)
     return array;
 }
 
-string? Single(string name) => values.TryGetValue(name, out var value) ? value : null;
-
-int Number(string name, int fallback, int minimum, int maximum)
-{
-    var text = Single(name);
-    if (text is null) return fallback;
-    return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) && number >= minimum && number <= maximum
-        ? number
-        : throw new UsageException($"--{name} must be a whole number from {minimum} to {maximum}.");
-}
-
-static void ValidateProgressPath(string requested, string repoRoot)
-{
-    if (string.IsNullOrWhiteSpace(requested)) throw new UsageException("--progress-file cannot be empty.");
-    var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-    var full = NormalizePath(requested);
-    if (Directory.Exists(full))
-    {
-        throw new UsageException($"--progress-file '{full}' points to a directory. Choose a separate --progress-file path; nothing was written.");
-    }
-    if (SameOrUnder(full, repoRoot) && File.Exists(full) && !IsReplaceableProgressFile(full))
-    {
-        throw new UsageException($"--progress-file '{full}' overlaps an existing repository file under '{NormalizePath(repoRoot)}'. Choose a separate --progress-file path; nothing was written.");
-    }
-    if (!IsReplaceableProgressFile(full))
-    {
-        throw new UsageException($"--progress-file '{full}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.");
-    }
-
-    string NormalizePath(string path)
-    {
-        var expanded = Path.GetFullPath(path);
-        var trimmed = expanded.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        return trimmed.Length == 0 || trimmed.EndsWith(':') ? expanded : trimmed;
-    }
-
-    bool SameOrUnder(string candidate, string directory)
-    {
-        var fullCandidate = NormalizePath(candidate);
-        var fullDirectory = NormalizePath(directory);
-        var prefix = fullDirectory.EndsWith(Path.DirectorySeparatorChar) ? fullDirectory : fullDirectory + Path.DirectorySeparatorChar;
-        return fullCandidate.Equals(fullDirectory, comparison) || fullCandidate.StartsWith(prefix, comparison);
-    }
-
-    static bool IsReplaceableProgressFile(string path)
-    {
-        try
-        {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (stream.Length == 0) return true;
-            using var document = JsonDocument.Parse(stream);
-            return document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty("schema", out var schema)
-                && schema.ValueKind == JsonValueKind.String
-                && schema.GetString() == ProgressFile.Schema;
-        }
-        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return true;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
-        {
-            return false;
-        }
-    }
-}
-
-(Dictionary<string, string>, HashSet<string>) Parse(string[] arguments)
-{
-    var found = new Dictionary<string, string>(StringComparer.Ordinal);
-    var flags = new HashSet<string>(StringComparer.Ordinal);
-    for (var index = 0; index < arguments.Length; index++)
-    {
-        var argument = arguments[index];
-        if (!argument.StartsWith('-') || argument.Length == 1)
-        {
-            throw new ArgumentException($"Unexpected positional argument '{argument}'.");
-        }
-        var name = argument.TrimStart('-').Replace("-", string.Empty).ToLowerInvariant();
-        if (switchOptions.Contains(name))
-        {
-            flags.Add(name);
-        }
-        else if (valueOptions.Contains(name))
-        {
-            if (index + 1 >= arguments.Length) throw new ArgumentException($"{argument} needs a value.");
-            if (found.ContainsKey(name)) throw new ArgumentException($"--{name} was given more than once.");
-            found[name] = arguments[++index];
-        }
-        else
-        {
-            throw new ArgumentException($"Unknown option '{argument}'.");
-        }
-    }
-    return (found, flags);
-}
-
-internal sealed class UsageException(string message) : ArgumentException(message);
-
-internal sealed class Reporter : IDisposable
-{
-    private readonly bool quiet;
-    private readonly bool noHeartbeat;
-    private readonly Stopwatch watch = Stopwatch.StartNew();
-    private readonly Lock gate = new();
-    private readonly ProgressFile? file;
-    private readonly Timer timer;
-    private string current = "starting";
-    private double lastLine;
-    private bool finished;
-
-    public Reporter(string repoRoot, string? progressPath, TimeSpan heartbeat, bool quiet, bool noHeartbeat)
-    {
-        this.quiet = quiet;
-        this.noHeartbeat = noHeartbeat;
-        if (progressPath is not null) file = new ProgressFile(progressPath, "dotnet-benchmark:check-requirements", heartbeat, warning => Write("WARNING", warning));
-        if (!quiet) Write("START", $"repoRoot={repoRoot}{(file is null ? string.Empty : $" | progressFile={file.Path}")}");
-        Publish("started");
-        timer = new Timer(_ => Beat(heartbeat), null, heartbeat, heartbeat);
-    }
-
-    public void Phase(string name)
-    {
-        lock (gate)
-        {
-            current = name;
-            Publish(name);
-            if (!quiet) Write("PROGRESS", name);
-        }
-    }
-
-    public void Finish(bool succeeded, string summary)
-    {
-        lock (gate)
-        {
-            if (finished) return;
-            finished = true;
-            file?.Terminal(succeeded ? "succeeded" : "failed", new ProgressCounts(1, succeeded ? 1 : 0, succeeded ? 0 : 1, 0, 0), summary, new { succeeded, summary });
-            Write(succeeded ? "COMPLETE" : "FAILED", summary);
-        }
-    }
-
-    public void Dispose() => timer.Dispose();
-
-    private void Beat(TimeSpan interval)
-    {
-        lock (gate)
-        {
-            if (finished) return;
-            Publish("heartbeat");
-            if (!quiet && !noHeartbeat && watch.Elapsed.TotalSeconds - lastLine >= interval.TotalSeconds * 0.9)
-            {
-                Write("HEARTBEAT", $"still {current}");
-            }
-        }
-    }
-
-    private void Publish(string lastEvent) =>
-        file?.Running(new ProgressCounts(1, 0, 0, 1, 0), [new ActiveWork(current, Math.Round(watch.Elapsed.TotalSeconds, 1), null)], lastEvent);
-
-    private void Write(string kind, string message)
-    {
-        lastLine = watch.Elapsed.TotalSeconds;
-        Console.Error.WriteLine(FormattableString.Invariant($"[{kind}] {watch.Elapsed.TotalSeconds:0.0}s check-benchmark-requirements | {message}"));
-    }
-}
+string? Single(string name) => options.Single(name);

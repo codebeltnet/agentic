@@ -6,10 +6,12 @@
 #:property PublishAot=false
 #:include windows-owned-process.cs
 #:include ExecutableResolver.cs
+#:include GitProcess.cs
 #:include ProgressFile.cs
+#:include ProgressWriter.cs
+#:include CommandArguments.cs
 #:include VersionTransition.cs
 
-using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
@@ -17,6 +19,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Agentic.Changelog;
+using Agentic.Tooling.CommandLine;
 using Agentic.Evals;
 using Agentic.Tooling.Diagnostics;
 using Agentic.Tooling.Execution;
@@ -42,30 +45,34 @@ internal static class ReleaseScopeApp
 
     public static async Task<int> RunAsync(string[] args)
     {
+        if (args is ["help" or "--help" or "-h"])
+        {
+            Console.Error.WriteLine("resolve-release-scope [--repository <path>] [--base-ref <ref>] [--head-ref <ref>] [--target-version <version>] [--continue-release] [--publication-evidence <path>] [--check-publication] [--progress-file <path>] [--heartbeat-seconds <n>] [--quiet] [--no-heartbeat]");
+            return 0;
+        }
+
         Options options;
+        string? progressPath;
+        CommandArguments arguments;
         try
         {
-            options = ParseArgs(args);
+            arguments = CommandArguments.Parse(args,
+                ["repository", "baseref", "headref", "targetversion", "publicationevidence", .. CommandArguments.ObservabilityValues],
+                ["continuerelease", "checkpublication", .. CommandArguments.ObservabilitySwitches]);
+            options = new Options(arguments.Single("repository") ?? ".", arguments.Single("baseref"), arguments.Single("headref") ?? "HEAD",
+                arguments.Single("targetversion"), arguments.Has("continuerelease"), arguments.Single("publicationevidence"), arguments.Has("checkpublication"));
+            progressPath = arguments.ProgressTarget(
+                new ProgressGuardPath("--repository", options.Repository),
+                new ProgressGuardPath("--publication-evidence", options.PublicationEvidence));
         }
-        catch (Exception exception)
+        catch (ArgumentException exception)
         {
             Console.Error.WriteLine(exception.Message);
             return 1;
         }
 
-        if (options.ShowHelp)
-        {
-            Console.Error.WriteLine("resolve-release-scope [--repository <path>] [--base-ref <ref>] [--head-ref <ref>] [--target-version <version>] [--continue-release] [--publication-evidence <path>] [--check-publication] [--progress-file <path>] [--quiet] [--no-heartbeat]");
-            return 0;
-        }
-
-        if (!string.IsNullOrWhiteSpace(options.ProgressFile) && !IsReplaceableProgressFile(Path.GetFullPath(options.ProgressFile)))
-        {
-            Console.Error.WriteLine($"--progress-file '{Path.GetFullPath(options.ProgressFile)}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.");
-            return 1;
-        }
-
-        using var progress = new ResolutionProgress(options);
+        using var progress = ProgressWriter.Begin("resolve-release-scope", $"{options.HeadRef} in {Path.GetFullPath(options.Repository)}", progressPath,
+            "resolve-release-scope", arguments.HeartbeatInterval, arguments.Quiet, arguments.NoHeartbeat);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var interrupted = false;
         ConsoleCancelEventHandler cancel = (_, eventArgs) =>
@@ -81,126 +88,25 @@ internal static class ReleaseScopeApp
             var resolver = new ScopeResolver(options, progress, cancellation.Token);
             var (scope, exitCode) = await resolver.ResolveAsync();
             Console.Out.WriteLine(JsonSerializer.Serialize(scope, OutputJsonOptions));
-            progress.Finish(exitCode == 0 ? "succeeded" : "failed", exitCode, $"{scope.ScopeStatus} | {scope.DecisionReason}");
+            var summary = $"{scope.ScopeStatus} | {scope.DecisionReason}";
+            progress.Finish(exitCode == 0, summary, new { exitCode, summary });
             return exitCode;
         }
         catch (OperationCanceledException)
         {
             var cancelled = Volatile.Read(ref interrupted);
-            progress.Finish(cancelled ? "cancelled" : "failed", 1, cancelled ? "cancelled" : "timed out after 2 minutes");
+            if (cancelled) progress.Cancelled("cancelled", new { exitCode = 1, summary = "cancelled" });
+            else progress.Failed("timed out after 2 minutes", new { exitCode = 1, summary = "timed out after 2 minutes" });
             return 1;
         }
         catch (Exception exception)
         {
-            progress.Finish("failed", 1, exception.Message);
+            progress.Failed(exception.Message, new { exitCode = 1, summary = exception.Message });
             return 1;
         }
         finally
         {
             Console.CancelKeyPress -= cancel;
-        }
-    }
-
-    private static Options ParseArgs(string[] args)
-    {
-        var repository = ".";
-        string? baseRef = null;
-        var headRef = "HEAD";
-        string? targetVersion = null;
-        var continueRelease = false;
-        string? publicationEvidence = null;
-        var checkPublication = false;
-        string? progressFile = null;
-        var quiet = false;
-        var noHeartbeat = false;
-        var showHelp = false;
-
-        for (var index = 0; index < args.Length; index++)
-        {
-            var arg = ToLongOption(args[index]);
-            switch (arg)
-            {
-                case "-h":
-                case "--help":
-                    showHelp = true;
-                    break;
-                case "--repository":
-                    repository = NextValue(args, ref index, arg);
-                    break;
-                case "--base-ref":
-                    baseRef = NextValue(args, ref index, arg);
-                    break;
-                case "--head-ref":
-                    headRef = NextValue(args, ref index, arg);
-                    break;
-                case "--target-version":
-                    targetVersion = NextValue(args, ref index, arg);
-                    break;
-                case "--continue-release":
-                    continueRelease = true;
-                    break;
-                case "--publication-evidence":
-                    publicationEvidence = NextValue(args, ref index, arg);
-                    break;
-                case "--check-publication":
-                    checkPublication = true;
-                    break;
-                case "--progress-file":
-                    progressFile = NextValue(args, ref index, arg);
-                    break;
-                case "--quiet":
-                    quiet = true;
-                    break;
-                case "--no-heartbeat":
-                    noHeartbeat = true;
-                    break;
-                default:
-                    throw new ArgumentException($"Unknown argument: {arg}");
-            }
-        }
-
-        return new Options(repository, baseRef, headRef, targetVersion, continueRelease, publicationEvidence, checkPublication, progressFile, quiet, noHeartbeat || quiet, showHelp);
-    }
-
-    // PowerShell-style names such as -BaseRef still work, so instructions written for the former PowerShell entry point keep working.
-    private static string ToLongOption(string arg) =>
-        arg.Length > 2 && arg[0] == '-' && char.IsAsciiLetterUpper(arg[1])
-            ? "--" + Regex.Replace(arg[1..], "(?<!^)([A-Z])", "-$1", RegexOptions.CultureInvariant).ToLowerInvariant()
-            : arg;
-
-    private static string NextValue(string[] args, ref int index, string option)
-    {
-        if (index + 1 >= args.Length)
-        {
-            throw new ArgumentException($"Missing value for {option}");
-        }
-
-        return args[++index];
-    }
-
-    private static bool IsReplaceableProgressFile(string path)
-    {
-        try
-        {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (stream.Length == 0)
-            {
-                return true;
-            }
-
-            using var document = JsonDocument.Parse(stream);
-            return document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty("schema", out var schema)
-                && schema.ValueKind == JsonValueKind.String
-                && schema.GetString() == ProgressFile.Schema;
-        }
-        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return true;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
-        {
-            return false;
         }
     }
 
@@ -211,99 +117,9 @@ internal static class ReleaseScopeApp
         string? TargetVersion,
         bool ContinueRelease,
         string? PublicationEvidence,
-        bool CheckPublication,
-        string? ProgressFile,
-        bool Quiet,
-        bool NoHeartbeat,
-        bool ShowHelp);
+        bool CheckPublication);
 
-    /// <summary>Reports one resolution from its first step to its terminal state, on stderr and, when requested, in the progress file.</summary>
-    private sealed class ResolutionProgress : IDisposable
-    {
-        private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(10);
-        private readonly Options options;
-        private readonly Stopwatch watch = Stopwatch.StartNew();
-        private readonly Lock gate = new();
-        private readonly ProgressFile? file;
-        private readonly Timer heartbeat;
-        private string step = "reading Git history";
-        private double stepStarted;
-        private bool finished;
-
-        public ResolutionProgress(Options options)
-        {
-            this.options = options;
-            if (!string.IsNullOrWhiteSpace(options.ProgressFile))
-            {
-                file = new ProgressFile(Path.GetFullPath(options.ProgressFile), "resolve-release-scope", HeartbeatInterval, warning => Write("WARNING", warning));
-            }
-
-            if (!options.Quiet)
-            {
-                Write("START", $"{options.HeadRef} in {Path.GetFullPath(options.Repository)}{(file is null ? string.Empty : $" | progressFile={file.Path}")}");
-            }
-
-            lock (gate)
-            {
-                Publish("started");
-            }
-
-            heartbeat = new Timer(_ => Beat(), null, HeartbeatInterval, HeartbeatInterval);
-        }
-
-        public void Step(string name, string lastEvent)
-        {
-            lock (gate)
-            {
-                step = name;
-                stepStarted = watch.Elapsed.TotalSeconds;
-                Publish(lastEvent);
-                if (!options.Quiet)
-                {
-                    Write("PROGRESS", lastEvent);
-                }
-            }
-        }
-
-        public void Finish(string state, int exitCode, string summary)
-        {
-            lock (gate)
-            {
-                finished = true;
-                file?.Terminal(state, new ProgressCounts(1, 1, state == "succeeded" ? 0 : 1, 0, 0), summary, new { exitCode, summary });
-                Write(state == "succeeded" ? "COMPLETE" : "FAILED", summary);
-            }
-        }
-
-        public void Dispose() => heartbeat.Dispose();
-
-        private void Beat()
-        {
-            lock (gate)
-            {
-                if (finished)
-                {
-                    return;
-                }
-
-                Publish("heartbeat");
-                if (!options.NoHeartbeat)
-                {
-                    Write("HEARTBEAT", FormattableString.Invariant($"{step} ({watch.Elapsed.TotalSeconds - stepStarted:0.0}s)"));
-                }
-            }
-        }
-
-        private void Publish(string lastEvent) => file?.Running(
-            new ProgressCounts(1, 0, 0, 1, 0),
-            [new ActiveWork(step, Math.Round(watch.Elapsed.TotalSeconds - stepStarted, 1), null)],
-            lastEvent);
-
-        private void Write(string kind, string message) =>
-            Console.Error.WriteLine(FormattableString.Invariant($"[{kind}] {watch.Elapsed.TotalSeconds:0.0}s release scope | {message}"));
-    }
-
-    private sealed class ScopeResolver(Options options, ResolutionProgress progress, CancellationToken token)
+    private sealed class ScopeResolver(Options options, ProgressWriter progress, CancellationToken token)
     {
         private readonly string gitExecutable = ExecutableResolver.Resolve(OperatingSystem.IsWindows() ? "git.exe" : "git");
         private string trackingRemote = "origin";
@@ -808,7 +624,7 @@ internal static class ReleaseScopeApp
                 ["GH_NO_UPDATE_NOTIFIER"] = "1",
             };
 
-            progress.Step("waiting for gh", "publication check started | GitHub Releases");
+            progress.Progress("waiting for gh: publication check started | GitHub Releases");
             var result = await RunExternalProcessAsync(ghPath, ghArgs, options.Repository, environment, TimeSpan.FromSeconds(30), token);
             string? failure = null;
             if (result.TimedOut)
@@ -842,7 +658,7 @@ internal static class ReleaseScopeApp
                 }
             }
 
-            progress.Step("reading Git history", failure is null
+            progress.Progress(failure is null
                 ? $"publication check finished | {releases.Count} versioned release(s)"
                 : $"publication check failed | {failure}");
             return new GitHubReleaseListing(failure, [.. releases]);
@@ -1142,6 +958,7 @@ internal static class ReleaseScopeApp
             return normalized.Length == 0 ? [] : normalized.Split('\n');
         }
 
+        // The vendored runner owns the process tree, drains both pipes within a bound and reports a lingering descendant.
         private static async Task<ProcessResult> RunExternalProcessAsync(
             string executablePath,
             string[] arguments,
@@ -1150,130 +967,30 @@ internal static class ReleaseScopeApp
             TimeSpan timeout,
             CancellationToken cancellationToken)
         {
-            var startInfo = new ProcessStartInfo
+            var startInfo = Git.CreateStartInfo(executablePath, workingDirectory, arguments);
+            // History and release listings are decoded leniently: an undecodable byte must not fail the resolution.
+            startInfo.StandardOutputEncoding = Encoding.UTF8;
+            foreach (var (key, value) in environment ?? new Dictionary<string, string>())
             {
-                FileName = executablePath,
-                WorkingDirectory = Path.GetFullPath(workingDirectory),
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-            foreach (var argument in arguments)
-            {
-                startInfo.ArgumentList.Add(argument);
+                startInfo.Environment[key] = value;
             }
 
-            if (environment is not null)
-            {
-                foreach (var (key, value) in environment)
-                {
-                    startInfo.Environment[key] = value;
-                }
-            }
-
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            linked.CancelAfter(timeout);
-
-            // Windows CreateProcessW cannot launch .cmd/.bat shims directly; PE executables use suspended Job Objects.
-            var isBatchScript = OperatingSystem.IsWindows()
-                && (executablePath.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
-                    || executablePath.EndsWith(".bat", StringComparison.OrdinalIgnoreCase));
-
-            if (OperatingSystem.IsWindows() && !isBatchScript)
-            {
-                using var process = new WindowsOwnedProcess { StartInfo = startInfo };
-                process.Start();
-                return await CaptureAsync(
-                    process.StandardInput,
-                    process.StandardOutput,
-                    process.StandardError,
-                    process.WaitForExitAsync,
-                    () => process.ExitCode,
-                    () => process.StopOwnedProcesses(5000),
-                    linked.Token,
-                    cancellationToken);
-            }
-
-            using var portable = Process.Start(startInfo) ?? throw new InvalidOperationException($"Failed to start process: {executablePath}");
-            return await CaptureAsync(
-                portable.StandardInput,
-                portable.StandardOutput,
-                portable.StandardError,
-                portable.WaitForExitAsync,
-                () => portable.ExitCode,
-                () =>
-                {
-                    if (!portable.HasExited)
-                    {
-                        portable.Kill(entireProcessTree: true);
-                    }
-                },
-                linked.Token,
-                cancellationToken);
-        }
-
-        private static async Task<ProcessResult> CaptureAsync(
-            StreamWriter stdin,
-            StreamReader stdout,
-            StreamReader stderr,
-            Func<CancellationToken, Task> waitForExit,
-            Func<int> exitCode,
-            Action stopTree,
-            CancellationToken stopToken,
-            CancellationToken callerToken)
-        {
-            var stdoutPump = Pump(stdout.ReadToEnd);
-            var stderrPump = Pump(stderr.ReadToEnd);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(timeout);
             try
             {
-                stdin.Close();
+                var result = await Git.RunProcessAsync(startInfo, deadline.Token);
+                return new ProcessResult(result.Code, result.Output, result.Error, TimedOut: false, DrainFailed: false);
             }
-            catch (IOException)
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
+                return new ProcessResult(null, string.Empty, string.Empty, TimedOut: true, DrainFailed: false);
             }
-
-            var timedOut = false;
-            try
+            catch (Exception exception) when (exception is TimeoutException or IOException or ObjectDisposedException)
             {
-                await waitForExit(stopToken);
+                // Output that could not be read is not empty output: an empty listing counts as publication evidence.
+                return new ProcessResult(null, string.Empty, string.Empty, TimedOut: false, DrainFailed: true);
             }
-            catch (OperationCanceledException) when (!callerToken.IsCancellationRequested)
-            {
-                timedOut = true;
-                stopTree();
-            }
-            catch
-            {
-                stopTree();
-                throw;
-            }
-
-            var allPumps = Task.WhenAll(stdoutPump, stderrPump);
-            var completed = await Task.WhenAny(allPumps, Task.Delay(TimeSpan.FromSeconds(5)));
-            if (completed != allPumps)
-            {
-                stopTree();
-                return new ProcessResult(timedOut ? null : exitCode(), string.Empty, string.Empty, timedOut, DrainFailed: true);
-            }
-
-            // Output that could not be read is not empty output: an empty listing counts as publication evidence.
-            var output = await stdoutPump;
-            var error = await stderrPump;
-            return new ProcessResult(timedOut ? null : exitCode(), output ?? string.Empty, error ?? string.Empty, timedOut, DrainFailed: output is null || error is null);
-
-            static Task<string?> Pump(Func<string> read) => Task.Factory.StartNew<string?>(
-                () =>
-                {
-                    try { return read(); }
-                    catch (Exception exception) when (exception is IOException or ObjectDisposedException) { return null; }
-                },
-                CancellationToken.None,
-                TaskCreationOptions.LongRunning,
-                TaskScheduler.Default);
         }
     }
 

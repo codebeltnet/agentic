@@ -7,6 +7,8 @@
 #:include ExecutableResolver.cs
 #:include GitProcess.cs
 #:include ProgressFile.cs
+#:include ProgressWriter.cs
+#:include CommandArguments.cs
 #:include windows-owned-process.cs
 
 using System.Collections.Concurrent;
@@ -17,6 +19,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Agentic.Tooling.CommandLine;
 using Agentic.Tooling.Diagnostics;
 using Agentic.Tooling.Execution;
 
@@ -254,7 +257,7 @@ internal static class DigestScript
         }
         Console.CancelKeyPress += OnCancel;
 
-        DigestReporter? reporter = null;
+        ProgressWriter? reporter = null;
         try
         {
             if (HasFlag(args, "--validate-results"))
@@ -265,19 +268,13 @@ internal static class DigestScript
                     stop.CancelAfter(TimeSpan.FromSeconds(validateTimeout));
                 }
 
-                var progressPath = validationOptions.Runtime.ProgressFile;
-                reporter = new DigestReporter(
-                    "validate-results",
-                    validationOptions.Workspace,
-                    progressPath,
-                    TimeSpan.FromSeconds(validationOptions.Runtime.HeartbeatSeconds),
-                    validationOptions.Runtime.Quiet,
-                    validationOptions.Runtime.NoHeartbeat);
+                reporter = Begin("validate-results", validationOptions.Workspace, validationOptions.Runtime);
 
                 var report = await ValidateResultWorkspaceAsync(validationOptions, reporter, stop.Token);
                 PrintValidationReport(report);
                 var passed = report.Diagnostics.Count == 0;
-                reporter.Finish(passed, passed ? "validation passed" : $"{report.Diagnostics.Count} diagnostic(s)");
+                var verdict = passed ? "validation passed" : $"{report.Diagnostics.Count} diagnostic(s)";
+                reporter.Finish(passed, verdict, new { succeeded = passed, summary = verdict });
                 return passed ? 0 : 1;
             }
 
@@ -293,14 +290,7 @@ internal static class DigestScript
             var resultDirectory = Path.Combine(workspace, ResultDirectoryName);
             var tempRoot = Path.Combine(Path.GetTempPath(), ToolName + "-" + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture));
 
-            var genProgressPath = options.Runtime.ProgressFile;
-            reporter = new DigestReporter(
-                "generate",
-                repoId,
-                genProgressPath,
-                TimeSpan.FromSeconds(options.Runtime.HeartbeatSeconds),
-                options.Runtime.Quiet,
-                options.Runtime.NoHeartbeat);
+            reporter = Begin("generate", repoId, options.Runtime);
 
             Directory.CreateDirectory(workspace);
             Directory.CreateDirectory(resultDirectory);
@@ -356,7 +346,8 @@ internal static class DigestScript
                 Console.WriteLine("[digest] deterministic workspace written:");
                 Console.WriteLine("  " + workspace);
                 Console.WriteLine("[digest] result files are agent-authored and were not overwritten.");
-                reporter.Finish(true, $"wrote workspace for {packages.Count} package(s)");
+                var written = $"wrote workspace for {packages.Count} package(s)";
+                reporter.Complete(written, new { succeeded = true, summary = written });
                 return 0;
             }
             finally
@@ -366,13 +357,13 @@ internal static class DigestScript
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
-            reporter?.Finish(false, "cancelled before it finished");
+            reporter?.Cancelled("cancelled before it finished", new { succeeded = false, summary = "cancelled before it finished" });
             Console.Error.WriteLine("Error: Operation cancelled before completion.");
             return 1;
         }
         catch (Exception ex)
         {
-            reporter?.Finish(false, ex.Message);
+            reporter?.Failed(ex.Message, new { succeeded = false, summary = ex.Message });
             Console.Error.WriteLine("Error: " + ex.Message);
             return 1;
         }
@@ -383,21 +374,37 @@ internal static class DigestScript
         }
     }
 
+    private static readonly string[] RuntimeValues = ["maxparallel", "timeoutseconds", .. CommandArguments.ObservabilityValues];
+
+    private static ProgressWriter Begin(string command, string scope, RuntimeOptions runtime) => ProgressWriter.Begin(
+        $"digest {command}", scope, runtime.ProgressFile, $"git-repo-digest:{command}", runtime.HeartbeatInterval, runtime.Quiet, runtime.NoHeartbeat);
+
+    /// <summary>Reports a step; with counts it reports how many of the step's work items are done.</summary>
+    private static void Phase(this ProgressWriter reporter, string name, int? completed = null, int? total = null)
+    {
+        if (completed is not int done || total is not int all || all <= 0)
+        {
+            reporter.Progress(name);
+            return;
+        }
+
+        done = Math.Min(done, all);
+        var active = done < all ? 1 : 0;
+        reporter.Count(name, new ProgressCounts(all, done, 0, active, all - done - active), name);
+    }
+
     private static DigestOptions ParseOptions(string[] args)
     {
-        var parser = new OptionReader(args);
-        var repoUrl = parser.GetRequired("--repo-url").Trim();
-        var outputRoot = Path.GetFullPath(parser.GetRequired("--output-root").Trim());
-        var externalRepoUrls = parser.GetMany("--external-repo-url")
+        var parser = CommandArguments.Parse(args, ["repourl", "outputroot", "externalrepourl", .. RuntimeValues], CommandArguments.ObservabilitySwitches,
+            repeatable: ["externalrepourl"]);
+        var repoUrl = parser.Required("repourl").Trim();
+        var outputRoot = Path.GetFullPath(parser.Required("outputroot").Trim());
+        var externalRepoUrls = parser.All("externalrepourl")
             .Select(url => url.Trim())
             .Where(url => !string.IsNullOrWhiteSpace(url))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var runtime = ParseRuntimeOptions(parser, args, guardedDirectories: [outputRoot]);
-
-        parser.ThrowIfUnknownOptions(
-            knownOptions: ["--repo-url", "--output-root", "--external-repo-url", "--quiet", "--no-heartbeat", "--heartbeat-seconds", "--progress-file", "--max-parallel", "--timeout-seconds", "--help", "-h"],
-            booleanFlags: ["--quiet", "--no-heartbeat", "--help", "-h"]);
+        var runtime = ParseRuntimeOptions(parser, new ProgressGuardPath("--output-root", outputRoot, ProgressGuard.Tree));
 
         ValidateRepositoryUrl(repoUrl, "--repo-url");
         foreach (var externalRepoUrl in externalRepoUrls)
@@ -419,12 +426,9 @@ internal static class DigestScript
 
     private static ResultValidationOptions ParseValidationOptions(string[] args)
     {
-        var parser = new OptionReader(args);
-        var workspace = Path.GetFullPath(parser.GetRequired("--workspace").Trim());
-        var runtime = ParseRuntimeOptions(parser, args, guardedDirectories: [workspace]);
-        parser.ThrowIfUnknownOptions(
-            knownOptions: ["--validate-results", "--workspace", "--quiet", "--no-heartbeat", "--heartbeat-seconds", "--progress-file", "--max-parallel", "--timeout-seconds", "--help", "-h"],
-            booleanFlags: ["--validate-results", "--quiet", "--no-heartbeat", "--help", "-h"]);
+        var parser = CommandArguments.Parse(args, ["workspace", .. RuntimeValues], ["validateresults", .. CommandArguments.ObservabilitySwitches]);
+        var workspace = Path.GetFullPath(parser.Required("workspace").Trim());
+        var runtime = ParseRuntimeOptions(parser, new ProgressGuardPath("--workspace", workspace, ProgressGuard.Tree));
         if (!Directory.Exists(workspace))
         {
             throw new InvalidOperationException($"Workspace does not exist: {workspace}");
@@ -433,99 +437,13 @@ internal static class DigestScript
         return new ResultValidationOptions(workspace, runtime);
     }
 
-    private static RuntimeOptions ParseRuntimeOptions(OptionReader parser, string[] args, IReadOnlyList<string> guardedDirectories)
-    {
-        var quiet = HasFlag(args, "--quiet");
-        var noHeartbeat = HasFlag(args, "--no-heartbeat");
-        var heartbeatSeconds = ParseOptionalBoundedInt(parser, "--heartbeat-seconds", 1, 300) ?? 10;
-        var maxParallel = ParseOptionalBoundedInt(parser, "--max-parallel", 1, 8);
-        var timeoutSeconds = ParseOptionalBoundedInt(parser, "--timeout-seconds", 1, 1800);
-        var progressFile = parser.GetOptional("--progress-file")?.Trim();
-        if (progressFile is not null)
-        {
-            ValidateProgressPath(progressFile, guardedDirectories);
-        }
-
-        return new RuntimeOptions(quiet, noHeartbeat, heartbeatSeconds, progressFile, maxParallel, timeoutSeconds);
-    }
-
-    private static int? ParseOptionalBoundedInt(OptionReader parser, string optionName, int min, int max)
-    {
-        var raw = parser.GetOptional(optionName);
-        if (raw is null)
-        {
-            return null;
-        }
-
-        if (!int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) || parsed < min || parsed > max)
-        {
-            throw new InvalidOperationException($"Option {optionName} must be an integer between {min} and {max}, got '{raw}'.");
-        }
-
-        return parsed;
-    }
-
-    private static void ValidateProgressPath(string requested, IReadOnlyList<string> guardedDirectories)
-    {
-        if (string.IsNullOrWhiteSpace(requested))
-        {
-            throw new InvalidOperationException("--progress-file cannot be empty.");
-        }
-
-        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
-            ? StringComparison.OrdinalIgnoreCase
-            : StringComparison.Ordinal;
-        var full = NormalizePath(requested);
-        if (Directory.Exists(full))
-        {
-            throw new InvalidOperationException($"--progress-file '{full}' points to a directory. Choose a separate --progress-file path; nothing was written.");
-        }
-
-        foreach (var dir in guardedDirectories)
-        {
-            if (string.IsNullOrWhiteSpace(dir)) continue;
-            var fullDir = NormalizePath(dir);
-            var prefix = fullDir.EndsWith(Path.DirectorySeparatorChar) ? fullDir : fullDir + Path.DirectorySeparatorChar;
-            if (full.Equals(fullDir, comparison) || full.StartsWith(prefix, comparison))
-            {
-                throw new InvalidOperationException($"--progress-file '{full}' overlaps '{fullDir}'. Choose a separate --progress-file path; nothing was written.");
-            }
-        }
-
-        if (!IsReplaceableProgressFile(full))
-        {
-            throw new InvalidOperationException($"--progress-file '{full}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.");
-        }
-
-        static string NormalizePath(string path)
-        {
-            var expanded = Path.GetFullPath(path);
-            var trimmed = expanded.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            return trimmed.Length == 0 || trimmed.EndsWith(':') ? expanded : trimmed;
-        }
-
-        static bool IsReplaceableProgressFile(string path)
-        {
-            try
-            {
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                if (stream.Length == 0) return true;
-                using var document = JsonDocument.Parse(stream);
-                return document.RootElement.ValueKind == JsonValueKind.Object
-                    && document.RootElement.TryGetProperty("schema", out var schema)
-                    && schema.ValueKind == JsonValueKind.String
-                    && schema.GetString() == Agentic.Tooling.Diagnostics.ProgressFile.Schema;
-            }
-            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-            {
-                return true;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-            {
-                return false;
-            }
-        }
-    }
+    private static RuntimeOptions ParseRuntimeOptions(CommandArguments parser, ProgressGuardPath output) => new(
+        parser.Quiet,
+        parser.NoHeartbeat,
+        parser.HeartbeatInterval,
+        parser.ProgressTarget(output),
+        parser.Single("maxparallel") is null ? null : parser.Number("maxparallel", 0, 1, 8),
+        parser.Single("timeoutseconds") is null ? null : parser.Number("timeoutseconds", 0, 1, 1800));
 
     private static bool HasFlag(string[] args, string name) => args.Contains(name, StringComparer.Ordinal);
 
@@ -3579,7 +3497,7 @@ internal static class DigestScript
         """;
     }
 
-    private static async Task<ResultValidationReport> ValidateResultWorkspaceAsync(ResultValidationOptions options, DigestReporter reporter, CancellationToken ct)
+    private static async Task<ResultValidationReport> ValidateResultWorkspaceAsync(ResultValidationOptions options, ProgressWriter reporter, CancellationToken ct)
     {
         var evidenceDirectory = Path.Combine(options.Workspace, EvidenceDirectoryName);
         var resultDirectory = Path.Combine(options.Workspace, ResultDirectoryName);
@@ -3648,7 +3566,7 @@ internal static class DigestScript
         ResultValidationOptions options,
         IReadOnlyList<MarkdownResultFile> resultFiles,
         List<ResultValidationDiagnostic> diagnostics,
-        DigestReporter reporter,
+        ProgressWriter reporter,
         CancellationToken ct)
     {
         var examples = resultFiles
@@ -4476,74 +4394,6 @@ internal static class DigestScript
             """);
     }
 
-    private sealed class OptionReader(string[] args)
-    {
-        public string GetRequired(string name)
-        {
-            var values = GetMany(name).ToList();
-            return values.Count switch
-            {
-                0 => throw new InvalidOperationException($"Missing required option {name}."),
-                1 => values[0],
-                _ => throw new InvalidOperationException($"Option {name} can only be specified once.")
-            };
-        }
-
-        public string? GetOptional(string name)
-        {
-            var values = GetMany(name).ToList();
-            return values.Count switch
-            {
-                0 => null,
-                1 => values[0],
-                _ => throw new InvalidOperationException($"Option {name} can only be specified once.")
-            };
-        }
-
-        public IEnumerable<string> GetMany(string name)
-        {
-            for (var i = 0; i < args.Length; i++)
-            {
-                if (!string.Equals(args[i], name, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                if (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
-                {
-                    throw new InvalidOperationException($"Missing value for {name}.");
-                }
-
-                yield return args[i + 1];
-                i++;
-            }
-        }
-
-        public void ThrowIfUnknownOptions(string[] knownOptions, string[] booleanFlags)
-        {
-            var known = new HashSet<string>(knownOptions, StringComparer.Ordinal);
-            var flags = new HashSet<string>(booleanFlags, StringComparer.Ordinal);
-            for (var i = 0; i < args.Length; i++)
-            {
-                var arg = args[i];
-                if (!arg.StartsWith("-", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                if (!known.Contains(arg))
-                {
-                    throw new InvalidOperationException($"Unknown option {arg}.");
-                }
-
-                if (!flags.Contains(arg))
-                {
-                    i++;
-                }
-            }
-        }
-    }
-
     private sealed record EvidenceDescriptor(string Name, string FileName, string IndexFileName, string ChunkDirectoryName, string RootElementName, string Authority)
     {
         public static readonly EvidenceDescriptor Source = new("source", "source.xml", "source.index.md", "source.chunks", "sourceEvidence", "api-shape");
@@ -4554,104 +4404,11 @@ internal static class DigestScript
     }
 }
 
-internal sealed record RuntimeOptions(bool Quiet, bool NoHeartbeat, int HeartbeatSeconds, string? ProgressFile, int? MaxParallel, int? TimeoutSeconds);
+internal sealed record RuntimeOptions(bool Quiet, bool NoHeartbeat, TimeSpan HeartbeatInterval, string? ProgressFile, int? MaxParallel, int? TimeoutSeconds);
 
 internal sealed record DigestOptions(string RepoUrl, string OutputRoot, IReadOnlyList<string> ExternalRepoUrls, RuntimeOptions Runtime);
 
 internal sealed record ResultValidationOptions(string Workspace, RuntimeOptions Runtime);
-
-internal sealed class DigestReporter : IDisposable
-{
-    private readonly string command;
-    private readonly bool quiet;
-    private readonly bool noHeartbeat;
-    private readonly Stopwatch watch = Stopwatch.StartNew();
-    private readonly Lock gate = new();
-    private readonly ProgressFile? file;
-    private readonly Timer timer;
-    private string current = "starting";
-    private int completedCount;
-    private int totalCount = 1;
-    private double lastLine;
-    private bool finished;
-
-    public DigestReporter(string command, string scope, string? progressPath, TimeSpan heartbeat, bool quiet, bool noHeartbeat)
-    {
-        this.command = command;
-        this.quiet = quiet;
-        this.noHeartbeat = noHeartbeat;
-        if (progressPath is not null)
-        {
-            file = new ProgressFile(progressPath, $"git-repo-digest:{command}", heartbeat, warning => Write("WARNING", warning));
-        }
-
-        if (!quiet)
-        {
-            Write("START", $"{command} {scope}{(file is null ? string.Empty : $" | progressFile={file.Path}")}");
-        }
-
-        Publish("started");
-        timer = new Timer(_ => Beat(heartbeat), null, heartbeat, heartbeat);
-    }
-
-    public void Phase(string name, int? completed = null, int? total = null)
-    {
-        lock (gate)
-        {
-            current = name;
-            if (completed is int c) completedCount = c;
-            if (total is int t && t > 0) totalCount = t;
-            Publish(name);
-            if (!quiet) Write("PROGRESS", name);
-        }
-    }
-
-    public void Finish(bool succeeded, string summary)
-    {
-        lock (gate)
-        {
-            if (finished) return;
-            finished = true;
-            var total = Math.Max(1, totalCount);
-            file?.Terminal(
-                succeeded ? "succeeded" : "failed",
-                new ProgressCounts(total, succeeded ? total : completedCount, succeeded ? 0 : Math.Max(1, total - completedCount), 0, 0),
-                summary,
-                new { succeeded, summary });
-            Write(succeeded ? "COMPLETE" : "FAILED", summary);
-        }
-    }
-
-    public void Dispose() => timer.Dispose();
-
-    private void Beat(TimeSpan interval)
-    {
-        lock (gate)
-        {
-            if (finished) return;
-            Publish("heartbeat");
-            if (!quiet && !noHeartbeat && watch.Elapsed.TotalSeconds - lastLine >= interval.TotalSeconds * 0.9)
-            {
-                Write("HEARTBEAT", $"still {current}");
-            }
-        }
-    }
-
-    private void Publish(string lastEvent)
-    {
-        var total = Math.Max(1, totalCount);
-        var done = Math.Min(completedCount, total);
-        var active = done < total ? 1 : 0;
-        var pending = Math.Max(0, total - done - active);
-        file?.Running(new ProgressCounts(total, done, 0, active, pending), [new ActiveWork(current, Math.Round(watch.Elapsed.TotalSeconds, 1), null)], lastEvent);
-    }
-
-    private void Write(string kind, string message)
-    {
-        lastLine = watch.Elapsed.TotalSeconds;
-        Console.Error.WriteLine(FormattableString.Invariant($"[{kind}] {watch.Elapsed.TotalSeconds:0.0}s digest {command} | {message}"));
-    }
-}
 
 internal sealed record ProjectMetadata(
     string PackageId,

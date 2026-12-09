@@ -8,12 +8,13 @@
 #:include ExecutableResolver.cs
 #:include GitProcess.cs
 #:include ProgressFile.cs
+#:include ProgressWriter.cs
+#:include CommandArguments.cs
 
-using System.Diagnostics;
-using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Agentic.Tooling.CommandLine;
 using Agentic.Tooling.Diagnostics;
 
 // Classifies release entities (files or folders) as Added, Removed, Changed or Unchanged between the resolved
@@ -40,36 +41,40 @@ if (args is [] or ["help" or "--help" or "-h"])
     return args.Length == 0 ? 1 : 0;
 }
 
-EntityProgress? progress = null;
+ProgressWriter? progress = null;
 CancellationTokenSource? stop = null;
 ConsoleCancelEventHandler? cancel = null;
 var interrupted = false;
 var seconds = 120;
 try
 {
-    var (values, switches) = Parse(args);
-    seconds = Number(values, "timeoutseconds", 120, 1, 3600);
-    var heartbeatSeconds = Number(values, "heartbeatseconds", 10, 1, 3600);
-    var repository = values.GetValueOrDefault("repository", ".");
-    var entitiesFile = values.GetValueOrDefault("entitiesfile");
+    var options = CommandArguments.Parse(args,
+        ["repository", "basecommit", "headcommit", "entitypath", "entitiesfile", "section", "timeoutseconds", .. CommandArguments.ObservabilityValues],
+        ["includeworktree", .. CommandArguments.ObservabilitySwitches]);
+    seconds = options.Number("timeoutseconds", 120, 1, 3600);
+    var repository = options.Single("repository") ?? ".";
+    var entitiesFile = options.Single("entitiesfile");
     var batch = entitiesFile is not null;
     List<Entry> entries;
     if (batch)
     {
-        if (values.ContainsKey("entitypath") || values.ContainsKey("section")) throw new ArgumentException("--entities-file cannot be combined with --entity-path or --section.");
+        if (options.Single("entitypath") is not null || options.Single("section") is not null) throw new ArgumentException("--entities-file cannot be combined with --entity-path or --section.");
         entries = ReadEntries(entitiesFile!);
     }
     else
     {
-        var entityPath = Require(values, "entitypath");
-        entries = [new Entry(NormalizeEntity(entityPath, string.Empty), SectionName(values.GetValueOrDefault("section"), string.Empty))];
+        var entityPath = options.Required("entitypath");
+        entries = [new Entry(NormalizeEntity(entityPath, string.Empty), SectionName(options.Single("section"), string.Empty))];
     }
 
-    var baseCommit = Require(values, "basecommit");
-    var includeWorktree = switches.Contains("includeworktree");
+    var baseCommit = options.Required("basecommit");
+    var includeWorktree = options.Has("includeworktree");
 
-    var requestedProgress = values.GetValueOrDefault("progressfile");
-    if (requestedProgress is not null) ValidateProgressPath(requestedProgress, repository, entries.Select(entry => entry.Path), entitiesFile);
+    // The snapshot must replace neither the repository, the entities file nor an entity being classified.
+    var progressPath = options.ProgressTarget([
+        new ProgressGuardPath("--repository", repository),
+        new ProgressGuardPath("--entities-file", entitiesFile),
+        .. entries.Select(entry => new ProgressGuardPath("--entity-path", Path.Combine(Path.GetFullPath(repository), entry.Path.Replace('/', Path.DirectorySeparatorChar)), ProgressGuard.Tree))]);
 
     stop = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
     cancel = (_, eventArgs) =>
@@ -82,16 +87,17 @@ try
     var token = stop.Token;
 
     var label = batch ? $"{entries.Count} entities from {Path.GetFullPath(entitiesFile!)}" : entries[0].Path;
-    progress = new EntityProgress(label, entries.Count, repository, requestedProgress, TimeSpan.FromSeconds(heartbeatSeconds), switches.Contains("quiet"), switches.Contains("noheartbeat"));
+    progress = ProgressWriter.Begin("resolve-release-entity", $"{label} in {Path.GetFullPath(repository)}", progressPath, "resolve-release-entity",
+        options.HeartbeatInterval, options.Quiet, options.NoHeartbeat);
 
-    progress.Step("resolving repository root");
+    progress.Progress("resolving repository root");
     var root = (await Git.RunAsync(repository, token, ["rev-parse", "--show-toplevel"])).Line;
 
-    progress.Step("resolving base and head commits");
+    progress.Progress("resolving base and head commits");
     var resolvedBase = emptyTrees.Contains(baseCommit) ? baseCommit : await ResolveCommitAsync(baseCommit);
-    var resolvedHead = await ResolveCommitAsync(values.GetValueOrDefault("headcommit", "HEAD"));
+    var resolvedHead = await ResolveCommitAsync(options.Single("headcommit") ?? "HEAD");
 
-    progress.Step($"checking existence of {entries.Count} {(entries.Count == 1 ? "entity" : "entities")}");
+    progress.Count("classifying entities", new ProgressCounts(entries.Count, 0, 0, entries.Count, 0), $"checking existence of {entries.Count} {(entries.Count == 1 ? "entity" : "entities")}");
     var paths = entries.Select(entry => entry.Path).Distinct(StringComparer.Ordinal).ToArray();
     var atBase = await ExistingAsync(resolvedBase, paths);
     var atHead = await ExistingAsync(resolvedHead, paths);
@@ -106,11 +112,11 @@ try
     if (surviving.Length > 0)
     {
         string[] scope = batch ? [] : ["--", $":(top,literal){paths[0]}"];
-        progress.Step("comparing base and head");
+        progress.Progress("comparing base and head");
         AddChangedPaths(changed, await GitAsync(["diff", "--name-only", "-z", "--no-renames", resolvedBase, resolvedHead, .. scope]));
         if (includeWorktree && surviving.Any(path => !changed.Contains(path)))
         {
-            progress.Step("comparing pending changes");
+            progress.Progress("comparing pending changes");
             AddChangedPaths(changed, await GitAsync(["diff", "--name-only", "-z", "--no-renames", resolvedHead, .. scope]));
             AddChangedPaths(changed, await GitAsync(["ls-files", "--others", "--exclude-standard", "-z", .. scope]));
         }
@@ -157,7 +163,7 @@ try
             ["allowed_sections"] = Names(outcome.Allowed),
         };
         Console.Out.WriteLine(single.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-        progress.Finish("succeeded", 0, $"{outcome.Classification} ({outcome.Entry.Path})", 0);
+        Finished(progress, 0, $"{outcome.Classification} ({outcome.Entry.Path})", entries.Count, 0);
         return 0;
     }
 
@@ -197,13 +203,13 @@ try
     var tally = string.Join(", ", classifications.Select(name => $"{counts[name]} {name}"));
     if (rejected.Length == 0)
     {
-        progress.Finish("succeeded", 0, $"{results.Length} entities: {tally}; {checks} of {checks} sections valid", 0);
+        Finished(progress, 0, $"{results.Length} entities: {tally}; {checks} of {checks} sections valid", entries.Count, 0);
         return 0;
     }
 
     var listed = string.Join("; ", rejected.Take(10).Select(outcome => $"{outcome.Entry.Path} is {outcome.Classification}, not {outcome.Entry.Section} (allowed: {(outcome.Allowed.Length == 0 ? "none" : string.Join(", ", outcome.Allowed))})"));
     var more = rejected.Length > 10 ? $"; and {rejected.Length - 10} more" : string.Empty;
-    progress.Finish("failed", 2, $"{rejected.Length} of {checks} proposed sections rejected: {listed}{more}. Regenerate those outcomes from the full release scope.", rejected.Length);
+    Finished(progress, 2, $"{rejected.Length} of {checks} proposed sections rejected: {listed}{more}. Regenerate those outcomes from the full release scope.", entries.Count, rejected.Length);
     return 2;
 
     Task<Git.Result> GitAsync(string[] arguments) => Git.RunAsync(root, token, arguments);
@@ -228,13 +234,19 @@ catch (OperationCanceledException)
 {
     var cancelled = Volatile.Read(ref interrupted);
     var message = cancelled ? "The entity check was cancelled before it finished." : $"The entity check timed out after {seconds} seconds.";
-    if (progress is not null) progress.Finish(cancelled ? "cancelled" : "failed", 1, message, null);
-    else Console.Error.WriteLine(message);
+    if (progress is null) Console.Error.WriteLine(message);
+    else if (cancelled) progress.Cancelled(message, new { exitCode = 1, summary = message });
+    else progress.Failed(message, new { exitCode = 1, summary = message });
+    return 1;
+}
+catch (UsageException exception)
+{
+    Console.Error.WriteLine($"{exception.Message}\n{usage}");
     return 1;
 }
 catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or FormatException or IOException)
 {
-    if (progress is not null) progress.Finish("failed", 1, exception.Message, null);
+    if (progress is not null) progress.Failed(exception.Message, new { exitCode = 1, summary = exception.Message });
     else Console.Error.WriteLine(exception.Message);
     return 1;
 }
@@ -245,8 +257,12 @@ finally
     stop?.Dispose();
 }
 
-static string Require(Dictionary<string, string> values, string name) =>
-    values.TryGetValue(name, out var value) && value.Length > 0 ? value : throw new ArgumentException($"Missing --{name}.\n{usage}");
+// The terminal snapshot counts every entity, and the rejected ones as failed; exit code 2 is a complete result.
+static void Finished(ProgressWriter progress, int exitCode, string summary, int total, int rejected)
+{
+    progress.Count("classifying entities", new ProgressCounts(total, total - rejected, rejected, 0, 0), $"classified {total} {(total == 1 ? "entity" : "entities")}");
+    progress.Finish(exitCode == 0, summary, new { exitCode, summary });
+}
 
 static string NormalizeEntity(string entityPath, string location)
 {
@@ -301,192 +317,10 @@ static void AddChangedPaths(HashSet<string> changed, Git.Result diff)
 
 static JsonArray Names(string[] names) => new([.. names.Select(name => JsonValue.Create(name))]);
 
-static int Number(Dictionary<string, string> values, string name, int fallback, int minimum, int maximum)
-{
-    if (!values.TryGetValue(name, out var text)) return fallback;
-    return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number >= minimum && number <= maximum
-        ? number
-        : throw new ArgumentException($"--{name} must be between {minimum} and {maximum}.");
-}
-
-static void ValidateProgressPath(string requested, string repository, IEnumerable<string> normalizedEntities, string? entitiesFile)
-{
-    if (string.IsNullOrWhiteSpace(requested)) throw new ArgumentException("--progress-file cannot be empty.");
-    var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-    var full = NormalizePath(requested);
-    if (Directory.Exists(full))
-    {
-        throw new ArgumentException($"--progress-file '{full}' points to a directory. Choose a separate --progress-file path; nothing was written.");
-    }
-
-    var repoFull = NormalizePath(repository);
-    if (string.Equals(full, repoFull, comparison))
-    {
-        throw new ArgumentException($"--progress-file '{full}' overlaps --repository '{repoFull}'. Choose a separate --progress-file path; nothing was written.");
-    }
-
-    if (entitiesFile is not null && string.Equals(full, NormalizePath(entitiesFile), comparison))
-    {
-        throw new ArgumentException($"--progress-file '{full}' overlaps --entities-file. Choose a separate --progress-file path; nothing was written.");
-    }
-
-    foreach (var normalizedEntity in normalizedEntities)
-    {
-        var entityFull = NormalizePath(Path.Combine(repoFull, normalizedEntity.Replace('/', Path.DirectorySeparatorChar)));
-        var entityPrefix = entityFull.EndsWith(Path.DirectorySeparatorChar) ? entityFull : entityFull + Path.DirectorySeparatorChar;
-        if (string.Equals(full, entityFull, comparison) || full.StartsWith(entityPrefix, comparison))
-        {
-            throw new ArgumentException($"--progress-file '{full}' overlaps --entity-path '{entityFull}'. Choose a separate --progress-file path; nothing was written.");
-        }
-    }
-
-    if (!EntityProgress.IsReplaceable(full))
-    {
-        throw new ArgumentException($"--progress-file '{full}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.");
-    }
-
-    static string NormalizePath(string path)
-    {
-        var expanded = Path.GetFullPath(path);
-        var trimmed = expanded.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        return trimmed.Length == 0 || trimmed.EndsWith(':') ? expanded : trimmed;
-    }
-}
-
-static (Dictionary<string, string>, HashSet<string>) Parse(string[] arguments)
-{
-    string[] known = ["repository", "basecommit", "headcommit", "entitypath", "entitiesfile", "section", "timeoutseconds", "progressfile", "heartbeatseconds"];
-    string[] flags = ["includeworktree", "quiet", "noheartbeat"];
-    var values = new Dictionary<string, string>(StringComparer.Ordinal);
-    var switches = new HashSet<string>(StringComparer.Ordinal);
-    for (var index = 0; index < arguments.Length; index++)
-    {
-        var name = arguments[index].TrimStart('-').Replace("-", string.Empty).ToLowerInvariant();
-        if (!arguments[index].StartsWith('-') || name.Length == 0) throw new ArgumentException($"Unexpected argument '{arguments[index]}'.\n{usage}");
-        if (flags.Contains(name))
-        {
-            switches.Add(name);
-        }
-        else if (known.Contains(name))
-        {
-            if (index + 1 >= arguments.Length) throw new ArgumentException($"{arguments[index]} needs a value.");
-            if (!values.TryAdd(name, arguments[++index])) throw new ArgumentException($"{arguments[index - 1]} was given more than once.");
-        }
-        else
-        {
-            throw new ArgumentException($"Unknown option '{arguments[index]}'.\n{usage}");
-        }
-    }
-
-    return (values, switches);
-}
-
 /// <summary>One entity to classify and, when <see cref="Section"/> is set, the changelog section proposed for it.</summary>
 internal sealed record Entry(string Path, string? Section);
 
 internal sealed record Outcome(Entry Entry, bool BaseExists, bool FinalExists, string Classification, string[] Allowed)
 {
     public bool Rejected => Entry.Section is not null && !Allowed.Contains(Entry.Section);
-}
-
-/// <summary>Reports entity classification progress, timed heartbeats and terminal state on stderr and, when requested, in an atomic JSON progress file.</summary>
-internal sealed class EntityProgress : IDisposable
-{
-    private readonly bool quiet;
-    private readonly bool noHeartbeat;
-    private readonly int total;
-    private readonly Stopwatch watch = Stopwatch.StartNew();
-    private readonly Lock gate = new();
-    private readonly ProgressFile? file;
-    private readonly Timer timer;
-    private string current = "starting";
-    private double stepStarted;
-    private double lastLine;
-    private bool finished;
-
-    public EntityProgress(string label, int total, string repository, string? path, TimeSpan heartbeat, bool quiet, bool noHeartbeat)
-    {
-        this.quiet = quiet;
-        this.noHeartbeat = noHeartbeat || quiet;
-        this.total = total;
-        if (!string.IsNullOrWhiteSpace(path)) file = new ProgressFile(path, "resolve-release-entity", heartbeat, warning => Write("WARNING", warning));
-        if (!quiet) Write("START", $"{label} in {Path.GetFullPath(repository)}{(file is null ? string.Empty : $" | progressFile={file.Path}")}");
-        Publish("started");
-        timer = new Timer(_ => Beat(heartbeat), null, heartbeat, heartbeat);
-    }
-
-    public void Step(string name)
-    {
-        lock (gate)
-        {
-            if (finished) return;
-            current = name;
-            stepStarted = watch.Elapsed.TotalSeconds;
-            Publish(name);
-            if (!quiet) Write("PROGRESS", name);
-        }
-    }
-
-    /// <param name="rejected">Entities whose proposed section was rejected; <see langword="null"/> when the run itself failed.</param>
-    public void Finish(string state, int exitCode, string summary, int? rejected)
-    {
-        lock (gate)
-        {
-            if (finished) return;
-            finished = true;
-            var counts = rejected is { } count
-                ? new ProgressCounts(total, total - count, count, 0, 0)
-                : new ProgressCounts(total, 0, total, 0, total);
-            file?.Terminal(state, counts, summary, new { exitCode, summary });
-            Write(state == "succeeded" ? "COMPLETE" : "FAILED", summary);
-        }
-    }
-
-    public void Dispose() => timer.Dispose();
-
-    public static bool IsReplaceable(string path)
-    {
-        try
-        {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (stream.Length == 0) return true;
-            using var document = JsonDocument.Parse(stream);
-            return document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty("schema", out var schema)
-                && schema.ValueKind == JsonValueKind.String
-                && schema.GetString() == ProgressFile.Schema;
-        }
-        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return true;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
-        {
-            return false;
-        }
-    }
-
-    private void Beat(TimeSpan interval)
-    {
-        lock (gate)
-        {
-            if (finished) return;
-            Publish("heartbeat");
-            if (!noHeartbeat && watch.Elapsed.TotalSeconds - lastLine >= interval.TotalSeconds * 0.9)
-            {
-                Write("HEARTBEAT", FormattableString.Invariant($"{current} ({watch.Elapsed.TotalSeconds - stepStarted:0.0}s)"));
-            }
-        }
-    }
-
-    private void Publish(string lastEvent) => file?.Running(
-        new ProgressCounts(total, 0, 0, total, 0),
-        [new ActiveWork(current, Math.Round(watch.Elapsed.TotalSeconds - stepStarted, 1), null)],
-        lastEvent);
-
-    private void Write(string kind, string message)
-    {
-        lastLine = watch.Elapsed.TotalSeconds;
-        Console.Error.WriteLine(FormattableString.Invariant($"[{kind}] {watch.Elapsed.TotalSeconds:0.0}s release entity | {message}"));
-    }
 }

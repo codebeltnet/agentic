@@ -1,9 +1,8 @@
-using System.Diagnostics;
-using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Agentic.Tooling.CommandLine;
 using Agentic.Tooling.Diagnostics;
 
 internal static class PullRequestApp
@@ -25,7 +24,6 @@ internal static class PullRequestApp
         ["execute"] = ["planfile", "approvalid"],
     };
 
-    private static readonly string[] Common = ["timeoutseconds", "progressfile", "heartbeatseconds"];
 
     public static async Task<int> RunAsync(string[] args)
     {
@@ -37,26 +35,24 @@ internal static class PullRequestApp
             return 0;
         }
 
-        Dictionary<string, string> values;
-        HashSet<string> switches;
+        CommandArguments options;
         TimeSpan timeout;
-        TimeSpan heartbeat;
+        string? progressPath;
         try
         {
-            (values, switches) = Parse(command, args[1..]);
-            timeout = TimeSpan.FromSeconds(Number(values, "timeoutseconds", 900, 86400));
-            heartbeat = TimeSpan.FromSeconds(Number(values, "heartbeatseconds", 10, 300));
+            if (!Known.TryGetValue(command, out var known)) throw new UsageException($"Unknown command '{command}'.\n{Usage}");
+            string[] switches = command switch { "plan" => ["draft"], "execute" => ["approved"], _ => [] };
+            options = CommandArguments.Parse(args[1..], [.. known, "timeoutseconds", .. CommandArguments.ObservabilityValues], [.. switches, .. CommandArguments.ObservabilitySwitches]);
+            timeout = TimeSpan.FromSeconds(options.Number("timeoutseconds", 900, 1, 86400));
             foreach (var required in command switch { "themes" => ["evidencefile"], "plan" => ["evidencefile", "bodyfile", "title"], "execute" => ["planfile"], _ => Array.Empty<string>() })
             {
-                if (!values.ContainsKey(required)) throw new InvalidOperationException($"{command} requires {required}.\n{Usage}");
+                if (options.Single(required) is null) throw new UsageException($"{command} requires {required}.\n{Usage}");
             }
 
-            if (values.TryGetValue("progressfile", out var requested))
-            {
-                ValidateProgressPath(command, values, requested);
-            }
+            // The snapshot must replace neither an input nor a file the command writes.
+            progressPath = options.ProgressTarget(ReservedPaths(command, options).Select(reserved => new ProgressGuardPath(reserved.Label, reserved.Path)));
         }
-        catch (InvalidOperationException exception)
+        catch (ArgumentException exception)
         {
             WriteFailure(exception.Message);
             return 1;
@@ -71,26 +67,29 @@ internal static class PullRequestApp
             stop.Cancel();
         };
         Console.CancelKeyPress += cancel;
-        using var progress = new OperationProgress(command, values.GetValueOrDefault("progressfile"), heartbeat, switches.Contains("quiet"), switches.Contains("noheartbeat"));
-        var commands = new PullRequestCommands(new Tools(Directory.GetCurrentDirectory(), stop.Token), progress.Step);
+        using var progress = ProgressWriter.Begin("git-remote-pr", $"{command} in {Directory.GetCurrentDirectory()}", progressPath, $"git-remote-pr:{command}",
+            options.HeartbeatInterval, options.Quiet, options.NoHeartbeat);
+        var commands = new PullRequestCommands(new Tools(Directory.GetCurrentDirectory(), stop.Token), progress.Progress);
         try
         {
             var result = command switch
             {
-                "prepare" => await commands.PrepareAsync(values.GetValueOrDefault("outputdirectory"), values.GetValueOrDefault("repository"), values.GetValueOrDefault("base")),
-                "themes" => commands.Themes(values["evidencefile"]),
-                "plan" => await commands.PlanAsync(values["evidencefile"], values["bodyfile"], values["title"], switches.Contains("draft")),
-                _ => await commands.ExecuteAsync(values["planfile"], values.GetValueOrDefault("approvalid"), Describe),
+                "prepare" => await commands.PrepareAsync(options.Single("outputdirectory"), options.Single("repository"), options.Single("base")),
+                "themes" => commands.Themes(options.Required("evidencefile")),
+                "plan" => await commands.PlanAsync(options.Required("evidencefile"), options.Required("bodyfile"), options.Required("title"), options.Has("draft")),
+                _ => await commands.ExecuteAsync(options.Required("planfile"), options.Single("approvalid"), Describe),
             };
             Console.Out.WriteLine(result);
-            progress.Finish("succeeded", 0, $"{command} finished");
+            progress.Complete($"{command} finished", new { exitCode = 0, summary = $"{command} finished" });
             return 0;
         }
         catch (Exception exception)
         {
             var message = Describe(exception);
             WriteFailure(message);
-            progress.Finish(exception is OperationCanceledException && Volatile.Read(ref interrupted) ? "cancelled" : "failed", 1, message.Split('\n')[0]);
+            var summary = message.Split('\n')[0];
+            if (exception is OperationCanceledException && Volatile.Read(ref interrupted)) progress.Cancelled(summary, new { exitCode = 1, summary });
+            else progress.Failed(summary, new { exitCode = 1, summary });
             return 1;
         }
         finally
@@ -102,62 +101,9 @@ internal static class PullRequestApp
             : Volatile.Read(ref interrupted) ? "The operation was cancelled." : FormattableString.Invariant($"The operation timed out after {timeout.TotalSeconds:0} seconds.");
     }
 
-    private static (Dictionary<string, string> Values, HashSet<string> Switches) Parse(string command, string[] args)
+    private static IEnumerable<(string Label, string Path)> ReservedPaths(string command, CommandArguments values)
     {
-        if (!Known.TryGetValue(command, out var known)) throw new InvalidOperationException($"Unknown command '{command}'.\n{Usage}");
-        var values = new Dictionary<string, string>(StringComparer.Ordinal);
-        var switches = new HashSet<string>(StringComparer.Ordinal);
-        for (var index = 0; index < args.Length; index++)
-        {
-            var name = args[index].Replace("-", string.Empty, StringComparison.Ordinal).ToLowerInvariant();
-            var option = args[index].StartsWith('-');
-            if (option && (name is "quiet" or "noheartbeat" || (command == "plan" && name == "draft") || (command == "execute" && name == "approved")))
-            {
-                switches.Add(name);
-            }
-            else if (option && (known.Contains(name) || Common.Contains(name)))
-            {
-                if (index + 1 >= args.Length) throw new InvalidOperationException($"Missing value for {args[index]}.");
-                values[name] = args[++index];
-            }
-            else
-            {
-                throw new InvalidOperationException($"Unknown argument '{args[index]}' for {command}.\n{Usage}");
-            }
-        }
-
-        return (values, switches);
-    }
-
-    private static void ValidateProgressPath(string command, Dictionary<string, string> values, string requested)
-    {
-        if (string.IsNullOrWhiteSpace(requested)) throw new InvalidOperationException("--progress-file cannot be empty.");
-        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        var full = NormalizePath(requested);
-        if (Directory.Exists(full))
-        {
-            throw new InvalidOperationException($"--progress-file '{full}' points to a directory. Choose a separate --progress-file path; nothing was written.");
-        }
-
-        foreach (var (label, path) in ReservedPaths(command, values))
-        {
-            if (string.IsNullOrWhiteSpace(path)) continue;
-            var reserved = NormalizePath(path);
-            if (string.Equals(full, reserved, comparison))
-            {
-                throw new InvalidOperationException($"--progress-file '{full}' overlaps {label} '{reserved}'. Choose a separate --progress-file path; nothing was written.");
-            }
-        }
-
-        if (!OperationProgress.IsReplaceable(full))
-        {
-            throw new InvalidOperationException($"--progress-file '{full}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.");
-        }
-    }
-
-    private static IEnumerable<(string Label, string Path)> ReservedPaths(string command, Dictionary<string, string> values)
-    {
-        if (command == "prepare" && values.TryGetValue("outputdirectory", out var outputDirectory) && !string.IsNullOrWhiteSpace(outputDirectory))
+        if (command == "prepare" && values.Single("outputdirectory") is { } outputDirectory && !string.IsNullOrWhiteSpace(outputDirectory))
         {
             var fullOutput = NormalizePath(outputDirectory);
             yield return ("--output-directory", fullOutput);
@@ -167,21 +113,21 @@ internal static class PullRequestApp
         }
         else if (command == "themes")
         {
-            yield return ("--evidence-file", values["evidencefile"]);
+            yield return ("--evidence-file", values.Required("evidencefile"));
         }
         else if (command == "plan")
         {
-            var evidencePath = NormalizePath(values["evidencefile"]);
+            var evidencePath = NormalizePath(values.Required("evidencefile"));
             var directory = Path.GetDirectoryName(evidencePath)!;
             yield return ("--evidence-file", evidencePath);
-            yield return ("--body-file", values["bodyfile"]);
+            yield return ("--body-file", values.Required("bodyfile"));
             yield return ("plan output plan.json", Path.Combine(directory, "plan.json"));
             yield return ("plan output preview.md", Path.Combine(directory, "preview.md"));
             yield return ("invalidation marker approval-invalidated.json", Path.Combine(directory, "approval-invalidated.json"));
         }
         else if (command == "execute")
         {
-            var planPath = NormalizePath(values["planfile"]);
+            var planPath = NormalizePath(values.Required("planfile"));
             var directory = Path.GetDirectoryName(planPath)!;
             yield return ("--plan-file", planPath);
             yield return ("invalidation marker approval-invalidated.json", Path.Combine(directory, "approval-invalidated.json"));
@@ -217,11 +163,6 @@ internal static class PullRequestApp
         var trimmed = expanded.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         return trimmed.Length == 0 || trimmed.EndsWith(':') ? expanded : trimmed;
     }
-
-    private static int Number(Dictionary<string, string> values, string name, int fallback, int maximum) =>
-        !values.TryGetValue(name, out var text) ? fallback
-        : int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number >= 1 && number <= maximum ? number
-        : throw new InvalidOperationException($"{name} must be an integer between 1 and {maximum}.");
 
     /// <summary>Some noninteractive hosts show stdout only, so a failure is visible on both streams.</summary>
     private static void WriteFailure(string message)
@@ -605,99 +546,5 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         public bool Pushed { get; set; }
 
         public string? Url { get; set; }
-    }
-}
-
-/// <summary>Reports one command from start to terminal state, on stderr and, when requested, in the progress file.</summary>
-internal sealed class OperationProgress : IDisposable
-{
-    private readonly string command;
-    private readonly bool quiet;
-    private readonly bool noHeartbeat;
-    private readonly Stopwatch watch = Stopwatch.StartNew();
-    private readonly Lock gate = new();
-    private readonly ProgressFile? file;
-    private readonly Timer timer;
-    private string current = "starting";
-    private double stepStarted;
-    private double lastLine;
-    private bool finished;
-
-    public OperationProgress(string command, string? path, TimeSpan heartbeat, bool quiet, bool noHeartbeat)
-    {
-        this.command = command;
-        this.quiet = quiet;
-        this.noHeartbeat = noHeartbeat || quiet;
-        if (!string.IsNullOrWhiteSpace(path)) file = new ProgressFile(path, $"git-remote-pr:{command}", heartbeat, warning => Write("WARNING", warning));
-        if (!quiet) Write("START", $"{command} in {Directory.GetCurrentDirectory()}{(file is null ? string.Empty : $" | progressFile={file.Path}")}");
-        Publish("started");
-        timer = new Timer(_ => Beat(heartbeat), null, heartbeat, heartbeat);
-    }
-
-    public void Step(string name)
-    {
-        lock (gate)
-        {
-            current = name;
-            stepStarted = watch.Elapsed.TotalSeconds;
-            Publish(name);
-            if (!quiet) Write("PROGRESS", name);
-        }
-    }
-
-    public void Finish(string state, int exitCode, string summary)
-    {
-        lock (gate)
-        {
-            finished = true;
-            file?.Terminal(state, new ProgressCounts(1, 1, state == "succeeded" ? 0 : 1, 0, 0), summary, new { exitCode, summary });
-            Write(state == "succeeded" ? "COMPLETE" : "FAILED", summary);
-        }
-    }
-
-    public void Dispose() => timer.Dispose();
-
-    public static bool IsReplaceable(string path)
-    {
-        try
-        {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (stream.Length == 0) return true;
-            using var document = JsonDocument.Parse(stream);
-            return document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty("schema", out var schema)
-                && schema.ValueKind == JsonValueKind.String
-                && schema.GetString() == ProgressFile.Schema;
-        }
-        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return true;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
-        {
-            return false;
-        }
-    }
-
-    private void Beat(TimeSpan interval)
-    {
-        lock (gate)
-        {
-            if (finished) return;
-            Publish("heartbeat");
-            if (!noHeartbeat && watch.Elapsed.TotalSeconds - lastLine >= interval.TotalSeconds * 0.9)
-            {
-                Write("HEARTBEAT", FormattableString.Invariant($"{current} ({watch.Elapsed.TotalSeconds - stepStarted:0.0}s)"));
-            }
-        }
-    }
-
-    private void Publish(string lastEvent) => file?.Running(
-        new ProgressCounts(1, 0, 0, 1, 0), [new ActiveWork(current, Math.Round(watch.Elapsed.TotalSeconds - stepStarted, 1), null)], lastEvent);
-
-    private void Write(string kind, string message)
-    {
-        lastLine = watch.Elapsed.TotalSeconds;
-        Console.Error.WriteLine(FormattableString.Invariant($"[{kind}] {watch.Elapsed.TotalSeconds:0.0}s git-remote-pr | {message}"));
     }
 }

@@ -8,6 +8,8 @@
 #:include ExecutableResolver.cs
 #:include GitProcess.cs
 #:include ProgressFile.cs
+#:include ProgressWriter.cs
+#:include CommandArguments.cs
 #:include PullRequestRules.cs
 #:include PullRequestCollector.cs
 #:include PullRequestCommands.cs

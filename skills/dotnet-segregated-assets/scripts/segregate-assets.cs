@@ -7,6 +7,8 @@
 #:include ExecutableResolver.cs
 #:include GitProcess.cs
 #:include ProgressFile.cs
+#:include ProgressWriter.cs
+#:include CommandArguments.cs
 #:include windows-owned-process.cs
 
 // dotnet-segregated-assets deterministic runner.
@@ -31,6 +33,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Agentic.Tooling.CommandLine;
 using Agentic.Tooling.Diagnostics;
 using Agentic.Tooling.Execution;
 
@@ -84,21 +87,13 @@ internal static class SegregateAssetsProgram
         };
         Console.CancelKeyPress += cancelHandler;
 
-        SegregateReporter? reporter = null;
+        ProgressWriter? reporter = null;
         try
         {
-            if (options.ProgressFile is not null)
-            {
-                Options.ValidateProgressPath(options.ProgressFile, options);
-            }
-            var progressPath = options.ProgressFile;
-            reporter = new SegregateReporter(
-                options.Command.ToString().ToLowerInvariant(),
-                options.Project ?? options.RepoRoot,
-                progressPath,
-                TimeSpan.FromSeconds(options.HeartbeatSeconds),
-                options.Quiet,
-                options.NoHeartbeat);
+            var progressPath = options.ProgressTarget();
+            var command = options.Command.ToString().ToLowerInvariant();
+            reporter = ProgressWriter.Begin($"segregate-assets {command}", options.Project ?? options.RepoRoot, progressPath,
+                $"dotnet-segregated-assets:{command}", options.HeartbeatInterval, options.Quiet, options.NoHeartbeat);
 
             var exitCode = options.Command switch
             {
@@ -108,23 +103,23 @@ internal static class SegregateAssetsProgram
                 Command.Verify => await Commands.VerifyAsync(options, reporter, stop.Token),
                 _ => Fail(options, ExitCode.InvalidArguments, "No command specified. Use inspect, plan, verify, or --self-test."),
             };
-            reporter.Finish(exitCode == (int)ExitCode.Success, $"exit={exitCode}");
+            reporter.Finish(exitCode == (int)ExitCode.Success, $"exit={exitCode}", new { succeeded = exitCode == (int)ExitCode.Success, summary = $"exit={exitCode}" });
             return exitCode;
         }
         catch (ArgumentException ex)
         {
-            reporter?.Finish(false, ex.Message);
+            reporter?.Failed(ex.Message, new { succeeded = false, summary = ex.Message });
             Console.Error.WriteLine($"{ToolName}: {ex.Message}");
             return (int)ExitCode.InvalidArguments;
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
-            reporter?.Finish(false, "cancelled before it finished");
+            reporter?.Cancelled("cancelled before it finished", new { succeeded = false, summary = "cancelled before it finished" });
             return Fail(options, ExitCode.UnexpectedError, "Operation cancelled before completion.");
         }
         catch (Exception ex)
         {
-            reporter?.Finish(false, ex.Message);
+            reporter?.Failed(ex.Message, new { succeeded = false, summary = ex.Message });
             return Fail(options, ExitCode.UnexpectedError, $"Unhandled error: {ex.Message}");
         }
         finally
@@ -189,48 +184,44 @@ internal sealed class Options
     public bool CdnEquivalent { get; private set; }
     public int AppPort { get; private set; } = 8080;
     public int CdnPort { get; private set; } = 8081;
-    public bool Quiet { get; private set; }
-    public bool NoHeartbeat { get; private set; }
-    public int HeartbeatSeconds { get; private set; } = 10;
+    public bool Quiet => arguments?.Quiet ?? false;
+    public bool NoHeartbeat => arguments?.NoHeartbeat ?? false;
+    public TimeSpan HeartbeatInterval { get; private set; } = TimeSpan.FromSeconds(10);
     public int TimeoutSeconds { get; private set; } = 300;
-    public string? ProgressFile { get; private set; }
+
+    private CommandArguments? arguments;
+
+    private static readonly string[] ValueOptions = ["reporoot", "project", "publishdir", "appport", "cdnport", "timeoutseconds", .. CommandArguments.ObservabilityValues];
+
+    private static readonly string[] SwitchOptions =
+        ["help", "selftest", "json", "failonrisk", "runpublish", "checklocal", "cdnequivalent", .. CommandArguments.ObservabilitySwitches];
+
+    private static readonly Dictionary<string, string> Aliases = new(StringComparer.Ordinal) { ["h"] = "help", ["p"] = "project", ["timeout"] = "timeoutseconds" };
 
     public static Options Parse(string[] args)
     {
-        var o = new Options();
-        if (args.Length == 0) { o.ShowHelp = true; return o; }
+        if (args.Length == 0) return new Options { ShowHelp = true };
 
-        var positional = new List<string>();
-        for (var i = 0; i < args.Length; i++)
+        var a = CommandArguments.Parse(args, ValueOptions, SwitchOptions, positional: true, aliases: Aliases);
+        var o = new Options
         {
-            var a = args[i];
-            switch (a)
-            {
-                case "-h" or "--help": o.ShowHelp = true; break;
-                case "--self-test": o.Command = Command.SelfTest; break;
-                case "--json": o.Json = true; break;
-                case "--fail-on-risk": o.FailOnRisk = true; break;
-                case "--run-publish": o.RunPublish = true; break;
-                case "--check-local": o.CheckLocal = true; break;
-                case "--cdn-equivalent": o.CdnEquivalent = true; break;
-                case "--repo-root": o.RepoRoot = RequireValue(args, ref i, a); break;
-                case "-p" or "--project": o.Project = RequireValue(args, ref i, a); break;
-                case "--publish-dir": o.PublishDir = RequireValue(args, ref i, a); break;
-                case "--app-port": o.AppPort = ParseInt(RequireValue(args, ref i, a), a); break;
-                case "--cdn-port": o.CdnPort = ParseInt(RequireValue(args, ref i, a), a); break;
-                case "--quiet": o.Quiet = true; break;
-                case "--no-heartbeat": o.NoHeartbeat = true; break;
-                case "--heartbeat-seconds": o.HeartbeatSeconds = ParseBoundedInt(RequireValue(args, ref i, a), a, 1, 3600); break;
-                case "--timeout" or "--timeout-seconds": o.TimeoutSeconds = ParseBoundedInt(RequireValue(args, ref i, a), a, 1, 3600); break;
-                case "--progress-file": o.ProgressFile = RequireValue(args, ref i, a); break;
-                default:
-                    if (a.StartsWith('-')) throw new ArgumentException($"Unknown option '{a}'.");
-                    positional.Add(a);
-                    break;
-            }
-        }
-
-        foreach (var token in positional)
+            arguments = a,
+            ShowHelp = a.Has("help"),
+            Command = a.Has("selftest") ? Command.SelfTest : Command.None,
+            Json = a.Has("json"),
+            FailOnRisk = a.Has("failonrisk"),
+            RunPublish = a.Has("runpublish"),
+            CheckLocal = a.Has("checklocal"),
+            CdnEquivalent = a.Has("cdnequivalent"),
+            RepoRoot = Path.GetFullPath(a.Single("reporoot") ?? Directory.GetCurrentDirectory()),
+            Project = a.Single("project"),
+            PublishDir = a.Single("publishdir"),
+            AppPort = a.Number("appport", 8080, 0, 65535),
+            CdnPort = a.Number("cdnport", 8081, 0, 65535),
+            HeartbeatInterval = a.HeartbeatInterval,
+            TimeoutSeconds = a.Number("timeoutseconds", 300, 1, 3600),
+        };
+        foreach (var token in a.Positional)
         {
             var parsed = token.ToLowerInvariant() switch
             {
@@ -245,78 +236,14 @@ internal sealed class Options
             o.Command = parsed;
         }
 
-        o.RepoRoot = Path.GetFullPath(o.RepoRoot);
         return o;
     }
 
-    private static string RequireValue(string[] args, ref int i, string name)
-    {
-        if (i + 1 >= args.Length) throw new ArgumentException($"Option '{name}' requires a value.");
-        return args[++i];
-    }
-
-    private static int ParseInt(string value, string name) =>
-        int.TryParse(value, out var n) ? n : throw new ArgumentException($"Option '{name}' requires an integer, got '{value}'.");
-
-    private static int ParseBoundedInt(string value, string name, int min, int max)
-    {
-        var parsed = ParseInt(value, name);
-        return parsed >= min && parsed <= max ? parsed : throw new ArgumentException($"Option '{name}' must be between {min} and {max}, got '{value}'.");
-    }
-
-    public static void ValidateProgressPath(string requested, Options options)
-    {
-        if (string.IsNullOrWhiteSpace(requested)) throw new ArgumentException("--progress-file cannot be empty.");
-        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        var full = NormalizePath(requested);
-        if (Directory.Exists(full))
-            throw new ArgumentException($"--progress-file '{full}' points to a directory. Choose a separate --progress-file path; nothing was written.");
-        if (!string.IsNullOrWhiteSpace(options.Project))
-        {
-            var projFull = Path.IsPathRooted(options.Project) ? options.Project : Path.Combine(options.RepoRoot, options.Project);
-            if (string.Equals(full, NormalizePath(projFull), comparison))
-                throw new ArgumentException($"--progress-file '{full}' overlaps --project '{NormalizePath(projFull)}'. Choose a separate --progress-file path; nothing was written.");
-        }
-        foreach (var dir in new[] { options.RepoRoot, options.PublishDir })
-        {
-            if (string.IsNullOrWhiteSpace(dir)) continue;
-            var fullDir = NormalizePath(dir);
-            var prefix = fullDir.EndsWith(Path.DirectorySeparatorChar) ? fullDir : fullDir + Path.DirectorySeparatorChar;
-            if (full.Equals(fullDir, comparison) || (full.StartsWith(prefix, comparison) && File.Exists(full) && !IsReplaceableProgressFile(full)))
-                throw new ArgumentException($"--progress-file '{full}' overlaps an existing file under '{fullDir}'. Choose a separate --progress-file path; nothing was written.");
-        }
-        if (!IsReplaceableProgressFile(full))
-            throw new ArgumentException($"--progress-file '{full}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.");
-
-        static string NormalizePath(string path)
-        {
-            var expanded = Path.GetFullPath(path);
-            var trimmed = expanded.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            return trimmed.Length == 0 || trimmed.EndsWith(':') ? expanded : trimmed;
-        }
-
-        static bool IsReplaceableProgressFile(string path)
-        {
-            try
-            {
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                if (stream.Length == 0) return true;
-                using var document = JsonDocument.Parse(stream);
-                return document.RootElement.ValueKind == JsonValueKind.Object
-                    && document.RootElement.TryGetProperty("schema", out var schema)
-                    && schema.ValueKind == JsonValueKind.String
-                    && schema.GetString() == Agentic.Tooling.Diagnostics.ProgressFile.Schema;
-            }
-            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-            {
-                return true;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-            {
-                return false;
-            }
-        }
-    }
+    /// <summary>The checked <c>--progress-file</c>: never the project, nor an existing file in the repository or publish output.</summary>
+    public string? ProgressTarget() => arguments?.ProgressTarget(
+        new ProgressGuardPath("--project", Project is null ? null : Path.IsPathRooted(Project) ? Project : Path.Combine(RepoRoot, Project)),
+        new ProgressGuardPath("--repo-root", RepoRoot, ProgressGuard.ExistingFiles),
+        new ProgressGuardPath("--publish-dir", PublishDir, ProgressGuard.ExistingFiles));
 
     public static void PrintUsage(TextWriter w)
     {
@@ -1728,9 +1655,9 @@ internal static class Commands
             recommendation);
     }
 
-    public static int Inspect(Options options, SegregateReporter? reporter = null)
+    public static int Inspect(Options options, ProgressWriter? reporter = null)
     {
-        reporter?.Phase("inspecting repository projects and static assets");
+        reporter?.Progress("inspecting repository projects and static assets");
         var result = Inspect(options.RepoRoot, options.Project);
         SegregateAssetsProgram.Emit(options, result, () => RenderInspection(result));
         if (options.FailOnRisk && result.Classification == Classifier.RiskyGeneratedAssets)
@@ -1738,9 +1665,9 @@ internal static class Commands
         return (int)ExitCode.Success;
     }
 
-    public static async Task<int> PlanAsync(Options options, SegregateReporter? reporter = null, CancellationToken cancellationToken = default)
+    public static async Task<int> PlanAsync(Options options, ProgressWriter? reporter = null, CancellationToken cancellationToken = default)
     {
-        reporter?.Phase("inspecting repository projects and static assets");
+        reporter?.Progress("inspecting repository projects and static assets");
         var inspection = Inspect(options.RepoRoot, options.Project);
         ResolvedNuGetPackage? resolvedCuemonPackage = null;
         var canPlanPackageChanges = inspection.SelectedProject is not null &&
@@ -1750,7 +1677,7 @@ internal static class Commands
                                         not Classifier.NoWwwroot;
         if (canPlanPackageChanges && inspection.AssetAbstractions.Cuemon.PackageReference)
         {
-            reporter?.Phase($"resolving latest stable {SegregateAssetsProgram.CuemonPackageId} from NuGet.org");
+            reporter?.Progress($"resolving latest stable {SegregateAssetsProgram.CuemonPackageId} from NuGet.org");
             try
             {
                 using var lookupCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -1794,9 +1721,9 @@ internal static class Commands
         return (int)ExitCode.Success;
     }
 
-    public static async Task<int> VerifyAsync(Options options, SegregateReporter? reporter = null, CancellationToken cancellationToken = default)
+    public static async Task<int> VerifyAsync(Options options, ProgressWriter? reporter = null, CancellationToken cancellationToken = default)
     {
-        reporter?.Phase("inspecting repository projects");
+        reporter?.Progress("inspecting repository projects");
         var inspection = Inspect(options.RepoRoot, options.Project);
         var selected = inspection.SelectedProject;
         if (selected is null)
@@ -1815,7 +1742,7 @@ internal static class Commands
         {
             if (publishDir is null && options.RunPublish)
             {
-                reporter?.Phase($"publishing {selected} (Release)");
+                reporter?.Progress($"publishing {selected} (Release)");
                 tempDir = Path.Combine(Path.GetTempPath(), $"segregated-verify-{Guid.NewGuid():N}");
                 Directory.CreateDirectory(tempDir);
                 var (code, output) = await RunDotnetPublishAsync(projectPath, tempDir, TimeSpan.FromSeconds(options.TimeoutSeconds), cancellationToken);
@@ -1828,7 +1755,7 @@ internal static class Commands
                 return SegregateAssetsProgram.Fail(options, ExitCode.InvalidArguments,
                     "verify needs an existing --publish-dir or --run-publish to produce one.");
 
-            reporter?.Phase("verifying publish output and local topology");
+            reporter?.Progress("verifying publish output and local topology");
             var leak = PublishLeakDetector.Detect(sourceWwwroot, publishDir);
 
             LaunchProfileValidator.Result? launch = null;
@@ -3008,73 +2935,3 @@ internal static class SelfTest
     }
 }
 
-
-internal sealed class SegregateReporter : IDisposable
-{
-    private readonly string command;
-    private readonly bool quiet;
-    private readonly bool noHeartbeat;
-    private readonly Stopwatch watch = Stopwatch.StartNew();
-    private readonly Lock gate = new();
-    private readonly ProgressFile? file;
-    private readonly Timer timer;
-    private string current = "starting";
-    private double lastLine;
-    private bool finished;
-
-    public SegregateReporter(string command, string scope, string? progressPath, TimeSpan heartbeat, bool quiet, bool noHeartbeat)
-    {
-        this.command = command;
-        this.quiet = quiet;
-        this.noHeartbeat = noHeartbeat;
-        if (progressPath is not null) file = new ProgressFile(progressPath, $"dotnet-segregated-assets:{command}", heartbeat, warning => Write("WARNING", warning));
-        if (!quiet) Write("START", $"{command} {scope}{(file is null ? string.Empty : $" | progressFile={file.Path}")}");
-        Publish("started");
-        timer = new Timer(_ => Beat(heartbeat), null, heartbeat, heartbeat);
-    }
-
-    public void Phase(string name)
-    {
-        lock (gate)
-        {
-            current = name;
-            Publish(name);
-            if (!quiet) Write("PROGRESS", name);
-        }
-    }
-
-    public void Finish(bool succeeded, string summary)
-    {
-        lock (gate)
-        {
-            if (finished) return;
-            finished = true;
-            file?.Terminal(succeeded ? "succeeded" : "failed", new ProgressCounts(1, succeeded ? 1 : 0, succeeded ? 0 : 1, 0, 0), summary, new { succeeded, summary });
-            Write(succeeded ? "COMPLETE" : "FAILED", summary);
-        }
-    }
-
-    public void Dispose() => timer.Dispose();
-
-    private void Beat(TimeSpan interval)
-    {
-        lock (gate)
-        {
-            if (finished) return;
-            Publish("heartbeat");
-            if (!quiet && !noHeartbeat && watch.Elapsed.TotalSeconds - lastLine >= interval.TotalSeconds * 0.9)
-            {
-                Write("HEARTBEAT", $"still {current}");
-            }
-        }
-    }
-
-    private void Publish(string lastEvent) =>
-        file?.Running(new ProgressCounts(1, 0, 0, 1, 0), [new ActiveWork(current, Math.Round(watch.Elapsed.TotalSeconds, 1), null)], lastEvent);
-
-    private void Write(string kind, string message)
-    {
-        lastLine = watch.Elapsed.TotalSeconds;
-        Console.Error.WriteLine(FormattableString.Invariant($"[{kind}] {watch.Elapsed.TotalSeconds:0.0}s segregate-assets {command} | {message}"));
-    }
-}

@@ -5,14 +5,16 @@
 #:property LangVersion=latest
 #:property PublishAot=false
 #:include ProgressFile.cs
+#:include ProgressWriter.cs
+#:include CommandArguments.cs
 
-using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Agentic.Tooling.CommandLine;
 using Agentic.Tooling.Diagnostics;
 
 // Detects and safely repairs proven whole-document namespace-conversion Roslyn multi-project merge artifacts.
@@ -24,8 +26,8 @@ const string usage = """
     Exit codes: 0 clean/recoverable/repaired, 2 unsafe artifact detected (fail-closed), 1 error/usage.
     """;
 
-string[] valueOptions = ["path", "heartbeatseconds", "progressfile"];
-string[] switchOptions = ["apply", "quiet", "noheartbeat"];
+string[] valueOptions = ["path", .. CommandArguments.ObservabilityValues];
+string[] switchOptions = ["apply", .. CommandArguments.ObservabilitySwitches];
 
 Console.OutputEncoding = new UTF8Encoding(false);
 if (args is ["help" or "--help" or "-h"])
@@ -34,12 +36,10 @@ if (args is ["help" or "--help" or "-h"])
     return 0;
 }
 
-Dictionary<string, List<string>> values;
-HashSet<string> switches;
-List<string> positional;
+CommandArguments options;
 try
 {
-    (values, switches, positional) = Parse(args);
+    options = CommandArguments.Parse(args, valueOptions, switchOptions, positional: true, repeatable: ["path"]);
 }
 catch (ArgumentException exception)
 {
@@ -54,27 +54,27 @@ Console.CancelKeyPress += (_, eventArgs) =>
     stop.Cancel();
 };
 
-Reporter? reporter = null;
+ProgressWriter? reporter = null;
 try
 {
-    var inputPaths = new List<string>();
-    if (values.TryGetValue("path", out var explicitPaths)) inputPaths.AddRange(explicitPaths);
-    inputPaths.AddRange(positional);
+    List<string> inputPaths = [.. options.All("path"), .. options.Positional];
     if (inputPaths.Count == 0) throw new UsageException("--path is required.");
 
-    var apply = switches.Contains("apply");
-    var quiet = switches.Contains("quiet");
-    var noHeartbeat = switches.Contains("noheartbeat");
-    var heartbeat = TimeSpan.FromSeconds(Number("heartbeatseconds", 10, 1, 3600));
+    var apply = options.Has("apply");
 
     var sourceFiles = GetSourceFiles(inputPaths);
     if (sourceFiles.Count == 0) throw new InvalidOperationException("No C# source files were found under the supplied path.");
 
-    var requestedProgressPath = Single("progressfile");
-    if (requestedProgressPath is not null) ValidateProgressPath(requestedProgressPath, inputPaths, sourceFiles);
-    var progressPath = requestedProgressPath;
+    // The snapshot must not replace a file this run scans or repairs.
+    var progressPath = options.ProgressTarget([
+        .. sourceFiles.Select(file => new ProgressGuardPath("source file", file)),
+        .. inputPaths.Select(input => new ProgressGuardPath("--path", input))]);
 
-    reporter = new Reporter(apply ? "apply" : "check", sourceFiles.Count, progressPath, heartbeat, quiet, noHeartbeat);
+    var mode = apply ? "apply" : "check";
+    reporter = ProgressWriter.Begin("repair-roslyn-multiproject-artifacts", $"mode={mode} files={sourceFiles.Count}", progressPath,
+        $"agent-smith:repair-roslyn:{mode}", options.HeartbeatInterval, options.Quiet, options.NoHeartbeat);
+    void Scanned(int completed, int unsafeCount) => reporter.Count("scanning", new ProgressCounts(sourceFiles.Count, completed, unsafeCount,
+        completed < sourceFiles.Count ? 1 : 0, sourceFiles.Count - completed), $"files: {completed}/{sourceFiles.Count} scanned, {unsafeCount} unsafe");
 
     var artifactPattern = new Regex(
         @"^<<<<<<< TODO: Unmerged change from project '(?<project>[^']+)', Before:\r?\n(?<before>.*?)^=======\r?\n(?<after>.*?)^>>>>>>> After(?:\r?\n|$)",
@@ -106,7 +106,7 @@ try
                 ["pattern"] = null,
                 ["reason"] = "No Roslyn multi-project merge artifact found.",
             });
-            reporter.Scanned(i + 1, hasUnsafeArtifact ? 1 : 0);
+            Scanned(i + 1, hasUnsafeArtifact ? 1 : 0);
             continue;
         }
 
@@ -152,7 +152,7 @@ try
                 ["pattern"] = "unrecognized",
                 ["reason"] = reason,
             });
-            reporter.Scanned(i + 1, 1);
+            Scanned(i + 1, 1);
             continue;
         }
 
@@ -176,7 +176,7 @@ try
         };
         results.Add(result);
         pendingRepairs.Add((file, repairedText, source.HasBom, result));
-        reporter.Scanned(i + 1, hasUnsafeArtifact ? 1 : 0);
+        Scanned(i + 1, hasUnsafeArtifact ? 1 : 0);
     }
 
     if (apply && !hasUnsafeArtifact)
@@ -314,188 +314,4 @@ static List<string> GetSourceFiles(List<string> inputPaths)
         }
     }
     return [.. files];
-}
-
-string? Single(string name) => values.TryGetValue(name, out var list) ? list.Count == 1 ? list[0] : throw new UsageException($"--{name} was given more than once.") : null;
-
-int Number(string name, int fallback, int minimum, int maximum)
-{
-    var text = Single(name);
-    if (text is null) return fallback;
-    return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) && number >= minimum && number <= maximum
-        ? number
-        : throw new UsageException($"--{name} must be a whole number from {minimum} to {maximum}.");
-}
-
-static void ValidateProgressPath(string requested, List<string> inputPaths, List<string> sourceFiles)
-{
-    if (string.IsNullOrWhiteSpace(requested)) throw new UsageException("--progress-file cannot be empty.");
-    var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-    var full = NormalizePath(requested);
-    if (Directory.Exists(full))
-    {
-        throw new UsageException($"--progress-file '{full}' points to a directory. Choose a separate --progress-file path; nothing was written.");
-    }
-    foreach (var source in sourceFiles)
-    {
-        if (string.Equals(full, NormalizePath(source), comparison))
-        {
-            throw new UsageException($"--progress-file '{full}' overlaps source file '{NormalizePath(source)}'. Choose a separate --progress-file path; nothing was written.");
-        }
-    }
-    foreach (var input in inputPaths)
-    {
-        if (string.Equals(full, NormalizePath(input), comparison))
-        {
-            throw new UsageException($"--progress-file '{full}' overlaps --path '{NormalizePath(input)}'. Choose a separate --progress-file path; nothing was written.");
-        }
-    }
-    if (!IsReplaceableProgressFile(full))
-    {
-        throw new UsageException($"--progress-file '{full}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.");
-    }
-
-    static string NormalizePath(string path)
-    {
-        var expanded = Path.GetFullPath(path);
-        var trimmed = expanded.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        return trimmed.Length == 0 || trimmed.EndsWith(':') ? expanded : trimmed;
-    }
-
-    static bool IsReplaceableProgressFile(string path)
-    {
-        try
-        {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (stream.Length == 0) return true;
-            using var document = JsonDocument.Parse(stream);
-            return document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty("schema", out var schema)
-                && schema.ValueKind == JsonValueKind.String
-                && schema.GetString() == ProgressFile.Schema;
-        }
-        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return true;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
-        {
-            return false;
-        }
-    }
-}
-
-(Dictionary<string, List<string>>, HashSet<string>, List<string>) Parse(string[] arguments)
-{
-    var found = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-    var flags = new HashSet<string>(StringComparer.Ordinal);
-    var loose = new List<string>();
-    for (var index = 0; index < arguments.Length; index++)
-    {
-        var argument = arguments[index];
-        if (!argument.StartsWith('-') || argument.Length == 1)
-        {
-            loose.Add(argument);
-            continue;
-        }
-        var name = argument.TrimStart('-').Replace("-", string.Empty).ToLowerInvariant();
-        if (switchOptions.Contains(name))
-        {
-            flags.Add(name);
-        }
-        else if (valueOptions.Contains(name))
-        {
-            if (index + 1 >= arguments.Length) throw new ArgumentException($"{argument} needs a value.");
-            if (!found.TryGetValue(name, out var list)) found[name] = list = [];
-            list.Add(arguments[++index]);
-        }
-        else
-        {
-            throw new ArgumentException($"Unknown option '{argument}'.");
-        }
-    }
-    return (found, flags, loose);
-}
-
-internal sealed class UsageException(string message) : ArgumentException(message);
-
-internal sealed class Reporter : IDisposable
-{
-    private readonly string mode;
-    private readonly int total;
-    private readonly bool quiet;
-    private readonly bool noHeartbeat;
-    private readonly Stopwatch watch = Stopwatch.StartNew();
-    private readonly Lock gate = new();
-    private readonly ProgressFile? file;
-    private readonly Timer timer;
-    private int completed;
-    private int failed;
-    private double lastLine, lastProgressLine = double.MinValue;
-    private bool finished;
-
-    public Reporter(string mode, int total, string? progressPath, TimeSpan heartbeat, bool quiet, bool noHeartbeat)
-    {
-        this.mode = mode;
-        this.total = total;
-        this.quiet = quiet;
-        this.noHeartbeat = noHeartbeat;
-        if (progressPath is not null) file = new ProgressFile(progressPath, $"agent-smith:repair-roslyn:{mode}", heartbeat, warning => Write("WARNING", warning));
-        if (!quiet) Write("START", $"mode={mode} files={total}{(file is null ? string.Empty : $" | progressFile={file.Path}")}");
-        Publish("started");
-        timer = new Timer(_ => Beat(heartbeat), null, heartbeat, heartbeat);
-    }
-
-    public void Scanned(int count, int unsafeCount)
-    {
-        lock (gate)
-        {
-            completed = count;
-            failed = unsafeCount;
-            Publish($"scanned {completed} of {total}");
-            var now = watch.Elapsed.TotalSeconds;
-            if (!quiet && (completed == total || now - lastProgressLine >= 1))
-            {
-                lastProgressLine = now;
-                Write("PROGRESS", $"files: {completed}/{total} scanned, {failed} unsafe");
-            }
-        }
-    }
-
-    public void Finish(bool succeeded, string summary)
-    {
-        lock (gate)
-        {
-            if (finished) return;
-            finished = true;
-            file?.Terminal(succeeded ? "succeeded" : "failed", Counts(), summary, new { succeeded, summary });
-            Write(succeeded ? "COMPLETE" : "FAILED", summary);
-        }
-    }
-
-    public void Dispose() => timer.Dispose();
-
-    private void Beat(TimeSpan interval)
-    {
-        lock (gate)
-        {
-            if (finished) return;
-            Publish("heartbeat");
-            if (!quiet && !noHeartbeat && watch.Elapsed.TotalSeconds - lastLine >= interval.TotalSeconds * 0.9)
-            {
-                Write("HEARTBEAT", $"still scanning ({completed}/{total} files)");
-            }
-        }
-    }
-
-    private ProgressCounts Counts() => new(total, completed, failed, completed < total ? 1 : 0, Math.Max(total - completed, 0));
-
-    private void Publish(string lastEvent) =>
-        file?.Running(Counts(), completed < total ? [new ActiveWork($"scanning ({mode})", Math.Round(watch.Elapsed.TotalSeconds, 1), null)] : [], lastEvent);
-
-    private void Write(string kind, string message)
-    {
-        lastLine = watch.Elapsed.TotalSeconds;
-        Console.Error.WriteLine(FormattableString.Invariant($"[{kind}] {watch.Elapsed.TotalSeconds:0.0}s repair-roslyn-multiproject-artifacts | {message}"));
-    }
 }

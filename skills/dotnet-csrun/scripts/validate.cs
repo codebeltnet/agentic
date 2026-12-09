@@ -4,13 +4,17 @@
 #:property Nullable=enable
 #:property LangVersion=latest
 #:property PublishAot=false
+#:include ProgressFile.cs
+#:include ProgressWriter.cs
+#:include CommandArguments.cs
 
-using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Agentic.Tooling.CommandLine;
+using Agentic.Tooling.Diagnostics;
 
 // Validates only maintained skill artifacts, never the csrun manifest contract.
 const string usage = """
@@ -25,37 +29,26 @@ if (args is ["help" or "--help" or "-h"])
     return 0;
 }
 
-var quiet = false;
-var positional = new List<string>();
-foreach (var arg in args)
+CommandArguments arguments;
+try
 {
-    if (arg is "--quiet" or "-Quiet")
-    {
-        quiet = true;
-    }
-    else if (arg.StartsWith('-'))
-    {
-        Console.Error.WriteLine($"Unknown option '{arg}'.\n{usage}");
-        return 2;
-    }
-    else
-    {
-        positional.Add(arg);
-    }
+    arguments = CommandArguments.Parse(args, [], ["quiet"], positional: true);
+}
+catch (UsageException exception)
+{
+    Console.Error.WriteLine($"{exception.Message}\n{usage}");
+    return 2;
 }
 
-if (positional.Count != 1)
+if (arguments.Positional.Count != 1)
 {
     Console.Error.WriteLine($"Expected exactly one skill directory path.\n{usage}");
     return 2;
 }
 
-var watch = Stopwatch.StartNew();
-var root = Path.GetFullPath(positional[0]);
-if (!quiet)
-{
-    Console.Error.WriteLine(FormattableString.Invariant($"[START] {watch.Elapsed.TotalSeconds:0.0}s dotnet-csrun-validate | root={root}"));
-}
+var root = Path.GetFullPath(arguments.Positional[0]);
+var progress = new ProgressWriter(Console.Error, "dotnet-csrun-validate", arguments.Quiet, heartbeats: false, ProgressWriter.DefaultHeartbeatInterval);
+progress.Start($"root={root}");
 
 try
 {
@@ -159,11 +152,11 @@ try
 
     var summary = $"dotnet-csrun artifacts passed: {expectedSources.Count} source fixtures, JSON round-trips, resource links, published source parity, original regression identity and pins.";
     Console.Out.WriteLine(summary);
-    Console.Error.WriteLine(FormattableString.Invariant($"[COMPLETE] {watch.Elapsed.TotalSeconds:0.0}s dotnet-csrun-validate | {expectedSources.Count} source fixtures verified"));
+    progress.Complete($"{expectedSources.Count} source fixtures verified");
     return 0;
 }
 catch (Exception exception)
 {
-    Console.Error.WriteLine(FormattableString.Invariant($"[FAILED] {watch.Elapsed.TotalSeconds:0.0}s dotnet-csrun-validate | {exception.Message}"));
+    progress.Failed(exception.Message);
     return 1;
 }

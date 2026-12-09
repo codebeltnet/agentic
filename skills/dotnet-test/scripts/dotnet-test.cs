@@ -7,16 +7,18 @@
 #:include ExecutableResolver.cs
 #:include GitProcess.cs
 #:include ProgressFile.cs
+#:include ProgressWriter.cs
+#:include CommandArguments.cs
 #:include windows-owned-process.cs
 #:include TestInspection.cs
 #:include PackageResolution.cs
 #:include MigrationVerification.cs
 
-using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Agentic.Tooling.CommandLine;
 using Agentic.Tooling.Diagnostics;
 
 // Inspects .NET xUnit projects, resolves anchored compatible Codebelt/xUnit package sets, and verifies
@@ -45,9 +47,9 @@ string[] valueOptions =
     "reporoot", "projectpath", "expectedwebpattern", "expectedapplicationpattern",
     "targetframework", "role", "packageid", "xunitanchorpackageid", "xunitanchorversion",
     "maximumcandidates", "cachedirectory", "tracefile", "serviceindexurl", "restoreexecutable",
-    "maxparallel", "timeoutseconds", "heartbeatseconds", "progressfile"
+    "maxparallel", "timeoutseconds", .. CommandArguments.ObservabilityValues
 ];
-string[] switchOptions = ["json", "quiet", "noheartbeat"];
+string[] switchOptions = ["json", .. CommandArguments.ObservabilitySwitches];
 
 var jsonOptions = new JsonSerializerOptions
 {
@@ -63,13 +65,12 @@ if (args is [] or ["help" or "--help" or "-h"])
 }
 
 string command;
-Dictionary<string, List<string>> values;
-HashSet<string> switches;
+CommandArguments options;
 try
 {
     command = args[0].ToLowerInvariant();
     if (!commands.Contains(command)) throw new ArgumentException($"Unknown command '{args[0]}'.");
-    (values, switches) = Parse(args[1..]);
+    options = CommandArguments.Parse(args[1..], valueOptions, switchOptions, repeatable: repeatableOptions);
 }
 catch (ArgumentException exception)
 {
@@ -84,21 +85,22 @@ Console.CancelKeyPress += (_, eventArgs) =>
     stop.Cancel();
 };
 
-Reporter? reporter = null;
+ProgressWriter? reporter = null;
 try
 {
-    var quiet = switches.Contains("quiet");
-    var noHeartbeat = switches.Contains("noheartbeat");
-    var heartbeat = TimeSpan.FromSeconds(Number("heartbeatseconds", 10, 1, 3600));
     var timeout = TimeSpan.FromSeconds(Number("timeoutseconds", 60, 1, 300));
-    var requestedProgressPath = Single("progressfile");
-    if (requestedProgressPath is not null) ValidateProgressPath(requestedProgressPath);
-    var progressPath = requestedProgressPath;
+    // The snapshot must not replace the project or trace file, nor an existing file in the repository or cache.
+    var inputRoot = Single("reporoot") ?? Directory.GetCurrentDirectory();
+    var progressPath = options.ProgressTarget(
+        new ProgressGuardPath("--project-path", Single("projectpath") is { } project ? Path.Combine(inputRoot, project) : null),
+        new ProgressGuardPath("--trace-file", Single("tracefile") is { } trace ? Path.Combine(inputRoot, trace) : null),
+        new ProgressGuardPath("--repo-root", Single("reporoot"), ProgressGuard.ExistingFiles),
+        new ProgressGuardPath("--cache-directory", Single("cachedirectory"), ProgressGuard.ExistingFiles));
 
     var scope = command == "resolve-packages"
         ? $"{Single("role") ?? "?"} ({string.Join(';', ListValues("targetframework"))})"
         : Single("projectpath") ?? Single("reporoot") ?? Directory.GetCurrentDirectory();
-    reporter = new Reporter(command, scope, progressPath, heartbeat, quiet, noHeartbeat);
+    reporter = ProgressWriter.Begin($"dotnet-test {command}", scope, progressPath, $"dotnet-test:{command}", options.HeartbeatInterval, options.Quiet, options.NoHeartbeat);
 
     switch (command)
     {
@@ -110,7 +112,7 @@ try
             var expectedApp = ValidatePattern("expected-application-pattern", Single("expectedapplicationpattern"));
             var maxParallel = Number("maxparallel", 4, 1, 8);
             var output = await TestInspection.InspectAsync(
-                repoRoot, projectPath, expectedWeb, expectedApp, maxParallel, timeout, reporter.Items, stop.Token);
+                repoRoot, projectPath, expectedWeb, expectedApp, maxParallel, timeout, Items, stop.Token);
             Console.Out.WriteLine(output.Report.ToJsonString(jsonOptions));
             if (output.PostconditionFailed)
             {
@@ -147,8 +149,8 @@ try
                 maxParallel,
                 timeout,
                 restoreExe,
-                reporter.Phase,
-                reporter.Items,
+                reporter.Progress,
+                Items,
                 stop.Token);
             Console.Out.WriteLine(result.ToJsonString(jsonOptions));
             reporter.Finish(true, $"resolved {result["packages"]!.AsArray().Count} package(s) (cacheHit={result["cache"]!["hit"]})");
@@ -167,9 +169,9 @@ try
                 throw new UsageException("ExpectedWebPattern and ExpectedApplicationPattern are mutually exclusive.");
 
             var verified = await MigrationVerification.VerifyAsync(
-                repoRoot, projectPath, expectedWeb, expectedApp, timeout, reporter.Phase, stop.Token);
+                repoRoot, projectPath, expectedWeb, expectedApp, timeout, reporter.Progress, stop.Token);
             Console.Out.WriteLine(verified.VerdictText);
-            if (switches.Contains("json"))
+            if (options.Has("json"))
             {
                 Console.Out.WriteLine(verified.Payload.ToJsonString(jsonOptions));
             }
@@ -228,207 +230,12 @@ int ResolveMaximumCandidates()
     return 30;
 }
 
-List<string> ListValues(string name) => values.TryGetValue(name, out var list) ? list : [];
+IReadOnlyList<string> ListValues(string name) => options.All(name);
 
-string? Single(string name) => values.TryGetValue(name, out var list)
-    ? list.Count == 1 ? list[0] : throw new UsageException($"--{name} was given more than once.")
-    : null;
+string? Single(string name) => options.Single(name);
 
-int Number(string name, int fallback, int minimum, int maximum)
-{
-    var text = Single(name);
-    if (text is null) return fallback;
-    return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) && number >= minimum && number <= maximum
-        ? number
-        : throw new UsageException($"--{name} must be a whole number from {minimum} to {maximum}.");
-}
+int Number(string name, int fallback, int minimum, int maximum) => options.Number(name, fallback, minimum, maximum);
 
-void ValidateProgressPath(string requested)
-{
-    if (string.IsNullOrWhiteSpace(requested)) throw new UsageException("--progress-file cannot be empty.");
-    var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-    var full = NormalizePath(requested);
-    if (Directory.Exists(full))
-    {
-        throw new UsageException($"--progress-file '{full}' points to a directory. Choose a separate --progress-file path; nothing was written.");
-    }
-    foreach (var opt in new[] { "projectpath", "tracefile" })
-    {
-        if (Single(opt) is { } target && !string.IsNullOrWhiteSpace(target))
-        {
-            var resolved = Path.IsPathRooted(target) ? target : Path.Combine(Single("reporoot") ?? Directory.GetCurrentDirectory(), target);
-            if (string.Equals(full, NormalizePath(resolved), comparison))
-                throw new UsageException($"--progress-file '{full}' overlaps --{opt} '{NormalizePath(resolved)}'. Choose a separate --progress-file path; nothing was written.");
-        }
-    }
-    foreach (var dirOpt in new[] { "reporoot", "cachedirectory" })
-    {
-        if (Single(dirOpt) is { } dir && !string.IsNullOrWhiteSpace(dir))
-        {
-            var fullDir = NormalizePath(dir);
-            var prefix = fullDir.EndsWith(Path.DirectorySeparatorChar) ? fullDir : fullDir + Path.DirectorySeparatorChar;
-            if (full.Equals(fullDir, comparison) || (full.StartsWith(prefix, comparison) && File.Exists(full) && !IsReplaceableProgressFile(full)))
-            {
-                throw new UsageException($"--progress-file '{full}' overlaps --{dirOpt} '{fullDir}'. Choose a separate --progress-file path; nothing was written.");
-            }
-        }
-    }
-    if (!IsReplaceableProgressFile(full))
-    {
-        throw new UsageException($"--progress-file '{full}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.");
-    }
-
-    static string NormalizePath(string path)
-    {
-        var expanded = Path.GetFullPath(path);
-        var trimmed = expanded.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        return trimmed.Length == 0 || trimmed.EndsWith(':') ? expanded : trimmed;
-    }
-
-    static bool IsReplaceableProgressFile(string path)
-    {
-        try
-        {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (stream.Length == 0) return true;
-            using var document = JsonDocument.Parse(stream);
-            return document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty("schema", out var schema)
-                && schema.ValueKind == JsonValueKind.String
-                && schema.GetString() == ProgressFile.Schema;
-        }
-        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return true;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
-        {
-            return false;
-        }
-    }
-}
-
-(Dictionary<string, List<string>>, HashSet<string>) Parse(string[] arguments)
-{
-    var found = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-    var flags = new HashSet<string>(StringComparer.Ordinal);
-    for (var index = 0; index < arguments.Length; index++)
-    {
-        var argument = arguments[index];
-        if (!argument.StartsWith('-') || argument.Length == 1)
-        {
-            throw new ArgumentException($"Unexpected positional argument '{argument}'.");
-        }
-        var name = argument.TrimStart('-').Replace("-", string.Empty).ToLowerInvariant();
-        if (switchOptions.Contains(name))
-        {
-            flags.Add(name);
-        }
-        else if (valueOptions.Contains(name))
-        {
-            if (index + 1 >= arguments.Length) throw new ArgumentException($"{argument} needs a value.");
-            if (!found.TryGetValue(name, out var list)) found[name] = list = [];
-            if (!repeatableOptions.Contains(name) && list.Count > 0) throw new ArgumentException($"--{name} was given more than once.");
-            list.Add(arguments[++index]);
-        }
-        else
-        {
-            throw new ArgumentException($"Unknown option '{argument}'.");
-        }
-    }
-    return (found, flags);
-}
-
-internal sealed class UsageException(string message) : ArgumentException(message);
-
-internal sealed class Reporter : IDisposable
-{
-    private readonly string command;
-    private readonly bool quiet;
-    private readonly bool noHeartbeat;
-    private readonly Stopwatch watch = Stopwatch.StartNew();
-    private readonly Lock gate = new();
-    private readonly ProgressFile? file;
-    private readonly Timer timer;
-    private string current = "starting";
-    private int total, completed, failed, active;
-    private double lastLine, lastItemLine = double.MinValue;
-    private bool finished;
-
-    public Reporter(string command, string scope, string? progressPath, TimeSpan heartbeat, bool quiet, bool noHeartbeat)
-    {
-        this.command = command;
-        this.quiet = quiet;
-        this.noHeartbeat = noHeartbeat;
-        if (progressPath is not null) file = new ProgressFile(progressPath, $"dotnet-test:{command}", heartbeat, warning => Write("WARNING", warning));
-        if (!quiet) Write("START", $"{command} {scope}{(file is null ? string.Empty : $" | progressFile={file.Path}")}");
-        Publish("started");
-        timer = new Timer(_ => Beat(heartbeat), null, heartbeat, heartbeat);
-    }
-
-    public void Phase(string name)
-    {
-        lock (gate)
-        {
-            current = name;
-            Publish(name);
-            if (!quiet) Write("PROGRESS", name);
-        }
-    }
-
-    public void Items(int total, int completed, int failed, int active)
-    {
-        lock (gate)
-        {
-            var changed = completed != this.completed || total != this.total || failed != this.failed;
-            (this.total, this.completed, this.failed, this.active) = (total, completed, failed, active);
-            current = command == "inspect" ? "inspecting projects" : "reading NuGet feeds";
-            if (!changed) return;
-            Publish($"completed {completed} of {total}");
-            var now = watch.Elapsed.TotalSeconds;
-            if (!quiet && (completed + failed == total || now - lastItemLine >= 1))
-            {
-                lastItemLine = now;
-                Write("PROGRESS", $"{current}: {completed}/{total} done, {failed} failed, {active} active");
-            }
-        }
-    }
-
-    public void Finish(bool succeeded, string summary)
-    {
-        lock (gate)
-        {
-            if (finished) return;
-            finished = true;
-            file?.Terminal(succeeded ? "succeeded" : "failed", Counts(), summary, new { succeeded, summary });
-            Write(succeeded ? "COMPLETE" : "FAILED", summary);
-        }
-    }
-
-    public void Dispose() => timer.Dispose();
-
-    private void Beat(TimeSpan interval)
-    {
-        lock (gate)
-        {
-            if (finished) return;
-            Publish("heartbeat");
-            if (!quiet && !noHeartbeat && watch.Elapsed.TotalSeconds - lastLine >= interval.TotalSeconds * 0.9)
-            {
-                var detail = total > 0 ? $" ({completed}/{total} done, {active} active)" : string.Empty;
-                Write("HEARTBEAT", $"still {current}{detail}");
-            }
-        }
-    }
-
-    private ProgressCounts Counts() => new(total, completed, failed, active, Math.Max(total - completed - failed - active, 0));
-
-    private void Publish(string lastEvent) =>
-        file?.Running(Counts(), active > 0 || total == 0 ? [new ActiveWork(current, Math.Round(watch.Elapsed.TotalSeconds, 1), null)] : [], lastEvent);
-
-    private void Write(string kind, string message)
-    {
-        lastLine = watch.Elapsed.TotalSeconds;
-        Console.Error.WriteLine(FormattableString.Invariant($"[{kind}] {watch.Elapsed.TotalSeconds:0.0}s dotnet-test {command} | {message}"));
-    }
-}
+// Inspection reads projects and resolution reads feeds; either reports done, failed and active work items.
+void Items(int total, int completed, int failed, int active) => reporter?.Count(
+    command == "inspect" ? "inspecting projects" : "reading NuGet feeds", new ProgressCounts(total, completed, failed, active, Math.Max(total - completed - failed - active, 0)));
