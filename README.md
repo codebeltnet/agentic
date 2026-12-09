@@ -49,7 +49,7 @@ Install any skill with one command, then ask your agent for the work it covers; 
 npx skills add https://github.com/codebeltnet/agentic --skill git-visual-commits
 ```
 
-Skills whose tools run code need the [.NET 10 SDK](https://dotnet.microsoft.com/download) or later. The [Available Skills](#available-skills) catalog lists every skill with its install command.
+Skills whose tools run code need [.NET SDK 10.0.300](https://dotnet.microsoft.com/download) or later, or a supported newer SDK, because their file-based tools use `#:include`. The [Available Skills](#available-skills) catalog lists every skill with its install command.
 
 ### What are skills?
 
