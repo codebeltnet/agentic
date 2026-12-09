@@ -38,7 +38,8 @@ This is a minor release that contains breaking changes: it removes the `skill-cr
 - Changed `agent-smith` to move its Roslyn artifact repair to .NET, to require positive, representative evidence before merge readiness, and to restrain documentation growth (`skills/agent-smith`),
 - Changed `git-keep-a-changelog` to treat a large release scope as workload with resumable checkpoints outside the repository, and to classify all changed paths in one `--entities-file` run of the entity resolver (`skills/git-keep-a-changelog`),
 - Changed the repository validation to run the migrated skill tests through the `tooling` xUnit v3 test projects, and moved `DocfxValidator` out of the `docfx.cs` entry point into its own included source (`skills/dotnet-docfx-digest/scripts/docfx.cs`),
-- Changed the `dotnet-docfx-digest` run-action generator to the `--generate-run-actions` mode of `docfx.cs` in place of the PowerShell generator, while `assets/BuildRunActions.ps1` remains the build-time script that consuming repositories run (`skills/dotnet-docfx-digest/scripts/docfx.cs`).
+- Changed the `dotnet-docfx-digest` run-action generator to the `--generate-run-actions` mode of `docfx.cs` in place of the PowerShell generator, while `assets/BuildRunActions.ps1` remains the build-time script that consuming repositories run (`skills/dotnet-docfx-digest/scripts/docfx.cs`),
+- Changed `AGENTS.md` to add the Host environment integrity standard, which forbids automation from implicitly mutating persistent User or Machine environment variables, and changed `agent-smith` to assess host environment integrity when it creates, reviews, or improves skills (`AGENTS.md`, `skills/agent-smith`).
 
 ### Removed
 
@@ -67,7 +68,8 @@ This is a minor release that contains breaking changes: it removes the `skill-cr
 - Fixed `dotnet-nuget-update` so each update is applied as central or project-level from the file that declares it: a `Directory.Packages.props` that sets `ManagePackageVersionsCentrally` to `false` no longer forces central mode, and a central file elsewhere in the repository no longer hides a version declared in a project file (`skills/dotnet-nuget-update`),
 - Fixed `dotnet-nuget-update` to follow MSBuild imports only inside the repository, so a sibling directory whose name starts with the repository's name no longer counts as inside it, and to refuse a target version that is not a literal NuGet version before writing it (`skills/dotnet-nuget-update`),
 - Fixed the Git calls of the skills' .NET tools so a tool started from a Git hook inspects the checkout it was asked about instead of the repository that the hook's `GIT_DIR` and related variables name (`skills/git-remote-pr` and the vendored `GitProcess.cs` copies),
-- Corrected the eval runner documentation, which said that the Codex app-server path reads `skills.include_instructions` back through `config/read`; the runner checks native skill isolation with `skills/list` and records that setting only as defense-in-depth session configuration (`scripts/eval-runners/README.md`).
+- Corrected the eval runner documentation, which said that the Codex app-server path reads `skills.include_instructions` back through `config/read`; the runner checks native skill isolation with `skills/list` and records that setting only as defense-in-depth session configuration (`scripts/eval-runners/README.md`),
+- Fixed host environment integrity for every process that `Agentic.Tooling` and the eval runners start: `ChildProcess` and `OwnedProcessHandle` force `DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=false` after clearing and merging the environment, and so does the model-free probe environment. Before, a .NET SDK first run in an isolated `DOTNET_CLI_HOME`, such as eval prerequisite preparation, could add that home's global tool directory to the persistent user `PATH`. `HostEnvironmentIntegrityTest` covers this in the mandatory Windows CI job (`scripts/eval-runners`, `tooling`).
 
 ### Security
 
