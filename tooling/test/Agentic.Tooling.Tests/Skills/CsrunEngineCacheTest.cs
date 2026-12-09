@@ -115,7 +115,7 @@ public class CsrunEngineCacheTest : Test
         var cache = temp.File("cache");
         await ResolveAsync(server, cache);
         var linked = temp.File("linked-cache");
-        await CreateDirectoryLinkAsync(linked, cache);
+        await DirectoryLink.CreateAsync(linked, cache);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => ResolveAsync(server, linked));
     }
@@ -243,24 +243,6 @@ public class CsrunEngineCacheTest : Test
             phase: static _ => { },
             warning: message => warnings?.Add(message),
             TestContext.Current.CancellationToken);
-
-    private static async Task CreateDirectoryLinkAsync(string link, string target)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            Directory.CreateSymbolicLink(link, target);
-            return;
-        }
-
-        // A junction needs no symlink privilege, but .NET has no API that creates one.
-        var result = await SkillScript.RunAsync(
-            "pwsh",
-            ["-NoProfile", "-NonInteractive", "-Command", "New-Item -ItemType Junction -Path $env:CSRUN_LINK_PATH -Target $env:CSRUN_LINK_TARGET | Out-Null"],
-            Path.GetDirectoryName(link)!,
-            new Dictionary<string, string> { ["CSRUN_LINK_PATH"] = link, ["CSRUN_LINK_TARGET"] = target },
-            TestContext.Current.CancellationToken);
-        Assert.True(result.ExitCode == 0 && (File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0, $"Junction creation failed: {result.Stdout} {result.Stderr}");
-    }
 
     [SupportedOSPlatform("windows")]
     private static bool ProtectedAcl(string directory) => new DirectoryInfo(directory).GetAccessControl().AreAccessRulesProtected;

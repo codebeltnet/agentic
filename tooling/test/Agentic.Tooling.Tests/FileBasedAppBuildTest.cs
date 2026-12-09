@@ -170,7 +170,7 @@ public class FileBasedAppBuildTest : Test
         var realCache = root.File("real-cache");
         Directory.CreateDirectory(realCache);
         var linkedCache = root.File("linked-cache");
-        await CreateDirectoryLinkAsync(linkedCache, realCache);
+        await DirectoryLink.CreateAsync(linkedCache, realCache);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             FileBasedAppBuild.BuildAsync(app, TestOutput.WriteLine, TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken, linkedCache));
@@ -219,23 +219,6 @@ public class FileBasedAppBuildTest : Test
         Assert.Equal(built, resolved);
         Assert.False(PrivateCacheDirectory.IsPathInsideDirectory(plantedDll, cache));
         Assert.True(Directory.Exists(plantedDir));
-    }
-
-    private static async Task CreateDirectoryLinkAsync(string link, string target)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            Directory.CreateSymbolicLink(link, target);
-            return;
-        }
-
-        var result = await SkillScript.RunAsync(
-            "pwsh",
-            ["-NoProfile", "-NonInteractive", "-Command", "New-Item -ItemType Junction -Path $env:FBA_LINK_PATH -Target $env:FBA_LINK_TARGET | Out-Null"],
-            Path.GetDirectoryName(link)!,
-            new Dictionary<string, string> { ["FBA_LINK_PATH"] = link, ["FBA_LINK_TARGET"] = target },
-            TestContext.Current.CancellationToken);
-        Assert.True(result.ExitCode == 0 && (File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0, $"Junction creation failed: {result.Stdout} {result.Stderr}");
     }
 
     [SupportedOSPlatform("windows")]

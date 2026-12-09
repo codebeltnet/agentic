@@ -65,3 +65,27 @@ internal static class FakeProcess
         return System.IO.File.Exists(path) ? path : throw new FileNotFoundException("Build the fake process project first.", path);
     }
 }
+
+/// <summary>
+/// Creates a directory link for containment tests: a symbolic link on Unix, a junction on Windows, which needs no
+/// symbolic-link privilege but has no .NET API that creates it.
+/// </summary>
+internal static class DirectoryLink
+{
+    public static async Task CreateAsync(string link, string target)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Directory.CreateSymbolicLink(link, target);
+            return;
+        }
+
+        var result = await Skills.SkillScript.RunAsync(
+            "pwsh",
+            ["-NoProfile", "-NonInteractive", "-Command", "New-Item -ItemType Junction -Path $env:AGENTIC_LINK_PATH -Target $env:AGENTIC_LINK_TARGET | Out-Null"],
+            Path.GetDirectoryName(link)!,
+            new Dictionary<string, string> { ["AGENTIC_LINK_PATH"] = link, ["AGENTIC_LINK_TARGET"] = target },
+            TestContext.Current.CancellationToken);
+        Assert.True(result.ExitCode == 0 && (File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0, $"Junction creation failed: {result.Stdout} {result.Stderr}");
+    }
+}
