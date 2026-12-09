@@ -748,7 +748,9 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
         Assert.DoesNotContain("docfx-run-actions:start", await File.ReadAllTextAsync(consolePagePath, ct), StringComparison.Ordinal);
         await File.WriteAllTextAsync(consolePagePath, consoleWithActions, new UTF8Encoding(false), ct);
 
-        // Legacy hidden harness fails recipe; intrinsic limitation gets Unsupported with no assets
+        // Legacy hidden harness fails the recipe: a hard failure without --verify preserves every previous deliverable
+        var manifestBeforeInvalid = await File.ReadAllTextAsync(workDir.Combine("run-actions.manifest.json"), ct);
+        var packagesPageBeforeInvalid = await File.ReadAllTextAsync(workDir.Combine("docs", "packages.md"), ct);
         var invalidRecipe = packageRecipe.DeepClone().AsObject();
         invalidRecipe["harness"] = new JsonObject { ["members"] = "public sealed class HiddenTest { [Fact] public void Hidden() {} }" };
         var partialResult = discovery.Single(e => e["file"]!.GetValue<string>().Replace('\\', '/').EndsWith("/partial.md", StringComparison.Ordinal));
@@ -761,14 +763,25 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
         var customSettings = workDir.Write("custom-settings.json", new JsonObject { ["examples"] = new JsonArray(invalidRecipe, intrinsic) }.ToJsonString());
         var classRes = await DocfxEnvironment.RunGenerateRunActionsAsync(work, ["--settings", customSettings], ct);
         var classified = RunActionsTestSupport.ToObjectArray(DocfxEnvironment.ParseJsonOutput(classRes, "classified"));
-        Assert.Equal(0, (await RunActionsTestSupport.RunBuildRunActionsAsync(workDir.Combine("BuildRunActions.ps1"), work, ct)).ExitCode);
         var invalid = classified.Single(e => e["id"]!.GetValue<string>() == resolvedId);
-        var limitedPartial = classified.Single(e => e["id"]!.GetValue<string>() == partialResult["id"]!.GetValue<string>());
         Assert.Equal(1, classRes.ExitCode);
+        Assert.Equal("failed", invalid["status"]!.GetValue<string>());
         Assert.Equal("Unresolved", invalid["coverage"]!.GetValue<string>());
         Assert.Contains("Move the executable C# into the displayed sample", invalid["reason"]!.GetValue<string>(), StringComparison.Ordinal);
-        Assert.False(File.Exists(workDir.Combine("run-actions", resolvedId, "native.ps1")));
-        Assert.False(File.Exists(workDir.Combine("run-actions", resolvedId, "docker.ps1")));
+        Assert.Equal(manifestBeforeInvalid, await File.ReadAllTextAsync(workDir.Combine("run-actions.manifest.json"), ct));
+        Assert.Equal(packagesPageBeforeInvalid, await File.ReadAllTextAsync(workDir.Combine("docs", "packages.md"), ct));
+        Assert.Equal(0, (await RunActionsTestSupport.RunBuildRunActionsAsync(workDir.Combine("BuildRunActions.ps1"), work, ct)).ExitCode);
+        Assert.True(File.Exists(workDir.Combine("run-actions", resolvedId, "native.ps1")));
+        Assert.True(File.Exists(workDir.Combine("run-actions", resolvedId, "docker.ps1")));
+
+        // Without the failing recipe the run succeeds: the intrinsic limitation gets Unsupported with no assets
+        var intrinsicSettings = workDir.Write("intrinsic-settings.json", new JsonObject { ["examples"] = new JsonArray(packageRecipe.DeepClone(), intrinsic.DeepClone()) }.ToJsonString());
+        var intrinsicRes = await DocfxEnvironment.RunGenerateRunActionsAsync(work, ["--settings", intrinsicSettings], ct);
+        var intrinsicResults = RunActionsTestSupport.ToObjectArray(DocfxEnvironment.ParseJsonOutput(intrinsicRes, "intrinsic"));
+        Assert.NotEqual(1, intrinsicRes.ExitCode);
+        Assert.DoesNotContain(intrinsicResults, e => e["status"]!.GetValue<string>() == "failed");
+        Assert.Equal(0, (await RunActionsTestSupport.RunBuildRunActionsAsync(workDir.Combine("BuildRunActions.ps1"), work, ct)).ExitCode);
+        var limitedPartial = intrinsicResults.Single(e => e["id"]!.GetValue<string>() == partialResult["id"]!.GetValue<string>());
         Assert.Equal("Intrinsically non-executable", limitedPartial["coverage"]!.GetValue<string>());
         Assert.Equal("Unsupported", limitedPartial["native"]!.GetValue<string>());
         Assert.Equal("Unsupported", limitedPartial["docker"]!.GetValue<string>());

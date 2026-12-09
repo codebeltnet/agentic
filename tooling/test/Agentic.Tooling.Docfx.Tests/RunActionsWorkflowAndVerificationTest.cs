@@ -460,6 +460,78 @@ public sealed class RunActionsVerifyAndPreservationTest(ITestOutputHelper output
         var (vMissingRes, _) = await RunWithMockPwshAsync(["--verify", "--id", "Does.Not.Exist", "--engine-path", detEngineB, "--summary-json"]);
         Assert.Equal(3, vMissingRes.ExitCode);
     }
+
+    [Fact]
+    public async Task HardGenerationFailureWithoutVerification_ShouldPreserveEveryDeliverableAndLeaveStaleCleanupToASuccessfulRunAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var dir = new TempDirectory();
+        var root = dir.Path;
+        dir.Write("docfx.json", """
+            {
+              "build": {
+                "content": [{ "files": ["docs/*.md"] }],
+                "template": ["default", "modern"],
+                "dest": "_site"
+              }
+            }
+            """);
+        dir.Write("docs/Clean.md", "---\nuid: Demo.Clean\n---\n# Clean\n\n```csharp\nusing System;\nConsole.WriteLine(\"clean ok\");\n```");
+        var multiPath = dir.Write("docs/Multi.md", "---\nuid: Demo.Multi\n---\n# Multi\n\n```csharp\nusing System;\nConsole.WriteLine(\"fence-one\");\n```\n\n```csharp\nusing System;\nConsole.WriteLine(\"fence-two\");\n```");
+        var settingsPath = dir.Combine("run-actions.settings.json");
+        var manifestPath = dir.Combine("run-actions.manifest.json");
+
+        static JsonObject Summary(CliRunResult result, string label) => DocfxEnvironment.ParseJsonOutput(result, label).AsObject();
+        static JsonObject Example(JsonObject summary, string exampleId) =>
+            summary["examples"]!.AsArray().Single(e => e!["exampleId"]!.GetValue<string>() == exampleId)!.AsObject();
+        static string[] ManifestExampleIds(string manifestText) =>
+            JsonNode.Parse(manifestText)!["examples"]!.AsArray().Select(e => e!["exampleId"]!.GetValue<string>()).Order(StringComparer.Ordinal).ToArray();
+        Dictionary<string, string> Snapshot() => Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
+            .Where(path => !string.Equals(path, settingsPath, StringComparison.OrdinalIgnoreCase))
+            .ToDictionary(path => Path.GetRelativePath(root, path).Replace('\\', '/'), path => RunActionsTestSupport.Sha256FileUpper(path), StringComparer.Ordinal);
+
+        var firstRes = await DocfxEnvironment.RunGenerateRunActionsAsync(root, ["--summary-json"], ct);
+        var first = Summary(firstRes, "first");
+        Assert.Equal(0, firstRes.ExitCode);
+        Assert.Equal(["Demo.Clean#1", "Demo.Multi#1", "Demo.Multi#2"], ManifestExampleIds(await File.ReadAllTextAsync(manifestPath, ct)));
+        var clean = Example(first, "Demo.Clean#1");
+        var fenceTwoId = Example(first, "Demo.Multi#2")["id"]!.GetValue<string>();
+        Assert.Contains(fenceTwoId, await File.ReadAllTextAsync(multiPath, ct), StringComparison.Ordinal);
+
+        // Make the second fence stale and give the clean example an invalid recipe: a hard generation failure without --verify.
+        var multiText = await File.ReadAllTextAsync(multiPath, ct);
+        var fenceTwoStart = multiText.IndexOf("```csharp\nusing System;\nConsole.WriteLine(\"fence-two\");", StringComparison.Ordinal);
+        Assert.True(fenceTwoStart > 0);
+        await File.WriteAllTextAsync(multiPath, multiText.Remove(fenceTwoStart, multiText.IndexOf("```", fenceTwoStart + 3, StringComparison.Ordinal) + 3 - fenceTwoStart), new UTF8Encoding(false), ct);
+        await File.WriteAllTextAsync(settingsPath, new JsonObject
+        {
+            ["examples"] = new JsonArray(new JsonObject
+            {
+                ["uid"] = "Demo.Clean",
+                ["sourceSha256"] = clean["sourceSha256"]!.GetValue<string>(),
+                ["harness"] = new JsonObject { ["members"] = "public sealed class HiddenTest { }" },
+            }),
+        }.ToJsonString(), new UTF8Encoding(false), ct);
+        var before = Snapshot();
+
+        var failedRes = await DocfxEnvironment.RunGenerateRunActionsAsync(root, ["--summary-json"], ct);
+        var failed = Summary(failedRes, "hard failure");
+        Assert.Equal(1, failedRes.ExitCode);
+        Assert.Equal("generate", failed["mode"]!.GetValue<string>());
+        Assert.Equal(1, failed["failed"]!.GetValue<int>());
+        Assert.True(failed["manifestPreserved"]!.GetValue<bool>());
+        Assert.Equal("failed", Example(failed, "Demo.Clean#1")["status"]!.GetValue<string>());
+        Assert.Equal(before, Snapshot());
+
+        // A run without a hard failure still prunes the stale entry and its association.
+        File.Delete(settingsPath);
+        var repairedRes = await DocfxEnvironment.RunGenerateRunActionsAsync(root, ["--summary-json"], ct);
+        var repaired = Summary(repairedRes, "repaired");
+        Assert.Equal(0, repairedRes.ExitCode);
+        Assert.False(repaired["manifestPreserved"]!.GetValue<bool>());
+        Assert.Equal(["Demo.Clean#1", "Demo.Multi#1"], ManifestExampleIds(await File.ReadAllTextAsync(manifestPath, ct)));
+        Assert.DoesNotContain(fenceTwoId, await File.ReadAllTextAsync(multiPath, ct), StringComparison.Ordinal);
+    }
 }
 
 /// <summary>

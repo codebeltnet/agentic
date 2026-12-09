@@ -218,9 +218,10 @@ internal sealed partial class DocfxRunActionGenerator
         var (verificationExecuted, verificationFailed) = RunVerifications(pending, resultMaps);
 
         bool IsFailed(JsonObject r) => Eq(r["status"], "failed") || Eq(r["native"], "Failed") || Eq(r["docker"], "Failed");
-        var hasHardFailure = resultMaps.Any(IsFailed);
-        var skipMutations = _o.Verify != RunActionVerify.None && hasHardFailure;
-        // Never replace or destroy a previous manifest or page associations as a side effect of any hard verification failure.
+        // Any hard generation or verification failure, also with --verify none, leaves every previous deliverable
+        // (manifest, Markdown associations, docfx.json, template assets, materializer, BuildDocfxImage.ps1) untouched.
+        // Stale entries and associations are pruned only by a run without a hard failure.
+        var skipMutations = resultMaps.Any(IsFailed);
         var manifestPreserved = skipMutations && System.IO.File.Exists(_manifestPath);
 
         if (!skipMutations)
