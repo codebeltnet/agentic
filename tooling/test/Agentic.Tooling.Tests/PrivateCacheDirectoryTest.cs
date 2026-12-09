@@ -77,4 +77,39 @@ public class PrivateCacheDirectoryTest : Test
 
         Assert.Equal(shared, File.GetUnixFileMode(outside));
     }
+
+    [Theory]
+    [InlineData("read", false, true)]
+    [InlineData("write", false, false)]
+    public async Task IsPrivatePathAsync_ShouldRefuseAFileAnotherAccountCanReadOnlyWhenPrivateReadIsRequired(string grant, bool privateReadResult, bool writeOnlyResult)
+    {
+        using var temp = new TempDirectory();
+        var token = TestContext.Current.CancellationToken;
+        var root = await PrivateCacheDirectory.EnsurePrivateDirectoryAsync(temp.File("cache"), "test cache", token);
+        var file = Path.Combine(root, "receipt.json");
+        PrivateCacheDirectory.WritePrivateTextAtomic(file, "{}");
+        Assert.True(await PrivateCacheDirectory.IsPrivatePathAsync(file, isDirectory: false, requirePrivateRead: true, token));
+
+        if (OperatingSystem.IsWindows())
+        {
+            GrantUsers(file, grant == "read" ? System.Security.AccessControl.FileSystemRights.Read : System.Security.AccessControl.FileSystemRights.Write);
+        }
+        else
+        {
+            File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | (grant == "read" ? UnixFileMode.OtherRead : UnixFileMode.OtherWrite));
+        }
+
+        Assert.Equal(privateReadResult, await PrivateCacheDirectory.IsPrivatePathAsync(file, isDirectory: false, requirePrivateRead: true, token));
+        Assert.Equal(writeOnlyResult, await PrivateCacheDirectory.IsPrivatePathAsync(file, isDirectory: false, requirePrivateRead: false, token));
+
+        [SupportedOSPlatform("windows")]
+        static void GrantUsers(string path, System.Security.AccessControl.FileSystemRights rights)
+        {
+            var info = new FileInfo(path);
+            var security = info.GetAccessControl();
+            var users = new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinUsersSid, null);
+            security.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(users, rights, System.Security.AccessControl.AccessControlType.Allow));
+            info.SetAccessControl(security);
+        }
+    }
 }

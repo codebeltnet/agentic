@@ -164,7 +164,6 @@ internal sealed partial class DocfxRunActionGenerator
     private string _workspace = string.Empty;
     private string _manifestPath = string.Empty;
     private string _settingsPath = string.Empty;
-    private string? _cacheOwner;
     private string? _evidenceDirectory;
     private string _configHash = string.Empty;
     private JsonNode? _oldManifestDoc;
@@ -949,7 +948,7 @@ internal sealed partial class DocfxRunActionGenerator
         AssertRepositoryPath(_configPath);
         _manifestPath = Path.Combine(_workspace, DocfxRunActionDeliverables.ManifestFileName);
         var needsCacheDir = _o.Verify != RunActionVerify.None || !string.IsNullOrEmpty(_o.ValidateRunAction) || !string.IsNullOrEmpty(_o.ApplyRunAction);
-        _evidenceDirectory = RunActionEvidenceCache.GetPrivateCacheDirectory(needsCacheDir, out _cacheOwner);
+        _evidenceDirectory = RunActionEvidenceCache.GetPrivateCacheDirectory(needsCacheDir);
         _configHash = Hash(_configPath);
 
         if (System.IO.File.Exists(_manifestPath))

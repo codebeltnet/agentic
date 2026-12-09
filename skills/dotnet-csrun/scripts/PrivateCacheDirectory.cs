@@ -141,7 +141,7 @@ internal static class PrivateCacheDirectory
     /// <summary>
     /// Verifies that <paramref name="path"/> exists, matches <paramref name="isDirectory"/>, is not a symlink or
     /// reparse point, is owned by the current user, has link count 1 (for files), and cannot be written (and when
-    /// <paramref name="requirePrivateRead"/> is true, cannot be read on Unix) by other accounts.
+    /// <paramref name="requirePrivateRead"/> is true, cannot be read) by other accounts: the ACL on Windows, the mode on Unix.
     /// </summary>
     public static async Task<bool> IsPrivatePathAsync(string path, bool isDirectory, bool requirePrivateRead, CancellationToken token)
     {
@@ -154,7 +154,7 @@ internal static class PrivateCacheDirectory
         if (OperatingSystem.IsWindows())
         {
             if (!isDirectory && WindowsLinkCount(path) != 1) return false;
-            try { return TestPrivateWindowsAcl(path, isDirectory); }
+            try { return TestPrivateWindowsAcl(path, isDirectory, requirePrivateRead); }
             catch { return false; }
         }
 
@@ -355,7 +355,7 @@ internal static class PrivateCacheDirectory
     }
 
     [SupportedOSPlatform("windows")]
-    private static bool TestPrivateWindowsAcl(string path, bool isDirectory)
+    private static bool TestPrivateWindowsAcl(string path, bool isDirectory, bool requirePrivateRead)
     {
         var trusted = GetWindowsTrustedSids(out _);
         const long writeMask =
@@ -368,6 +368,10 @@ internal static class PrivateCacheDirectory
                    FileSystemRights.ChangePermissions |
                    FileSystemRights.TakeOwnership)
             | 0x10000000L | 0x40000000L;
+
+        // ReadData is also ListDirectory; GENERIC_READ is 0x80000000. Attribute and permission reads reveal no content.
+        const long readMask = (long)(FileSystemRights.ReadData | FileSystemRights.ReadExtendedAttributes) | 0x80000000L;
+        var forbidden = requirePrivateRead ? writeMask | readMask : writeMask;
 
         FileSystemSecurity acl = isDirectory
             ? new DirectoryInfo(path).GetAccessControl()
@@ -384,7 +388,7 @@ internal static class PrivateCacheDirectory
             var sid = rule.IdentityReference.Value;
             if (trusted.Contains(sid)) continue;
             if (string.Equals(sid, "S-1-3-0", StringComparison.OrdinalIgnoreCase) && (rule.PropagationFlags & PropagationFlags.InheritOnly) != 0) continue;
-            if (((long)rule.FileSystemRights & writeMask) != 0) return false;
+            if (((long)rule.FileSystemRights & forbidden) != 0) return false;
         }
 
         return true;

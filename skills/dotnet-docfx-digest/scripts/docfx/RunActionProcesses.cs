@@ -399,16 +399,17 @@ internal static class RunActionProcesses
 }
 
 /// <summary>
-/// The private, user-owned evidence directory for verification receipts and logs. A cached result is trusted
-/// only when the item is owned by the current user and is not a link, so another account cannot plant evidence.
+/// The private, user-owned evidence directory for verification receipts and logs. A cached result is trusted only
+/// when <see cref="PrivateCacheDirectory"/> verifies the directory and the item: owned by a trusted account, not a
+/// link, a single hard link, and neither writable nor readable by another account (the full ACL on Windows, the mode
+/// on Unix), so another account cannot plant or alter evidence.
 /// </summary>
 internal static class RunActionEvidenceCache
 {
     public const string DirectoryName = ".docfx-run-verification";
 
-    public static string? GetPrivateCacheDirectory(bool ensureCreated, out string? owner)
+    public static string? GetPrivateCacheDirectory(bool ensureCreated)
     {
-        owner = PrivateCacheDirectory.GetCurrentOwnerIdAsync(CancellationToken.None).GetAwaiter().GetResult();
         var basePath = OperatingSystem.IsWindows()
             ? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)
             : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -417,6 +418,8 @@ internal static class RunActionEvidenceCache
             return null;
         }
 
+        // A link, or a Unix ancestor that another account owns or can write, could swap the directory underneath.
+        var owner = OperatingSystem.IsWindows() ? null : PrivateCacheDirectory.GetCurrentOwnerIdAsync(CancellationToken.None).GetAwaiter().GetResult();
         for (var ancestor = new DirectoryInfo(basePath); ancestor is not null; ancestor = ancestor.Parent)
         {
             if (!ancestor.Exists || (ancestor.Attributes & FileAttributes.ReparsePoint) != 0)
@@ -435,60 +438,21 @@ internal static class RunActionEvidenceCache
         }
 
         var path = Path.Combine(basePath, DirectoryName);
-        if (ensureCreated && !Path.Exists(path))
+        try
         {
-            if (OperatingSystem.IsWindows())
-            {
-                Directory.CreateDirectory(path);
-            }
-            else
-            {
-                try
-                {
-                    Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-                }
-                catch (IOException)
-                {
-                }
-            }
+            return ensureCreated
+                ? PrivateCacheDirectory.EnsurePrivateDirectoryAsync(path, "run-action evidence cache", CancellationToken.None).GetAwaiter().GetResult()
+                : PrivateCacheDirectory.IsPrivatePathAsync(path, isDirectory: true, requirePrivateRead: true, CancellationToken.None).GetAwaiter().GetResult() ? path : null;
         }
-
-        return IsPrivateItem(path, directory: true, owner) ? path : null;
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
-    public static bool IsPrivateItem(string path, bool directory, string? owner)
-    {
-        FileSystemInfo item = directory ? new DirectoryInfo(path) : new FileInfo(path);
-        if (!item.Exists || item.LinkTarget is not null || (item.Attributes & FileAttributes.ReparsePoint) != 0)
-        {
-            return false;
-        }
-
-        if (OperatingSystem.IsWindows())
-        {
-            // A second hard link makes the log reachable from outside the private directory.
-            if (!directory && PrivateCacheDirectory.WindowsLinkCount(path) != 1)
-            {
-                return false;
-            }
-
-            try
-            {
-                var security = directory
-                    ? (FileSystemSecurity)((DirectoryInfo)item).GetAccessControl(AccessControlSections.Owner)
-                    : ((FileInfo)item).GetAccessControl(AccessControlSections.Owner);
-                return string.Equals(security.GetOwner(typeof(SecurityIdentifier))?.Value, owner, StringComparison.Ordinal);
-            }
-            catch (Exception)
-            {
-                return false;
-            }
-        }
-
-        var metadata = UnixMetadata(path);
-        return metadata is { } m && m.Owner == owner && (m.Mode & 63) == 0 &&
-               (directory || ((m.Mode & 0xF000) == 0x8000 && m.Links == 1));
-    }
+    /// <summary>Whether <paramref name="path"/> is a private file directly or indirectly inside the verified evidence directory.</summary>
+    public static bool IsPrivateFile(string path, string evidenceDirectory) =>
+        PrivateCacheDirectory.IsPrivatePathTreeAsync(path, evidenceDirectory, isDirectory: false, requirePrivateRead: true, CancellationToken.None).GetAwaiter().GetResult();
 
     public static void RestrictToOwner(params string[] files)
     {

@@ -584,7 +584,7 @@ internal sealed partial class DocfxRunActionGenerator
         var candidate = BuildCandidateRecipeAndSource(target);
         var receiptPath = GetValidationReceiptPath(target.ExampleId, candidate.CandidateSourceSha256, candidate.RecipeSha256);
         var validReceipt = false;
-        if (receiptPath is not null && RunActionEvidenceCache.IsPrivateItem(receiptPath, directory: false, _cacheOwner))
+        if (receiptPath is not null && RunActionEvidenceCache.IsPrivateFile(receiptPath, _evidenceDirectory!))
         {
             try
             {

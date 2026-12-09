@@ -561,7 +561,7 @@ internal sealed partial class DocfxRunActionGenerator
             JsonNode? cachedState = null;
             string? cachedLog = null;
             string? cachedEngineSha = null;
-            if (evidencePath is not null && RunActionEvidenceCache.IsPrivateItem(evidencePath, directory: false, _cacheOwner))
+            if (evidencePath is not null && RunActionEvidenceCache.IsPrivateFile(evidencePath, _evidenceDirectory!))
             {
                 try
                 {
@@ -571,7 +571,7 @@ internal sealed partial class DocfxRunActionGenerator
                         Regex.IsMatch(S(P(evidence, "log")), $@"\Adocfx-run-{Regex.Escape(id)}-{transport}-[a-f0-9]{{32}}\.log\z"))
                     {
                         var log = Path.Combine(_evidenceDirectory!, S(P(evidence, "log")));
-                        if (RunActionEvidenceCache.IsPrivateItem(log, directory: false, _cacheOwner))
+                        if (RunActionEvidenceCache.IsPrivateFile(log, _evidenceDirectory!))
                         {
                             cachedState = Copy(state);
                             cachedLog = log;
