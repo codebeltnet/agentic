@@ -218,27 +218,14 @@ internal static partial class EvalPreparationCommand
 
     internal static async Task AssertWorkspaceLocationAsync(string repoRoot, string workspaceRoot, CancellationToken cancellationToken)
     {
-        if (!EvalPaths.IsPathInside(repoRoot, workspaceRoot))
+        switch (await ScratchLocation.CheckAsync(repoRoot, workspaceRoot, cancellationToken).ConfigureAwait(false))
         {
-            return;
-        }
-
-        var botRoot = Path.Combine(repoRoot, ".bot");
-        if (!EvalPaths.IsPathInside(botRoot, workspaceRoot))
-        {
-            throw new InvalidOperationException(
-                $"Eval packages inside this repository must live under .bot/. '{workspaceRoot}' does not, so it would become part of the working tree. Use .bot/<skill>-workspace or a path outside the repository.");
-        }
-
-        var outcome = await ChildProcess.RunAsync(
-            new ChildProcessRequest("git", ["-C", repoRoot, "check-ignore", "-q", "--", workspaceRoot], repoRoot, Timeout: TimeSpan.FromSeconds(15)),
-            static (_, _) => { },
-            onStarted: null,
-            cancellationToken).ConfigureAwait(false);
-        if (outcome.ExitCode == 1)
-        {
-            throw new InvalidOperationException(
-                $"'{workspaceRoot}' is inside the repository but git does not ignore it. Restore the .bot/ ignore rule before writing eval packages there.");
+            case ScratchVerdict.OutsideBot:
+                throw new InvalidOperationException(
+                    $"Eval packages inside this repository must live under .bot/. '{workspaceRoot}' does not, so it would become part of the working tree. Use .bot/<skill>-workspace or a path outside the repository.");
+            case ScratchVerdict.NotIgnored:
+                throw new InvalidOperationException(
+                    $"'{workspaceRoot}' is inside the repository but git does not ignore it. Restore the .bot/ ignore rule before writing eval packages there.");
         }
     }
 

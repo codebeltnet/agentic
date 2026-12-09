@@ -86,7 +86,14 @@ internal static class ValidateLocalCommand
                 throw new ValidationSetupException($"Validation workflow references unknown suite(s): {string.Join(", ", unknown)}.");
             }
 
-            outputRoot = OutputRootGuard.Resolve(repositoryRoot, options.OutputRoot ?? Path.Combine(repositoryRoot, ".bot", "validation-workspace"));
+            outputRoot = Path.GetFullPath(options.OutputRoot ?? Path.Combine(repositoryRoot, ".bot", "validation-workspace"));
+            switch (await ScratchLocation.CheckAsync(repositoryRoot, outputRoot, cancellationToken).ConfigureAwait(false))
+            {
+                case ScratchVerdict.OutsideBot:
+                    throw new ValidationSetupException($"Validation output inside the repository must stay under '{Path.Combine(Path.GetFullPath(repositoryRoot), ".bot")}' (got '{outputRoot}').");
+                case ScratchVerdict.NotIgnored:
+                    throw new ValidationSetupException($"Refusing to write validation output to '{outputRoot}' because git does not ignore it. Restore the '.bot/*' ignore rule before writing validation logs there.");
+            }
         }
         catch (ValidationSetupException exception)
         {
@@ -418,46 +425,6 @@ internal static class ValidateLocalCommand
         public TimeSpan SinceLastOutput => clock.Elapsed - TimeSpan.FromTicks(Interlocked.Read(ref lastOutputTicks));
 
         public void Touch() => Interlocked.Exchange(ref lastOutputTicks, clock.Elapsed.Ticks);
-    }
-}
-
-/// <summary>Validation output inside the repository must stay under the git-ignored <c>.bot/</c> directory.</summary>
-internal static class OutputRootGuard
-{
-    public static string Resolve(string repositoryRoot, string candidate)
-    {
-        var full = Path.GetFullPath(candidate);
-        var repository = Path.TrimEndingDirectorySeparator(Path.GetFullPath(repositoryRoot));
-        var comparison = StringComparison.OrdinalIgnoreCase;
-        var separator = Path.DirectorySeparatorChar;
-        if (!(full.Equals(repository, comparison) || full.StartsWith(repository + separator, comparison)))
-        {
-            return full;
-        }
-
-        var bot = Path.Combine(repository, ".bot");
-        if (!(full.Equals(bot, comparison) || full.StartsWith(bot + separator, comparison)))
-        {
-            throw new ValidationSetupException($"Validation output inside the repository must stay under '{bot}' (got '{full}').");
-        }
-
-        if (Directory.Exists(Path.Combine(repository, ".git")) || File.Exists(Path.Combine(repository, ".git")))
-        {
-            using var git = Process.Start(new ProcessStartInfo(ExecutableResolver.Resolve("git"))
-            {
-                ArgumentList = { "-C", repository, "check-ignore", "-q", "--", full },
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            })!;
-            git.WaitForExit();
-            if (git.ExitCode != 0)
-            {
-                throw new ValidationSetupException($"Refusing to write validation output to '{full}' because git does not ignore it. Restore the '.bot/*' ignore rule before writing validation logs there.");
-            }
-        }
-
-        return full;
     }
 }
 
