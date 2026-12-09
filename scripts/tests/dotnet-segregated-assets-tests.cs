@@ -72,6 +72,15 @@ foreach (var needle in new[] { "resolvedNuGetPackages", "Directory.Packages.prop
 foreach (var staleSyntax in new[] { "app-href", "cdn-src", "app-src", "cdn-href", "app-image", "cdn-image" })
     AssertTrue(!appVsCdn.Contains(staleSyntax, StringComparison.OrdinalIgnoreCase), $"references/app-vs-cdn.md contains stale syntax: {staleSyntax}");
 
+// Compose naming, Visual Studio Compose guidance and file placement (validate-skill.ps1 contracts dropped by the C# port).
+foreach (var (name, text) in new[] { ("SKILL.md", skill), ("references/local-development.md", localDevelopment), ("references/production-image.md", productionImage) })
+    AssertTrue(text.Contains("compose.assets.yml", StringComparison.Ordinal), $"{name} is missing Compose naming contract: compose.assets.yml");
+AssertTrue(localDevelopment.Contains("docker compose -f compose.assets.yml", StringComparison.Ordinal), "references/local-development.md must show the canonical compose.assets.yml invocation.");
+foreach (var needle in new[] { "Microsoft.Docker.Sdk", "DockerComposeBaseFilePath", "DockerDevelopmentMode", "DockerComposeProjectPath", "commandName: DockerCompose", "StartDebugging", "StartWithoutDebugging", "dhi.io/aspnetcore", "Dockerfile", "LocalDevelopment.Dockerfile", "LocalPublishDirectory", "artifacts/publish/", "dhi.io/aspnetcore:<channel>-alpine<version>-dev", "/remote_debugger/linux-musl-x64/vsdbg", "vsdbg --interpreter=vscode", "A `.dcproj` build or Compose CLI smoke test is not proof of debugger attachment", "directly builds the web service with `LocalDevelopment.Dockerfile`", "do not add `DockerfileFile` or `BuildingInsideVisualStudio`", "com.microsoft.visual-studio.project-name", "do not add `docker-compose.vs.release.yml`" })
+    AssertTrue(skill.Contains(needle, StringComparison.Ordinal) || localDevelopment.Contains(needle, StringComparison.Ordinal) || productionImage.Contains(needle, StringComparison.Ordinal), $"The Visual Studio Compose guidance is missing required contract: {needle}");
+foreach (var needle in new[] { "beside the web `.csproj`", "Never place a Dockerfile at the repository root", "assets/", "artifact-first" })
+    AssertTrue(skill.Contains(needle, StringComparison.Ordinal) || localDevelopment.Contains(needle, StringComparison.Ordinal), $"The file-placement contract is missing from SKILL.md and references/local-development.md: {needle}");
+
 using (var evalDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(skillRoot, "evals", "evals.json"))))
 {
     var evals = evalDoc.RootElement.GetProperty("evals").EnumerateArray().ToList();
