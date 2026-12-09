@@ -20,6 +20,7 @@ internal sealed class ProgressWriter(TextWriter writer, string operation, bool q
     private string activity = "starting";
     private ProgressCounts? counts;
     private TimeSpan lastLine = TimeSpan.Zero;
+    private TimeSpan lastSubstantiveLine = TimeSpan.Zero;
     private TimeSpan? lastSnapshot;
     private TimeSpan? lastCountLine;
     private bool terminal;
@@ -140,9 +141,10 @@ internal sealed class ProgressWriter(TextWriter writer, string operation, bool q
     }
 
     /// <summary>
-    /// Reports liveness. The line is written only when heartbeats are on and no line was written for about one
-    /// interval; the snapshot is refreshed either way, and its last event stays the last substantive one. Nothing is
-    /// reported once the operation has ended.
+    /// Reports liveness. The line is written only when heartbeats are on and no substantive line was written for about
+    /// one interval, so a caller's own timer gets a heartbeat on every tick during silence even when ticks arrive late;
+    /// the snapshot is refreshed either way, and its last event stays the last substantive one. Nothing is reported
+    /// once the operation has ended.
     /// </summary>
     public void Heartbeat(string detail)
     {
@@ -153,7 +155,7 @@ internal sealed class ProgressWriter(TextWriter writer, string operation, bool q
                 return;
             }
 
-            if (HeartbeatsEnabled && clock.Elapsed - lastLine >= HeartbeatInterval * 0.9)
+            if (HeartbeatsEnabled && clock.Elapsed - lastSubstantiveLine >= HeartbeatInterval * 0.9)
             {
                 Write("HEARTBEAT", detail);
             }
@@ -315,6 +317,11 @@ internal sealed class ProgressWriter(TextWriter writer, string operation, bool q
         lock (gate)
         {
             lastLine = clock.Elapsed;
+            if (kind != "HEARTBEAT")
+            {
+                lastSubstantiveLine = lastLine;
+            }
+
             writer.WriteLine($"[{kind}] {operation} | {detail} | elapsed: {FormatElapsed(clock.Elapsed)}");
             writer.Flush();
         }
