@@ -705,24 +705,14 @@ internal sealed partial class DocfxRunActionGenerator
                         System.IO.File.WriteAllText(log, string.Empty);
                         var exitCode = runner(new RunActionScriptExecution(tempScript, log, item.ExampleId, item.Transport), _cancellationToken);
                         state = exitCode == 0 ? "Verified" : "Failed";
-                        var pendingEvidence = Path.Combine(_evidenceDirectory!, runName + ".tmp");
-                        try
+                        var evidence = new JsonObject { ["state"] = state, ["log"] = runName + ".log" };
+                        if (item.Strategy == "standalone" && !string.IsNullOrEmpty(item.EngineSha256))
                         {
-                            var evidence = new JsonObject { ["state"] = state, ["log"] = runName + ".log" };
-                            if (item.Strategy == "standalone" && !string.IsNullOrEmpty(item.EngineSha256))
-                            {
-                                evidence["engineSha256"] = item.EngineSha256;
-                                if (!string.IsNullOrEmpty(item.EngineTag)) evidence["engineTag"] = item.EngineTag;
-                            }
+                            evidence["engineSha256"] = item.EngineSha256;
+                            if (!string.IsNullOrEmpty(item.EngineTag)) evidence["engineTag"] = item.EngineTag;
+                        }
 
-                            System.IO.File.WriteAllText(pendingEvidence, JsonCompress(evidence));
-                            RunActionEvidenceCache.RestrictToOwner(pendingEvidence, log);
-                            System.IO.File.Move(pendingEvidence, item.EvidencePath, overwrite: true);
-                        }
-                        finally
-                        {
-                            if (System.IO.File.Exists(pendingEvidence)) System.IO.File.Delete(pendingEvidence);
-                        }
+                        AtomicFile.WriteAllText(item.EvidencePath, JsonCompress(evidence), pending => RunActionEvidenceCache.RestrictToOwner(pending, log));
                     }
                     catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
                     {

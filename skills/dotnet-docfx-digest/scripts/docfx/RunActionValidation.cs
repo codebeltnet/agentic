@@ -300,17 +300,10 @@ internal sealed partial class DocfxRunActionGenerator
                 ["framework"] = candidate.Framework,
                 ["passed"] = true
             };
-            var tempReceipt = receiptPath + ".tmp." + Guid.NewGuid().ToString("N");
-            try
+            AtomicFile.WriteAllText(receiptPath, JsonCompress(receipt), pending =>
             {
-                File.WriteAllText(tempReceipt, JsonCompress(receipt), new UTF8Encoding(false));
-                if (!_isWindowsHost) RunActionEvidenceCache.RestrictToOwner(tempReceipt);
-                File.Move(tempReceipt, receiptPath, overwrite: true);
-            }
-            finally
-            {
-                if (File.Exists(tempReceipt)) File.Delete(tempReceipt);
-            }
+                if (!_isWindowsHost) RunActionEvidenceCache.RestrictToOwner(pending);
+            });
         }
 
         WriteJson(new JsonObject

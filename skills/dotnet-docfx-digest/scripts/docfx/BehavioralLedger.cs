@@ -176,15 +176,7 @@ internal static class DocfxBehavioralLedger
                 examples = serializedExamples
             };
 
-            var dir = Path.GetDirectoryName(fullPath);
-            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-            {
-                Directory.CreateDirectory(dir);
-            }
-
-            var tempPath = fullPath + ".tmp-" + Guid.NewGuid().ToString("N");
-            File.WriteAllText(tempPath, JsonSerializer.Serialize(ledger, jsonOptions), new UTF8Encoding(false));
-            File.Move(tempPath, fullPath, overwrite: true);
+            AtomicFile.WriteAllText(fullPath, JsonSerializer.Serialize(ledger, jsonOptions));
             report.BehavioralLedgerPath = IsInsideDirectory(fullPath, repoRoot) ? Rel(repoRoot, fullPath) : fullPath;
         }
         finally

@@ -875,21 +875,7 @@ internal sealed partial class DocfxRunActionGenerator
             return false;
         }
 
-        var directory = Path.GetDirectoryName(path)!;
-        Directory.CreateDirectory(directory);
-        var temp = Path.Combine(directory, "." + Path.GetFileName(path) + ".tmp." + Guid.NewGuid().ToString("N"));
-        try
-        {
-            System.IO.File.WriteAllText(temp, text, new UTF8Encoding(false));
-            System.IO.File.Move(temp, path, overwrite: true);
-        }
-        finally
-        {
-            if (System.IO.File.Exists(temp))
-            {
-                System.IO.File.Delete(temp);
-            }
-        }
+        AtomicFile.WriteAllText(path, text);
 
         return true;
     }

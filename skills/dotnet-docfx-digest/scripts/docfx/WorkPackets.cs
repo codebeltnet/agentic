@@ -309,12 +309,8 @@ internal static class DocfxWorkPackets
         return ledger;
     }
 
-    private static void Save(string fullPath, JsonObject ledger, JsonSerializerOptions options)
-    {
-        var tempPath = fullPath + ".tmp-" + Guid.NewGuid().ToString("N");
-        File.WriteAllText(tempPath, ledger.ToJsonString(options), new UTF8Encoding(false));
-        File.Move(tempPath, fullPath, overwrite: true);
-    }
+    private static void Save(string fullPath, JsonObject ledger, JsonSerializerOptions options) =>
+        AtomicFile.WriteAllText(fullPath, ledger.ToJsonString(options));
 
     private static FileStream? AcquireLock(string fullPath)
     {

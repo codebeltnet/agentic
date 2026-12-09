@@ -13,6 +13,7 @@
 #:include ProgressFile.cs
 #:include windows-owned-process.cs
 #:include docfx/ApiModelDiscovery.cs
+#:include docfx/AtomicFile.cs
 #:include docfx/ApiNamingAndYaml.cs
 #:include docfx/AssessmentQueueWriter.cs
 #:include docfx/BehavioralEvidence.cs
