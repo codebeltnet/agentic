@@ -61,7 +61,8 @@ internal sealed record MeasuredRun
 
     /// <summary>
     /// <c>suspended-start-job</c>: created suspended and assigned to the job before its first instruction, so no
-    /// descendant escapes accounting. <c>process-group</c>: portable start; descendants are only killed on timeout.
+    /// descendant escapes accounting. <c>process-tree</c>: portable start without a process group; a timeout kills the
+    /// root and the descendants it still parents, and nothing is accounted.
     /// </summary>
     public required string Ownership { get; init; }
 

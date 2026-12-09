@@ -31,12 +31,14 @@ internal sealed record ChildProcessOutcome(
 /// Runs one child process tree with concurrent stdout and stderr draining, a timeout and cancellation that both kill
 /// the whole tree. On Windows the root is created suspended and assigned to a Job Object before its first instruction
 /// (<see cref="WindowsOwnedProcess"/>, the established ownership code), so no descendant escapes termination or
-/// accounting. Elsewhere the tree is killed with <see cref="Process.Kill(bool)"/>.
+/// accounting. Elsewhere no process group is established: a timeout or cancellation kills the root and the descendants
+/// it still parents with <see cref="Process.Kill(bool)"/>, and a descendant that outlives the root is reported while
+/// it holds the output pipes, but cannot be found and killed.
 /// </summary>
 internal static class ChildProcess
 {
     public const string WindowsOwnership = "suspended-start-job";
-    public const string PortableOwnership = "process-group";
+    public const string PortableOwnership = "process-tree";
 
     private static readonly TimeSpan DrainGrace = TimeSpan.FromSeconds(10);
 
