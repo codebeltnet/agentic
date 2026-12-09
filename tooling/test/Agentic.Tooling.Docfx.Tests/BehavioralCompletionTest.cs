@@ -50,6 +50,7 @@ public sealed class BehavioralCompletionContractTest(ITestOutputHelper output) :
     [Fact]
     public async Task BehavioralCompletionContract_ShouldEnforceAllEvidenceStalenessAndClosureGatesAsync()
     {
+        DocfxEnvironment.RequireDocfxCli();
         var ct = TestContext.Current.CancellationToken;
         using var repoDir = new TempDirectory();
         using var ledgerDir = new TempDirectory();
@@ -209,9 +210,7 @@ public sealed class BehavioralCompletionContractTest(ITestOutputHelper output) :
         Assert.True(genRes.ExitCode is 0 or 2, $"Run-action generation failed (exit={genRes.ExitCode}): {genRes.StdOut}{genRes.StdErr}");
         await DocfxEnvironment.RunAgentsAsync(repo, ct);
 
-        string[] finalGateArgs = DocfxEnvironment.HasDocfxCli
-            ? ["--build-api-model", "--validate-samples", "--verify-docfx-build"]
-            : ["--build-api-model", "--validate-samples"];
+        string[] finalGateArgs = ["--build-api-model", "--validate-samples", "--verify-docfx-build"];
 
         var calcOrigHash = BehavioralTestSupport.FileSha256(calcPage);
         var fmtOrigHash = BehavioralTestSupport.FileSha256(fmtPage);
@@ -223,11 +222,8 @@ public sealed class BehavioralCompletionContractTest(ITestOutputHelper output) :
         var ordSummary = DocfxReportAssert.Summary(ordinary.Report);
         Assert.False(ordSummary["behaviorReviewRequired"]!.GetValue<bool>());
         Assert.Equal("validate", ordSummary["operation"]!.GetValue<string>());
-        if (DocfxEnvironment.HasDocfxCli)
-        {
-            Assert.True(ordSummary["canClaimCompletion"]!.GetValue<bool>());
-            Assert.True(ordSummary["deterministicGatesPassed"]!.GetValue<bool>());
-        }
+        Assert.True(ordSummary["canClaimCompletion"]!.GetValue<bool>());
+        Assert.True(ordSummary["deterministicGatesPassed"]!.GetValue<bool>());
 
         // Scenario 1: Repair without behavioral ledger fails completion while distinguishing deterministic gates.
         var noLedger = DocfxInProcess.Run(repo, ["--operation", "repair", .. finalGateArgs]);
@@ -237,10 +233,7 @@ public sealed class BehavioralCompletionContractTest(ITestOutputHelper output) :
         Assert.True(noLedgerSum["behaviorReviewRequired"]!.GetValue<bool>());
         Assert.Equal(2, noLedgerSum["examplesInScope"]!.GetValue<int>());
         Assert.Equal(2, noLedgerSum["examplesUnreviewed"]!.GetValue<int>());
-        if (DocfxEnvironment.HasDocfxCli)
-        {
-            Assert.True(noLedgerSum["deterministicGatesPassed"]!.GetValue<bool>());
-        }
+        Assert.True(noLedgerSum["deterministicGatesPassed"]!.GetValue<bool>());
         DocfxReportAssert.HasError(noLedger.Report, "BEHAVIORAL_LEDGER_MISSING");
 
         // Scenario 2a: Empty ledger cannot establish repair completion.
@@ -409,11 +402,8 @@ public sealed class BehavioralCompletionContractTest(ITestOutputHelper output) :
         Assert.Equal(0, cs["behavioralFindingsRemaining"]!.GetValue<int>());
         Assert.Equal(0, cs["behavioralEvidenceMissing"]!.GetValue<int>());
         Assert.Equal(0, cs["behavioralEvidenceStale"]!.GetValue<int>());
-        if (DocfxEnvironment.HasDocfxCli)
-        {
-            Assert.True(cs["canClaimCompletion"]!.GetValue<bool>());
-            Assert.Equal("complete", cs["completionState"]!.GetValue<string>());
-        }
+        Assert.True(cs["canClaimCompletion"]!.GetValue<bool>());
+        Assert.Equal("complete", cs["completionState"]!.GetValue<string>());
 
         // Scenario 9: Already-correct examples remain byte-identical.
         Assert.Equal(calcOrigHash, BehavioralTestSupport.FileSha256(calcPage));
@@ -844,6 +834,7 @@ public sealed partial class UidScopedRepairTest(ITestOutputHelper output) : Test
     [Fact]
     public async Task UidScopedRepairAndRunActions_ShouldEnforceExactScopeAndPreserveSiblingsAsync()
     {
+        DocfxEnvironment.RequireDocfxCli();
         var ct = TestContext.Current.CancellationToken;
         using var repoDir = new TempDirectory();
         using var ledgerDir = new TempDirectory();
@@ -1266,9 +1257,7 @@ public sealed partial class UidScopedRepairTest(ITestOutputHelper output) : Test
         await DocfxEnvironment.RunAgentsAsync(uidRepo, ct);
         await DocfxEnvironment.InitGitRepoAsync(uidRepo, ct);
 
-        string[] finalGateArgs = DocfxEnvironment.HasDocfxCli
-            ? ["--build-api-model", "--validate-samples", "--verify-docfx-build"]
-            : ["--build-api-model", "--validate-samples"];
+        string[] finalGateArgs = ["--build-api-model", "--validate-samples", "--verify-docfx-build"];
 
         // 13a. Targeted two-UID scenario across two projects
         var twoUidLedger = ledgerDir.Combine("two-uid-ledger.json");
@@ -1405,10 +1394,7 @@ public sealed partial class UidScopedRepairTest(ITestOutputHelper output) : Test
         Assert.Equal(3, sp["examplesBehaviorVerified"]!.GetValue<int>());
         Assert.Equal(0, sp["examplesUnreviewed"]!.GetValue<int>());
         Assert.Equal(3, sp["samplesCompiled"]!.GetValue<int>());
-        if (DocfxEnvironment.HasDocfxCli)
-        {
-            Assert.Equal("scoped-passed", sp["completionState"]!.GetValue<string>());
-        }
+        Assert.Equal("scoped-passed", sp["completionState"]!.GetValue<string>());
 
         // Stale claim on selected UID blocks scoped completion
         try

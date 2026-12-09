@@ -226,4 +226,28 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
         Assert.True(RepositoryPoliciesValidation.MatchesAiCliLaunch("Start-Process gemini -ArgumentList \"-p\", \"grade\""));
         Assert.False(RepositoryPoliciesValidation.MatchesAiCliLaunch("Supports Copilot, Claude, Codex, and Gemini skill formats."));
     }
+
+    [Fact]
+    public void MissingDocfxPrerequisites_ShouldNameEachAbsentToolWithHowToProvideIt()
+    {
+        using var temp = new TempDirectory();
+        var bin = Directory.CreateDirectory(temp.File("bin")).FullName;
+
+        var missing = RepositoryValidation.MissingDocfxPrerequisites(bin);
+        Assert.Collection(missing,
+            docfx => Assert.Contains("dotnet tool install --global docfx", docfx, StringComparison.Ordinal),
+            pwsh => Assert.StartsWith("PowerShell 7+", pwsh, StringComparison.Ordinal));
+
+        foreach (var tool in new[] { "docfx", "pwsh" })
+        {
+            var file = Path.Combine(bin, OperatingSystem.IsWindows() ? tool + ".exe" : tool);
+            File.WriteAllText(file, "x");
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+        }
+
+        Assert.Empty(RepositoryValidation.MissingDocfxPrerequisites(bin));
+    }
 }

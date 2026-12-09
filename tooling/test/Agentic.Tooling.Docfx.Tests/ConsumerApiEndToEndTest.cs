@@ -22,6 +22,7 @@ public sealed partial class ConsumerApiEndToEndTest(ITestOutputHelper output) : 
     [Fact]
     public async Task ConsumerApiDiscoveryIndirectUsageAndAssessment_ShouldEnforceAllEndToEndContractsAsync()
     {
+        DocfxEnvironment.RequireDocfxCli();
         var ct = TestContext.Current.CancellationToken;
         using var repoDir = new TempDirectory();
         using var ledgerDir = new TempDirectory();
@@ -1143,18 +1144,13 @@ public sealed partial class ConsumerApiEndToEndTest(ITestOutputHelper output) : 
         Assert.Equal("verified-behavior", preservedDoc["examples"]![0]!["disposition"]!.GetValue<string>());
         Assert.False(string.IsNullOrWhiteSpace(preservedDoc["examples"]![0]!["consumerApiCandidatesSha256"]?.GetValue<string>()));
 
-        string[] finalArgs = DocfxEnvironment.HasDocfxCli
-            ? ["--operation", "repair", "--uid", stfUid, "--behavioral-ledger", idiomaticLedgerPath, "--build-api-model", "--validate-samples", "--verify-docfx-build"]
-            : ["--operation", "repair", "--uid", stfUid, "--behavioral-ledger", idiomaticLedgerPath, "--build-api-model", "--validate-samples"];
+        string[] finalArgs = ["--operation", "repair", "--uid", stfUid, "--behavioral-ledger", idiomaticLedgerPath, "--build-api-model", "--validate-samples", "--verify-docfx-build"];
         var idiomaticFinal = DocfxInProcess.Run(repo, finalArgs);
         Assert.Equal(0, idiomaticFinal.ExitCode);
         Assert.Empty(DocfxReportAssert.Errors(idiomaticFinal.Report));
         Assert.False(DocfxReportAssert.Summary(idiomaticFinal.Report)["canClaimCompletion"]!.GetValue<bool>());
         Assert.Equal(1, DocfxReportAssert.Summary(idiomaticFinal.Report)["samplesCompiled"]!.GetValue<int>());
-        if (DocfxEnvironment.HasDocfxCli)
-        {
-            Assert.Equal("scoped-passed", DocfxReportAssert.Summary(idiomaticFinal.Report)["completionState"]!.GetValue<string>());
-        }
+        Assert.Equal("scoped-passed", DocfxReportAssert.Summary(idiomaticFinal.Report)["completionState"]!.GetValue<string>());
 
         // 3f. Stale consumerApiCandidatesSha256 invalidates review and re-init resets disposition while preserving findings
         var extraExtFile = repoDir.Combine("src", "Demo.Extensions.AspNetCore.Mvc", "Filters", "ExtraFilterExtensions.cs");

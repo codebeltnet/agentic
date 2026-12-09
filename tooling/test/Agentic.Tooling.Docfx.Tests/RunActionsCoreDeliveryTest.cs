@@ -214,6 +214,7 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
     [Fact]
     public async Task CoreRunActionDeliveryMaterializationAndDocfxRender_ShouldPreserveAllContractsAsync()
     {
+        DocfxEnvironment.RequireDocfxCli();
         var ct = TestContext.Current.CancellationToken;
         var refsDir = Path.Combine(RepositoryPaths.Root, "skills", "dotnet-docfx-digest", "references");
         var reference = await File.ReadAllTextAsync(Path.Combine(refsDir, "one-shot-examples.md"), ct);
@@ -603,29 +604,24 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
             Assert.Equal(beforeMeta[psFile], (RunActionsTestSupport.Sha256FileUpper(psFile), File.GetLastWriteTimeUtc(psFile).Ticks));
         }
 
-        // Real DocFX HTML render. CI installs the DocFX CLI, so a skipped render (and browser check) there is a failure.
-        Assert.True(DocfxEnvironment.HasDocfxCli || !string.Equals(Environment.GetEnvironmentVariable("CI"), "true", StringComparison.OrdinalIgnoreCase),
-            "The DocFX CLI is required in CI for the render and browser checks.");
-        if (DocfxEnvironment.HasDocfxCli)
-        {
-            var renderRes = await BuiltDocfxApp.RunAsync(DocfxEnvironment.DocfxCliPath!, ["build", workDir.Combine("docfx.json"), "--disableGitFeatures"], work, ct);
-            Assert.True(renderRes.ExitCode == 0, $"DocFX render failed: {renderRes.StdOut}{renderRes.StdErr}");
-            var html = await File.ReadAllTextAsync(workDir.Combine("_site", "docs", "integration.html"), ct);
-            Assert.Contains("data-example-id=", html, StringComparison.Ordinal);
-            Assert.Contains("View Native Script", html, StringComparison.Ordinal);
-            Assert.Contains("View Docker Script", html, StringComparison.Ordinal);
-            Assert.True(File.Exists(workDir.Combine("_site", "run-actions", entryId, "native.ps1")));
-            Assert.True(File.Exists(workDir.Combine("_site", "run-actions", entryId, "docker.ps1")));
-            Assert.Contains("import './run-actions.js'", await File.ReadAllTextAsync(workDir.Combine("_site", "public", "main.js"), ct), StringComparison.Ordinal);
-            Assert.Equal(toolbarHash, RunActionsTestSupport.Sha256FileUpper(workDir.Combine("_site", "public", "run-actions.js")));
-            var apiHtml = await File.ReadAllTextAsync(Directory.EnumerateFiles(workDir.Combine("_site", "api"), "*.html").First(), ct);
-            Assert.Contains("View Native Script", apiHtml, StringComparison.Ordinal);
-            Assert.Contains("View Docker Script", apiHtml, StringComparison.Ordinal);
-            Assert.Contains("ShouldBootstrapMinimalWorkerProgram", apiHtml, StringComparison.Ordinal);
+        // Real DocFX HTML render.
+        var renderRes = await BuiltDocfxApp.RunAsync(DocfxEnvironment.DocfxCliPath, ["build", workDir.Combine("docfx.json"), "--disableGitFeatures"], work, ct);
+        Assert.True(renderRes.ExitCode == 0, $"DocFX render failed: {renderRes.StdOut}{renderRes.StdErr}");
+        var html = await File.ReadAllTextAsync(workDir.Combine("_site", "docs", "integration.html"), ct);
+        Assert.Contains("data-example-id=", html, StringComparison.Ordinal);
+        Assert.Contains("View Native Script", html, StringComparison.Ordinal);
+        Assert.Contains("View Docker Script", html, StringComparison.Ordinal);
+        Assert.True(File.Exists(workDir.Combine("_site", "run-actions", entryId, "native.ps1")));
+        Assert.True(File.Exists(workDir.Combine("_site", "run-actions", entryId, "docker.ps1")));
+        Assert.Contains("import './run-actions.js'", await File.ReadAllTextAsync(workDir.Combine("_site", "public", "main.js"), ct), StringComparison.Ordinal);
+        Assert.Equal(toolbarHash, RunActionsTestSupport.Sha256FileUpper(workDir.Combine("_site", "public", "run-actions.js")));
+        var apiHtml = await File.ReadAllTextAsync(Directory.EnumerateFiles(workDir.Combine("_site", "api"), "*.html").First(), ct);
+        Assert.Contains("View Native Script", apiHtml, StringComparison.Ordinal);
+        Assert.Contains("View Docker Script", apiHtml, StringComparison.Ordinal);
+        Assert.Contains("ShouldBootstrapMinimalWorkerProgram", apiHtml, StringComparison.Ordinal);
 
-            // The toolbar in a real browser, against this rendered site rather than a second build of the fixture.
-            await RunActionsBrowserChecks.RunAsync(workDir.Combine("_site"), TestOutput.WriteLine, ct);
-        }
+        // The toolbar in a real browser, against this rendered site rather than a second build of the fixture.
+        await RunActionsBrowserChecks.RunAsync(workDir.Combine("_site"), TestOutput.WriteLine, ct);
 
         // Overwrite BOM and CRLF preserved
         var owBytes = await File.ReadAllBytesAsync(workDir.Combine("api", "types", "ManagedApplicationFixture-1.md"), ct);

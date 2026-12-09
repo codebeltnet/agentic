@@ -310,9 +310,15 @@ internal static class DocfxReportAssert
 /// <summary>Environment probe and subprocess helpers for real external tool boundaries.</summary>
 internal static class DocfxEnvironment
 {
-    public static string? DocfxCliPath { get; } = FindOnPath("docfx");
+    private static readonly string? DocfxCli = FindOnPath("docfx");
 
-    public static bool HasDocfxCli => DocfxCliPath is not null;
+    /// <summary>The DocFX CLI. A test that needs it fails at once with how to install it, rather than dropping the build gate.</summary>
+    public static string DocfxCliPath => DocfxCli ?? throw new InvalidOperationException(
+        "The DocFX CLI was not found on PATH. Install the version that .github/workflows/validate-skill-templates.yml pins " +
+        "(dotnet tool install --global docfx --version <version>) and put the .NET global tools directory (~/.dotnet/tools) on PATH.");
+
+    /// <summary>Call first in a test that needs the DocFX CLI, so a missing CLI fails before any other work.</summary>
+    public static void RequireDocfxCli() => _ = DocfxCliPath;
 
     public static string PwshPath { get; } = FindOnPath("pwsh") ?? throw new InvalidOperationException("pwsh 7+ must be on PATH.");
 

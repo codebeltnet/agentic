@@ -11,6 +11,30 @@ internal static class RepositoryValidation
     private static readonly TimeSpan BuildTimeout = TimeSpan.FromMinutes(5);
 
     /// <summary>
+    /// The external tools the Docfx suite drives, each with how to provide it, missing from <paramref name="searchPath"/>
+    /// (this process's <c>PATH</c> when <see langword="null"/>).
+    /// </summary>
+    internal static IReadOnlyList<string> MissingDocfxPrerequisites(string? searchPath) =>
+        new[]
+        {
+            ("docfx", "the DocFX CLI (dotnet tool install --global docfx --version <the version .github/workflows/validate-skill-templates.yml pins>), with the .NET global tools directory ~/.dotnet/tools on PATH"),
+            ("pwsh", "PowerShell 7+ (pwsh)"),
+        }.Where(prerequisite => !IsOnPath(prerequisite.Item1, searchPath)).Select(prerequisite => prerequisite.Item2).ToArray();
+
+    private static bool IsOnPath(string command, string? searchPath)
+    {
+        try
+        {
+            ExecutableResolver.Resolve(command, searchPath);
+            return true;
+        }
+        catch (FileNotFoundException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Runs <c>validate-metadata</c> for the same tree as the suite. Its machine-readable result stays out of the suite's
     /// stdout; its own progress lines go to the diagnostics stream, where only the suite's terminal line decides the outcome.
     /// </summary>
@@ -91,8 +115,16 @@ internal static class RepositoryValidation
             }
             else if (suite == "Docfx")
             {
-                await CheckAsync("DocFX xUnit unit, reporting, integration, quality, and run-action tests pass",
-                    () => RunTestsAsync(root, "Agentic.Tooling.Docfx.Tests", diagnostics, TimeSpan.FromMinutes(15), cancellationToken)).ConfigureAwait(false);
+                // A missing prerequisite fails here at once, not as misleading test failures after minutes of work.
+                var missing = MissingDocfxPrerequisites(searchPath: null);
+                await CheckAsync("The DocFX CLI and PowerShell 7 are on PATH", () => missing.Count == 0
+                    ? Task.CompletedTask
+                    : throw new FileNotFoundException("Install and put on PATH: " + string.Join("; ", missing))).ConfigureAwait(false);
+                if (missing.Count == 0)
+                {
+                    await CheckAsync("DocFX xUnit unit, reporting, integration, quality, and run-action tests pass",
+                        () => RunTestsAsync(root, "Agentic.Tooling.Docfx.Tests", diagnostics, TimeSpan.FromMinutes(15), cancellationToken)).ConfigureAwait(false);
+                }
             }
             else if (suite == "Pr")
             {
