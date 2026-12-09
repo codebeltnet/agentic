@@ -198,10 +198,11 @@ internal static class DocfxRunActionScriptPairs
                 $delayRemainingMs = [int][Math]::Floor(($deadline - [DateTimeOffset]::UtcNow).TotalMilliseconds)
                 $sleepMs = [Math]::Min($requiredDelayMs, [Math]::Max($delayRemainingMs, 0))
                 if ($sleepMs -gt 0) { $null = $hostProcess.WaitForExit($sleepMs) }
-                if ($hostProcess.HasExited -and $hostProcess.ExitCode -ne 0) {
+                # A blocking host that exits at all, even with code 0, did not run for the observation window.
+                if ($hostProcess.HasExited) {
                     $stdOut = $stdoutTask.GetAwaiter().GetResult()
                     $errOut = $stderrTask.GetAwaiter().GetResult()
-                    throw "Host exited with code $($hostProcess.ExitCode). $stdOut $errOut"
+                    throw "Host exited with code $($hostProcess.ExitCode) before the ${requiredDelayMs}ms startup observation ended. $stdOut $errOut"
                 }
                 if ($delayRemainingMs -lt $requiredDelayMs) {
                     throw "Host startup observation (${requiredDelayMs}ms) timed out after $($payload.timeoutSeconds)s with only $([Math]::Max($delayRemainingMs, 0))ms remaining."

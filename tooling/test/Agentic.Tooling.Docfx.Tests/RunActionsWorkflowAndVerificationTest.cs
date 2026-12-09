@@ -568,6 +568,22 @@ public sealed class RunActionsHostHarnessTest(ITestOutputHelper output) : Test(o
                 throw "Full startupDelayMs did not succeed cleanly (exit=$fullDelayExit): $fullDelayOut"
             }
 
+            # A blocking host that exits with code 0 inside the window did not run for it.
+            $earlyExitScript = $fullDelayPair.Native.Replace(
+                $buildArgsPattern,
+                "`$buildStartInfo.FileName = '$escapedFake'; foreach (`$a in @('--exit', '0')) { `$buildStartInfo.ArgumentList.Add(`$a) }"
+            ).Replace(
+                $runArgsPattern,
+                "`$startInfo.FileName = '$escapedFake'; foreach (`$a in @('--exit', '0')) { `$startInfo.ArgumentList.Add(`$a) }"
+            )
+            $earlyExitScriptPath = Join-Path $work 'early-exit-host.ps1'
+            [IO.File]::WriteAllText($earlyExitScriptPath, $earlyExitScript, [Text.UTF8Encoding]::new($false))
+            $earlyExitOut = & $pwshExe -NoProfile -NonInteractive -File $earlyExitScriptPath 2>&1 | Out-String
+            $earlyExitCode = $LASTEXITCODE
+            if ($earlyExitCode -eq 0 -or $earlyExitOut -notlike '*Host exited with code 0 before the 200ms startup observation ended*' -or $earlyExitOut -like '*Host started cleanly*') {
+                throw "A host that exited early was reported as started (exit=$earlyExitCode): $earlyExitOut"
+            }
+
             $emptyProbeDir = Join-Path $work 'empty-probe-parity'
             $null = [IO.Directory]::CreateDirectory($emptyProbeDir)
             $emptyProbeManifest = [ordered]@{
