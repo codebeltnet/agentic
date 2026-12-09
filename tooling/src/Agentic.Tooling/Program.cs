@@ -417,46 +417,10 @@ internal static class Program
             return progress;
         }
 
-        var path = Path.GetFullPath(requested);
-        if (Directory.Exists(path) || (File.Exists(path) && !IsProgressSnapshot(path)))
-        {
-            throw new ArgumentException($"--progress-file '{path}' exists and is not a progress snapshot; choose a separate path.");
-        }
-
         // A snapshot inside a tree the command writes would replace or pollute its output, and creating its directory
         // early would change how the command sees that tree.
-        foreach (var outputRoot in outputRoots.Select(Path.GetFullPath))
-        {
-            var relative = Path.GetRelativePath(outputRoot, path);
-            if (relative == "." || (!Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)))
-            {
-                throw new ArgumentException($"--progress-file '{path}' lies inside '{outputRoot}', where {operation} writes its output; choose a path outside it. Nothing was written.");
-            }
-        }
-
+        var path = ProgressFile.CheckTarget(requested, outputRoots.Select(root => new ProgressGuardPath($"the {operation} output", root, ProgressGuard.Tree)));
         return progress.MirrorTo(new ProgressFile(path, operation, progress.HeartbeatInterval, progress.Warning));
-
-        static bool IsProgressSnapshot(string file)
-        {
-            try
-            {
-                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                if (stream.Length == 0)
-                {
-                    return true;
-                }
-
-                using var document = System.Text.Json.JsonDocument.Parse(stream);
-                return document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
-                    && document.RootElement.TryGetProperty("schema", out var schema)
-                    && schema.ValueKind == System.Text.Json.JsonValueKind.String
-                    && schema.GetString() == ProgressFile.Schema;
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
-            {
-                return false;
-            }
-        }
     }
 
     /// <summary>Reports one whole command that has no reporting of its own: start, timed heartbeats and a terminal state.</summary>

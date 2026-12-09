@@ -8,9 +8,10 @@ using Agentic.Tooling.Execution;
 internal static class Git
 {
     private static readonly Lazy<string> Executable = new(() => ExecutableResolver.Resolve(OperatingSystem.IsWindows() ? "git.exe" : "git"));
-    private static readonly Lazy<string?> SetsidExecutable = new(ResolveSetsid);
+    /// <summary>The <c>setsid</c> that starts a Unix root in its own session, or null where it is absent, such as macOS.</summary>
+    internal static readonly Lazy<string?> SetsidExecutable = new(ResolveSetsid);
     private static readonly UTF8Encoding Utf8 = new(false, true);
-    private const int SigKill = 9;
+    internal const int SigKill = 9;
 
     public static async Task<Result> RunAsync(string directory, CancellationToken token, string[] arguments,
         bool allowOne = false, string? input = null, bool probe = false, IReadOnlyDictionary<string, string>? environment = null)
@@ -68,6 +69,7 @@ internal static class Git
     {
         token.ThrowIfCancellationRequested();
         var effectiveDrainTimeout = drainTimeout ?? TimeSpan.FromSeconds(5);
+        var lingering = $"{Path.GetFileNameWithoutExtension(startInfo.FileName)} left a running descendant.";
         if (OperatingSystem.IsWindows())
         {
             using var process = new WindowsOwnedProcess { StartInfo = startInfo };
@@ -77,7 +79,7 @@ internal static class Git
             var teardown = Stopwatch.StartNew();
             while (process.QueryAccounting().ActiveProcesses > 0)
             {
-                if (teardown.Elapsed >= TimeSpan.FromSeconds(2)) throw new InvalidOperationException("Git left a running descendant.");
+                if (teardown.Elapsed >= TimeSpan.FromSeconds(2)) throw new InvalidOperationException(lingering);
                 await Task.Delay(20, token);
             }
             return result;
@@ -121,7 +123,7 @@ internal static class Git
                     if (teardown.Elapsed >= TimeSpan.FromSeconds(2))
                     {
                         _ = PosixKill(-pgid, SigKill);
-                        throw new InvalidOperationException("Git left a running descendant.");
+                        throw new InvalidOperationException(lingering);
                     }
                     await Task.Delay(20, token);
                 }
@@ -151,7 +153,8 @@ internal static class Git
         return null;
     }
 
-    private static ProcessStartInfo WrapWithSetsid(ProcessStartInfo original, string setsid)
+    /// <summary>Starts <paramref name="original"/> through <paramref name="setsid"/>, so its root leads a process group that can be signalled.</summary>
+    internal static ProcessStartInfo WrapWithSetsid(ProcessStartInfo original, string setsid)
     {
         var wrapped = new ProcessStartInfo
         {
@@ -177,7 +180,7 @@ internal static class Git
     }
 
     [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
-    private static extern int PosixKill(int pid, int sig);
+    internal static extern int PosixKill(int pid, int sig);
 
     private static async Task<Result> CaptureAsync(StreamWriter stdin, StreamReader stdout, StreamReader stderr,
         Func<CancellationToken, Task> wait, Func<int> exitCode, Action stop, string? input, CancellationToken token,

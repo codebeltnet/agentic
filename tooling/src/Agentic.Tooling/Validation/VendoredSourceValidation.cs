@@ -17,6 +17,7 @@ internal static class VendoredSourceValidation
         ["windows-owned-process.cs"] = "scripts/eval-runners/windows-owned-process.cs",
         ["GitProcess.cs"] = "skills/git-worktree-merge/scripts/GitProcess.cs",
         ["restore-missing-shared-assets.cs"] = "skills/dotnet-new-app-slnx/scripts/restore-missing-shared-assets.cs",
+        ["CommandArguments.cs"] = "skills/dotnet-nuget-update/scripts/CommandArguments.cs",
     };
 
     /// <summary>Fails with every copy that differs from its canonical source. Returns the number of copies checked.</summary>
