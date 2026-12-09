@@ -188,6 +188,25 @@ public class RestoreSharedAssetsCharacterizationTest : Test
             TestContext.Current.CancellationToken);
         Assert.Equal(2, overlap.ExitCode);
         Assert.Contains("overlaps", overlap.Stderr, StringComparison.OrdinalIgnoreCase);
+
+        // A placeholder shared by two packages would keep only one package's versions in the keyed output.
+        var shared = workspace.File("Shared.props");
+        await File.WriteAllTextAsync(shared, """
+            <Project>
+              <ItemGroup>
+                <PackageVersion Include="xunit.v3" Version="{SHARED_VERSION}" />
+                <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="{SHARED_VERSION}" />
+              </ItemGroup>
+            </Project>
+            """, TestContext.Current.CancellationToken);
+        var duplicate = await SkillScript.RunAsync(
+            "dotnet",
+            [assembly, "--target-framework", "net10.0", "--template-path", shared, "--service-index-url", $"{finalFeed.BaseUrl}/v3/index.json"],
+            workspace.Path,
+            null,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(1, duplicate.ExitCode);
+        Assert.Contains("{SHARED_VERSION}' is used by more than one PackageVersion", duplicate.Stderr, StringComparison.Ordinal);
     }
 
     private static LoopbackHttpServer CreateSelfReferencingNuGetServer()
@@ -205,9 +224,11 @@ public class RestoreSharedAssetsCharacterizationTest : Test
     {
         ["/v3/index.json"] = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
         {
+            // JSON-LD lets @type be an array; a resource of another type comes first.
             resources = new[]
             {
-                new Dictionary<string, string> { ["@type"] = "RegistrationsBaseUrl/3.6.0", ["@id"] = $"{baseUrl}/reg/" },
+                new Dictionary<string, object> { ["@type"] = new[] { "SearchQueryService", "SearchQueryService/3.0.0-rc" }, ["@id"] = $"{baseUrl}/search/" },
+                new Dictionary<string, object> { ["@type"] = new[] { "RegistrationsBaseUrl/3.6.0" }, ["@id"] = $"{baseUrl}/reg/" },
             },
         })),
         ["/reg/codebelt.extensions.xunit.app/index.json"] = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new

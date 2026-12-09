@@ -90,6 +90,12 @@ try
         throw new InvalidOperationException($"No PackageVersion entries found in {templatePath}");
     }
 
+    // The output is keyed by placeholder, so a shared one would silently keep only the last package's versions.
+    if (entries.GroupBy(entry => entry.Placeholder, StringComparer.Ordinal).FirstOrDefault(group => group.Count() > 1) is { } duplicate)
+    {
+        throw new InvalidOperationException($"Version placeholder '{duplicate.Key}' is used by more than one PackageVersion in {templatePath}: {string.Join(", ", duplicate.Select(entry => entry.PackageId))}.");
+    }
+
     using var handler = new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All };
     using var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
     http.DefaultRequestHeaders.UserAgent.ParseAdd("codebeltnet-agentic-scaffold-resolver/1.0");
@@ -202,8 +208,10 @@ static async Task<string> GetRegistrationBaseAsync(HttpClient http, string servi
     {
         foreach (var resource in resources.EnumerateArray())
         {
+            // JSON-LD allows @type to be one type or an array of them.
             if (resource.TryGetProperty("@type", out var typeProp)
-                && string.Equals(typeProp.GetString(), "RegistrationsBaseUrl/3.6.0", StringComparison.Ordinal)
+                && (typeProp.ValueKind == JsonValueKind.Array ? typeProp.EnumerateArray().ToArray() : [typeProp])
+                    .Any(type => type.ValueKind == JsonValueKind.String && type.GetString() == "RegistrationsBaseUrl/3.6.0")
                 && resource.TryGetProperty("@id", out var idProp)
                 && !string.IsNullOrWhiteSpace(idProp.GetString()))
             {
