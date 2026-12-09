@@ -83,6 +83,18 @@ public sealed class RunnerProtocolConformanceTest(ITestOutputHelper output) : Te
     }
 
     [Fact]
+    public void Preflight_ShouldRefuseAScenarioThatExecuteWouldRefuse()
+    {
+        using var scope = new Scope();
+        var run = scope.CreateRun("with_skill");
+
+        var preflight = FakeRunner.Preflight(RunnerContracts.ResolveRunContract(run.Path), RunnerContracts.ResolveExecutionProfile(scope.Profile), "no-such-scenario");
+
+        Assert.Equal("incompatible", Text(preflight["status"]));
+        Assert.Contains(preflight["reasons"]!.AsArray(), reason => reason!.GetValue<string>().StartsWith("Unsupported fake scenario 'no-such-scenario'", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Execute_ShouldRunPairedArmsFreshIsolatedAndByteExact()
     {
         using var scope = new Scope();

@@ -116,6 +116,12 @@ internal static class FakeRunner
             checks.Add(RunnerContracts.CreatePreflightCheck("tool_profile", "passed", profile.ToolProfile));
         }
 
+        // Execute refuses an unknown scenario before it writes a result, so preflight must not call it compatible.
+        if (!ValidScenarios.Contains(scenarioValue, StringComparer.Ordinal))
+        {
+            reasons.Add($"Unsupported fake scenario '{scenarioValue}'; expected one of {string.Join(", ", ValidScenarios)}.");
+        }
+
         checks.Add(RunnerContracts.CreatePreflightCheck("fresh_process", "passed", "Each fake execute command creates a new process and session id."));
         checks.Add(RunnerContracts.CreatePreflightCheck("prompt_fidelity", "passed", "The prompt bytes are read once and recorded without transformation."));
         checks.Add(RunnerContracts.CreatePreflightCheck("run_paths", "passed", $"repo={run.WorkingDirectoryPath}; home={run.HomeDirectoryPath}"));
