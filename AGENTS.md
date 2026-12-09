@@ -283,6 +283,15 @@ Agents may use any appropriate local shell. When using PowerShell syntax or exec
 - Drain stdout and stderr concurrently, bound the wait for the pipes after the process exits, and report descendants that outlive it.
 - Give each run its own temporary directory, keep diagnostics when an operation fails, and report a deterministic terminal state.
 
+### Host environment integrity
+
+**Host environment integrity:** Agentic-managed automation, validation, evaluation and measurement must never implicitly mutate persistent User or Machine environment variables. Temporary executable paths and SDK configuration belong to the process environment.
+
+- Prevent the mutation rather than repairing it afterward. Cleaning up existing pollution, such as stale `PATH` entries, is a separate operation that needs explicit authorization.
+- A .NET SDK first run, which every fresh `DOTNET_CLI_HOME` triggers, adds its global tool directory to the persistent user `PATH` unless `DOTNET_ADD_GLOBAL_TOOLS_TO_PATH` is `false`. `ChildProcess` and the eval runners' `OwnedProcessHandle` force that value through `RunnerEnvironment.ProtectHostEnvironment` after the environment is cleared, filtered and merged, so start Agentic-managed processes through them.
+- `HostEnvironmentIntegrityTest` drives real SDK first runs through those launchers with the variable absent, `true` and `false`, and on Windows proves the persistent User and Machine `PATH` unchanged. It runs in the mandatory Windows CI job.
+- Reproduce a suspected host mutation destructively only in a disposable environment, never in a maintainer's normal user profile.
+
 ### Observability
 
 Every potentially long-running operation reports what it is doing, truthfully, while it runs.
