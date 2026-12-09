@@ -463,7 +463,9 @@ internal static class Commands
         try
         {
             var full = Path.GetFullPath(Path.IsPathRooted(candidate) ? candidate : Path.Combine(Path.GetDirectoryName(fromFile)!, candidate));
-            return full.StartsWith(root, StringComparison.OrdinalIgnoreCase) && Path.Exists(full) ? full : null;
+            // A separator-delimited prefix: "C:\repo-other" shares the text of "C:\repo" but lies outside it.
+            var inside = full.Equals(root, StringComparison.OrdinalIgnoreCase) || full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            return inside && Path.Exists(full) ? full : null;
         }
         catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
         {
@@ -503,7 +505,11 @@ internal static class Commands
             string? Field(string name) => update.FirstOrDefault(pair => pair.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Value is { } value
                 ? value.GetValueKind() == System.Text.Json.JsonValueKind.String ? value.GetValue<string>() : value.ToJsonString() : null;
             string Required(string name) => Field(name) is { Length: > 0 } value ? value : throw new ArgumentException($"Update {index + 1} has no '{name}'.");
-            return new Update(Required("id"), Field("condition"), Required("from"), Required("to"), Field("sourceFile"), Field("element"));
+            // The new version is written into MSBuild XML as text, so only a literal NuGet version is accepted: a range,
+            // a property reference or markup would change what the file means, not just which version it names.
+            var to = Required("to");
+            if (to != to.Trim() || !NuGetVersion.IsLiteral(to)) throw new ArgumentException($"Update {index + 1} has '{to}' as 'to', which is not a literal NuGet version.");
+            return new Update(Required("id"), Field("condition"), Required("from"), to, Field("sourceFile"), Field("element"));
         })];
     }
 
@@ -514,7 +520,9 @@ internal static class Commands
     /// </summary>
     public static JsonObject Apply(string root, IReadOnlyList<Update> updates, bool dryRun)
     {
-        var central = Repository.Files(root, "Directory.Packages.props");
+        // The same decision as audit, which produced these updates: a retained Directory.Packages.props that sets
+        // ManagePackageVersionsCentrally to false is project management.
+        var central = Repository.CentralManagementEnabled(root);
         var texts = new Dictionary<string, string>(IgnoreCase);
         var changed = new HashSet<string>(IgnoreCase);
         var results = new JsonArray();
@@ -547,7 +555,7 @@ internal static class Commands
             return true;
         }
 
-        if (central.Count > 0)
+        if (central)
         {
             var centralDeclarations = Repository.CentralDeclarations(root);
             foreach (var update in updates)
@@ -600,7 +608,7 @@ internal static class Commands
         {
             foreach (var path in changed) TextFiles.WritePreservingLineEndings(path, texts[path]);
         }
-        return new JsonObject { ["repoRoot"] = root, ["mode"] = central.Count > 0 ? "central" : "project", ["results"] = results };
+        return new JsonObject { ["repoRoot"] = root, ["mode"] = central ? "central" : "project", ["results"] = results };
     }
 
     /// <summary>
