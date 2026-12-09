@@ -39,6 +39,7 @@ internal static class MeasuredProcess
         using var liveness = new CancellationTokenSource();
         var observer = Task.CompletedTask;
         var cpuBefore = OperatingSystem.IsWindows() ? null : CgroupCpuSeconds();
+        using var memoryPeak = OperatingSystem.IsWindows() ? null : CgroupMemoryPeak.Start();
 
         clock.Start();
         ChildProcessOutcome outcome;
@@ -64,7 +65,7 @@ internal static class MeasuredProcess
         var (maxSilence, maxStderrSilence) = timeline.Complete(wall);
         var accounting = outcome.Accounting;
         var cpuAfter = OperatingSystem.IsWindows() ? null : CgroupCpuSeconds();
-        var cgroupPeak = OperatingSystem.IsWindows() ? null : CgroupMemoryPeakBytes();
+        var cgroupPeak = memoryPeak?.ReadBytes();
         return new MeasuredRun
         {
             Workload = workload.Name,
@@ -115,10 +116,52 @@ internal static class MeasuredProcess
         return null;
     }
 
-    private static long? CgroupMemoryPeakBytes()
+    /// <summary>
+    /// The enclosing cgroup's peak memory since this run started. <c>memory.peak</c> is a high-water mark since the
+    /// cgroup was created, which would include earlier workloads and whatever ran before the harness; Linux 6.12 and
+    /// later reset it for one file descriptor. Where that reset is unavailable no peak is reported at all.
+    /// </summary>
+    private sealed class CgroupMemoryPeak(Microsoft.Win32.SafeHandles.SafeFileHandle handle) : IDisposable
     {
-        const string path = "/sys/fs/cgroup/memory.peak";
-        return File.Exists(path) && long.TryParse(File.ReadAllText(path).Trim(), CultureInfo.InvariantCulture, out var value) ? value : null;
+        private const string Path = "/sys/fs/cgroup/memory.peak";
+
+        public static CgroupMemoryPeak? Start()
+        {
+            try
+            {
+                var handle = File.OpenHandle(Path, FileMode.Open, FileAccess.ReadWrite);
+                try
+                {
+                    RandomAccess.Write(handle, "reset\n"u8, 0);
+                    return new CgroupMemoryPeak(handle);
+                }
+                catch (IOException)
+                {
+                    handle.Dispose();
+                    return null;
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        public long? ReadBytes()
+        {
+            try
+            {
+                Span<byte> buffer = stackalloc byte[64];
+                var read = RandomAccess.Read(handle, buffer, 0);
+                return long.TryParse(System.Text.Encoding.ASCII.GetString(buffer[..read]).Trim(), CultureInfo.InvariantCulture, out var value) ? value : null;
+            }
+            catch (IOException)
+            {
+                return null;
+            }
+        }
+
+        public void Dispose() => handle.Dispose();
     }
 
     private static string PlatformLabel() =>

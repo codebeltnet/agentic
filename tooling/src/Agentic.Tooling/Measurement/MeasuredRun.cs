@@ -48,7 +48,8 @@ internal sealed record MeasuredRun
 
     /// <summary>
     /// <c>windows-job-peak-commit</c>: peak committed private memory of all live processes in the Job Object combined.
-    /// <c>cgroup-memory-peak</c>: Linux cgroup v2 <c>memory.peak</c> of the enclosing cgroup (includes the harness).
+    /// <c>cgroup-memory-peak</c>: Linux cgroup v2 <c>memory.peak</c> of the enclosing cgroup since the run started (includes
+    /// the harness); absent where the kernel cannot reset it per file descriptor (before Linux 6.12).
     /// </summary>
     public string? PeakMemorySemantics { get; init; }
 
