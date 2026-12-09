@@ -60,7 +60,7 @@ for (var i = 0; i < args.Length; i++)
             i++;
             break;
         case "--write-pid":
-            File.WriteAllText(value, Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            PidFile.Write(value, Environment.ProcessId);
             i++;
             break;
         case "--spawn-sleeper":
@@ -79,7 +79,7 @@ for (var i = 0; i < args.Length; i++)
             grandchild.ArgumentList.Add(sleepMs);
             using (var spawned = Process.Start(grandchild)!)
             {
-                File.WriteAllText(value, spawned.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                PidFile.Write(value, spawned.Id);
             }
             i += 2;
             break;
@@ -128,6 +128,17 @@ for (var i = 0; i < args.Length; i++)
 }
 
 return exitCode;
+
+internal static class PidFile
+{
+    // Tests poll for the file's existence and then parse it, so it must appear with its content: write a sibling and rename.
+    public static void Write(string path, int pid)
+    {
+        var temporary = path + ".tmp";
+        File.WriteAllText(temporary, pid.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        File.Move(temporary, path, overwrite: true);
+    }
+}
 
 internal static class FakeRestore
 {
