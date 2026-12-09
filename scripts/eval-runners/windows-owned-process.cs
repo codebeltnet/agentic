@@ -166,15 +166,16 @@ namespace Agentic.Evals
                     "concurrently started processes. Run the tool on .NET 10 or .NET 11.");
             }
 
-            job = CreateJobObject(IntPtr.Zero, IntPtr.Zero);
-            Check(!job.IsInvalid, "CreateJobObject");
-            var limits = new JobLimits { Flags = 0x2000 }; // KILL_ON_JOB_CLOSE
-            Check(SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf<JobLimits>()), "SetInformationJobObject");
             var pipes = new AnonymousPipeServerStream[3];
             IntPtr list = IntPtr.Zero, handles = IntPtr.Zero, environment = IntPtr.Zero;
             bool initialized = false;
             try
             {
+                // Inside the try, so a job that cannot be configured is closed here rather than held until Dispose.
+                job = CreateJobObject(IntPtr.Zero, IntPtr.Zero);
+                Check(!job.IsInvalid, "CreateJobObject");
+                var limits = new JobLimits { Flags = 0x2000 }; // KILL_ON_JOB_CLOSE
+                Check(SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf<JobLimits>()), "SetInformationJobObject");
                 // The handle list gives the child only these three ends, but a child of a concurrent Process.Start
                 // inherits every inheritable handle. So the ends are inheritable only under the start lock, for the
                 // CreateProcessW call, and the local copies close before the lock is released.
@@ -210,7 +211,7 @@ namespace Agentic.Evals
                     else if (ExclusiveStartLock is not null) { ExclusiveStartLock.EnterWriteLock(); locked = true; }
                     foreach (var client in clients) Check(SetHandleInformation(client, 1, 1), "SetHandleInformation");
                     Check(CreateProcessW(application, commandLine, IntPtr.Zero, IntPtr.Zero, true,
-                        flags, environment, StartInfo.WorkingDirectory, ref startup, out info), "CreateProcessW");
+                        flags, environment, CurrentDirectory(StartInfo), ref startup, out info), "CreateProcessW");
                 }
                 finally
                 {
@@ -243,7 +244,7 @@ namespace Agentic.Evals
             }
             catch
             {
-                job.Dispose();
+                job?.Dispose();
                 foreach (var pipe in pipes) pipe?.Dispose();
                 process?.Dispose();
                 throw;
@@ -256,6 +257,10 @@ namespace Agentic.Evals
                 Marshal.FreeHGlobal(environment);
             }
         }
+
+        // CreateProcessW fails on an empty directory; Process.Start, like a null here, uses the current one.
+        private static string CurrentDirectory(ProcessStartInfo startInfo) =>
+            string.IsNullOrEmpty(startInfo.WorkingDirectory) ? null : startInfo.WorkingDirectory;
 
         public void Kill(bool entireProcessTree) => Check(TerminateJobObject(job, 1), "TerminateJobObject");
 

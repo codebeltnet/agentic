@@ -29,6 +29,28 @@ public class WindowsOwnedProcessTest : Test
     }
 
     [Fact]
+    public async Task Start_ShouldUseTheCurrentDirectoryWhenTheStartInfoNamesNone()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "WindowsOwnedProcess runs only on Windows.");
+        var ct = TestContext.Current.CancellationToken;
+        var startInfo = new System.Diagnostics.ProcessStartInfo(FakeProcess.Executable)
+        {
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+        };
+        startInfo.ArgumentList.Add("--stdout");
+        startInfo.ArgumentList.Add("owned child");
+        Assert.Equal(string.Empty, startInfo.WorkingDirectory);
+
+        using var process = new WindowsOwnedProcess { StartInfo = startInfo };
+        process.Start();
+        var output = await process.StandardOutput.ReadToEndAsync(ct);
+        await process.WaitForExitAsync(ct);
+
+        Assert.Equal(0, process.ExitCode);
+        Assert.Contains("owned child", output);
+    }
+
+    [Fact]
     public async Task Start_ShouldOwnAChildWhenTheToolRunsOnDotNet11()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "WindowsOwnedProcess runs only on Windows.");
