@@ -428,19 +428,19 @@ internal sealed partial class DocfxRunActionGenerator
 
     private static string? ValidateProgressPath(RunActionGeneratorOptions o)
     {
-        if (string.IsNullOrWhiteSpace(o.ProgressFile))
+        string full;
+        try
         {
-            return "--progress-file cannot be empty.";
+            full = ProgressFile.CheckTarget(o.ProgressFile!,
+                new[] { ("--docfx", o.Docfx), ("--settings", o.Settings), ("--engine-path", o.EnginePath) }.Select(input => new ProgressGuardPath(input.Item1, input.Item2)));
+        }
+        catch (ArgumentException exception)
+        {
+            return exception.Message;
         }
 
+        // The generator creates these files when they are missing, so the existing-file check cannot protect them.
         var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        var full = NormalizeOptionPath(o.ProgressFile);
-        if (Directory.Exists(full))
-        {
-            return $"--progress-file '{full}' points to a directory. Choose a separate --progress-file path; nothing was written.";
-        }
-
-        // The generator creates these files when they are missing, so the existing-file check below cannot protect them.
         var fileName = Path.GetFileName(full);
         foreach (var output in new[] { DocfxRunActionDeliverables.ManifestFileName, DocfxRunActionDeliverables.MaterializerFileName, "run-actions.js", "main.js" })
         {
@@ -450,49 +450,7 @@ internal sealed partial class DocfxRunActionGenerator
             }
         }
 
-        foreach (var (flag, target) in new[] { ("--docfx", o.Docfx), ("--settings", o.Settings), ("--engine-path", o.EnginePath) })
-        {
-            if (!string.IsNullOrWhiteSpace(target) && string.Equals(full, NormalizeOptionPath(target), comparison))
-            {
-                return $"--progress-file '{full}' overlaps {flag} '{NormalizeOptionPath(target)}'. Choose a separate --progress-file path; nothing was written.";
-            }
-        }
-
-        if (!IsReplaceableProgressFile(full))
-        {
-            return $"--progress-file '{full}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.";
-        }
-
         return null;
-
-        static string NormalizeOptionPath(string path)
-        {
-            var expanded = Path.GetFullPath(path);
-            var trimmed = expanded.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            return trimmed.Length == 0 || trimmed.EndsWith(':') ? expanded : trimmed;
-        }
-
-        static bool IsReplaceableProgressFile(string path)
-        {
-            try
-            {
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                if (stream.Length == 0) return true;
-                using var document = JsonDocument.Parse(stream);
-                return document.RootElement.ValueKind == JsonValueKind.Object
-                    && document.RootElement.TryGetProperty("schema", out var schema)
-                    && schema.ValueKind == JsonValueKind.String
-                    && schema.GetString() == ProgressFile.Schema;
-            }
-            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
-            {
-                return true;
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
-            {
-                return false;
-            }
-        }
     }
 
     private string CurrentModeName()
@@ -591,84 +549,24 @@ internal sealed partial class DocfxRunActionGenerator
         }
     }
 
-    private sealed class RunActionProgressReporter : IDisposable
+    // Run-action progress on the shared ProgressWriter: the phases, then one line for every verified transport.
+    private sealed class RunActionProgressReporter(string mode, string? progressPath, TimeSpan heartbeatInterval, bool quiet, bool noHeartbeat, TextWriter err)
+        : IDisposable
     {
-        private readonly string _mode;
-        private readonly TimeSpan _heartbeatInterval;
-        private readonly bool _quiet;
-        private readonly bool _noHeartbeat;
-        private readonly TextWriter _err;
-        private readonly Stopwatch _watch = Stopwatch.StartNew();
+        private const string Verifying = "verifying run actions";
+        private readonly ProgressWriter _progress = ProgressWriter.Begin($"run-actions {mode}", $"mode={mode}", progressPath,
+            $"dotnet-docfx-digest:run-actions:{mode}", heartbeatInterval, quiet, noHeartbeat, err);
         private readonly Lock _gate = new();
-        private readonly ProgressFile? _file;
-        private readonly Timer _timer;
-        private string _phase = "initializing";
-        private double _lastStderrSeconds;
-        private double _lastSnapshotSeconds;
-        private bool _finished;
-        private bool _verifying;
-        private Stopwatch? _verifyWatch;
-        private int _verTotal;
-        private int _verCompleted;
-        private int _verInFlight;
-        private int _verVerified;
-        private int _verFailed;
+        private ProgressCounts _verification = new(0, 0, 0, 0, 0);
 
-        public RunActionProgressReporter(string mode, string? progressPath, TimeSpan heartbeatInterval, bool quiet, bool noHeartbeat, TextWriter err)
-        {
-            _mode = mode;
-            _heartbeatInterval = heartbeatInterval;
-            _quiet = quiet;
-            _noHeartbeat = noHeartbeat;
-            _err = err;
-            _file = progressPath is null ? null : new ProgressFile(progressPath, $"dotnet-docfx-digest:run-actions:{mode}", heartbeatInterval, warning =>
-            {
-                if (!_quiet)
-                {
-                    WriteStderrLine($"[WARNING] {_watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)}s run-actions {_mode} | {warning}");
-                }
-            });
-
-            if (!_quiet)
-            {
-                WriteStderrLine($"[START] 0.0s run-actions {_mode}{(_file is null ? string.Empty : $" | progressFile={_file.Path}")}");
-            }
-
-            PublishRunningLocked("started");
-            var pollMs = Math.Clamp((int)Math.Min(250, heartbeatInterval.TotalMilliseconds), 50, 250);
-            _timer = new Timer(_ => Tick(), null, pollMs, pollMs);
-        }
-
-        public void Phase(string name)
-        {
-            lock (_gate)
-            {
-                if (_finished) return;
-                _phase = name;
-                if (!_quiet)
-                {
-                    WriteStderrLine($"[PROGRESS] {_watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)}s run-actions {_mode} | {name}");
-                }
-
-                PublishRunningLocked(name);
-            }
-        }
+        public void Phase(string name) => _progress.Progress(name);
 
         public void BeginVerification(int total)
         {
             lock (_gate)
             {
-                if (_finished) return;
-                _phase = "verifying run actions";
-                _verifying = true;
-                _verifyWatch = Stopwatch.StartNew();
-                _verTotal = total;
-                _verCompleted = 0;
-                _verInFlight = 0;
-                _verVerified = 0;
-                _verFailed = 0;
-                _lastStderrSeconds = _watch.Elapsed.TotalSeconds;
-                PublishRunningLocked("verification started");
+                _verification = new ProgressCounts(total, 0, 0, 0, total);
+                _progress.Track(Verifying, _verification);
             }
         }
 
@@ -676,9 +574,8 @@ internal sealed partial class DocfxRunActionGenerator
         {
             lock (_gate)
             {
-                if (_finished) return;
-                _verInFlight++;
-                PublishRunningLocked("verification running");
+                _verification = _verification with { Active = _verification.Active + 1, Pending = Math.Max(0, _verification.Pending - 1) };
+                _progress.Track(Verifying, _verification);
             }
         }
 
@@ -686,17 +583,15 @@ internal sealed partial class DocfxRunActionGenerator
         {
             lock (_gate)
             {
-                if (_finished) return;
-                _verInFlight = Math.Max(0, _verInFlight - 1);
-                _verCompleted++;
-                if (state == "Verified") _verVerified++;
-                else _verFailed++;
-                if (!_quiet)
+                _verification = _verification with
                 {
-                    WriteStderrLine($"[{_verCompleted}/{_verTotal}] Verifying {exampleId} ({transportLabel}) -> {state} ({itemSeconds.ToString("F1", CultureInfo.InvariantCulture)}s)");
-                }
-
-                PublishRunningLocked($"verified {_verCompleted}/{_verTotal}: {exampleId} ({transportLabel}) -> {state}");
+                    Completed = _verification.Completed + 1,
+                    Failed = _verification.Failed + (state == "Verified" ? 0 : 1),
+                    Active = Math.Max(0, _verification.Active - 1),
+                };
+                _progress.Count(Verifying, _verification,
+                    $"[{_verification.Completed}/{_verification.Total}] Verifying {exampleId} ({transportLabel}) -> {state} ({itemSeconds.ToString("F1", CultureInfo.InvariantCulture)}s)",
+                    always: true);
             }
         }
 
@@ -704,87 +599,28 @@ internal sealed partial class DocfxRunActionGenerator
         {
             lock (_gate)
             {
-                if (_finished) return;
-                _verifying = false;
-                PublishRunningLocked("verification finished");
+                _progress.Track("finishing run actions", _verification);
             }
         }
 
         public void Finish(string state, int exitCode, string summary)
         {
-            lock (_gate)
+            var outcome = new { mode, state, exitCode, summary };
+            switch (state)
             {
-                if (_finished) return;
-                _finished = true;
-                var counts = _verTotal > 0
-                    ? new ProgressCounts(_verTotal, _verCompleted, _verFailed, 0, Math.Max(0, _verTotal - _verCompleted))
-                    : new ProgressCounts(1, state == "succeeded" ? 1 : 0, state == "succeeded" ? 0 : 1, 0, 0);
-                _file?.Terminal(state, counts, summary, new { mode = _mode, state, exitCode, summary });
-                if (!_quiet)
-                {
-                    var label = state switch
-                    {
-                        "succeeded" => "COMPLETE",
-                        "cancelled" => "CANCELLED",
-                        _ => "FAILED"
-                    };
-                    WriteStderrLine($"[{label}] {_watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)}s run-actions {_mode} | {summary}");
-                }
+                case "succeeded":
+                    _progress.Complete(summary, outcome);
+                    break;
+                case "cancelled":
+                    _progress.Cancelled(summary, outcome);
+                    break;
+                default:
+                    _progress.Failed(summary, outcome);
+                    break;
             }
         }
 
-        public void Dispose()
-        {
-            using var done = new ManualResetEvent(false);
-            if (_timer.Dispose(done))
-            {
-                done.WaitOne(TimeSpan.FromSeconds(2));
-            }
-        }
-
-        private void Tick()
-        {
-            lock (_gate)
-            {
-                if (_finished) return;
-                var elapsed = _watch.Elapsed.TotalSeconds;
-                var interval = _heartbeatInterval.TotalSeconds;
-                if (elapsed - _lastSnapshotSeconds >= interval)
-                {
-                    PublishRunningLocked("heartbeat");
-                }
-
-                if (!_quiet && !_noHeartbeat && elapsed - _lastStderrSeconds >= interval)
-                {
-                    if (_verifying)
-                    {
-                        var verElapsed = _verifyWatch?.Elapsed.TotalSeconds ?? elapsed;
-                        WriteStderrLine($"[heartbeat] Verification progress: {_verCompleted}/{_verTotal} completed ({_verInFlight} running, {_verVerified} verified, {_verFailed} failed, {verElapsed.ToString("F1", CultureInfo.InvariantCulture)}s elapsed)");
-                    }
-                    else
-                    {
-                        WriteStderrLine($"[heartbeat] run-actions {_mode}: {_phase} ({elapsed.ToString("F1", CultureInfo.InvariantCulture)}s elapsed)");
-                    }
-                }
-            }
-        }
-
-        private void PublishRunningLocked(string lastEvent)
-        {
-            var elapsed = _watch.Elapsed.TotalSeconds;
-            _lastSnapshotSeconds = elapsed;
-            var counts = _verifying
-                ? new ProgressCounts(_verTotal, _verCompleted, _verFailed, _verInFlight, Math.Max(0, _verTotal - _verCompleted - _verInFlight))
-                : new ProgressCounts(1, 0, 0, 1, 0);
-            var sinceOutput = Math.Round(Math.Max(0, elapsed - _lastStderrSeconds), 1);
-            _file?.Running(counts, [new ActiveWork(_phase, Math.Round(elapsed, 1), sinceOutput)], lastEvent);
-        }
-
-        private void WriteStderrLine(string line)
-        {
-            _lastStderrSeconds = _watch.Elapsed.TotalSeconds;
-            _err.WriteLine(line);
-        }
+        public void Dispose() => _progress.Dispose();
     }
 
     private string SampleToolsSourcePath() =>
@@ -947,11 +783,11 @@ internal sealed partial class DocfxRunActionGenerator
                 }
 
                 string? entrySource = null;
-                if (Has(entry, "manifest") && T(P(entry, "manifest")) && Has(P(entry, "manifest"), "source"))
+                if (T(P(entry, "manifest")) && Has(P(entry, "manifest"), "source"))
                 {
                     entrySource = Normalize(S(P(P(entry, "manifest"), "source")));
                 }
-                else if (Has(entry, "source") && T(P(entry, "source")))
+                else if (T(P(entry, "source")))
                 {
                     entrySource = Normalize(S(P(entry, "source")));
                 }
@@ -959,7 +795,7 @@ internal sealed partial class DocfxRunActionGenerator
                 if (!string.IsNullOrEmpty(entrySource))
                 {
                     var entryHash = Hash(entrySource);
-                    var entryUid = Has(entry, "uid") && T(P(entry, "uid")) ? S(P(entry, "uid")) : string.Empty;
+                    var entryUid = Or(entry, "uid", string.Empty);
                     _oldManifestByUidAndHash[$"{entryUid}|{entryHash}"] = entry;
                     _oldManifestByUidAndHash[$"|{entryHash}"] = entry;
                 }
@@ -1030,9 +866,9 @@ internal sealed partial class DocfxRunActionGenerator
         {
             var key = UidKey(ex);
             seenOrdinalByUid[key] = seenOrdinalByUid.GetValueOrDefault(key) + 1;
-            var ordinal = Has(ex, "fenceOrdinal") && T(P(ex, "fenceOrdinal")) ? I(P(ex, "fenceOrdinal")) : seenOrdinalByUid[key];
-            var fenceCount = Has(ex, "fenceCountOnUid") && T(P(ex, "fenceCountOnUid")) ? I(P(ex, "fenceCountOnUid")) : totalOrdinalByUid[key];
-            var exampleId = Has(ex, "exampleId") && T(P(ex, "exampleId")) ? S(P(ex, "exampleId")) : $"{key}#{ordinal}";
+            var ordinal = T(P(ex, "fenceOrdinal")) ? I(P(ex, "fenceOrdinal")) : seenOrdinalByUid[key];
+            var fenceCount = T(P(ex, "fenceCountOnUid")) ? I(P(ex, "fenceCountOnUid")) : totalOrdinalByUid[key];
+            var exampleId = Or(ex, "exampleId", $"{key}#{ordinal}");
 
             var displayedSource = Normalize(S(P(ex, "code")));
             var source = displayedSource;
@@ -1042,7 +878,7 @@ internal sealed partial class DocfxRunActionGenerator
             }
 
             var sourceHash = Hash(source);
-            var wsHash = Has(ex, "whitespaceSha256") && T(P(ex, "whitespaceSha256")) ? S(P(ex, "whitespaceSha256")) : Hash(CanonicalizeWhitespace(source));
+            var wsHash = T(P(ex, "whitespaceSha256")) ? S(P(ex, "whitespaceSha256")) : Hash(CanonicalizeWhitespace(source));
             var identity = T(P(ex, "source")) ? Rel(_root, S(P(ex, "source"))) + "|" + sourceHash : sourceHash;
             var fileRel = Rel(_root, S(P(ex, "file")));
             var uidText = S(P(ex, "uid"));
@@ -1055,7 +891,7 @@ internal sealed partial class DocfxRunActionGenerator
 
             // Classification fallback for mocked inventories that omit Roslyn metadata.
             JsonNode? classification;
-            if (Has(ex, "classification") && T(P(ex, "classification")))
+            if (T(P(ex, "classification")))
             {
                 classification = P(ex, "classification");
             }
@@ -1086,7 +922,7 @@ internal sealed partial class DocfxRunActionGenerator
                 FenceCountOnUid = fenceCount,
                 File = P(ex, "file") is null ? null : S(P(ex, "file")),
                 StartLine = I(P(ex, "startLine")),
-                EndLine = Has(ex, "endLine") && T(P(ex, "endLine")) ? I(P(ex, "endLine")) : 0,
+                EndLine = Or(ex, "endLine", 0),
                 DisplayedSource = displayedSource,
                 Source = source,
                 SourceSha256 = sourceHash,
@@ -1104,7 +940,7 @@ internal sealed partial class DocfxRunActionGenerator
     // Dependency enrichment (fill unversioned repo packages from settings/NuGet cache/git tags).
     private JsonObject EnrichDependencies(JsonNode? ex)
     {
-        var rawDeps = Has(ex, "dependencies") && T(P(ex, "dependencies")) ? P(ex, "dependencies") : null;
+        var rawDeps = T(P(ex, "dependencies")) ? P(ex, "dependencies") : null;
         var resolvedDependsOn = new List<string>();
         var depErrors = new List<string>();
         var missingPackages = new List<JsonNode?>();
@@ -1679,7 +1515,7 @@ internal sealed partial class DocfxRunActionGenerator
             : _recipes.Where(recipe =>
             {
                 var uid = S(P(recipe, "uid"));
-                var exampleId = Has(recipe, "exampleId") && T(P(recipe, "exampleId"))
+                var exampleId = T(P(recipe, "exampleId"))
                     ? S(P(recipe, "exampleId"))
                     : Has(recipe, "fenceOrdinal") && P(recipe, "fenceOrdinal") is not null ? $"{uid}#{S(P(recipe, "fenceOrdinal"))}" : null;
                 return exampleId is not null
@@ -1763,7 +1599,7 @@ internal sealed partial class DocfxRunActionGenerator
             var recipe = scopedRecipes[idx];
             var uid = S(P(recipe, "uid"));
             var hash = RecipeHash(recipe);
-            var wsHash = Has(recipe, "whitespaceSha256") && T(P(recipe, "whitespaceSha256")) ? S(P(recipe, "whitespaceSha256")).ToUpperInvariant() : null;
+            var wsHash = T(P(recipe, "whitespaceSha256")) ? S(P(recipe, "whitespaceSha256")).ToUpperInvariant() : null;
             var ordinal = RecipeOrdinal(recipe);
             var uidFences = byUid.TryGetValue(uid, out var fences) ? fences : [];
             var hashMatch = uidFences.Where(ex => ex.SourceSha256 == hash).ToList();
@@ -1772,7 +1608,7 @@ internal sealed partial class DocfxRunActionGenerator
             {
                 var matchedFence = hashMatch[0];
                 _oldManifestByUidAndHash.TryGetValue($"{uid}|{hash}", out var previousEntry);
-                int? previousOrdinal = previousEntry is not null && Has(previousEntry, "fenceOrdinal") && T(P(previousEntry, "fenceOrdinal")) ? I(P(previousEntry, "fenceOrdinal")) : null;
+                int? previousOrdinal = previousEntry is not null && T(P(previousEntry, "fenceOrdinal")) ? I(P(previousEntry, "fenceOrdinal")) : null;
                 if ((ordinal is not null && matchedFence.FenceOrdinal != ordinal) ||
                     (ordinal is null && previousOrdinal is not null && matchedFence.FenceOrdinal != previousOrdinal))
                 {
@@ -1824,8 +1660,8 @@ internal sealed partial class DocfxRunActionGenerator
 
             string? oldSourceText = null;
             string? SourceOf(JsonNode? entry) =>
-                Has(entry, "manifest") && T(P(entry, "manifest")) && Has(P(entry, "manifest"), "source") ? Normalize(S(P(P(entry, "manifest"), "source")))
-                : Has(entry, "source") && T(P(entry, "source")) ? Normalize(S(P(entry, "source")))
+                T(P(entry, "manifest")) && Has(P(entry, "manifest"), "source") ? Normalize(S(P(P(entry, "manifest"), "source")))
+                : T(P(entry, "source")) ? Normalize(S(P(entry, "source")))
                 : null;
             if (T(P(recipe, "manifest")) && Has(P(recipe, "manifest"), "source") && T(P(P(recipe, "manifest"), "source")))
             {

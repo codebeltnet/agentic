@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -77,6 +78,13 @@ internal static class PsValue
                 return text.Length == 0 ? 0 : (int)Math.Round(double.Parse(text, CultureInfo.InvariantCulture), MidpointRounding.ToEven);
         }
     }
+
+    /// <summary><c>if ($obj.Name) { [string]$obj.Name } else { $fallback }</c>: an unset member (absent, null, empty, false or 0) falls back.</summary>
+    [return: NotNullIfNotNull(nameof(fallback))]
+    public static string? Or(JsonNode? node, string name, string? fallback) => P(node, name) is var value && T(value) ? S(value) : fallback;
+
+    /// <summary><c>if ($obj.Name) { [int]$obj.Name } else { $fallback }</c>: an unset member (absent, null, empty, false or 0) falls back.</summary>
+    public static int Or(JsonNode? node, string name, int fallback) => P(node, name) is var value && T(value) ? I(value) : fallback;
 
     /// <summary><c>@($value)</c>: an array's items, otherwise the value itself, null included.</summary>
     public static List<JsonNode?> Arr(JsonNode? node) => node is JsonArray array ? [.. array] : [node];

@@ -52,8 +52,8 @@ internal sealed partial class DocfxRunActionGenerator
         var engine = SampleTools.ResolveEngine();
         return new VerificationEngine
         {
-            Path = T(P(engine, "Path")) ? S(P(engine, "Path")) : null,
-            Tag = T(P(engine, "Tag")) ? S(P(engine, "Tag")) : null,
+            Path = Or(engine, "Path", null),
+            Tag = Or(engine, "Tag", null),
             Sha256 = T(P(engine, "Sha256")) ? S(P(engine, "Sha256")) : null
         };
     }
@@ -270,7 +270,7 @@ internal sealed partial class DocfxRunActionGenerator
             if (recipe is not null && (T(P(recipe, "intrinsicLimitation")) || Has(recipe, "repository") || Eq(P(recipe, "mode"), "host") || Has(recipe, "hostHarness"))) continue;
             if (recipe is null && ex.SourceSha256 == KnownIntegrationSourceSha256) continue;
             var manifest = P(recipe, "manifest");
-            var framework = T(manifest) && Has(manifest, "framework") && T(P(manifest, "framework")) ? S(P(manifest, "framework")) : _o.Framework;
+            var framework = T(manifest) && T(P(manifest, "framework")) ? S(P(manifest, "framework")) : _o.Framework;
             if (IsNetFrameworkTfm(framework) && (_o.Verify == RunActionVerify.Docker || !_isWindowsHost)) continue;
             if (T(manifest)) return true;
             if (recipe is null && !T(P(ex.Raw, "source")) && ex.Eligible && ex.Standalone != ex.IsTest && !ShebangDirective.IsMatch(ex.Source)) return true;
@@ -374,11 +374,11 @@ internal sealed partial class DocfxRunActionGenerator
         var recipeHarness = P(recipe, "hostHarness");
         var effectiveFramework = strategy switch
         {
-            "repository" => Has(recipe, "framework") && T(P(recipe, "framework")) ? S(P(recipe, "framework")) : _o.Framework,
-            "host" => Has(recipe, "hostHarness") && T(recipeHarness) && Has(recipeHarness, "framework") && T(P(recipeHarness, "framework")) ? S(P(recipeHarness, "framework"))
-                : T(manifestRecipe) && Has(manifestRecipe, "framework") && T(P(manifestRecipe, "framework")) ? S(P(manifestRecipe, "framework"))
+            "repository" => Or(recipe, "framework", _o.Framework),
+            "host" => Has(recipe, "hostHarness") && T(recipeHarness) && T(P(recipeHarness, "framework")) ? S(P(recipeHarness, "framework"))
+                : T(manifestRecipe) && T(P(manifestRecipe, "framework")) ? S(P(manifestRecipe, "framework"))
                 : _o.Framework,
-            _ => T(manifestRecipe) && Has(manifestRecipe, "framework") && T(P(manifestRecipe, "framework")) ? S(P(manifestRecipe, "framework")) : _o.Framework
+            _ => T(manifestRecipe) && T(P(manifestRecipe, "framework")) ? S(P(manifestRecipe, "framework")) : _o.Framework
         };
         var isNetFrameworkTarget = IsNetFrameworkTfm(effectiveFramework);
         var transports = new List<string> { "native", "docker" };
@@ -457,23 +457,23 @@ internal sealed partial class DocfxRunActionGenerator
         else if (strategy == "host")
         {
             var harness = Has(recipe, "hostHarness") && T(recipeHarness) ? recipeHarness : new JsonObject();
-            var hostFramework = Has(harness, "framework") && T(P(harness, "framework")) ? S(P(harness, "framework"))
+            var hostFramework = T(P(harness, "framework")) ? S(P(harness, "framework"))
                 : T(manifestRecipe) && T(P(manifestRecipe, "framework")) ? S(P(manifestRecipe, "framework"))
                 : _o.Framework;
-            var hostDeps = Has(harness, "dependsOn") && T(P(harness, "dependsOn")) ? Arr(P(harness, "dependsOn")).Select(S).ToList()
+            var hostDeps = T(P(harness, "dependsOn")) ? Arr(P(harness, "dependsOn")).Select(S).ToList()
                 : T(manifestRecipe) && T(P(manifestRecipe, "dependsOn")) ? Arr(P(manifestRecipe, "dependsOn")).Select(S).ToList()
                 : [];
             hostHarness = new JsonObject
             {
-                ["sdk"] = Has(harness, "sdk") && T(P(harness, "sdk")) ? S(P(harness, "sdk")) : "Microsoft.NET.Sdk.Web",
+                ["sdk"] = Or(harness, "sdk", "Microsoft.NET.Sdk.Web"),
                 ["framework"] = hostFramework,
                 ["dependsOn"] = StrArray(hostDeps),
                 ["probePath"] = Has(harness, "probePath") ? S(P(harness, "probePath")) : "/",
-                ["probeMethod"] = Has(harness, "probeMethod") && T(P(harness, "probeMethod")) ? S(P(harness, "probeMethod")) : "GET",
-                ["timeoutSeconds"] = Has(harness, "timeoutSeconds") && T(P(harness, "timeoutSeconds")) ? I(P(harness, "timeoutSeconds")) : 15,
-                ["expectedStatusCode"] = Has(harness, "expectedStatusCode") && T(P(harness, "expectedStatusCode")) ? I(P(harness, "expectedStatusCode")) : 0,
-                ["expectedBodyContains"] = Has(harness, "expectedBodyContains") && T(P(harness, "expectedBodyContains")) ? S(P(harness, "expectedBodyContains")) : string.Empty,
-                ["startupDelayMs"] = Has(harness, "startupDelayMs") && T(P(harness, "startupDelayMs")) ? I(P(harness, "startupDelayMs")) : 1000
+                ["probeMethod"] = Or(harness, "probeMethod", "GET"),
+                ["timeoutSeconds"] = Or(harness, "timeoutSeconds", 15),
+                ["expectedStatusCode"] = Or(harness, "expectedStatusCode", 0),
+                ["expectedBodyContains"] = Or(harness, "expectedBodyContains", string.Empty),
+                ["startupDelayMs"] = T(P(harness, "startupDelayMs")) ? I(P(harness, "startupDelayMs")) : 1000
             };
         }
 
@@ -576,7 +576,7 @@ internal sealed partial class DocfxRunActionGenerator
                         {
                             cachedState = Copy(state);
                             cachedLog = log;
-                            if (Has(evidence, "engineSha256") && T(P(evidence, "engineSha256")))
+                            if (T(P(evidence, "engineSha256")))
                             {
                                 cachedEngineSha = S(P(evidence, "engineSha256")).ToUpperInvariant();
                             }
@@ -953,9 +953,9 @@ internal sealed partial class DocfxRunActionGenerator
             var merged = new List<JsonNode?>();
             foreach (var old in Arr(P(_oldManifestDoc, "examples")))
             {
-                var oldExampleId = Has(old, "exampleId") && T(P(old, "exampleId")) ? S(P(old, "exampleId")) : null;
-                var oldUid = Has(old, "uid") && T(P(old, "uid")) ? S(P(old, "uid")) : null;
-                var oldId = Has(old, "id") && T(P(old, "id")) ? S(P(old, "id")) : null;
+                var oldExampleId = Or(old, "exampleId", null);
+                var oldUid = Or(old, "uid", null);
+                var oldId = Or(old, "id", null);
                 var replaced = (oldExampleId is not null && _uidScope.SelectedExampleIdSet.Contains(oldExampleId)) ||
                                (oldUid is not null && _uidScope.SelectedUidSet.Contains(oldUid)) ||
                                (oldId is not null && processedIds.Contains(oldId));

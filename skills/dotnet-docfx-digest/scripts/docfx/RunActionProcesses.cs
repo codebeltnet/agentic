@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
-using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -30,8 +29,6 @@ internal sealed record RunActionProcessResult(
 /// </summary>
 internal static class RunActionProcesses
 {
-    private const int SigKill = 9;
-    private static readonly Lazy<string?> SetsidExecutable = new(ResolveSetsid);
     private static readonly TimeSpan DefaultDrainTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan TeardownGrace = TimeSpan.FromSeconds(2);
 
@@ -163,8 +160,8 @@ internal static class RunActionProcesses
         Action<string, bool>? onLine,
         TimeSpan drainTimeout)
     {
-        var setsid = SetsidExecutable.Value;
-        var launchInfo = setsid is null ? startInfo : WrapWithSetsid(startInfo, setsid);
+        var setsid = Git.SetsidExecutable.Value;
+        var launchInfo = setsid is null ? startInfo : Git.WrapWithSetsid(startInfo, setsid);
         using var root = Process.Start(launchInfo) ?? throw new InvalidOperationException($"Could not start {startInfo.FileName}.");
         var pgid = root.Id;
         var isolatedProcessGroup = setsid is not null;
@@ -184,7 +181,7 @@ internal static class RunActionProcesses
 
             if (isolatedProcessGroup)
             {
-                _ = PosixKill(-pgid, SigKill);
+                _ = Git.PosixKill(-pgid, Git.SigKill);
             }
         }
 
@@ -217,7 +214,7 @@ internal static class RunActionProcesses
         string? drainState = null;
         if (incompleteDrain)
         {
-            drainState = DescribeDrain(stdoutPump, stderrPump, isolatedProcessGroup ? PosixKill(-pgid, 0) == 0 : null);
+            drainState = DescribeDrain(stdoutPump, stderrPump, isolatedProcessGroup ? Git.PosixKill(-pgid, 0) == 0 : null);
             StopUnix();
             _ = DrainPumps(stdoutPump, stderrPump, TimeSpan.FromSeconds(1));
         }
@@ -226,12 +223,12 @@ internal static class RunActionProcesses
         if (isolatedProcessGroup)
         {
             var teardown = Stopwatch.StartNew();
-            while (PosixKill(-pgid, 0) == 0)
+            while (Git.PosixKill(-pgid, 0) == 0)
             {
                 if (teardown.Elapsed >= TeardownGrace)
                 {
                     lingering = true;
-                    _ = PosixKill(-pgid, SigKill);
+                    _ = Git.PosixKill(-pgid, Git.SigKill);
                     Thread.Sleep(50);
                     break;
                 }
@@ -345,59 +342,6 @@ internal static class RunActionProcesses
             return stdoutPump.IsCompleted && stderrPump.IsCompleted;
         }
     }
-
-    private static string? ResolveSetsid()
-    {
-        if (OperatingSystem.IsWindows()) return null;
-        foreach (var candidate in new[] { "/usr/bin/setsid", "/bin/setsid" })
-        {
-            if (File.Exists(candidate)) return candidate;
-        }
-
-        var path = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
-        foreach (var directory in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-        {
-            var candidate = Path.Combine(directory.Trim(), "setsid");
-            if (File.Exists(candidate)) return candidate;
-        }
-
-        return null;
-    }
-
-    private static ProcessStartInfo WrapWithSetsid(ProcessStartInfo original, string setsid)
-    {
-        var wrapped = new ProcessStartInfo
-        {
-            FileName = setsid,
-            WorkingDirectory = original.WorkingDirectory,
-            RedirectStandardInput = original.RedirectStandardInput,
-            RedirectStandardOutput = original.RedirectStandardOutput,
-            RedirectStandardError = original.RedirectStandardError,
-            StandardOutputEncoding = original.StandardOutputEncoding,
-            StandardErrorEncoding = original.StandardErrorEncoding,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        wrapped.ArgumentList.Add(original.FileName);
-        foreach (var argument in original.ArgumentList)
-        {
-            wrapped.ArgumentList.Add(argument);
-        }
-
-        wrapped.Environment.Clear();
-        foreach (var pair in original.Environment)
-        {
-            if (pair.Value is not null)
-            {
-                wrapped.Environment[pair.Key] = pair.Value;
-            }
-        }
-
-        return wrapped;
-    }
-
-    [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
-    private static extern int PosixKill(int pid, int sig);
 }
 
 /// <summary>

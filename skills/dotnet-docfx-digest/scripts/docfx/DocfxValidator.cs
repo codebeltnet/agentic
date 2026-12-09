@@ -11,6 +11,7 @@ using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Agentic.Tooling.Diagnostics;
 using Agentic.Tooling.Execution;
 using static DocfxMarkdownParser;
 using static DocfxCliReport;
@@ -266,7 +267,7 @@ internal static class DocfxValidator
     {
         if (options.WorkQueueRequested && DocfxWorkProgress.FindProgressFileConflict(options) is { } conflict)
         {
-            DocfxOutput.Error.WriteLine($"[FAILED] work-packet {conflict}");
+            new ProgressWriter(DocfxOutput.Error, "work-packet", quiet: true, heartbeats: false, ProgressWriter.DefaultHeartbeatInterval).Failed(conflict);
             return (int)ExitCode.InvalidArguments;
         }
 

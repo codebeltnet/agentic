@@ -1307,52 +1307,18 @@ internal static class DocfxNextAction
     }
 }
 
-// Append-only stderr progress and, when requested, atomic JSON progress snapshots for the work queue.
-// Heartbeats run on a timer and state liveness only.
-internal sealed class DocfxWorkProgress : IDisposable
+// The work queue's progress: the shared ProgressWriter, with the DocFX exit code in every terminal outcome.
+internal sealed class DocfxWorkProgress(string operation, string scope, bool quiet, TextWriter writer, TimeSpan heartbeatInterval, string? progressFilePath = null)
+    : IDisposable
 {
-    private readonly Stopwatch _elapsed = Stopwatch.StartNew();
-    private readonly Lock _gate = new();
-    private readonly TextWriter _writer;
-    private readonly bool _quiet;
-    private readonly ProgressFile? _file;
-    private readonly Timer _heartbeat;
-    private string _active = "starting";
-    private bool _finished;
+    private readonly ProgressWriter _progress = ProgressWriter.Begin("work-packet", $"operation={operation} scope={scope}", progressFilePath,
+        $"work-packet:{operation}", heartbeatInterval > TimeSpan.Zero ? heartbeatInterval : TimeSpan.FromSeconds(10), quiet, noHeartbeat: false, writer);
 
-    public string? OperationId => _file?.OperationId;
+    public string? ProgressFilePath => _progress.ProgressFilePath;
 
-    public string? ProgressFilePath => _file?.Path;
-
-    public DocfxWorkProgress(string operation, string scope, bool quiet, TextWriter writer, TimeSpan heartbeatInterval)
-        : this(operation, scope, quiet, writer, heartbeatInterval, progressFilePath: null)
-    {
-    }
-
-    public DocfxWorkProgress(string operation, string scope, bool quiet, TextWriter writer, TimeSpan heartbeatInterval, string? progressFilePath)
-    {
-        _writer = writer;
-        _quiet = quiet;
-        var interval = heartbeatInterval > TimeSpan.Zero ? heartbeatInterval : TimeSpan.FromSeconds(10);
-        if (!string.IsNullOrWhiteSpace(progressFilePath))
-        {
-            _file = new ProgressFile(progressFilePath, $"work-packet:{operation}", interval, warning => Write("WARNING", warning));
-        }
-
-        lock (_gate)
-        {
-            PublishRunningLocked("started");
-        }
-
-        if (!quiet)
-        {
-            Write("START", $"operation={operation} scope={scope}{(_file is null ? string.Empty : $" progressFile={_file.Path}")}");
-        }
-
-        _heartbeat = new Timer(_ => OnHeartbeat(), null, interval, interval);
-    }
-
-    // The first snapshot is written before the queue reads anything, so an overlap must be found earlier.
+    // The first snapshot is written before the queue reads anything, so an overlap must be found earlier. The automatic
+    // ledger path is not known yet, and a link can give one file two paths: replacing only earlier progress snapshots
+    // protects the recorded reviews in both cases.
     public static string? FindProgressFileConflict(Options options)
     {
         if (string.IsNullOrWhiteSpace(options.ProgressFilePath))
@@ -1360,124 +1326,34 @@ internal sealed class DocfxWorkProgress : IDisposable
             return null;
         }
 
-        var progressPath = Path.GetFullPath(options.ProgressFilePath);
         var repoRoot = Path.GetFullPath(string.IsNullOrWhiteSpace(options.RepoRoot) ? "." : options.RepoRoot);
         var ledger = options.BehavioralLedgerPath == DocfxWorkPackets.AutoLedger ? null : options.BehavioralLedgerPath;
-        foreach (var (name, path) in new[] { ("--behavioral-ledger", ledger), ("--record-reviews", options.RecordReviewsPath) })
-        {
-            if (!string.IsNullOrWhiteSpace(path) && PathsEqual(progressPath, Path.GetFullPath(path, repoRoot)))
-            {
-                return $"--progress-file '{progressPath}' is also the {name} file. Choose a separate --progress-file path; nothing was written.";
-            }
-        }
-
-        // The automatic ledger path is not known yet, and a link can give one file two paths. Replacing only earlier
-        // progress snapshots protects the recorded reviews in both cases.
-        return IsReplaceable(progressPath)
-            ? null
-            : $"--progress-file '{progressPath}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.";
-    }
-
-    private static bool IsReplaceable(string path)
-    {
         try
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (stream.Length == 0)
-            {
-                return true;
-            }
-
-            using var document = JsonDocument.Parse(stream);
-            return document.RootElement.ValueKind == JsonValueKind.Object &&
-                   document.RootElement.TryGetProperty("schema", out var schema) &&
-                   schema.ValueKind == JsonValueKind.String &&
-                   schema.GetString() == ProgressFile.Schema;
+            ProgressFile.CheckTarget(options.ProgressFilePath,
+            [
+                new ProgressGuardPath("--behavioral-ledger", string.IsNullOrWhiteSpace(ledger) ? null : Path.GetFullPath(ledger, repoRoot)),
+                new ProgressGuardPath("--record-reviews", string.IsNullOrWhiteSpace(options.RecordReviewsPath) ? null : Path.GetFullPath(options.RecordReviewsPath, repoRoot)),
+            ]);
+            return null;
         }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        catch (ArgumentException exception)
         {
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-        {
-            return false;
+            return exception.Message;
         }
     }
 
-    public void Report(string activity)
-    {
-        lock (_gate)
-        {
-            if (_finished)
-            {
-                return;
-            }
+    public void Report(string activity) => _progress.Progress(activity);
 
-            _active = activity;
-            PublishRunningLocked(activity);
-        }
-
-        if (!_quiet)
-        {
-            Write("PROGRESS", activity);
-        }
-    }
-
-    public void Complete(string detail) => Finish("COMPLETE", "succeeded", (int)ExitCode.Success, detail);
+    public void Complete(string detail) => _progress.Complete(detail, new { exitCode = (int)ExitCode.Success, summary = detail });
 
     public void Fail(string detail) => Fail(detail, (int)ExitCode.ValidationFailed);
 
-    public void Fail(string detail, int exitCode) => Finish("FAILED", "failed", exitCode, detail);
+    public void Fail(string detail, int exitCode) => _progress.Failed(detail, new { exitCode, summary = detail });
 
-    public void Dispose() => Finish("FAILED", "failed", (int)ExitCode.InternalError, "the command ended before it produced a packet; see its report");
-
-    private void OnHeartbeat()
+    public void Dispose()
     {
-        string active;
-        lock (_gate)
-        {
-            if (_finished)
-            {
-                return;
-            }
-
-            active = _active;
-            PublishRunningLocked("heartbeat");
-        }
-
-        if (!_quiet)
-        {
-            Write("HEARTBEAT", $"still {active}");
-        }
-    }
-
-    private void Finish(string marker, string state, int exitCode, string detail)
-    {
-        lock (_gate)
-        {
-            if (_finished)
-            {
-                return;
-            }
-
-            _finished = true;
-            _heartbeat?.Dispose();
-            var succeeded = state == "succeeded";
-            _file?.Terminal(state, new ProgressCounts(1, succeeded ? 1 : 0, succeeded ? 0 : 1, 0, 0), detail, new { exitCode, summary = detail });
-        }
-
-        Write(marker, detail);
-    }
-
-    private void PublishRunningLocked(string lastEvent) =>
-        _file?.Running(new ProgressCounts(1, 0, 0, 1, 0), [new ActiveWork(_active, Math.Round(_elapsed.Elapsed.TotalSeconds, 1), null)], lastEvent);
-
-    private void Write(string marker, string detail)
-    {
-        lock (_writer)
-        {
-            _writer.WriteLine(string.Create(CultureInfo.InvariantCulture, $"[{marker}] {_elapsed.Elapsed.TotalSeconds:0.0}s work-packet {detail}"));
-            _writer.Flush();
-        }
+        Fail("the command ended before it produced a packet; see its report", (int)ExitCode.InternalError);
+        _progress.Dispose();
     }
 }

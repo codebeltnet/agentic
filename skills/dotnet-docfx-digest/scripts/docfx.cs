@@ -9,8 +9,10 @@
 #:package Microsoft.CodeAnalysis.CSharp@5.0.0
 #:package System.Management.Automation@7.6.10
 #:include ExecutableResolver.cs
+#:include GitProcess.cs
 #:include PrivateCacheDirectory.cs
 #:include ProgressFile.cs
+#:include ProgressWriter.cs
 #:include windows-owned-process.cs
 #:include docfx/ApiModelDiscovery.cs
 #:include docfx/AtomicFile.cs

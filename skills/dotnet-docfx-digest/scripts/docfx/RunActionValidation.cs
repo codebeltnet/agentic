@@ -63,8 +63,8 @@ internal sealed partial class DocfxRunActionGenerator
         {
             var existingHarness = P(existing, "hostHarness");
             framework = _o.FrameworkExplicit ? _o.Framework
-                : Has(existing, "hostHarness") && T(existingHarness) && Has(existingHarness, "framework") && T(P(existingHarness, "framework")) ? S(P(existingHarness, "framework"))
-                : T(existingManifest) && Has(existingManifest, "framework") && T(P(existingManifest, "framework")) ? S(P(existingManifest, "framework"))
+                : Has(existing, "hostHarness") && T(existingHarness) && T(P(existingHarness, "framework")) ? S(P(existingHarness, "framework"))
+                : T(existingManifest) && T(P(existingManifest, "framework")) ? S(P(existingManifest, "framework"))
                 : _o.Framework;
             JsonObject harness;
             if (Has(existing, "hostHarness") && T(existingHarness) && existingHarness is JsonObject harnessObject)
@@ -103,7 +103,7 @@ internal sealed partial class DocfxRunActionGenerator
         else
         {
             mode = example.IsTest || Eq(P(example.Classification, "suggestedMode"), "test") ? "test" : "console";
-            if (deps.Count == 0 && T(existingManifest) && Has(existingManifest, "dependsOn") && T(P(existingManifest, "dependsOn")))
+            if (deps.Count == 0 && T(existingManifest) && T(P(existingManifest, "dependsOn")))
             {
                 deps = Arr(P(existingManifest, "dependsOn")).Select(S).ToList();
             }
@@ -114,14 +114,14 @@ internal sealed partial class DocfxRunActionGenerator
             }
 
             framework = _o.FrameworkExplicit ? _o.Framework
-                : T(existingManifest) && Has(existingManifest, "framework") && T(P(existingManifest, "framework")) ? S(P(existingManifest, "framework"))
+                : T(existingManifest) && T(P(existingManifest, "framework")) ? S(P(existingManifest, "framework"))
                 : _o.Framework;
             sdk = T(example.Dependencies["sdk"]) ? exampleSdk : "Microsoft.NET.Sdk";
             frameworkReferences = NonBlankUnique(example.Dependencies["frameworkReferences"]);
             if (T(existingManifest))
             {
-                if (Has(existingManifest, "sdk") && T(P(existingManifest, "sdk"))) sdk = S(P(existingManifest, "sdk"));
-                if (Has(existingManifest, "frameworkReferences") && T(P(existingManifest, "frameworkReferences"))) frameworkReferences = NonBlankUnique(P(existingManifest, "frameworkReferences"));
+                if (T(P(existingManifest, "sdk"))) sdk = S(P(existingManifest, "sdk"));
+                if (T(P(existingManifest, "frameworkReferences"))) frameworkReferences = NonBlankUnique(P(existingManifest, "frameworkReferences"));
             }
 
             var manifest = new JsonObject
@@ -343,7 +343,7 @@ internal sealed partial class DocfxRunActionGenerator
     private void ValidateHost(RunActionCandidate candidate, string tempDir, ValidationOutcome outcome)
     {
         var harness = candidate.Recipe["hostHarness"];
-        var hostFramework = T(P(harness, "framework")) ? S(P(harness, "framework")) : candidate.Framework;
+        var hostFramework = Or(harness, "framework", candidate.Framework);
         if (IsNetFrameworkTfm(hostFramework) && !_isWindowsHost)
         {
             outcome.ExitCode = 1;
@@ -355,14 +355,14 @@ internal sealed partial class DocfxRunActionGenerator
         var pair = DocfxRunActionScriptPairs.HostPair(
             candidate.CandidateSource,
             hostFramework,
-            T(P(harness, "sdk")) ? S(P(harness, "sdk")) : "Microsoft.NET.Sdk.Web",
+            Or(harness, "sdk", "Microsoft.NET.Sdk.Web"),
             T(P(harness, "dependsOn")) ? Arr(P(harness, "dependsOn")).Select(S).ToList() : [],
             P(harness, "probePath") is not null ? S(P(harness, "probePath")) : "/",
-            T(P(harness, "probeMethod")) ? S(P(harness, "probeMethod")) : "GET",
-            T(P(harness, "timeoutSeconds")) ? I(P(harness, "timeoutSeconds")) : Math.Min(_o.TimeoutSeconds, 30),
-            T(P(harness, "expectedStatusCode")) ? I(P(harness, "expectedStatusCode")) : 0,
-            T(P(harness, "expectedBodyContains")) ? S(P(harness, "expectedBodyContains")) : string.Empty,
-            T(P(harness, "startupDelayMs")) ? I(P(harness, "startupDelayMs")) : 1000,
+            Or(harness, "probeMethod", "GET"),
+            Or(harness, "timeoutSeconds", Math.Min(_o.TimeoutSeconds, 30)),
+            Or(harness, "expectedStatusCode", 0),
+            Or(harness, "expectedBodyContains", string.Empty),
+            Or(harness, "startupDelayMs", 1000),
             _o.CsrunImage);
         var hostScript = Path.Combine(tempDir, "validate-host.ps1");
         File.WriteAllText(hostScript, Normalize(pair.Native), new UTF8Encoding(false));
@@ -382,8 +382,8 @@ internal sealed partial class DocfxRunActionGenerator
     {
         var manifest = candidate.Recipe["manifest"];
         var mode = S(P(manifest, "mode"));
-        var framework = T(P(manifest, "framework")) ? S(P(manifest, "framework")) : candidate.Framework;
-        var sdk = T(P(manifest, "sdk")) ? S(P(manifest, "sdk")) : "Microsoft.NET.Sdk";
+        var framework = Or(manifest, "framework", candidate.Framework);
+        var sdk = Or(manifest, "sdk", "Microsoft.NET.Sdk");
         var deps = T(P(manifest, "dependsOn")) ? Arr(P(manifest, "dependsOn")).Select(S).ToList() : [];
         var frameworkReferences = T(P(manifest, "frameworkReferences")) ? Arr(P(manifest, "frameworkReferences")).Select(S).ToList() : [];
         var isNetFramework = IsNetFrameworkTfm(framework);
