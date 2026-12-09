@@ -206,6 +206,25 @@ public sealed class RunActionUndeclaredPackageTest(ITestOutputHelper output) : T
         Assert.Equal("Acme.Lib@1.0.0 | missing-package: Hidden -> <unknown>", Summary("using Hidden;")); // a private dependency does not reach consumers
         Restore(",\"suppressParent\":\"Compile\"");
         Assert.Equal(missingDi, Summary(di)); // dependencies of a private dependency do not reach consumers
+
+        // NuGet lists a PrivateAssets project reference among the project libraries like any other; only the restore
+        // metadata says that it, and the packages it brings, do not reach consumers.
+        string Reference(string name, string extra) =>
+            JsonSerializer.Serialize(Path.Combine(repo.Path, "src", name, name + ".csproj")) + ":{\"projectPath\":\"x\"" + extra + "}";
+        repo.Write("src/Acme.Lib/obj/project.assets.json",
+            "{\"targets\":{\"net10.0\":{\"Gen/1.0.0\":{\"type\":\"project\",\"dependencies\":{\"Gen.Only\":\"1.0.0\"}},\"Gen.Only/1.0.0\":{\"type\":\"package\"}," +
+            "\"Pub/1.0.0\":{\"type\":\"project\",\"dependencies\":{\"Pub.Only\":\"1.0.0\"}},\"Pub.Only/1.0.0\":{\"type\":\"package\"}}}," +
+            "\"libraries\":{\"Gen/1.0.0\":{\"type\":\"project\",\"msbuildProject\":\"../Gen/Gen.csproj\"},\"Pub/1.0.0\":{\"type\":\"project\",\"msbuildProject\":\"../Pub/Pub.csproj\"}}," +
+            "\"project\":{\"frameworks\":{\"net10.0\":{}},\"restore\":{\"frameworks\":{\"net10.0\":{\"projectReferences\":{" +
+            Reference("Gen", ",\"privateAssets\":\"all\"") + "," + Reference("Pub", "") + "}}}}}}");
+        Assert.Equal("Acme.Lib@1.0.0 | ", Summary("using Pub.Only;")); // a public project reference brings its packages along
+        Assert.Equal("Acme.Lib@1.0.0 | missing-package: Gen.Only -> <unknown>", Summary("using Gen.Only;")); // a private one does not
+
+        // A platform framework such as net10.0-windows is a modern framework too.
+        repo.Write("src/Acme.Lib/obj/project.assets.json",
+            "{\"targets\":{\"net10.0-windows\":{\"Engine/1.0.0\":{\"type\":\"package\",\"dependencies\":{\"Microsoft.Extensions.DependencyInjection\":\"10.0.0\"}}," +
+            "\"Microsoft.Extensions.DependencyInjection/10.0.0\":{\"type\":\"package\"}}},\"project\":{\"frameworks\":{\"net10.0-windows\":{\"dependencies\":{\"Engine\":{\"target\":\"Package\"}}}}}}");
+        Assert.Equal("Acme.Lib@1.0.0 | ", Summary(di));
         foreach (var broken in (string[])["{", "{}", "[]", "{\"targets\":[],\"project\":{\"frameworks\":{}}}"])
         {
             repo.Write("src/Acme.Lib/obj/project.assets.json", broken);

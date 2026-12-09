@@ -593,16 +593,31 @@ internal static class DocfxRunActionDependencies
         {
             using var assets = JsonDocument.Parse(File.ReadAllText(assetsPath));
             var frameworks = assets.RootElement.GetProperty("project").GetProperty("frameworks");
+            var restored = assets.RootElement.GetProperty("project").TryGetProperty("restore", out var restore) && restore.TryGetProperty("frameworks", out var restoreFrameworks)
+                ? restoreFrameworks
+                : default;
+            var projectLibraries = ProjectLibraries(assets.RootElement, Path.GetDirectoryName(project.FullPath)!);
             HashSet<string>? common = null;
             foreach (var target in assets.RootElement.GetProperty("targets").EnumerateObject())
             {
-                if (!Regex.IsMatch(target.Name, @"^(?:net\d+\.\d+|\.NETCoreApp,Version=v\d+\.\d+)$")) { continue; }
+                // A modern framework, also with a platform such as net10.0-windows; a runtime-specific target (net10.0/win-x64) repeats one.
+                if (!Regex.IsMatch(target.Name, @"^(?:net\d+\.\d+(?:-[A-Za-z][A-Za-z0-9.]*)?|\.NETCoreApp,Version=v\d+\.\d+)$")) { continue; }
                 var framework = target.Name.Replace(".NETCoreApp,Version=v", "net", StringComparison.Ordinal);
                 var libraries = target.Value.EnumerateObject().ToDictionary(l => l.Name.Split('/')[0], l => l.Value, StringComparer.OrdinalIgnoreCase);
-                var pending = new Stack<string>(libraries.Where(l => l.Value.GetProperty("type").GetString() == "project").Select(l => l.Key));
+                // Only the project references that reach consumers: NuGet lists a PrivateAssets reference among the
+                // project libraries like any other, and records its privacy only in the restore metadata.
+                var pending = new Stack<string>();
+                if (restored.ValueKind == JsonValueKind.Object && restored.TryGetProperty(framework, out var restoredFramework) && restoredFramework.TryGetProperty("projectReferences", out var references))
+                {
+                    foreach (var reference in references.EnumerateObject().Where(r => !IsPrivate(r.Value, "privateAssets")))
+                    {
+                        if (projectLibraries.TryGetValue(Path.GetFullPath(reference.Name), out var library)) { pending.Push(library); }
+                    }
+                }
+
                 if (frameworks.TryGetProperty(framework, out var declared) && declared.TryGetProperty("dependencies", out var direct))
                 {
-                    foreach (var dependency in direct.EnumerateObject().Where(d => !IsPrivateDependency(d.Value)))
+                    foreach (var dependency in direct.EnumerateObject().Where(d => !IsPrivate(d.Value, "suppressParent")))
                     {
                         pending.Push(dependency.Name);
                     }
@@ -628,7 +643,25 @@ internal static class DocfxRunActionDependencies
         }
     }
 
-    private static bool IsPrivateDependency(JsonElement dependency) =>
-        dependency.TryGetProperty("suppressParent", out var value) &&
-        value.GetString() is { } assets && assets.Split(',').Any(a => a.Trim() is "All" or "Compile");
+    // suppressParent for a package reference, privateAssets for a project reference: All or Compile keeps it from consumers.
+    private static bool IsPrivate(JsonElement dependency, string property) =>
+        dependency.TryGetProperty(property, out var value) &&
+        value.GetString() is { } assets && assets.Split(',').Any(a => a.Trim().Equals("All", StringComparison.OrdinalIgnoreCase) || a.Trim().Equals("Compile", StringComparison.OrdinalIgnoreCase));
+
+    // The library name of each referenced project, by its full path; the lock file records the path relative to the project.
+    private static Dictionary<string, string> ProjectLibraries(JsonElement assets, string projectDirectory)
+    {
+        var map = new Dictionary<string, string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        if (!assets.TryGetProperty("libraries", out var libraries)) { return map; }
+        foreach (var library in libraries.EnumerateObject())
+        {
+            if (library.Value.TryGetProperty("type", out var type) && type.GetString() == "project"
+                && library.Value.TryGetProperty("msbuildProject", out var path) && path.GetString() is { Length: > 0 } relative)
+            {
+                map[Path.GetFullPath(Path.Combine(projectDirectory, relative))] = library.Name.Split('/')[0];
+            }
+        }
+
+        return map;
+    }
 }
