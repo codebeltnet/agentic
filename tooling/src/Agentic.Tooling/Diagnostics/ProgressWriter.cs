@@ -62,23 +62,11 @@ internal sealed class ProgressWriter(TextWriter writer, string operation, bool q
 
     public void Warning(string detail) => Write("WARN", detail, force: true);
 
-    public void Complete(string detail)
-    {
-        Write("COMPLETE", detail, force: true);
-        Finish("succeeded", detail);
-    }
+    public void Complete(string detail) => Finish("COMPLETE", "succeeded", detail);
 
-    public void Failed(string detail)
-    {
-        Write("FAILED", detail, force: true);
-        Finish("failed", detail);
-    }
+    public void Failed(string detail) => Finish("FAILED", "failed", detail);
 
-    public void Cancelled(string detail)
-    {
-        Write("CANCELLED", detail, force: true);
-        Finish("cancelled", detail);
-    }
+    public void Cancelled(string detail) => Finish("CANCELLED", "cancelled", detail);
 
     /// <summary>
     /// Emits liveness heartbeats until cancelled, independent of whether the observed work produces output. With a
@@ -152,7 +140,11 @@ internal sealed class ProgressWriter(TextWriter writer, string operation, bool q
         }
     }
 
-    private void Finish(string state, string detail)
+    /// <summary>
+    /// Ends the operation once: the first terminal state wins, on stderr and in the progress file alike, so a later
+    /// failure can never add a contradicting terminal line.
+    /// </summary>
+    private void Finish(string kind, string state, string detail)
     {
         lock (snapshotGate)
         {
@@ -162,12 +154,14 @@ internal sealed class ProgressWriter(TextWriter writer, string operation, bool q
             }
 
             terminal = true;
+            Write(kind, detail, force: true);
             if (mirror is null)
             {
                 return;
             }
 
             var counts = new ProgressCounts(1, state == "succeeded" ? 1 : 0, state == "failed" ? 1 : 0, 0, 0);
+            // A snapshot that cannot be written reports itself through the file's writeFailed callback and turns stale.
             mirror.Terminal(state, counts, detail, new { detail, elapsedSeconds = Math.Round(clock.Elapsed.TotalSeconds, 1) });
         }
     }

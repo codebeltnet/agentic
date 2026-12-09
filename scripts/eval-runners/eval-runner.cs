@@ -202,8 +202,9 @@ internal static class EvalRunnerCli
         try
         {
             var result = await step(Console.Error, cancellation.Token).ConfigureAwait(false);
-            progress.Complete(activity[..1].ToUpperInvariant() + activity[1..] + " succeeded");
+            // The result first: a write that fails ends the operation as failed, never after it was reported complete.
             WriteJson(result);
+            progress.Complete(activity[..1].ToUpperInvariant() + activity[1..] + " succeeded");
             return 0;
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)

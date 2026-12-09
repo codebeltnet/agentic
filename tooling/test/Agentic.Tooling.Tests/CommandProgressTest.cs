@@ -56,6 +56,8 @@ public sealed class CommandProgressTest(ITestOutputHelper output) : Test(output)
         Assert.Equal(outcome, State(path, out var terminal));
         Assert.False(terminal.TryGetProperty("staleAfterUtc", out _));
         Assert.Contains(outcome switch { "succeeded" => "[COMPLETE] demo | done", "failed" => "[FAILED] demo | broken", _ => "[CANCELLED] demo" }, stderr.ToString(), StringComparison.Ordinal);
+        // The later failure adds no second, contradicting terminal line to stderr either.
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(stderr.ToString(), @"(?m)^\[(COMPLETE|FAILED|CANCELLED)\] demo "));
     }
 
     [Fact]
