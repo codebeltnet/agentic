@@ -1999,9 +1999,7 @@ internal static class DigestScript
     private static async Task<string> RunProcessCaptureAsync(string executable, IReadOnlyList<string> arguments, string workingDirectory, TimeSpan timeout = default, CancellationToken ct = default, IReadOnlyDictionary<string, string>? environment = null)
     {
         timeout = timeout == default ? DefaultProcessTimeout : timeout;
-        var resolved = ExecutableResolver.Resolve(executable);
-
-        var startInfo = new ProcessStartInfo(resolved)
+        var startInfo = new ProcessStartInfo
         {
             WorkingDirectory = Path.GetFullPath(workingDirectory),
             UseShellExecute = false,
@@ -2026,6 +2024,8 @@ internal static class DigestScript
                 startInfo.Environment[key] = value;
             }
         }
+
+        startInfo.FileName = ExecutableResolver.ResolveFor(startInfo, executable);
 
         using var timeoutSource = new CancellationTokenSource(timeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutSource.Token);

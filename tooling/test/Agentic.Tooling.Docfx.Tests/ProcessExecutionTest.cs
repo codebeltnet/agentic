@@ -183,6 +183,40 @@ public sealed class ProcessExecutionTest(ITestOutputHelper output) : Test(output
         Assert.Equal(2, runner.SnapshotCounts()["git"]); // a new run's runner does not clear an earlier run's accounting
     }
 
+    [Fact]
+    public void Run_ShouldStartTheExecutableThatTheLaunchEnvironmentsPathSelects()
+    {
+        var bin = Directory.CreateDirectory(Path.Combine(Temp, "launch-path-" + Guid.NewGuid().ToString("N"))).FullName;
+        var tool = "launch-path-probe";
+        if (OperatingSystem.IsWindows())
+        {
+            File.WriteAllText(Path.Combine(bin, tool + ".cmd"), "@echo selected by the launch PATH");
+        }
+        else
+        {
+            var script = Path.Combine(bin, tool);
+            File.WriteAllText(script, "#!/bin/sh\necho selected by the launch PATH\n");
+            File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        try
+        {
+            var runner = new DocfxProcessRunner([ProcessPermission.Git], TimeSpan.FromMinutes(1), quietProgress: true);
+            var environment = new Dictionary<string, string> { ["PATH"] = bin + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH") };
+
+            // The tool is not on this process's PATH: only resolution against the child's PATH can find it.
+            var result = runner.Run(tool, "", Temp, environment, ProcessPermission.Git, TestContext.Current.CancellationToken);
+
+            Assert.True(result.ExitCode == 0, result.StdErr);
+            Assert.Contains("selected by the launch PATH", result.StdOut, StringComparison.Ordinal);
+            Assert.Contains("was not found on PATH", runner.Run(tool, "", Temp, permission: ProcessPermission.Git, cancellationToken: TestContext.Current.CancellationToken).StdErr, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(bin, recursive: true);
+        }
+    }
+
     private static string[] CaptureError(Action action)
     {
         using var writer = new StringWriter(CultureInfo.InvariantCulture) { NewLine = "\n" };

@@ -44,8 +44,7 @@ internal static class RunActionProcesses
         TimeSpan? drainTimeout = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var resolvedExecutable = ExecutableResolver.Resolve(fileName);
-        var startInfo = new ProcessStartInfo(resolvedExecutable)
+        var startInfo = new ProcessStartInfo
         {
             WorkingDirectory = string.IsNullOrWhiteSpace(workingDirectory) ? Environment.CurrentDirectory : Path.GetFullPath(workingDirectory),
             RedirectStandardInput = true,
@@ -68,6 +67,8 @@ internal static class RunActionProcesses
                 startInfo.Environment[key] = value;
             }
         }
+
+        startInfo.FileName = ExecutableResolver.ResolveFor(startInfo, fileName);
 
         var effectiveDrain = drainTimeout ?? DefaultDrainTimeout;
         using var stopCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

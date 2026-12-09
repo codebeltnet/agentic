@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using Agentic.Tooling.Execution;
 
 internal enum ProcessPermission
 {
@@ -215,7 +216,6 @@ internal sealed class DocfxProcessRunner
 
         var psi = new ProcessStartInfo
         {
-            FileName = fileName,
             Arguments = arguments,
             WorkingDirectory = workingDirectory,
             RedirectStandardOutput = true,
@@ -234,6 +234,8 @@ internal sealed class DocfxProcessRunner
 
         try
         {
+            // Resolved against the PATH the child runs with: Process.Start would also search the current directory first.
+            psi.FileName = ExecutableResolver.ResolveFor(psi, fileName);
             using var process = Process.Start(psi);
             if (process is null)
             {

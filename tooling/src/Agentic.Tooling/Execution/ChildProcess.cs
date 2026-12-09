@@ -53,7 +53,6 @@ internal static class ChildProcess
     {
         var startInfo = new ProcessStartInfo
         {
-            FileName = ExecutableResolver.Resolve(request.FileName),
             WorkingDirectory = request.WorkingDirectory,
             RedirectStandardInput = true,
             StandardInputEncoding = request.StandardInput is null ? null : new UTF8Encoding(false),
@@ -76,6 +75,8 @@ internal static class ChildProcess
         {
             startInfo.Environment[key] = value;
         }
+
+        startInfo.FileName = ExecutableResolver.ResolveFor(startInfo, request.FileName);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         if (request.Timeout is { } limit && limit > TimeSpan.Zero)
