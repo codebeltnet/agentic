@@ -119,6 +119,17 @@ public sealed class CliOptionsTest(ITestOutputHelper output) : Test(output)
         Assert.True(options.RequiresBehavioralReview);
     }
 
+    [Theory]
+    [InlineData("--next-packet", "--run-action-inventory")]
+    [InlineData("--record-reviews=reviews.json", "--run-action-inventory")]
+    [InlineData("--next-packet", "--write-overwrite=request.json")]
+    [InlineData("--consumer-apis=example-1", "--write-overwrite=request.json")]
+    public void TryParse_ShouldRefuseAWorkQueueRequestThatAnEarlierModeWouldSkip(string workQueue, string mode)
+    {
+        Assert.False(DocfxCliOptions.TryParse([workQueue, mode], out _, out var error, out _));
+        Assert.Contains("cannot be combined with --run-action-inventory or --write-overwrite", error, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void RequiresBehavioralReview_ShouldFollowLedgerPathsSetDirectly()
     {

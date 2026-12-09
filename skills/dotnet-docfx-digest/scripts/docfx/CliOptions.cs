@@ -389,6 +389,11 @@ internal static class DocfxCliOptions
         {
             error = "--next-packet and --record-reviews create or resume the ledger themselves. Pass --behavioral-ledger instead of --init-behavioral-ledger.";
         }
+        else if (options.RunActionInventory || options.WriteOverwriteRequestPath is not null)
+        {
+            // Both are complete commands of their own that run before the work queue, which would then never run.
+            error = "--next-packet, --record-reviews and --consumer-apis cannot be combined with --run-action-inventory or --write-overwrite. Run them as separate commands.";
+        }
 
         return error.Length == 0;
     }
