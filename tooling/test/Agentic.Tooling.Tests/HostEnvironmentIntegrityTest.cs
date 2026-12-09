@@ -84,7 +84,7 @@ public sealed class HostEnvironmentIntegrityTest(ITestOutputHelper output) : Tes
         var token = TestContext.Current.CancellationToken;
         if (launcher == "runner")
         {
-            var result = await RunnerEnvironment.InvokeProcessAsync(fileName, arguments, workingDirectory, environment, timeoutSeconds: 60, cancellationToken: token);
+            var result = await RunnerEnvironment.InvokeProcessAsync(fileName, arguments, workingDirectory, environment, timeoutSeconds: 60, ownWindowsProcessTree: true, cancellationToken: token);
             Assert.True(result.ExitCode == 0, result.Stdout + result.Stderr);
             return result.Stdout;
         }
