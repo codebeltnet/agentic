@@ -118,9 +118,20 @@ public class MeasurementModelTest : Test
     {
         var loud = new StringWriter();
         var progress = new ProgressWriter(loud, "op", quiet: false, heartbeats: true, TimeSpan.FromMilliseconds(50));
-        using (var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(400)))
+        using (var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
         {
-            await progress.HeartbeatUntilCancelledAsync(() => "waiting", stop.Token);
+            // Stop after the third tick rather than after a fixed window, so a starved timer cannot fail the case; every
+            // tick during silence must still produce its heartbeat line.
+            var ticks = 0;
+            await progress.HeartbeatUntilCancelledAsync(() =>
+            {
+                if (Interlocked.Increment(ref ticks) == 3)
+                {
+                    stop.Cancel();
+                }
+
+                return "waiting";
+            }, stop.Token);
         }
 
         var quiet = new StringWriter();
@@ -130,7 +141,7 @@ public class MeasurementModelTest : Test
         silent.Heartbeat("h");
         silent.Complete("done");
 
-        Assert.True(loud.ToString().Split('\n').Count(l => l.StartsWith("[HEARTBEAT] op | waiting", StringComparison.Ordinal)) >= 3);
+        Assert.Equal(3, loud.ToString().Split('\n').Count(l => l.StartsWith("[HEARTBEAT] op | waiting", StringComparison.Ordinal)));
         Assert.Equal("[COMPLETE] op | done", quiet.ToString().Trim().Split(" | elapsed")[0]);
     }
 

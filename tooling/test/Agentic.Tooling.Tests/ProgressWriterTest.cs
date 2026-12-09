@@ -71,6 +71,20 @@ public sealed class ProgressWriterTest(ITestOutputHelper output) : Test(output)
     }
 
     [Fact]
+    public async Task Heartbeat_ShouldReportALateTickAndTheTickRightAfterIt()
+    {
+        // A caller's timer that fires late is followed at once by its next tick; silence is measured from the last
+        // substantive line, so neither tick is swallowed by the heartbeat written just before it.
+        using var stderr = new StringWriter();
+        var progress = new ProgressWriter(stderr, "op", quiet: false, heartbeats: true, TimeSpan.FromMilliseconds(20));
+        progress.Progress("working");
+        await Task.Delay(60, TestContext.Current.CancellationToken);
+        progress.Heartbeat("late tick");
+        progress.Heartbeat("next tick");
+        Assert.Equal(2, stderr.ToString().Split('\n').Count(line => line.StartsWith("[HEARTBEAT] op |", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public void Dispose_ShouldEndAnUnfinishedOperationAsFailed()
     {
         using var temp = new TempDirectory();
