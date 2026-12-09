@@ -74,4 +74,20 @@ public sealed class NuGetUpdateBoundaryTest(ITestOutputHelper output) : Test(out
         Assert.Equal("applied", (string?)result["results"]![0]!["outcome"]);
         Assert.Contains("Version=\"1.0.1\"", File.ReadAllText(Path.Combine(nested, "Directory.Packages.props")));
     }
+
+    [Fact]
+    public void Apply_ShouldUpdateAProjectVersionThatNoNestedCentralFileDeclares()
+    {
+        using var temp = new TempDirectory();
+        var root = temp.Path;
+        var nested = Directory.CreateDirectory(Path.Combine(root, "src", "B")).FullName;
+        File.WriteAllText(Path.Combine(nested, "Directory.Packages.props"), "<Project>\n  <ItemGroup>\n    <PackageVersion Include=\"B\" Version=\"2.0.0\" />\n  </ItemGroup>\n</Project>\n");
+        File.WriteAllText(Path.Combine(root, "App.csproj"), "<Project>\n  <ItemGroup>\n    <PackageReference Include=\"A\" Version=\"1.0.0\" />\n  </ItemGroup>\n</Project>\n");
+
+        var result = Commands.Apply(root, Commands.ParseUpdates("""[{"id":"A","from":"1.0.0","to":"1.0.1"},{"id":"B","from":"2.0.0","to":"2.0.1"}]"""), dryRun: false);
+
+        Assert.All(result["results"]!.AsArray(), item => Assert.Equal("applied", (string?)item!["outcome"]));
+        Assert.Contains("Version=\"1.0.1\"", File.ReadAllText(Path.Combine(root, "App.csproj")));
+        Assert.Contains("Version=\"2.0.1\"", File.ReadAllText(Path.Combine(nested, "Directory.Packages.props")));
+    }
 }

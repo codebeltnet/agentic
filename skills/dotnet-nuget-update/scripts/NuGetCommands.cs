@@ -557,10 +557,12 @@ internal static class Commands
             return true;
         }
 
-        if (central)
+        List<Declaration> centralDeclarations = central ? [.. Repository.CentralDeclarations(root).Where(declaration => centralFiles.Contains(declaration.SourceFile))] : [];
+        foreach (var update in updates)
         {
-            var centralDeclarations = Repository.CentralDeclarations(root).Where(declaration => centralFiles.Contains(declaration.SourceFile)).ToList();
-            foreach (var update in updates)
+            // Each request chooses its own management, so a central subtree never hides a project-level version: an update
+            // that names a file, or that a central file declares, is central; any other update is a project update.
+            if (central && (!string.IsNullOrWhiteSpace(update.SourceFile) || centralDeclarations.Any(declaration => Targets(declaration, update))))
             {
                 var isProject = !string.IsNullOrWhiteSpace(update.SourceFile) && update.SourceFile.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase);
                 var candidates = (isProject ? projectDeclarations : centralDeclarations).Where(declaration => Targets(declaration, update)).ToList();
@@ -584,10 +586,7 @@ internal static class Commands
                 if (dryRun) Result(update, resolved.SourceFile, "dry-run");
                 else Result(update, resolved.SourceFile, Edit(resolved, update) ? "applied" : "not-found");
             }
-        }
-        else
-        {
-            foreach (var update in updates)
+            else
             {
                 var targeted = projectDeclarations.Where(declaration => Targets(declaration, update)).ToList();
                 var matches = targeted.Where(declaration => IgnoreCase.Equals(declaration.Current, update.From)).ToList();
