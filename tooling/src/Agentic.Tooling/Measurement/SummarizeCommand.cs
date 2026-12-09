@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Agentic.Tooling.Measurement;
 
@@ -28,8 +29,17 @@ internal static class SummarizeCommand
     public static IReadOnlyList<MeasuredRun> Read(string path) =>
         File.ReadLines(path)
             .Where(line => !string.IsNullOrWhiteSpace(line))
-            .Select(line => JsonSerializer.Deserialize<MeasuredRun>(line, MeasurementJson.Options)!)
+            .Select(line => ReadRecord(line, path))
             .ToArray();
+
+    // The raw field: the record type defaults its schema, so an absent one would otherwise pass as the current one.
+    private static MeasuredRun ReadRecord(string line, string path)
+    {
+        var node = JsonNode.Parse(line);
+        return node?["schema"] is JsonValue schema && schema.TryGetValue<string>(out var id) && id == MeasuredRun.SchemaId
+            ? node.Deserialize<MeasuredRun>(MeasurementJson.Options)!
+            : throw new InvalidDataException($"Every record in '{path}' must declare schema '{MeasuredRun.SchemaId}'.");
+    }
 
     public static IReadOnlyList<WorkloadSummary> Summarize(IEnumerable<MeasuredRun> runs) =>
         runs.GroupBy(r => r.Workload, StringComparer.Ordinal)
@@ -87,7 +97,8 @@ internal static class SummarizeCommand
                 $"| `{s.Workload}`", s.Audience, s.Samples.ToString(CultureInfo.InvariantCulture), s.NonZeroOrTimedOut.ToString(CultureInfo.InvariantCulture),
                 S(s.MedianWallSeconds), $"{S(s.MinWallSeconds, string.Empty)} to {S(s.MaxWallSeconds)}", S(s.FirstRunWallSeconds),
                 S(s.MedianFirstOutputSeconds), S(s.MedianFirstStderrSeconds), S(s.MaxSilenceSeconds), S(s.MaxStderrSilenceSeconds),
-                N(s.MedianPeakMemoryMiB), N(s.MedianProcessesCreated), S(s.MedianCpuSeconds)) + " |");
+                // The number means different things per platform, so it never appears without what it measures.
+                s.PeakMemorySemantics is { } semantics ? $"{N(s.MedianPeakMemoryMiB)} ({semantics})" : N(s.MedianPeakMemoryMiB), N(s.MedianProcessesCreated), S(s.MedianCpuSeconds)) + " |");
         }
 
         return builder.ToString();

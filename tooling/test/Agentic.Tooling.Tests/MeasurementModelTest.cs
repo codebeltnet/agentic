@@ -39,6 +39,22 @@ public class MeasurementModelTest : Test
         Assert.Equal(9, summary.FirstRunWallSeconds);
         Assert.Null(summary.MedianProcessesCreated);
         Assert.Contains("n/a", SummarizeCommand.ToMarkdown([summary]));
+
+        // A memory figure means different things per platform, so the table names what it measured.
+        var measured = Assert.Single(SummarizeCommand.Summarize([Run(1, 1, 0) with { PeakMemoryMiB = 512, PeakMemorySemantics = "windows-job-peak-commit" }]));
+        Assert.Contains("512 (windows-job-peak-commit)", SummarizeCommand.ToMarkdown([measured]));
+    }
+
+    [Theory]
+    [InlineData("""{"schema":"codebeltnet/agentic/measurement/0","workload":"w"}""")]
+    [InlineData("""{"workload":"w"}""")]
+    public void Read_ShouldRefuseARecordOfAnotherOrNoSchema(string record)
+    {
+        using var workspace = new TempDirectory();
+        var path = workspace.File("runs.jsonl");
+        File.WriteAllText(path, record + "\n");
+
+        Assert.Contains("must declare schema", Assert.Throws<InvalidDataException>(() => SummarizeCommand.Read(path)).Message);
     }
 
     [Fact]
