@@ -78,6 +78,7 @@ internal static class ChildProcess
             startInfo.Environment[key] = value;
         }
 
+        RunnerEnvironment.ProtectHostEnvironment(startInfo);
         startInfo.FileName = ExecutableResolver.ResolveFor(startInfo, request.FileName);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

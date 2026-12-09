@@ -31,6 +31,7 @@ internal sealed class OwnedProcessHandle : IDisposable
 
     public OwnedProcessHandle(ProcessStartInfo startInfo, bool ownWindowsProcessTree)
     {
+        RunnerEnvironment.ProtectHostEnvironment(startInfo);
         if (ownWindowsProcessTree && OperatingSystem.IsWindows())
         {
             _windows = new WindowsOwnedProcess { StartInfo = startInfo };
@@ -94,6 +95,19 @@ internal sealed class OwnedProcessHandle : IDisposable
 /// </summary>
 internal static partial class RunnerEnvironment
 {
+    /// <summary>
+    /// Host environment integrity (AGENTS.md): a .NET SDK first run adds its global tool directory to the persistent
+    /// user <c>PATH</c> unless this variable is <c>false</c>, and every fresh <c>DOTNET_CLI_HOME</c> is a first run.
+    /// </summary>
+    public const string AddGlobalToolsToPathVariable = "DOTNET_ADD_GLOBAL_TOOLS_TO_PATH";
+
+    /// <summary>
+    /// Forces <see cref="AddGlobalToolsToPathVariable"/> to <c>false</c> in the child's environment. Call it after the
+    /// environment is cleared, filtered and merged, immediately before the start, so neither an inherited nor a
+    /// supplied value can re-enable the persistent <c>PATH</c> write.
+    /// </summary>
+    public static void ProtectHostEnvironment(ProcessStartInfo startInfo) => startInfo.Environment[AddGlobalToolsToPathVariable] = "false";
+
     private static readonly string[] LinuxSandboxRewriteEnvNames =
     [
         "PATH", "DOTNET_ROOT", "HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",

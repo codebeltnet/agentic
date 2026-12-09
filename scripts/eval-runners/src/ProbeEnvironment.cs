@@ -143,6 +143,7 @@ internal static class ProbeEnvironment
         env["TMP"] = probeTemp;
         env["CI"] = "1";
         env["NO_COLOR"] = "1";
+        env[RunnerEnvironment.AddGlobalToolsToPathVariable] = "false";
         return env;
     }
 
