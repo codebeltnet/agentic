@@ -5,7 +5,7 @@ namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>
 /// What dotnet-nuget-update accepts and reads, tested in-process: only a literal version is written into a project
-/// file, an import never leads outside the repository, and apply manages versions the way audit decided.
+/// file, an import never leads outside the repository, and apply manages versions the way each central file decides.
 /// </summary>
 public sealed class NuGetUpdateBoundaryTest(ITestOutputHelper output) : Test(output)
 {
@@ -56,5 +56,22 @@ public sealed class NuGetUpdateBoundaryTest(ITestOutputHelper output) : Test(out
         Assert.Equal("project", (string?)result["mode"]);
         Assert.Equal("applied", (string?)result["results"]![0]!["outcome"]);
         Assert.Contains("Version=\"1.0.1\"", File.ReadAllText(Path.Combine(root, "App.csproj")));
+    }
+
+    [Fact]
+    public void Apply_ShouldUpdateANestedCentralFileWhenTheRepositoryRootHasNone()
+    {
+        using var temp = new TempDirectory();
+        var root = temp.Path;
+        var nested = Directory.CreateDirectory(Path.Combine(root, "src", "A")).FullName;
+        File.WriteAllText(Path.Combine(nested, "Directory.Packages.props"), "<Project>\n  <ItemGroup>\n    <PackageVersion Include=\"A\" Version=\"1.0.0\" />\n  </ItemGroup>\n</Project>\n");
+        File.WriteAllText(Path.Combine(nested, "A.csproj"), "<Project>\n  <ItemGroup>\n    <PackageReference Include=\"A\" />\n  </ItemGroup>\n</Project>\n");
+        var sourceFile = Path.Combine("src", "A", "Directory.Packages.props").Replace("\\", "\\\\");
+
+        var result = Commands.Apply(root, Commands.ParseUpdates($$"""{"id":"A","from":"1.0.0","to":"1.0.1","sourceFile":"{{sourceFile}}"}"""), dryRun: false);
+
+        Assert.Equal("central", (string?)result["mode"]);
+        Assert.Equal("applied", (string?)result["results"]![0]!["outcome"]);
+        Assert.Contains("Version=\"1.0.1\"", File.ReadAllText(Path.Combine(nested, "Directory.Packages.props")));
     }
 }

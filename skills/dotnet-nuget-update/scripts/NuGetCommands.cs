@@ -520,9 +520,11 @@ internal static class Commands
     /// </summary>
     public static JsonObject Apply(string root, IReadOnlyList<Update> updates, bool dryRun)
     {
-        // The same decision as audit, which produced these updates: a retained Directory.Packages.props that sets
-        // ManagePackageVersionsCentrally to false is project management.
-        var central = Repository.CentralManagementEnabled(root);
+        // A retained Directory.Packages.props that sets ManagePackageVersionsCentrally to false is project management;
+        // any other one, nested ones included, is central management for the projects beneath it.
+        var centralFiles = Repository.Files(root, "Directory.Packages.props").Where(Repository.EnablesCentralManagement)
+            .Select(file => Path.GetRelativePath(root, file)).ToHashSet(IgnoreCase);
+        var central = centralFiles.Count > 0;
         var texts = new Dictionary<string, string>(IgnoreCase);
         var changed = new HashSet<string>(IgnoreCase);
         var results = new JsonArray();
@@ -557,7 +559,7 @@ internal static class Commands
 
         if (central)
         {
-            var centralDeclarations = Repository.CentralDeclarations(root);
+            var centralDeclarations = Repository.CentralDeclarations(root).Where(declaration => centralFiles.Contains(declaration.SourceFile)).ToList();
             foreach (var update in updates)
             {
                 var isProject = !string.IsNullOrWhiteSpace(update.SourceFile) && update.SourceFile.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase);

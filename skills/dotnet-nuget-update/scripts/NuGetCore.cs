@@ -324,7 +324,12 @@ internal static class Repository
     public static bool CentralManagementEnabled(string root)
     {
         var path = Path.Combine(root, "Directory.Packages.props");
-        if (!File.Exists(path)) return false;
+        return File.Exists(path) && EnablesCentralManagement(path);
+    }
+
+    /// <summary>A Directory.Packages.props turns central management on unless it sets ManagePackageVersionsCentrally to false.</summary>
+    public static bool EnablesCentralManagement(string path)
+    {
         try
         {
             foreach (var group in MsBuildXml.Select(MsBuildXml.Load(path), "/Project/PropertyGroup"))
