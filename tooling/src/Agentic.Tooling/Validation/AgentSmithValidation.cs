@@ -362,15 +362,8 @@ internal static partial class AgentSmithValidation
             if (!source.IsWorkingTree)
             {
                 var utf8NoBom = new UTF8Encoding(false);
-                foreach (var rel in new[]
-                {
-                    RepairRelative,
-                    $"{SkillPath}/scripts/ProgressFile.cs",
-                    RegressionRelative,
-                    "skills/git-worktree-merge/scripts/GitProcess.cs",
-                    "tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs",
-                    "scripts/eval-runners/windows-owned-process.cs",
-                })
+                foreach (var rel in (await source.CompiledFilesAsync(RepairRelative, cancellationToken).ConfigureAwait(false))
+                    .Concat(await source.CompiledFilesAsync(RegressionRelative, cancellationToken).ConfigureAwait(false)))
                 {
                     var destination = Path.Combine(workRoot.FullName, "tree", rel);
                     Directory.CreateDirectory(Path.GetDirectoryName(destination)!);

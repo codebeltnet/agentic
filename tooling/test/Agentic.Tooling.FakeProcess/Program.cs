@@ -9,6 +9,14 @@ using System.Diagnostics;
 //   --spawn-stream-holder <dir> (grandchild that writes stdout/stderr and holds pipes while directory exists)
 //   --echo-stdin (copies standard input to stdout, as UTF-8, until end of input)
 //   --exit <code>
+//   restore <project> (stands in for `dotnet restore`: logs the project's sorted id=version set to FAKE_DOTNET_LOG and
+//                      fails when FAKE_DOTNET_MODE is FailAll, FailPackageVersion with FAKE_DOTNET_FAIL_PKG and
+//                      FAKE_DOTNET_FAIL_VER, or FailCombination with FAKE_DOTNET_FAIL_COMBO)
+if (args is ["restore", var restoredProject, ..])
+{
+    return FakeRestore.Run(restoredProject);
+}
+
 var exitCode = 0;
 for (var i = 0; i < args.Length; i++)
 {
@@ -120,3 +128,31 @@ for (var i = 0; i < args.Length; i++)
 }
 
 return exitCode;
+
+internal static class FakeRestore
+{
+    public static int Run(string project)
+    {
+        var references = System.Xml.Linq.XDocument.Load(project).Descendants().Where(e => e.Name.LocalName == "PackageReference")
+            .Select(e => (Id: e.Attribute("Include")?.Value ?? string.Empty, Version: e.Attribute("Version")?.Value ?? string.Empty))
+            .OrderBy(reference => reference.Id, StringComparer.Ordinal)
+            .ToList();
+        var key = string.Join(';', references.Select(reference => $"{reference.Id}={reference.Version}"));
+        if (Environment.GetEnvironmentVariable("FAKE_DOTNET_LOG") is { Length: > 0 } log)
+        {
+            File.AppendAllText(log, key + Environment.NewLine);
+        }
+
+        var failure = Environment.GetEnvironmentVariable("FAKE_DOTNET_MODE") switch
+        {
+            "FailAll" => "NU_TEST_RESTORE_FAILURE: forced restore failure.",
+            "FailPackageVersion" when references.Any(reference => reference.Id == Environment.GetEnvironmentVariable("FAKE_DOTNET_FAIL_PKG") &&
+                                                                 reference.Version == Environment.GetEnvironmentVariable("FAKE_DOTNET_FAIL_VER")) =>
+                "NU_TEST_RESTORE_FAILURE: forced candidate failure.",
+            "FailCombination" when key == Environment.GetEnvironmentVariable("FAKE_DOTNET_FAIL_COMBO") => "NU_TEST_RESTORE_FAILURE: forced combined-package failure.",
+            _ => null,
+        };
+        Console.Out.WriteLine(failure ?? "restore succeeded");
+        return failure is null ? 0 : 1;
+    }
+}

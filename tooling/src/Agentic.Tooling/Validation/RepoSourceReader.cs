@@ -75,6 +75,19 @@ internal sealed partial class RepoSourceReader
         return tracked.Contains(normalized, StringComparer.Ordinal);
     }
 
+    /// <summary>
+    /// The sources a file-based app compiles, read at this reader's ref: <paramref name="relativePath"/> and every file
+    /// its <c>#:include</c> lines name, as repository-relative paths.
+    /// </summary>
+    public async Task<IEnumerable<string>> CompiledFilesAsync(string relativePath, CancellationToken cancellationToken)
+    {
+        var text = await ReadTextAsync(relativePath, cancellationToken).ConfigureAwait(false);
+        var directory = Path.Combine(RepositoryRoot, Path.GetDirectoryName(relativePath)!);
+        return text.Split('\n').Select(line => line.Trim()).Where(line => line.StartsWith("#:include ", StringComparison.Ordinal))
+            .Select(line => Path.GetRelativePath(RepositoryRoot, Path.GetFullPath(Path.Combine(directory, line["#:include ".Length..].Trim()))).Replace('\\', '/'))
+            .Prepend(relativePath);
+    }
+
     public async Task<string[]> ListFilesAsync(string relativeDirectory, CancellationToken cancellationToken)
     {
         var normalized = NormalizeRelativePath(relativeDirectory).TrimEnd('/');

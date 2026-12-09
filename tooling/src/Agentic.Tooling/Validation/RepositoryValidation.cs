@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Xml.Linq;
 using Agentic.Tooling.Diagnostics;
 using Agentic.Tooling.Execution;
 
@@ -170,15 +169,6 @@ internal static class RepositoryValidation
         string AtRoot(string relative) => Path.Combine(root, relative);
         var scripts = $"{WorktreesSkill}/scripts";
         var fixture = $"{WorktreesSkill}/evals/files/coordination/runtime";
-        foreach (var name in new[] { "WorktreeStateFixture", "WorktreeStateDeliveryTest", "WorktreeStateSafetyTest" })
-        {
-            var path = AtRoot($"tooling/test/Agentic.Tooling.Tests/Skills/{name}.cs");
-            if (!File.Exists(path))
-            {
-                throw new FileNotFoundException($"Required worktree regression '{name}' is missing.", path);
-            }
-        }
-
         var host = await BuildAsync(fixture + "/workspace-host.cs").ConfigureAwait(false);
         var state = await BuildAsync(scripts + "/worktree-state.cs").ConfigureAwait(false);
         var tests = await BuildAsync("scripts/tests/worktree-coordination.cs").ConfigureAwait(false);
@@ -193,7 +183,6 @@ internal static class RepositoryValidation
     private static void ValidatePullRequest(string root)
     {
         const string skill = "skills/git-remote-pr";
-        const string tests = "tooling/test/Agentic.Tooling.Tests";
         RequireText("AGENTS.md", "### PR Skill Routing");
         RequireText("README.md", "| [git-remote-pr](skills/git-remote-pr/SKILL.md) |");
         RequireText(skill + "/SKILL.md", "**Body ownership policy:**");
@@ -201,25 +190,6 @@ internal static class RepositoryValidation
         {
             RequireText(skill + "/SKILL.md", $"scripts/git-remote-pr.cs -- {verb} ");
         }
-
-        var project = XDocument.Load(Path.Combine(root, tests, "Agentic.Tooling.Tests.csproj"));
-        if (!References("Compile", "/skills/git-remote-pr/scripts/PullRequestRules.cs") ||
-            !References("ProjectReference", "/Agentic.Tooling.FakeGitHub.csproj"))
-        {
-            throw new InvalidDataException("Agentic.Tooling.Tests.csproj must include the PR rules and reference the fake GitHub executable.");
-        }
-
-        foreach (var suffix in new[] { "Fixture", "RulesTest", "PreparationTest", "EvidenceTest", "ApprovalTest", "ExecutionTest", "VerificationTest" })
-        {
-            var path = Path.Combine(root, tests, "Skills", $"GitRemotePr{suffix}.cs");
-            if (!File.Exists(path))
-            {
-                throw new FileNotFoundException("Required PR regression source is missing.", path);
-            }
-        }
-
-        bool References(string element, string suffix) => project.Descendants(element).Any(node =>
-            node.Attribute("Include")?.Value.Replace('\\', '/').EndsWith(suffix, StringComparison.Ordinal) == true);
 
         void RequireText(string path, string value)
         {

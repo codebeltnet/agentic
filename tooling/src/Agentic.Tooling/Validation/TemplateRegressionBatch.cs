@@ -35,11 +35,7 @@ internal static class TemplateRegressionBatch
                 FileApp("git-remote-release", "collect-release-evidence.cs"),
                 Tooling("agent-smith-ref", "validate-agent-smith-ref", "--repository-root", root),
                 Tooling("agent-smith", "validate-agent-smith", "--repository-root", root),
-                FileApp("dotnet-test", "dotnet-test.cs", "dotnet-test"),
                 FileApp("git-visual-commits", "validate-commit.cs"),
-                FileApp("dotnet-remote-testing", "remote-test.cs", "dotnet-remote-testing"),
-                FileApp("dotnet-segregated-assets", "segregate-assets.cs", "dotnet-segregated-assets"),
-                FileApp("dotnet-benchmark", "check-benchmark-requirements.cs", "dotnet-benchmark"),
             };
             var definition = Path.Combine(work.FullName, "items.json");
             await File.WriteAllTextAsync(definition, JsonSerializer.Serialize(new ParallelItemFile(RunParallelCommand.ItemsSchema, items), Json),
@@ -89,11 +85,10 @@ internal static class TemplateRegressionBatch
         ParallelItem Tooling(string key, params string[] arguments) => new(key, root, null,
             [new ParallelStep(null, ["dotnet", toolingAssembly, .. arguments])]);
 
-        ParallelItem FileApp(string key, string file, string? skillArgument = null) => new(key, root, null,
+        // A regression driver that stays a file-based app, so a ref's own driver can run against that ref's tool.
+        ParallelItem FileApp(string key, string file) => new(key, root, null,
             [new ParallelStep(Path.Combine(root, "skills", key, "scripts", file), null),
              new ParallelStep(Path.Combine(root, "scripts", "tests", key + "-tests.cs"), null),
-             new ParallelStep(null, skillArgument is null
-                 ? ["dotnet", "{build:1}", "{build:0}"]
-                 : ["dotnet", "{build:1}", "{build:0}", Path.Combine(root, "skills", skillArgument)])]);
+             new ParallelStep(null, ["dotnet", "{build:1}", "{build:0}"])]);
     }
 }

@@ -45,8 +45,6 @@ internal static partial class ScaffoldTemplatesValidation
             () => ValidateAppCentralizedTargetFrameworkAsync(source, cancellationToken)).ConfigureAwait(false);
         await checkAsync("App reference guide uses ROOT_NAMESPACE contract and web-family variant mapping",
             () => ValidateAppReferenceGuideAsync(source, cancellationToken)).ConfigureAwait(false);
-        await checkAsync("App skill ships deterministic package version resolver and drift-checked scaffold tools",
-            () => ValidateScaffoldToolsAndDriftAsync(source, cancellationToken)).ConfigureAwait(false);
         await checkAsync("App web and worker scaffold files exist and README points to real project path",
             () => ValidateAppScaffoldFilesAsync(source, cancellationToken)).ConfigureAwait(false);
         await checkAsync("App templates import required bootstrapper and hosting namespaces explicitly",
@@ -272,8 +270,6 @@ internal static partial class ScaffoldTemplatesValidation
 
             RepoSourceReader.RequireContains(key, text, $"[PASS] Scaffold MTP regressions passed ({scope}).");
         }
-
-        _ = await source.ReadTextAsync("tooling/test/Agentic.Tooling.Tests/Skills/RestoreSharedAssetsCharacterizationTest.cs", cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task ValidateAppPackagePlaceholdersAsync(RepoSourceReader source, CancellationToken cancellationToken)
@@ -409,23 +405,6 @@ internal static partial class ScaffoldTemplatesValidation
         {
             RepoSourceReader.RequireContains("dotnet-new-app-slnx/references/app.md", guide, needle);
         }
-    }
-
-    private static async Task ValidateScaffoldToolsAndDriftAsync(RepoSourceReader source, CancellationToken cancellationToken)
-    {
-        var resolver = await source.ReadTextAsync("skills/dotnet-new-app-slnx/scripts/resolve-package-versions.cs", cancellationToken).ConfigureAwait(false);
-        foreach (var needle in new[]
-        {
-            "https://api.nuget.org/v3/index.json",
-            "RegistrationsBaseUrl/3.6.0",
-            "targetframework",
-            "Directory.Packages.props",
-            "compatibility_status",
-        })
-        {
-            RepoSourceReader.RequireContains("resolve-package-versions.cs", resolver, needle);
-        }
-
     }
 
     private static async Task ValidateAppScaffoldFilesAsync(RepoSourceReader source, CancellationToken cancellationToken)

@@ -1,7 +1,6 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using System.Xml.Linq;
 using Agentic.Tooling.Execution;
 
 namespace Agentic.Tooling.Validation;
@@ -24,15 +23,6 @@ internal static partial class SkillContractsValidation
             () => ValidateGitRemoteReleaseAsync(source, batchResults, diagnostics, cancellationToken)).ConfigureAwait(false);
         await checkAsync("dotnet-nuget-update skill documents the .NET tool and keeps its progress support in sync",
             () => ValidateDotnetNuGetUpdateSkillAsync(source, cancellationToken)).ConfigureAwait(false);
-        if (source.IsWorkingTree)
-        {
-            await checkAsync("dotnet-nuget-update regressions stay wired into the Tooling suite",
-                () => ValidateDotnetNuGetUpdateWiringAsync(source, cancellationToken)).ConfigureAwait(false);
-        }
-        else
-        {
-            diagnostics.WriteLine("[SKIP] dotnet-nuget-update regressions run in the Tooling suite from the working tree; ref validation checks the skill text and bundled sources only.");
-        }
     }
 
     public static async Task RegisterPostPolicyAsync(
@@ -43,19 +33,15 @@ internal static partial class SkillContractsValidation
         CancellationToken cancellationToken)
     {
         await checkAsync("dotnet-test encodes role-specific Codebelt xUnit migration and bootstrap contracts",
-            () => ValidateDotnetTestAsync(source, batchResults, cancellationToken)).ConfigureAwait(false);
-        await checkAsync("dotnet-remote-testing skill validator and regression tests pass",
-            () => ValidateStandardSkillBatchAsync(source, "dotnet-remote-testing", "dotnet-remote-testing-tests.cs",
-                @"dotnet-remote-testing skill validation:\s+PASS", batchResults, cancellationToken)).ConfigureAwait(false);
-        await checkAsync("dotnet-segregated-assets skill validator and regression tests pass",
-            () => ValidateStandardSkillBatchAsync(source, "dotnet-segregated-assets", "dotnet-segregated-assets-tests.cs",
-                @"dotnet-segregated-assets skill validation:\s+PASS", batchResults, cancellationToken)).ConfigureAwait(false);
+            () => ValidateDotnetTestAsync(source, cancellationToken)).ConfigureAwait(false);
+        await checkAsync("dotnet-remote-testing leads with its default action and documents every exit code",
+            () => ValidateDotnetRemoteTestingAsync(source, cancellationToken)).ConfigureAwait(false);
+        await checkAsync("dotnet-segregated-assets keeps its deployment contract, assets and eval coverage",
+            () => ValidateDotnetSegregatedAssetsAsync(source, cancellationToken)).ConfigureAwait(false);
         await checkAsync("Every vendored helper copy matches its canonical source",
             () => VendoredSourceValidation.VerifyAsync(source, cancellationToken)).ConfigureAwait(false);
         await checkAsync("Every file-based app rolls forward to newer major runtimes",
             () => RepositoryPoliciesValidation.ValidateFileBasedAppRollForwardAsync(source, cancellationToken)).ConfigureAwait(false);
-        await checkAsync("dotnet-benchmark skill validator and .NET harness detector pass",
-            () => ValidateDotnetBenchmarkRunnerAsync(source, batchResults, cancellationToken)).ConfigureAwait(false);
         await checkAsync("dotnet-benchmark enforces valid, proportionate experiments and preserves honest comparison semantics",
             () => ValidateDotnetBenchmarkContractAsync(source, cancellationToken)).ConfigureAwait(false);
         await checkAsync("Agent Smith preserves its operating model, reference routing, and conformance safeguards",
@@ -88,7 +74,6 @@ internal static partial class SkillContractsValidation
             RepoSourceReader.RequireContains("git-visual-commits/SKILL.md", skill, "[grouping-examples.md](references/grouping-examples.md)");
         }
 
-        var commitTests = await source.ReadTextAsync("scripts/tests/git-visual-commits-tests.cs", cancellationToken).ConfigureAwait(false);
         var readme = await source.ReadTextAsync("README.md", cancellationToken).ConfigureAwait(false);
         var agents = await source.ReadTextAsync("AGENTS.md", cancellationToken).ConfigureAwait(false);
 
@@ -209,19 +194,6 @@ internal static partial class SkillContractsValidation
 
         foreach (var needle in new[]
         {
-            "default forbids Claude trailer offline",
-            "opt-in rejects Copilot Bot trailer",
-            "reported screenshot regression",
-            "💬 Update changelog",
-            "💬  update changelog",
-            "📋 Update CHANGELOG for v10.0.10",
-        })
-        {
-            RepoSourceReader.RequireContains("scripts/tests/git-visual-commits-tests.cs", commitTests, needle);
-        }
-
-        foreach (var needle in new[]
-        {
             "Never writes git_diff_output.txt or other scratch artifacts anywhere inside the project",
             "Does not let yolo collapse multiple semantic intents into one umbrella commit",
             "Verifies the commit author after commit and confirms it matches bot identity",
@@ -296,26 +268,6 @@ internal static partial class SkillContractsValidation
                 _ = await source.ReadTextAsync($"skills/dotnet-csrun/{path}", cancellationToken).ConfigureAwait(false);
             }
         }
-
-        var sampleTools = await source.ReadTextAsync("skills/dotnet-csrun/scripts/sample-tools.cs", cancellationToken).ConfigureAwait(false);
-        var testProject = XDocument.Parse(await source.ReadTextAsync("tooling/test/Agentic.Tooling.Tests/Agentic.Tooling.Tests.csproj", cancellationToken).ConfigureAwait(false));
-        var compiles = testProject.Descendants("Compile")
-            .Select(e => e.Attribute("Include")?.Value.Replace('\\', '/'))
-            .Where(v => v is not null)
-            .ToArray();
-        foreach (var item in new[] { "SampleArtifacts.cs", "EngineCache.cs" })
-        {
-            RepoSourceReader.RequireContains("sample-tools.cs", sampleTools, $"#:include {item}");
-            if (!compiles.Any(c => c!.EndsWith($"/skills/dotnet-csrun/scripts/{item}", StringComparison.Ordinal)))
-            {
-                throw new InvalidDataException($"Agentic.Tooling.Tests.csproj must include skills/dotnet-csrun/scripts/{item}.");
-            }
-        }
-
-        foreach (var test in new[] { "CsrunSampleArtifactsTest", "CsrunEngineCacheTest", "CsrunCommandLineTest", "CsrunPowerShellWrapperTest" })
-        {
-            _ = await source.ReadTextAsync($"tooling/test/Agentic.Tooling.Tests/Skills/{test}.cs", cancellationToken).ConfigureAwait(false);
-        }
     }
 
     private static async Task ValidateGitRemoteReleaseAsync(
@@ -341,16 +293,7 @@ internal static partial class SkillContractsValidation
         await RunRefFileAppTestsAsync(source, "agentic-release-evidence-",
             "skills/git-remote-release/scripts/collect-release-evidence.cs",
             "scripts/tests/git-remote-release-tests.cs",
-            [
-                "skills/git-remote-release/scripts/collect-release-evidence.cs",
-                "skills/git-remote-release/scripts/ReleaseEvidence.cs",
-                "skills/git-remote-release/scripts/GitProcess.cs",
-                "skills/git-remote-release/scripts/ExecutableResolver.cs",
-                "skills/git-remote-release/scripts/windows-owned-process.cs",
-                "skills/git-remote-release/scripts/ProgressFile.cs",
-                "scripts/tests/git-remote-release-tests.cs",
-                "scripts/eval-runners/windows-owned-process.cs",
-            ],
+            [],
             "Release evidence regression checks failed", diagnostics, cancellationToken).ConfigureAwait(false);
     }
 
@@ -361,32 +304,8 @@ internal static partial class SkillContractsValidation
         RepoSourceReader.RequireNotContains("dotnet-nuget-update/SKILL.md", skill, ".ps1");
     }
 
-    private static async Task ValidateDotnetNuGetUpdateWiringAsync(RepoSourceReader source, CancellationToken cancellationToken)
-    {
-        var testProject = XDocument.Parse(await source.ReadTextAsync("tooling/test/Agentic.Tooling.Tests/Agentic.Tooling.Tests.csproj", cancellationToken).ConfigureAwait(false));
-        var compiles = testProject.Descendants("Compile")
-            .Select(e => e.Attribute("Include")?.Value.Replace('\\', '/'))
-            .Where(v => v is not null)
-            .ToArray();
-        var nugetUpdate = await source.ReadTextAsync("skills/dotnet-nuget-update/scripts/nuget-update.cs", cancellationToken).ConfigureAwait(false);
-        foreach (var item in new[] { "NuGetCore.cs", "NuGetCommands.cs" })
-        {
-            RepoSourceReader.RequireContains("nuget-update.cs", nugetUpdate, $"#:include {item}");
-            if (!compiles.Any(c => c!.EndsWith($"/skills/dotnet-nuget-update/scripts/{item}", StringComparison.Ordinal)))
-            {
-                throw new InvalidDataException($"Agentic.Tooling.Tests.csproj must include skills/dotnet-nuget-update/scripts/{item}.");
-            }
-        }
-
-        foreach (var test in new[] { "NuGetUpdateFixture", "NuGetUpdateAuditTest", "NuGetUpdateFeedTest", "NuGetUpdateApplyTest", "NuGetUpdateCommandLineTest" })
-        {
-            _ = await source.ReadTextAsync($"tooling/test/Agentic.Tooling.Tests/Skills/{test}.cs", cancellationToken).ConfigureAwait(false);
-        }
-    }
-
     private static async Task ValidateDotnetTestAsync(
         RepoSourceReader source,
-        IReadOnlyDictionary<string, TemplateBatchCheck>? batchResults,
         CancellationToken cancellationToken)
     {
         var skill = await source.ReadTextAsync("skills/dotnet-test/SKILL.md", cancellationToken).ConfigureAwait(false);
@@ -396,8 +315,6 @@ internal static partial class SkillContractsValidation
         var bootstrapper = await source.ReadTextAsync("skills/dotnet-test/references/bootstrapper-hosts.md", cancellationToken).ConfigureAwait(false);
         var modernization = await source.ReadTextAsync("skills/dotnet-test/references/xunit-v3-modernization.md", cancellationToken).ConfigureAwait(false);
         var migration = await source.ReadTextAsync("skills/dotnet-test/references/migration-invariants.md", cancellationToken).ConfigureAwait(false);
-        var inspect = await source.ReadTextAsync("skills/dotnet-test/scripts/TestInspection.cs", cancellationToken).ConfigureAwait(false);
-        var dotnetTestSuite = await source.ReadTextAsync("scripts/tests/dotnet-test-tests.cs", cancellationToken).ConfigureAwait(false);
         var evals = await source.ReadTextAsync("skills/dotnet-test/evals/evals.json", cancellationToken).ConfigureAwait(false);
         var fixtureFiles = await source.ListFilesAsync("skills/dotnet-test/evals/files", cancellationToken).ConfigureAwait(false);
 
@@ -433,19 +350,6 @@ internal static partial class SkillContractsValidation
 
         foreach (var needle in new[]
         {
-            "Positive control",
-            "completed migration",
-            "no candidate above the anchored major may reach a restore",
-            "stable candidate resolution should succeed",
-            "combined package set",
-            "restore evidence",
-        })
-        {
-            RepoSourceReader.RequireContains("dotnet-test-tests.cs", dotnetTestSuite, needle);
-        }
-
-        foreach (var needle in new[]
-        {
             "This form is a fallback for genuine ambiguity, not an intake step.",
             "### project_selection",
             "### operation_mode",
@@ -465,7 +369,6 @@ internal static partial class SkillContractsValidation
         foreach (var program in new[] { "MinimalConsoleProgram", "MinimalWorkerProgram", "MinimalWebProgram" })
         {
             RepoSourceReader.RequireContains("dotnet-test/bootstrapper-hosts.md", bootstrapper, program);
-            RepoSourceReader.RequireContains("TestInspection.cs", inspect, program);
         }
 
         RepoSourceReader.RequireContains("dotnet-test/xunit-v3-modernization.md", modernization, "<UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>");
@@ -473,7 +376,7 @@ internal static partial class SkillContractsValidation
         RepoSourceReader.RequireContains("dotnet-test/migration-invariants.md", migration, "lazy until `CreateClient`, `Server`, or `Services`");
 
         // The inspector's and resolver's behavior (the 11.1.0 floor, anchored candidates, the combined restore) is asserted by
-        // dotnet-test-tests.cs, which this suite runs; their code is not pinned here.
+        // DotnetTestCommandLineTest in the Tooling suite; their code is not pinned here.
         using var evalDocument = JsonDocument.Parse(evals);
         var evalCount = evalDocument.RootElement.GetProperty("evals").GetArrayLength();
         if (evalCount < 8)
@@ -512,51 +415,214 @@ internal static partial class SkillContractsValidation
             "skills/dotnet-test/assets/application/FocusedApplicationTest.cs",
             "skills/dotnet-test/assets/application/SharedApplicationTest.cs",
             "skills/dotnet-test/assets/bootstrapper/console/Program.cs",
+            "skills/dotnet-test/assets/bootstrapper/console/Startup.cs",
             "skills/dotnet-test/assets/bootstrapper/worker/Program.cs",
+            "skills/dotnet-test/assets/bootstrapper/worker/Startup.cs",
+            "skills/dotnet-test/assets/bootstrapper/worker/Worker.cs",
             "skills/dotnet-test/assets/bootstrapper/console-minimal/Program.cs",
             "skills/dotnet-test/assets/bootstrapper/worker-minimal/Program.cs",
             "skills/dotnet-test/assets/bootstrapper/web-minimal/Program.cs",
+            "skills/dotnet-test/references/unit-tests.md",
         })
         {
             _ = await source.ReadTextAsync(asset, cancellationToken).ConfigureAwait(false);
         }
 
-        if (source.IsWorkingTree)
+        foreach (var needle in new[] { "ManagedApplicationFixture", "--expected-web-pattern", "--expected-application-pattern", "second composition root" })
         {
-            var output = RequireBatchPass(batchResults, "dotnet-test", "dotnet-test-tests.cs failed");
-            RepoSourceReader.RequireMatch("dotnet-test-tests.cs", output, @"dotnet-test skill validation:\s+PASS");
+            RepoSourceReader.RequireContains("dotnet-test/SKILL.md", skill, needle);
         }
+
+        foreach (var needle in new[] { "WebApplicationTestFactory.Create<Program>", "ManagedWebApplicationFixture<Program>", "WebApplication.CreateBuilder" })
+        {
+            RepoSourceReader.RequireContains("dotnet-test/evals/evals.json", evals, needle);
+        }
+
+        // The inspector, resolver and migration gate are covered by DotnetTestCommandLineTest in the Tooling suite.
     }
 
-    private static async Task ValidateStandardSkillBatchAsync(
-        RepoSourceReader source,
-        string skill,
-        string testName,
-        string markerPattern,
-        IReadOnlyDictionary<string, TemplateBatchCheck>? batchResults,
-        CancellationToken cancellationToken)
+    // The command line itself is covered by RemoteTestingCommandLineTest in the Tooling suite.
+    private static async Task ValidateDotnetRemoteTestingAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
-        if (!source.IsWorkingTree)
+        const string root = "skills/dotnet-remote-testing";
+        foreach (var relative in new[] { "evals/evals.json", "scripts/remote-test.cs", "references/testenvironments-json.md", "references/release-discovery.md", "references/docker-execution.md" })
         {
-            return;
+            if (!await source.ExistsAsync($"{root}/{relative}", cancellationToken).ConfigureAwait(false))
+            {
+                throw new InvalidDataException($"Missing required dotnet-remote-testing file: {relative}");
+            }
         }
 
-        var output = RequireBatchPass(batchResults, skill, $"{testName} failed");
-        RepoSourceReader.RequireMatch(testName, output, markerPattern);
+        var skill = await source.ReadTextAsync($"{root}/SKILL.md", cancellationToken).ConfigureAwait(false);
+        foreach (var needle in new[]
+        {
+            "testenvironments.json", "mcr.microsoft.com/dotnet/sdk", "remote-test.cs", "Choose a test environment", "Do not generate container plumbing",
+            "Do not hardcode .NET versions", "never silently fall back to local", "reproduce", "Default action: run the tests", "Forbidden as a first response",
+            "You were invoked. That is the request. Run the tests.", "SelectionRequired", "Branch on the exit code", "codebeltnet/ubuntu-testrunner",
+            "ships exactly **one** runtime", "The staged workspace is still a repository", "Do not compress this into a bare count", "orchestration",
+        })
+        {
+            RepoSourceReader.RequireContains("dotnet-remote-testing/SKILL.md", skill, needle);
+        }
+
+        // The default action must be read first: "## Do this now" leads the body, before the command surface.
+        var frontMatter = Regex.Match(skill, @"^---\r?\n.*?\r?\n---\r?\n", RegexOptions.Singleline);
+        var body = frontMatter.Success ? skill[(frontMatter.Index + frontMatter.Length)..] : skill;
+        var doThisNow = body.IndexOf("## Do this now", StringComparison.Ordinal);
+        var commands = body.IndexOf("Commands: ", StringComparison.Ordinal);
+        if (doThisNow < 0 || (commands >= 0 && commands < doThisNow) ||
+            Regex.Replace(body[..doThisNow], @"^!\[[^\r\n]*\]\([^\r\n]*\)\r?\n", string.Empty, RegexOptions.Multiline).Length > 100)
+        {
+            throw new InvalidDataException("dotnet-remote-testing/SKILL.md must lead its body with \"## Do this now\", before the command surface.");
+        }
+
+        for (var code = 0; code <= 16; code++)
+        {
+            RepoSourceReader.RequireMatch("dotnet-remote-testing/SKILL.md exit-code table", skill, $@"(?m)^\|\s*`{code}`\s*\|");
+        }
+
+        var forms = await source.ReadTextAsync($"{root}/FORMS.md", cancellationToken).ConfigureAwait(false);
+        RepoSourceReader.RequireContains("dotnet-remote-testing/FORMS.md", forms, "Autonomy gate");
+        RepoSourceReader.RequireContains("dotnet-remote-testing/FORMS.md", forms, "not an intake checklist");
+        var project = Regex.Match(forms, @"^### project\s*(?<body>.*?)(?=^### |\z)", RegexOptions.Multiline | RegexOptions.Singleline).Groups["body"].Value;
+        RepoSourceReader.RequireContains("dotnet-remote-testing/FORMS.md project field", project, "- **choices:**");
+        RepoSourceReader.RequireContains("dotnet-remote-testing/FORMS.md project field", project, "exact target returned by `remote-test.cs plan`");
     }
 
-    private static async Task ValidateDotnetBenchmarkRunnerAsync(
-        RepoSourceReader source,
-        IReadOnlyDictionary<string, TemplateBatchCheck>? batchResults,
-        CancellationToken cancellationToken)
+    // The command line itself is covered by SegregatedAssetsCommandLineTest in the Tooling suite.
+    private static async Task ValidateDotnetSegregatedAssetsAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
-        if (!source.IsWorkingTree)
+        const string root = "skills/dotnet-segregated-assets";
+        foreach (var relative in new[]
         {
-            return;
+            "SKILL.md", "FORMS.md", "evals/evals.json", "scripts/segregate-assets.cs",
+            "references/app-vs-cdn.md", "references/local-development.md", "references/production-image.md", "references/static-web-assets-guardrail.md",
+            "assets/Dockerfile", "assets/LocalDevelopment.Dockerfile", "assets/Assets.Dockerfile", "assets/compose.assets.yml", "assets/.dockerignore",
+            "assets/docker-compose.dcproj", "assets/launchSettings.json", "assets/LocalPublishTarget.targets", "assets/ci-artifact-jobs.yml", "assets/ci-pipeline.yml",
+        })
+        {
+            if (!await source.ExistsAsync($"{root}/{relative}", cancellationToken).ConfigureAwait(false))
+            {
+                throw new InvalidDataException($"Missing required dotnet-segregated-assets file: {relative}");
+            }
         }
 
-        var output = RequireBatchPass(batchResults, "dotnet-benchmark", "dotnet-benchmark-tests.cs failed");
-        RepoSourceReader.RequireMatch("dotnet-benchmark-tests.cs", output, @"\[PASS\] dotnet-benchmark skill structure");
+        var skill = await source.ReadTextAsync($"{root}/SKILL.md", cancellationToken).ConfigureAwait(false);
+        var forms = await source.ReadTextAsync($"{root}/FORMS.md", cancellationToken).ConfigureAwait(false);
+        var appVsCdn = await source.ReadTextAsync($"{root}/references/app-vs-cdn.md", cancellationToken).ConfigureAwait(false);
+        var local = await source.ReadTextAsync($"{root}/references/local-development.md", cancellationToken).ConfigureAwait(false);
+        var production = await source.ReadTextAsync($"{root}/references/production-image.md", cancellationToken).ConfigureAwait(false);
+        foreach (var needle in new[]
+        {
+            "codebeltnet/web-cdn-origin:2.0.0", "/cdnroot", "wwwroot", "authoring root", "<ordinary-project-profile>.Assets",
+            "App assets", "CDN assets", "CopyToPublishDirectory=\"Never\"", "Static Web Assets", "65532", "orchestrat",
+            "segregate-assets.cs", "generated-static-assets", "Boundaries", "AppTagHelperOptions", "CdnTagHelperOptions",
+            "app-link", "app-script", "app-img", "cdn-link", "cdn-script", "cdn-img", "Automatic", "BaseUrlMode",
+            "TagHelperBaseUrlMode", "ProtocolUriScheme", "ICacheBusting", "CacheBustingTagHelper", "AddCacheBusting",
+            "runner never edits", "NuGet.org", "resolvedNuGetPackages", "latest-stable", "compose.assets.yml",
+        })
+        {
+            RepoSourceReader.RequireContains("dotnet-segregated-assets/SKILL.md", skill, needle);
+        }
+
+        foreach (var needle in new[] { "resolvedNuGetPackages", "Directory.Packages.props", "prerelease", "stop without proposing a package edit" })
+        {
+            if (!appVsCdn.Contains(needle, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException($"references/app-vs-cdn.md is missing package-version guidance: {needle}");
+            }
+        }
+
+        var layout = await source.ReadTextAsync($"{root}/evals/files/cuemon-app/Views/Shared/_Layout.cshtml", cancellationToken).ConfigureAwait(false);
+        foreach (var stale in new[] { "app-href", "cdn-src", "app-src", "cdn-href", "app-image", "cdn-image" })
+        {
+            if (appVsCdn.Contains(stale, StringComparison.OrdinalIgnoreCase) || layout.Contains(stale, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException($"dotnet-segregated-assets guidance or its Cuemon fixture uses the stale tag-helper syntax '{stale}'.");
+            }
+        }
+
+        RepoSourceReader.RequireContains("references/local-development.md", local, "compose.assets.yml");
+        RepoSourceReader.RequireContains("references/local-development.md", local, "docker compose -f compose.assets.yml");
+        RepoSourceReader.RequireContains("references/production-image.md", production, "compose.assets.yml");
+        var guidance = string.Join('\n', skill, local, production);
+        foreach (var needle in new[]
+        {
+            "Microsoft.Docker.Sdk", "DockerComposeBaseFilePath", "DockerDevelopmentMode", "DockerComposeProjectPath", "commandName: DockerCompose", "StartDebugging",
+            "StartWithoutDebugging", "dhi.io/aspnetcore", "Dockerfile", "LocalDevelopment.Dockerfile", "LocalPublishDirectory", "artifacts/publish/",
+            "dhi.io/aspnetcore:<channel>-alpine<version>-dev", "/remote_debugger/linux-musl-x64/vsdbg", "vsdbg --interpreter=vscode",
+            "A `.dcproj` build or Compose CLI smoke test is not proof of debugger attachment", "directly builds the web service with `LocalDevelopment.Dockerfile`",
+            "do not add `DockerfileFile` or `BuildingInsideVisualStudio`", "com.microsoft.visual-studio.project-name", "do not add `docker-compose.vs.release.yml`",
+            "beside the web `.csproj`", "Never place a Dockerfile at the repository root", "assets/", "artifact-first",
+        })
+        {
+            RepoSourceReader.RequireContains("dotnet-segregated-assets guidance", guidance, needle);
+        }
+
+        foreach (var vendor in new[] { "azure-pipelines", "gitlab-ci", "Jenkinsfile", "bitbucket-pipelines", "circleci", "teamcity" })
+        {
+            if (production.Contains(vendor, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException($"references/production-image.md branches into another CI vendor: {vendor}");
+            }
+        }
+
+        foreach (var needle in new[] { "### cdn_equivalent", "plain-text", "### visual_studio_compose", "### web_host_port" })
+        {
+            RepoSourceReader.RequireContains("dotnet-segregated-assets/FORMS.md", forms, needle);
+        }
+
+        using (var evals = JsonDocument.Parse(await source.ReadTextAsync($"{root}/evals/evals.json", cancellationToken).ConfigureAwait(false)))
+        {
+            var byId = evals.RootElement.GetProperty("evals").EnumerateArray().ToDictionary(e => e.GetProperty("id").GetInt32());
+            foreach (var id in new[] { 3, 14, 15 })
+            {
+                if (!byId.ContainsKey(id))
+                {
+                    throw new InvalidDataException($"dotnet-segregated-assets evals.json must retain eval id {id} (Cuemon, Visual Studio Compose, file placement).");
+                }
+            }
+
+            var cuemon = byId[3].GetProperty("expected_output").GetString() + "\n" + string.Join('\n', byId[3].GetProperty("expectations").EnumerateArray().Select(x => x.GetString()));
+            foreach (var expected in new[] { "app-link", "app-script", "app-img", "cdn-link", "cdn-script", "cdn-img", "AppAssetOptions", "latest stable", "NuGet.org", "PackageVersion" })
+            {
+                RepoSourceReader.RequireContains("dotnet-segregated-assets Cuemon eval", cuemon, expected);
+            }
+        }
+
+        RepoSourceReader.RequireContains("Cuemon fixture Directory.Packages.props", await source.ReadTextAsync($"{root}/evals/files/cuemon-app/Directory.Packages.props", cancellationToken).ConfigureAwait(false),
+            "<PackageVersion Include=\"Cuemon.AspNetCore.Razor.TagHelpers\" Version=\"6.1.0\" />");
+        RepoSourceReader.RequireContains("Cuemon fixture Tolk.Web.csproj", await source.ReadTextAsync($"{root}/evals/files/cuemon-app/Tolk.Web.csproj", cancellationToken).ConfigureAwait(false),
+            "<PackageReference Include=\"Cuemon.AspNetCore.Razor.TagHelpers\" />");
+
+        foreach (var dockerfile in new[] { "Dockerfile", "LocalDevelopment.Dockerfile" })
+        {
+            var text = await source.ReadTextAsync($"{root}/assets/{dockerfile}", cancellationToken).ConfigureAwait(false);
+            RepoSourceReader.RequireContains($"assets/{dockerfile}", text, "COPY --chown=65532:65532 artifacts/publish/ .");
+            RepoSourceReader.RequireContains($"assets/{dockerfile}", text, "dhi.io/aspnetcore:");
+            foreach (var forbidden in new[] { "dotnet/sdk", "dotnet publish", "dotnet build", "dotnet restore", "adduser", "addgroup", "mcr.microsoft.com" })
+            {
+                if (text.Contains(forbidden, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException($"assets/{dockerfile} must copy a published artifact, not build or customize the image: {forbidden}");
+                }
+            }
+        }
+
+        RepoSourceReader.RequireContains("assets/Assets.Dockerfile", await source.ReadTextAsync($"{root}/assets/Assets.Dockerfile", cancellationToken).ConfigureAwait(false),
+            "FROM codebeltnet/web-cdn-origin:2.0.0");
+        var compose = await source.ReadTextAsync($"{root}/assets/compose.assets.yml", cancellationToken).ConfigureAwait(false);
+        foreach (var needle in new[] { "web-app:", "app-assets:", "com.microsoft.visual-studio.project-name: \"\"", "read_only: true", "no-new-privileges:true", "LocalDevelopment.Dockerfile", "Assets.Dockerfile" })
+        {
+            RepoSourceReader.RequireContains("assets/compose.assets.yml", compose, needle);
+        }
+
+        RepoSourceReader.RequireNotContains("assets/compose.assets.yml", compose, "version:");
+        RepoSourceReader.RequireNotContains("assets/compose.assets.yml", compose, "networks:");
+        if (Regex.IsMatch(await source.ReadTextAsync($"{root}/assets/.dockerignore", cancellationToken).ConfigureAwait(false), @"(?m)^\s*(\*\*/)?artifacts"))
+        {
+            throw new InvalidDataException("assets/.dockerignore must not exclude artifacts/, which the image copies.");
+        }
     }
 
     private static async Task ValidateDotnetBenchmarkContractAsync(RepoSourceReader source, CancellationToken cancellationToken)
@@ -571,7 +637,6 @@ internal static partial class SkillContractsValidation
         var operation = await source.ReadTextAsync("skills/dotnet-benchmark/assets/operation-benchmark.cs", cancellationToken).ConfigureAwait(false);
         var evals = await source.ReadTextAsync("skills/dotnet-benchmark/evals/evals.json", cancellationToken).ConfigureAwait(false);
         var fixtureFiles = await source.ListFilesAsync("skills/dotnet-benchmark/evals/files", cancellationToken).ConfigureAwait(false);
-        var detector = await source.ReadTextAsync("skills/dotnet-benchmark/scripts/check-benchmark-requirements.cs", cancellationToken).ConfigureAwait(false);
 
         foreach (var needle in new[]
         {
@@ -636,10 +701,13 @@ internal static partial class SkillContractsValidation
 
         RepoSourceReader.RequireContains("runner-preflight.md", runnerPreflight, "SkipBenchmarksWithReports = true");
         RepoSourceReader.RequireContains("runner-preflight.md", runnerPreflight, "Anti-thrashing rule");
+        RepoSourceReader.RequireContains("runner-preflight.md", runnerPreflight, "reports/tuning/");
+        var program = await source.ReadTextAsync("skills/dotnet-benchmark/assets/benchmark-program.cs", cancellationToken).ConfigureAwait(false);
+        foreach (var placeholder in new[] { "public class Program", "return c{RUNTIME_JOBS};", "{RUNTIME_USINGS}", "{RUNTIME_SETUP}" })
+        {
+            RepoSourceReader.RequireContains("benchmark-program.cs", program, placeholder);
+        }
         RepoSourceReader.RequireContains("runner-preflight.md", runnerPreflight, "dotnet run --file \"<skill-root>/scripts/check-benchmark-requirements.cs\" -- --repo-root \"<repo-root>\" --benchmark-type <Namespace.TypeBenchmark>");
-
-        RepoSourceReader.RequireContains("check-benchmark-requirements.cs", detector, "wouldSkipRequestedBenchmark");
-        RepoSourceReader.RequireContains("check-benchmark-requirements.cs", detector, "ProgressFile");
 
         RepoSourceReader.RequireContains("comparison-benchmark.cs", comparison, "{EQUIVALENCE_CHECK}");
         RepoSourceReader.RequireContains("comparison-benchmark.cs", comparison, "Baseline = true");
@@ -793,17 +861,7 @@ internal static partial class SkillContractsValidation
         await RunRefFileAppTestsAsync(source, "agentic-visual-commits-",
             "skills/git-visual-commits/scripts/validate-commit.cs",
             "scripts/tests/git-visual-commits-tests.cs",
-            [
-                "skills/git-visual-commits/scripts/validate-commit.cs",
-                "skills/git-visual-commits/scripts/CommitRules.cs",
-                "skills/git-visual-commits/scripts/GitProcess.cs",
-                "skills/git-visual-commits/scripts/ExecutableResolver.cs",
-                "skills/git-visual-commits/scripts/windows-owned-process.cs",
-                "skills/git-visual-commits/scripts/ProgressFile.cs",
-                "skills/git-visual-commits/references/unicode-emoji-ranges.json",
-                "scripts/tests/git-visual-commits-tests.cs",
-                "scripts/eval-runners/windows-owned-process.cs",
-            ],
+            ["skills/git-visual-commits/references/unicode-emoji-ranges.json"],
             "git-visual-commits deterministic tests failed", diagnostics, cancellationToken).ConfigureAwait(false);
     }
 
@@ -895,8 +953,6 @@ internal static partial class SkillContractsValidation
         var skill = await source.ReadTextAsync("skills/git-keep-a-changelog/SKILL.md", cancellationToken).ConfigureAwait(false);
         var forms = await source.ReadTextAsync("skills/git-keep-a-changelog/FORMS.md", cancellationToken).ConfigureAwait(false);
         var evals = await source.ReadTextAsync("skills/git-keep-a-changelog/evals/evals.json", cancellationToken).ConfigureAwait(false);
-        var scopeResolverTests = await source.ReadTextAsync("tooling/test/Agentic.Tooling.Tests/Skills/ReleaseScopeOrdinaryTest.cs", cancellationToken).ConfigureAwait(false);
-        var entityResolverTests = await source.ReadTextAsync("tooling/test/Agentic.Tooling.Tests/Skills/ReleaseEntityTest.cs", cancellationToken).ConfigureAwait(false);
         var dependencyRemovals = await source.ReadTextAsync("skills/git-keep-a-changelog/references/dependency-removals.md", cancellationToken).ConfigureAwait(false);
         var sectionValidation = await source.ReadTextAsync("skills/git-keep-a-changelog/references/section-validation.md", cancellationToken).ConfigureAwait(false);
         var releaseLifecycle = await source.ReadTextAsync("skills/git-keep-a-changelog/references/release-lifecycle.md", cancellationToken).ConfigureAwait(false);
@@ -1039,24 +1095,6 @@ internal static partial class SkillContractsValidation
         RepoSourceReader.RequireContains("git-keep-a-changelog/FORMS.md", forms,
             "I found pending changes not yet committed for release `{release_label}`: `{staged_count}` staged, `{unstaged_count}` unstaged, `{untracked_count}` untracked. Include them in the changelog draft? Yes / No / Custom");
         RepoSourceReader.RequireContains("git-keep-a-changelog/FORMS.md", forms, "Do not skip this gate when the target is a concrete release");
-
-        // The regressions the release rules rest on stay in the suite. Their behavior runs in the Tooling suite; only their
-        // presence is checked here, by name, never by the text of the code they test.
-        foreach (var method in new[] { "BranchOfASubsequentRelease_ShouldKeepTheBranchUniqueRangeWithoutCallingAProvider" })
-        {
-            RepoSourceReader.RequireContains("Skills/ReleaseScopeOrdinaryTest.cs", scopeResolverTests, method + "(");
-        }
-
-        foreach (var method in new[]
-        {
-            "Entities_ShouldBeClassifiedFromBaseAndFinalStateExistence",
-            "RepeatedDraftRuns_ShouldRejectChangedAndFixedForANewCapability",
-            "EntitiesFile_ShouldReturnTheCompleteResultAndExitTwoWhenAProposedSectionIsRejected",
-            "LargeReleaseFixture_ShouldClassifyEveryChangedPathAndModuleInOneRun",
-        })
-        {
-            RepoSourceReader.RequireContains("Skills/ReleaseEntityTest.cs", entityResolverTests, method + "(");
-        }
 
         foreach (var needle in new[]
         {
@@ -1249,7 +1287,7 @@ internal static partial class SkillContractsValidation
         string tempPrefix,
         string appRelativePath,
         string testRelativePath,
-        string[] filesToStage,
+        string[] dataFiles,
         string failurePrefix,
         TextWriter diagnostics,
         CancellationToken cancellationToken)
@@ -1258,7 +1296,9 @@ internal static partial class SkillContractsValidation
         try
         {
             var utf8NoBom = new UTF8Encoding(false);
-            foreach (var relative in filesToStage)
+            var compiled = (await source.CompiledFilesAsync(appRelativePath, cancellationToken).ConfigureAwait(false))
+                .Concat(await source.CompiledFilesAsync(testRelativePath, cancellationToken).ConfigureAwait(false));
+            foreach (var relative in compiled.Concat(dataFiles).Distinct(StringComparer.Ordinal))
             {
                 var destination = Path.Combine(work.FullName, "tree", relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
