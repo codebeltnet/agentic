@@ -248,8 +248,28 @@ These standards apply to every first-party executable in this repository and in 
 - First-party executable automation is implemented in C# on .NET. Do not add new PowerShell or Python implementations; the existing ones are being migrated.
 - Distributed skill tools are single file-based apps inside the skill (`dotnet run --file`), so every skill stays self-contained. Repository infrastructure lives in the `tooling/` solution, with central package management and the Codebelt test conventions. Its `Directory.Build.props`, `Directory.Packages.props` and `global.json` stay inside `tooling/`, because root-level MSBuild files would become ambient configuration for every skill app and eval fixture.
 - Agentic's own tools target .NET 10 (LTS) and roll forward to newer major runtimes, so that a machine with only .NET 11 (STS) can run them: file-based apps declare `#:property TargetFramework=net10.0` together with `#:property RollForward=Major`, and `tooling/Directory.Build.props` sets `RollForward`. This governs Agentic's tooling only; it never narrows the target frameworks of projects that skills create or modify.
-- Code that several skills need is vendored into each of them from one canonical source and checked for drift deterministically. Reuse the established process and ownership code, and consolidate only responsibilities that more than one tool demonstrably needs; do not build a generic framework ahead of its consumers.
+- Code that several skills need follows [DRY by design](#dry-by-design).
 - Exceptions are explicit and recorded: unmodified third-party code such as Anthropic's `skill-creator` and its runtime dependencies, browser-native JavaScript, minimal platform-required command sequences and declarative configuration, and historical evaluation packages, which keep the toolchain they were prepared with.
+
+### DRY by design
+
+DRY by design is a permanent engineering requirement, alongside SOLID, the Framework Design Guidelines, Performance by Design, Observable by Default and Fast Tests by Design. Each shared responsibility has one authoritative implementation. Duplicated knowledge is a defect, and moving a responsibility to C# never means writing it a second time.
+
+- **Inspect before adding.** Before you write a process runner, progress reporter, argument parser, path-containment or private-cache check, atomic write, test fixture or test driver, find the existing implementation and use it. Prefer the BCL and established Codebelt packages to first-party code.
+- **The shared implementations.**
+  - Skill tools: `ProgressWriter` and `ProgressFile` cover progress, heartbeats, snapshots, terminal states and the `--progress-file` rule. `CommandArguments` is the command-line grammar. `GitProcess` handles child processes, output capture, timeouts and descendants. `windows-owned-process.cs` owns process trees on Windows. `ExecutableResolver` and `PrivateCacheDirectory` complete the set.
+  - Repository tooling: `ChildProcess`, `FileBasedAppBuild` and `run-parallel`.
+  - Tests: `BuiltSkillApp`, `SkillScript`, `FeedServer`, `TempDirectory` and the `agentic-fake-process` executable.
+- **Vendored, not copied.** A distributed skill stays self-contained, so code that several skills need is vendored into each of them from one canonical source. The source is registered in `VendoredSourceValidation` and checked for drift deterministically. Edit the canonical file and propagate it; never edit a copy.
+- **Consolidate what is shared, nothing more.**
+  - Consolidate only a responsibility that more than one tool demonstrably needs.
+  - Keep a rule that only one skill needs, such as an extra protected path or an exit code, beside the shared call. Do not widen the shared API for a single consumer.
+  - Do not build a universal abstraction over unrelated responsibilities, or a framework ahead of its consumers.
+  - Add a dependency only with concrete justification. Prefer subtraction to addition.
+- **Verify behavior, not text.**
+  - Tests and validators assert what a tool does and what a deliverable contains. They never pin implementation text, wiring that the build already proves, or the presence of a test file.
+  - A skill's documentation contracts live in `SkillContractsValidation`, its command-line behavior in xUnit tests, and its metadata in `validate-metadata`. A check belongs in exactly one of them.
+- **Justified duplication is recorded.** Keep duplication only for a concrete reason, stated where it lives. For example, a regression driver stays a file-based app so that validating a ref runs that ref's own driver against that ref's tool.
 
 ### Local Shell Execution
 
