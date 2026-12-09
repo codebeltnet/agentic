@@ -151,6 +151,7 @@ Before declaring work complete, verify as applicable:
 - documentation matches the implementation;
 - no unapproved documentation hierarchy or temporary engineering artifact entered source control;
 - security implications are addressed;
+- automation leaves persistent host environment variables and host-wide configuration unchanged, unless that change is the intended, authorized outcome;
 - performance claims are measured, not asserted;
 - naming is coherent;
 - validation results are reported honestly (nothing claimed that was not run);
