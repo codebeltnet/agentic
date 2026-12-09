@@ -165,10 +165,6 @@ internal static partial class AgentSmithValidation
         var agentic = await source.ReadTextAsync($"{SkillPath}/references/agentic-engineering.md", cancellationToken).ConfigureAwait(false);
         var evals = await source.ReadTextAsync($"{SkillPath}/evals/evals.json", cancellationToken).ConfigureAwait(false);
         var repair = await source.ReadTextAsync(RepairRelative, cancellationToken).ConfigureAwait(false);
-        var repairProgress = await source.ReadTextAsync($"{SkillPath}/scripts/ProgressFile.cs", cancellationToken).ConfigureAwait(false);
-        var canonicalProgress = await source.ReadTextAsync("tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs", cancellationToken).ConfigureAwait(false);
-        RepoSourceReader.RequireNormalizedEqual(canonicalProgress, repairProgress,
-            "agent-smith/scripts/ProgressFile.cs drifted from tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs.");
         var repairTests = await source.ReadTextAsync(RegressionRelative, cancellationToken).ConfigureAwait(false);
 
         Require("SKILL.md", skill, "read `references/skill-authoring.md` before recommending changes or editing");

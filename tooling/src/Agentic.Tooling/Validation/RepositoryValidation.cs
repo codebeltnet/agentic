@@ -101,15 +101,6 @@ internal static class RepositoryValidation
                         throw new InvalidDataException($"First-party tooling must use C#: {string.Join(", ", violations)}");
                     }
                 }).ConfigureAwait(false);
-                await CheckAsync("The package runner progress helpers match their canonical sources", () =>
-                {
-                    foreach (var name in new[] { "ProgressFile.cs", "ProgressWriter.cs" })
-                    {
-                        CheckCopy(root, $"tooling/src/Agentic.Tooling/Diagnostics/{name}", $"scripts/eval-runners/{name}");
-                    }
-
-                    return Task.CompletedTask;
-                }).ConfigureAwait(false);
                 await CheckAsync(".NET tooling and skill characterization tests pass",
                     () => RunTestsAsync(root, "Agentic.Tooling.Tests", diagnostics, BuildTimeout, cancellationToken)).ConfigureAwait(false);
             }
@@ -179,14 +170,6 @@ internal static class RepositoryValidation
         string AtRoot(string relative) => Path.Combine(root, relative);
         var scripts = $"{WorktreesSkill}/scripts";
         var fixture = $"{WorktreesSkill}/evals/files/coordination/runtime";
-        CheckCopy(root, "scripts/eval-runners/windows-owned-process.cs", scripts + "/windows-owned-process.cs");
-        CheckCopy(root, "tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs", scripts + "/ExecutableResolver.cs");
-        CheckCopy(root, "tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs", scripts + "/ProgressFile.cs");
-        foreach (var name in new[] { "GitProcess.cs", "ExecutableResolver.cs", "windows-owned-process.cs" })
-        {
-            CheckCopy(root, $"{scripts}/{name}", $"{fixture}/{name}");
-        }
-
         foreach (var name in new[] { "WorktreeStateFixture", "WorktreeStateDeliveryTest", "WorktreeStateSafetyTest" })
         {
             var path = AtRoot($"tooling/test/Agentic.Tooling.Tests/Skills/{name}.cs");
@@ -219,10 +202,6 @@ internal static class RepositoryValidation
             RequireText(skill + "/SKILL.md", $"scripts/git-remote-pr.cs -- {verb} ");
         }
 
-        CheckCopy(root, "scripts/eval-runners/windows-owned-process.cs", skill + "/scripts/windows-owned-process.cs");
-        CheckCopy(root, "tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs", skill + "/scripts/ExecutableResolver.cs");
-        CheckCopy(root, "tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs", skill + "/scripts/ProgressFile.cs");
-        CheckCopy(root, WorktreesSkill + "/scripts/GitProcess.cs", skill + "/scripts/GitProcess.cs");
         var project = XDocument.Load(Path.Combine(root, tests, "Agentic.Tooling.Tests.csproj"));
         if (!References("Compile", "/skills/git-remote-pr/scripts/PullRequestRules.cs") ||
             !References("ProjectReference", "/Agentic.Tooling.FakeGitHub.csproj"))
@@ -251,15 +230,6 @@ internal static class RepositoryValidation
         }
     }
 
-    private static void CheckCopy(string root, string source, string destination)
-    {
-        var original = File.ReadAllText(Path.Combine(root, source)).ReplaceLineEndings("\n");
-        var copy = File.ReadAllText(Path.Combine(root, destination)).ReplaceLineEndings("\n");
-        if (original != copy)
-        {
-            throw new InvalidDataException($"'{destination}' drifted from '{source}'.");
-        }
-    }
 
     internal static IReadOnlyDictionary<string, string> CreateIsolatedDotNetEnvironment(string cliHome)
     {

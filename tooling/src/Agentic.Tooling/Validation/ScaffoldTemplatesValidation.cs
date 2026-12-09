@@ -426,18 +426,6 @@ internal static partial class ScaffoldTemplatesValidation
             RepoSourceReader.RequireContains("resolve-package-versions.cs", resolver, needle);
         }
 
-        var canonicalProgress = await source.ReadTextAsync("tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs", cancellationToken).ConfigureAwait(false);
-        foreach (var skill in new[] { "dotnet-new-app-slnx", "dotnet-new-lib-slnx" })
-        {
-            var bundled = await source.ReadTextAsync($"skills/{skill}/scripts/ProgressFile.cs", cancellationToken).ConfigureAwait(false);
-            RepoSourceReader.RequireNormalizedEqual(canonicalProgress, bundled,
-                $"{skill}/scripts/ProgressFile.cs drifted from tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs.");
-        }
-
-        var appRestore = await source.ReadTextAsync("skills/dotnet-new-app-slnx/scripts/restore-missing-shared-assets.cs", cancellationToken).ConfigureAwait(false);
-        var libRestore = await source.ReadTextAsync("skills/dotnet-new-lib-slnx/scripts/restore-missing-shared-assets.cs", cancellationToken).ConfigureAwait(false);
-        RepoSourceReader.RequireNormalizedEqual(appRestore, libRestore,
-            "dotnet-new-lib-slnx/scripts/restore-missing-shared-assets.cs drifted from dotnet-new-app-slnx/scripts/restore-missing-shared-assets.cs.");
     }
 
     private static async Task ValidateAppScaffoldFilesAsync(RepoSourceReader source, CancellationToken cancellationToken)

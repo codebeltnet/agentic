@@ -11,14 +11,6 @@ namespace Agentic.Tooling.Validation;
 /// </summary>
 internal static partial class SkillContractsValidation
 {
-    private static readonly (string Canonical, string Name)[] StandardBundledRuntime =
-    [
-        ("scripts/eval-runners/windows-owned-process.cs", "windows-owned-process.cs"),
-        ("tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs", "ExecutableResolver.cs"),
-        ("tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs", "ProgressFile.cs"),
-        ("skills/git-worktree-merge/scripts/GitProcess.cs", "GitProcess.cs"),
-    ];
-
     public static async Task RegisterPreScaffoldAsync(
         RepoSourceReader source,
         IReadOnlyDictionary<string, TemplateBatchCheck>? batchResults,
@@ -58,34 +50,8 @@ internal static partial class SkillContractsValidation
         await checkAsync("dotnet-segregated-assets skill validator and regression tests pass",
             () => ValidateStandardSkillBatchAsync(source, "dotnet-segregated-assets", "dotnet-segregated-assets-tests.cs",
                 @"dotnet-segregated-assets skill validation:\s+PASS", batchResults, cancellationToken)).ConfigureAwait(false);
-        await checkAsync("git-repo-digest vendored runtime helpers stay in sync",
-            () => VerifyBundledRuntimeAsync(source, "git-repo-digest", StandardBundledRuntime, cancellationToken)).ConfigureAwait(false);
-        await checkAsync("dotnet-docfx-digest vendored runtime helpers stay in sync",
-            () => VerifyBundledRuntimeAsync(source, "dotnet-docfx-digest",
-            [
-                ("scripts/eval-runners/windows-owned-process.cs", "windows-owned-process.cs"),
-                ("tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs", "ExecutableResolver.cs"),
-                ("tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs", "ProgressFile.cs"),
-                ("tooling/src/Agentic.Tooling/Execution/PrivateCacheDirectory.cs", "PrivateCacheDirectory.cs"),
-            ], cancellationToken)).ConfigureAwait(false);
-        await checkAsync("eval-runners vendored runtime helpers stay in sync",
-            async () =>
-            {
-                foreach (var (canonical, name) in new[]
-                         {
-                             ("tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs", "ExecutableResolver.cs"),
-                             ("tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs", "ProgressFile.cs"),
-                             ("tooling/src/Agentic.Tooling/Execution/PrivateCacheDirectory.cs", "PrivateCacheDirectory.cs"),
-                         })
-                {
-                    var expected = (await source.ReadTextAsync(canonical, cancellationToken).ConfigureAwait(false)).Replace("\r\n", "\n", StringComparison.Ordinal);
-                    var actual = (await source.ReadTextAsync($"scripts/eval-runners/{name}", cancellationToken).ConfigureAwait(false)).Replace("\r\n", "\n", StringComparison.Ordinal);
-                    if (!string.Equals(expected, actual, StringComparison.Ordinal))
-                    {
-                        throw new InvalidOperationException($"scripts/eval-runners/{name} drifted from canonical {canonical}.");
-                    }
-                }
-            }).ConfigureAwait(false);
+        await checkAsync("Every vendored helper copy matches its canonical source",
+            () => VendoredSourceValidation.VerifyAsync(source, cancellationToken)).ConfigureAwait(false);
         await checkAsync("dotnet-benchmark skill validator and .NET harness detector pass",
             () => ValidateDotnetBenchmarkRunnerAsync(source, batchResults, cancellationToken)).ConfigureAwait(false);
         await checkAsync("dotnet-benchmark enforces valid, proportionate experiments and preserves honest comparison semantics",
@@ -329,12 +295,6 @@ internal static partial class SkillContractsValidation
             }
         }
 
-        await VerifyBundledRuntimeAsync(source, "dotnet-csrun",
-        [
-            .. StandardBundledRuntime,
-            ("tooling/src/Agentic.Tooling/Execution/PrivateCacheDirectory.cs", "PrivateCacheDirectory.cs"),
-        ], cancellationToken).ConfigureAwait(false);
-
         var sampleTools = await source.ReadTextAsync("skills/dotnet-csrun/scripts/sample-tools.cs", cancellationToken).ConfigureAwait(false);
         var testProject = XDocument.Parse(await source.ReadTextAsync("tooling/test/Agentic.Tooling.Tests/Agentic.Tooling.Tests.csproj", cancellationToken).ConfigureAwait(false));
         var compiles = testProject.Descendants("Compile")
@@ -370,14 +330,6 @@ internal static partial class SkillContractsValidation
         RepoSourceReader.RequireContains("git-remote-release/SKILL.md", skill, "dotnet run --file <skill-directory>/scripts/collect-release-evidence.cs -- collect <owner/repo> <previous-ref> <current-ref>");
         RepoSourceReader.RequireContains("git-remote-release/SKILL.md", skill, "dotnet run --file <skill-directory>/scripts/collect-release-evidence.cs -- verify");
 
-        await VerifyBundledRuntimeAsync(source, "git-remote-release",
-        [
-            ("skills/git-remote-pr/scripts/windows-owned-process.cs", "windows-owned-process.cs"),
-            ("skills/git-remote-pr/scripts/ExecutableResolver.cs", "ExecutableResolver.cs"),
-            ("skills/git-remote-pr/scripts/GitProcess.cs", "GitProcess.cs"),
-            ("tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs", "ProgressFile.cs"),
-        ], cancellationToken).ConfigureAwait(false);
-
         if (source.IsWorkingTree)
         {
             RequireBatchPass(batchResults, "git-remote-release", "Release evidence regression checks failed");
@@ -405,10 +357,6 @@ internal static partial class SkillContractsValidation
         var skill = await source.ReadTextAsync("skills/dotnet-nuget-update/SKILL.md", cancellationToken).ConfigureAwait(false);
         RepoSourceReader.RequireContains("dotnet-nuget-update/SKILL.md", skill, "dotnet run --file \"<skill-root>/scripts/nuget-update.cs\" -- audit \"<repo-root>\"");
         RepoSourceReader.RequireNotContains("dotnet-nuget-update/SKILL.md", skill, ".ps1");
-        var canonical = await source.ReadTextAsync("tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs", cancellationToken).ConfigureAwait(false);
-        var bundled = await source.ReadTextAsync("skills/dotnet-nuget-update/scripts/ProgressFile.cs", cancellationToken).ConfigureAwait(false);
-        RepoSourceReader.RequireNormalizedEqual(canonical, bundled,
-            "dotnet-nuget-update/scripts/ProgressFile.cs drifted from tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs.");
     }
 
     private static async Task ValidateDotnetNuGetUpdateWiringAsync(RepoSourceReader source, CancellationToken cancellationToken)
@@ -602,7 +550,6 @@ internal static partial class SkillContractsValidation
             _ = await source.ReadTextAsync(asset, cancellationToken).ConfigureAwait(false);
         }
 
-        await VerifyBundledRuntimeAsync(source, "dotnet-test", StandardBundledRuntime, cancellationToken).ConfigureAwait(false);
         if (source.IsWorkingTree)
         {
             var output = RequireBatchPass(batchResults, "dotnet-test", "dotnet-test-tests.cs failed");
@@ -618,7 +565,6 @@ internal static partial class SkillContractsValidation
         IReadOnlyDictionary<string, TemplateBatchCheck>? batchResults,
         CancellationToken cancellationToken)
     {
-        await VerifyBundledRuntimeAsync(source, skill, StandardBundledRuntime, cancellationToken).ConfigureAwait(false);
         if (!source.IsWorkingTree)
         {
             return;
@@ -638,7 +584,6 @@ internal static partial class SkillContractsValidation
             return;
         }
 
-        await VerifyBundledRuntimeAsync(source, "dotnet-benchmark", StandardBundledRuntime, cancellationToken).ConfigureAwait(false);
         var output = RequireBatchPass(batchResults, "dotnet-benchmark", "dotnet-benchmark-tests.cs failed");
         RepoSourceReader.RequireMatch("dotnet-benchmark-tests.cs", output, @"\[PASS\] dotnet-benchmark skill structure");
     }
@@ -868,14 +813,6 @@ internal static partial class SkillContractsValidation
         TextWriter diagnostics,
         CancellationToken cancellationToken)
     {
-        await VerifyBundledRuntimeAsync(source, "git-visual-commits",
-        [
-            ("skills/git-remote-pr/scripts/windows-owned-process.cs", "windows-owned-process.cs"),
-            ("skills/git-remote-pr/scripts/ExecutableResolver.cs", "ExecutableResolver.cs"),
-            ("skills/git-remote-pr/scripts/GitProcess.cs", "GitProcess.cs"),
-            ("tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs", "ProgressFile.cs"),
-        ], cancellationToken).ConfigureAwait(false);
-
         if (source.IsWorkingTree)
         {
             RequireBatchPass(batchResults, "git-visual-commits", "git-visual-commits deterministic tests failed");
@@ -1142,8 +1079,6 @@ internal static partial class SkillContractsValidation
         RepoSourceReader.RequireContains("git-keep-a-changelog/scripts/resolve-release-scope.cs", scopeResolverApp, "diffRange = $\"{mergeBase}..{headCommit}\"");
         RepoSourceReader.RequireContains("git-keep-a-changelog/scripts/resolve-release-scope.cs", scopeResolverApp, "BaseHistoryBleed: scopeStatus == \"blocked\" ? null : false");
 
-        await VerifyBundledRuntimeAsync(source, "git-keep-a-changelog", StandardBundledRuntime, cancellationToken).ConfigureAwait(false);
-
         RepoSourceReader.RequireContains("Skills/ReleaseScopeOrdinaryTest.cs", scopeResolverTests, "BranchOfASubsequentRelease_ShouldKeepTheBranchUniqueRangeWithoutCallingAProvider");
         RepoSourceReader.RequireContains("Skills/ReleaseScopeOrdinaryTest.cs", scopeResolverTests, "// The class comes from the version step after the tagged 1.0.0, not from what the branch changed.");
         RepoSourceReader.RequireContains("Skills/ReleaseEntityTest.cs", entityResolverTests, "await AssertSectionAsync(repository, \"skills/dotnet-test\", \"Fixed\", allowed: false);");
@@ -1318,20 +1253,6 @@ internal static partial class SkillContractsValidation
         })
         {
             RepoSourceReader.RequireContains("README.md", readme, needle);
-        }
-    }
-
-    private static async Task VerifyBundledRuntimeAsync(
-        RepoSourceReader source,
-        string skill,
-        (string Canonical, string Name)[] pairs,
-        CancellationToken cancellationToken)
-    {
-        foreach (var (canonicalPath, name) in pairs)
-        {
-            var canonical = await source.ReadTextAsync(canonicalPath, cancellationToken).ConfigureAwait(false);
-            var bundled = await source.ReadTextAsync($"skills/{skill}/scripts/{name}", cancellationToken).ConfigureAwait(false);
-            RepoSourceReader.RequireNormalizedEqual(canonical, bundled, $"{skill}/scripts/{name} drifted from {canonicalPath}.");
         }
     }
 
