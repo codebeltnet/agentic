@@ -137,7 +137,7 @@ public sealed class CommandProgressTest(ITestOutputHelper output) : Test(output)
         var result = await SkillScript.RunAsync("dotnet", arguments, temp.Path, null, TestContext.Current.CancellationToken);
 
         Assert.NotEqual(0, result.ExitCode);
-        Assert.Contains("where " + command + " writes its output", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("overlaps the " + command + " output", result.Stderr, StringComparison.Ordinal);
         Assert.False(File.Exists(progress), "A progress snapshot was written inside the command output.");
         Assert.False(Directory.Exists(Path.GetDirectoryName(progress)), "The progress file created a directory inside the command output.");
     }

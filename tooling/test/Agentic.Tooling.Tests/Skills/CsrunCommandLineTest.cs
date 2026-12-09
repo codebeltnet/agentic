@@ -131,7 +131,7 @@ public class CsrunCommandLineTest : Test
             Assert.Equal("StaleCacheFallback", stale.RootElement.GetProperty("Source").GetString());
         }
 
-        Assert.Contains("[WARNING]", fallback.Stderr, StringComparison.Ordinal);
+        Assert.Contains("[WARN]", fallback.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("[START]", fallback.Stderr, StringComparison.Ordinal);
     }
 

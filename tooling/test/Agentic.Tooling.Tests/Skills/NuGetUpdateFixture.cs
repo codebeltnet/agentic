@@ -112,7 +112,10 @@ internal sealed class NuGetUpdateFixture : IDisposable
                 {
                     var updated = DateTime.Parse((string)snapshot["updatedUtc"]!, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind);
                     readingSince ??= updated;
-                    if ((string?)snapshot["lastEvent"] == "heartbeat" && updated - readingSince >= TimeSpan.FromSeconds(1))
+                    // A heartbeat refreshes the snapshot and names the active work "still ...", keeping the last event. Before
+                    // the first read starts, work is counted but nothing is active, and the active list is empty.
+                    var heartbeat = snapshot["active"] is JsonArray { Count: > 0 } active && ((string?)active[0]?["name"])?.StartsWith("still ", StringComparison.Ordinal) == true;
+                    if (heartbeat && updated - readingSince >= TimeSpan.FromSeconds(1))
                     {
                         break;
                     }
