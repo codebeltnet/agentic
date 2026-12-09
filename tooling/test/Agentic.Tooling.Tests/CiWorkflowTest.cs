@@ -33,6 +33,7 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         Assert.Matches(@"(?m)^\s+runs-on:\s+windows-latest\s*$", job);
         var classes = FilterClasses(job);
         Assert.Contains("Agentic.Tooling.Tests.Evals.RunnerProcessOwnershipTest", classes);
+        Assert.Contains("Agentic.Tooling.Tests.HostEnvironmentIntegrityTest", classes);
         Assert.All(classes, name => Assert.NotNull(typeof(CiWorkflowTest).Assembly.GetType(name)));
     }
 
