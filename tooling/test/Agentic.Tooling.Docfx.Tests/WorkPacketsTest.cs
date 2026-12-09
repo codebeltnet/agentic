@@ -795,14 +795,12 @@ public sealed class WorkPacketsTest(ITestOutputHelper output) : Test(output)
         var progressPath = Path.Combine(_temp.Path, "progress", "run.json");
         using (var progress = new DocfxWorkProgress("repair", "repository", false, writer, TimeSpan.FromMilliseconds(50), progressPath))
         {
-            var operationId = progress.OperationId;
-            Assert.False(string.IsNullOrWhiteSpace(operationId));
             Assert.Equal(Path.GetFullPath(progressPath), progress.ProgressFilePath);
             Assert.True(File.Exists(progressPath));
 
             var runningDoc = JsonNode.Parse(File.ReadAllText(progressPath))!.AsObject();
             Assert.Equal("codebeltnet/agentic/progress/1", Text(runningDoc, "schema"));
-            Assert.Equal(operationId, Text(runningDoc, "operationId"));
+            Assert.False(string.IsNullOrWhiteSpace(Text(runningDoc, "operationId")));
             Assert.Equal(Environment.ProcessId, runningDoc["pid"]!.GetValue<int>());
             Assert.Equal("running", Text(runningDoc, "state"));
             Assert.NotNull(runningDoc["staleAfterUtc"]);

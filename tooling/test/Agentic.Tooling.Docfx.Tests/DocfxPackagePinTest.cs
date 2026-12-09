@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Agentic.Tooling.Validation;
 using Xunit;
 using Codebelt.Extensions.Xunit;
 
@@ -47,11 +48,10 @@ public sealed partial class DocfxPackagePinTest(ITestOutputHelper output) : Test
             .ToArray();
 
         Assert.Equal(modules, includedModules);
-        Assert.Equal(
-            ["ExecutableResolver.cs", "PrivateCacheDirectory.cs", "ProgressFile.cs", "windows-owned-process.cs"],
-            vendoredHelpers);
         foreach (var helper in vendoredHelpers)
         {
+            // Anything outside docfx/ is a shared helper, vendored from its canonical source and checked for drift.
+            Assert.True(VendoredSourceValidation.Canonical.ContainsKey(helper), $"{helper} is included but is not a registered vendored helper.");
             Assert.True(File.Exists(Path.Combine(RepositoryPaths.DocfxScripts, helper)), $"Missing vendored helper {helper}.");
         }
     }

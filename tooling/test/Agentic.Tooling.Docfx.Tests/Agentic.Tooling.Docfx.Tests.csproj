@@ -30,5 +30,6 @@
     <ProjectReference Include="../Agentic.Tooling.FakeProcess/Agentic.Tooling.FakeProcess.csproj" ReferenceOutputAssembly="false" />
     <!-- Everything docfx.cs includes. docfx.cs itself is only the command-line entry point. -->
     <Compile Include="../../../skills/dotnet-docfx-digest/scripts/docfx/*.cs" LinkBase="Skills/Docfx" />
+    <Compile Include="../../../skills/dotnet-docfx-digest/scripts/GitProcess.cs" Link="Skills/Docfx/GitProcess.cs" />
   </ItemGroup>
 </Project>

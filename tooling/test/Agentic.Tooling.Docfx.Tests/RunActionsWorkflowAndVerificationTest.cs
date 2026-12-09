@@ -716,7 +716,7 @@ public sealed class RunActionsHostHarnessTest(ITestOutputHelper output) : Test(o
 /// </summary>
 public sealed partial class RunActionsParallelVerificationTest(ITestOutputHelper output) : Test(output)
 {
-    [GeneratedRegex(@"^\[\d+/4\] Verifying Para\.(One|Two|Three|Four)#1 \(Native\) -> Verified \(\d+\.\ds\)$")]
+    [GeneratedRegex(@"^\[PROGRESS\] run-actions generate-verify-native \| \[\d+/4\] Verifying Para\.(One|Two|Three|Four)#1 \(Native\) -> Verified \(\d+\.\ds\) \| elapsed: ")]
     private static partial Regex ParallelProgressLineRegex();
 
     [GeneratedRegex(@"\[1/1\] Verifying Para\.One#1 \(Native\) -> Verified")]
@@ -825,19 +825,20 @@ public sealed partial class RunActionsParallelVerificationTest(ITestOutputHelper
         var hbRun = await DocfxEnvironment.RunGenerateRunActionsAsync(paraRoot, ["--verify", "Native", "--id", "Para.One#1", "--engine-path", slowEngine, "--heartbeat-seconds", "1", "--summary-json"], ct);
         Assert.Equal(0, hbRun.ExitCode);
         Assert.Equal(1, DocfxEnvironment.ParseJsonOutput(hbRun, "hb")["verification"]!["executed"]!.GetValue<int>());
-        Assert.Contains("[heartbeat] Verification progress:", hbRun.StdErr, StringComparison.Ordinal);
+        Assert.Contains("[HEARTBEAT] run-actions generate-verify-native | still verifying run actions (0/1 done", hbRun.StdErr, StringComparison.Ordinal);
         Assert.Matches(SingleVerifiedLineRegex(), hbRun.StdErr);
 
         var noHbRun = await DocfxEnvironment.RunGenerateRunActionsAsync(paraRoot, ["--verify", "Native", "--id", "Para.One#1", "--engine-path", slowEngine, "--heartbeat-seconds", "1", "--no-heartbeat", "--summary-json"], ct);
         Assert.Equal(0, noHbRun.ExitCode);
         _ = DocfxEnvironment.ParseJsonOutput(noHbRun, "noHb");
-        Assert.DoesNotContain("[heartbeat]", noHbRun.StdErr, StringComparison.Ordinal);
+        Assert.DoesNotContain("[HEARTBEAT]", noHbRun.StdErr, StringComparison.Ordinal);
         Assert.Matches(SingleVerifiedLineRegex(), noHbRun.StdErr);
 
         var quietRun = await DocfxEnvironment.RunGenerateRunActionsAsync(paraRoot, ["--verify", "Native", "--id", "Para.One#1", "--engine-path", slowEngine, "--heartbeat-seconds", "1", "--quiet", "--summary-json"], ct);
         Assert.Equal(0, quietRun.ExitCode);
         _ = DocfxEnvironment.ParseJsonOutput(quietRun, "quiet");
-        Assert.True(string.IsNullOrWhiteSpace(quietRun.StdErr), $"Expected empty stderr with --quiet, got: {quietRun.StdErr}");
+        var quietLines = quietRun.StdErr.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.True(quietLines is [var terminal] && terminal.StartsWith("[COMPLETE]", StringComparison.Ordinal), $"Expected only the terminal line with --quiet, got: {quietRun.StdErr}");
 
         // Parallel partial failure preserves last good manifest atomically
         var partialFailEngine = dir.Write("partial-fail-csrun.ps1", "param([string]$ManifestJson)\nif ($ManifestJson -like '*para-Two*') { exit 1 }\n[Console]::Write('ok')");

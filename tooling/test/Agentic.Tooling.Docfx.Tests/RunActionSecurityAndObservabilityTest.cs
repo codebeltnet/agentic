@@ -191,7 +191,7 @@ public sealed class RunActionSecurityAndObservabilityTest(ITestOutputHelper outp
         var progressPath = temp.Combine("run-actions-progress.json");
         // The inventory holds the plan open until the generator's timer has written a heartbeat, however long a loaded
         // host takes to run it; a missing heartbeat ends the wait at the bound and fails the assertion below.
-        var stderrCapture = new SignalingWriter("[heartbeat] run-actions plan:");
+        var stderrCapture = new SignalingWriter("[HEARTBEAT] run-actions plan |");
         var slowInventoryHost = new RunActionGeneratorHost
         {
             ScriptsDirectory = Path.Combine(RepositoryPaths.Root, "skills", "dotnet-docfx-digest", "scripts"),
@@ -232,7 +232,7 @@ public sealed class RunActionSecurityAndObservabilityTest(ITestOutputHelper outp
         var errText = stderrCapture.ToString();
         Assert.Contains("[START]", errText, StringComparison.Ordinal);
         Assert.Contains("[PROGRESS]", errText, StringComparison.Ordinal);
-        Assert.Contains("[heartbeat] run-actions plan:", errText, StringComparison.Ordinal);
+        Assert.Contains("[HEARTBEAT] run-actions plan |", errText, StringComparison.Ordinal);
         Assert.Contains("[COMPLETE]", errText, StringComparison.Ordinal);
 
         Assert.True(File.Exists(progressPath));
