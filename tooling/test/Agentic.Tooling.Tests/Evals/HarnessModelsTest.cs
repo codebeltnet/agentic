@@ -159,6 +159,42 @@ public sealed class HarnessModelsTest(ITestOutputHelper output) : Test(output)
         Assert.Contains(v2, m => m.Id == "openai/gpt-5" && m.Availability == "unknown");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunAsync_ShouldAskOpenCodeV1ToRefreshItsCatalogOnlyWhenRequested(bool refresh)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var temp = new TempDirectory();
+        var binDir = temp.File("bin");
+        Directory.CreateDirectory(binDir);
+        // The fake answers only the exact discovery arguments, so an unrequested or missing --refresh fails discovery.
+        await File.WriteAllTextAsync(Path.Combine(binDir, "opencode.ps1"), $$"""
+            if ($args -contains '--version') {
+                Write-Output 'opencode 1.0.0'
+                exit 0
+            }
+            if (($args -join ' ') -ceq '{{(refresh ? "models --verbose --refresh" : "models --verbose")}}') {
+                Write-Output 'openai/gpt-5'
+                Write-Output '{ "display_name": "GPT-5" }'
+                exit 0
+            }
+            exit 1
+            """, new UTF8Encoding(false), ct);
+        var pwshPath = EvalProbeEnvironment.ResolveExternalCommand("pwsh")?.FileName;
+        Assert.NotNull(pwshPath);
+
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var exit = await HarnessModelsCommand.RunAsync(
+            new HarnessModelsOptions("opencode", null, null, refresh, RepoRoot, PathOverride: binDir, PwshPathOverride: pwshPath),
+            stdout, stderr, ct);
+
+        Assert.True(exit == 0, $"OpenCode v1 discovery failed: {stderr}");
+        using var doc = JsonDocument.Parse(stdout.ToString());
+        Assert.Contains(doc.RootElement.GetProperty("models").EnumerateArray(), m => m.GetProperty("id").GetString() == "openai/gpt-5");
+    }
+
     [Fact]
     public async Task RunAsync_ShouldDiscoverOpenCodeV2ViaFakeCliAndRejectRefresh()
     {

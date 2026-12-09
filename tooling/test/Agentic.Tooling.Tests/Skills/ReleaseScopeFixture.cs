@@ -11,7 +11,16 @@ internal sealed record ReleaseScope(int? ExitCode, string Stdout, string Stderr,
 {
     public string? Text(string property) => Json.GetProperty(property).GetString();
 
-    public string[] Commits => [.. Json.GetProperty("selected_commits").EnumerateArray().Select(commit => commit.GetString()!)];
+    /// <summary>The selected commits; every read also checks that <c>selected_commit_count</c> counts exactly these.</summary>
+    public string[] Commits
+    {
+        get
+        {
+            string[] commits = [.. Json.GetProperty("selected_commits").EnumerateArray().Select(commit => commit.GetString()!)];
+            Assert.Equal(commits.Length, Json.GetProperty("selected_commit_count").GetInt32());
+            return commits;
+        }
+    }
 
     public string[] SupersededTags => [.. Json.GetProperty("superseded_tags").EnumerateArray().Select(tag => tag.GetProperty("tag").GetString()!)];
 }

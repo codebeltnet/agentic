@@ -277,6 +277,7 @@ public sealed class OpenCodeRunnerConformanceTest(RunnerToolsFixture tools, ITes
             Assert.True(timing["preflight"]!["version_probe_duration_seconds"]!.GetValue<double>() > 0);
             Assert.True(timing["preflight"]!["help_probe_duration_seconds"]!.GetValue<double>() > 0);
             Assert.Equal(["fresh", "explicit_session_resume"], Items(timing["turns"]).Select(t => Text(t!["invocation"])));
+            Assert.All(Items(timing["turns"]), turn => Assert.True(turn!["process_duration_seconds"]!.GetValue<double>() >= 0, "each turn records its CLI process duration"));
             var log = Log(run);
             foreach (var probe in new[] { "version_probe", "help_probe", "debug_help_probe", "debug_config_probe" })
             {

@@ -643,7 +643,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
             var stub = EvalPaths.ReadJsonNode(Path.Combine(iteration, Text(run["result"]))).AsObject();
             Assert.Equal(configuration, Text(stub["configuration"]));
             Assert.Equal(assertions.Count, stub["grading"]!.AsArray().Count);
-            foreach (var property in new[] { "transcript", "shell_commands", "files_read", "files_written", "exit_status", "duration_seconds", "total_tokens", "tool_calls", "turns", "base_input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens" })
+            foreach (var property in new[] { "transcript", "shell_commands", "files_read", "files_written", "exit_status", "duration_seconds", "total_tokens", "tool_calls", "turns", "base_input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cache_write_1h_tokens", "estimated_cost_usd", "model_effort", "isolation" })
             {
                 Assert.True(stub.ContainsKey(property), $"{evalName}/{configuration} result stub exposes {property}");
             }

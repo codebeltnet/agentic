@@ -140,6 +140,60 @@ public sealed class EvalOrchestrationTest(ITestOutputHelper output) : Test(outpu
     }
 
     /// <summary>
+    /// Terminal evidence fails closed, each way with its own code: another arm's identity, no delegation evidence at all,
+    /// another delegation mechanism than the runner's, an incompatible status the runner did not explain, the exact codes a
+    /// runner reported for an incompatible result, and reported failures under a status that claims success.
+    /// </summary>
+    [Theory]
+    [InlineData("arm_identity")]
+    [InlineData("delegation_terminal_evidence")]
+    [InlineData("native_mechanism")]
+    [InlineData("runner_reported_incompatible")]
+    [InlineData("runner_evidence_status_mismatch")]
+    [InlineData("instruction_sources_unobserved")]
+    public async Task ValidateNativeWorkerTerminalEvidence_ShouldFailClosedWithTheMatchingCode(string expected)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var package = await RunnerOwnedPackage.CreateFrozenAsync(ct, new RunnerOwnedPackageOptions(EvalCount: 1, WithConfirmationEval: false));
+        var descriptor = await NativeEvalRunners.Find(RunnerOwnedPackage.Runner)!.DescribeAsync(ct);
+        var mechanism = Text(descriptor["delegation"]!["mechanism"]);
+        var record = package.Records[0];
+        var run = RunnerContracts.ResolveRunContract(record.RunManifestPath);
+        var raw = EvalPaths.ReadJsonNode(record.ExecutionResultPath).AsObject();
+        var sessionId = Text(raw["session"]!["id"]);
+        Assert.Empty(RunnerContracts.ValidateNativeWorkerTerminalEvidence(raw, run, "fixture-model", sessionId, RunnerOwnedPackage.Runner, mechanism).Failures);
+
+        switch (expected)
+        {
+            case "arm_identity":
+                raw["run"]!["configuration"] = run.Mode == "with_skill" ? "without_skill" : "with_skill";
+                break;
+            case "delegation_terminal_evidence":
+                raw["evidence"]!.AsObject().Remove("delegation");
+                break;
+            case "native_mechanism":
+                mechanism = "another-mechanism";
+                break;
+            case "runner_reported_incompatible":
+                raw["status"] = "incompatible";
+                break;
+            case "instruction_sources_unobserved":
+                // An incompatible result keeps the exact codes its runner reported.
+                raw["status"] = "incompatible";
+                raw["evidence"]!["native_worker_evidence_failures"] = new JsonArray("instruction_sources_unobserved", "terminal_turn_status");
+                break;
+            default:
+                raw["evidence"]!["native_worker_evidence_failures"] = new JsonArray("observed_model");
+                break;
+        }
+
+        var validation = RunnerContracts.ValidateNativeWorkerTerminalEvidence(raw, run, "fixture-model", sessionId, RunnerOwnedPackage.Runner, mechanism);
+
+        Assert.False(validation.Valid);
+        Assert.Contains(expected, validation.Failures);
+    }
+
+    /// <summary>
     /// A timed-out worker that never answered owes no terminal capture, so honest evidence passes; evidence that
     /// breaks an integrity guarantee fails. Either way the ledger keeps the raw status.
     /// </summary>
