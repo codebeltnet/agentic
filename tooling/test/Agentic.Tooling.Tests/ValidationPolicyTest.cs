@@ -228,6 +228,19 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
     }
 
     [Fact]
+    public void FindAppsWithoutMajorRollForward_ShouldNameOnlyAppsThatPinTheirMajorRuntime()
+    {
+        var missing = RepositoryPoliciesValidation.FindAppsWithoutMajorRollForward(
+        [
+            ("skills/a/scripts/pinned.cs", "#:property TargetFramework=net10.0\nConsole.WriteLine();"),
+            ("skills/a/scripts/rolling.cs", "#:property TargetFramework=net10.0\n#:property RollForward=Major\n"),
+            ("skills/a/scripts/Included.cs", "internal static class Included;"),
+        ]);
+
+        Assert.Equal(["skills/a/scripts/pinned.cs"], missing);
+    }
+
+    [Fact]
     public void MissingDocfxPrerequisites_ShouldNameEachAbsentToolWithHowToProvideIt()
     {
         using var temp = new TempDirectory();

@@ -5,7 +5,7 @@ namespace Agentic.Tooling.Validation;
 /// <summary>
 /// Governance and safety policy checks: local shell execution rules and the AI/LLM evaluation automation prohibition.
 /// </summary>
-internal static class RepositoryPoliciesValidation
+internal static partial class RepositoryPoliciesValidation
 {
     private static readonly string LegacyShell = "power" + "shell";
     private static readonly HashSet<string> ShellScanExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -230,6 +230,36 @@ internal static class RepositoryPoliciesValidation
             throw new InvalidDataException($"Documentation names scripts that do not exist: {string.Join("; ", missing)}");
         }
     }
+
+    /// <summary>
+    /// Returns the file-based apps (a <c>.cs</c> file that declares <c>#:property TargetFramework=</c>) that do not also
+    /// declare <c>#:property RollForward=Major</c>, so a machine with only a newer major runtime can still run them.
+    /// </summary>
+    public static IReadOnlyList<string> FindAppsWithoutMajorRollForward(IEnumerable<(string Path, string Content)> sources) =>
+        [.. sources
+            .Where(source => source.Path.EndsWith(".cs", StringComparison.Ordinal)
+                && source.Content.Contains("#:property TargetFramework=", StringComparison.Ordinal)
+                && !source.Content.Contains("#:property RollForward=Major", StringComparison.Ordinal))
+            .Select(source => source.Path)];
+
+    public static async Task ValidateFileBasedAppRollForwardAsync(RepoSourceReader source, CancellationToken cancellationToken)
+    {
+        var apps = new List<(string, string)>();
+        // Apps sit directly in a scripts directory; eval fixtures are free to be defective and are not checked.
+        foreach (var path in (await source.ListTrackedPathsAsync(cancellationToken).ConfigureAwait(false)).Where(path => FileBasedAppLocation().IsMatch(path)))
+        {
+            apps.Add((path, await source.ReadTextAsync(path, cancellationToken).ConfigureAwait(false)));
+        }
+
+        var missing = FindAppsWithoutMajorRollForward(apps);
+        if (missing.Count > 0)
+        {
+            throw new InvalidDataException($"File-based apps must declare '#:property RollForward=Major': {string.Join(", ", missing)}");
+        }
+    }
+
+    [GeneratedRegex(@"^(?:scripts/(?:[^/]+/)?|skills/[^/]+/scripts/)[^/]+\.cs$", RegexOptions.CultureInvariant)]
+    private static partial Regex FileBasedAppLocation();
 
     public static bool MatchesAiCliLaunch(string content) => AiCliLaunchPatterns.Any(pattern => pattern.IsMatch(content));
 

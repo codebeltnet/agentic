@@ -52,6 +52,8 @@ internal static partial class SkillContractsValidation
                 @"dotnet-segregated-assets skill validation:\s+PASS", batchResults, cancellationToken)).ConfigureAwait(false);
         await checkAsync("Every vendored helper copy matches its canonical source",
             () => VendoredSourceValidation.VerifyAsync(source, cancellationToken)).ConfigureAwait(false);
+        await checkAsync("Every file-based app rolls forward to newer major runtimes",
+            () => RepositoryPoliciesValidation.ValidateFileBasedAppRollForwardAsync(source, cancellationToken)).ConfigureAwait(false);
         await checkAsync("dotnet-benchmark skill validator and .NET harness detector pass",
             () => ValidateDotnetBenchmarkRunnerAsync(source, batchResults, cancellationToken)).ConfigureAwait(false);
         await checkAsync("dotnet-benchmark enforces valid, proportionate experiments and preserves honest comparison semantics",
@@ -395,8 +397,6 @@ internal static partial class SkillContractsValidation
         var modernization = await source.ReadTextAsync("skills/dotnet-test/references/xunit-v3-modernization.md", cancellationToken).ConfigureAwait(false);
         var migration = await source.ReadTextAsync("skills/dotnet-test/references/migration-invariants.md", cancellationToken).ConfigureAwait(false);
         var inspect = await source.ReadTextAsync("skills/dotnet-test/scripts/TestInspection.cs", cancellationToken).ConfigureAwait(false);
-        var resolve = await source.ReadTextAsync("skills/dotnet-test/scripts/PackageResolution.cs", cancellationToken).ConfigureAwait(false);
-        var verify = await source.ReadTextAsync("skills/dotnet-test/scripts/MigrationVerification.cs", cancellationToken).ConfigureAwait(false);
         var dotnetTestSuite = await source.ReadTextAsync("scripts/tests/dotnet-test-tests.cs", cancellationToken).ConfigureAwait(false);
         var evals = await source.ReadTextAsync("skills/dotnet-test/evals/evals.json", cancellationToken).ConfigureAwait(false);
         var fixtureFiles = await source.ListFilesAsync("skills/dotnet-test/evals/files", cancellationToken).ConfigureAwait(false);
@@ -429,11 +429,6 @@ internal static partial class SkillContractsValidation
         })
         {
             RepoSourceReader.RequireContains("dotnet-test/SKILL.md", skill, needle);
-        }
-
-        foreach (var needle in new[] { "LAUNDERED-FACADE", "LEGACY-PACKAGE-RETAINED", "XUNIT-ANCHOR-BREACH", "CHURN-WITHOUT-CONVERSION", "project.assets.json" })
-        {
-            RepoSourceReader.RequireContains("MigrationVerification.cs", verify, needle);
         }
 
         foreach (var needle in new[]
@@ -477,32 +472,8 @@ internal static partial class SkillContractsValidation
         RepoSourceReader.RequireContains("dotnet-test/xunit-v3-modernization.md", modernization, "A zero-discovery test command is not a successful test run");
         RepoSourceReader.RequireContains("dotnet-test/migration-invariants.md", migration, "lazy until `CreateClient`, `Server`, or `Services`");
 
-        foreach (var needle in new[]
-        {
-            "ManagedFixtureFloor = new(11, 1, 0)",
-            "-getProperty:TargetFramework,TargetFrameworks,IsTestProject,OutputType,ManagePackageVersionsCentrally,UseMicrosoftTestingPlatformRunner,RootNamespace",
-            "webApplicationFactoryUsages",
-            "expectedApplicationPattern",
-            "hostTestOwnerships",
-            "packageOwnership",
-        })
-        {
-            RepoSourceReader.RequireContains("TestInspection.cs", inspect, needle);
-        }
-
-        foreach (var needle in new[]
-        {
-            "https://api.nuget.org/v3/index.json",
-            "TestPackageCompatibilityAsync(trial",
-            "combined restore passed",
-            "ResolveXunitAnchorAsync(",
-            "SelectAnchoredCandidates(",
-            "at or below major",
-        })
-        {
-            RepoSourceReader.RequireContains("PackageResolution.cs", resolve, needle);
-        }
-
+        // The inspector's and resolver's behavior (the 11.1.0 floor, anchored candidates, the combined restore) is asserted by
+        // dotnet-test-tests.cs, which this suite runs; their code is not pinned here.
         using var evalDocument = JsonDocument.Parse(evals);
         var evalCount = evalDocument.RootElement.GetProperty("evals").GetArrayLength();
         if (evalCount < 8)
@@ -924,7 +895,6 @@ internal static partial class SkillContractsValidation
         var skill = await source.ReadTextAsync("skills/git-keep-a-changelog/SKILL.md", cancellationToken).ConfigureAwait(false);
         var forms = await source.ReadTextAsync("skills/git-keep-a-changelog/FORMS.md", cancellationToken).ConfigureAwait(false);
         var evals = await source.ReadTextAsync("skills/git-keep-a-changelog/evals/evals.json", cancellationToken).ConfigureAwait(false);
-        var scopeResolverApp = await source.ReadTextAsync("skills/git-keep-a-changelog/scripts/resolve-release-scope.cs", cancellationToken).ConfigureAwait(false);
         var scopeResolverTests = await source.ReadTextAsync("tooling/test/Agentic.Tooling.Tests/Skills/ReleaseScopeOrdinaryTest.cs", cancellationToken).ConfigureAwait(false);
         var entityResolverTests = await source.ReadTextAsync("tooling/test/Agentic.Tooling.Tests/Skills/ReleaseEntityTest.cs", cancellationToken).ConfigureAwait(false);
         var dependencyRemovals = await source.ReadTextAsync("skills/git-keep-a-changelog/references/dependency-removals.md", cancellationToken).ConfigureAwait(false);
@@ -932,7 +902,6 @@ internal static partial class SkillContractsValidation
         var releaseLifecycle = await source.ReadTextAsync("skills/git-keep-a-changelog/references/release-lifecycle.md", cancellationToken).ConfigureAwait(false);
         var largeReleases = await source.ReadTextAsync("skills/git-keep-a-changelog/references/large-releases.md", cancellationToken).ConfigureAwait(false);
         var versionClassification = await source.ReadTextAsync("skills/git-keep-a-changelog/references/version-classification.md", cancellationToken).ConfigureAwait(false);
-        var versionTransitionRules = await source.ReadTextAsync("skills/git-keep-a-changelog/scripts/VersionTransition.cs", cancellationToken).ConfigureAwait(false);
         var readme = await source.ReadTextAsync("README.md", cancellationToken).ConfigureAwait(false);
 
         foreach (var needle in new[]
@@ -1024,9 +993,6 @@ internal static partial class SkillContractsValidation
             RepoSourceReader.RequireContains("git-keep-a-changelog/references/version-classification.md", versionClassification, needle);
         }
 
-        RepoSourceReader.RequireContains("git-keep-a-changelog/scripts/resolve-release-scope.cs", scopeResolverApp, "#:include VersionTransition.cs");
-        RepoSourceReader.RequireContains("git-keep-a-changelog/scripts/resolve-release-scope.cs", scopeResolverApp, "VersionTransition: await ResolveVersionTransitionAsync(),");
-        RepoSourceReader.RequireContains("git-keep-a-changelog/scripts/VersionTransition.cs", versionTransitionRules, "var initialDevelopment = target.Major == 0;");
         // A large scope or an unverified draft once ended runs without an edit; both are workload, not stop conditions.
         RepoSourceReader.RequireNotContains("git-keep-a-changelog/SKILL.md", skill, "or when you cannot verify the draft's outcomes");
         RepoSourceReader.RequireNotContains("git-keep-a-changelog/SKILL.md", skill, "unverified draft outcomes stops the run");
@@ -1074,17 +1040,23 @@ internal static partial class SkillContractsValidation
             "I found pending changes not yet committed for release `{release_label}`: `{staged_count}` staged, `{unstaged_count}` unstaged, `{untracked_count}` untracked. Include them in the changelog draft? Yes / No / Custom");
         RepoSourceReader.RequireContains("git-keep-a-changelog/FORMS.md", forms, "Do not skip this gate when the target is a concrete release");
 
-        RepoSourceReader.RequireContains("git-keep-a-changelog/scripts/resolve-release-scope.cs", scopeResolverApp, "#:property RollForward=Major");
-        RepoSourceReader.RequireContains("git-keep-a-changelog/scripts/resolve-release-scope.cs", scopeResolverApp, "historyRange = $\"{baseCommit}..{headCommit}\"");
-        RepoSourceReader.RequireContains("git-keep-a-changelog/scripts/resolve-release-scope.cs", scopeResolverApp, "diffRange = $\"{mergeBase}..{headCommit}\"");
-        RepoSourceReader.RequireContains("git-keep-a-changelog/scripts/resolve-release-scope.cs", scopeResolverApp, "BaseHistoryBleed: scopeStatus == \"blocked\" ? null : false");
+        // The regressions the release rules rest on stay in the suite. Their behavior runs in the Tooling suite; only their
+        // presence is checked here, by name, never by the text of the code they test.
+        foreach (var method in new[] { "BranchOfASubsequentRelease_ShouldKeepTheBranchUniqueRangeWithoutCallingAProvider" })
+        {
+            RepoSourceReader.RequireContains("Skills/ReleaseScopeOrdinaryTest.cs", scopeResolverTests, method + "(");
+        }
 
-        RepoSourceReader.RequireContains("Skills/ReleaseScopeOrdinaryTest.cs", scopeResolverTests, "BranchOfASubsequentRelease_ShouldKeepTheBranchUniqueRangeWithoutCallingAProvider");
-        RepoSourceReader.RequireContains("Skills/ReleaseScopeOrdinaryTest.cs", scopeResolverTests, "// The class comes from the version step after the tagged 1.0.0, not from what the branch changed.");
-        RepoSourceReader.RequireContains("Skills/ReleaseEntityTest.cs", entityResolverTests, "await AssertSectionAsync(repository, \"skills/dotnet-test\", \"Fixed\", allowed: false);");
-        RepoSourceReader.RequireContains("Skills/ReleaseEntityTest.cs", entityResolverTests, "Assert.Equal(\"Added\", await ClassifyAsync(repository, \"skills/dotnet-test\"));");
-        RepoSourceReader.RequireContains("Skills/ReleaseEntityTest.cs", entityResolverTests, "EntitiesFile_ShouldReturnTheCompleteResultAndExitTwoWhenAProposedSectionIsRejected");
-        RepoSourceReader.RequireContains("Skills/ReleaseEntityTest.cs", entityResolverTests, "LargeReleaseFixture_ShouldClassifyEveryChangedPathAndModuleInOneRun");
+        foreach (var method in new[]
+        {
+            "Entities_ShouldBeClassifiedFromBaseAndFinalStateExistence",
+            "RepeatedDraftRuns_ShouldRejectChangedAndFixedForANewCapability",
+            "EntitiesFile_ShouldReturnTheCompleteResultAndExitTwoWhenAProposedSectionIsRejected",
+            "LargeReleaseFixture_ShouldClassifyEveryChangedPathAndModuleInOneRun",
+        })
+        {
+            RepoSourceReader.RequireContains("Skills/ReleaseEntityTest.cs", entityResolverTests, method + "(");
+        }
 
         foreach (var needle in new[]
         {
