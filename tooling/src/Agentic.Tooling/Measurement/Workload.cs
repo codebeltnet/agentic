@@ -74,6 +74,12 @@ internal sealed record WorkloadSet
             {
                 throw new InvalidDataException($"Workload '{workload.Name}' audience must be 'consumer' or 'maintainer'.");
             }
+
+            // ChildProcess arms no timer for a non-positive limit, so it would measure without one rather than fail.
+            if (workload.TimeoutSeconds <= 0)
+            {
+                throw new InvalidDataException($"Workload '{workload.Name}' timeoutSeconds must be positive.");
+            }
         }
 
         return set;

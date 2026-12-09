@@ -42,7 +42,7 @@ public class MeasurementModelTest : Test
     }
 
     [Fact]
-    public void Load_ShouldRejectDuplicateNamesAndUnknownAudiences()
+    public void Load_ShouldRejectDuplicateNamesUnknownAudiencesAndNonPositiveTimeouts()
     {
         using var workspace = new TempDirectory();
         var duplicate = workspace.File("dup.json");
@@ -52,6 +52,12 @@ public class MeasurementModelTest : Test
 
         Assert.Contains("more than once", Assert.Throws<InvalidDataException>(() => WorkloadSet.Load(duplicate)).Message);
         Assert.Contains("audience", Assert.Throws<InvalidDataException>(() => WorkloadSet.Load(audience)).Message);
+        foreach (var timeout in new[] { 0, -1 })
+        {
+            var untimed = workspace.File($"timeout{timeout}.json");
+            File.WriteAllText(untimed, $$"""{ "schema": "codebeltnet/agentic/workloads/1", "workloads": [ { "name": "a", "audience": "consumer", "command": ["x"], "timeoutSeconds": {{timeout}} } ] }""");
+            Assert.Contains("timeoutSeconds must be positive", Assert.Throws<InvalidDataException>(() => WorkloadSet.Load(untimed)).Message);
+        }
     }
 
     [Fact]
