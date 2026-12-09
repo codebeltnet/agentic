@@ -22,7 +22,6 @@ namespace Agentic.Evals
     {
         private const int DefaultTimeoutMs = 10000;
         private const int BuiltInTimeoutMs = 8000;
-        private const int GraceMs = 5000;
         private const int DiagnosticLimit = 2000;
         private const RegexOptions IgnoreCase = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
@@ -357,108 +356,21 @@ if (-not [IO.Path]::EndsInDirectorySeparator($env:NUGET_PACKAGES)) { throw 'NUGE
             return observations;
         }
 
-        // Returns null on timeout. The process tree does not outlive a timeout; on Windows it never outlives the probe.
+        // Returns null on timeout. The runner's own process execution owns the tree: it does not outlive a timeout, and on
+        // Windows it never outlives the probe.
         private static int? RunProcess(string fileName, IEnumerable<string> arguments, string workingDirectory, IDictionary environment,
             int timeoutMs, out string stdout, out string stderr)
         {
-            var start = new ProcessStartInfo(fileName)
-            {
-                WorkingDirectory = workingDirectory,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-            foreach (var argument in arguments) start.ArgumentList.Add(argument);
-            start.Environment.Clear();
-            foreach (var key in environment.Keys) start.Environment[key.ToString()] = Value(environment, key);
-
-            var clock = Stopwatch.StartNew();
-            if (Path.DirectorySeparatorChar == '\\')
-            {
-                using (var owned = new WindowsOwnedProcess { StartInfo = start })
-                {
-                    owned.Start();
-                    return Complete(owned.StandardInput, owned.StandardOutput, owned.StandardError, owned.WaitForExit, () => owned.ExitCode,
-                        timedOut => owned.StopOwnedProcesses(GraceMs), clock, timeoutMs, out stdout, out stderr);
-                }
-            }
-
-            using (var process = new Process { StartInfo = start })
-            {
-                process.Start();
-                try
-                {
-                    return Complete(process.StandardInput, process.StandardOutput, process.StandardError, process.WaitForExit, () => process.ExitCode,
-                        timedOut =>
-                        {
-                            if (!timedOut) return;
-                            process.Kill(true);
-                            if (!process.WaitForExit(GraceMs)) throw new TimeoutException("Process termination grace expired before the probe exited.");
-                        }, clock, timeoutMs, out stdout, out stderr);
-                }
-                catch
-                {
-                    if (!process.HasExited) process.Kill(true);
-                    throw;
-                }
-            }
-        }
-
-        private static int? Complete(StreamWriter input, StreamReader output, StreamReader error, Func<int, bool> waitForExit, Func<int> exitCode,
-            Action<bool> stop, Stopwatch clock, int timeoutMs, out string stdout, out string stderr)
-        {
-            var stdoutPump = new Pump(output.BaseStream);
-            var stderrPump = new Pump(error.BaseStream);
-            try { input.Close(); } catch (IOException) { }
-            var exited = waitForExit((int)Math.Max(0, timeoutMs - clock.ElapsedMilliseconds));
-            stop(!exited);
-            var drain = Stopwatch.StartNew();
-            var drained = stdoutPump.Wait(GraceMs);
-            drained &= stderrPump.Wait((int)Math.Max(0, GraceMs - drain.ElapsedMilliseconds));
-            stdout = stdoutPump.Text;
-            stderr = stderrPump.Text;
-            if (!drained) stderr += " A descendant process kept the probe output open.";
-            if (exited) return exitCode();
+            var variables = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var key in environment.Keys) variables[key.ToString()] = Value(environment, key);
+            var result = RunnerEnvironment.InvokeProcessAsync(fileName, arguments.ToList(), workingDirectory, variables,
+                timeoutMilliseconds: timeoutMs, ownWindowsProcessTree: true).GetAwaiter().GetResult();
+            stdout = result.Stdout;
+            stderr = result.Stderr;
+            if (!(result.StdoutDrainCompleted && result.StderrDrainCompleted)) stderr += " A descendant process kept the probe output open.";
+            if (!result.TimedOut) return result.ExitCode;
             stderr = $"Probe exceeded its deadline of {timeoutMs} ms. {stderr}";
             return null;
-        }
-
-        // Reads one pipe on its own thread, because redirected Windows pipes block the thread that reads them.
-        private sealed class Pump
-        {
-            private readonly MemoryStream buffer = new MemoryStream();
-            private readonly Task task;
-
-            public Pump(Stream source)
-            {
-                task = Task.Factory.StartNew(() => Copy(source), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-            }
-
-            public string Text
-            {
-                get { lock (buffer) return new UTF8Encoding(false).GetString(buffer.ToArray()); }
-            }
-
-            public bool Wait(int milliseconds) => task.Wait(milliseconds);
-
-            private void Copy(Stream source)
-            {
-                var chunk = new byte[8192];
-                try
-                {
-                    int count;
-                    while ((count = source.Read(chunk, 0, chunk.Length)) > 0)
-                    {
-                        lock (buffer) buffer.Write(chunk, 0, count);
-                    }
-                }
-                catch (Exception exception) when (exception is IOException || exception is ObjectDisposedException)
-                {
-                    // The pipe closed with the process tree; what arrived is the evidence.
-                }
-            }
         }
 
         private static string Staged(string runRoot, string relative, string field, bool directory)
