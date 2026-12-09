@@ -114,9 +114,9 @@ public sealed class EvalOrchestrationTest(ITestOutputHelper output) : Test(outpu
         var duplicateAcceptance = Assert.Throws<InvalidOperationException>(() => EvalOrchestration.RegisterRunnerAccepted(state, "arm-1-with_skill"));
         Assert.Contains("exactly-once", duplicateAcceptance.Message, StringComparison.Ordinal);
         Assert.Equal(1, EvalPaths.ReadInt(state["active"]!["arm-1-with_skill"]!["attempt_count"]));
-        EvalOrchestration.RegisterRunnerTerminal(state, record, raw, "fixture-model", mechanism);
+        EvalOrchestration.RegisterRunnerTerminal(state, record, raw, "fixture-model", mechanism, RunnerOwnedPackage.Runner);
         Assert.Equal("passed", Text(state["completed"]!["arm-1-with_skill"]!["evidence_validation"]!["status"]));
-        var duplicateTerminal = Assert.Throws<InvalidOperationException>(() => EvalOrchestration.RegisterRunnerTerminal(state, record, raw, "fixture-model", mechanism));
+        var duplicateTerminal = Assert.Throws<InvalidOperationException>(() => EvalOrchestration.RegisterRunnerTerminal(state, record, raw, "fixture-model", mechanism, RunnerOwnedPackage.Runner));
         Assert.Contains("exactly-once", duplicateTerminal.Message, StringComparison.Ordinal);
         Assert.Single(state["completed"]!.AsObject());
 
@@ -124,11 +124,19 @@ public sealed class EvalOrchestrationTest(ITestOutputHelper output) : Test(outpu
         var reused = EvalOrchestration.CreateRunnerState(plan, []);
         reused["completed"]!["earlier-worker"] = new JsonObject { ["worker_session_id"] = Text(raw["session"]!["id"]) };
         EvalOrchestration.RegisterRunnerAccepted(reused, "arm-1-with_skill");
-        EvalOrchestration.RegisterRunnerTerminal(reused, record, raw, "fixture-model", mechanism);
+        EvalOrchestration.RegisterRunnerTerminal(reused, record, raw, "fixture-model", mechanism, RunnerOwnedPackage.Runner);
         var terminal = reused["completed"]!["arm-1-with_skill"]!;
         Assert.Equal(Text(raw["status"]), Text(terminal["status"]));
         Assert.Equal("failed", Text(terminal["evidence_validation"]!["status"]));
         Assert.Contains("fresh_worker", terminal["native_worker_evidence_failures"]!.ToJsonString(), StringComparison.Ordinal);
+
+        // Evidence that names another runner than the one selected is not evidence of this run.
+        var otherRunner = EvalOrchestration.CreateRunnerState(plan, []);
+        EvalOrchestration.RegisterRunnerAccepted(otherRunner, "arm-1-with_skill");
+        EvalOrchestration.RegisterRunnerTerminal(otherRunner, record, raw, "fixture-model", mechanism, "another-runner");
+        var foreign = otherRunner["completed"]!["arm-1-with_skill"]!;
+        Assert.Equal("failed", Text(foreign["evidence_validation"]!["status"]));
+        Assert.Contains("runner_identity", foreign["native_worker_evidence_failures"]!.ToJsonString(), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -152,7 +160,7 @@ public sealed class EvalOrchestrationTest(ITestOutputHelper output) : Test(outpu
         raw["evidence"]!["delegation"]!["paired_arm_visible"] = pairedArmVisible;
 
         EvalOrchestration.RegisterRunnerAccepted(state, "arm-1-with_skill");
-        EvalOrchestration.RegisterRunnerTerminal(state, record, raw, "fixture-model", Text(descriptor["delegation"]!["mechanism"]));
+        EvalOrchestration.RegisterRunnerTerminal(state, record, raw, "fixture-model", Text(descriptor["delegation"]!["mechanism"]), RunnerOwnedPackage.Runner);
 
         var terminal = state["completed"]!["arm-1-with_skill"]!;
         Assert.Equal("timed_out", Text(terminal["status"]));

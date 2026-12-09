@@ -298,7 +298,7 @@ internal static class EvalOrchestration
     }
 
     public static void RegisterRunnerTerminal(
-        JsonObject state, ManifestRunRecord record, JsonObject result, string requestedModel, string mechanism)
+        JsonObject state, ManifestRunRecord record, JsonObject result, string requestedModel, string mechanism, string expectedRunner)
     {
         var workerId = WorkerId(record);
         var active = state["active"]!.AsObject();
@@ -325,8 +325,9 @@ internal static class EvalOrchestration
         try
         {
             var run = RunnerContracts.ResolveRunContract(record.RunManifestPath);
+            // The selected runner too: a result that names another runner is not evidence of this run.
             var validation = RunnerContracts.ValidateNativeWorkerTerminalEvidence(result, run, requestedModel, sessionId,
-                expectedMechanism: mechanism);
+                expectedRunner: expectedRunner, expectedMechanism: mechanism);
             failures.AddRange(validation.Failures.Except(failures, StringComparer.OrdinalIgnoreCase));
             var evidenceSessionId = PackageIntegrity.JsonText(validation.Delegation?["worker_session_id"]);
             if (failures.Count == 0 && !string.IsNullOrWhiteSpace(evidenceSessionId)

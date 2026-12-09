@@ -180,7 +180,7 @@ internal static class RunnerOwnedFanout
                 var result = EvalPaths.ReadJsonNode(terminal.StdoutPath).AsObject();
                 RunnerContracts.AssertExecutionResult(result);
                 EvalOrchestration.RegisterRunnerTerminal(state, recordsByWorker[terminal.WorkerId], result,
-                    identity.Profile.Model, JsonText(identity.Descriptor["delegation"]?["mechanism"]));
+                    identity.Profile.Model, JsonText(identity.Descriptor["delegation"]?["mechanism"]), identity.Runner);
                 completedCount++;
                 var validated = state["completed"]?[terminal.WorkerId]?["evidence_validation"];
                 if (JsonText(result["status"]) != "completed" || JsonText(validated?["status"]) != "passed")
