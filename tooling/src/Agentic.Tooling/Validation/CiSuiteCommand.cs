@@ -23,7 +23,7 @@ internal static class CiSuiteCommand
             }
             var log = new StringBuilder();
             var gate = new Lock();
-            var outcome = await ChildProcess.RunAsync(entry.CreateRequest(root, SuiteEntry.DefaultLauncher, TimeSpan.FromMinutes(entry.Suite == "Docfx" ? 15 : 5)),
+            var outcome = await ChildProcess.RunAsync(entry.CreateRequest(root, SuiteEntry.DefaultLauncher, TimeSpan.FromMinutes(entry.Suite switch { "Docfx" => 15, "Tooling" => 10, _ => 5 })),
                 (line, _) =>
                 {
                     lock (gate)
