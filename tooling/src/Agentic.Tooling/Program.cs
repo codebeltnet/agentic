@@ -112,7 +112,9 @@ internal static class Program
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
-            Console.Error.WriteLine("[CANCELLED] agentic-tooling | cancelled by user; owned process trees were terminated.");
+            Console.Error.WriteLine(OperatingSystem.IsWindows()
+                ? "[CANCELLED] agentic-tooling | cancelled by user; child processes were terminated with their Job Objects."
+                : "[CANCELLED] agentic-tooling | cancelled by user; child process trees were killed; descendants that left them are not tracked.");
             return 130;
         }
     }

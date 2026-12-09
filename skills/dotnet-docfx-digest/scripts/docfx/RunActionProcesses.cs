@@ -22,9 +22,11 @@ internal sealed record RunActionProcessResult(
     bool IncompleteDrain = false);
 
 /// <summary>
-/// Child processes of the run-action generator: each one owns its process tree (suspended-start Job Object via
-/// <see cref="WindowsOwnedProcess"/> on Windows, isolated <c>setsid</c> process group on Unix), drains both pipes on
-/// dedicated threads within a bounded window, terminates surviving descendants, and reports teardown or drain failures.
+/// Child processes of the run-action generator. On Windows each one owns its process tree (suspended-start Job Object
+/// via <see cref="WindowsOwnedProcess"/>). On Unix the root and the descendants it parents are killed as a tree, and
+/// when <c>setsid</c> is available the root also leads its own session whose process group is signalled and awaited;
+/// a descendant that leaves that group, or any descendant where <c>setsid</c> is absent, is not owned. Both pipes are
+/// drained on dedicated threads within a bounded window, and teardown or drain failures are reported.
 /// </summary>
 internal static class RunActionProcesses
 {
