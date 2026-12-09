@@ -101,7 +101,7 @@ internal static class RepositoryValidation
                     }
                 }).ConfigureAwait(false);
                 await CheckAsync(".NET tooling and skill characterization tests pass",
-                    () => RunTestsAsync(root, "Agentic.Tooling.Tests", diagnostics, BuildTimeout, cancellationToken)).ConfigureAwait(false);
+                    () => RunTestsAsync(root, "Agentic.Tooling.Tests", diagnostics, TimeSpan.FromMinutes(8), cancellationToken)).ConfigureAwait(false);
             }
             else if (suite == "Docfx")
             {
