@@ -155,7 +155,7 @@ Explicit instructions such as `staged only` or `exclude untracked` refine scope 
 
 Use the most explicit scope the user gave you.
 
-- If the user named a complete range, use that exact range. Do not silently add `^`, move its boundary, or reinterpret inclusivity. For a concrete target, still run the resolver with the range start as `--base-ref`, because a range does not settle publication.
+- If the user named a complete range, use both of its endpoints exactly: pass the range start as `--base-ref` and the range end as `--head-ref`. Do not silently add `^`, move either boundary, or reinterpret inclusivity. Without `--head-ref` the resolver ends the range at `HEAD`, which would add later commits. For a concrete target, still run the resolver, because a range does not settle publication.
 - If the user named a base branch or PR target, pass it as `--base-ref` to the bundled resolver.
 - If the user named a version, pass it as `--target-version`. Otherwise the resolver reads the branch prefix.
 - Otherwise, run the resolver without `--base-ref`. It derives the remote's default branch from the current branch's tracking remote, then falls back to `origin/main`, `origin/master`, `main`, or `master` only when those refs exist locally.
@@ -289,7 +289,7 @@ Use history only to explain the surviving outcomes: investigate rationale, termi
 
 Determine two independent properties; read `references/version-classification.md`.
 
-- **Version class**: the resolver's `version_transition.class`, read from the step to the target version under SemVer 2.0.0. Never infer it from the changes or change the target version.
+- **Version class** (concrete targets only): the resolver's `version_transition.class`, read from the step to the target version under SemVer 2.0.0. Never infer it from the changes or change the target version. `[Unreleased]` has no transition, so state only the compatibility impact.
 - **Compatibility impact**: breaking changes, additions, or fixes only, decided from the surviving outcomes, not commit wording.
 - Report an impact outside `allowed_changes`, or a transition `problem`, as an incompatible versioning decision. 0.y.z releases allow breaking changes in any class.
 
