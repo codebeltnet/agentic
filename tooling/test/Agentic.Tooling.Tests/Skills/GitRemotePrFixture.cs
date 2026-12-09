@@ -138,6 +138,13 @@ internal sealed class GitRemotePrFixture : IDisposable
         return new(result.Code, result.Output, result.Error);
     }
 
+    /// <summary>Runs the tool with extra variables, such as the repository variables a Git hook exports.</summary>
+    public async Task<PrToolResult> RunWithEnvironmentAsync(IReadOnlyDictionary<string, string> extra, params string[] arguments)
+    {
+        var result = await StartAsync(OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet", [app, .. arguments], extra);
+        return new(result.Code, result.Output, result.Error);
+    }
+
     public async Task<PreparedPr> PrepareAsync(string name, Func<string, string>? theme = null)
     {
         var directory = Path.Combine(Root, name);
@@ -235,10 +242,10 @@ internal sealed class GitRemotePrFixture : IDisposable
         await CommitAsync("Improve feature", "Changes actual behavior");
     }
 
-    private async Task<Git.Result> StartAsync(string executable, string[] arguments)
+    private async Task<Git.Result> StartAsync(string executable, string[] arguments, IReadOnlyDictionary<string, string>? extra = null)
     {
         var startInfo = Git.CreateStartInfo(executable, Repository, arguments);
-        foreach (var (key, value) in environment)
+        foreach (var (key, value) in environment.Concat(extra ?? new Dictionary<string, string>()))
         {
             startInfo.Environment[key] = value;
         }

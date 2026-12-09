@@ -77,6 +77,7 @@ internal sealed class Tools(string directory, CancellationToken token)
 
         // Changed files can hold any bytes, so invalid UTF-8 must not stop the collection.
         startInfo.StandardOutputEncoding = Encoding.UTF8;
+        Git.ClearRepositoryContext(startInfo);
         startInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
         startInfo.Environment["GH_PROMPT_DISABLED"] = "1";
         return await Git.RunProcessAsync(startInfo, token);

@@ -42,6 +42,20 @@ public class GitRemotePrEvidenceTest : Test
     }
 
     [Fact]
+    public async Task Prepare_ShouldInspectTheWorkingRepositoryWhenAGitHookExportsAnotherOne()
+    {
+        using var f = await GitRemotePrFixture.CreateAsync();
+        var decoy = Path.Combine(f.Root, "decoy");
+        await f.GitAsync("init", "-q", "-b", "decoy-branch", decoy);
+        var hook = new Dictionary<string, string> { ["GIT_DIR"] = Path.Combine(decoy, ".git"), ["GIT_WORK_TREE"] = decoy, ["GIT_INDEX_FILE"] = Path.Combine(decoy, ".git", "index") };
+
+        var result = await f.RunWithEnvironmentAsync(hook, "prepare", "-OutputDirectory", Path.Combine(f.Root, "hooked"));
+
+        Assert.True(result.Code == 0, $"prepare under hook variables: {result.Stdout} {result.Stderr}");
+        Assert.Equal(GitRemotePrFixture.Branch, new PreparedPr(Path.Combine(f.Root, "hooked"), result.Json).Evidence.Text("head"));
+    }
+
+    [Fact]
     public async Task Template_ShouldCollectTheRepositoryTemplateWithoutBypassingThemes()
     {
         using var f = await GitRemotePrFixture.CreateAsync();

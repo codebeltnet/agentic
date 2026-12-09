@@ -17,12 +17,7 @@ internal static class Git
     {
         var startInfo = CreateStartInfo(Executable.Value, directory,
             ["--no-pager", "--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", .. arguments]);
-        // Inspect the checkout named by WorkingDirectory, including when invoked from a Git hook.
-        foreach (var variable in new[] { "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_IMPLICIT_WORK_TREE",
-            "GIT_NAMESPACE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_QUARANTINE_PATH" })
-        {
-            startInfo.Environment.Remove(variable);
-        }
+        ClearRepositoryContext(startInfo);
         startInfo.Environment["GIT_NO_LAZY_FETCH"] = "1";
         startInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
         startInfo.Environment["LC_ALL"] = "C";
@@ -34,6 +29,19 @@ internal static class Git
             throw new InvalidOperationException($"git {arguments[0]} exited {result.Code}. Check the Git command in the selected checkout.");
         }
         return result;
+    }
+
+    /// <summary>
+    /// Removes the variables that select a repository, so Git, and tools such as gh that run Git, inspect the checkout
+    /// named by the working directory, also when this process runs inside a Git hook.
+    /// </summary>
+    internal static void ClearRepositoryContext(ProcessStartInfo startInfo)
+    {
+        foreach (var variable in new[] { "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_IMPLICIT_WORK_TREE",
+            "GIT_NAMESPACE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_QUARANTINE_PATH" })
+        {
+            startInfo.Environment.Remove(variable);
+        }
     }
 
     internal static ProcessStartInfo CreateStartInfo(string executable, string directory, string[] arguments)
