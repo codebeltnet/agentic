@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using Agentic.Tooling.Execution;
 
 internal enum ProcessPermission
 {
@@ -215,7 +216,6 @@ internal sealed class DocfxProcessRunner
 
         var psi = new ProcessStartInfo
         {
-            FileName = fileName,
             Arguments = arguments,
             WorkingDirectory = workingDirectory,
             RedirectStandardOutput = true,
@@ -234,6 +234,8 @@ internal sealed class DocfxProcessRunner
 
         try
         {
+            // Resolved against the PATH the child runs with: Process.Start would also search the current directory first.
+            psi.FileName = ExecutableResolver.ResolveFor(psi, fileName);
             using var process = Process.Start(psi);
             if (process is null)
             {
@@ -277,7 +279,7 @@ internal sealed class DocfxProcessRunner
                 }
                 var reason = cancellationToken.IsCancellationRequested
                     ? "was cancelled"
-                    : $"timed out after {_processTimeout.TotalMinutes:0.##} minutes";
+                    : string.Create(CultureInfo.InvariantCulture, $"timed out after {_processTimeout.TotalMinutes:0.##} minutes");
 
                 if (progress is not null)
                 {
@@ -344,7 +346,7 @@ internal sealed class DocfxProcessRunner
         }
     }
 
-    private void WriteProcessProgress(
+    internal void WriteProcessProgress(
         string state,
         ProcessProgress progress,
         int processId,
@@ -371,7 +373,7 @@ internal sealed class DocfxProcessRunner
             ? string.Empty
             : $" | current: {SanitizeProgressText(status)}";
 
-        Console.Error.WriteLine(
+        DocfxOutput.Error.WriteLine(
             $"  {marker} {progress.Phase} | {progress.Detail} | pid {processId} | elapsed {FormatElapsed(elapsed)}{idle}{current}");
     }
 
@@ -404,19 +406,19 @@ internal sealed class DocfxProcessRunner
         }
     }
 
-    private static string ColorizeProgressMarker(string marker, string ansiColor)
+    internal static string ColorizeProgressMarker(string marker, string ansiColor)
     {
-        return Console.IsErrorRedirected ? marker : $"\u001b[{ansiColor}m{marker}\u001b[0m";
+        return DocfxOutput.IsErrorRedirected ? marker : $"\u001b[{ansiColor}m{marker}\u001b[0m";
     }
 
-    private static string FormatElapsed(TimeSpan elapsed)
+    internal static string FormatElapsed(TimeSpan elapsed)
     {
         return elapsed.TotalHours >= 1
             ? elapsed.ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture)
             : elapsed.ToString(@"mm\:ss", CultureInfo.InvariantCulture);
     }
 
-    private static string SanitizeProgressText(string text)
+    internal static string SanitizeProgressText(string text)
     {
         var withoutAnsi = Regex.Replace(text, @"\x1B\[[0-?]*[ -/]*[@-~]", string.Empty);
         var sanitized = Regex.Replace(withoutAnsi.Trim(), @"\s+", " ");
@@ -424,7 +426,7 @@ internal sealed class DocfxProcessRunner
         return sanitized.Length <= maxLength ? sanitized : sanitized[..maxLength] + "...";
     }
 
-    private static void TryKillProcess(Process process)
+    internal static void TryKillProcess(Process process)
     {
         try
         {

@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A fake GitHub CLI for the git-remote-pr tests. Its apphost is named gh, so its output folder first on PATH answers
+       every gh call from files in a test's state folder; no test reaches GitHub. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>gh</AssemblyName>
+    <RootNamespace>Agentic.Tooling.FakeGitHub</RootNamespace>
+  </PropertyGroup>
+</Project>

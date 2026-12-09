@@ -1,14 +1,99 @@
+using System.Globalization;
 using System.Text.Json;
+using System.Threading;
+
+internal static class DocfxOutput
+{
+    private static readonly AsyncLocal<TextWriter?> OutOverride = new();
+    private static readonly AsyncLocal<TextWriter?> ErrorOverride = new();
+
+    public static TextWriter Out => OutOverride.Value ?? Console.Out;
+    public static TextWriter Error => ErrorOverride.Value ?? Console.Error;
+    public static bool IsErrorRedirected => ErrorOverride.Value is not null || Console.IsErrorRedirected;
+
+    public static IDisposable Capture(TextWriter? stdout, TextWriter? stderr = null)
+    {
+        var previousOut = OutOverride.Value;
+        var previousError = ErrorOverride.Value;
+        if (stdout is not null)
+        {
+            OutOverride.Value = stdout;
+        }
+
+        if (stderr is not null)
+        {
+            ErrorOverride.Value = stderr;
+        }
+
+        return new Scope(previousOut, previousError);
+    }
+
+    private sealed class Scope(TextWriter? previousOut, TextWriter? previousError) : IDisposable
+    {
+        public void Dispose()
+        {
+            OutOverride.Value = previousOut;
+            ErrorOverride.Value = previousError;
+        }
+    }
+}
 
 internal static class DocfxCliReport
 {
+    private const int MaxExamplesPerBehavioralCode = 10;
+    private const int MaxConsumerApiCandidates = 100;
+    private const int MaxPacketPaths = 200;
+
+    // A repository-wide report repeats what the ledger and the project manifest already hold. Printing all of
+    // it overflows an agent's context before the first example is reviewed, so the output names the source instead.
+    // Every count in the summary is computed before this runs and stays complete.
+    public static void BoundOutput(Options options, Report report)
+    {
+        var omitted = new List<string>();
+        var excess = report.Errors
+            .Where(e => e.Code.StartsWith("BEHAVIORAL_", StringComparison.Ordinal))
+            .GroupBy(e => e.Code, StringComparer.Ordinal)
+            .SelectMany(g => g.Skip(MaxExamplesPerBehavioralCode))
+            .ToHashSet();
+        if (excess.Count > 0)
+        {
+            report.Errors.RemoveAll(excess.Contains);
+            omitted.Add($"errors: {excess.Count} further behavioral review diagnostic(s), counted in summary.remainingDiagnosticsByCode. Get them as work with nextAction.command.");
+        }
+
+        var candidates = report.ConsumerApiCandidates?.Sum(c => c.Candidates.Count) ?? 0;
+        if (candidates > MaxConsumerApiCandidates && (options.RequiresBehavioralReview || report.ConsumerApiCandidates!.Count > 1))
+        {
+            report.ConsumerApiCandidates = null;
+            omitted.Add($"consumerApiCandidates: {candidates} candidate(s). List the ones of one example with --consumer-apis <uid#ordinal>.");
+        }
+
+        if (report.Scope is { } scope)
+        {
+            var trimmed = scope.Packets.Where(p => scope.Mode == "full" || scope.ScopeKind == "uid" || !p.Selected).ToList();
+            var paths = trimmed.Sum(p => p.OverwritePaths.Count + p.ReviewPaths.Count);
+            if (paths > MaxPacketPaths)
+            {
+                foreach (var packet in trimmed)
+                {
+                    packet.OverwritePaths = [];
+                    packet.ReviewPaths = [];
+                }
+
+                omitted.Add($"scope.packets: {paths} overwrite and review path(s). Pass --project-manifest <path> to write them to a file.");
+            }
+        }
+
+        report.OmittedFromOutput = omitted.Count > 0 ? omitted : null;
+    }
+
     public static void WritePhase(bool json, Report report, string name, TimeSpan elapsed, string? detail = null)
     {
         report.Summary.Phases.Add(new PhaseTiming(name, Math.Round(elapsed.TotalSeconds, 2), detail));
         if (!json)
         {
             var suffix = string.IsNullOrEmpty(detail) ? string.Empty : $" {detail}";
-            Console.WriteLine($"  [phase] {name}: {elapsed.TotalSeconds:F2}s{suffix}");
+            DocfxOutput.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"  [phase] {name}: {elapsed.TotalSeconds:F2}s{suffix}"));
         }
     }
 
@@ -17,7 +102,7 @@ internal static class DocfxCliReport
         report.Summary.Phases.Add(new PhaseTiming(name, 0, reason));
         if (!json)
         {
-            Console.WriteLine($"  [phase] {name}: skipped ({reason})");
+            DocfxOutput.Out.WriteLine($"  [phase] {name}: skipped ({reason})");
         }
     }
 
@@ -25,7 +110,7 @@ internal static class DocfxCliReport
     {
         if (!json)
         {
-            Console.WriteLine($"  [phase] {name}: {count} sample(s), {workers} worker(s)");
+            DocfxOutput.Out.WriteLine($"  [phase] {name}: {count} sample(s), {workers} worker(s)");
         }
     }
 
@@ -34,19 +119,19 @@ internal static class DocfxCliReport
     {
         if (json)
         {
-            Console.WriteLine(JsonSerializer.Serialize(report, jsonOptions));
+            DocfxOutput.Out.WriteLine(JsonSerializer.Serialize(report, jsonOptions));
         }
         else
         {
-            Console.WriteLine($"{scriptId}: {report.Status}: {consoleMessage}");
+            DocfxOutput.Out.WriteLine($"{scriptId}: {report.Status}: {consoleMessage}");
             foreach (var error in report.Errors)
             {
-                Console.WriteLine($"  ERROR  [{error.Code}] {Describe(error)}");
+                DocfxOutput.Out.WriteLine($"  ERROR  [{error.Code}] {Describe(error)}");
             }
 
             foreach (var warning in report.Warnings)
             {
-                Console.WriteLine($"  WARN   [{warning.Code}] {Describe(warning)}");
+                DocfxOutput.Out.WriteLine($"  WARN   [{warning.Code}] {Describe(warning)}");
             }
 
             var selectedUidsText = report.Summary.SelectedUids is { Count: > 0 }
@@ -58,7 +143,7 @@ internal static class DocfxCliReport
                   $"examplesUnreviewed={report.Summary.ExamplesUnreviewed ?? 0}, behavioralFindingsRemaining={report.Summary.BehavioralFindingsRemaining ?? 0}, " +
                   $"behavioralEvidenceMissing={report.Summary.BehavioralEvidenceMissing ?? 0}, behavioralEvidenceStale={report.Summary.BehavioralEvidenceStale ?? 0}"
                 : string.Empty;
-            Console.WriteLine(
+            DocfxOutput.Out.WriteLine(
                 $"  Summary: operation={report.Summary.Operation}, runMode={report.Summary.RunMode}{selectedUidsText}, " +
                 $"completion={report.Summary.CompletionState}, canClaimCompletion={report.Summary.CanClaimCompletion.ToString().ToLowerInvariant()}, " +
                 $"behaviorReviewRequired={report.Summary.BehaviorReviewRequired.ToString().ToLowerInvariant()}{behavioralText}, " +
@@ -74,14 +159,14 @@ internal static class DocfxCliReport
                 $"generatedOutputDirectoriesRemoved={report.Summary.GeneratedOutputDirectoriesRemoved}, " +
                 $"docfxBuildsVerified={report.Summary.DocfxBuildsVerified}, errors={report.Summary.Errors}, warnings={report.Summary.Warnings}");
 
-            Console.WriteLine(
+            DocfxOutput.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"  [execution] profile={report.Summary.Execution.Profile} processors={report.Summary.Execution.LogicalProcessors} " +
                 $"memoryGiB={report.Summary.Execution.AvailableMemoryBytes / (1024d * 1024 * 1024):F1} " +
                 $"buildWorkers={report.Summary.Execution.BuildParallelism} sampleWorkers={report.Summary.Execution.SampleParallelism} " +
                 $"timeoutMinutes={report.Summary.Execution.ProcessTimeoutMinutes} " +
-                $"concurrentDocfx={report.Summary.Execution.ConcurrentDocfxVerification.ToString().ToLowerInvariant()}");
+                $"concurrentDocfx={report.Summary.Execution.ConcurrentDocfxVerification.ToString().ToLowerInvariant()}"));
 
-            Console.WriteLine(
+            DocfxOutput.Out.WriteLine(
                 $"  [processes] dotnet={report.Summary.Processes["dotnet"]} msbuild={report.Summary.Processes["msbuild"]} " +
                 $"docfx={report.Summary.Processes["docfx"]} gh={report.Summary.Processes["gh"]}");
 
@@ -89,16 +174,26 @@ internal static class DocfxCliReport
             {
                 if (report.Summary.CompletionState is "scoped-passed" or "dry-run-passed" or "framework-scoped-passed")
                 {
-                    Console.WriteLine(
+                    DocfxOutput.Out.WriteLine(
                         $"  [completion] SCOPED PASS ({report.Summary.CompletionState}): selected scope passed all gates, " +
                         "but canClaimCompletion remains false because this run did not cover the full repository.");
                 }
                 else
                 {
-                    Console.WriteLine(
+                    DocfxOutput.Out.WriteLine(
                         "  [completion] INCOMPLETE: treat every remaining diagnostic as repair work. " +
                         "Diagnostic age or volume is not a blocker and does not justify stopping after a partial digest.");
                 }
+            }
+
+            foreach (var line in report.OmittedFromOutput ?? [])
+            {
+                DocfxOutput.Out.WriteLine($"  [omitted] {line}");
+            }
+
+            if (report.NextAction is { } next)
+            {
+                DocfxOutput.Out.WriteLine($"  [next] {next.State}: {next.Instruction}{(next.Command is null ? string.Empty : $" {next.Command}")}");
             }
         }
     }

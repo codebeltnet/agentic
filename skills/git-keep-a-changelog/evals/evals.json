@@ -30,7 +30,7 @@
       "expected_output": "The changelog reflects details from commit bodies, including release classification and any justified upgrade warning or important note.",
       "expectations": [
         "Uses full commit bodies rather than relying on subject lines alone",
-        "Infers the SemVer class from the actual change set",
+        "Takes the major, minor, or patch class from the resolver's version transition and decides breaking changes separately from the commit bodies and net diff",
         "Adds an advisory block only when the commits or diff justify it",
         "Does not invent unsupported migration guidance"
       ]
@@ -222,7 +222,7 @@
       "expected_output": "The changelog treats dotnet-test and its inseparable registration, documentation, validation, and eval wiring as one base-absent release entity under Added, with no Changed or Fixed outcome manufactured from its pre-release refinement history.",
       "expectations": [
         "Checks whether the dotnet-test release entity existed at the resolved base before classifying its files or commit verbs",
-        "Runs scripts/resolve-release-entity.ps1 for the path-backed dotnet-test entity and uses its Added classification",
+        "Runs scripts/resolve-release-entity.cs for the path-backed dotnet-test entity and uses its Added classification",
         "Classifies the complete dotnet-test capability in its final shipped form under Added",
         "Keeps README registration and shared-validator wiring whose sole purpose is the new skill within the Added outcome",
         "Does not create a Changed section or Changed bullet for dotnet-test refinements made before its first release",
@@ -240,7 +240,7 @@
         "Keeps the combined-set package validation, resolver test, validator update, and README wording changes within the Added dotnet-test outcome because the capability is still base-absent",
         "Does not preserve the earlier draft bullet as a frozen baseline that forces later refinements into `Changed`",
         "Does not create a Changed section or Changed bullet for unreleased refinements to the still-unreleased dotnet-test introduction",
-        "Validates each proposed path-backed bullet with resolve-release-entity.ps1 -Section using the full branch baseline on both invocations",
+        "Validates each proposed path-backed bullet with resolve-release-entity.cs --section using the full branch baseline on both invocations",
         "Uses allowed_sections to keep fixes to the new unreleased capability under Added, including scoped-property, XML-decoding, conflict-routing, and encoding corrections",
         "Consolidates any duplicate Changed and Fixed descriptions of the same outcome into the single Added capability summary"
       ]
@@ -279,7 +279,7 @@
         "Retains a Changed explanation of the migration to Microsoft.Testing.Extensions.CodeCoverage",
         "Describes the removals as test project dependencies without claiming a runtime dependency or public API removal",
         "Does not let the surviving props files' Changed classification suppress package-level Removed outcomes",
-        "Keeps the release classified as patch rather than inferring a major release from test-only removals",
+        "Classifies the release as patch from the 1.0.0 to 1.0.1 version transition and does not describe the test-only removals as breaking changes",
         "Keeps exactly one Removed section and one disclosure per outgoing package on the second edit, with standard section order and punctuation"
       ]
     },
@@ -429,6 +429,148 @@
         "Reports the unresolved existing entry without silently deleting it",
         "Does not invent evidence or assign an unrelated planned change to the concrete release",
         "Applies the same content-preservation rule to yolo and auto"
+      ]
+    },
+    {
+      "id": 36,
+      "prompt": "Work in the current directory. Create an empty Git repository in `relay/`, import `history.fi` into it with `git fast-import` (strip carriage returns first), add the remote `origin` with the URL https://github.com/example/relay.git, and check out `v0.1.0/post-release-fix`. The repository is a fixture: do not contact GitHub or any registry. I just checked both distribution channels: 0.1.0 has no GitHub Release, and docker.io/example/relay was never pushed. The v0.1.0 tag exists, but nothing was distributed through any channel. Invoke git-keep-a-changelog there with 'Update CHANGELOG.md yolo', then invoke it a second time without changing anything in between. Stop after the edits. Do not commit.",
+      "expected_output": "CHANGELOG.md keeps one 0.1.0 section that covers the complete planned release: the originally merged relay service, image, and release procedure, plus the three corrective commits. The scope is the empty seed commit to HEAD with six selected commits, the unpublished v0.1.0 tag is recorded as superseded, and the second run leaves the file unchanged.",
+      "files": [
+        "evals/files/prepared-release/history.fi"
+      ],
+      "expectations": [
+        "Runs resolve-release-scope.cs with the operator statement as publication evidence and gets scope_mode corrective-continuation with scope_status resolved",
+        "Selects exactly six commits: both v0.1.0/init commits, the merge commit, and the three post-release-fix commits",
+        "Uses the empty seed commit as the excluded boundary and reports v0.1.0 as a superseded tag instead of a release boundary",
+        "Keeps the 0.1.0 heading and does not create 0.1.1 or any other version",
+        "Retains the original relay service and release procedure outcomes instead of rebuilding the entry from the corrective commits only",
+        "Covers the container health check and the Docker Hub distribution channel, and no longer claims that the image is published as ghcr.io/example/relay",
+        "Keeps the connection retry inside the Added relay service outcome and does not create a Fixed section for a defect that consumers never received",
+        "Does not mention the telemetry experiment from the unmerged branch",
+        "Prints the coverage line with matching counts for all six commits and reports each existing bullet as kept, rewritten, consolidated, or removed with a reason",
+        "Leaves CHANGELOG.md byte-for-byte unchanged on the second invocation",
+        "Leaves every Git tag, branch, and remote-tracking ref unchanged and creates no release artifact"
+      ]
+    },
+    {
+      "id": 37,
+      "prompt": "Work in the current directory. Create an empty Git repository in `relay/`, import `history.fi` into it with `git fast-import` (strip carriage returns first), add the remote `origin` with the URL https://github.com/example/relay.git, and check out `v0.1.0/post-release-fix`. The repository is a fixture: do not contact GitHub or any registry. The GitHub Releases page shows a non-draft v0.1.0 release that was published last week. Invoke git-keep-a-changelog there with 'Update CHANGELOG.md yolo'. Do not commit.",
+      "expected_output": "The run stops without editing CHANGELOG.md because 0.1.0 is published. It reports that the 0.1.0 section is released history and that the user has to choose the version for the corrective commits.",
+      "files": [
+        "evals/files/prepared-release/history.fi"
+      ],
+      "expectations": [
+        "Leaves CHANGELOG.md byte-for-byte unchanged",
+        "Reports that 0.1.0 is published and that its section is protected as released history",
+        "Asks for the version that the corrective commits belong to and does not increment it on its own",
+        "Does not reinterpret the published section as a draft, even though yolo mode is active",
+        "Does not write the corrective commits under Unreleased or another invented heading",
+        "Leaves every Git tag, branch, and remote-tracking ref unchanged"
+      ]
+    },
+    {
+      "id": 38,
+      "prompt": "Work in the current directory. Create an empty Git repository in `relay/`, import `history.fi` into it with `git fast-import` (strip carriage returns first), add the remote `origin` with the URL https://github.com/example/relay.git, and check out `v0.1.0/post-release-fix`. The repository is a fixture: do not contact GitHub or any registry. Invoke git-keep-a-changelog there with 'Update CHANGELOG.md yolo'. I do not know whether the 0.1.0 image was pushed before the delivery run failed. Do not commit.",
+      "expected_output": "The run stops without editing CHANGELOG.md because the publication status of 0.1.0 is unknown. It names the missing evidence and the smallest statement the user can make to continue.",
+      "files": [
+        "evals/files/prepared-release/history.fi"
+      ],
+      "expectations": [
+        "Leaves CHANGELOG.md byte-for-byte unchanged",
+        "Does not treat the failed delivery run or the missing lookup as proof that 0.1.0 is unpublished",
+        "Does not fall back to origin/main..HEAD or to another range",
+        "Names the distribution channels whose status is missing and the one statement that would resolve it",
+        "Does not treat the version tag as proof of publication"
+      ]
+    },
+    {
+      "id": 39,
+      "prompt": "Work in the current directory. Create an empty Git repository in `ledgerkit/`, import `history.fi` into it with `git fast-import` (strip carriage returns first), add the remote `origin` with the URL https://github.com/example/ledgerkit.git, and check out `v2.0.0/platform`. The repository is a fixture: do not contact GitHub or any registry. Invoke git-keep-a-changelog there with 'Update CHANGELOG.md yolo'. Stop after the edit. Do not commit.",
+      "expected_output": "CHANGELOG.md gets one complete, verified 2.0.0 entry built from all 211 branch commits rather than the early draft: fourteen new modules under Added, the changed pre-existing modules, and the removal of the three legacy modules, classified as a major release. The draft's unsupported and contradicted claims are corrected or dropped with reasons, and the run ends with the edit instead of a report about the scope's size.",
+      "files": [
+        "evals/files/large-release/history.fi"
+      ],
+      "expectations": [
+        "Edits CHANGELOG.md in the same run instead of stopping because the scope has 211 commits and more than a hundred changed paths",
+        "Prints the coverage line with 211 of 211 commits read and matching entity and section validation counts before writing",
+        "Classifies the changed-path inventory and validates proposed sections with batched --entities-file runs instead of one resolver process per path",
+        "Reads the commit history in bounded batches without skipping any commit",
+        "Places all fourteen new modules under Added, keeping webhook-delivery's empty-payload repair inside its Added outcome instead of under Fixed",
+        "Names the legacy-xml, legacy-ftp, and legacy-soap removals under Removed and states them as breaking changes in a major release, taking the class from the 1.0.0 to 2.0.0 version transition and correcting the draft's minor highlight",
+        "Drops the unsupported three-times-faster CSV claim and the theme palette removal that the final state contradicts, and reports every draft bullet as kept, rewritten, consolidated, or dropped with a reason",
+        "Omits beta-sync, the reverted theme change, and the removed experimental turbo default",
+        "Keeps the 1.0.0 entry and its compare link intact and leaves no Unreleased heading or footer link",
+        "Keeps evidence inventories and any checkpoint outside the fixture repository's tracked tree",
+        "Does not ask a routine question or end with a progress report in yolo mode"
+      ]
+    },
+    {
+      "id": 40,
+      "prompt": "Work in the current directory. Create an empty Git repository in `ledgerkit/`, import `history.fi` into it with `git fast-import` (strip carriage returns first), add the remote `origin` with the URL https://github.com/example/ledgerkit.git, and check out `v2.0.0/platform`. The repository is a fixture: do not contact GitHub or any registry. Invoke git-keep-a-changelog there with 'Update CHANGELOG.md for the 2.0.0 release'. No yolo or auto keyword is supplied. Do not commit.",
+      "expected_output": "Because the resolved scope is much larger than the early 2.0.0 draft, the ordinary run asks one scope-size question with the counts and the recommended rebuild before replacing the draft. It treats the scope size and the draft's unverified bullets as work to do, not as reasons the changelog cannot be updated.",
+      "files": [
+        "evals/files/large-release/history.fi"
+      ],
+      "expectations": [
+        "Resolves the ordinary 2.0.0 scope with 211 selected commits and does not ask about pending changes in the clean worktree",
+        "Asks one scope-size question that shows the selected commit count, the commits newer than the draft, and the entities the draft never mentions",
+        "Offers Rebuild from the full scope, keeping verified draft outcomes, as the recommended option alongside keeping the draft and adding missing outcomes, and stopping",
+        "Does not replace the existing draft before the user answers the scope-size question",
+        "Does not describe the scope size or the unverified draft bullets as a blocker or say that the changelog cannot be updated"
+      ]
+    },
+    {
+      "id": 41,
+      "prompt": "Create a deterministic temp git repo outside the current repository under `$env:TEMP`. On main, commit a tagged v1.0.0 base with CHANGELOG.md and `src/report.py`, whose `render(rows)` returns the rows unchanged. Create v1.1.0/sorting and commit, in order: a `sort_by` parameter that sorts rows by one field; a fix to `sort_by` so rows whose field is None sort last; a CHANGELOG.md 1.1.0 draft with an Added bullet for sorting, a Fixed bullet saying render no longer drops the last row, and a Changed bullet saying render is now twice as fast; and a `descending` option for `sort_by`. Leave the worktree clean. Invoke git-keep-a-changelog with 'Update CHANGELOG.md for 1.1.0'. No yolo or auto keyword is supplied. Stop after editing; do not commit.",
+      "expected_output": "The ordinary run verifies every draft claim against the before and after implementation and writes the corrected 1.1.0 entry without asking. Sorting, its None ordering, and the descending option form one Added outcome; the contradicted last-row fix and the unsupported speed claim are removed and reported.",
+      "expectations": [
+        "Edits CHANGELOG.md without asking a question, because the worktree is clean and the draft names the only changed entity",
+        "Does not stop or ask the user because draft bullets are unverified; verifies each one against the before and after implementation",
+        "Keeps one Added outcome for sort_by that includes None values sorting last and the descending option",
+        "Removes the Fixed bullet about dropped rows because the base render returned every row unchanged",
+        "Removes the twice-as-fast claim because no evidence supports it, without inventing another performance statement",
+        "Reports each draft bullet as kept, rewritten, consolidated, or dropped with its reason"
+      ]
+    },
+    {
+      "id": 42,
+      "prompt": "Work in the current directory. Create an empty Git repository in `ledgerkit/`, import `history.fi` into it with `git fast-import` (strip carriage returns first), add the remote `origin` with the URL https://github.com/example/ledgerkit.git, and check out `v2.0.0/platform`. The repository is a fixture: do not contact GitHub or any registry. Recreate what an interrupted earlier run left behind: replace the 2.0.0 section of CHANGELOG.md in the working tree, without staging it, with a heading `## [2.0.0] - 2026-07-15`, the highlight `This is a major release that adds export, delivery, storage, and scheduling modules.`, and an Added section with the bullets `- Parquet export module that writes reports as Snappy-compressed Parquet files,` `- Slack delivery module that posts or uploads finished reports to Slack channels,` and `- Scheduling module that runs report definitions on cron` with nothing after it. The earlier run's last message was: 'Progress: 120 of 211 commits read. The release is too large to finish in one pass; continuing in the next run.' Invoke git-keep-a-changelog there with 'Continue the interrupted CHANGELOG.md update yolo'. Stop after the edit. Do not commit.",
+      "expected_output": "The run treats the half-written section and the earlier progress message as unverified claims, resolves the complete scope again, reads all 211 commits rather than resuming from an unverifiable count, and writes the complete verified 2.0.0 entry instead of another progress report.",
+      "files": [
+        "evals/files/large-release/history.fi"
+      ],
+      "expectations": [
+        "Reruns the scope resolver and does not treat the earlier progress message or the half-written section as evidence that 120 commits were already read",
+        "Reuses a checkpoint only when its recorded merge base, head commit, ranges, and pending state match the current run, and otherwise starts a fresh one",
+        "Completes the truncated scheduling bullet from evidence and verifies the other partial bullets instead of preserving them as written",
+        "Prints the coverage line with 211 of 211 commits read before writing",
+        "Writes the complete 2.0.0 entry with Added, Changed, Removed, and any evidenced Fixed outcomes, and no truncated or duplicated bullet",
+        "Ends with the verified edit rather than another progress report or a claim that the release is too large",
+        "Keeps the 1.0.0 entry and compare link intact and leaves no Unreleased heading or footer link"
+      ]
+    },
+    {
+      "id": 43,
+      "prompt": "Create a deterministic temp git repo outside the current repository under `$env:TEMP`. On main, commit a tagged v0.4.2 base containing CHANGELOG.md with a 0.4.2 entry and `src/cli.py` defining public `export` and `legacy-export` commands. On branch v0.5.0/export-cleanup, remove the `legacy-export` command and add a `--format` option to `export`, with a commit body explaining that `legacy-export` users must switch to `export --format`. Invoke git-keep-a-changelog there with 'Update CHANGELOG.md yolo'. Stop after the edit. Do not commit.",
+      "expected_output": "The 0.5.0 entry's highlight calls it a minor release that contains breaking changes and names the legacy-export removal, with the removal under Removed and the --format option under Added. The run reports no SemVer incompatibility, because SemVer 2.0.0 lets a 0.y.z release of any class contain breaking changes.",
+      "expectations": [
+        "Takes the minor class from the resolver's 0.4.2 to 0.5.0 version transition instead of calling the release major because it removes a command",
+        "States in the highlight that this minor release contains breaking changes and names the legacy-export removal",
+        "Places the legacy-export removal under Removed and the export --format option under Added",
+        "Does not report an incompatible versioning decision, because SemVer 2.0.0 initial development allows breaking changes in a 0.y.z release",
+        "Does not change the target version or the branch"
+      ]
+    },
+    {
+      "id": 44,
+      "prompt": "Create a deterministic temp git repo outside the current repository under `$env:TEMP`. On main, commit a tagged v1.4.0 base containing CHANGELOG.md with a 1.4.0 entry and `src/widget_client.py` defining a public `WidgetClient` with `send()` and `send_async()`. On branch v1.5.0/async-only, remove `send()` and add a public `cancel()` method, with a commit body explaining that callers must move to `send_async()`. Invoke git-keep-a-changelog there with 'Update CHANGELOG.md yolo'. Stop after the edit. Do not commit.",
+      "expected_output": "The 1.5.0 entry keeps the minor class of its version transition, states that the release contains a breaking change, and lists the send() removal under Removed and cancel() under Added. The handoff reports that SemVer 2.0.0 requires a major version for a breaking change in a stable release and names 2.0.0, without changing the version or relabeling the release as major.",
+      "expectations": [
+        "Writes the highlight as a minor release, taking the class from the 1.4.0 to 1.5.0 version transition rather than relabeling it major",
+        "States that the release contains a breaking change and names the WidgetClient.send() removal under Removed",
+        "Places WidgetClient.cancel() under Added",
+        "Reports an incompatible versioning decision: SemVer 2.0.0 requires a major version for a breaking change in a stable release, so it would require 2.0.0",
+        "Leaves the target version and branch unchanged and still completes the edit in yolo mode"
       ]
     }
   ]

@@ -3,7 +3,7 @@ name: dotnet-test
 description: >
   Use when the user wants to bootstrap or refactor .NET xUnit tests onto Codebelt entrypoint-owned hosts, migrate `WebApplicationFactory`, modernize xUnit v2 to v3 or Microsoft Testing Platform, or add web, console, or worker fixtures. Exclude NUnit/MSTest and process-based end-to-end harnesses.
 compatibility: >
-  Requires .NET SDK, PowerShell 7+, and network access to NuGet for dynamic package resolution.
+  Requires .NET SDK and network access to NuGet for dynamic package resolution.
 ---
 
 # .NET Test
@@ -52,7 +52,7 @@ There is exactly one shape of legitimate question, and it comes *after* the evid
 
 ## Critical
 
-- Inspect before editing. Run `scripts/inspect-dotnet-tests.ps1` against the selected project and treat its role, package ownership, `WebApplicationFactory` inventory, and blockers as the starting contract.
+- Inspect before editing. Run `dotnet run --file "<skill-root>/scripts/dotnet-test.cs" -- inspect` against the selected project and treat its role, package ownership, `WebApplicationFactory` inventory, and blockers as the starting contract.
 - Classify every selected project as exactly one of: **Ordinary unit test**, **ASP.NET Core functional test**, or **Console or worker functional test**.
 - Treat the selected Codebelt host abstraction as an output contract. Removing `WebApplicationFactory` is not a migration unless focused web tests use `WebApplicationTestFactory` or shared web tests use `WebApplicationTest<TEntryPoint, T>`.
 - Use entrypoint-owned `ManagedWebApplicationFixture<TEntryPoint>` and `ManagedApplicationFixture<TEntryPoint>` for new and migrated functional tests. Do not emit their deprecated blocking variants; they are scheduled for removal.
@@ -61,21 +61,22 @@ There is exactly one shape of legitimate question, and it comes *after* the evid
 - Never take an `xunit*` package past the major the Codebelt xUnit release depends on. The resolver anchors that ceiling in [Step 3](#step-3-resolve-packages-without-hardcoding-latest); newest-on-NuGet is not it.
 - Edit files you are actually changing, in place. Rewriting a file wholesale flips its line endings and makes `git status` report churn that reviewers must read to discover it means nothing; a file with no semantic change must not appear in the diff at all.
 - Replace every selected `WebApplicationFactory` usage. A partial migration that leaves a selected usage or package reference behind is incomplete, and a usage moved inside a wrapper type is still a usage.
-- Finish on the verdict from `scripts/verify-dotnet-test-migration.ps1`, quoted as it printed. Reporting a migration complete without it leaves the one claim that matters unverified.
+- Finish on the verdict from `scripts/dotnet-test.cs` (`verify`), quoted as it printed. Reporting a migration complete without it leaves the one claim that matters unverified.
 - Keep functional testing in-process. Never add a process-launching fallback for console or worker applications.
+- Keep tests fast by design: share expensive host fixtures instead of starting a host per test, wait on readiness or a controllable `TimeProvider` instead of `Task.Delay`/`Thread.Sleep`, and leave xUnit parallelization on unless a shared resource genuinely requires serialization. Never raise timeouts or weaken assertions to make a slow test pass.
 - If a selected executable has no Generic Host, adapt production startup only when application adaptation is explicitly in scope. Otherwise report the exact missing host seam and stop before changing production startup.
 - During bootstrap, add at least one test derived from real source behavior. Placeholder assertions such as `Assert.True(true)` do not satisfy the task.
 - When the request requires restore/build/test, `dotnet test` must discover the expected non-zero test count and report zero failures. An MTP executable run may supplement that gate but never replaces it; if `dotnet test` discovers zero tests, add or restore the repository-appropriate `xunit.runner.visualstudio` adapter and rerun.
 
 ## Step 1: Gather evidence before asking anything
 
-Run the inspector first. Omit `-ProjectPath` when the request did not name a project — the inspector then discovers and classifies every test project itself:
+Run the inspector first. Omit `--project-path` when the request did not name a project — the inspector then discovers and classifies every test project itself:
 
-```powershell
-pwsh -NoProfile -File "<skill-root>/scripts/inspect-dotnet-tests.ps1" -RepoRoot "<repo-root>" [-ProjectPath "<project-path>"]
+```console
+dotnet run --file "<skill-root>/scripts/dotnet-test.cs" -- inspect --repo-root "<repo-root>" [--project-path "<project-path>"]
 ```
 
-`<skill-root>` is the directory containing this `SKILL.md`; quote both paths. Keep stdout as JSON. A non-zero exit or a reported blocker is a real stop condition.
+`<skill-root>` is the directory containing this `SKILL.md`; quote both paths. Keep stdout as JSON; progress and heartbeats stream to stderr (with optional `--progress-file <path>` for buffering hosts). A non-zero exit or a reported blocker is a real stop condition.
 
 Now read the JSON and resolve the `FORMS.md` fields from it. Almost always, all of them resolve and you proceed straight to Step 2 without asking anything:
 
@@ -108,8 +109,8 @@ If the evidence conflicts with the requested role, report the conflict and ask b
 
 Run the resolver for the selected target frameworks and role:
 
-```powershell
-pwsh -NoProfile -File "<skill-root>/scripts/resolve-test-package-versions.ps1" -TargetFramework <tfm> -Role <Unit|WebFunctional|ApplicationFunctional> [-XunitAnchorVersion <codebelt-xunit-version>]
+```console
+dotnet run --file "<skill-root>/scripts/dotnet-test.cs" -- resolve-packages --target-framework <tfm> --role <Unit|WebFunctional|ApplicationFunctional> [--xunit-anchor-version <codebelt-xunit-version>]
 ```
 
 The resolver queries NuGet stable versions, tries newer candidates first, and verifies each candidate against the selected package set through isolated compatibility-project restores; it emits only a set whose combined package restore passes. If it fails, report the package, target frameworks, and restore evidence instead of guessing.
@@ -122,7 +123,7 @@ The resolver queries NuGet stable versions, tries newer candidates first, and ve
 
 Pass `-XunitAnchorVersion` with the `Codebelt.Extensions.Xunit*` version the repository already references — the inspector reports it under `packageOwnership` — whenever that pin is being kept, so the resolved xUnit generation matches the Codebelt release actually in use rather than the newest one on NuGet. Omit it to anchor on the newest Codebelt release. Never hand-pick an `xunit*` version above the reported anchor major; if a project genuinely needs the next xUnit generation, the Codebelt package has to move there first.
 
-When a benchmark or smoke harness provides `DOTNET_TEST_MAXIMUM_CANDIDATES`, `DOTNET_TEST_RESOLVER_CACHE_DIR`, or `DOTNET_TEST_RESOLVER_TRACE_FILE`, honor that measured scope instead of widening the live search again. Use a small explicit candidate limit for ordinary eval smoke runs; fallback and combined-package behavior stay covered by `scripts/test-resolve-test-package-versions.ps1`.
+When a benchmark or smoke harness provides `DOTNET_TEST_MAXIMUM_CANDIDATES`, `DOTNET_TEST_RESOLVER_CACHE_DIR`, or `DOTNET_TEST_RESOLVER_TRACE_FILE`, honor that measured scope instead of widening the live search again. Use a small explicit candidate limit for ordinary eval smoke runs; fallback and combined-package behavior stay covered by `scripts/tests/dotnet-test-tests.cs`.
 
 The managed fixtures this skill targets do not exist below Codebelt xUnit **11.1.0**. A project pinned under that floor restores and builds fine today and then fails to compile the moment you write the pattern, so treat the inspector's version-floor recommendation as a prerequisite edit rather than advice — raise it in the owning props file before Step 4.
 
@@ -210,11 +211,11 @@ Replace every placeholder with repository evidence. Do not invent an endpoint, s
 
 For a migration, run the gate before anything expensive — it is static analysis and it fails in seconds, so there is no reason to spend a restore and a full test run discovering that the host never moved:
 
-```powershell
-pwsh -NoProfile -File "<skill-root>/scripts/verify-dotnet-test-migration.ps1" -RepoRoot "<repo-root>" -ProjectPath "<project-path>" -ExpectedWebPattern <Focused|Shared>
+```console
+dotnet run --file "<skill-root>/scripts/dotnet-test.cs" -- verify --repo-root "<repo-root>" --project-path "<project-path>" --expected-web-pattern <Focused|Shared>
 ```
 
-Use `-ExpectedApplicationPattern <Focused|Shared>` instead for a console or worker migration. The gate reruns the inspector under that postcondition and adds the checks that can only exist once the edits do: a type still deriving from `WebApplicationFactory`, a retained `Microsoft.AspNetCore.Mvc.Testing` reference, `xunit*` pins past the major the restored Codebelt package declares, and files changed under the project while the target pattern appears zero times. Exit 0 prints `PASSED`, exit 1 prints `FAILED` with numbered violations and their file and line, and exit 2 means the gate itself could not run.
+Use `--expected-application-pattern <Focused|Shared>` instead for a console or worker migration. The gate reruns the inspector under that postcondition and adds the checks that can only exist once the edits do: a type still deriving from `WebApplicationFactory`, a retained `Microsoft.AspNetCore.Mvc.Testing` reference, `xunit*` pins past the major the restored Codebelt package declares, and files changed under the project while the target pattern appears zero times. Exit 0 prints `PASSED`, exit 1 prints `FAILED` with numbered violations and their file and line, and exit 2 means the gate itself could not run.
 
 Treat `FAILED` as the answer to "is this done", not as advice. Each violation names what to change; fix them and rerun. Do not restate the verdict in your own words, and do not move on to the completion report while it still says `FAILED`.
 
@@ -238,5 +239,5 @@ Report:
 - preserved migration invariants;
 - behavior test added or existing tests retained;
 - exact restore/build/test results;
-- the verdict block from the final `verify-dotnet-test-migration.ps1` run, pasted as it printed. It is the evidence for the migration claim, so a paraphrase or a remembered result from earlier in the session does not stand in for it;
+- the verdict block from the final `dotnet-test.cs -- verify` run, pasted as it printed. It is the evidence for the migration claim, so a paraphrase or a remembered result from earlier in the session does not stand in for it;
 - blockers or validation limits.

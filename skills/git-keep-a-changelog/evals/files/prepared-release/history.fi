@@ -1,0 +1,246 @@
+commit refs/heads/main
+mark :1
+committer Fixture <fixture@example.invalid> 1790000000 +0000
+data <<END
+Seed empty main branch
+END
+
+commit refs/heads/v0.1.0/init
+mark :2
+committer Fixture <fixture@example.invalid> 1790000100 +0000
+data <<END
+Add relay service
+
+The relay forwards TCP connections from a listening port to one configured upstream.
+END
+from :1
+M 100644 inline src/relay.py
+data <<END
+"""Forward TCP connections to one upstream."""
+import asyncio
+import os
+
+
+async def forward(reader, writer):
+    host, port = os.environ["RELAY_UPSTREAM"].split(":")
+    upstream_reader, upstream_writer = await asyncio.open_connection(host, int(port))
+    await asyncio.gather(copy(reader, upstream_writer), copy(upstream_reader, writer))
+
+
+async def copy(source, target):
+    while data := await source.read(65536):
+        target.write(data)
+        await target.drain()
+    target.close()
+END
+M 100644 inline docker/Dockerfile
+data <<END
+FROM python:3.14-slim
+COPY src/ /app/
+USER 10001
+ENTRYPOINT ["python", "/app/relay.py"]
+END
+
+commit refs/heads/v0.1.0/init
+mark :3
+committer Fixture <fixture@example.invalid> 1790000200 +0000
+data <<END
+Document the 0.1.0 release
+END
+from :2
+M 100644 inline docs/release.md
+data <<END
+# Releasing
+
+A release is distributed through exactly two channels: a GitHub Release and the container image. The operator creates the version tag after the release pull request is merged. The tag starts the release workflow; it does not publish anything by itself.
+
+If distribution does not complete, the operator re-creates the tag on the merged corrective commit.
+END
+M 100644 inline CHANGELOG.md
+data <<END
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-09-21
+
+This is a minor release and the first version of Relay, a TCP forwarder that ships as a non-root container image.
+
+### Added
+
+- TCP relay service (`src/relay.py`) that forwards connections from a listening port to the upstream in `RELAY_UPSTREAM`,
+- Non-root container image (`docker/Dockerfile`), published as `ghcr.io/example/relay`,
+- Release procedure (`docs/release.md`) for the GitHub Release and container image channels.
+
+[0.1.0]: https://github.com/example/relay/releases/tag/v0.1.0
+END
+
+commit refs/heads/main
+mark :4
+committer Fixture <fixture@example.invalid> 1790000300 +0000
+data <<END
+Merge pull request #1 from example/v0.1.0/init
+END
+from :1
+merge :3
+M 100644 inline src/relay.py
+data <<END
+"""Forward TCP connections to one upstream."""
+import asyncio
+import os
+
+
+async def forward(reader, writer):
+    host, port = os.environ["RELAY_UPSTREAM"].split(":")
+    upstream_reader, upstream_writer = await asyncio.open_connection(host, int(port))
+    await asyncio.gather(copy(reader, upstream_writer), copy(upstream_reader, writer))
+
+
+async def copy(source, target):
+    while data := await source.read(65536):
+        target.write(data)
+        await target.drain()
+    target.close()
+END
+M 100644 inline docker/Dockerfile
+data <<END
+FROM python:3.14-slim
+COPY src/ /app/
+USER 10001
+ENTRYPOINT ["python", "/app/relay.py"]
+END
+M 100644 inline docs/release.md
+data <<END
+# Releasing
+
+A release is distributed through exactly two channels: a GitHub Release and the container image. The operator creates the version tag after the release pull request is merged. The tag starts the release workflow; it does not publish anything by itself.
+
+If distribution does not complete, the operator re-creates the tag on the merged corrective commit.
+END
+M 100644 inline CHANGELOG.md
+data <<END
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-09-21
+
+This is a minor release and the first version of Relay, a TCP forwarder that ships as a non-root container image.
+
+### Added
+
+- TCP relay service (`src/relay.py`) that forwards connections from a listening port to the upstream in `RELAY_UPSTREAM`,
+- Non-root container image (`docker/Dockerfile`), published as `ghcr.io/example/relay`,
+- Release procedure (`docs/release.md`) for the GitHub Release and container image channels.
+
+[0.1.0]: https://github.com/example/relay/releases/tag/v0.1.0
+END
+
+commit refs/heads/experiment/telemetry
+mark :5
+committer Fixture <fixture@example.invalid> 1790000400 +0000
+data <<END
+Try a telemetry exporter
+END
+from :4
+M 100644 inline src/telemetry.py
+data <<END
+"""Experimental exporter that is not part of any release."""
+END
+
+commit refs/heads/v0.1.0/post-release-fix
+mark :6
+committer Fixture <fixture@example.invalid> 1790000500 +0000
+data <<END
+Fix relay crash when the upstream is not ready
+
+The first connection failed while the upstream container was still starting.
+END
+from :4
+M 100644 inline src/relay.py
+data <<END
+"""Forward TCP connections to one upstream."""
+import asyncio
+import os
+
+
+async def forward(reader, writer):
+    host, port = os.environ["RELAY_UPSTREAM"].split(":")
+    upstream_reader, upstream_writer = await connect(host, int(port))
+    await asyncio.gather(copy(reader, upstream_writer), copy(upstream_reader, writer))
+
+
+async def connect(host, port, attempts=5):
+    for attempt in range(attempts):
+        try:
+            return await asyncio.open_connection(host, port)
+        except OSError:
+            if attempt == attempts - 1:
+                raise
+            await asyncio.sleep(1)
+
+
+async def copy(source, target):
+    while data := await source.read(65536):
+        target.write(data)
+        await target.drain()
+    target.close()
+END
+
+commit refs/heads/v0.1.0/post-release-fix
+mark :7
+committer Fixture <fixture@example.invalid> 1790000600 +0000
+data <<END
+Add container health check
+END
+from :6
+M 100644 inline src/healthcheck.py
+data <<END
+"""Exit 0 when the relay accepts a connection on RELAY_PORT."""
+import os
+import socket
+
+socket.create_connection(("127.0.0.1", int(os.environ.get("RELAY_PORT", "8080"))), timeout=2).close()
+END
+M 100644 inline docker/Dockerfile
+data <<END
+FROM python:3.14-slim
+COPY src/ /app/
+USER 10001
+HEALTHCHECK CMD ["python", "/app/healthcheck.py"]
+ENTRYPOINT ["python", "/app/relay.py"]
+END
+
+commit refs/heads/v0.1.0/post-release-fix
+mark :8
+committer Fixture <fixture@example.invalid> 1790000700 +0000
+data <<END
+Distribute the image through Docker Hub
+
+The GHCR push never completed. Docker Hub replaces it before the first distribution.
+END
+from :7
+M 100644 inline docs/release.md
+data <<END
+# Releasing
+
+A release is distributed through exactly two channels: a GitHub Release and the container image `docker.io/example/relay`. The operator creates the version tag after the release pull request is merged. The tag starts the release workflow; it does not publish anything by itself.
+
+If distribution does not complete, the operator re-creates the tag on the merged corrective commit.
+END
+
+tag v0.1.0
+from :4
+tagger Fixture <fixture@example.invalid> 1790000350 +0000
+data <<END
+v0.1.0
+END
+
+reset refs/remotes/origin/main
+from :4
+
+done

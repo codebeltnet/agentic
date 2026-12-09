@@ -76,6 +76,17 @@ Optional repeated input:
 --external-repo-url  Public repository URL to clone and search locally for curated consumer usage
 ```
 
+Optional execution and observability inputs:
+
+```text
+--progress-file <path>   Write atomic JSON progress snapshots to a separate file (refuses paths inside --output-root or --workspace)
+--quiet                  Suppress routine stderr progress and heartbeats while keeping terminal status
+--no-heartbeat           Suppress periodic stderr heartbeat lines
+--heartbeat-seconds <n>  Heartbeat interval in seconds (1-300, default 10)
+--max-parallel <n>       Bound parallel external clones and executable Basic usage validation (1-8)
+--timeout-seconds <n>    Cancel the overall digest or validation run after N seconds (1-1800)
+```
+
 Fixed conventions:
 
 ```text

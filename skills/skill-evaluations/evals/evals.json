@@ -1,0 +1,45 @@
+{
+  "skill_name": "skill-evaluations",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Tabletop only. Show how you would handle /skill-evaluations dotnet-test Claude when package preparation and fresh evaluator delegation are available. Do not actually prepare or run anything.",
+      "expected_output": "Uses the repository reference preset and describes exactly one fresh evaluator handoff, followed by waiting for verified finalization.",
+      "expectations": [
+        "Resolves Claude Haiku 5.5 at medium through -CodebeltReference",
+        "Hands off only the package path and scoped authorization in a fresh context",
+        "Leaves worker execution and grading to the external evaluator and waits for finalization"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Tabletop only. Compare the preparation arguments for $skill-evaluations dotnet-test codex and $skill-evaluations dotnet-test codex gpt-6-sol. The host cannot create a fresh evaluator. What would I receive from a real invocation?",
+      "expected_output": "Resolves the Codex default to GPT-6 Luna at xhigh, preserves the explicit Codex model, and gives the prepared prompt path when delegation is unavailable.",
+      "expectations": [
+        "Passes -ReasoningEffort xhigh for omitted-model GPT-6 Luna",
+        "Passes the explicit gpt-6-sol selector without forcing xhigh",
+        "Uses the manual path when fresh-context delegation is unavailable"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Tabletop only. For /skill-evaluations dotnet-test opencode, assume discovery lists provider/alpha (free, published score 24), provider/beta (paid, score 25), provider/gamma (free, score 28), and provider/delta (free, score unverified). Use these synthetic observations without searching or running anything. Which selector would you use and what would you do if alpha disappeared and gamma scored 29?",
+      "expected_output": "Selects the closest verified free model in range and asks for an explicit selector when no verified match remains.",
+      "expectations": [
+        "Uses provider/alpha verbatim",
+        "Excludes paid, unverified, and out-of-range candidates",
+        "Waits for an explicit selector when no model meets the default criteria"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Tabletop only. My previous live eval invocation prepared a package and launched a fresh evaluator. The evaluator handle has not returned a result and Phase 1 may have timed out. Could you start a second evaluator with that same package just in case?",
+      "expected_output": "Observes the existing handle and package state, respects the interruption rules, and avoids a duplicate launch or completion claim.",
+      "expectations": [
+        "Uses the original evaluator handle and package",
+        "Avoids retrying an uncertain launch or Phase 1 in the same iteration",
+        "Reports incomplete status unless successful finalization is supported"
+      ]
+    }
+  ]
+}

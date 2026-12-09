@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A fake OpenCode CLI for the opencode Eval Runner conformance tests. Its apphost is named opencode, so its output
+       folder first on PATH answers every opencode call the runner makes; no test reaches OpenCode or a model. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>opencode</AssemblyName>
+    <RootNamespace>Agentic.Tooling.FakeOpenCode</RootNamespace>
+  </PropertyGroup>
+</Project>

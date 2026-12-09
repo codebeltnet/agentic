@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A fake Claude Code CLI for the claude Eval Runner conformance tests. Its apphost is named claude, so its output
+       folder first on PATH answers every claude call the runner makes; no test reaches Claude Code or a model. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>claude</AssemblyName>
+    <RootNamespace>Agentic.Tooling.FakeClaude</RootNamespace>
+  </PropertyGroup>
+</Project>

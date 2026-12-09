@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -441,6 +443,7 @@ internal static class DocfxRunActionDependencies
             allExternalPkgRefs.TryAdd(kvp.Key, kvp.Value);
         }
 
+        HashSet<string>? transitivePackages = null;
         foreach (var ns in importedNamespaces.OrderBy(n => n, StringComparer.Ordinal))
         {
             if (localNamespaces.Contains(ns)) { continue; }
@@ -494,13 +497,21 @@ internal static class DocfxRunActionDependencies
                 continue;
             }
 
-            var prefixRoot = ns.Split('.')[0];
-            var relatedExternal = allExternalPkgRefs.Keys
-                .Where(pkg => pkg.StartsWith(prefixRoot + ".", StringComparison.OrdinalIgnoreCase) &&
-                              !pkg.Equals("xunit.v3.assert", StringComparison.OrdinalIgnoreCase))
-                .OrderBy(pkg => pkg.Length)
-                .FirstOrDefault();
-            if (relatedExternal is not null)
+            // The ASP.NET Core shared framework already contains these.
+            if (frameworkReferences.Contains("Microsoft.AspNetCore.App") && ns.StartsWith("Microsoft.Extensions.", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            // A package that an already required package brings along needs no pin of its own.
+            transitivePackages ??= requiredProjects.Values.SelectMany(ReadTransitivePackages).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (transitivePackages.Any(pkg => ns.Equals(pkg, StringComparison.OrdinalIgnoreCase) ||
+                                              ns.StartsWith(pkg + ".", StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            if (FindRelatedPackage(ns, allExternalPkgRefs.Keys) is { } relatedExternal)
             {
                 externalPins[relatedExternal] = allExternalPkgRefs[relatedExternal];
                 continue;
@@ -550,5 +561,107 @@ internal static class DocfxRunActionDependencies
             preflightPassed = errors.Length == 0,
             errors
         };
+    }
+
+    // Picks the declared package that shares the most leading name segments with the namespace. Microsoft and System are
+    // shared by unrelated packages, so one common segment proves nothing there: it once matched Microsoft.NET.Test.Sdk,
+    // which adds its own entry point and breaks every program that has a Main method.
+    private static string? FindRelatedPackage(string ns, IEnumerable<string> packages)
+    {
+        var namespaceSegments = ns.Split('.');
+        var required = namespaceSegments[0] is "Microsoft" or "System" ? 2 : 1;
+        return packages
+            .Where(pkg => pkg.Contains('.') && !pkg.Equals("xunit.v3.assert", StringComparison.OrdinalIgnoreCase))
+            .Select(pkg => (Package: pkg, Shared: namespaceSegments.Zip(pkg.Split('.'))
+                .TakeWhile(pair => pair.First.Equals(pair.Second, StringComparison.OrdinalIgnoreCase)).Count()))
+            .Where(candidate => candidate.Shared >= required)
+            .OrderByDescending(candidate => candidate.Shared)
+            .ThenBy(candidate => candidate.Package.Length)
+            .ThenBy(candidate => candidate.Package, StringComparer.OrdinalIgnoreCase)
+            .Select(candidate => candidate.Package)
+            .FirstOrDefault();
+    }
+
+    // Reads the packages that consumers of a restored project receive, for every modern target framework it has.
+    // Without a restore there is no evidence, and the result is empty.
+    private static HashSet<string> ReadTransitivePackages(RunActionProjectMeta project)
+    {
+        var none = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var assetsPath = Path.Combine(Path.GetDirectoryName(project.FullPath)!, "obj", "project.assets.json");
+        if (!File.Exists(assetsPath)) { return none; }
+        try
+        {
+            using var assets = JsonDocument.Parse(File.ReadAllText(assetsPath));
+            var frameworks = assets.RootElement.GetProperty("project").GetProperty("frameworks");
+            var restored = assets.RootElement.GetProperty("project").TryGetProperty("restore", out var restore) && restore.TryGetProperty("frameworks", out var restoreFrameworks)
+                ? restoreFrameworks
+                : default;
+            var projectLibraries = ProjectLibraries(assets.RootElement, Path.GetDirectoryName(project.FullPath)!);
+            HashSet<string>? common = null;
+            foreach (var target in assets.RootElement.GetProperty("targets").EnumerateObject())
+            {
+                // A modern framework, also with a platform such as net10.0-windows; a runtime-specific target (net10.0/win-x64) repeats one.
+                if (!Regex.IsMatch(target.Name, @"^(?:net\d+\.\d+(?:-[A-Za-z][A-Za-z0-9.]*)?|\.NETCoreApp,Version=v\d+\.\d+)$")) { continue; }
+                var framework = target.Name.Replace(".NETCoreApp,Version=v", "net", StringComparison.Ordinal);
+                var libraries = target.Value.EnumerateObject().ToDictionary(l => l.Name.Split('/')[0], l => l.Value, StringComparer.OrdinalIgnoreCase);
+                // Only the project references that reach consumers: NuGet lists a PrivateAssets reference among the
+                // project libraries like any other, and records its privacy only in the restore metadata.
+                var pending = new Stack<string>();
+                if (restored.ValueKind == JsonValueKind.Object && restored.TryGetProperty(framework, out var restoredFramework) && restoredFramework.TryGetProperty("projectReferences", out var references))
+                {
+                    foreach (var reference in references.EnumerateObject().Where(r => !IsPrivate(r.Value, "privateAssets")))
+                    {
+                        if (projectLibraries.TryGetValue(Path.GetFullPath(reference.Name), out var library)) { pending.Push(library); }
+                    }
+                }
+
+                if (frameworks.TryGetProperty(framework, out var declared) && declared.TryGetProperty("dependencies", out var direct))
+                {
+                    foreach (var dependency in direct.EnumerateObject().Where(d => !IsPrivate(d.Value, "suppressParent")))
+                    {
+                        pending.Push(dependency.Name);
+                    }
+                }
+
+                var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                while (pending.TryPop(out var id))
+                {
+                    if (!libraries.TryGetValue(id, out var library) || !found.Add(id)) { continue; }
+                    if (!library.TryGetProperty("dependencies", out var next)) { continue; }
+                    foreach (var dependency in next.EnumerateObject()) { pending.Push(dependency.Name); }
+                }
+
+                found.RemoveWhere(id => libraries[id].GetProperty("type").GetString() != "package");
+                if (common is null) { common = found; } else { common.IntersectWith(found); }
+            }
+
+            return common ?? none;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException)
+        {
+            return none;
+        }
+    }
+
+    // suppressParent for a package reference, privateAssets for a project reference: All or Compile keeps it from consumers.
+    private static bool IsPrivate(JsonElement dependency, string property) =>
+        dependency.TryGetProperty(property, out var value) &&
+        value.GetString() is { } assets && assets.Split(',').Any(a => a.Trim().Equals("All", StringComparison.OrdinalIgnoreCase) || a.Trim().Equals("Compile", StringComparison.OrdinalIgnoreCase));
+
+    // The library name of each referenced project, by its full path; the lock file records the path relative to the project.
+    private static Dictionary<string, string> ProjectLibraries(JsonElement assets, string projectDirectory)
+    {
+        var map = new Dictionary<string, string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        if (!assets.TryGetProperty("libraries", out var libraries)) { return map; }
+        foreach (var library in libraries.EnumerateObject())
+        {
+            if (library.Value.TryGetProperty("type", out var type) && type.GetString() == "project"
+                && library.Value.TryGetProperty("msbuildProject", out var path) && path.GetString() is { Length: > 0 } relative)
+            {
+                map[Path.GetFullPath(Path.Combine(projectDirectory, relative))] = library.Name.Split('/')[0];
+            }
+        }
+
+        return map;
     }
 }

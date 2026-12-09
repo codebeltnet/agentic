@@ -408,7 +408,7 @@ internal static class DocfxSampleValidation
     /// mapping the sample's owning namespace to the project(s) that declare it. Falls back to the
     /// full documented project set only when the owner cannot be determined.
     /// </summary>
-    private static SampleReferenceSet ResolveSampleReferenceSet(SampleFence sample, ValidationWorkspace ws, string kind,
+    internal static SampleReferenceSet ResolveSampleReferenceSet(SampleFence sample, ValidationWorkspace ws, string kind,
         bool packageMode, ConsumerApiDiscoverySession consumerApiSession)
     {
         var owners = ResolveOwningProjects(sample, ws, consumerApiSession);
@@ -525,7 +525,7 @@ internal static class DocfxSampleValidation
         return LongestNamespacePrefix(stem, ws);
     }
 
-    private static int GetSampleValidationParallelism(Options options, int defaultParallelism)
+    internal static int GetSampleValidationParallelism(Options options, int defaultParallelism)
     {
         var processorCount = Math.Max(1, Environment.ProcessorCount);
         const int MaxSupportedParallelism = 16;
@@ -570,7 +570,7 @@ internal static class DocfxSampleValidation
         return new SampleWorker(originalIndex, workerDir, projPath, sourcePath, assemblyName);
     }
 
-    private static string GenerateSampleProject(SampleReferenceSet refSet, string framework, bool isApp)
+    internal static string GenerateSampleProject(SampleReferenceSet refSet, string framework, bool isApp)
     {
         var sb = new StringBuilder();
         sb.AppendLine("""<Project Sdk="Microsoft.NET.Sdk">""");
@@ -619,9 +619,9 @@ internal static class DocfxSampleValidation
 
         var signingProperty = hasStrongNameKey ? string.Empty : " -p:SkipSignAssembly=true";
         var frameworkProperty = framework is null ? string.Empty : $" -p:TargetFramework={framework}";
-        // Context graphs live in a disposable copy. Persistent nodes can retain a different
-        // DOTNET_CLI_HOME/package root (and loaded test-runner task DLLs) from another workspace.
-        var contextIsolation = framework is null ? string.Empty : " --disable-build-servers";
+        // The solution is temporary. Its MSBuild workers must exit before the sample workspace
+        // is removed. Context graphs also isolate the other build servers from the package root.
+        var buildIsolation = framework is null ? " -nodeReuse:false" : " --disable-build-servers";
         // Actual Csc arguments and native project terminal events establish context evidence.
         // ProjectImports=None keeps source/import archives out of the disposable binary log.
         var binaryLog = framework is null ? string.Empty : $" \"-bl:{Path.Combine(tempRoot, "samples.binlog")};ProjectImports=None\"";
@@ -631,13 +631,13 @@ internal static class DocfxSampleValidation
         // against the same bin/obj paths (e.g. GenerateDepsFile IOException on *.deps.json).
         var batchParallelism = framework is null ? parallelism : 1;
         return processRunner.Run("dotnet",
-            $"build \"{solutionPath}\" -c {configuration} --nologo -m:{batchParallelism}{signingProperty}{frameworkProperty}{contextIsolation}{binaryLog}",
+            $"build \"{solutionPath}\" -c {configuration} --nologo -m:{batchParallelism}{signingProperty}{frameworkProperty}{buildIsolation}{binaryLog}",
             tempRoot, permission: ProcessPermission.SampleCompile,
             progress: new ProcessProgress("sample compilation",
                 $"{workers.Count} sample project(s), {batchParallelism} runner(s)"));
     }
 
-    private static List<SampleProjectBuildEvidence> ReadSampleBuildEvidence(string path, out string? error)
+    internal static List<SampleProjectBuildEvidence> ReadSampleBuildEvidence(string path, out string? error)
     {
         error = null;
         var projects = new Dictionary<(int, int), SampleProjectBuildEvidence>();
@@ -738,7 +738,7 @@ internal static class DocfxSampleValidation
         return "The displayed source region contains code excluded by conditional compilation for the selected framework/configuration. Select an active excerpt or validate the matching framework/configuration; a successful containing-project build does not compile this region.";
     }
 
-    private static string ExtractSampleDiagnostics(ProcessResult result, SampleWorker worker)
+    internal static string ExtractSampleDiagnostics(ProcessResult result, SampleWorker worker)
     {
         var output = result.StdOut + result.StdErr;
         var relevant = output
@@ -754,7 +754,7 @@ internal static class DocfxSampleValidation
         return AddSampleCompileHints(diagnostics);
     }
 
-    private static string AddSampleCompileHints(string diagnostics)
+    internal static string AddSampleCompileHints(string diagnostics)
     {
         var hints = new List<string>();
         foreach (Match match in Regex.Matches(diagnostics,
@@ -796,7 +796,7 @@ internal static class DocfxSampleValidation
             "ToHashSet" or "ToList" or "ToLookup" or "Union" or "Where" or "Zip";
     }
 
-    private static ApprovedSkipEntry? FindApprovedSkipEntry(ValidationWorkspace ws, SampleFence sample, SampleOwnerInfo owner,
+    internal static ApprovedSkipEntry? FindApprovedSkipEntry(ValidationWorkspace ws, SampleFence sample, SampleOwnerInfo owner,
         SkipMarkerInfo skip)
     {
         return ws.SkipAllowlistEntries.FirstOrDefault(entry =>
@@ -807,7 +807,7 @@ internal static class DocfxSampleValidation
             string.Equals(NormalizeSkipReason(entry.Reason), NormalizeSkipReason(skip.Reason), StringComparison.Ordinal));
     }
 
-    private static bool SkipMarkerExistedBeforeRun(ValidationWorkspace ws, SampleFence sample, DocfxProcessRunner processRunner)
+    internal static bool SkipMarkerExistedBeforeRun(ValidationWorkspace ws, SampleFence sample, DocfxProcessRunner processRunner)
     {
         var fullPath = Path.GetFullPath(sample.File);
         if (!ws.PreExistingSkipFencesByFile.TryGetValue(fullPath, out var preExisting))
@@ -831,7 +831,7 @@ internal static class DocfxSampleValidation
     // Exact-position matches are seeded before any moved marker is placed, so a newly introduced identical
     // fence cannot take an unchanged fence's approval. Candidates prefer the same fence index, then the
     // same owner, then the earliest historical position.
-    private static HashSet<int> ReconcileSkipMarkers(List<BaselineSkipMarker> baseline, List<BaselineSkipMarker> current)
+    internal static HashSet<int> ReconcileSkipMarkers(List<BaselineSkipMarker> baseline, List<BaselineSkipMarker> current)
     {
         var candidates = current.Select(marker => Enumerable.Range(0, baseline.Count)
                 .Where(i => string.Equals(baseline[i].MarkerText, marker.MarkerText, StringComparison.Ordinal) &&
@@ -1035,7 +1035,7 @@ internal static class DocfxSampleValidation
             : string.Empty;
     }
 
-    private sealed record SampleWorker(
+    internal sealed record SampleWorker(
         int OriginalIndex,
         string Directory,
         string ProjectPath,
@@ -1043,7 +1043,7 @@ internal static class DocfxSampleValidation
         string AssemblyName,
         bool ProjectContext = false);
 
-    private sealed record SampleReferenceSet(
+    internal sealed record SampleReferenceSet(
         string Kind,
         bool IsPackageMode,
         List<string> Items,
@@ -1052,7 +1052,7 @@ internal static class DocfxSampleValidation
 
     private sealed record SampleCompileResult(bool Ok, string Diagnostics, int ExitCode);
 
-    private sealed class SampleProjectBuildEvidence(string project, string framework, string configuration)
+    internal sealed class SampleProjectBuildEvidence(string project, string framework, string configuration)
     {
         public string Project { get; } = project;
         public string Framework { get; } = framework;

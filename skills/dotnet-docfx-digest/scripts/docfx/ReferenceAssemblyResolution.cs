@@ -247,7 +247,7 @@ internal static class DocfxReferenceAssemblyResolver
         return null;
     }
 
-    private static void AddProjectAssetsResolverPaths(ProjectInfo project, string? framework, HashSet<string> resolverPaths)
+    internal static void AddProjectAssetsResolverPaths(ProjectInfo project, string? framework, HashSet<string> resolverPaths)
     {
         var projectDir = Path.GetDirectoryName(project.Path)!;
         var assetsPath = Path.Combine(projectDir, "obj", "project.assets.json");
@@ -291,7 +291,7 @@ internal static class DocfxReferenceAssemblyResolver
         }
     }
 
-    private static List<string> ReadPackageFolders(JsonElement root)
+    internal static List<string> ReadPackageFolders(JsonElement root)
     {
         var packageFolders = new List<string>();
         if (!root.TryGetProperty("packageFolders", out var folders) ||
@@ -311,7 +311,7 @@ internal static class DocfxReferenceAssemblyResolver
         return packageFolders;
     }
 
-    private static bool IsMatchingAssetsTarget(string targetName, string? framework)
+    internal static bool IsMatchingAssetsTarget(string targetName, string? framework)
     {
         if (string.IsNullOrWhiteSpace(framework))
         {
@@ -379,7 +379,7 @@ internal static class DocfxReferenceAssemblyResolver
         }
     }
 
-    private static void AddDepsJsonResolverPaths(ProjectInfo project, string assemblyPath, string configuration,
+    internal static void AddDepsJsonResolverPaths(ProjectInfo project, string assemblyPath, string configuration,
         string? framework, HashSet<string> resolverPaths)
     {
         var projectDir = Path.GetDirectoryName(project.Path)!;
@@ -434,7 +434,7 @@ internal static class DocfxReferenceAssemblyResolver
         }
     }
 
-    private static List<string> ResolveNuGetPackageFolders()
+    internal static List<string> ResolveNuGetPackageFolders()
     {
         var folders = new List<string>();
         var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);

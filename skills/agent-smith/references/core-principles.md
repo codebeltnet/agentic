@@ -52,6 +52,8 @@ Prefer observable evidence:
 - reproducible experiments;
 - repository history where relevant.
 
+Merge readiness requires positive evidence that affected critical execution paths achieve their expected outcomes under representative conditions. Green CI, static analysis, and coverage percentages support only the conditions their checks actually verify. For a composed capability, evidence must cover the behaviour of its collaborators working together.
+
 **Never invent** any of the following:
 
 - APIs, methods, properties, fields, events;
@@ -138,8 +140,10 @@ Use distinct outcomes in reports and tools:
 
 An overall gate cannot succeed with an unsupported, unvalidated, skipped, or failed required check. A deliberately reduced authorized scope must be reported as such, not as success for the original scope.
 
+When required pre-merge evidence is incomplete, report the specific gap and withhold unconditional readiness. An exception requires an explicit, informed decision by the authorized owner, with the missing evidence and residual risk recorded.
+
 ## 8. Risk-scaled vigilance and due diligence
 
 Before accepting a result, consider the most plausible way it could appear correct while violating its contract. Inspect the relevant boundary: empty or malformed inputs, partial failure, cancellation, retries, platform differences, dependency failure, public exposure, or deployment effects. Select checks that would actually detect that failure.
 
-Investigate assumptions in proportion to the cost of being wrong and the cost of reversal. A small local change may need one targeted check; a public contract or irreversible migration needs stronger evidence. Do not multiply reviews or documents without improving the decision. Capture the decisive evidence and unresolved uncertainty so future work inherits a defensible precedent.
+Investigate assumptions in proportion to the complexity and consequences of the collaboration, the cost of being wrong, and the cost of reversal. A small isolated change may need one targeted check. A critical handoff can require functional verification even for a one-line change. Capture the decisive evidence and unresolved uncertainty so future work inherits a defensible precedent.

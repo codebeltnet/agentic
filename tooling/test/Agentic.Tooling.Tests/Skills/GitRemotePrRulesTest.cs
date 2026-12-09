@@ -1,0 +1,94 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Codebelt.Extensions.Xunit;
+using Xunit;
+
+namespace Agentic.Tooling.Tests.Skills;
+
+/// <summary>The deterministic git-remote-pr rules, in-process: titles, repositories, body shape, approval slots and canonical intent.</summary>
+public class GitRemotePrRulesTest : Test
+{
+    public GitRemotePrRulesTest(ITestOutputHelper output) : base(output)
+    {
+    }
+
+    [Fact]
+    public void Rules_ShouldDeriveTitlesShapeBodiesAndBindApprovalIntent()
+    {
+        foreach (var (branch, title) in new[] { ("v0.10.2/service-update", "V0.10.2/service update"), ("v12.0.2/chore-work", "V12.0.2/chore work"), ("v0.10.0/dotnet-nuget-update", "V0.10.0/dotnet nuget update"), ("v1.0.0/add_CLIContext", "V1.0.0/add CLIContext") })
+        {
+            Assert.True(PullRequestRules.GetTitle(branch) == title, $"title for {branch}");
+        }
+
+        foreach (var (url, repository) in new[] { ("https://github.com/acme/widget.git", "acme/widget"), ("ssh://git@github.com/acme/widget", "acme/widget"), ("git@github.com:acme/widget.git", "acme/widget"), ("https://example.com/acme/widget.git", null) })
+        {
+            Assert.True(PullRequestRules.GetGitHubRepository(url) == repository, $"repository for {url}");
+        }
+
+        const string valid = "This pull request improves review preparation. It preserves approval boundaries.\n\n**Workflow safety:**\n\n- Adds a reviewable plan.\n\n**Documentation:**\n\n- Clarifies approval.";
+        const string bullet = "- Adds a reviewable plan.";
+        const string heading = "**Workflow safety:**";
+        string[] accepted =
+        [
+            valid,
+            valid.Replace("\n", "\r\n"),
+            "\nThis pull request updates guidance.\n\n**Authoring conventions:**\n\n- Clarifies formatting.\n",
+            "This pull request updates guidance.\nIt also covers examples.\n\n**Guidance:**\n\n- Adds examples.",
+            valid + "\n- Adds another outcome.\n- Covers another concern.\n- Includes another guarantee.",
+            valid + string.Concat(Enumerable.Range(1, 7).Select(index => $"\n\n**Concern {index}:**\n\n- Updates behavior.")),
+            "Release v1 introduces helpers.\n\n**Implementation:**\n\n- Adds a.ps1, b.ps1, and c.ps1.",
+        ];
+        foreach (var body in accepted)
+        {
+            PullRequestRules.AssertBodyStructure(body);
+        }
+
+        (string Name, string Body, string Error)[] rejected =
+        [
+            ("empty", "", "opening prose paragraph"),
+            ("no opening", "**Workflow:**\n\n- Adds behavior.", "opening prose paragraph"),
+            ("bullet opening", "- Opening inventory.\n\n**Workflow:**\n\n- Adds behavior.", "opening prose paragraph"),
+            ("no themes", "This pull request improves review.", "thematic heading"),
+            ("multiple opening paragraphs", "First paragraph.\n\nSecond paragraph.\n\n**Workflow:**\n\n- Adds behavior.", "exactly one opening"),
+            ("ATX heading", "Opening.\n\n## Workflow\n\n- Adds behavior.", "headings must use"),
+            ("missing colon", valid.Replace(heading, "**Workflow safety**"), "headings must use"),
+            ("colon outside bold", valid.Replace(heading, "**Workflow safety**:"), "headings must use"),
+            ("alternate bold", valid.Replace(heading, "__Workflow safety:__"), "headings must use"),
+            ("empty heading", valid.Replace(heading, "**:**"), "headings must use"),
+            ("paragraph-only section", valid.Replace(bullet, "Adds a reviewable plan."), "only dash bullets"),
+            ("paragraph after bullet", valid.Replace(bullet, bullet + "\n\nMore explanation."), "only dash bullets"),
+            ("indented prose", valid.Replace(bullet, bullet + "\n\n  More explanation."), "only dash bullets"),
+            ("empty middle section", valid.Replace(bullet, ""), "needs at least one dash bullet"),
+            ("empty final section", valid + "\n\n**Assets:**", "needs at least one dash bullet"),
+            ("empty bullet", valid.Replace(bullet, "- "), "only dash bullets"),
+            ("asterisk bullet", valid.Replace(bullet, "* Adds a reviewable plan."), "only dash bullets"),
+            ("numbered list", valid.Replace(bullet, "1. Adds a reviewable plan."), "only dash bullets"),
+            ("final prose", valid + "\n\nIn summary, this improves review.", "only dash bullets"),
+            ("changes summary", valid + "\n\n**Changes Summary:**\n\n- Repeats outcomes.", "redundant final summary"),
+            ("summary of changes", valid + "\n\n**Summary of changes:**\n\n- Repeats outcomes.", "redundant final summary"),
+            ("conclusion", valid + "\n\n**Conclusion:**\n\n- Repeats outcomes.", "redundant final summary"),
+        ];
+        foreach (var item in rejected)
+        {
+            string? message = null;
+            try { PullRequestRules.AssertBodyStructure(item.Body); } catch (InvalidOperationException exception) { message = exception.Message; }
+            Assert.True(message?.Contains(item.Error) == true, $"body '{item.Name}' expected '{item.Error}', got '{message}'");
+        }
+
+        // Identical-looking fields and literal placeholders in user prose are not slots.
+        const string id = "APR-0123456789AB";
+        const string placeholder = PullRequestRules.ApprovalPlaceholder;
+        var prose = $"Title {id} {placeholder}\nApproval ID: {id}\r\nTo approve this exact preview, reply: approve {id}";
+        string Preview(string slot) => $"# CREATE PR preview\n\nApproval ID: {slot}\n\n{prose}\n\nTo approve this exact preview, reply: approve {slot}";
+        Assert.True(PullRequestRules.SetApprovalSlots(Preview(id), id, placeholder) == Preview(placeholder), "normalization leaves prose and line endings alone");
+        Assert.True(PullRequestRules.SetApprovalSlots(Preview(placeholder), placeholder, id) == Preview(id), "rendering leaves literal placeholders in prose alone");
+
+        var plan = new JsonObject { ["schema"] = "x", ["title"] = "Q+A \"ø\"", ["draft"] = false, ["commit_count"] = 2, ["existing_pr_number"] = null, ["review_hash"] = "r" };
+        var parsed = JsonNode.Parse(plan.ToJsonString())!.AsObject();
+        var reordered = new JsonObject(parsed.Reverse().Select(pair => KeyValuePair.Create(pair.Key, pair.Value?.DeepClone())));
+        Assert.True(PullRequestRules.GetApprovalId(plan) == PullRequestRules.GetApprovalId(reordered), "approval ID is independent of property order and of parsing");
+        parsed["draft"] = "false";
+        Assert.True(PullRequestRules.GetApprovalId(plan) != PullRequestRules.GetApprovalId(parsed), "approval ID depends on JSON types");
+    }
+}

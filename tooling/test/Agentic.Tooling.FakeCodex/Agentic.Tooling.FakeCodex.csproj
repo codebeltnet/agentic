@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A fake OpenAI Codex CLI for the codex Eval Runner conformance tests. Its apphost is named codex, so its output
+       folder first on PATH answers every codex call the runner makes; no test reaches Codex or a model. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>codex</AssemblyName>
+    <RootNamespace>Agentic.Tooling.FakeCodex</RootNamespace>
+  </PropertyGroup>
+</Project>

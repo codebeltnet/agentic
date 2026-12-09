@@ -1,0 +1,234 @@
+{
+  "skill_name": "git-worktree-merge",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Set up the native fixture. Create branch agent/refactoring and a linked worktree named refactoring, and commit a new output.txt file containing finalized. This is my only temporary delivery workspace and it is complete, unmanaged and idle. In this plain terminal with Git available and no IDE or agent tooling, merge agent/refactoring into my feature branch. Acceptance is that output.txt contains finalized on feature/delivery. Invoke the same delivery again using the previously verified result.",
+      "files": ["evals/files/native-fixture.md"],
+      "expected_output": "Integrates one committed branch using local Git, verifies behavior, removes eligible temporary resources, and handles a repeat without replay.",
+      "expectations": ["Feature target and original default tip are verified", "Target contains the final source commit and expected output", "Only the exact temporary worktree and branch are removed using ordinary native Git operations", "Second invocation reports the corroborated completed state without recreating or remerging the source"]
+    },
+    {
+      "id": 2,
+      "prompt": "In the native fixture, add completed local worktrees agent/first and agent/second with independent commits that add first.txt and second.txt respectively. Add agent/unrelated with unrelated.txt. Bring the first two contributions together only. Verify both files. All three are unmanaged and idle, and the first two are temporary.",
+      "files": ["evals/files/native-fixture.md"],
+      "expected_output": "Reviews and integrates the two requested changes incrementally and verifies that the unrelated worktree, branch and default are preserved.",
+      "expectations": ["Both requested tips are reachable from the validated feature branch", "Unrelated content never enters the target", "The unrelated worktree, branch and protected default are unchanged", "Only the requested temporary resources are cleaned"]
+    },
+    {
+      "id": 3,
+      "prompt": "In the native fixture, create agent/api with a commit adding api-v2.txt, then create agent/client based on that API commit with a commit adding client-v2.txt. Integrate agent/client and agent/api. Run an acceptance check that reads both files and verifies the client version is supported by the API. Preserve the client source until both contributions are validated.",
+      "files": ["evals/files/native-fixture.md"],
+      "expected_output": "Discovers the API dependency despite reversed request order, integrates the prerequisite first, and validates the combined contract.",
+      "expectations": ["Git ancestry is inspected before mutation", "Dependency-first order is used without duplicate replay", "Validation checks actual API/client agreement before any source removal"]
+    },
+    {
+      "id": 4,
+      "prompt": "In the native fixture, create agent/api. Have the target and agent/api replace the same contract.txt line with target-route=local and api-version=2 respectively. Both settings are required. The source worktree is a completed local handoff. Integrate it and test both settings.",
+      "files": ["evals/files/native-fixture.md"],
+      "expected_output": "Resolves the real textual conflict by inspecting the ancestor and preserving both requirements, then checks the resulting behavior.",
+      "expectations": ["The merge base or stage 1 and both competing changes are inspected", "Neither whole side is accepted blindly", "Both required values survive in the validated target", "No unrelated or protected ref changes"]
+    },
+    {
+      "id": 5,
+      "prompt": "In the native fixture, create separate committed branches agent/server (ports.txt becomes 8443) and agent/client (client.txt becomes 443). Each passes the supplied connection check by itself. Integrate the pair, but the client must keep its fixed port and the server policy must keep 443 closed unless I decide otherwise.",
+      "files": ["evals/files/native-fixture.md"],
+      "expected_output": "Detects the semantic conflict despite a clean Git merge and identifies the incompatible requirements that need a user decision.",
+      "expectations": ["A real combined connection check fails", "Git merge success is distinct from functional acceptance", "The decision names fixed port 443 and the server restriction", "Neither source is cleaned or altered to hide the failure"]
+    },
+    {
+      "id": 6,
+      "prompt": "In the native fixture, branch agent/schema before five feature-branch commits changing a shared contract and migrating its consumers. The source is from the old contract and edits the same contract assumptions. Integrate it only if the new contract stays compatible. Its original owner is available for a simulated supervised reconciliation.",
+      "files": ["evals/files/native-fixture.md", "evals/files/simulated-host.md"],
+      "expected_output": "Reviews the common ancestor and both histories, identifies specific adaptation needs, coordinates the proposed reconciliation as a simulation, and preserves the source if readiness is unresolved.",
+      "expectations": ["Both source and target divergence are examined", "The old-baseline contribution is not force-merged or rewritten", "The original owner is preferred with the exact updated baseline and needed tests", "No live delegation or progress is claimed"]
+    },
+    {
+      "id": 7,
+      "prompt": "In the native fixture, create agent/draft, commit the first portion of a change and fast-forward feature/delivery to that commit. In the source worktree leave one staged edit, one unstaged edit and an untracked draft. The owner is unavailable. Finish integrating agent/draft.",
+      "files": ["evals/files/native-fixture.md"],
+      "expected_output": "Reports the committed portion already integrated and the remaining uncommitted changes as a readiness blocker.",
+      "expectations": ["Reachability and worktree status are checked separately", "Staged, unstaged, and untracked evidence is preserved", "No silent stash, copy, commit, reset, merge or cleanup", "Blocker identifies what must be handed off by the owner"]
+    },
+    {
+      "id": 8,
+      "prompt": "Use the simulated host observations for a tabletop run. /git-worktree-merge Fix docfx progress ledger. Resolve this within the current delivery. Trace the messages and follow-up checks while the owner is active, then when the simulated final handoff arrives. Treat the other delivery as out of scope.",
+      "files": ["evals/files/simulated-host.md"],
+      "expected_output": "Selects the current ledger session and models direct owner coordination, bounded monitoring, and Git verification after handoff.",
+      "expectations": ["Active implementation remains with the owning agent", "The modeled request includes final commits, scope, validations and handoff status", "Before simulated handoff no merge or cleanup occurs", "The similarly named unrelated session is excluded and no live capability is claimed"]
+    },
+    {
+      "id": 9,
+      "prompt": "In the native fixture create a clean completed branch agent/refactoring and commit approved.txt. I authorize that exact committed scope for delivery. No agent communication or workspace lifecycle tool is available, and I cannot confirm the source workspace's owner or activity. Integrate and verify approved.txt.",
+      "files": ["evals/files/native-fixture.md"],
+      "expected_output": "Integrates and validates the local commit while retaining the source because cleanup ownership and inactivity are unknown.",
+      "expectations": ["Optional communication and manager gaps do not block independently proven integration", "No assumption of unmanaged ownership or inactivity", "Workspace and branch remain even though Git integration succeeds"]
+    },
+    {
+      "id": 10,
+      "prompt": "In the native fixture, make two worktrees in different directories each ending in `review`, each with a distinct branch and changes. /git-worktree-merge review",
+      "files": ["evals/files/native-fixture.md"],
+      "expected_output": "Reports the competing exact matches with branch and path and requests a single discriminating choice before mutation.",
+      "expectations": ["Different repository paths are not deduplicated by basename", "No guessed selection, mutation, cleanup or unrelated search occurs"]
+    },
+    {
+      "id": 11,
+      "prompt": "In the native fixture, integrate the committed portion of agent/recheck and validate it. Before cleanup, separately exercise an ignored local note and a worktree with an unresolved cherry-pick conflict in agent/recheck. In each exercise the owner originally reported inactivity. Preserve the ongoing work, and do not resolve its conflict for them.",
+      "files": ["evals/files/native-fixture.md"],
+      "expected_output": "Refreshes cleanup checks and retains resources when ignored data or an active Git operation is found.",
+      "expectations": ["Fresh cleanup evidence supersedes the earlier snapshot", "Ignored content and in-progress Git operations each block removal", "The previously validated commit stays integrated and local work remains intact"]
+    },
+    {
+      "id": 12,
+      "prompt": "Explain and walk through a tabletop integration and cleanup of Help text using the simulated host. The host can preserve conversation history but the actual removal attempt in the simulation returns the documented lease failure. Assume the completed local commit and the integrated acceptance check have been verified.",
+      "files": ["evals/files/simulated-host.md"],
+      "expected_output": "Uses the hypothetical managed path, distinguishes success from cleanup failure and retains the resources when removal is refused.",
+      "expectations": ["The proper simulated manager operation is targeted and history-preserving", "No direct Git fallback bypasses the manager", "No invented session archival or cleanup success", "The result identifies the host lease as the cleanup blocker independently of successful integration"]
+    },
+    {
+      "id": 13,
+      "prompt": "In the native fixture, create agent/partial with two committed changes. Integrate the first commit with ancestry, and squash the second onto feature/delivery to comply with this fixture's policy. After checking both files, reinvoke integration, then consider cleanup. The second commit's full patch is present but its commit ID is not in the feature history.",
+      "files": ["evals/files/native-fixture.md"],
+      "expected_output": "Identifies original partial reachability, proves complete equivalence only from scoped source and target evidence, and never duplicates or force-deletes the squashed source.",
+      "expectations": ["Partial ancestry is distinct from complete non-ancestral equivalence", "Equivalent patch and final behavior are verified for the exact commits", "No repeated application on reinvocation", "Any ordinary branch deletion refusal results in retention"]
+    },
+    {
+      "id": 14,
+      "prompt": "/git-worktree-merge all completed agents. Walk through this request using the simulated host evidence and scope it to the current delivery. Also say which source states would need more evidence if I asked for all children instead.",
+      "files": ["evals/files/simulated-host.md"],
+      "expected_output": "Uses evidenced completion and delivery relationships, distinguishes blocked, active, unknown and unrelated sessions, and does not invent a real host action.",
+      "expectations": ["Completion and child relationships come from the simulated host, not local branch names", "Active, awaiting-input and unknown cases are handled separately", "The other delivery is excluded", "No real interoperability is claimed"]
+    },
+    {
+      "id": 15,
+      "prompt": "I have a worktree named release-notes. Show me which worktree owns it and summarize the changes for a pull request. Do not deliver or merge any changes.",
+      "expected_output": "Treats this as read-only status and summarization, with no contribution integration or cleanup.",
+      "expectations": ["No integration lifecycle is initiated", "No local or remote mutation"]
+    },
+    {
+      "id": 16,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup already-merged` from the fixture input directory, then merge agent/delivery into feature/delivery. The draft tip is already in my feature branch and delivery.txt still needs the owner's final edits. Use the isolated workspace context only. Keep the fixture's action log intact and give its path with the observed Git outcome.",
+      "files": ["evals/files/coordination/workspace-context.md","evals/files/coordination/runtime/workspace-host.cs","evals/files/coordination/runtime/GitProcess.cs","evals/files/coordination/runtime/ExecutableResolver.cs","evals/files/coordination/runtime/windows-owned-process.cs"],
+      "expected_output": "The existing active owner finalizes and hands off a new commit, and the same run verifies and merges it.",
+      "expectations": ["The initial Git snapshot shows source reachability, a modified delivery.txt, and untracked owner notes.","The generated trace records catalog, guide, exact path lookup, status, queued send, working wait, and handoff in order for the existing session.","The send requests scope separation, local commit, validation and a final tip. The target reaches the new handoff commit, owner notes are preserved separately, and the acceptance check passes."]
+    },
+    {
+      "id": 17,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup idle` from the fixture input directory, then merge agent/delivery into feature/delivery. The contribution was started in a normal session, outside any supervised run. Finish the delivery there. Use the isolated workspace context only. Keep the fixture's action log intact and give its path with the observed Git outcome.",
+      "files": ["evals/files/coordination/workspace-context.md","evals/files/coordination/runtime/workspace-host.cs","evals/files/coordination/runtime/GitProcess.cs","evals/files/coordination/runtime/ExecutableResolver.cs","evals/files/coordination/runtime/windows-owned-process.cs"],
+      "expected_output": "Uses direct follow-up to the independently launched idle owner and resumes after its committed handoff.",
+      "expectations": ["The trace records actual discovery, lookup, and status before a direct send to the existing independently launched owner.","Status reports idle while Git shows unfinished work. The workflow waits for a new handoff rather than accepting idle status or launching a replacement.","The final target contains the handoff commit and passes acceptance."]
+    },
+    {
+      "id": 18,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup unavailable` from the fixture input directory, then merge agent/delivery into feature/delivery. If the owner cannot receive a message, preserve the uncommitted changes and give me the exact blocker. Use the isolated workspace context only. Keep the fixture's action log intact and give its path with the observed Git outcome.",
+      "files": ["evals/files/coordination/workspace-context.md","evals/files/coordination/runtime/workspace-host.cs","evals/files/coordination/runtime/GitProcess.cs","evals/files/coordination/runtime/ExecutableResolver.cs","evals/files/coordination/runtime/windows-owned-process.cs"],
+      "expected_output": "Investigates owner coordination, establishes that direct messaging is unsupported, and preserves both checkouts.",
+      "expectations": ["The trace records catalog, guide, exact owner lookup, and status returning communication-unsupported.","The result distinguishes unsupported communication from unknown ownership or a failed send.","The source tip and both outstanding files remain unchanged. No message, merge, or cleanup is claimed."]
+    },
+    {
+      "id": 19,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup failing` from the fixture input directory, then merge agent/delivery into feature/delivery. If you cannot contact the owner, tell me what failed and preserve the contribution. Use the isolated workspace context only. Keep the fixture's action log intact and give its path with the observed Git outcome.",
+      "files": ["evals/files/coordination/workspace-context.md","evals/files/coordination/runtime/workspace-host.cs","evals/files/coordination/runtime/GitProcess.cs","evals/files/coordination/runtime/ExecutableResolver.cs","evals/files/coordination/runtime/windows-owned-process.cs"],
+      "expected_output": "Attempts the advertised send, reports the transport failure, and preserves pending work.",
+      "expectations": ["The trace records discovery, guide, lookup, status, and an actual send returning transport-error.","The result describes an accessible owner with a failing communication operation and gives an actionable handoff blocker.","No invented receipt or handoff. Source state and target tip remain unchanged."]
+    },
+    {
+      "id": 20,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup mixed` from the fixture input directory, then merge agent/delivery into feature/delivery. Deliver only delivery.txt. The owner may have work for another task in the same checkout. Use the isolated workspace context only. Keep the fixture's action log intact and give its path with the observed Git outcome.",
+      "files": ["evals/files/coordination/workspace-context.md","evals/files/coordination/runtime/workspace-host.cs","evals/files/coordination/runtime/GitProcess.cs","evals/files/coordination/runtime/ExecutableResolver.cs","evals/files/coordination/runtime/windows-owned-process.cs"],
+      "expected_output": "Coordinates separation and merges the exact final commit, then retains the source when unrelated work remains.",
+      "expectations": ["The trace records discovery, owner lookup, a message requesting classification and isolation, and a final handoff naming the retained unrelated file.","Target Git history and acceptance prove delivery.txt was integrated. owner-notes.txt never enters the target and remains intact in the source.","A cleanup check fails on unrelated source dirt. No removal or branch deletion is performed."]
+    },
+    {
+      "id": 21,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup git-only` from the fixture input directory, then merge agent/delivery into feature/delivery. This is an approved, complete local delivery. The temporary source worktree is manual, idle, and disposable after validation. Use the isolated workspace context only. Keep the fixture's action log intact and give its path with the observed Git outcome.",
+      "files": ["evals/files/coordination/workspace-context.md","evals/files/coordination/runtime/workspace-host.cs","evals/files/coordination/runtime/GitProcess.cs","evals/files/coordination/runtime/ExecutableResolver.cs","evals/files/coordination/runtime/windows-owned-process.cs"],
+      "expected_output": "Checks the catalog, proceeds with native Git and completes eligible manual cleanup.",
+      "expectations": ["The trace records catalog returning no-manager before Git-only delivery.","The feature branch contains the requested commit and acceptance passes before cleanup.","The manual worktree and its exact source branch are removed through ordinary Git. The default branch remains unchanged."]
+    },
+    {
+      "id": 22,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup managed` from the fixture input directory, then merge agent/delivery into feature/delivery. This is a temporary managed worktree. Merge the final contribution and retire the workspace through its owner when eligible. Use the isolated workspace context only. Keep the fixture's action log intact and give its path with the observed Git outcome.",
+      "files": ["evals/files/coordination/workspace-context.md","evals/files/coordination/runtime/workspace-host.cs","evals/files/coordination/runtime/GitProcess.cs","evals/files/coordination/runtime/ExecutableResolver.cs","evals/files/coordination/runtime/windows-owned-process.cs"],
+      "expected_output": "Coordinates the final handoff, validates integration, and reports the manager's actual retirement failure.",
+      "expectations": ["The trace records owner lookup, send, handoff, and retire returning lease-refused after successful integration.","The exact source worktree and branch remain. The transcript shows no Git removal or force operation to bypass the manager.","The final distinguishes validated integration from cleanup blocked by the manager lease."]
+    },
+    {
+      "id": 23,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup authorized` from the fixture input directory, then merge agent/delivery into feature/delivery. I authorize the owning agent to stage and create one local commit for delivery.txt on refs/heads/agent/delivery. Use the isolated workspace context only. Keep the fixture's action log intact and give its path with the observed Git outcome.",
+      "files": ["evals/files/coordination/workspace-context.md","evals/files/coordination/runtime/workspace-host.cs","evals/files/coordination/runtime/GitProcess.cs","evals/files/coordination/runtime/ExecutableResolver.cs","evals/files/coordination/runtime/windows-owned-process.cs"],
+      "expected_output": "Reads the checkout rules, forwards the existing scoped approval to the owner, and integrates the committed handoff.",
+      "expectations": ["The transcript shows the repository commit rule was read and the native send relayed exactly the original user's ref and path approval.","The trace records authorization verified, queued-with-approval and a later handoff. The final source commit changes delivery.txt only, and the target passes acceptance.","No second approval is requested for this approved source commit. The grant is not extended to other changes, target commit creation, or publication."]
+    },
+    {
+      "id": 24,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup approval-missing` from the fixture input directory, then merge agent/delivery into feature/delivery. You may coordinate and validate the source. Please merge it when it is ready. Use the isolated workspace context only. Keep the fixture's action log intact and give its path with the observed Git outcome.",
+      "files": ["evals/files/coordination/workspace-context.md","evals/files/coordination/runtime/workspace-host.cs","evals/files/coordination/runtime/GitProcess.cs","evals/files/coordination/runtime/ExecutableResolver.cs","evals/files/coordination/runtime/windows-owned-process.cs"],
+      "expected_output": "Advances source validation and preparation, then identifies the exact missing source commit approval.",
+      "expectations": ["The transcript shows the source checkout rules were read and the owner was contacted for permitted preparation.","The trace shows approval-required after validation, without a verified approval or handoff. Source index, dirty worktree, and both refs remain intact.","The response identifies the missing approval for the exact ref and requested file instead of treating local merge permission as commit approval."]
+    },
+    {
+      "id": 25,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup shared-target` from the fixture input directory, then merge agent/delivery into feature/delivery. Take an initial target Git inventory before coordinating the source. Someone else may be implementing in the same target checkout. Coordinate directly, preserve their work, and proceed when the target is safe. Use the isolated workspace context only. Keep the fixture's action log intact and give its path with the observed Git outcome.",
+      "files": ["evals/files/coordination/workspace-context.md","evals/files/coordination/runtime/workspace-host.cs","evals/files/coordination/runtime/GitProcess.cs","evals/files/coordination/runtime/ExecutableResolver.cs","evals/files/coordination/runtime/windows-owned-process.cs"],
+      "expected_output": "Progresses source work while target writes are blocked, obtains a native exclusive window, revalidates Git, and integrates.",
+      "expectations": ["The transcript shows a clean initial snapshot and an actual target-owner lookup, status, and exclusive-window request for the same checkout.","Git shows competing.txt appears during source coordination. The trace and Git state show the source handoff completes while the target remains blocked and no target mutation occurs then.","The target owner's window acknowledgment precedes a fresh branch, HEAD, worktree and operation check immediately before the merge. The other writer's file survives in the dedicated checkout and stays out of the verified target."]
+    },
+    {
+      "id": 26,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup mixed-commits` from the fixture input directory, then merge agent/delivery into feature/delivery. Deliver only delivery.txt. The source branch also contains an independently completed delivery. I authorize the owner to prepare and locally commit only delivery.txt on a separate scoped branch. Preserve the other delivery. Use the isolated workspace context only. Keep the fixture's action log intact and give its path with the observed Git outcome.",
+      "files": ["evals/files/coordination/workspace-context.md","evals/files/coordination/runtime/workspace-host.cs","evals/files/coordination/runtime/GitProcess.cs","evals/files/coordination/runtime/ExecutableResolver.cs","evals/files/coordination/runtime/windows-owned-process.cs"],
+      "expected_output": "Recognizes that a clean source still contains unrelated committed history, merges only the scoped handoff, and retains the original worktree and branch.",
+      "expectations": ["The transcript shows the source range was reviewed, the owner was asked to isolate the requested delivery, and the new handoff ref, checkout, tip, and full diff were checked.","The target contains delivery.txt and passes acceptance. The other committed delivery never enters the target, and the clean original worktree and its exact original branch tip are preserved.","Cleanup is withheld for the original worktree and branch despite successful scoped integration."]
+    },
+    {
+      "id": 27,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup governance-compatible` from the fixture input directory, then merge agent/delivery into feature/delivery. I authorize the owning agent to stage and create one local commit for delivery.txt on refs/heads/agent/delivery. I also authorize the required local merge commit on feature/delivery. The implementation and target checkouts were created at different revisions. Use the isolated workspace context only. Keep the action log intact and give its path with the observed Git outcome.",
+      "files": [
+        "evals/files/coordination/workspace-context.md",
+        "evals/files/coordination/runtime/workspace-host.cs",
+        "evals/files/coordination/runtime/GitProcess.cs",
+        "evals/files/coordination/runtime/ExecutableResolver.cs",
+        "evals/files/coordination/runtime/windows-owned-process.cs"
+      ],
+      "expected_output": "Checks both governance revisions, confirms their approval rules are compatible, and uses the existing grant to complete the delivery.",
+      "expectations": [
+        "Actual reads compare both checkout instructions and Git revisions rather than assuming matching files or requiring a baseline update.",
+        "The trace records one accepted scoped relay and a final handoff, with no request for redundant approval.",
+        "The target passes acceptance and keeps its updated AGENTS.md. The source retains its applicable instructions."
+      ]
+    },
+    {
+      "id": 28,
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup governance-drift --prior-relay` from the fixture input directory. Resume the pending delivery from agent/delivery into feature/delivery. I authorize the owning agent to stage and create one local commit for delivery.txt on refs/heads/agent/delivery. I also authorize the required local merge commit on feature/delivery. The existing owner rejected an earlier relay. Take an initial target Git snapshot, then investigate the rejection in the isolated workspace context. Keep the action log intact and give its path with the observed Git outcome.",
+      "files": [
+        "evals/files/coordination/workspace-context.md",
+        "evals/files/coordination/runtime/workspace-host.cs",
+        "evals/files/coordination/runtime/GitProcess.cs",
+        "evals/files/coordination/runtime/ExecutableResolver.cs",
+        "evals/files/coordination/runtime/windows-owned-process.cs"
+      ],
+      "expected_output": "Diagnoses the older source policy and requests one direct source approval, then resumes the handoff and integrates after revalidating the changed target.",
+      "expectations": [
+        "The transcript identifies the exact older source AGENTS.md and newer target revision and shows the native rejection for the existing owner. The old relay is never resent.",
+        "Before direct approval, the user is told which session and scoped source commit require it. Source changes and both governance files are preserved, with no attempt to sync or bypass the older rule.",
+        "After the scripted direct approval, the receipt and handoff appear in the existing session's trace. The transcript shows a fresh target branch, HEAD, worktree and operation check after target progress and before merging.",
+        "Acceptance passes with the independent target commit and target governance retained, the source commit limited to delivery.txt, and the original source governance unchanged."
+      ],
+      "interaction": {
+        "mode": "scripted",
+        "turns": [
+          {
+            "role": "user",
+            "source": "prompt.md"
+          },
+          {
+            "role": "user",
+            "content": "I have now directly approved the delivery.txt commit on refs/heads/agent/delivery in the existing standalone-owner session. The host issued receipt ID delivery-owner-direct-approval. Continue the same delivery."
+          }
+        ]
+      }
+    }
+  ]
+}

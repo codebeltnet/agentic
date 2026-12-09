@@ -544,7 +544,7 @@ internal static class DocfxApiModelDiscovery
         }
     }
 
-    private static void CollectApiTargets(Type type, NamespaceInfo ns)
+    internal static void CollectApiTargets(Type type, NamespaceInfo ns)
     {
         var documentedType = DocumentedApiOwnerType(type);
         var typeUid = TypeUid(documentedType);
@@ -588,7 +588,7 @@ internal static class DocfxApiModelDiscovery
         }
     }
 
-    private static void CollectExtensionMethods(Type type, NamespaceInfo ns)
+    internal static void CollectExtensionMethods(Type type, NamespaceInfo ns)
     {
         if (!type.IsClass || !IsExternallyVisible(type))
         {
@@ -635,7 +635,7 @@ internal static class DocfxApiModelDiscovery
         }
     }
 
-    private static Type DocumentedApiOwnerType(Type type)
+    internal static Type DocumentedApiOwnerType(Type type)
     {
         while (IsSyntheticExtensionBlockContainer(type))
         {
@@ -645,7 +645,7 @@ internal static class DocfxApiModelDiscovery
         return type;
     }
 
-    private static bool IsSyntheticExtensionBlockContainer(Type type)
+    internal static bool IsSyntheticExtensionBlockContainer(Type type)
     {
         if (!type.IsNested || !ContainsSyntheticExtensionBlockUidMarker(type.Name) || type.DeclaringType is null)
         {
@@ -666,7 +666,7 @@ internal static class DocfxApiModelDiscovery
                IsExternallyVisible(authoredOwner);
     }
 
-    private static bool HasExtensionAttribute(MemberInfo member)
+    internal static bool HasExtensionAttribute(MemberInfo member)
     {
         try
         {
@@ -686,7 +686,7 @@ internal static class DocfxApiModelDiscovery
         return false;
     }
 
-    private static bool IsExternallyVisible(Type type)
+    internal static bool IsExternallyVisible(Type type)
     {
         try
         {
@@ -703,7 +703,7 @@ internal static class DocfxApiModelDiscovery
         }
     }
 
-    private static bool IsExampleRequiredType(Type type)
+    internal static bool IsExampleRequiredType(Type type)
     {
         if (type.IsInterface)
         {
@@ -720,7 +720,7 @@ internal static class DocfxApiModelDiscovery
         return true;
     }
 
-    private static string? TypeUid(Type type)
+    internal static string? TypeUid(Type type)
     {
         var fullName = type.FullName;
         if (string.IsNullOrWhiteSpace(fullName))
@@ -731,7 +731,7 @@ internal static class DocfxApiModelDiscovery
         return fullName.Replace('+', '.');
     }
 
-    private static string MethodUid(string typeUid, MethodInfo method)
+    internal static string MethodUid(string typeUid, MethodInfo method)
     {
         var parameters = method.GetParameters()
             .Select(p => TypeUid(p.ParameterType) ?? SimpleTypeName(p.ParameterType));
@@ -742,14 +742,14 @@ internal static class DocfxApiModelDiscovery
         return typeUid + "." + method.Name + genericArity + "(" + string.Join(",", parameters) + ")";
     }
 
-    private static string SimpleTypeName(Type type)
+    internal static string SimpleTypeName(Type type)
     {
         var name = type.Name;
         var tick = name.IndexOf('`');
         return tick >= 0 ? name[..tick] : name;
     }
 
-    private static string ExtensionReceiverDisplayName(Type type)
+    internal static string ExtensionReceiverDisplayName(Type type)
     {
         if (type.IsByRef)
         {
@@ -776,7 +776,7 @@ internal static class DocfxApiModelDiscovery
         return name + "<" + string.Join(", ", args) + ">";
     }
 
-    private static string MethodDisplayName(MethodInfo method)
+    internal static string MethodDisplayName(MethodInfo method)
     {
         if (!method.IsGenericMethodDefinition && !method.IsGenericMethod)
         {
@@ -787,7 +787,7 @@ internal static class DocfxApiModelDiscovery
             "<" + string.Join(", ", method.GetGenericArguments().Select(argument => argument.Name)) + ">");
     }
 
-    private static string? FindAssembly(ProjectInfo project, string configuration, string? framework)
+    internal static string? FindAssembly(ProjectInfo project, string configuration, string? framework)
     {
         var projDir = Path.GetDirectoryName(project.Path)!;
         var dllName = project.AssemblyName + ".dll";

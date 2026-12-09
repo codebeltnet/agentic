@@ -3,6 +3,9 @@ name: Validate Skill Templates
 on:
   pull_request:
 
+permissions:
+  contents: read
+
 concurrency:
   group: validate-skill-templates-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -11,38 +14,28 @@ jobs:
   validate:
     name: Validate (${{ matrix.name }})
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.name == 'docfx' && 15 || 5 }}
+    timeout-minutes: ${{ matrix.name == 'docfx' && 15 || matrix.name == 'tooling' && 10 || 5 }}
     strategy:
       fail-fast: false
       max-parallel: 14
       matrix:
         include:
-          - { name: templates, script: scripts/validate-skill-templates.ps1, suite: Templates }
-          - { name: pr, script: scripts/validate-skill-templates.ps1, suite: Pr }
-          - { name: preparation, script: scripts/validate-skill-templates.ps1, suite: Preparation }
-          - { name: runners, script: scripts/validate-skill-templates.ps1, suite: Runners }
-          - { name: docfx, script: scripts/validate-skill-templates.ps1, suite: Docfx }
-          - { name: protocol, script: scripts/eval-runners/tests/test-runner-conformance.ps1, suite: Protocol }
-          - { name: codex-cli, script: scripts/eval-runners/tests/test-runner-conformance.ps1, suite: CodexCli }
-          - { name: codex-app-server, script: scripts/eval-runners/tests/test-runner-conformance.ps1, suite: CodexAppServer }
-          - { name: opencode, script: scripts/eval-runners/tests/test-runner-conformance.ps1, suite: OpenCode }
-          - { name: integrity-bridge, script: scripts/eval-runners/tests/test-integrity-finalization.ps1, suite: Bridge }
-          - { name: integrity-grading, script: scripts/eval-runners/tests/test-integrity-finalization.ps1, suite: Grading }
-          - { name: integrity-application, script: scripts/eval-runners/tests/test-integrity-finalization.ps1, suite: Application }
-          - { name: integrity-finalization, script: scripts/eval-runners/tests/test-integrity-finalization.ps1, suite: Finalization }
+          - { name: templates, suite: Templates }
+          - { name: pr, suite: Pr }
+          - { name: docfx, suite: Docfx }
+          - { name: tooling, suite: Tooling }
+          - { name: worktrees, suite: Worktrees }
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Install .NET LTS and STS SDKs
-        if: matrix.name == 'templates' || matrix.name == 'runners' || matrix.name == 'docfx'
         uses: codebeltnet/install-dotnet@v3
         with:
           versionPrecision: 'patch'
 
       - name: Verify .NET SDK selection
-        if: matrix.name == 'templates' || matrix.name == 'runners' || matrix.name == 'docfx'
         shell: pwsh
         run: |
           dotnet --list-sdks
@@ -54,15 +47,25 @@ jobs:
         shell: pwsh
         run: |
           if (Get-Command docfx -ErrorAction SilentlyContinue) {
-            dotnet tool update --global docfx
+            dotnet tool update --global docfx --version 2.82.0
           } else {
-            dotnet tool install --global docfx
+            dotnet tool install --global docfx --version 2.82.0
           }
           "$HOME/.dotnet/tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           docfx --version
 
+      - name: Install Playwright Chromium with system dependencies
+        if: matrix.name == 'docfx'
+        shell: pwsh
+        working-directory: tooling
+        run: |
+          dotnet build test/Agentic.Tooling.Docfx.Tests --configuration Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh test/Agentic.Tooling.Docfx.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+          exit $LASTEXITCODE
+
       - name: Install Anthropic skill-creator eval assets
-        if: matrix.name == 'preparation' || matrix.name == 'runners'
+        if: matrix.name == 'tooling'
         shell: pwsh
         run: |
           $sourceRoot = Join-Path $env:RUNNER_TEMP 'anthropic-skills'
@@ -81,18 +84,10 @@ jobs:
           "SKILL_CREATOR_PATH=$skillCreatorPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8
 
       - name: Run validator
-        shell: pwsh
+        working-directory: tooling
         env:
-          VALIDATION_SCRIPT: ${{ matrix.script }}
-          VALIDATION_SUITE: ${{ matrix.suite }}
-        run: |
-          $arguments = @('-NoProfile', '-NonInteractive', '-File', $env:VALIDATION_SCRIPT, '-Suite', $env:VALIDATION_SUITE)
-          if ($env:VALIDATION_SUITE -eq 'Docfx') { $arguments += '-Full' }
-          $watch = [Diagnostics.Stopwatch]::StartNew()
-          & pwsh @arguments
-          $exitCode = $LASTEXITCODE
-          "Validation suite $env:VALIDATION_SUITE completed in $([Math]::Round($watch.Elapsed.TotalSeconds, 1)) seconds (exit $exitCode)." | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY
-          exit $exitCode
+          VALIDATION_NAME: ${{ matrix.name }}
+        run: dotnet run --project src/Agentic.Tooling --configuration Release -- run-ci-suite --repository-root .. --name "$VALIDATION_NAME"
 
   validate-windows:
     name: Validate (windows-process-ownership)
@@ -114,23 +109,31 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet --version
 
-      - name: Run Windows process ownership regression suite
-        shell: pwsh
-        run: |
-          $watch = [Diagnostics.Stopwatch]::StartNew()
-          $output = & pwsh -NoProfile -NonInteractive -File scripts/eval-runners/tests/test-windows-process-ownership.ps1 2>&1
-          $exitCode = $LASTEXITCODE
-          $output | ForEach-Object { Write-Host $_ }
-          "Windows process ownership suite completed in $([Math]::Round($watch.Elapsed.TotalSeconds, 1)) seconds (exit $exitCode)." | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY
-          if ($exitCode -ne 0) { exit $exitCode }
-          if (($output -join [Environment]::NewLine) -notmatch '(?m)^Windows process ownership:\s+PASS\s*$') {
-            throw 'Windows process ownership suite did not report PASS.'
-          }
+      - name: Run Windows process ownership and host environment integrity regression tests
+        working-directory: tooling
+        run: dotnet test --project test/Agentic.Tooling.Tests --configuration Release -- --filter-class Agentic.Tooling.Tests.Evals.RunnerProcessOwnershipTest --filter-class Agentic.Tooling.Tests.Evals.RunnerChildProcessTest --filter-class Agentic.Tooling.Tests.Evals.RunnerObservabilityTest --filter-class Agentic.Tooling.Tests.Evals.CodexRunnerPathsTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentOverrideTest --filter-class Agentic.Tooling.Tests.WindowsOwnedProcessTest --filter-class Agentic.Tooling.Tests.HostEnvironmentIntegrityTest --progress off
 
-  # Preserve the existing required status check; every matrix entry and the Windows job must pass.
+  validate-arm64:
+    name: Validate (linux-arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install .NET LTS and STS SDKs
+        uses: codebeltnet/install-dotnet@v3
+        with:
+          versionPrecision: 'patch'
+
+      - name: Verify the .NET tooling on ARM64
+        working-directory: tooling
+        run: dotnet test --project test/Agentic.Tooling.Tests --configuration Release -- --filter-class Agentic.Tooling.Tests.FileBasedAppBuildTest --progress off
+
+  # Preserve the existing required status check and require every validation job.
   validate-skill-templates:
     if: always()
-    needs: [validate, validate-windows]
+    needs: [validate, validate-windows, validate-arm64]
     runs-on: ubuntu-latest
     steps:
       - name: Require all validation suites
@@ -138,10 +141,14 @@ jobs:
         env:
           VALIDATION_RESULT: ${{ needs.validate.result }}
           WINDOWS_VALIDATION_RESULT: ${{ needs.validate-windows.result }}
+          ARM64_VALIDATION_RESULT: ${{ needs.validate-arm64.result }}
         run: |
           if ($env:VALIDATION_RESULT -ne 'success') {
             throw "Validation suites did not all pass: $env:VALIDATION_RESULT"
           }
           if ($env:WINDOWS_VALIDATION_RESULT -ne 'success') {
             throw "Windows validation suite did not pass: $env:WINDOWS_VALIDATION_RESULT"
+          }
+          if ($env:ARM64_VALIDATION_RESULT -ne 'success') {
+            throw "ARM64 validation suite did not pass: $env:ARM64_VALIDATION_RESULT"
           }

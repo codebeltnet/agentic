@@ -3,7 +3,7 @@ name: dotnet-segregated-assets
 description: >
   Use when the user wants an ASP.NET Core app to keep authoring static files in `wwwroot` while serving deployed app assets from `codebeltnet/web-cdn-origin`, including Cuemon `app-*`/`cdn-*` migration. Do not use for general CDN design or non-ASP.NET sites.
 compatibility: >
-  Requires the .NET SDK 10+ and PowerShell 7+. NuGet.org access is required when plan resolves an existing Cuemon package reference. Docker is optional (only for the local origin). CI guidance targets GitHub Actions, which is the assumed delivery surface.
+  Requires the .NET SDK 10+. NuGet.org access is required when plan resolves an existing Cuemon package reference. Docker is optional (only for the local origin). CI guidance targets GitHub Actions, which is the assumed delivery surface.
 ---
 
 # .NET Segregated Static Assets
@@ -22,7 +22,7 @@ web-cdn-origin declares delivery: static content only
 
 ## Runner boundary
 
-The bundled .NET file-based program `scripts/segregate-assets.cs` is the deterministic inspection and verification layer. The agent is the orchestration and editing layer: it resolves repository conventions, makes semantic source/configuration edits, and verifies the result. The runner never edits or rewrites Razor, C#, project files, launch profiles, Dockerfiles, Compose, or documentation.
+The bundled .NET file-based program `scripts/segregate-assets.cs` is the deterministic inspection and verification layer. The agent is the orchestration and editing layer: it resolves repository conventions, makes semantic source/configuration edits, and verifies the result. The runner never edits or rewrites Razor, C#, project files, launch profiles, Dockerfiles, Compose, or documentation. Progress and heartbeats stream to stderr (with optional `--progress-file <path>`, `--quiet`, and `--no-heartbeat`), while stdout stays byte-clean for `--json` and human reports.
 
 ```text
 dotnet run --file "<skill-root>/scripts/segregate-assets.cs" -- <command> [options]

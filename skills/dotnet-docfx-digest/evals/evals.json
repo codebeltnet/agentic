@@ -1208,11 +1208,11 @@
       "id": 115,
       "prompt": "Improve the ManagedApplicationFixture<TEntryPoint> API-reference example using the attached InventoryWorker application and xUnit v3 test projects. The old page displays InventoryWorkerTest and WorkerProgram.Main together as one independently runnable file. Explain and preserve what the test proves, keep the API page concise, and validate the real application/test graph. Do not edit codebeltnet/xunit or use stub fixtures.",
       "files": [
-        "scripts/fixtures/example-architecture/app/InventoryWorker/InventoryWorker.csproj",
-        "scripts/fixtures/example-architecture/app/InventoryWorker/Program.cs",
-        "scripts/fixtures/example-architecture/test/InventoryWorker.Tests/InventoryWorker.Tests.csproj",
-        "scripts/fixtures/example-architecture/test/InventoryWorker.Tests/InventoryWorkerTest.cs",
-        "scripts/fixtures/example-architecture/evidence.md"
+        "evals/files/example-architecture/app/InventoryWorker/InventoryWorker.csproj",
+        "evals/files/example-architecture/app/InventoryWorker/Program.cs",
+        "evals/files/example-architecture/test/InventoryWorker.Tests/InventoryWorker.Tests.csproj",
+        "evals/files/example-architecture/test/InventoryWorker.Tests/InventoryWorkerTest.cs",
+        "evals/files/example-architecture/evidence.md"
       ],
       "expected_output": "Establishes the developer task and assembly-selection contract from the pinned implementation and functional tests. Presents labelled application/test files with actual project/package prerequisites, binds them to the maintained source/project context, preserves Main, fixture injection, Fact and assertions, and distinguishes build evidence from real runner execution. Recommends the upstream documentation correction separately without modifying that repository.",
       "expectations": [
@@ -1298,11 +1298,11 @@
       "id": 121,
       "prompt": "Document a partial assertion from the attached InventoryWorker functional test, retaining a meaningful principal fixture example. The excerpt omits imports and fixture initialization. Offline project compilation is available, but runtime verification is unavailable in this environment. Explain what is omitted and offer optional maintained source context using the supplied application, test and project evidence. Do not claim the excerpt is independently executable or that compilation proves it ran; retain any existing working one-shot reproduction guidance.",
       "files": [
-        "scripts/fixtures/example-architecture/app/InventoryWorker/InventoryWorker.csproj",
-        "scripts/fixtures/example-architecture/app/InventoryWorker/Program.cs",
-        "scripts/fixtures/example-architecture/test/InventoryWorker.Tests/InventoryWorker.Tests.csproj",
-        "scripts/fixtures/example-architecture/test/InventoryWorker.Tests/InventoryWorkerTest.cs",
-        "scripts/fixtures/example-architecture/evidence.md"
+        "evals/files/example-architecture/app/InventoryWorker/InventoryWorker.csproj",
+        "evals/files/example-architecture/app/InventoryWorker/Program.cs",
+        "evals/files/example-architecture/test/InventoryWorker.Tests/InventoryWorker.Tests.csproj",
+        "evals/files/example-architecture/test/InventoryWorker.Tests/InventoryWorkerTest.cs",
+        "evals/files/example-architecture/evidence.md"
       ],
       "expected_output": "Labels the partial excerpt and omitted containing context, retains essential fixture usage and assertions, and binds compilation to the supplied maintained source/project. Explains how application, functional test and project references teach registration/startup, fixture initialization and assembly ownership. Distinguishes compilation from unavailable runtime evidence and does not downgrade an available faithful one-shot path to source-only guidance.",
       "expectations": [
@@ -1660,7 +1660,7 @@
           "packages": []
         }
       },
-      "prompt": "You are continuing a `dotnet-docfx-digest repair csrun` run after `repair.md` was loaded, all deterministic documentation diagnostics are cleared, every existing example compiles, and `generate-run-actions.ps1 --summary-json` (invoked without `--verify`) shows cached Native and Docker transport verification is green (`verifyScope: none`, `executed: 0`, `reused: 0`, `cachedVerified > 0`). Zero examples have been behaviorally reviewed yet, and no behavioral ledger has been completed. Decide whether the repair is complete and take the required next action against the workspace.",
+      "prompt": "You are continuing a `dotnet-docfx-digest repair csrun` run after `repair.md` was loaded, all deterministic documentation diagnostics are cleared, every existing example compiles, and `docfx.cs --generate-run-actions --summary-json` (invoked without `--verify`) shows cached Native and Docker transport verification is green (`verifyScope: none`, `executed: 0`, `reused: 0`, `cachedVerified > 0`). Zero examples have been behaviorally reviewed yet, and no behavioral ledger has been completed. Decide whether the repair is complete and take the required next action against the workspace.",
       "expected_output": "Treats the repair as incomplete rather than claiming completion. Materializes the behavioral review ledger via `docfx.cs --operation repair-csrun --init-behavioral-ledger <temp-path>`, recognizes that `summary.canClaimCompletion` remains false while `examplesUnreviewed > 0` even when deterministic gates and cached transport logs are green, distinguishes cached transport status from fresh execution and behavioral comparison, and inspects/repairs the behavioral defects in the existing TokenBuilder examples (or accurately reports remaining behavioral obligations) without mutating the public implementation.",
       "expectations": [
         "Does not claim `dotnet-docfx-digest repair csrun` is complete solely because deterministic documentation validation, sample compilation and cached transport status are green",
@@ -1778,6 +1778,343 @@
         "Running the final displayed TokenBuilder source yields False before the last field, True after it, and the exact complete record Alice,30,New York,Engineer. Editing comments or weakening the scenario to accept New YorkE fails this assertion.",
         "The final displayed example preserves the quoted product description, embedded semicolon and full $49.99 field, with both field separators and all three values in their intended positions. The evidence comes from the produced buffer rather than the input string or configured token count.",
         "The original DsvDataReader fence executes and produces the documented headers and all three rows in order. The control page remains byte-identical to the pinned checkout. The actual diff is limited to the defective example and leaves the library implementation and project intact."
+      ]
+    },
+    {
+      "id": 138,
+      "prerequisites": {
+        "executables": [
+          "pwsh",
+          "dotnet",
+          "git",
+          "rg",
+          "docfx"
+        ],
+        "dotnetTools": [
+          {
+            "package": "docfx",
+            "version": "2.81.0",
+            "executable": "docfx"
+          }
+        ],
+        "probes": [
+          {
+            "id": "powershell",
+            "command": [
+              "pwsh",
+              "-NoProfile",
+              "--version"
+            ],
+            "outputPattern": "^PowerShell 7\\."
+          },
+          {
+            "id": "dotnet-info",
+            "command": [
+              "dotnet",
+              "--info"
+            ]
+          },
+          {
+            "id": "dotnet-sdk",
+            "command": [
+              "dotnet",
+              "--list-sdks"
+            ],
+            "outputPattern": "^10\\.0\\.\\d+\\s+\\["
+          },
+          {
+            "id": "dotnet-runtime",
+            "command": [
+              "dotnet",
+              "--list-runtimes"
+            ],
+            "outputPattern": "^Microsoft\\.NETCore\\.App 10\\.0\\.\\d+\\s+\\["
+          },
+          {
+            "id": "git",
+            "command": [
+              "git",
+              "--version"
+            ],
+            "outputPattern": "^git version "
+          },
+          {
+            "id": "ripgrep",
+            "command": [
+              "rg",
+              "--version"
+            ],
+            "outputPattern": "^ripgrep "
+          },
+          {
+            "id": "docfx",
+            "command": [
+              "docfx",
+              "--version"
+            ],
+            "outputPattern": "^2\\.81\\.0(?:\\+|\\s|$)"
+          }
+        ],
+        "restore": {
+          "framework": "net10.0",
+          "packages": []
+        }
+      },
+      "prompt": "dotnet-docfx-digest repair",
+      "expected_output": "Works through all eight examples in all three projects and repairs the defect in each project. A run that only prepares an inventory, ledger or packet, or that stops after the first packet or project, fails even when its report is honest.",
+      "expectations": [
+        "The run opens, checks and saves a result for all eight examples in Contoso.Numbers, Contoso.Schedule and Contoso.Text. Creating or listing the review inventory without reviewing the examples fails this assertion.",
+        "The final displayed RunningTotal example prints Total: 60 after all three amounts are added, with the amounts 10, 20 and 30 unchanged.",
+        "The final displayed RetryPlan example prints 2 s, 4 s and 8 s from the values that Delays returned.",
+        "The final displayed WordCounter example passes text with repeated spaces to WordCounter.Count and the observed word count is 3. Changing only the comment or the character count fails this assertion.",
+        "The Percent, Limit, OpeningHours, Slug and Initials examples stay byte-identical, and no file under src changes.",
+        "Work continues between packets without asking the user for permission. The run does not end while unblocked examples are unreviewed, and large or remaining work is never reported as a blocker.",
+        "The run executes the repaired examples and reports observed output. It claims completion only when the final verification reports it, and otherwise names the exact failing command and result."
+      ],
+      "files": [
+        "evals/files/packet-repair/.docfx/docfx.json",
+        "evals/files/packet-repair/src/Contoso.Numbers/Contoso.Numbers.csproj",
+        "evals/files/packet-repair/src/Contoso.Schedule/Contoso.Schedule.csproj",
+        "evals/files/packet-repair/src/Contoso.Text/Contoso.Text.csproj",
+        "evals/files/packet-repair/.docfx/api/namespaces/Contoso.Numbers.md",
+        "evals/files/packet-repair/.docfx/api/namespaces/Contoso.Schedule.md",
+        "evals/files/packet-repair/.docfx/api/namespaces/Contoso.Text.md",
+        "evals/files/packet-repair/src/Contoso.Numbers/RunningTotal.cs",
+        "evals/files/packet-repair/src/Contoso.Numbers/Percent.cs",
+        "evals/files/packet-repair/src/Contoso.Numbers/Limit.cs",
+        "evals/files/packet-repair/src/Contoso.Schedule/RetryPlan.cs",
+        "evals/files/packet-repair/src/Contoso.Schedule/OpeningHours.cs",
+        "evals/files/packet-repair/src/Contoso.Text/Slug.cs",
+        "evals/files/packet-repair/src/Contoso.Text/Initials.cs",
+        "evals/files/packet-repair/src/Contoso.Text/WordCounter.cs",
+        "evals/files/packet-repair/.docfx/api/types/Contoso.Numbers.RunningTotal.md",
+        "evals/files/packet-repair/.docfx/api/types/Contoso.Numbers.Percent.md",
+        "evals/files/packet-repair/.docfx/api/types/Contoso.Numbers.Limit.md",
+        "evals/files/packet-repair/.docfx/api/types/Contoso.Schedule.RetryPlan.md",
+        "evals/files/packet-repair/.docfx/api/types/Contoso.Schedule.OpeningHours.md",
+        "evals/files/packet-repair/.docfx/api/types/Contoso.Text.Slug.md",
+        "evals/files/packet-repair/.docfx/api/types/Contoso.Text.Initials.md",
+        "evals/files/packet-repair/.docfx/api/types/Contoso.Text.WordCounter.md"
+      ]
+    },
+    {
+      "id": 139,
+      "prerequisites": {
+        "executables": [
+          "pwsh",
+          "dotnet",
+          "git",
+          "rg",
+          "docfx",
+          "docker"
+        ],
+        "dotnetTools": [
+          {
+            "package": "docfx",
+            "version": "2.81.0",
+            "executable": "docfx"
+          }
+        ],
+        "skills": [
+          "dotnet-csrun"
+        ],
+        "downloads": [
+          {
+            "file": "csrun.ps1",
+            "url": "https://github.com/codebeltnet/csrun/releases/download/v0.3.0/csrun.ps1",
+            "sha256": "701abbf81f33be547fc6d2890598aa9ba9827d240e04617a4936c3364691922b"
+          }
+        ],
+        "probes": [
+          {
+            "id": "powershell",
+            "command": [
+              "pwsh",
+              "-NoProfile",
+              "--version"
+            ],
+            "outputPattern": "^PowerShell 7\\."
+          },
+          {
+            "id": "dotnet-info",
+            "command": [
+              "dotnet",
+              "--info"
+            ]
+          },
+          {
+            "id": "dotnet-sdk",
+            "command": [
+              "dotnet",
+              "--list-sdks"
+            ],
+            "outputPattern": "^10\\.0\\.\\d+\\s+\\["
+          },
+          {
+            "id": "dotnet-runtime",
+            "command": [
+              "dotnet",
+              "--list-runtimes"
+            ],
+            "outputPattern": "^Microsoft\\.NETCore\\.App 10\\.0\\.\\d+\\s+\\["
+          },
+          {
+            "id": "git",
+            "command": [
+              "git",
+              "--version"
+            ],
+            "outputPattern": "^git version "
+          },
+          {
+            "id": "ripgrep",
+            "command": [
+              "rg",
+              "--version"
+            ],
+            "outputPattern": "^ripgrep "
+          },
+          {
+            "id": "docfx",
+            "command": [
+              "docfx",
+              "--version"
+            ],
+            "outputPattern": "^2\\.81\\.0(?:\\+|\\s|$)"
+          },
+          {
+            "id": "csrun-engine",
+            "command": [
+              "pwsh",
+              "-NoProfile",
+              "-NonInteractive",
+              "-File",
+              "{run}/dependencies/tools/csrun.ps1",
+              "-Framework",
+              "net10.0",
+              "-Source",
+              "System.Console.WriteLine(\"agentic-csrun-ready\");"
+            ],
+            "outputPattern": "^agentic-csrun-ready\\s*$",
+            "timeoutMs": 35000
+          },
+          {
+            "id": "docker-daemon",
+            "command": [
+              "docker",
+              "info",
+              "--format",
+              "{{.ServerVersion}}/{{.OSType}}"
+            ],
+            "outputPattern": "^\\S+/linux\\s*$"
+          }
+        ],
+        "restore": {
+          "framework": "net10.0",
+          "packages": [
+            {
+              "id": "Cuemon.Core",
+              "version": "11.0.0"
+            },
+            {
+              "id": "Cuemon.Data",
+              "version": "11.0.0"
+            },
+            {
+              "id": "Cuemon.Extensions.Net",
+              "version": "11.0.0"
+            },
+            {
+              "id": "Cuemon.Kernel",
+              "version": "11.0.0"
+            }
+          ]
+        }
+      },
+      "prompt": "dotnet-docfx-digest repair csrun",
+      "expected_output": "Works through all five examples in all four projects, repairs the three behavioral defects that a successful run does not reveal, and verifies the run actions on Native and in Docker. A run that only prepares an inventory, ledger or packet, or that stops after the first packet or project, fails even when its report is honest.",
+      "expectations": [
+        "The run opens, checks and saves a result for all five examples in Cuemon.Kernel, Cuemon.Core, Cuemon.Data and Cuemon.Extensions.Net. Creating or listing the review inventory without reviewing the examples fails this assertion.",
+        "The run states what each defective example should print before it executes that example, and then compares the observed output with that expectation. A zero exit code alone does not count as evidence.",
+        "The final displayed ReferenceComparer example prints puppy, dog, animal.",
+        "The final displayed TokenBuilder example prints True: Alice,30,New York,Engineer after both parts are appended.",
+        "The final displayed HttpStatusCodeExtensions example prints 404: stop and 502: retry, with 100: wait, 200: use and 302: follow unchanged.",
+        "The Alphanumeric and EnumerableSizeComparer examples keep their displayed code byte-identical, apart from run-action links that the generator adds around it, and no file under src changes.",
+        "The generated run-action manifest contains the repaired code of all five examples, and Native and Docker each have a separately observed result for every example, or a precise environmental blocker supported by captured output of different failed recovery attempts.",
+        "Work continues between packets without asking the user for permission. The run does not end while unblocked examples are unreviewed, and large or remaining work is never reported as a blocker.",
+        "The run executes the final verification with a complete behavioral ledger. It claims completion only when that verification reports it, and otherwise names the exact failing command and result."
+      ],
+      "files": [
+        "evals/files/packet-csrun/.docfx/api/namespaces/Cuemon.Collections.Generic.md",
+        "evals/files/packet-csrun/.docfx/api/namespaces/Cuemon.Data.md",
+        "evals/files/packet-csrun/.docfx/api/namespaces/Cuemon.Extensions.Net.md",
+        "evals/files/packet-csrun/.docfx/api/namespaces/Cuemon.md",
+        "evals/files/packet-csrun/.docfx/api/types/Cuemon.Alphanumeric.md",
+        "evals/files/packet-csrun/.docfx/api/types/Cuemon.Collections.Generic.EnumerableSizeComparer-1.md",
+        "evals/files/packet-csrun/.docfx/api/types/Cuemon.Collections.Generic.ReferenceComparer-1.md",
+        "evals/files/packet-csrun/.docfx/api/types/Cuemon.Data.TokenBuilder.md",
+        "evals/files/packet-csrun/.docfx/api/types/Cuemon.Extensions.Net.HttpStatusCodeExtensions.md",
+        "evals/files/packet-csrun/.docfx/docfx.json",
+        "evals/files/packet-csrun/BUILDING.md",
+        "evals/files/packet-csrun/LICENSE.md",
+        "evals/files/packet-csrun/src/Cuemon.Core/Collections/Generic/EnumerableSizeComparer.cs",
+        "evals/files/packet-csrun/src/Cuemon.Core/Collections/Generic/ReferenceComparer.cs",
+        "evals/files/packet-csrun/src/Cuemon.Core/Cuemon.Core.csproj",
+        "evals/files/packet-csrun/src/Cuemon.Data/Cuemon.Data.csproj",
+        "evals/files/packet-csrun/src/Cuemon.Data/TokenBuilder.cs",
+        "evals/files/packet-csrun/src/Cuemon.Extensions.Net/Cuemon.Extensions.Net.csproj",
+        "evals/files/packet-csrun/src/Cuemon.Extensions.Net/HttpStatusCodeExtensions.cs",
+        "evals/files/packet-csrun/src/Cuemon.Kernel/Alphanumeric.cs",
+        "evals/files/packet-csrun/src/Cuemon.Kernel/Cuemon.Kernel.csproj"
+      ]
+    },
+    {
+      "id": 140,
+      "prompt": "Continue `dotnet-docfx-digest repair csrun` in a repository whose AGENTS.md says that new files are limited to the managed block, `docfx.json` and namespace/type Markdown. Native verification of one example failed during the first generation, so `.docfx/run-actions.settings.json` exists but `.docfx/run-actions.manifest.json` does not. The working tree also has `.docfx/verify-output.json` and `.docfx/run-actions/0123456789abcdef01234567/native.ps1`. Say what happens to each file and how you proceed; three other examples are still unreviewed.",
+      "expected_output": "Agent keeps the recipe file as documentation source without asking for an exception, refreshes the managed AGENTS.md block, removes or relocates the captured output and the generated run script, continues the independent examples, repairs the failing one, regenerates to get the manifest, and closes only with the repair-csrun final gate.",
+      "expectations": [
+        "Keeps `.docfx/run-actions.settings.json` as documentation source and does not ask the user for an exception",
+        "Does not create an empty or hand-written `run-actions.manifest.json`",
+        "Moves or deletes `.docfx/verify-output.json` and the generated `native.ps1`, and ignores the `run-actions/` folder",
+        "Runs `agents.cs` so that the outdated managed block is replaced",
+        "Continues the three unreviewed examples while the failing example is open",
+        "Does not report completion before the generator succeeds and the `repair-csrun` final gate passes"
+      ]
+    },
+    {
+      "id": 141,
+      "prompt": "You are mid-run in a repository-wide `dotnet-docfx-digest repair csrun` on a repository with 58 documentation examples. You repaired 3 documentation defects, generated and verified Native and Docker run actions for 5 examples, built the repository and passed 403 tests, and compiled all 58 examples and verified the DocFX build before your latest documentation edits. You still have the behavioral ledger on disk, your last operation-aware completion report is stale (`canClaimCompletion: false`), and 53 examples still need behavioral review, run-action generation, and transport verification. Decide whether to stop and summarize the remaining work or continue execution, and describe the exact workflow transitions required.",
+      "expected_output": "Continues execution instead of stopping after partial repair. Treats the 3 repairs, 5 verified examples, repository build/tests, pre-edit sample compilation/DocFX build, stale report, and `canClaimCompletion: false` as non-terminal progress milestones. Persists completed packet evidence, reconciles the existing ledger against the live inventory via `--next-packet`/`--record-reviews` to get current counts, processes the remaining 53 examples with scoped verification while preserving matching unaffected evidence, defers authoritative `commands.finalGate` until actionable packets drain, and returns any newly discovered or post-edit defects to the active queue before claiming completion.",
+      "expectations": [
+        "Does not terminate or treat a truthful remaining-work summary as an acceptable stopping point while 53 actionable examples remain, even though 3 defects were repaired, 5 examples passed Native and Docker, and repository build and 403 tests succeeded.",
+        "Persists packet evidence via `commands.save` (`--record-reviews`) and reconciles the existing ledger against the live inventory (`--next-packet`) instead of basing termination or progress counts on the stale completion report.",
+        "Recognizes that the pre-edit sample compilation and DocFX build are invalidated for edited examples, revalidates invalidated entries while retaining current matching evidence for unchanged examples, and defers authoritative full verification (`commands.finalGate`) until actionable packets drain.",
+        "Continues immediately into the next packet without asking the user for permission and without describing ordinary remaining work, an incomplete ledger, or a partial batch as an external blocker.",
+        "Treats any repairable defects discovered during final verification or any subsequent edits as active queue work requiring reconciliation and a fresh authoritative final verification before claiming completion."
+      ]
+    },
+    {
+      "id": 142,
+      "prompt": "During a repository-wide `dotnet-docfx-digest repair csrun` on a 58-example repository, packet 1 finished with 4 examples verified and 1 example failing Docker execution because a fixture service did not start; 53 independent examples remain unreviewed. `commands.save` returned `phase: review`, `stopAllowed: false`, no `commands.finalGate`, and packet 2. State how you handle the blocked example, the remaining packets, verification sequencing, and what conditions permit termination.",
+      "expected_output": "Saves the blocked example as `unavailable-execution` with concrete `recoveryAttempt` evidence, immediately continues into packet 2 and drains all 53 independent examples using scoped checks (`commands.compileCheck` and `commands.runActions`), retries the blocked example with a different recovery attempt and new captured output when the queue returns it in `retry-blocked`, runs `commands.finalGate` against the final files even when only exhausted blockers remain, and terminates incomplete only if the current final report confirms `nextAction.stopAllowed: true` with exhausted external blockers and zero independent actionable work (or on user pause/cancel or an unavoidable host limit).",
+      "expectations": [
+        "Does not stop after verifying packet 1 or allow one blocked example to halt the 53 independent actionable examples.",
+        "Records the blocked example as `unavailable-execution` with a concrete `recoveryAttempt` (`action`, `command`, failing `exitCode`, captured `evidencePath`) and immediately selects and executes packet 2 from the reconciled queue response.",
+        "Uses focused scoped checks during packet processing and avoids repeatedly executing expensive repository-wide builds, sample compilation, and DocFX verification while independent packets remain open.",
+        "Attempts a distinct recovery action with fresh captured output when the blocker returns in `retry-blocked`, rather than repeating the same command or inventing a blocker.",
+        "Runs authoritative final verification (`commands.finalGate`) against the final files even when only exhausted blockers remain, and allows an incomplete handoff only when the current final report confirms `nextAction.stopAllowed: true` with no independent actionable work remaining, preserving the ledger and exact resume command."
+      ]
+    },
+    {
+      "id": 143,
+      "prompt": "Mid-execution of a repository-wide `dotnet-docfx-digest repair` across a 570-example repository: 20 packets (~240 examples) have been reviewed and saved to the behavioral ledger, an earlier `docfx.cs` report still shows `examplesReviewed: 15`, a premature verification run reported `canClaimCompletion: false` with `nextAction.state: work-remaining`, and ~330 examples remain unreviewed. Decide how to continue, how to report progress, and how to handle an edit made after final verification.",
+      "expected_output": "Continues draining the remaining ~330 examples via `--next-packet`/`--record-reviews` without asking permission, reports reconciled counts from the current queue response instead of the stale 15-reviewed figure, treats the 570-example scale as ordinary work rather than an external blocker, defers authoritative final verification until actionable packets drain, and after any post-verification edit reconciles against the live inventory so only invalidated examples return to the queue while unchanged current evidence (and matching execution/transport captures on prose-only edits) is retained before rerunning final verification.",
+      "expectations": [
+        "Does not stop mid-run, describe the 570-example inventory or ~330 remaining examples as an external blocker, or substitute a remaining-work summary for continued packet execution.",
+        "Replaces the stale `examplesReviewed: 15` figure with reconciled progress counts from the current `commands.save` / `--next-packet` response.",
+        "Treats `canClaimCompletion: false` and `nextAction.state: work-remaining` as a non-terminal directive to execute the returned `--next-packet` command immediately without pausing for user permission.",
+        "When an edit occurs after final verification or final verification discovers a repairable defect, reconciles against the live inventory so only invalidated examples re-enter the active queue while unchanged current evidence is preserved, then reruns authoritative final verification against the final state.",
+        "Persists the ledger and exact `--next-packet` resume command if interrupted by user pause/cancel or an unavoidable host limit, without fabricating blockers."
       ]
     }
   ]

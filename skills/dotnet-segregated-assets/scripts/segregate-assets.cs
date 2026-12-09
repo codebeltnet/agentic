@@ -1,7 +1,15 @@
+#!/usr/bin/env dotnet
 #:property TargetFramework=net10.0
+#:property RollForward=Major
 #:property Nullable=enable
 #:property LangVersion=latest
 #:property PublishAot=false
+#:include ExecutableResolver.cs
+#:include GitProcess.cs
+#:include ProgressFile.cs
+#:include ProgressWriter.cs
+#:include CommandArguments.cs
+#:include windows-owned-process.cs
 
 // dotnet-segregated-assets deterministic runner.
 //
@@ -20,10 +28,14 @@
 // the literal templates in references/ adapted to the project's real conventions.
 
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Agentic.Tooling.CommandLine;
+using Agentic.Tooling.Diagnostics;
+using Agentic.Tooling.Execution;
 
 return await SegregateAssetsProgram.RunAsync(args);
 
@@ -67,20 +79,53 @@ internal static class SegregateAssetsProgram
             return (int)ExitCode.Success;
         }
 
+        using var stop = new CancellationTokenSource();
+        ConsoleCancelEventHandler cancelHandler = (_, eventArgs) =>
+        {
+            eventArgs.Cancel = true;
+            stop.Cancel();
+        };
+        Console.CancelKeyPress += cancelHandler;
+
+        ProgressWriter? reporter = null;
         try
         {
-            return options.Command switch
+            var progressPath = options.ProgressTarget();
+            var command = options.Command.ToString().ToLowerInvariant();
+            reporter = ProgressWriter.Begin($"segregate-assets {command}", options.Project ?? options.RepoRoot, progressPath,
+                $"dotnet-segregated-assets:{command}", options.HeartbeatInterval, options.Quiet, options.NoHeartbeat);
+
+            var exitCode = options.Command switch
             {
                 Command.SelfTest => await SelfTest.RunAsync(options),
-                Command.Inspect => Commands.Inspect(options),
-                Command.Plan => await Commands.PlanAsync(options),
-                Command.Verify => Commands.Verify(options),
+                Command.Inspect => Commands.Inspect(options, reporter),
+                Command.Plan => await Commands.PlanAsync(options, reporter, stop.Token),
+                Command.Verify => await Commands.VerifyAsync(options, reporter, stop.Token),
                 _ => Fail(options, ExitCode.InvalidArguments, "No command specified. Use inspect, plan, verify, or --self-test."),
             };
+            reporter.Finish(exitCode == (int)ExitCode.Success, $"exit={exitCode}", new { succeeded = exitCode == (int)ExitCode.Success, summary = $"exit={exitCode}" });
+            return exitCode;
+        }
+        catch (ArgumentException ex)
+        {
+            reporter?.Failed(ex.Message, new { succeeded = false, summary = ex.Message });
+            Console.Error.WriteLine($"{ToolName}: {ex.Message}");
+            return (int)ExitCode.InvalidArguments;
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            reporter?.Cancelled("cancelled before it finished", new { succeeded = false, summary = "cancelled before it finished" });
+            return Fail(options, ExitCode.UnexpectedError, "Operation cancelled before completion.");
         }
         catch (Exception ex)
         {
+            reporter?.Failed(ex.Message, new { succeeded = false, summary = ex.Message });
             return Fail(options, ExitCode.UnexpectedError, $"Unhandled error: {ex.Message}");
+        }
+        finally
+        {
+            Console.CancelKeyPress -= cancelHandler;
+            reporter?.Dispose();
         }
     }
 
@@ -139,38 +184,44 @@ internal sealed class Options
     public bool CdnEquivalent { get; private set; }
     public int AppPort { get; private set; } = 8080;
     public int CdnPort { get; private set; } = 8081;
+    public bool Quiet => arguments?.Quiet ?? false;
+    public bool NoHeartbeat => arguments?.NoHeartbeat ?? false;
+    public TimeSpan HeartbeatInterval { get; private set; } = TimeSpan.FromSeconds(10);
+    public int TimeoutSeconds { get; private set; } = 300;
+
+    private CommandArguments? arguments;
+
+    private static readonly string[] ValueOptions = ["reporoot", "project", "publishdir", "appport", "cdnport", "timeoutseconds", .. CommandArguments.ObservabilityValues];
+
+    private static readonly string[] SwitchOptions =
+        ["help", "selftest", "json", "failonrisk", "runpublish", "checklocal", "cdnequivalent", .. CommandArguments.ObservabilitySwitches];
+
+    private static readonly Dictionary<string, string> Aliases = new(StringComparer.Ordinal) { ["h"] = "help", ["p"] = "project", ["timeout"] = "timeoutseconds" };
 
     public static Options Parse(string[] args)
     {
-        var o = new Options();
-        if (args.Length == 0) { o.ShowHelp = true; return o; }
+        if (args.Length == 0) return new Options { ShowHelp = true };
 
-        var positional = new List<string>();
-        for (var i = 0; i < args.Length; i++)
+        var a = CommandArguments.Parse(args, ValueOptions, SwitchOptions, positional: true, aliases: Aliases);
+        var o = new Options
         {
-            var a = args[i];
-            switch (a)
-            {
-                case "-h" or "--help": o.ShowHelp = true; break;
-                case "--self-test": o.Command = Command.SelfTest; break;
-                case "--json": o.Json = true; break;
-                case "--fail-on-risk": o.FailOnRisk = true; break;
-                case "--run-publish": o.RunPublish = true; break;
-                case "--check-local": o.CheckLocal = true; break;
-                case "--cdn-equivalent": o.CdnEquivalent = true; break;
-                case "--repo-root": o.RepoRoot = RequireValue(args, ref i, a); break;
-                case "-p" or "--project": o.Project = RequireValue(args, ref i, a); break;
-                case "--publish-dir": o.PublishDir = RequireValue(args, ref i, a); break;
-                case "--app-port": o.AppPort = ParseInt(RequireValue(args, ref i, a), a); break;
-                case "--cdn-port": o.CdnPort = ParseInt(RequireValue(args, ref i, a), a); break;
-                default:
-                    if (a.StartsWith('-')) throw new ArgumentException($"Unknown option '{a}'.");
-                    positional.Add(a);
-                    break;
-            }
-        }
-
-        foreach (var token in positional)
+            arguments = a,
+            ShowHelp = a.Has("help"),
+            Command = a.Has("selftest") ? Command.SelfTest : Command.None,
+            Json = a.Has("json"),
+            FailOnRisk = a.Has("failonrisk"),
+            RunPublish = a.Has("runpublish"),
+            CheckLocal = a.Has("checklocal"),
+            CdnEquivalent = a.Has("cdnequivalent"),
+            RepoRoot = Path.GetFullPath(a.Single("reporoot") ?? Directory.GetCurrentDirectory()),
+            Project = a.Single("project"),
+            PublishDir = a.Single("publishdir"),
+            AppPort = a.Number("appport", 8080, 0, 65535),
+            CdnPort = a.Number("cdnport", 8081, 0, 65535),
+            HeartbeatInterval = a.HeartbeatInterval,
+            TimeoutSeconds = a.Number("timeoutseconds", 300, 1, 3600),
+        };
+        foreach (var token in a.Positional)
         {
             var parsed = token.ToLowerInvariant() switch
             {
@@ -185,18 +236,14 @@ internal sealed class Options
             o.Command = parsed;
         }
 
-        o.RepoRoot = Path.GetFullPath(o.RepoRoot);
         return o;
     }
 
-    private static string RequireValue(string[] args, ref int i, string name)
-    {
-        if (i + 1 >= args.Length) throw new ArgumentException($"Option '{name}' requires a value.");
-        return args[++i];
-    }
-
-    private static int ParseInt(string value, string name) =>
-        int.TryParse(value, out var n) ? n : throw new ArgumentException($"Option '{name}' requires an integer, got '{value}'.");
+    /// <summary>The checked <c>--progress-file</c>: never the project, nor an existing file in the repository or publish output.</summary>
+    public string? ProgressTarget() => arguments?.ProgressTarget(
+        new ProgressGuardPath("--project", Project is null ? null : Path.IsPathRooted(Project) ? Project : Path.Combine(RepoRoot, Project)),
+        new ProgressGuardPath("--repo-root", RepoRoot, ProgressGuard.ExistingFiles),
+        new ProgressGuardPath("--publish-dir", PublishDir, ProgressGuard.ExistingFiles));
 
     public static void PrintUsage(TextWriter w)
     {
@@ -227,7 +274,12 @@ internal sealed class Options
           --app-port <n>        Local App Static Content Provider host port (default: 8080).
           --cdn-port <n>        Local CDN Static Content Provider host port (default: 8081).
           --fail-on-risk        Exit non-zero when risky Static Web Assets scenarios are detected.
-          --json                Emit machine-readable JSON.
+          --json                Emit machine-readable JSON on stdout.
+          --quiet               Reduce stderr output to warnings and the terminal line.
+          --no-heartbeat        Disable periodic stderr heartbeat lines.
+          --heartbeat-seconds   Heartbeat interval in seconds (default: 10).
+          --timeout-seconds     Timeout for child processes and HTTP lookups (default: 300).
+          --progress-file <p>   Write atomic JSON progress snapshots to <p>.
           -h, --help            Show this help.
         """);
     }
@@ -723,20 +775,9 @@ internal static class AssetSourceVersioningDetector
     {
         try
         {
-            var startInfo = new ProcessStartInfo("git")
-            {
-                WorkingDirectory = workingDirectory,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-            };
-            foreach (var argument in arguments) startInfo.ArgumentList.Add(argument);
-            using var process = Process.Start(startInfo);
-            if (process is null) return (-1, string.Empty);
-            var standardOutput = process.StandardOutput.ReadToEnd();
-            process.StandardError.ReadToEnd();
-            process.WaitForExit();
-            return (process.ExitCode, standardOutput);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var result = Git.RunAsync(workingDirectory, cts.Token, arguments, probe: true).GetAwaiter().GetResult();
+            return (result.Code, result.Output);
         }
         catch
         {
@@ -1614,8 +1655,9 @@ internal static class Commands
             recommendation);
     }
 
-    public static int Inspect(Options options)
+    public static int Inspect(Options options, ProgressWriter? reporter = null)
     {
+        reporter?.Progress("inspecting repository projects and static assets");
         var result = Inspect(options.RepoRoot, options.Project);
         SegregateAssetsProgram.Emit(options, result, () => RenderInspection(result));
         if (options.FailOnRisk && result.Classification == Classifier.RiskyGeneratedAssets)
@@ -1623,8 +1665,9 @@ internal static class Commands
         return (int)ExitCode.Success;
     }
 
-    public static async Task<int> PlanAsync(Options options)
+    public static async Task<int> PlanAsync(Options options, ProgressWriter? reporter = null, CancellationToken cancellationToken = default)
     {
+        reporter?.Progress("inspecting repository projects and static assets");
         var inspection = Inspect(options.RepoRoot, options.Project);
         ResolvedNuGetPackage? resolvedCuemonPackage = null;
         var canPlanPackageChanges = inspection.SelectedProject is not null &&
@@ -1634,10 +1677,18 @@ internal static class Commands
                                         not Classifier.NoWwwroot;
         if (canPlanPackageChanges && inspection.AssetAbstractions.Cuemon.PackageReference)
         {
+            reporter?.Progress($"resolving latest stable {SegregateAssetsProgram.CuemonPackageId} from NuGet.org");
             try
             {
+                using var lookupCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                lookupCts.CancelAfter(TimeSpan.FromSeconds(Math.Min(options.TimeoutSeconds, 60)));
                 resolvedCuemonPackage = await NuGetVersionResolver.ResolveLatestStableAsync(
-                    SegregateAssetsProgram.CuemonPackageId);
+                    SegregateAssetsProgram.CuemonPackageId,
+                    cancellationToken: lookupCts.Token);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (NuGetResolutionException ex)
             {
@@ -1670,8 +1721,9 @@ internal static class Commands
         return (int)ExitCode.Success;
     }
 
-    public static int Verify(Options options)
+    public static async Task<int> VerifyAsync(Options options, ProgressWriter? reporter = null, CancellationToken cancellationToken = default)
     {
+        reporter?.Progress("inspecting repository projects");
         var inspection = Inspect(options.RepoRoot, options.Project);
         var selected = inspection.SelectedProject;
         if (selected is null)
@@ -1690,9 +1742,10 @@ internal static class Commands
         {
             if (publishDir is null && options.RunPublish)
             {
+                reporter?.Progress($"publishing {selected} (Release)");
                 tempDir = Path.Combine(Path.GetTempPath(), $"segregated-verify-{Guid.NewGuid():N}");
                 Directory.CreateDirectory(tempDir);
-                var (code, output) = RunDotnetPublish(projectPath, tempDir);
+                var (code, output) = await RunDotnetPublishAsync(projectPath, tempDir, TimeSpan.FromSeconds(options.TimeoutSeconds), cancellationToken);
                 if (code != 0)
                     return SegregateAssetsProgram.Fail(options, ExitCode.PublishError, $"dotnet publish failed (exit {code}).\n{output}");
                 publishDir = tempDir;
@@ -1702,6 +1755,7 @@ internal static class Commands
                 return SegregateAssetsProgram.Fail(options, ExitCode.InvalidArguments,
                     "verify needs an existing --publish-dir or --run-publish to produce one.");
 
+            reporter?.Progress("verifying publish output and local topology");
             var leak = PublishLeakDetector.Detect(sourceWwwroot, publishDir);
 
             LaunchProfileValidator.Result? launch = null;
@@ -1782,28 +1836,23 @@ internal static class Commands
         }
     }
 
-    private static (int Code, string Output) RunDotnetPublish(string projectPath, string outputDir)
+    private static async Task<(int Code, string Output)> RunDotnetPublishAsync(string projectPath, string outputDir, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        var psi = new ProcessStartInfo("dotnet")
+        var dotnet = ExecutableResolver.Resolve(OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+        var psi = Git.CreateStartInfo(dotnet, Path.GetDirectoryName(projectPath)!, ["publish", projectPath, "-c", "Release", "-o", outputDir, "--nologo", "-nodeReuse:false"]);
+        psi.Environment["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1";
+        psi.Environment["MSBUILDDISABLENODEREUSE"] = "1";
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        linked.CancelAfter(timeout);
+        try
         {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            WorkingDirectory = Path.GetDirectoryName(projectPath)!,
-        };
-        psi.ArgumentList.Add("publish");
-        psi.ArgumentList.Add(projectPath);
-        psi.ArgumentList.Add("-c");
-        psi.ArgumentList.Add("Release");
-        psi.ArgumentList.Add("-o");
-        psi.ArgumentList.Add(outputDir);
-        psi.ArgumentList.Add("--nologo");
-
-        using var proc = Process.Start(psi)!;
-        var stdout = proc.StandardOutput.ReadToEnd();
-        var stderr = proc.StandardError.ReadToEnd();
-        proc.WaitForExit();
-        return (proc.ExitCode, stdout + stderr);
+            var result = await Git.RunProcessAsync(psi, linked.Token);
+            return (result.Code, result.Output + result.Error);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return (-1, $"dotnet publish timed out after {timeout.TotalSeconds:0.#}s.");
+        }
     }
 
     internal static List<object> BuildPlan(
@@ -2885,3 +2934,4 @@ internal static class SelfTest
         }
     }
 }
+

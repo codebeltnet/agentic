@@ -10,6 +10,7 @@ Load when creating, modifying, reviewing, describing, or evaluating agent skills
 - Keep true dependencies, shared-file mutations, rate-limited operations, and fragile ordered workflows sequential. Parallelism must preserve deterministic outputs, stable ordering, error attribution, cancellation, and service limits.
 - Batch independent retrieval through one multi-call request where the tool supports it. Otherwise fan out with an explicit concurrency bound. Avoid sequential fetching by habit.
 - Measure the result. Compare elapsed time, tokens/cost, error rate, and output quality; do not assume concurrency improved the workflow.
+- Protect host environment integrity, as the repository's `AGENTS.md` requirement defines it. Assess whether executable automation implicitly changes persistent User or Machine environment variables, shell profiles, global tool configuration, or other host-wide settings. Temporary `PATH` additions, SDK homes, caches, credentials, and execution configuration stay process-scoped or explicitly isolated; a persistent host change is acceptable only as the intended, explicitly authorized outcome of the requested operation. Where a skill manipulates environments or isolates subprocesses, require regression coverage that runs the real tool and proves the host unchanged.
 
 ## Proportional bundled automation
 

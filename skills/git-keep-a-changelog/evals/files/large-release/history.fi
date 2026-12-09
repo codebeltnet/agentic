@@ -1,0 +1,3365 @@
+commit refs/heads/main
+mark :1
+committer Fixture <fixture@example.invalid> 1790000060 +0000
+data <<END
+Release 1.0.0
+END
+M 100644 inline CHANGELOG.md
+data <<END
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0] - 2026-06-01
+
+This is a major release that introduces the first stable set of ledgerkit report modules.
+
+### Added
+
+- Report modules for CSV and JSON export, PDF rendering, mail delivery, retention, audit logging, currency and time zone handling, pagination, token authentication, rate limiting, caching, theming, and the legacy XML, FTP, and SOAP integrations.
+
+[1.0.0]: https://github.com/example/ledgerkit/releases/tag/v1.0.0
+END
+M 100644 inline README.md
+data <<END
+# ledgerkit
+
+ledgerkit generates, stores, and delivers business reports.
+END
+M 100644 inline docs/guide.md
+data <<END
+# Guide
+
+Configure report modules in ledgerkit.toml.
+END
+M 100644 inline config/defaults.toml
+data <<END
+[reports]
+page_size = 100
+END
+M 100644 inline modules/csv-export/module.txt
+data <<END
+CSV export writes each report row as one line, separated by commas.
+Fields are written without quoting.
+END
+M 100644 inline modules/csv-export/README.md
+data <<END
+# csv-export
+
+CSV export writes each report row as one line, separated by commas.
+END
+M 100644 inline modules/json-export/module.txt
+data <<END
+JSON export writes a report as one JSON array of row objects.
+END
+M 100644 inline modules/json-export/README.md
+data <<END
+# json-export
+
+JSON export writes a report as one JSON array of row objects.
+END
+M 100644 inline modules/pdf-render/module.txt
+data <<END
+PDF rendering lays out a report as A4 pages with a fixed header.
+END
+M 100644 inline modules/pdf-render/README.md
+data <<END
+# pdf-render
+
+PDF rendering lays out a report as A4 pages with a fixed header.
+END
+M 100644 inline modules/mail-delivery/module.txt
+data <<END
+Mail delivery sends a finished report as an attachment over SMTP.
+END
+M 100644 inline modules/mail-delivery/README.md
+data <<END
+# mail-delivery
+
+Mail delivery sends a finished report as an attachment over SMTP.
+END
+M 100644 inline modules/retention/module.txt
+data <<END
+Retention deletes stored reports older than 365 days.
+END
+M 100644 inline modules/retention/README.md
+data <<END
+# retention
+
+Retention deletes stored reports older than 365 days.
+END
+M 100644 inline modules/audit-log/module.txt
+data <<END
+Audit logging records who generated each report.
+END
+M 100644 inline modules/audit-log/README.md
+data <<END
+# audit-log
+
+Audit logging records who generated each report.
+END
+M 100644 inline modules/currency/module.txt
+data <<END
+Currency formatting renders amounts with two decimals and the ISO 4217 code.
+END
+M 100644 inline modules/currency/README.md
+data <<END
+# currency
+
+Currency formatting renders amounts with two decimals and the ISO 4217 code.
+END
+M 100644 inline modules/timezone/module.txt
+data <<END
+Time zone handling renders timestamps in UTC.
+END
+M 100644 inline modules/timezone/README.md
+data <<END
+# timezone
+
+Time zone handling renders timestamps in UTC.
+END
+M 100644 inline modules/pagination/module.txt
+data <<END
+Pagination splits report output into pages of 100 rows.
+END
+M 100644 inline modules/pagination/README.md
+data <<END
+# pagination
+
+Pagination splits report output into pages of 100 rows.
+END
+M 100644 inline modules/auth-token/module.txt
+data <<END
+Token authentication accepts static API tokens from the configuration file.
+END
+M 100644 inline modules/auth-token/README.md
+data <<END
+# auth-token
+
+Token authentication accepts static API tokens from the configuration file.
+END
+M 100644 inline modules/rate-limit/module.txt
+data <<END
+Rate limiting allows 60 report requests per minute per token.
+END
+M 100644 inline modules/rate-limit/README.md
+data <<END
+# rate-limit
+
+Rate limiting allows 60 report requests per minute per token.
+END
+M 100644 inline modules/cache/module.txt
+data <<END
+Caching keeps generated reports in memory for 5 minutes.
+END
+M 100644 inline modules/cache/README.md
+data <<END
+# cache
+
+Caching keeps generated reports in memory for 5 minutes.
+END
+M 100644 inline modules/theme/module.txt
+data <<END
+Theming applies the default color palette to rendered reports.
+END
+M 100644 inline modules/theme/README.md
+data <<END
+# theme
+
+Theming applies the default color palette to rendered reports.
+END
+M 100644 inline modules/legacy-xml/module.txt
+data <<END
+Legacy XML export writes reports in the deprecated ledgerkit 0.x XML format.
+END
+M 100644 inline modules/legacy-xml/README.md
+data <<END
+# legacy-xml
+
+Legacy XML export writes reports in the deprecated ledgerkit 0.x XML format.
+END
+M 100644 inline modules/legacy-ftp/module.txt
+data <<END
+Legacy FTP delivery uploads finished reports to an FTP server.
+END
+M 100644 inline modules/legacy-ftp/README.md
+data <<END
+# legacy-ftp
+
+Legacy FTP delivery uploads finished reports to an FTP server.
+END
+M 100644 inline modules/legacy-soap/module.txt
+data <<END
+Legacy SOAP endpoint serves reports to 0.x clients.
+END
+M 100644 inline modules/legacy-soap/README.md
+data <<END
+# legacy-soap
+
+Legacy SOAP endpoint serves reports to 0.x clients.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :2
+committer Fixture <fixture@example.invalid> 1790000120 +0000
+data <<END
+Add parquet-export module
+
+Parquet export writes a report as one Parquet file with one column per report field.
+END
+from :1
+M 100644 inline modules/parquet-export/module.txt
+data <<END
+Parquet export writes a report as one Parquet file with one column per report field.
+END
+M 100644 inline modules/parquet-export/README.md
+data <<END
+# parquet-export
+
+Parquet export writes a report as one Parquet file with one column per report field.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :3
+committer Fixture <fixture@example.invalid> 1790000180 +0000
+data <<END
+Refine parquet-export
+
+Adds Snappy compression, enabled by default, with an option to disable it.
+END
+M 100644 inline modules/parquet-export/module.txt
+data <<END
+Parquet export writes a report as one Parquet file with one column per report field.
+Adds Snappy compression, enabled by default, with an option to disable it.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :4
+committer Fixture <fixture@example.invalid> 1790000240 +0000
+data <<END
+Refine parquet-export
+
+Writes decimal fields as Parquet DECIMAL with the declared precision.
+END
+M 100644 inline modules/parquet-export/module.txt
+data <<END
+Parquet export writes a report as one Parquet file with one column per report field.
+Adds Snappy compression, enabled by default, with an option to disable it.
+Writes decimal fields as Parquet DECIMAL with the declared precision.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :5
+committer Fixture <fixture@example.invalid> 1790000300 +0000
+data <<END
+Refine parquet-export
+
+Writes an empty file with the schema when a report has no rows (previously crashed during development).
+END
+M 100644 inline modules/parquet-export/module.txt
+data <<END
+Parquet export writes a report as one Parquet file with one column per report field.
+Adds Snappy compression, enabled by default, with an option to disable it.
+Writes decimal fields as Parquet DECIMAL with the declared precision.
+Writes an empty file with the schema when a report has no rows (previously crashed during development).
+END
+
+commit refs/heads/v2.0.0/platform
+mark :6
+committer Fixture <fixture@example.invalid> 1790000360 +0000
+data <<END
+Refine parquet-export
+
+Adds a row-group size option (default 64 MiB).
+END
+M 100644 inline modules/parquet-export/module.txt
+data <<END
+Parquet export writes a report as one Parquet file with one column per report field.
+Adds Snappy compression, enabled by default, with an option to disable it.
+Writes decimal fields as Parquet DECIMAL with the declared precision.
+Writes an empty file with the schema when a report has no rows (previously crashed during development).
+Adds a row-group size option (default 64 MiB).
+END
+
+commit refs/heads/v2.0.0/platform
+mark :7
+committer Fixture <fixture@example.invalid> 1790000420 +0000
+data <<END
+Test parquet-export: compression
+END
+M 100644 inline modules/parquet-export/tests/case5.txt
+data <<END
+Covers compression.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :8
+committer Fixture <fixture@example.invalid> 1790000480 +0000
+data <<END
+Test parquet-export: decimals
+END
+M 100644 inline modules/parquet-export/tests/case6.txt
+data <<END
+Covers decimals.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :9
+committer Fixture <fixture@example.invalid> 1790000540 +0000
+data <<END
+Test parquet-export: empty report
+END
+M 100644 inline modules/parquet-export/tests/case7.txt
+data <<END
+Covers empty report.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :10
+committer Fixture <fixture@example.invalid> 1790000600 +0000
+data <<END
+Add slack-delivery module
+
+Slack delivery posts a finished report link to one configured Slack channel.
+END
+M 100644 inline modules/slack-delivery/module.txt
+data <<END
+Slack delivery posts a finished report link to one configured Slack channel.
+END
+M 100644 inline modules/slack-delivery/README.md
+data <<END
+# slack-delivery
+
+Slack delivery posts a finished report link to one configured Slack channel.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :11
+committer Fixture <fixture@example.invalid> 1790000660 +0000
+data <<END
+Refine slack-delivery
+
+Uploads the report file instead of a link when it is smaller than 1 MiB.
+END
+M 100644 inline modules/slack-delivery/module.txt
+data <<END
+Slack delivery posts a finished report link to one configured Slack channel.
+Uploads the report file instead of a link when it is smaller than 1 MiB.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :12
+committer Fixture <fixture@example.invalid> 1790000720 +0000
+data <<END
+Refine slack-delivery
+
+Adds a message template option.
+END
+M 100644 inline modules/slack-delivery/module.txt
+data <<END
+Slack delivery posts a finished report link to one configured Slack channel.
+Uploads the report file instead of a link when it is smaller than 1 MiB.
+Adds a message template option.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :13
+committer Fixture <fixture@example.invalid> 1790000780 +0000
+data <<END
+Refine slack-delivery
+
+Retries on HTTP 429 using the Retry-After header.
+END
+M 100644 inline modules/slack-delivery/module.txt
+data <<END
+Slack delivery posts a finished report link to one configured Slack channel.
+Uploads the report file instead of a link when it is smaller than 1 MiB.
+Adds a message template option.
+Retries on HTTP 429 using the Retry-After header.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :14
+committer Fixture <fixture@example.invalid> 1790000840 +0000
+data <<END
+Refine slack-delivery
+
+Supports several channels per schedule.
+END
+M 100644 inline modules/slack-delivery/module.txt
+data <<END
+Slack delivery posts a finished report link to one configured Slack channel.
+Uploads the report file instead of a link when it is smaller than 1 MiB.
+Adds a message template option.
+Retries on HTTP 429 using the Retry-After header.
+Supports several channels per schedule.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :15
+committer Fixture <fixture@example.invalid> 1790000900 +0000
+data <<END
+Test slack-delivery: upload threshold
+END
+M 100644 inline modules/slack-delivery/tests/case5.txt
+data <<END
+Covers upload threshold.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :16
+committer Fixture <fixture@example.invalid> 1790000960 +0000
+data <<END
+Test slack-delivery: retry-after
+END
+M 100644 inline modules/slack-delivery/tests/case6.txt
+data <<END
+Covers retry-after.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :17
+committer Fixture <fixture@example.invalid> 1790001020 +0000
+data <<END
+Test slack-delivery: several channels
+END
+M 100644 inline modules/slack-delivery/tests/case7.txt
+data <<END
+Covers several channels.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :18
+committer Fixture <fixture@example.invalid> 1790001080 +0000
+data <<END
+Fix csv-export quoting
+
+Fields containing the delimiter were written unquoted, which broke parsing.
+END
+M 100644 inline modules/csv-export/module.txt
+data <<END
+CSV export writes each report row as one line, separated by commas.
+Fixes quoting: fields that contain a comma, a quote, or a line break are now quoted as RFC 4180 requires.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :19
+committer Fixture <fixture@example.invalid> 1790001140 +0000
+data <<END
+Add beta-sync module
+
+Beta sync mirrors reports to a second ledgerkit instance.
+END
+M 100644 inline modules/beta-sync/module.txt
+data <<END
+Beta sync mirrors reports to a second ledgerkit instance.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :20
+committer Fixture <fixture@example.invalid> 1790001200 +0000
+data <<END
+Refine beta-sync
+END
+M 100644 inline modules/beta-sync/module.txt
+data <<END
+Beta sync mirrors reports to a second ledgerkit instance.
+Adds conflict detection.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :21
+committer Fixture <fixture@example.invalid> 1790001260 +0000
+data <<END
+Change theme palette
+
+Replace the legacy color palette with a high-contrast palette.
+END
+M 100644 inline modules/theme/module.txt
+data <<END
+Theming applies the high-contrast color palette to rendered reports.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :22
+committer Fixture <fixture@example.invalid> 1790001320 +0000
+data <<END
+Add webhook-delivery module
+
+Webhook delivery POSTs a JSON notification with the report URL to a configured endpoint.
+END
+M 100644 inline modules/webhook-delivery/module.txt
+data <<END
+Webhook delivery POSTs a JSON notification with the report URL to a configured endpoint.
+END
+M 100644 inline modules/webhook-delivery/README.md
+data <<END
+# webhook-delivery
+
+Webhook delivery POSTs a JSON notification with the report URL to a configured endpoint.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :23
+committer Fixture <fixture@example.invalid> 1790001380 +0000
+data <<END
+Refine webhook-delivery
+
+Signs each request with an HMAC-SHA256 signature header.
+END
+M 100644 inline modules/webhook-delivery/module.txt
+data <<END
+Webhook delivery POSTs a JSON notification with the report URL to a configured endpoint.
+Signs each request with an HMAC-SHA256 signature header.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :24
+committer Fixture <fixture@example.invalid> 1790001440 +0000
+data <<END
+Refine webhook-delivery
+
+Handles an empty payload without crashing (repaired during development).
+END
+M 100644 inline modules/webhook-delivery/module.txt
+data <<END
+Webhook delivery POSTs a JSON notification with the report URL to a configured endpoint.
+Signs each request with an HMAC-SHA256 signature header.
+Handles an empty payload without crashing (repaired during development).
+END
+
+commit refs/heads/v2.0.0/platform
+mark :25
+committer Fixture <fixture@example.invalid> 1790001500 +0000
+data <<END
+Refine webhook-delivery
+
+Adds a timeout option (default 10 seconds).
+END
+M 100644 inline modules/webhook-delivery/module.txt
+data <<END
+Webhook delivery POSTs a JSON notification with the report URL to a configured endpoint.
+Signs each request with an HMAC-SHA256 signature header.
+Handles an empty payload without crashing (repaired during development).
+Adds a timeout option (default 10 seconds).
+END
+
+commit refs/heads/v2.0.0/platform
+mark :26
+committer Fixture <fixture@example.invalid> 1790001560 +0000
+data <<END
+Refine webhook-delivery
+
+Retries failed deliveries three times with exponential backoff.
+END
+M 100644 inline modules/webhook-delivery/module.txt
+data <<END
+Webhook delivery POSTs a JSON notification with the report URL to a configured endpoint.
+Signs each request with an HMAC-SHA256 signature header.
+Handles an empty payload without crashing (repaired during development).
+Adds a timeout option (default 10 seconds).
+Retries failed deliveries three times with exponential backoff.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :27
+committer Fixture <fixture@example.invalid> 1790001620 +0000
+data <<END
+Test webhook-delivery: signature
+END
+M 100644 inline modules/webhook-delivery/tests/case5.txt
+data <<END
+Covers signature.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :28
+committer Fixture <fixture@example.invalid> 1790001680 +0000
+data <<END
+Test webhook-delivery: empty payload
+END
+M 100644 inline modules/webhook-delivery/tests/case6.txt
+data <<END
+Covers empty payload.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :29
+committer Fixture <fixture@example.invalid> 1790001740 +0000
+data <<END
+Test webhook-delivery: backoff
+END
+M 100644 inline modules/webhook-delivery/tests/case7.txt
+data <<END
+Covers backoff.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :30
+committer Fixture <fixture@example.invalid> 1790001800 +0000
+data <<END
+Update guide
+
+Document the scheduling module.
+END
+M 100644 inline docs/guide.md
+data <<END
+# Guide
+
+Configure report modules in ledgerkit.toml.
+Document the scheduling module.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :31
+committer Fixture <fixture@example.invalid> 1790001860 +0000
+data <<END
+Update guide
+
+Document delivery channels.
+END
+M 100644 inline docs/guide.md
+data <<END
+# Guide
+
+Configure report modules in ledgerkit.toml.
+Document the scheduling module.
+Document delivery channels.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :32
+committer Fixture <fixture@example.invalid> 1790001920 +0000
+data <<END
+Update guide
+
+Document storage settings.
+END
+M 100644 inline docs/guide.md
+data <<END
+# Guide
+
+Configure report modules in ledgerkit.toml.
+Document the scheduling module.
+Document delivery channels.
+Document storage settings.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :33
+committer Fixture <fixture@example.invalid> 1790001980 +0000
+data <<END
+Update guide
+
+Document key management.
+END
+M 100644 inline docs/guide.md
+data <<END
+# Guide
+
+Configure report modules in ledgerkit.toml.
+Document the scheduling module.
+Document delivery channels.
+Document storage settings.
+Document key management.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :34
+committer Fixture <fixture@example.invalid> 1790002040 +0000
+data <<END
+Add slack.channel default
+END
+M 100644 inline config/defaults.toml
+data <<END
+[reports]
+page_size = 100
+slack.channel = ""
+END
+
+commit refs/heads/v2.0.0/platform
+mark :35
+committer Fixture <fixture@example.invalid> 1790002100 +0000
+data <<END
+Add webhook.timeout_seconds default
+END
+M 100644 inline config/defaults.toml
+data <<END
+[reports]
+page_size = 100
+slack.channel = ""
+webhook.timeout_seconds = 10
+END
+
+commit refs/heads/v2.0.0/platform
+mark :36
+committer Fixture <fixture@example.invalid> 1790002160 +0000
+data <<END
+Add storage.bucket default
+END
+M 100644 inline config/defaults.toml
+data <<END
+[reports]
+page_size = 100
+slack.channel = ""
+webhook.timeout_seconds = 10
+storage.bucket = ""
+END
+
+commit refs/heads/v2.0.0/platform
+mark :37
+committer Fixture <fixture@example.invalid> 1790002220 +0000
+data <<END
+Add schedule.timezone default
+END
+M 100644 inline config/defaults.toml
+data <<END
+[reports]
+page_size = 100
+slack.channel = ""
+webhook.timeout_seconds = 10
+storage.bucket = ""
+schedule.timezone = "UTC"
+END
+
+commit refs/heads/v2.0.0/platform
+mark :38
+committer Fixture <fixture@example.invalid> 1790002280 +0000
+data <<END
+Add locale.default default
+END
+M 100644 inline config/defaults.toml
+data <<END
+[reports]
+page_size = 100
+slack.channel = ""
+webhook.timeout_seconds = 10
+storage.bucket = ""
+schedule.timezone = "UTC"
+locale.default = "en"
+END
+
+commit refs/heads/v2.0.0/platform
+mark :39
+committer Fixture <fixture@example.invalid> 1790002340 +0000
+data <<END
+Add charts.palette default
+END
+M 100644 inline config/defaults.toml
+data <<END
+[reports]
+page_size = 100
+slack.channel = ""
+webhook.timeout_seconds = 10
+storage.bucket = ""
+schedule.timezone = "UTC"
+locale.default = "en"
+charts.palette = "theme"
+END
+
+commit refs/heads/v2.0.0/platform
+mark :40
+committer Fixture <fixture@example.invalid> 1790002400 +0000
+data <<END
+Add masking.fields default
+END
+M 100644 inline config/defaults.toml
+data <<END
+[reports]
+page_size = 100
+slack.channel = ""
+webhook.timeout_seconds = 10
+storage.bucket = ""
+schedule.timezone = "UTC"
+locale.default = "en"
+charts.palette = "theme"
+masking.fields = []
+END
+
+commit refs/heads/v2.0.0/platform
+mark :41
+committer Fixture <fixture@example.invalid> 1790002460 +0000
+data <<END
+Draft 2.0.0 changelog
+END
+M 100644 inline CHANGELOG.md
+data <<END
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [2.0.0] - 2026-07-15
+
+This is a minor release that adds Parquet export and Slack delivery.
+
+### Added
+
+- Parquet export module for writing reports as Parquet files,
+- Slack delivery module that posts finished reports to a Slack channel.
+
+### Changed
+
+- CSV export is now three times faster for large reports.
+
+### Removed
+
+- The legacy color palette from the theme module.
+
+### Fixed
+
+- Webhook delivery no longer crashes on empty payloads.
+
+## [1.0.0] - 2026-06-01
+
+This is a major release that introduces the first stable set of ledgerkit report modules.
+
+### Added
+
+- Report modules for CSV and JSON export, PDF rendering, mail delivery, retention, audit logging, currency and time zone handling, pagination, token authentication, rate limiting, caching, theming, and the legacy XML, FTP, and SOAP integrations.
+
+[2.0.0]: https://github.com/example/ledgerkit/compare/v1.0.0...v2.0.0
+[1.0.0]: https://github.com/example/ledgerkit/releases/tag/v1.0.0
+END
+
+commit refs/heads/v2.0.0/platform
+mark :42
+committer Fixture <fixture@example.invalid> 1790002520 +0000
+data <<END
+Update csv-export
+
+Adds a header option that writes the field names as the first line (default on).
+END
+M 100644 inline modules/csv-export/module.txt
+data <<END
+CSV export writes each report row as one line, separated by commas.
+Fixes quoting: fields that contain a comma, a quote, or a line break are now quoted as RFC 4180 requires.
+Adds a header option that writes the field names as the first line (default on).
+END
+
+commit refs/heads/v2.0.0/platform
+mark :43
+committer Fixture <fixture@example.invalid> 1790002580 +0000
+data <<END
+Update json-export
+
+Adds a lines option that writes newline-delimited JSON instead of one array.
+END
+M 100644 inline modules/json-export/module.txt
+data <<END
+JSON export writes a report as one JSON array of row objects.
+Adds a lines option that writes newline-delimited JSON instead of one array.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :44
+committer Fixture <fixture@example.invalid> 1790002640 +0000
+data <<END
+Update pdf-render
+
+Adds Letter page size alongside A4.
+END
+M 100644 inline modules/pdf-render/module.txt
+data <<END
+PDF rendering lays out a report as A4 pages with a fixed header.
+Adds Letter page size alongside A4.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :45
+committer Fixture <fixture@example.invalid> 1790002700 +0000
+data <<END
+Update mail-delivery
+
+Adds STARTTLS and makes it the default for SMTP connections.
+END
+M 100644 inline modules/mail-delivery/module.txt
+data <<END
+Mail delivery sends a finished report as an attachment over SMTP.
+Adds STARTTLS and makes it the default for SMTP connections.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :46
+committer Fixture <fixture@example.invalid> 1790002760 +0000
+data <<END
+Update retention
+
+Makes the retention period configurable (default remains 365 days).
+END
+M 100644 inline modules/retention/module.txt
+data <<END
+Retention deletes stored reports older than 365 days.
+Makes the retention period configurable (default remains 365 days).
+END
+
+commit refs/heads/v2.0.0/platform
+mark :47
+committer Fixture <fixture@example.invalid> 1790002820 +0000
+data <<END
+Update audit-log
+
+Records the report parameters next to the requesting user.
+END
+M 100644 inline modules/audit-log/module.txt
+data <<END
+Audit logging records who generated each report.
+Records the report parameters next to the requesting user.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :48
+committer Fixture <fixture@example.invalid> 1790002880 +0000
+data <<END
+Update currency
+
+Uses the locale from the localization module for number grouping.
+END
+M 100644 inline modules/currency/module.txt
+data <<END
+Currency formatting renders amounts with two decimals and the ISO 4217 code.
+Uses the locale from the localization module for number grouping.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :49
+committer Fixture <fixture@example.invalid> 1790002940 +0000
+data <<END
+Update timezone
+
+Renders timestamps in the configured report time zone instead of always UTC.
+END
+M 100644 inline modules/timezone/module.txt
+data <<END
+Time zone handling renders timestamps in UTC.
+Renders timestamps in the configured report time zone instead of always UTC.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :50
+committer Fixture <fixture@example.invalid> 1790003000 +0000
+data <<END
+Update pagination
+
+Makes the page size configurable (default remains 100 rows).
+END
+M 100644 inline modules/pagination/module.txt
+data <<END
+Pagination splits report output into pages of 100 rows.
+Makes the page size configurable (default remains 100 rows).
+END
+
+commit refs/heads/v2.0.0/platform
+mark :51
+committer Fixture <fixture@example.invalid> 1790003060 +0000
+data <<END
+Update auth-token
+
+Accepts tokens from the LEDGERKIT_TOKENS environment variable in addition to the configuration file.
+END
+M 100644 inline modules/auth-token/module.txt
+data <<END
+Token authentication accepts static API tokens from the configuration file.
+Accepts tokens from the LEDGERKIT_TOKENS environment variable in addition to the configuration file.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :52
+committer Fixture <fixture@example.invalid> 1790003120 +0000
+data <<END
+Add s3-storage module
+
+S3 storage stores finished reports in an S3-compatible bucket.
+END
+M 100644 inline modules/s3-storage/module.txt
+data <<END
+S3 storage stores finished reports in an S3-compatible bucket.
+END
+M 100644 inline modules/s3-storage/README.md
+data <<END
+# s3-storage
+
+S3 storage stores finished reports in an S3-compatible bucket.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :53
+committer Fixture <fixture@example.invalid> 1790003180 +0000
+data <<END
+Add scheduling module
+
+Scheduling runs report definitions on cron expressions.
+END
+M 100644 inline modules/scheduling/module.txt
+data <<END
+Scheduling runs report definitions on cron expressions.
+END
+M 100644 inline modules/scheduling/README.md
+data <<END
+# scheduling
+
+Scheduling runs report definitions on cron expressions.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :54
+committer Fixture <fixture@example.invalid> 1790003240 +0000
+data <<END
+Add templating module
+
+Templating renders report titles and descriptions from Liquid templates.
+END
+M 100644 inline modules/templating/module.txt
+data <<END
+Templating renders report titles and descriptions from Liquid templates.
+END
+M 100644 inline modules/templating/README.md
+data <<END
+# templating
+
+Templating renders report titles and descriptions from Liquid templates.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :55
+committer Fixture <fixture@example.invalid> 1790003300 +0000
+data <<END
+Add localization module
+
+Localization translates report labels into English, German, and Danish.
+END
+M 100644 inline modules/localization/module.txt
+data <<END
+Localization translates report labels into English, German, and Danish.
+END
+M 100644 inline modules/localization/README.md
+data <<END
+# localization
+
+Localization translates report labels into English, German, and Danish.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :56
+committer Fixture <fixture@example.invalid> 1790003360 +0000
+data <<END
+Add charts module
+
+Charts renders bar and line charts into PDF reports.
+END
+M 100644 inline modules/charts/module.txt
+data <<END
+Charts renders bar and line charts into PDF reports.
+END
+M 100644 inline modules/charts/README.md
+data <<END
+# charts
+
+Charts renders bar and line charts into PDF reports.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :57
+committer Fixture <fixture@example.invalid> 1790003420 +0000
+data <<END
+Add row-filters module
+
+Row filters select report rows with field comparisons such as amount > 100.
+END
+M 100644 inline modules/row-filters/module.txt
+data <<END
+Row filters select report rows with field comparisons such as amount > 100.
+END
+M 100644 inline modules/row-filters/README.md
+data <<END
+# row-filters
+
+Row filters select report rows with field comparisons such as amount > 100.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :58
+committer Fixture <fixture@example.invalid> 1790003480 +0000
+data <<END
+Add column-masking module
+
+Column masking replaces configured fields with asterisks in rendered output.
+END
+M 100644 inline modules/column-masking/module.txt
+data <<END
+Column masking replaces configured fields with asterisks in rendered output.
+END
+M 100644 inline modules/column-masking/README.md
+data <<END
+# column-masking
+
+Column masking replaces configured fields with asterisks in rendered output.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :59
+committer Fixture <fixture@example.invalid> 1790003540 +0000
+data <<END
+Add encryption-at-rest module
+
+Encryption at rest encrypts stored reports with AES-256-GCM.
+END
+M 100644 inline modules/encryption-at-rest/module.txt
+data <<END
+Encryption at rest encrypts stored reports with AES-256-GCM.
+END
+M 100644 inline modules/encryption-at-rest/README.md
+data <<END
+# encryption-at-rest
+
+Encryption at rest encrypts stored reports with AES-256-GCM.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :60
+committer Fixture <fixture@example.invalid> 1790003600 +0000
+data <<END
+Add health-check module
+
+Health check serves GET /health with the status of storage and delivery.
+END
+M 100644 inline modules/health-check/module.txt
+data <<END
+Health check serves GET /health with the status of storage and delivery.
+END
+M 100644 inline modules/health-check/README.md
+data <<END
+# health-check
+
+Health check serves GET /health with the status of storage and delivery.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :61
+committer Fixture <fixture@example.invalid> 1790003660 +0000
+data <<END
+Add metrics module
+
+Metrics exposes Prometheus counters for generated and delivered reports.
+END
+M 100644 inline modules/metrics/module.txt
+data <<END
+Metrics exposes Prometheus counters for generated and delivered reports.
+END
+M 100644 inline modules/metrics/README.md
+data <<END
+# metrics
+
+Metrics exposes Prometheus counters for generated and delivered reports.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :62
+committer Fixture <fixture@example.invalid> 1790003720 +0000
+data <<END
+Add cli module
+
+The ledgerkit command line tool generates a report definition once and writes it to a file.
+END
+M 100644 inline modules/cli/module.txt
+data <<END
+The ledgerkit command line tool generates a report definition once and writes it to a file.
+END
+M 100644 inline modules/cli/README.md
+data <<END
+# cli
+
+The ledgerkit command line tool generates a report definition once and writes it to a file.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :63
+committer Fixture <fixture@example.invalid> 1790003780 +0000
+data <<END
+Update guide
+
+Document metrics.
+END
+M 100644 inline docs/guide.md
+data <<END
+# Guide
+
+Configure report modules in ledgerkit.toml.
+Document the scheduling module.
+Document delivery channels.
+Document storage settings.
+Document key management.
+Document metrics.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :64
+committer Fixture <fixture@example.invalid> 1790003840 +0000
+data <<END
+Add encryption.key_file default
+END
+M 100644 inline config/defaults.toml
+data <<END
+[reports]
+page_size = 100
+slack.channel = ""
+webhook.timeout_seconds = 10
+storage.bucket = ""
+schedule.timezone = "UTC"
+locale.default = "en"
+charts.palette = "theme"
+masking.fields = []
+encryption.key_file = ""
+END
+
+commit refs/heads/v2.0.0/platform
+mark :65
+committer Fixture <fixture@example.invalid> 1790003900 +0000
+data <<END
+Refine beta-sync
+END
+M 100644 inline modules/beta-sync/module.txt
+data <<END
+Beta sync mirrors reports to a second ledgerkit instance.
+Adds conflict detection.
+Adds a dry-run option.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :66
+committer Fixture <fixture@example.invalid> 1790003960 +0000
+data <<END
+Remove legacy-xml module
+
+BREAKING CHANGE: the legacy-xml module is removed; 0.x integrations must migrate.
+END
+D modules/legacy-xml/module.txt
+D modules/legacy-xml/README.md
+
+commit refs/heads/v2.0.0/platform
+mark :67
+committer Fixture <fixture@example.invalid> 1790004020 +0000
+data <<END
+Update csv-export
+
+Adds a delimiter option (comma by default; semicolon and tab are supported).
+END
+M 100644 inline modules/csv-export/module.txt
+data <<END
+CSV export writes each report row as one line, separated by commas.
+Fixes quoting: fields that contain a comma, a quote, or a line break are now quoted as RFC 4180 requires.
+Adds a header option that writes the field names as the first line (default on).
+Adds a delimiter option (comma by default; semicolon and tab are supported).
+END
+
+commit refs/heads/v2.0.0/platform
+mark :68
+committer Fixture <fixture@example.invalid> 1790004080 +0000
+data <<END
+Update json-export
+
+Writes decimal amounts as strings to preserve precision.
+END
+M 100644 inline modules/json-export/module.txt
+data <<END
+JSON export writes a report as one JSON array of row objects.
+Adds a lines option that writes newline-delimited JSON instead of one array.
+Writes decimal amounts as strings to preserve precision.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :69
+committer Fixture <fixture@example.invalid> 1790004140 +0000
+data <<END
+Update pdf-render
+
+Repeats the header row on every page.
+END
+M 100644 inline modules/pdf-render/module.txt
+data <<END
+PDF rendering lays out a report as A4 pages with a fixed header.
+Adds Letter page size alongside A4.
+Repeats the header row on every page.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :70
+committer Fixture <fixture@example.invalid> 1790004200 +0000
+data <<END
+Update mail-delivery
+
+Adds a reply-to option.
+END
+M 100644 inline modules/mail-delivery/module.txt
+data <<END
+Mail delivery sends a finished report as an attachment over SMTP.
+Adds STARTTLS and makes it the default for SMTP connections.
+Adds a reply-to option.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :71
+committer Fixture <fixture@example.invalid> 1790004260 +0000
+data <<END
+Update retention
+
+Skips reports marked as legal hold.
+END
+M 100644 inline modules/retention/module.txt
+data <<END
+Retention deletes stored reports older than 365 days.
+Makes the retention period configurable (default remains 365 days).
+Skips reports marked as legal hold.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :72
+committer Fixture <fixture@example.invalid> 1790004320 +0000
+data <<END
+Update audit-log
+
+Adds JSON lines output for audit records.
+END
+M 100644 inline modules/audit-log/module.txt
+data <<END
+Audit logging records who generated each report.
+Records the report parameters next to the requesting user.
+Adds JSON lines output for audit records.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :73
+committer Fixture <fixture@example.invalid> 1790004380 +0000
+data <<END
+Update currency
+
+Adds zero-decimal currencies such as JPY.
+END
+M 100644 inline modules/currency/module.txt
+data <<END
+Currency formatting renders amounts with two decimals and the ISO 4217 code.
+Uses the locale from the localization module for number grouping.
+Adds zero-decimal currencies such as JPY.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :74
+committer Fixture <fixture@example.invalid> 1790004440 +0000
+data <<END
+Test timezone: report time zone
+END
+M 100644 inline modules/timezone/tests/case2.txt
+data <<END
+Covers report time zone.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :75
+committer Fixture <fixture@example.invalid> 1790004500 +0000
+data <<END
+Test pagination: page size
+END
+M 100644 inline modules/pagination/tests/case2.txt
+data <<END
+Covers page size.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :76
+committer Fixture <fixture@example.invalid> 1790004560 +0000
+data <<END
+Update auth-token
+
+Rejects tokens shorter than 32 characters.
+END
+M 100644 inline modules/auth-token/module.txt
+data <<END
+Token authentication accepts static API tokens from the configuration file.
+Accepts tokens from the LEDGERKIT_TOKENS environment variable in addition to the configuration file.
+Rejects tokens shorter than 32 characters.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :77
+committer Fixture <fixture@example.invalid> 1790004620 +0000
+data <<END
+Refine s3-storage
+
+Adds server-side encryption with S3-managed keys.
+END
+M 100644 inline modules/s3-storage/module.txt
+data <<END
+S3 storage stores finished reports in an S3-compatible bucket.
+Adds server-side encryption with S3-managed keys.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :78
+committer Fixture <fixture@example.invalid> 1790004680 +0000
+data <<END
+Refine scheduling
+
+Adds a time zone option for cron expressions.
+END
+M 100644 inline modules/scheduling/module.txt
+data <<END
+Scheduling runs report definitions on cron expressions.
+Adds a time zone option for cron expressions.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :79
+committer Fixture <fixture@example.invalid> 1790004740 +0000
+data <<END
+Refine templating
+
+Adds date and currency filters.
+END
+M 100644 inline modules/templating/module.txt
+data <<END
+Templating renders report titles and descriptions from Liquid templates.
+Adds date and currency filters.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :80
+committer Fixture <fixture@example.invalid> 1790004800 +0000
+data <<END
+Refine localization
+
+Adds French and Spanish.
+END
+M 100644 inline modules/localization/module.txt
+data <<END
+Localization translates report labels into English, German, and Danish.
+Adds French and Spanish.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :81
+committer Fixture <fixture@example.invalid> 1790004860 +0000
+data <<END
+Refine charts
+
+Adds pie charts.
+END
+M 100644 inline modules/charts/module.txt
+data <<END
+Charts renders bar and line charts into PDF reports.
+Adds pie charts.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :82
+committer Fixture <fixture@example.invalid> 1790004920 +0000
+data <<END
+Refine row-filters
+
+Adds AND and OR operators.
+END
+M 100644 inline modules/row-filters/module.txt
+data <<END
+Row filters select report rows with field comparisons such as amount > 100.
+Adds AND and OR operators.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :83
+committer Fixture <fixture@example.invalid> 1790004980 +0000
+data <<END
+Refine column-masking
+
+Keeps the last four characters visible with a partial option.
+END
+M 100644 inline modules/column-masking/module.txt
+data <<END
+Column masking replaces configured fields with asterisks in rendered output.
+Keeps the last four characters visible with a partial option.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :84
+committer Fixture <fixture@example.invalid> 1790005040 +0000
+data <<END
+Refine encryption-at-rest
+
+Reads the key from a key file or the LEDGERKIT_KEY environment variable.
+END
+M 100644 inline modules/encryption-at-rest/module.txt
+data <<END
+Encryption at rest encrypts stored reports with AES-256-GCM.
+Reads the key from a key file or the LEDGERKIT_KEY environment variable.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :85
+committer Fixture <fixture@example.invalid> 1790005100 +0000
+data <<END
+Refine health-check
+
+Adds a readiness endpoint at /ready.
+END
+M 100644 inline modules/health-check/module.txt
+data <<END
+Health check serves GET /health with the status of storage and delivery.
+Adds a readiness endpoint at /ready.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :86
+committer Fixture <fixture@example.invalid> 1790005160 +0000
+data <<END
+Refine metrics
+
+Adds report generation duration histograms.
+END
+M 100644 inline modules/metrics/module.txt
+data <<END
+Metrics exposes Prometheus counters for generated and delivered reports.
+Adds report generation duration histograms.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :87
+committer Fixture <fixture@example.invalid> 1790005220 +0000
+data <<END
+Refine cli
+
+Adds a list command for report definitions.
+END
+M 100644 inline modules/cli/module.txt
+data <<END
+The ledgerkit command line tool generates a report definition once and writes it to a file.
+Adds a list command for report definitions.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :88
+committer Fixture <fixture@example.invalid> 1790005280 +0000
+data <<END
+Update guide
+
+Document the command line tool.
+END
+M 100644 inline docs/guide.md
+data <<END
+# Guide
+
+Configure report modules in ledgerkit.toml.
+Document the scheduling module.
+Document delivery channels.
+Document storage settings.
+Document key management.
+Document metrics.
+Document the command line tool.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :89
+committer Fixture <fixture@example.invalid> 1790005340 +0000
+data <<END
+Add metrics.path default
+END
+M 100644 inline config/defaults.toml
+data <<END
+[reports]
+page_size = 100
+slack.channel = ""
+webhook.timeout_seconds = 10
+storage.bucket = ""
+schedule.timezone = "UTC"
+locale.default = "en"
+charts.palette = "theme"
+masking.fields = []
+encryption.key_file = ""
+metrics.path = "/metrics"
+END
+
+commit refs/heads/v2.0.0/platform
+mark :90
+committer Fixture <fixture@example.invalid> 1790005400 +0000
+data <<END
+Revert theme palette change
+
+The high-contrast palette broke customer branding; restore the default palette.
+END
+M 100644 inline modules/theme/module.txt
+data <<END
+Theming applies the default color palette to rendered reports.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :91
+committer Fixture <fixture@example.invalid> 1790005460 +0000
+data <<END
+Remove legacy-ftp module
+
+BREAKING CHANGE: the legacy-ftp module is removed; 0.x integrations must migrate.
+END
+D modules/legacy-ftp/module.txt
+D modules/legacy-ftp/README.md
+
+commit refs/heads/v2.0.0/platform
+mark :92
+committer Fixture <fixture@example.invalid> 1790005520 +0000
+data <<END
+Test csv-export: quoting of embedded quotes
+END
+M 100644 inline modules/csv-export/tests/case4.txt
+data <<END
+Covers quoting of embedded quotes.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :93
+committer Fixture <fixture@example.invalid> 1790005580 +0000
+data <<END
+Test json-export: lines option
+END
+M 100644 inline modules/json-export/tests/case3.txt
+data <<END
+Covers lines option.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :94
+committer Fixture <fixture@example.invalid> 1790005640 +0000
+data <<END
+Update pdf-render
+
+Fixes page numbers that restarted at 1 after the first page.
+END
+M 100644 inline modules/pdf-render/module.txt
+data <<END
+PDF rendering lays out a report as A4 pages with a fixed header.
+Adds Letter page size alongside A4.
+Repeats the header row on every page.
+Fixes page numbers that restarted at 1 after the first page.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :95
+committer Fixture <fixture@example.invalid> 1790005700 +0000
+data <<END
+Test mail-delivery: starttls
+END
+M 100644 inline modules/mail-delivery/tests/case3.txt
+data <<END
+Covers starttls.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :96
+committer Fixture <fixture@example.invalid> 1790005760 +0000
+data <<END
+Test retention: configurable period
+END
+M 100644 inline modules/retention/tests/case3.txt
+data <<END
+Covers configurable period.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :97
+committer Fixture <fixture@example.invalid> 1790005820 +0000
+data <<END
+Test audit-log: parameters
+END
+M 100644 inline modules/audit-log/tests/case3.txt
+data <<END
+Covers parameters.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :98
+committer Fixture <fixture@example.invalid> 1790005880 +0000
+data <<END
+Test currency: grouping
+END
+M 100644 inline modules/currency/tests/case3.txt
+data <<END
+Covers grouping.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :99
+committer Fixture <fixture@example.invalid> 1790005940 +0000
+data <<END
+Document timezone time zone setting
+END
+M 100644 inline modules/timezone/README.md
+data <<END
+# timezone
+
+Time zone handling renders timestamps in UTC.
+
+See time zone setting.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :100
+committer Fixture <fixture@example.invalid> 1790006000 +0000
+data <<END
+Document pagination page size
+END
+M 100644 inline modules/pagination/README.md
+data <<END
+# pagination
+
+Pagination splits report output into pages of 100 rows.
+
+See page size.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :101
+committer Fixture <fixture@example.invalid> 1790006060 +0000
+data <<END
+Test auth-token: environment tokens
+END
+M 100644 inline modules/auth-token/tests/case3.txt
+data <<END
+Covers environment tokens.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :102
+committer Fixture <fixture@example.invalid> 1790006120 +0000
+data <<END
+Refine s3-storage
+
+Adds a key prefix option.
+END
+M 100644 inline modules/s3-storage/module.txt
+data <<END
+S3 storage stores finished reports in an S3-compatible bucket.
+Adds server-side encryption with S3-managed keys.
+Adds a key prefix option.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :103
+committer Fixture <fixture@example.invalid> 1790006180 +0000
+data <<END
+Refine scheduling
+
+Skips a run when the previous run of the same report is still active.
+END
+M 100644 inline modules/scheduling/module.txt
+data <<END
+Scheduling runs report definitions on cron expressions.
+Adds a time zone option for cron expressions.
+Skips a run when the previous run of the same report is still active.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :104
+committer Fixture <fixture@example.invalid> 1790006240 +0000
+data <<END
+Refine templating
+
+Adds partial templates.
+END
+M 100644 inline modules/templating/module.txt
+data <<END
+Templating renders report titles and descriptions from Liquid templates.
+Adds date and currency filters.
+Adds partial templates.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :105
+committer Fixture <fixture@example.invalid> 1790006300 +0000
+data <<END
+Refine localization
+
+Falls back to English for missing translations.
+END
+M 100644 inline modules/localization/module.txt
+data <<END
+Localization translates report labels into English, German, and Danish.
+Adds French and Spanish.
+Falls back to English for missing translations.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :106
+committer Fixture <fixture@example.invalid> 1790006360 +0000
+data <<END
+Refine charts
+
+Adds axis labels from field names.
+END
+M 100644 inline modules/charts/module.txt
+data <<END
+Charts renders bar and line charts into PDF reports.
+Adds pie charts.
+Adds axis labels from field names.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :107
+committer Fixture <fixture@example.invalid> 1790006420 +0000
+data <<END
+Refine row-filters
+
+Adds date range comparisons.
+END
+M 100644 inline modules/row-filters/module.txt
+data <<END
+Row filters select report rows with field comparisons such as amount > 100.
+Adds AND and OR operators.
+Adds date range comparisons.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :108
+committer Fixture <fixture@example.invalid> 1790006480 +0000
+data <<END
+Refine column-masking
+
+Applies masking to exports as well as rendered reports.
+END
+M 100644 inline modules/column-masking/module.txt
+data <<END
+Column masking replaces configured fields with asterisks in rendered output.
+Keeps the last four characters visible with a partial option.
+Applies masking to exports as well as rendered reports.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :109
+committer Fixture <fixture@example.invalid> 1790006540 +0000
+data <<END
+Refine encryption-at-rest
+
+Adds key rotation that re-encrypts stored reports in the background.
+END
+M 100644 inline modules/encryption-at-rest/module.txt
+data <<END
+Encryption at rest encrypts stored reports with AES-256-GCM.
+Reads the key from a key file or the LEDGERKIT_KEY environment variable.
+Adds key rotation that re-encrypts stored reports in the background.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :110
+committer Fixture <fixture@example.invalid> 1790006600 +0000
+data <<END
+Refine health-check
+
+Reports scheduler lag.
+END
+M 100644 inline modules/health-check/module.txt
+data <<END
+Health check serves GET /health with the status of storage and delivery.
+Adds a readiness endpoint at /ready.
+Reports scheduler lag.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :111
+committer Fixture <fixture@example.invalid> 1790006660 +0000
+data <<END
+Refine metrics
+
+Adds delivery failure counters by channel.
+END
+M 100644 inline modules/metrics/module.txt
+data <<END
+Metrics exposes Prometheus counters for generated and delivered reports.
+Adds report generation duration histograms.
+Adds delivery failure counters by channel.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :112
+committer Fixture <fixture@example.invalid> 1790006720 +0000
+data <<END
+Refine cli
+
+Adds a validate command for report definitions.
+END
+M 100644 inline modules/cli/module.txt
+data <<END
+The ledgerkit command line tool generates a report definition once and writes it to a file.
+Adds a list command for report definitions.
+Adds a validate command for report definitions.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :113
+committer Fixture <fixture@example.invalid> 1790006780 +0000
+data <<END
+Update guide
+
+Document filters and masking.
+END
+M 100644 inline docs/guide.md
+data <<END
+# Guide
+
+Configure report modules in ledgerkit.toml.
+Document the scheduling module.
+Document delivery channels.
+Document storage settings.
+Document key management.
+Document metrics.
+Document the command line tool.
+Document filters and masking.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :114
+committer Fixture <fixture@example.invalid> 1790006840 +0000
+data <<END
+Add cli.format default
+END
+M 100644 inline config/defaults.toml
+data <<END
+[reports]
+page_size = 100
+slack.channel = ""
+webhook.timeout_seconds = 10
+storage.bucket = ""
+schedule.timezone = "UTC"
+locale.default = "en"
+charts.palette = "theme"
+masking.fields = []
+encryption.key_file = ""
+metrics.path = "/metrics"
+cli.format = "csv"
+END
+
+commit refs/heads/v2.0.0/platform
+mark :115
+committer Fixture <fixture@example.invalid> 1790006900 +0000
+data <<END
+Remove beta-sync module
+
+The experiment is not shipping in 2.0.0.
+END
+D modules/beta-sync/module.txt
+
+commit refs/heads/v2.0.0/platform
+mark :116
+committer Fixture <fixture@example.invalid> 1790006960 +0000
+data <<END
+Remove legacy-soap module
+
+BREAKING CHANGE: the legacy-soap module is removed; 0.x integrations must migrate.
+END
+D modules/legacy-soap/module.txt
+D modules/legacy-soap/README.md
+
+commit refs/heads/v2.0.0/platform
+mark :117
+committer Fixture <fixture@example.invalid> 1790007020 +0000
+data <<END
+Test csv-export: header option
+END
+M 100644 inline modules/csv-export/tests/case5.txt
+data <<END
+Covers header option.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :118
+committer Fixture <fixture@example.invalid> 1790007080 +0000
+data <<END
+Test json-export: decimal strings
+END
+M 100644 inline modules/json-export/tests/case4.txt
+data <<END
+Covers decimal strings.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :119
+committer Fixture <fixture@example.invalid> 1790007140 +0000
+data <<END
+Test pdf-render: letter size
+END
+M 100644 inline modules/pdf-render/tests/case4.txt
+data <<END
+Covers letter size.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :120
+committer Fixture <fixture@example.invalid> 1790007200 +0000
+data <<END
+Test mail-delivery: reply-to
+END
+M 100644 inline modules/mail-delivery/tests/case4.txt
+data <<END
+Covers reply-to.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :121
+committer Fixture <fixture@example.invalid> 1790007260 +0000
+data <<END
+Test retention: legal hold
+END
+M 100644 inline modules/retention/tests/case4.txt
+data <<END
+Covers legal hold.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :122
+committer Fixture <fixture@example.invalid> 1790007320 +0000
+data <<END
+Test audit-log: json lines
+END
+M 100644 inline modules/audit-log/tests/case4.txt
+data <<END
+Covers json lines.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :123
+committer Fixture <fixture@example.invalid> 1790007380 +0000
+data <<END
+Test currency: JPY
+END
+M 100644 inline modules/currency/tests/case4.txt
+data <<END
+Covers JPY.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :124
+committer Fixture <fixture@example.invalid> 1790007440 +0000
+data <<END
+Test timezone: daylight saving transition
+END
+M 100644 inline modules/timezone/tests/case4.txt
+data <<END
+Covers daylight saving transition.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :125
+committer Fixture <fixture@example.invalid> 1790007500 +0000
+data <<END
+Update pagination
+
+Adds a cursor for continuing a paged report.
+END
+M 100644 inline modules/pagination/module.txt
+data <<END
+Pagination splits report output into pages of 100 rows.
+Makes the page size configurable (default remains 100 rows).
+Adds a cursor for continuing a paged report.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :126
+committer Fixture <fixture@example.invalid> 1790007560 +0000
+data <<END
+Test auth-token: short tokens
+END
+M 100644 inline modules/auth-token/tests/case4.txt
+data <<END
+Covers short tokens.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :127
+committer Fixture <fixture@example.invalid> 1790007620 +0000
+data <<END
+Refine s3-storage
+
+Supports custom endpoints for S3-compatible services.
+END
+M 100644 inline modules/s3-storage/module.txt
+data <<END
+S3 storage stores finished reports in an S3-compatible bucket.
+Adds server-side encryption with S3-managed keys.
+Adds a key prefix option.
+Supports custom endpoints for S3-compatible services.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :128
+committer Fixture <fixture@example.invalid> 1790007680 +0000
+data <<END
+Refine scheduling
+
+Adds a run-now command.
+END
+M 100644 inline modules/scheduling/module.txt
+data <<END
+Scheduling runs report definitions on cron expressions.
+Adds a time zone option for cron expressions.
+Skips a run when the previous run of the same report is still active.
+Adds a run-now command.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :129
+committer Fixture <fixture@example.invalid> 1790007740 +0000
+data <<END
+Refine templating
+
+Fails a run with a clear error when a template references an unknown field.
+END
+M 100644 inline modules/templating/module.txt
+data <<END
+Templating renders report titles and descriptions from Liquid templates.
+Adds date and currency filters.
+Adds partial templates.
+Fails a run with a clear error when a template references an unknown field.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :130
+committer Fixture <fixture@example.invalid> 1790007800 +0000
+data <<END
+Refine localization
+
+Adds a locale option per report definition.
+END
+M 100644 inline modules/localization/module.txt
+data <<END
+Localization translates report labels into English, German, and Danish.
+Adds French and Spanish.
+Falls back to English for missing translations.
+Adds a locale option per report definition.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :131
+committer Fixture <fixture@example.invalid> 1790007860 +0000
+data <<END
+Refine charts
+
+Adds a color option that defaults to the theme palette.
+END
+M 100644 inline modules/charts/module.txt
+data <<END
+Charts renders bar and line charts into PDF reports.
+Adds pie charts.
+Adds axis labels from field names.
+Adds a color option that defaults to the theme palette.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :132
+committer Fixture <fixture@example.invalid> 1790007920 +0000
+data <<END
+Refine row-filters
+
+Rejects filters on unknown fields with a clear error.
+END
+M 100644 inline modules/row-filters/module.txt
+data <<END
+Row filters select report rows with field comparisons such as amount > 100.
+Adds AND and OR operators.
+Adds date range comparisons.
+Rejects filters on unknown fields with a clear error.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :133
+committer Fixture <fixture@example.invalid> 1790007980 +0000
+data <<END
+Refine column-masking
+
+Adds a role that sees unmasked values.
+END
+M 100644 inline modules/column-masking/module.txt
+data <<END
+Column masking replaces configured fields with asterisks in rendered output.
+Keeps the last four characters visible with a partial option.
+Applies masking to exports as well as rendered reports.
+Adds a role that sees unmasked values.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :134
+committer Fixture <fixture@example.invalid> 1790008040 +0000
+data <<END
+Refine encryption-at-rest
+
+Refuses to start when the key is shorter than 32 bytes.
+END
+M 100644 inline modules/encryption-at-rest/module.txt
+data <<END
+Encryption at rest encrypts stored reports with AES-256-GCM.
+Reads the key from a key file or the LEDGERKIT_KEY environment variable.
+Adds key rotation that re-encrypts stored reports in the background.
+Refuses to start when the key is shorter than 32 bytes.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :135
+committer Fixture <fixture@example.invalid> 1790008100 +0000
+data <<END
+Refine health-check
+
+Returns HTTP 503 when storage is unavailable.
+END
+M 100644 inline modules/health-check/module.txt
+data <<END
+Health check serves GET /health with the status of storage and delivery.
+Adds a readiness endpoint at /ready.
+Reports scheduler lag.
+Returns HTTP 503 when storage is unavailable.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :136
+committer Fixture <fixture@example.invalid> 1790008160 +0000
+data <<END
+Refine metrics
+
+Adds a metrics path option.
+END
+M 100644 inline modules/metrics/module.txt
+data <<END
+Metrics exposes Prometheus counters for generated and delivered reports.
+Adds report generation duration histograms.
+Adds delivery failure counters by channel.
+Adds a metrics path option.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :137
+committer Fixture <fixture@example.invalid> 1790008220 +0000
+data <<END
+Refine cli
+
+Adds --format to choose the export module.
+END
+M 100644 inline modules/cli/module.txt
+data <<END
+The ledgerkit command line tool generates a report definition once and writes it to a file.
+Adds a list command for report definitions.
+Adds a validate command for report definitions.
+Adds --format to choose the export module.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :138
+committer Fixture <fixture@example.invalid> 1790008280 +0000
+data <<END
+Update guide
+
+Document localization.
+END
+M 100644 inline docs/guide.md
+data <<END
+# Guide
+
+Configure report modules in ledgerkit.toml.
+Document the scheduling module.
+Document delivery channels.
+Document storage settings.
+Document key management.
+Document metrics.
+Document the command line tool.
+Document filters and masking.
+Document localization.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :139
+committer Fixture <fixture@example.invalid> 1790008340 +0000
+data <<END
+Add parquet.row_group_mib default
+END
+M 100644 inline config/defaults.toml
+data <<END
+[reports]
+page_size = 100
+slack.channel = ""
+webhook.timeout_seconds = 10
+storage.bucket = ""
+schedule.timezone = "UTC"
+locale.default = "en"
+charts.palette = "theme"
+masking.fields = []
+encryption.key_file = ""
+metrics.path = "/metrics"
+cli.format = "csv"
+parquet.row_group_mib = 64
+END
+
+commit refs/heads/v2.0.0/platform
+mark :140
+committer Fixture <fixture@example.invalid> 1790008400 +0000
+data <<END
+Test csv-export: semicolon delimiter
+END
+M 100644 inline modules/csv-export/tests/case6.txt
+data <<END
+Covers semicolon delimiter.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :141
+committer Fixture <fixture@example.invalid> 1790008460 +0000
+data <<END
+Document json-export lines option example
+END
+M 100644 inline modules/json-export/README.md
+data <<END
+# json-export
+
+JSON export writes a report as one JSON array of row objects.
+
+See lines option example.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :142
+committer Fixture <fixture@example.invalid> 1790008520 +0000
+data <<END
+Test pdf-render: header repetition
+END
+M 100644 inline modules/pdf-render/tests/case5.txt
+data <<END
+Covers header repetition.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :143
+committer Fixture <fixture@example.invalid> 1790008580 +0000
+data <<END
+Document mail-delivery smtp settings
+END
+M 100644 inline modules/mail-delivery/README.md
+data <<END
+# mail-delivery
+
+Mail delivery sends a finished report as an attachment over SMTP.
+
+See smtp settings.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :144
+committer Fixture <fixture@example.invalid> 1790008640 +0000
+data <<END
+Document retention legal hold
+END
+M 100644 inline modules/retention/README.md
+data <<END
+# retention
+
+Retention deletes stored reports older than 365 days.
+
+See legal hold.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :145
+committer Fixture <fixture@example.invalid> 1790008700 +0000
+data <<END
+Document audit-log audit format
+END
+M 100644 inline modules/audit-log/README.md
+data <<END
+# audit-log
+
+Audit logging records who generated each report.
+
+See audit format.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :146
+committer Fixture <fixture@example.invalid> 1790008760 +0000
+data <<END
+Document currency currencies
+END
+M 100644 inline modules/currency/README.md
+data <<END
+# currency
+
+Currency formatting renders amounts with two decimals and the ISO 4217 code.
+
+See currencies.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :147
+committer Fixture <fixture@example.invalid> 1790008820 +0000
+data <<END
+Update timezone
+
+Fixes timestamps one hour off during daylight saving transitions.
+END
+M 100644 inline modules/timezone/module.txt
+data <<END
+Time zone handling renders timestamps in UTC.
+Renders timestamps in the configured report time zone instead of always UTC.
+Fixes timestamps one hour off during daylight saving transitions.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :148
+committer Fixture <fixture@example.invalid> 1790008880 +0000
+data <<END
+Test pagination: cursor
+END
+M 100644 inline modules/pagination/tests/case5.txt
+data <<END
+Covers cursor.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :149
+committer Fixture <fixture@example.invalid> 1790008940 +0000
+data <<END
+Document auth-token token sources
+END
+M 100644 inline modules/auth-token/README.md
+data <<END
+# auth-token
+
+Token authentication accepts static API tokens from the configuration file.
+
+See token sources.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :150
+committer Fixture <fixture@example.invalid> 1790009000 +0000
+data <<END
+Refine s3-storage
+
+Generates pre-signed download URLs valid for 24 hours.
+END
+M 100644 inline modules/s3-storage/module.txt
+data <<END
+S3 storage stores finished reports in an S3-compatible bucket.
+Adds server-side encryption with S3-managed keys.
+Adds a key prefix option.
+Supports custom endpoints for S3-compatible services.
+Generates pre-signed download URLs valid for 24 hours.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :151
+committer Fixture <fixture@example.invalid> 1790009060 +0000
+data <<END
+Refine scheduling
+
+Records each run in the audit log.
+END
+M 100644 inline modules/scheduling/module.txt
+data <<END
+Scheduling runs report definitions on cron expressions.
+Adds a time zone option for cron expressions.
+Skips a run when the previous run of the same report is still active.
+Adds a run-now command.
+Records each run in the audit log.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :152
+committer Fixture <fixture@example.invalid> 1790009120 +0000
+data <<END
+Refine templating
+
+Escapes HTML in PDF output.
+END
+M 100644 inline modules/templating/module.txt
+data <<END
+Templating renders report titles and descriptions from Liquid templates.
+Adds date and currency filters.
+Adds partial templates.
+Fails a run with a clear error when a template references an unknown field.
+Escapes HTML in PDF output.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :153
+committer Fixture <fixture@example.invalid> 1790009180 +0000
+data <<END
+Refine localization
+
+Exposes the active locale to the currency module.
+END
+M 100644 inline modules/localization/module.txt
+data <<END
+Localization translates report labels into English, German, and Danish.
+Adds French and Spanish.
+Falls back to English for missing translations.
+Adds a locale option per report definition.
+Exposes the active locale to the currency module.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :154
+committer Fixture <fixture@example.invalid> 1790009240 +0000
+data <<END
+Refine charts
+
+Skips charts for empty reports instead of rendering blank axes.
+END
+M 100644 inline modules/charts/module.txt
+data <<END
+Charts renders bar and line charts into PDF reports.
+Adds pie charts.
+Adds axis labels from field names.
+Adds a color option that defaults to the theme palette.
+Skips charts for empty reports instead of rendering blank axes.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :155
+committer Fixture <fixture@example.invalid> 1790009300 +0000
+data <<END
+Refine row-filters
+
+Adds IN lists.
+END
+M 100644 inline modules/row-filters/module.txt
+data <<END
+Row filters select report rows with field comparisons such as amount > 100.
+Adds AND and OR operators.
+Adds date range comparisons.
+Rejects filters on unknown fields with a clear error.
+Adds IN lists.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :156
+committer Fixture <fixture@example.invalid> 1790009360 +0000
+data <<END
+Refine column-masking
+
+Records unmasked access in the audit log.
+END
+M 100644 inline modules/column-masking/module.txt
+data <<END
+Column masking replaces configured fields with asterisks in rendered output.
+Keeps the last four characters visible with a partial option.
+Applies masking to exports as well as rendered reports.
+Adds a role that sees unmasked values.
+Records unmasked access in the audit log.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :157
+committer Fixture <fixture@example.invalid> 1790009420 +0000
+data <<END
+Refine encryption-at-rest
+
+Stores the key identifier with each report.
+END
+M 100644 inline modules/encryption-at-rest/module.txt
+data <<END
+Encryption at rest encrypts stored reports with AES-256-GCM.
+Reads the key from a key file or the LEDGERKIT_KEY environment variable.
+Adds key rotation that re-encrypts stored reports in the background.
+Refuses to start when the key is shorter than 32 bytes.
+Stores the key identifier with each report.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :158
+committer Fixture <fixture@example.invalid> 1790009480 +0000
+data <<END
+Refine health-check
+
+Adds a JSON body with per-component status.
+END
+M 100644 inline modules/health-check/module.txt
+data <<END
+Health check serves GET /health with the status of storage and delivery.
+Adds a readiness endpoint at /ready.
+Reports scheduler lag.
+Returns HTTP 503 when storage is unavailable.
+Adds a JSON body with per-component status.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :159
+committer Fixture <fixture@example.invalid> 1790009540 +0000
+data <<END
+Refine metrics
+
+Labels metrics with the report definition name.
+END
+M 100644 inline modules/metrics/module.txt
+data <<END
+Metrics exposes Prometheus counters for generated and delivered reports.
+Adds report generation duration histograms.
+Adds delivery failure counters by channel.
+Adds a metrics path option.
+Labels metrics with the report definition name.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :160
+committer Fixture <fixture@example.invalid> 1790009600 +0000
+data <<END
+Refine cli
+
+Exits with code 2 when a definition is invalid.
+END
+M 100644 inline modules/cli/module.txt
+data <<END
+The ledgerkit command line tool generates a report definition once and writes it to a file.
+Adds a list command for report definitions.
+Adds a validate command for report definitions.
+Adds --format to choose the export module.
+Exits with code 2 when a definition is invalid.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :161
+committer Fixture <fixture@example.invalid> 1790009660 +0000
+data <<END
+Update guide
+
+Explain upgrading from 1.x: the legacy XML, FTP, and SOAP modules are removed.
+END
+M 100644 inline docs/guide.md
+data <<END
+# Guide
+
+Configure report modules in ledgerkit.toml.
+Document the scheduling module.
+Document delivery channels.
+Document storage settings.
+Document key management.
+Document metrics.
+Document the command line tool.
+Document filters and masking.
+Document localization.
+Explain upgrading from 1.x: the legacy XML, FTP, and SOAP modules are removed.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :162
+committer Fixture <fixture@example.invalid> 1790009720 +0000
+data <<END
+Add retention.days default
+END
+M 100644 inline config/defaults.toml
+data <<END
+[reports]
+page_size = 100
+slack.channel = ""
+webhook.timeout_seconds = 10
+storage.bucket = ""
+schedule.timezone = "UTC"
+locale.default = "en"
+charts.palette = "theme"
+masking.fields = []
+encryption.key_file = ""
+metrics.path = "/metrics"
+cli.format = "csv"
+parquet.row_group_mib = 64
+retention.days = 365
+END
+
+commit refs/heads/v2.0.0/platform
+mark :163
+committer Fixture <fixture@example.invalid> 1790009780 +0000
+data <<END
+Test json-export: empty report writes []
+END
+M 100644 inline modules/json-export/tests/case6.txt
+data <<END
+Covers empty report writes [].
+END
+
+commit refs/heads/v2.0.0/platform
+mark :164
+committer Fixture <fixture@example.invalid> 1790009840 +0000
+data <<END
+Test pdf-render: page numbering
+END
+M 100644 inline modules/pdf-render/tests/case6.txt
+data <<END
+Covers page numbering.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :165
+committer Fixture <fixture@example.invalid> 1790009900 +0000
+data <<END
+Update mail-delivery
+
+Retries a failed send twice with a 30 second delay.
+END
+M 100644 inline modules/mail-delivery/module.txt
+data <<END
+Mail delivery sends a finished report as an attachment over SMTP.
+Adds STARTTLS and makes it the default for SMTP connections.
+Adds a reply-to option.
+Retries a failed send twice with a 30 second delay.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :166
+committer Fixture <fixture@example.invalid> 1790009960 +0000
+data <<END
+Update retention
+
+Logs each deleted report to the audit log.
+END
+M 100644 inline modules/retention/module.txt
+data <<END
+Retention deletes stored reports older than 365 days.
+Makes the retention period configurable (default remains 365 days).
+Skips reports marked as legal hold.
+Logs each deleted report to the audit log.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :167
+committer Fixture <fixture@example.invalid> 1790010020 +0000
+data <<END
+Update audit-log
+
+Fixes missing records for reports generated by scheduled runs.
+END
+M 100644 inline modules/audit-log/module.txt
+data <<END
+Audit logging records who generated each report.
+Records the report parameters next to the requesting user.
+Adds JSON lines output for audit records.
+Fixes missing records for reports generated by scheduled runs.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :168
+committer Fixture <fixture@example.invalid> 1790010080 +0000
+data <<END
+Test currency: negative amounts
+END
+M 100644 inline modules/currency/tests/case6.txt
+data <<END
+Covers negative amounts.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :169
+committer Fixture <fixture@example.invalid> 1790010140 +0000
+data <<END
+Test timezone: UTC default
+END
+M 100644 inline modules/timezone/tests/case6.txt
+data <<END
+Covers UTC default.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :170
+committer Fixture <fixture@example.invalid> 1790010200 +0000
+data <<END
+Test pagination: last page
+END
+M 100644 inline modules/pagination/tests/case6.txt
+data <<END
+Covers last page.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :171
+committer Fixture <fixture@example.invalid> 1790010260 +0000
+data <<END
+Update auth-token
+
+Compares tokens in constant time.
+END
+M 100644 inline modules/auth-token/module.txt
+data <<END
+Token authentication accepts static API tokens from the configuration file.
+Accepts tokens from the LEDGERKIT_TOKENS environment variable in addition to the configuration file.
+Rejects tokens shorter than 32 characters.
+Compares tokens in constant time.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :172
+committer Fixture <fixture@example.invalid> 1790010320 +0000
+data <<END
+Test s3-storage: prefix
+END
+M 100644 inline modules/s3-storage/tests/case5.txt
+data <<END
+Covers prefix.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :173
+committer Fixture <fixture@example.invalid> 1790010380 +0000
+data <<END
+Test scheduling: time zone
+END
+M 100644 inline modules/scheduling/tests/case5.txt
+data <<END
+Covers time zone.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :174
+committer Fixture <fixture@example.invalid> 1790010440 +0000
+data <<END
+Test templating: filters
+END
+M 100644 inline modules/templating/tests/case5.txt
+data <<END
+Covers filters.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :175
+committer Fixture <fixture@example.invalid> 1790010500 +0000
+data <<END
+Test localization: fallback
+END
+M 100644 inline modules/localization/tests/case5.txt
+data <<END
+Covers fallback.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :176
+committer Fixture <fixture@example.invalid> 1790010560 +0000
+data <<END
+Test charts: pie
+END
+M 100644 inline modules/charts/tests/case5.txt
+data <<END
+Covers pie.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :177
+committer Fixture <fixture@example.invalid> 1790010620 +0000
+data <<END
+Test row-filters: operators
+END
+M 100644 inline modules/row-filters/tests/case5.txt
+data <<END
+Covers operators.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :178
+committer Fixture <fixture@example.invalid> 1790010680 +0000
+data <<END
+Test column-masking: partial
+END
+M 100644 inline modules/column-masking/tests/case5.txt
+data <<END
+Covers partial.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :179
+committer Fixture <fixture@example.invalid> 1790010740 +0000
+data <<END
+Test encryption-at-rest: key sources
+END
+M 100644 inline modules/encryption-at-rest/tests/case5.txt
+data <<END
+Covers key sources.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :180
+committer Fixture <fixture@example.invalid> 1790010800 +0000
+data <<END
+Test health-check: ready
+END
+M 100644 inline modules/health-check/tests/case5.txt
+data <<END
+Covers ready.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :181
+committer Fixture <fixture@example.invalid> 1790010860 +0000
+data <<END
+Test metrics: histograms
+END
+M 100644 inline modules/metrics/tests/case5.txt
+data <<END
+Covers histograms.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :182
+committer Fixture <fixture@example.invalid> 1790010920 +0000
+data <<END
+Test cli: list
+END
+M 100644 inline modules/cli/tests/case5.txt
+data <<END
+Covers list.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :183
+committer Fixture <fixture@example.invalid> 1790010980 +0000
+data <<END
+Update guide
+
+Document health endpoints.
+END
+M 100644 inline docs/guide.md
+data <<END
+# Guide
+
+Configure report modules in ledgerkit.toml.
+Document the scheduling module.
+Document delivery channels.
+Document storage settings.
+Document key management.
+Document metrics.
+Document the command line tool.
+Document filters and masking.
+Document localization.
+Explain upgrading from 1.x: the legacy XML, FTP, and SOAP modules are removed.
+Document health endpoints.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :184
+committer Fixture <fixture@example.invalid> 1790011040 +0000
+data <<END
+Add pagination.page_size default
+END
+M 100644 inline config/defaults.toml
+data <<END
+[reports]
+page_size = 100
+slack.channel = ""
+webhook.timeout_seconds = 10
+storage.bucket = ""
+schedule.timezone = "UTC"
+locale.default = "en"
+charts.palette = "theme"
+masking.fields = []
+encryption.key_file = ""
+metrics.path = "/metrics"
+cli.format = "csv"
+parquet.row_group_mib = 64
+retention.days = 365
+pagination.page_size = 100
+END
+
+commit refs/heads/v2.0.0/platform
+mark :185
+committer Fixture <fixture@example.invalid> 1790011100 +0000
+data <<END
+Test s3-storage: custom endpoint
+END
+M 100644 inline modules/s3-storage/tests/case6.txt
+data <<END
+Covers custom endpoint.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :186
+committer Fixture <fixture@example.invalid> 1790011160 +0000
+data <<END
+Test scheduling: overlap
+END
+M 100644 inline modules/scheduling/tests/case6.txt
+data <<END
+Covers overlap.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :187
+committer Fixture <fixture@example.invalid> 1790011220 +0000
+data <<END
+Test templating: partials
+END
+M 100644 inline modules/templating/tests/case6.txt
+data <<END
+Covers partials.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :188
+committer Fixture <fixture@example.invalid> 1790011280 +0000
+data <<END
+Test localization: french
+END
+M 100644 inline modules/localization/tests/case6.txt
+data <<END
+Covers french.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :189
+committer Fixture <fixture@example.invalid> 1790011340 +0000
+data <<END
+Test charts: axis labels
+END
+M 100644 inline modules/charts/tests/case6.txt
+data <<END
+Covers axis labels.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :190
+committer Fixture <fixture@example.invalid> 1790011400 +0000
+data <<END
+Test row-filters: dates
+END
+M 100644 inline modules/row-filters/tests/case6.txt
+data <<END
+Covers dates.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :191
+committer Fixture <fixture@example.invalid> 1790011460 +0000
+data <<END
+Test column-masking: exports
+END
+M 100644 inline modules/column-masking/tests/case6.txt
+data <<END
+Covers exports.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :192
+committer Fixture <fixture@example.invalid> 1790011520 +0000
+data <<END
+Test encryption-at-rest: rotation
+END
+M 100644 inline modules/encryption-at-rest/tests/case6.txt
+data <<END
+Covers rotation.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :193
+committer Fixture <fixture@example.invalid> 1790011580 +0000
+data <<END
+Test health-check: lag
+END
+M 100644 inline modules/health-check/tests/case6.txt
+data <<END
+Covers lag.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :194
+committer Fixture <fixture@example.invalid> 1790011640 +0000
+data <<END
+Test metrics: failures
+END
+M 100644 inline modules/metrics/tests/case6.txt
+data <<END
+Covers failures.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :195
+committer Fixture <fixture@example.invalid> 1790011700 +0000
+data <<END
+Test cli: validate
+END
+M 100644 inline modules/cli/tests/case6.txt
+data <<END
+Covers validate.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :196
+committer Fixture <fixture@example.invalid> 1790011760 +0000
+data <<END
+Update guide
+
+Document templating.
+END
+M 100644 inline docs/guide.md
+data <<END
+# Guide
+
+Configure report modules in ledgerkit.toml.
+Document the scheduling module.
+Document delivery channels.
+Document storage settings.
+Document key management.
+Document metrics.
+Document the command line tool.
+Document filters and masking.
+Document localization.
+Explain upgrading from 1.x: the legacy XML, FTP, and SOAP modules are removed.
+Document health endpoints.
+Document templating.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :197
+committer Fixture <fixture@example.invalid> 1790011820 +0000
+data <<END
+Add auth.min_token_length default
+END
+M 100644 inline config/defaults.toml
+data <<END
+[reports]
+page_size = 100
+slack.channel = ""
+webhook.timeout_seconds = 10
+storage.bucket = ""
+schedule.timezone = "UTC"
+locale.default = "en"
+charts.palette = "theme"
+masking.fields = []
+encryption.key_file = ""
+metrics.path = "/metrics"
+cli.format = "csv"
+parquet.row_group_mib = 64
+retention.days = 365
+pagination.page_size = 100
+auth.min_token_length = 32
+END
+
+commit refs/heads/v2.0.0/platform
+mark :198
+committer Fixture <fixture@example.invalid> 1790011880 +0000
+data <<END
+Test s3-storage: presigned url
+END
+M 100644 inline modules/s3-storage/tests/case7.txt
+data <<END
+Covers presigned url.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :199
+committer Fixture <fixture@example.invalid> 1790011940 +0000
+data <<END
+Test scheduling: run-now
+END
+M 100644 inline modules/scheduling/tests/case7.txt
+data <<END
+Covers run-now.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :200
+committer Fixture <fixture@example.invalid> 1790012000 +0000
+data <<END
+Test templating: unknown field
+END
+M 100644 inline modules/templating/tests/case7.txt
+data <<END
+Covers unknown field.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :201
+committer Fixture <fixture@example.invalid> 1790012060 +0000
+data <<END
+Test localization: per-report locale
+END
+M 100644 inline modules/localization/tests/case7.txt
+data <<END
+Covers per-report locale.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :202
+committer Fixture <fixture@example.invalid> 1790012120 +0000
+data <<END
+Test charts: empty report
+END
+M 100644 inline modules/charts/tests/case7.txt
+data <<END
+Covers empty report.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :203
+committer Fixture <fixture@example.invalid> 1790012180 +0000
+data <<END
+Test row-filters: unknown field
+END
+M 100644 inline modules/row-filters/tests/case7.txt
+data <<END
+Covers unknown field.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :204
+committer Fixture <fixture@example.invalid> 1790012240 +0000
+data <<END
+Test column-masking: unmasked role
+END
+M 100644 inline modules/column-masking/tests/case7.txt
+data <<END
+Covers unmasked role.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :205
+committer Fixture <fixture@example.invalid> 1790012300 +0000
+data <<END
+Test encryption-at-rest: short key
+END
+M 100644 inline modules/encryption-at-rest/tests/case7.txt
+data <<END
+Covers short key.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :206
+committer Fixture <fixture@example.invalid> 1790012360 +0000
+data <<END
+Test health-check: 503
+END
+M 100644 inline modules/health-check/tests/case7.txt
+data <<END
+Covers 503.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :207
+committer Fixture <fixture@example.invalid> 1790012420 +0000
+data <<END
+Test metrics: labels
+END
+M 100644 inline modules/metrics/tests/case7.txt
+data <<END
+Covers labels.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :208
+committer Fixture <fixture@example.invalid> 1790012480 +0000
+data <<END
+Test cli: exit codes
+END
+M 100644 inline modules/cli/tests/case7.txt
+data <<END
+Covers exit codes.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :209
+committer Fixture <fixture@example.invalid> 1790012540 +0000
+data <<END
+Update guide
+
+Document charts.
+END
+M 100644 inline docs/guide.md
+data <<END
+# Guide
+
+Configure report modules in ledgerkit.toml.
+Document the scheduling module.
+Document delivery channels.
+Document storage settings.
+Document key management.
+Document metrics.
+Document the command line tool.
+Document filters and masking.
+Document localization.
+Explain upgrading from 1.x: the legacy XML, FTP, and SOAP modules are removed.
+Document health endpoints.
+Document templating.
+Document charts.
+END
+
+commit refs/heads/v2.0.0/platform
+mark :210
+committer Fixture <fixture@example.invalid> 1790012600 +0000
+data <<END
+Add mail.starttls default
+END
+M 100644 inline config/defaults.toml
+data <<END
+[reports]
+page_size = 100
+slack.channel = ""
+webhook.timeout_seconds = 10
+storage.bucket = ""
+schedule.timezone = "UTC"
+locale.default = "en"
+charts.palette = "theme"
+masking.fields = []
+encryption.key_file = ""
+metrics.path = "/metrics"
+cli.format = "csv"
+parquet.row_group_mib = 64
+retention.days = 365
+pagination.page_size = 100
+auth.min_token_length = 32
+mail.starttls = true
+END
+
+commit refs/heads/v2.0.0/platform
+mark :211
+committer Fixture <fixture@example.invalid> 1790012660 +0000
+data <<END
+Add experimental turbo default
+END
+M 100644 inline config/defaults.toml
+data <<END
+[reports]
+page_size = 100
+slack.channel = ""
+webhook.timeout_seconds = 10
+storage.bucket = ""
+schedule.timezone = "UTC"
+locale.default = "en"
+charts.palette = "theme"
+masking.fields = []
+encryption.key_file = ""
+metrics.path = "/metrics"
+cli.format = "csv"
+parquet.row_group_mib = 64
+retention.days = 365
+pagination.page_size = 100
+auth.min_token_length = 32
+mail.starttls = true
+experimental.turbo = true
+END
+
+commit refs/heads/v2.0.0/platform
+mark :212
+committer Fixture <fixture@example.invalid> 1790012720 +0000
+data <<END
+Remove experimental turbo default
+END
+M 100644 inline config/defaults.toml
+data <<END
+[reports]
+page_size = 100
+slack.channel = ""
+webhook.timeout_seconds = 10
+storage.bucket = ""
+schedule.timezone = "UTC"
+locale.default = "en"
+charts.palette = "theme"
+masking.fields = []
+encryption.key_file = ""
+metrics.path = "/metrics"
+cli.format = "csv"
+parquet.row_group_mib = 64
+retention.days = 365
+pagination.page_size = 100
+auth.min_token_length = 32
+mail.starttls = true
+END
+
+reset refs/tags/v1.0.0
+from :1
+
+reset refs/remotes/origin/main
+from :1
+
