@@ -89,11 +89,9 @@ internal static class WorktreeState
         }
 
         var heartbeatInterval = TimeSpan.FromSeconds(heartbeatSeconds);
-        var progressPath = string.IsNullOrWhiteSpace(progressFileOption)
-            ? Path.Combine(Path.GetTempPath(), "git-worktree-merge", "progress", $"worktree-state-{Guid.NewGuid():N}.json")
-            : Path.GetFullPath(progressFileOption);
+        var progressPath = string.IsNullOrWhiteSpace(progressFileOption) ? null : Path.GetFullPath(progressFileOption);
 
-        if (!string.IsNullOrWhiteSpace(progressFileOption) && !IsReplaceableProgressFile(progressPath))
+        if (progressPath is not null && !IsReplaceableProgressFile(progressPath))
         {
             var conflict = $"--progress-file '{progressPath}' exists and is not a progress snapshot. Choose a separate --progress-file path; nothing was written.";
             await WriteAsync(new ErrorResult(conflict), ResultJson.Default.ErrorResult);
@@ -107,7 +105,7 @@ internal static class WorktreeState
         var completedUnits = 0;
         var activeUnits = 1;
         var activeName = command is "inspect" or "cleanup-check" ? $"{command} Git worktree state" : "verify arguments";
-        var progress = new ProgressFile(progressPath, $"worktree-state:{command}", heartbeatInterval, warning => Report("WARNING", warning));
+        var progress = progressPath is null ? null : new ProgressFile(progressPath, $"worktree-state:{command}", heartbeatInterval, warning => Report("WARNING", warning));
 
         PublishRunning("started");
 
@@ -119,7 +117,7 @@ internal static class WorktreeState
             var current = PublishRunning("heartbeat");
             if (current is not null && !noHeartbeat) Report("HEARTBEAT", $"{command} is still {current}");
         }, null, heartbeatInterval, heartbeatInterval);
-        if (!quiet) Report("START", $"{(command is "inspect" or "cleanup-check" ? command + " Git worktree state" : "Verify arguments")} | progressFile={progress.Path}");
+        if (!quiet) Report("START", $"{(command is "inspect" or "cleanup-check" ? command + " Git worktree state" : "Verify arguments")}{(progress is null ? string.Empty : $" | progressFile={progress.Path}")}");
 
         try
         {
@@ -172,7 +170,7 @@ internal static class WorktreeState
                 if (incrementCompleted) completedUnits = Math.Min(totalUnits, completedUnits + 1);
                 activeName = step;
                 activeUnits = Math.Max(0, Math.Min(1, totalUnits - completedUnits));
-                progress.Running(BuildCountsLocked(), BuildActiveLocked(), step);
+                progress?.Running(BuildCountsLocked(), BuildActiveLocked(), step);
             }
         }
 
@@ -181,7 +179,7 @@ internal static class WorktreeState
             lock (progressGate)
             {
                 if (finished) return null;
-                progress.Running(BuildCountsLocked(), BuildActiveLocked(), lastEvent);
+                progress?.Running(BuildCountsLocked(), BuildActiveLocked(), lastEvent);
                 return activeName;
             }
         }
@@ -195,7 +193,7 @@ internal static class WorktreeState
                 completedUnits = completed;
                 activeUnits = 0;
                 var pending = Math.Max(0, totalUnits - completed);
-                progress.Terminal(state, new ProgressCounts(totalUnits, completed, failed, 0, pending), lastEvent, outcome);
+                progress?.Terminal(state, new ProgressCounts(totalUnits, completed, failed, 0, pending), lastEvent, outcome);
             }
         }
 

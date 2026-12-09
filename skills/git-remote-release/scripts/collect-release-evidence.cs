@@ -427,14 +427,14 @@ internal sealed class ReadAhead(Func<string, CancellationToken, Task<JsonArray>>
     }
 }
 
-/// <summary>stderr progress lines, a heartbeat while nothing else is printed, and a JSON progress file for hosts that buffer output.</summary>
+/// <summary>stderr progress lines, a heartbeat while nothing else is printed, and, when requested, a JSON progress file for hosts that buffer output.</summary>
 internal sealed class Progress : IDisposable
 {
     private readonly bool quiet;
     private readonly bool noHeartbeat;
     private readonly Stopwatch watch = Stopwatch.StartNew();
     private readonly Lock gate = new();
-    private readonly ProgressFile file;
+    private readonly ProgressFile? file;
     private readonly Timer timer;
     private string current = "starting";
     private double stepStarted;
@@ -446,10 +446,8 @@ internal sealed class Progress : IDisposable
     {
         this.quiet = quiet;
         this.noHeartbeat = noHeartbeat;
-        file = new ProgressFile(
-            string.IsNullOrWhiteSpace(path) ? Path.Combine(Path.GetTempPath(), "git-remote-release", "progress", $"collect-{Guid.NewGuid():N}.json") : path,
-            "git-remote-release:collect", heartbeat, warning => Write("WARNING", warning));
-        if (!quiet) Write("START", $"collect {range} | progressFile={file.Path}");
+        if (!string.IsNullOrWhiteSpace(path)) file = new ProgressFile(path, "git-remote-release:collect", heartbeat, warning => Write("WARNING", warning));
+        if (!quiet) Write("START", $"collect {range}{(file is null ? string.Empty : $" | progressFile={file.Path}")}");
         Publish("started");
         timer = new Timer(_ => Beat(heartbeat), null, heartbeat, heartbeat);
     }
@@ -471,7 +469,7 @@ internal sealed class Progress : IDisposable
         lock (gate)
         {
             finished = true;
-            file.Terminal(succeeded ? "succeeded" : "failed", new ProgressCounts(steps, succeeded ? steps : Math.Max(steps - 1, 0), succeeded ? 0 : 1, 0, 0), summary, new { succeeded, summary });
+            file?.Terminal(succeeded ? "succeeded" : "failed", new ProgressCounts(steps, succeeded ? steps : Math.Max(steps - 1, 0), succeeded ? 0 : 1, 0, 0), summary, new { succeeded, summary });
             Write(succeeded ? "COMPLETE" : "FAILED", summary);
         }
     }
@@ -492,7 +490,7 @@ internal sealed class Progress : IDisposable
     }
 
     // The number of steps is not known in advance, so the counts show only the current one as active.
-    private void Publish(string lastEvent) => file.Running(
+    private void Publish(string lastEvent) => file?.Running(
         new ProgressCounts(steps, Math.Max(steps - 1, 0), 0, 1, 0), [new ActiveWork(current, Math.Round(watch.Elapsed.TotalSeconds - stepStarted, 1), null)], lastEvent);
 
     private void Write(string kind, string message)

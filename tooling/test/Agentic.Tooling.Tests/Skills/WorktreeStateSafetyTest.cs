@@ -144,12 +144,14 @@ public class WorktreeStateSafetyTest : Test
         Assert.Equal(2, conflict.Code);
         Assert.Equal("keep-me", File.ReadAllText(foreignFile));
 
-        var defaultRun = await f.Tool("inspect", f.Target, "--no-heartbeat");
-        const string marker = "progressFile=";
-        var markerIndex = defaultRun.Error.IndexOf(marker, StringComparison.Ordinal);
-        Assert.True(markerIndex >= 0, "default run advertises generated temp progress file");
-        var defaultProgressPath = defaultRun.Error[(markerIndex + marker.Length)..].Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)[0].Trim();
-        Assert.True(File.Exists(defaultProgressPath), "default temp progress file exists");
-        File.Delete(defaultProgressPath);
+        // Without --progress-file the run reports on stderr only and leaves nothing behind in the temporary directory.
+        var privateTemp = Path.Combine(f.Root, "private-temp");
+        Directory.CreateDirectory(privateTemp);
+        var temp = new Dictionary<string, string> { ["TEMP"] = privateTemp, ["TMP"] = privateTemp, ["TMPDIR"] = privateTemp };
+        var defaultRun = await f.ToolWith(temp, "inspect", f.Target, "--no-heartbeat");
+        Assert.Equal(0, defaultRun.Code);
+        Assert.Contains("[START]", defaultRun.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("progressFile=", defaultRun.Error, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(privateTemp, "git-worktree-merge")), "an unrequested progress snapshot was written");
     }
 }

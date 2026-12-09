@@ -66,7 +66,7 @@ try
 
     var requestedProgressPath = Single("progressfile");
     if (requestedProgressPath is not null) ValidateProgressPath(requestedProgressPath, skillRoot, manifestPath);
-    var progressPath = requestedProgressPath ?? Path.Combine(Path.GetTempPath(), "dotnet-scaffold-assets", "progress", $"restore-{Guid.NewGuid():N}.json");
+    var progressPath = requestedProgressPath;
 
     reporter = new Reporter(skillRoot, progressPath, heartbeat, quiet, noHeartbeat);
 

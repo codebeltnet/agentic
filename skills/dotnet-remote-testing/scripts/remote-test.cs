@@ -110,9 +110,7 @@ internal static class RemoteTestProgram
         }
         Console.CancelKeyPress += OnCancel;
 
-        var progressPath = options.ProgressFile ?? (options.Command == Command.Run
-            ? Path.Combine(Path.GetTempPath(), "dotnet-remote-testing", "progress", $"run-{Guid.NewGuid():N}.json")
-            : null);
+        var progressPath = options.ProgressFile;
 
         using var reporter = new RemoteTestReporter(
             options.Command.ToString().ToLowerInvariant(),

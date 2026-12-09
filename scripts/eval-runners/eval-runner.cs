@@ -183,9 +183,13 @@ internal static class EvalRunnerCli
     {
         var interval = TimeSpan.FromSeconds(Math.Min(RunnerProgress.GetHeartbeatIntervalSeconds(), ProgressWriter.DefaultHeartbeatInterval.TotalSeconds));
         var progress = new ProgressWriter(Console.Error, operation, quiet: false, heartbeats: true, interval);
-        var snapshot = new ProgressFile(RunnerOwnedFanout.GetSnapshotPath(Path.GetFullPath(iteration), operation.Split(' ')[^1]), operation, interval, progress.Warning);
-        progress.MirrorTo(snapshot);
-        progress.Start($"iteration {iteration} | snapshot {snapshot.Path}");
+        var snapshot = RunnerOwnedFanout.CreateSnapshot(Path.GetFullPath(iteration), operation.Split(' ')[^1], operation, interval, progress.Warning);
+        if (snapshot is not null)
+        {
+            progress.MirrorTo(snapshot);
+        }
+
+        progress.Start($"iteration {iteration} | snapshot {snapshot?.Path ?? "none"}");
         using var cancellation = new CancellationTokenSource();
         ConsoleCancelEventHandler handler = (_, e) =>
         {

@@ -17,15 +17,19 @@ internal static class RunnerOwnedFanout
         var heartbeatSeconds = Math.Min(RunnerProgress.GetHeartbeatIntervalSeconds(), ProgressWriter.DefaultHeartbeatInterval.TotalSeconds);
         var interval = TimeSpan.FromSeconds(heartbeatSeconds);
         var progress = new ProgressWriter(Console.Error, "eval-runner fanout", quiet: false, heartbeats: true, interval);
-        var snapshot = new ProgressFile(GetSnapshotPath(iteration, "phase1"), "eval-runner fanout", interval, progress.Warning);
-        progress.MirrorTo(snapshot);
-        progress.Start($"iteration {iteration} | snapshot {snapshot.Path}");
+        var snapshot = CreateSnapshot(iteration, "phase1", "eval-runner fanout", interval, progress.Warning);
+        if (snapshot is not null)
+        {
+            progress.MirrorTo(snapshot);
+        }
+
+        progress.Start($"iteration {iteration} | snapshot {snapshot?.Path ?? "none"}");
         using var heartbeatStop = new CancellationTokenSource();
         var heartbeat = progress.HeartbeatUntilCancelledAsync(() => "foreground Phase 1", heartbeatStop.Token);
         try
         {
             var (summary, exitCode) = await RunCoreAsync(iteration, progress, cancellationToken).ConfigureAwait(false);
-            summary["progress_snapshot"] = snapshot.Path;
+            summary["progress_snapshot"] = snapshot?.Path;
             var detail = $"{JsonText(summary["status"])} (exit {exitCode})";
             if (exitCode == 0)
             {
@@ -360,23 +364,26 @@ internal static class RunnerOwnedFanout
         catch (UnauthorizedAccessException) { }
     }
 
-    /// <summary>A unique progress snapshot under the package's progress directory, or under the temp root when it has none.</summary>
-    internal static string GetSnapshotPath(string iteration, string prefix)
+    /// <summary>
+    /// A unique progress snapshot under the package's progress directory, or <see langword="null"/> when the directory
+    /// has no package manifest or its progress path leaves the iteration: then stderr is the only progress channel.
+    /// </summary>
+    internal static ProgressFile? CreateSnapshot(string iteration, string prefix, string operation, TimeSpan interval, Action<string> warning)
     {
-        var root = Path.Combine(Path.GetTempPath(), "agentic-eval-runner", "progress");
-        if (File.Exists(Path.Combine(iteration, "manifest.json")))
+        if (!File.Exists(Path.Combine(iteration, "manifest.json")))
         {
-            try
-            {
-                root = ResolveProgressDirectory(iteration);
-            }
-            catch (InvalidOperationException)
-            {
-                // Keep diagnostics outside the package when its progress path points outside the iteration.
-            }
+            return null;
         }
 
-        return Path.Combine(root, $"{prefix}-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
+        try
+        {
+            var path = Path.Combine(ResolveProgressDirectory(iteration), $"{prefix}-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
+            return new ProgressFile(path, operation, interval, warning);
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     private static string ResolveProgressDirectory(string iteration) =>

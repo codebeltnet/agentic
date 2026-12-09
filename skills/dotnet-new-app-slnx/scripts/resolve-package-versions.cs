@@ -80,7 +80,7 @@ try
 
     var requestedProgressPath = Single("progressfile");
     if (requestedProgressPath is not null) ValidateProgressPath(requestedProgressPath, templatePath);
-    var progressPath = requestedProgressPath ?? Path.Combine(Path.GetTempPath(), "dotnet-new-app-slnx", "progress", $"resolve-package-versions-{Guid.NewGuid():N}.json");
+    var progressPath = requestedProgressPath;
 
     reporter = new Reporter(targetFramework, progressPath, heartbeat, quiet, noHeartbeat);
 

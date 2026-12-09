@@ -265,8 +265,7 @@ internal static class DigestScript
                     stop.CancelAfter(TimeSpan.FromSeconds(validateTimeout));
                 }
 
-                var progressPath = validationOptions.Runtime.ProgressFile
-                    ?? Path.Combine(Path.GetTempPath(), ToolName, "progress", $"validate-{Guid.NewGuid():N}.json");
+                var progressPath = validationOptions.Runtime.ProgressFile;
                 reporter = new DigestReporter(
                     "validate-results",
                     validationOptions.Workspace,
@@ -294,8 +293,7 @@ internal static class DigestScript
             var resultDirectory = Path.Combine(workspace, ResultDirectoryName);
             var tempRoot = Path.Combine(Path.GetTempPath(), ToolName + "-" + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture));
 
-            var genProgressPath = options.Runtime.ProgressFile
-                ?? Path.Combine(Path.GetTempPath(), ToolName, "progress", $"generate-{repoId}-{Guid.NewGuid():N}.json");
+            var genProgressPath = options.Runtime.ProgressFile;
             reporter = new DigestReporter(
                 "generate",
                 repoId,

@@ -389,7 +389,7 @@ internal sealed record Outcome(Entry Entry, bool BaseExists, bool FinalExists, s
     public bool Rejected => Entry.Section is not null && !Allowed.Contains(Entry.Section);
 }
 
-/// <summary>Reports entity classification progress, timed heartbeats and terminal state on stderr and in an atomic JSON progress file.</summary>
+/// <summary>Reports entity classification progress, timed heartbeats and terminal state on stderr and, when requested, in an atomic JSON progress file.</summary>
 internal sealed class EntityProgress : IDisposable
 {
     private readonly bool quiet;
@@ -397,7 +397,7 @@ internal sealed class EntityProgress : IDisposable
     private readonly int total;
     private readonly Stopwatch watch = Stopwatch.StartNew();
     private readonly Lock gate = new();
-    private readonly ProgressFile file;
+    private readonly ProgressFile? file;
     private readonly Timer timer;
     private string current = "starting";
     private double stepStarted;
@@ -409,11 +409,8 @@ internal sealed class EntityProgress : IDisposable
         this.quiet = quiet;
         this.noHeartbeat = noHeartbeat || quiet;
         this.total = total;
-        var resolvedPath = string.IsNullOrWhiteSpace(path)
-            ? Path.Combine(Path.GetTempPath(), "git-keep-a-changelog", "progress", $"resolve-release-entity-{Guid.NewGuid():N}.json")
-            : path;
-        file = new ProgressFile(resolvedPath, "resolve-release-entity", heartbeat, warning => Write("WARNING", warning));
-        if (!quiet) Write("START", $"{label} in {Path.GetFullPath(repository)} | progressFile={file.Path}");
+        if (!string.IsNullOrWhiteSpace(path)) file = new ProgressFile(path, "resolve-release-entity", heartbeat, warning => Write("WARNING", warning));
+        if (!quiet) Write("START", $"{label} in {Path.GetFullPath(repository)}{(file is null ? string.Empty : $" | progressFile={file.Path}")}");
         Publish("started");
         timer = new Timer(_ => Beat(heartbeat), null, heartbeat, heartbeat);
     }
@@ -440,7 +437,7 @@ internal sealed class EntityProgress : IDisposable
             var counts = rejected is { } count
                 ? new ProgressCounts(total, total - count, count, 0, 0)
                 : new ProgressCounts(total, 0, total, 0, total);
-            file.Terminal(state, counts, summary, new { exitCode, summary });
+            file?.Terminal(state, counts, summary, new { exitCode, summary });
             Write(state == "succeeded" ? "COMPLETE" : "FAILED", summary);
         }
     }
@@ -482,7 +479,7 @@ internal sealed class EntityProgress : IDisposable
         }
     }
 
-    private void Publish(string lastEvent) => file.Running(
+    private void Publish(string lastEvent) => file?.Running(
         new ProgressCounts(total, 0, 0, total, 0),
         [new ActiveWork(current, Math.Round(watch.Elapsed.TotalSeconds - stepStarted, 1), null)],
         lastEvent);

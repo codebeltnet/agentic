@@ -608,7 +608,7 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
     }
 }
 
-/// <summary>Reports one command from start to terminal state, on stderr and in the progress file.</summary>
+/// <summary>Reports one command from start to terminal state, on stderr and, when requested, in the progress file.</summary>
 internal sealed class OperationProgress : IDisposable
 {
     private readonly string command;
@@ -616,7 +616,7 @@ internal sealed class OperationProgress : IDisposable
     private readonly bool noHeartbeat;
     private readonly Stopwatch watch = Stopwatch.StartNew();
     private readonly Lock gate = new();
-    private readonly ProgressFile file;
+    private readonly ProgressFile? file;
     private readonly Timer timer;
     private string current = "starting";
     private double stepStarted;
@@ -628,10 +628,8 @@ internal sealed class OperationProgress : IDisposable
         this.command = command;
         this.quiet = quiet;
         this.noHeartbeat = noHeartbeat || quiet;
-        file = new ProgressFile(
-            string.IsNullOrWhiteSpace(path) ? Path.Combine(Path.GetTempPath(), "git-remote-pr", "progress", $"{command}-{Guid.NewGuid():N}.json") : path,
-            $"git-remote-pr:{command}", heartbeat, warning => Write("WARNING", warning));
-        if (!quiet) Write("START", $"{command} in {Directory.GetCurrentDirectory()} | progressFile={file.Path}");
+        if (!string.IsNullOrWhiteSpace(path)) file = new ProgressFile(path, $"git-remote-pr:{command}", heartbeat, warning => Write("WARNING", warning));
+        if (!quiet) Write("START", $"{command} in {Directory.GetCurrentDirectory()}{(file is null ? string.Empty : $" | progressFile={file.Path}")}");
         Publish("started");
         timer = new Timer(_ => Beat(heartbeat), null, heartbeat, heartbeat);
     }
@@ -652,7 +650,7 @@ internal sealed class OperationProgress : IDisposable
         lock (gate)
         {
             finished = true;
-            file.Terminal(state, new ProgressCounts(1, 1, state == "succeeded" ? 0 : 1, 0, 0), summary, new { exitCode, summary });
+            file?.Terminal(state, new ProgressCounts(1, 1, state == "succeeded" ? 0 : 1, 0, 0), summary, new { exitCode, summary });
             Write(state == "succeeded" ? "COMPLETE" : "FAILED", summary);
         }
     }
@@ -694,7 +692,7 @@ internal sealed class OperationProgress : IDisposable
         }
     }
 
-    private void Publish(string lastEvent) => file.Running(
+    private void Publish(string lastEvent) => file?.Running(
         new ProgressCounts(1, 0, 0, 1, 0), [new ActiveWork(current, Math.Round(watch.Elapsed.TotalSeconds - stepStarted, 1), null)], lastEvent);
 
     private void Write(string kind, string message)

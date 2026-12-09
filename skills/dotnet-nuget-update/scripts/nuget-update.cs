@@ -39,7 +39,6 @@ string[] valueOptions = ["reporoot", "package", "source", "maxparallel", "timeou
 string[] switchOptions = ["includeprerelease", "outdatedonly", "yolo", "applyauto", "dryrun", "quiet", "noheartbeat", "asjson"];
 var aliases = new Dictionary<string, string> { ["maxconcurrency"] = "maxparallel", ["timeoutsec"] = "timeoutseconds" };
 string[] commands = ["audit", "update", "apply", "graph", "target-frameworks", "resolve", "compare", "sources"];
-string[] networkCommands = ["audit", "update", "resolve"];
 
 Console.OutputEncoding = new UTF8Encoding(false);
 if (args is [] or ["help" or "--help" or "-h"])
@@ -79,8 +78,7 @@ try
         : Single("reporoot") ?? positional.FirstOrDefault() ?? ".";
     var requestedProgressPath = Single("progressfile");
     if (requestedProgressPath is not null) ValidateProgressPath(requestedProgressPath);
-    var progressPath = requestedProgressPath ?? (networkCommands.Contains(command)
-        ? Path.Combine(Path.GetTempPath(), "dotnet-nuget-update", "progress", $"{command}-{Guid.NewGuid():N}.json") : null);
+    var progressPath = requestedProgressPath;
     var heartbeat = TimeSpan.FromSeconds(Number("heartbeatseconds", 10, 1, 3600));
     reporter = new Reporter(command, scope, progressPath, heartbeat, quiet, switches.Contains("noheartbeat"));
 

@@ -217,14 +217,14 @@ internal static class ReleaseScopeApp
         bool NoHeartbeat,
         bool ShowHelp);
 
-    /// <summary>Reports one resolution from its first step to its terminal state, on stderr and in the progress file.</summary>
+    /// <summary>Reports one resolution from its first step to its terminal state, on stderr and, when requested, in the progress file.</summary>
     private sealed class ResolutionProgress : IDisposable
     {
         private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(10);
         private readonly Options options;
         private readonly Stopwatch watch = Stopwatch.StartNew();
         private readonly Lock gate = new();
-        private readonly ProgressFile file;
+        private readonly ProgressFile? file;
         private readonly Timer heartbeat;
         private string step = "reading Git history";
         private double stepStarted;
@@ -233,13 +233,14 @@ internal static class ReleaseScopeApp
         public ResolutionProgress(Options options)
         {
             this.options = options;
-            var path = string.IsNullOrWhiteSpace(options.ProgressFile)
-                ? Path.Combine(Path.GetTempPath(), "git-keep-a-changelog", "progress", $"resolve-release-scope-{Guid.NewGuid():N}.json")
-                : Path.GetFullPath(options.ProgressFile);
-            file = new ProgressFile(path, "resolve-release-scope", HeartbeatInterval, warning => Write("WARNING", warning));
+            if (!string.IsNullOrWhiteSpace(options.ProgressFile))
+            {
+                file = new ProgressFile(Path.GetFullPath(options.ProgressFile), "resolve-release-scope", HeartbeatInterval, warning => Write("WARNING", warning));
+            }
+
             if (!options.Quiet)
             {
-                Write("START", $"{options.HeadRef} in {Path.GetFullPath(options.Repository)} | progressFile={file.Path}");
+                Write("START", $"{options.HeadRef} in {Path.GetFullPath(options.Repository)}{(file is null ? string.Empty : $" | progressFile={file.Path}")}");
             }
 
             lock (gate)
@@ -269,7 +270,7 @@ internal static class ReleaseScopeApp
             lock (gate)
             {
                 finished = true;
-                file.Terminal(state, new ProgressCounts(1, 1, state == "succeeded" ? 0 : 1, 0, 0), summary, new { exitCode, summary });
+                file?.Terminal(state, new ProgressCounts(1, 1, state == "succeeded" ? 0 : 1, 0, 0), summary, new { exitCode, summary });
                 Write(state == "succeeded" ? "COMPLETE" : "FAILED", summary);
             }
         }
@@ -293,7 +294,7 @@ internal static class ReleaseScopeApp
             }
         }
 
-        private void Publish(string lastEvent) => file.Running(
+        private void Publish(string lastEvent) => file?.Running(
             new ProgressCounts(1, 0, 0, 1, 0),
             [new ActiveWork(step, Math.Round(watch.Elapsed.TotalSeconds - stepStarted, 1), null)],
             lastEvent);

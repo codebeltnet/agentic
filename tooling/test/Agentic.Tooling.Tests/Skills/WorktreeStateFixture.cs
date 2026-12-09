@@ -87,10 +87,13 @@ internal sealed class WorktreeStateFixture : IDisposable
         return result.Code == 0 ? result : throw new InvalidOperationException($"git {arguments[0]} exited {result.Code}: {result.Error}");
     }
 
-    public async Task<Git.Result> Tool(params string[] arguments)
+    public Task<Git.Result> Tool(params string[] arguments) => ToolWith(null, arguments);
+
+    /// <summary>Runs the tool with extra environment variables, such as a private temporary directory.</summary>
+    public async Task<Git.Result> ToolWith(IReadOnlyDictionary<string, string>? extra, params string[] arguments)
     {
         var info = global::Git.CreateStartInfo(OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet", Target, [app, .. arguments]);
-        foreach (var (key, value) in Environment)
+        foreach (var (key, value) in Environment.Concat(extra ?? new Dictionary<string, string>()))
         {
             info.Environment[key] = value;
         }

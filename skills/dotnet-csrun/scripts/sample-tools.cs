@@ -83,9 +83,7 @@ try
     var heartbeat = TimeSpan.FromSeconds(Number("heartbeatseconds", 10, 1, 3600));
     var requestedProgressPath = Single("progressfile");
     if (requestedProgressPath is not null) ValidateProgressPath(requestedProgressPath);
-    var progressPath = requestedProgressPath ?? (command == "resolve-engine"
-        ? Path.Combine(Path.GetTempPath(), "dotnet-csrun", "progress", $"resolve-engine-{Guid.NewGuid():N}.json")
-        : null);
+    var progressPath = requestedProgressPath;
 
     reporter = new Reporter(command, progressPath, heartbeat, quiet, noHeartbeat);
 

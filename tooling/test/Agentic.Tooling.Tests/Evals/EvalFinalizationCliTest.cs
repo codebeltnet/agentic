@@ -34,7 +34,8 @@ public sealed partial class EvalFinalizationCliTest(ITestOutputHelper output) : 
         Assert.Matches(@"(?m)^\[START\] eval-runner report \|", run.Stderr);
         Assert.Single(Regex.Matches(run.Stderr, @"(?m)^\[(COMPLETE|FAILED|CANCELLED)\] eval-runner report "));
         Assert.Matches(@"(?m)^\[FAILED\] eval-runner report \|", run.Stderr);
-        Assert.Equal("failed", PackageIntegrity.JsonText(EvalPaths.ReadJsonNode(SnapshotPath(run.Stderr))["state"]));
+        // Outside a package there is no progress directory, so stderr is the only channel and nothing is left behind.
+        Assert.Matches(@"(?m)^\[START\] eval-runner report \| iteration .* \| snapshot none \|", run.Stderr);
     }
 
     [Fact]

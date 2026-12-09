@@ -514,8 +514,7 @@ internal sealed partial class DocfxRunActionGenerator
     private int Execute()
     {
         var mode = CurrentModeName();
-        var progressPath = _o.ProgressFile
-            ?? Path.Combine(Path.GetTempPath(), "dotnet-docfx-digest", "progress", $"run-actions-{Guid.NewGuid():N}.json");
+        var progressPath = _o.ProgressFile;
         using var progress = new RunActionProgressReporter(mode, progressPath, TimeSpan.FromSeconds(_o.HeartbeatSeconds), _o.Quiet, _o.NoHeartbeat, Err);
         _progress = progress;
         try
@@ -601,7 +600,7 @@ internal sealed partial class DocfxRunActionGenerator
         private readonly TextWriter _err;
         private readonly Stopwatch _watch = Stopwatch.StartNew();
         private readonly Lock _gate = new();
-        private readonly ProgressFile _file;
+        private readonly ProgressFile? _file;
         private readonly Timer _timer;
         private string _phase = "initializing";
         private double _lastStderrSeconds;
@@ -615,14 +614,14 @@ internal sealed partial class DocfxRunActionGenerator
         private int _verVerified;
         private int _verFailed;
 
-        public RunActionProgressReporter(string mode, string progressPath, TimeSpan heartbeatInterval, bool quiet, bool noHeartbeat, TextWriter err)
+        public RunActionProgressReporter(string mode, string? progressPath, TimeSpan heartbeatInterval, bool quiet, bool noHeartbeat, TextWriter err)
         {
             _mode = mode;
             _heartbeatInterval = heartbeatInterval;
             _quiet = quiet;
             _noHeartbeat = noHeartbeat;
             _err = err;
-            _file = new ProgressFile(progressPath, $"dotnet-docfx-digest:run-actions:{mode}", heartbeatInterval, warning =>
+            _file = progressPath is null ? null : new ProgressFile(progressPath, $"dotnet-docfx-digest:run-actions:{mode}", heartbeatInterval, warning =>
             {
                 if (!_quiet)
                 {
@@ -632,7 +631,7 @@ internal sealed partial class DocfxRunActionGenerator
 
             if (!_quiet)
             {
-                WriteStderrLine($"[START] 0.0s run-actions {_mode} | progressFile={_file.Path}");
+                WriteStderrLine($"[START] 0.0s run-actions {_mode}{(_file is null ? string.Empty : $" | progressFile={_file.Path}")}");
             }
 
             PublishRunningLocked("started");
@@ -720,7 +719,7 @@ internal sealed partial class DocfxRunActionGenerator
                 var counts = _verTotal > 0
                     ? new ProgressCounts(_verTotal, _verCompleted, _verFailed, 0, Math.Max(0, _verTotal - _verCompleted))
                     : new ProgressCounts(1, state == "succeeded" ? 1 : 0, state == "succeeded" ? 0 : 1, 0, 0);
-                _file.Terminal(state, counts, summary, new { mode = _mode, state, exitCode, summary });
+                _file?.Terminal(state, counts, summary, new { mode = _mode, state, exitCode, summary });
                 if (!_quiet)
                 {
                     var label = state switch
@@ -778,7 +777,7 @@ internal sealed partial class DocfxRunActionGenerator
                 ? new ProgressCounts(_verTotal, _verCompleted, _verFailed, _verInFlight, Math.Max(0, _verTotal - _verCompleted - _verInFlight))
                 : new ProgressCounts(1, 0, 0, 1, 0);
             var sinceOutput = Math.Round(Math.Max(0, elapsed - _lastStderrSeconds), 1);
-            _file.Running(counts, [new ActiveWork(_phase, Math.Round(elapsed, 1), sinceOutput)], lastEvent);
+            _file?.Running(counts, [new ActiveWork(_phase, Math.Round(elapsed, 1), sinceOutput)], lastEvent);
         }
 
         private void WriteStderrLine(string line)

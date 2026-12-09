@@ -93,7 +93,7 @@ try
     var timeout = TimeSpan.FromSeconds(Number("timeoutseconds", 60, 1, 300));
     var requestedProgressPath = Single("progressfile");
     if (requestedProgressPath is not null) ValidateProgressPath(requestedProgressPath);
-    var progressPath = requestedProgressPath ?? Path.Combine(Path.GetTempPath(), "dotnet-test", "progress", $"{command}-{Guid.NewGuid():N}.json");
+    var progressPath = requestedProgressPath;
 
     var scope = command == "resolve-packages"
         ? $"{Single("role") ?? "?"} ({string.Join(';', ListValues("targetframework"))})"

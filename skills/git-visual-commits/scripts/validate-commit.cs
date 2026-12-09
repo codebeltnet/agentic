@@ -248,7 +248,7 @@ static (Dictionary<string, string>, HashSet<string>) Parse(string command, strin
     return (values, switches);
 }
 
-/// <summary>Reports validation progress, timed heartbeats and terminal state on stderr and in an atomic JSON progress file.</summary>
+/// <summary>Reports validation progress, timed heartbeats and terminal state on stderr and, when requested, in an atomic JSON progress file.</summary>
 internal sealed class ValidationProgress : IDisposable
 {
     private readonly string command;
@@ -256,7 +256,7 @@ internal sealed class ValidationProgress : IDisposable
     private readonly bool noHeartbeat;
     private readonly Stopwatch watch = Stopwatch.StartNew();
     private readonly Lock gate = new();
-    private readonly ProgressFile file;
+    private readonly ProgressFile? file;
     private readonly Timer timer;
     private string current = "starting";
     private int total, completed, failed, active = 1;
@@ -269,11 +269,8 @@ internal sealed class ValidationProgress : IDisposable
         this.command = command;
         this.quiet = quiet;
         this.noHeartbeat = noHeartbeat || quiet;
-        var resolvedPath = string.IsNullOrWhiteSpace(path)
-            ? Path.Combine(Path.GetTempPath(), "git-visual-commits", "progress", $"validate-commit-{command}-{Guid.NewGuid():N}.json")
-            : path;
-        file = new ProgressFile(resolvedPath, $"validate-commit:{command}", heartbeat, warning => Write("WARNING", warning));
-        if (!quiet) Write("START", $"{command} ({scope}) | progressFile={file.Path}");
+        if (!string.IsNullOrWhiteSpace(path)) file = new ProgressFile(path, $"validate-commit:{command}", heartbeat, warning => Write("WARNING", warning));
+        if (!quiet) Write("START", $"{command} ({scope}){(file is null ? string.Empty : $" | progressFile={file.Path}")}");
         Publish("started");
         timer = new Timer(_ => Beat(heartbeat), null, heartbeat, heartbeat);
     }
@@ -316,7 +313,7 @@ internal sealed class ValidationProgress : IDisposable
             var finalCompleted = total > 0 ? completed : state == "succeeded" ? 1 : 0;
             var finalFailed = total > 0 ? failed : state == "succeeded" ? 0 : 1;
             var finalPending = Math.Max(finalTotal - finalCompleted, 0);
-            file.Terminal(state, new ProgressCounts(finalTotal, finalCompleted, finalFailed, 0, finalPending), summary, new { exitCode, summary });
+            file?.Terminal(state, new ProgressCounts(finalTotal, finalCompleted, finalFailed, 0, finalPending), summary, new { exitCode, summary });
             Write(state == "succeeded" ? "COMPLETE" : "FAILED", summary);
         }
     }
@@ -363,7 +360,7 @@ internal sealed class ValidationProgress : IDisposable
     {
         var currentTotal = total > 0 ? total : 1;
         var currentPending = Math.Max(currentTotal - completed - active, 0);
-        file.Running(
+        file?.Running(
             new ProgressCounts(currentTotal, completed, failed, active, currentPending),
             active > 0 ? [new ActiveWork(current, Math.Round(watch.Elapsed.TotalSeconds - stepStarted, 1), null)] : [],
             lastEvent);

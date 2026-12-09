@@ -34,8 +34,8 @@ internal static class Program
           agentic-tooling csrun-integration [--repository-root <dir>] (--engine-path <csrun.ps1> | --docker) [observability]
 
         [observability] is [--progress-file <file>] [--quiet] [--no-heartbeat]. These commands report [START], heartbeats and a
-                    terminal line on stderr, and keep an atomic progress snapshot for hosts that buffer stderr, by default at
-                    <temp>/agentic-tooling/progress/<command>-<pid>.json; stdout keeps only the command's own result.
+                    terminal line on stderr; --progress-file also keeps an atomic progress snapshot for hosts that buffer stderr.
+                    stdout keeps only the command's own result.
 
         measure     Runs workloads sequentially and records one JSON line per run (runs.jsonl), per-run logs and environment.json.
                     Progress and heartbeats go to stderr and to a progress file (default <out>/progress.json); stdout receives only the runs.jsonl path.
@@ -401,16 +401,21 @@ internal static class Program
     }
 
     /// <summary>
-    /// The stderr writer of one whole command, mirrored into an atomic progress snapshot: <c>--progress-file</c>, or
-    /// <c>&lt;temp&gt;/agentic-tooling/progress/&lt;command&gt;-&lt;pid&gt;.json</c>, which a host finds by the process id it started.
+    /// The stderr writer of one whole command, mirrored into an atomic progress snapshot only when <c>--progress-file</c>
+    /// asks for one.
     /// </summary>
     private static ProgressWriter CommandProgress(ArgumentReader arguments, string operation, params string[] outputRoots)
     {
         var requested = arguments.Optional("--progress-file");
         var quiet = arguments.Flag("--quiet");
         var noHeartbeat = arguments.Flag("--no-heartbeat");
-        var path = Path.GetFullPath(requested
-            ?? Path.Combine(Path.GetTempPath(), "agentic-tooling", "progress", $"{operation}-{Environment.ProcessId}.json"));
+        var progress = new ProgressWriter(Console.Error, operation, quiet, !noHeartbeat, ProgressWriter.DefaultHeartbeatInterval);
+        if (requested is null)
+        {
+            return progress;
+        }
+
+        var path = Path.GetFullPath(requested);
         if (Directory.Exists(path) || (File.Exists(path) && !IsProgressSnapshot(path)))
         {
             throw new ArgumentException($"--progress-file '{path}' exists and is not a progress snapshot; choose a separate path.");
@@ -427,7 +432,6 @@ internal static class Program
             }
         }
 
-        var progress = new ProgressWriter(Console.Error, operation, quiet, !noHeartbeat, ProgressWriter.DefaultHeartbeatInterval);
         return progress.MirrorTo(new ProgressFile(path, operation, progress.HeartbeatInterval, progress.Warning));
 
         static bool IsProgressSnapshot(string file)

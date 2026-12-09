@@ -77,7 +77,7 @@ try
 
     var requestedProgressPath = Single("progressfile");
     if (requestedProgressPath is not null) ValidateProgressPath(requestedProgressPath, repoRoot);
-    var progressPath = requestedProgressPath ?? Path.Combine(Path.GetTempPath(), "dotnet-benchmark", "progress", $"check-requirements-{Guid.NewGuid():N}.json");
+    var progressPath = requestedProgressPath;
 
     reporter = new Reporter(repoRoot, progressPath, heartbeat, quiet, noHeartbeat);
 

@@ -72,7 +72,7 @@ try
 
     var requestedProgressPath = Single("progressfile");
     if (requestedProgressPath is not null) ValidateProgressPath(requestedProgressPath, inputPaths, sourceFiles);
-    var progressPath = requestedProgressPath ?? Path.Combine(Path.GetTempPath(), "agent-smith", "progress", $"repair-roslyn-{Guid.NewGuid():N}.json");
+    var progressPath = requestedProgressPath;
 
     reporter = new Reporter(apply ? "apply" : "check", sourceFiles.Count, progressPath, heartbeat, quiet, noHeartbeat);
 

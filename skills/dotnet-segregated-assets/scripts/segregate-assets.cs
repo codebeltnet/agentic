@@ -91,9 +91,7 @@ internal static class SegregateAssetsProgram
             {
                 Options.ValidateProgressPath(options.ProgressFile, options);
             }
-            var progressPath = options.ProgressFile ?? (options.Command is Command.Plan or Command.Verify
-                ? Path.Combine(Path.GetTempPath(), "dotnet-segregated-assets", "progress", $"{options.Command.ToString().ToLowerInvariant()}-{Guid.NewGuid():N}.json")
-                : null);
+            var progressPath = options.ProgressFile;
             reporter = new SegregateReporter(
                 options.Command.ToString().ToLowerInvariant(),
                 options.Project ?? options.RepoRoot,
