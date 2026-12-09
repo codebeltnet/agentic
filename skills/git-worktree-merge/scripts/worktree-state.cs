@@ -54,7 +54,13 @@ internal static class WorktreeState
         }
 
         var args = options.Positional.ToArray();
-        var command = args[0];
+        var command = args.FirstOrDefault() ?? "help";
+        if (command == "help")
+        {
+            Console.Error.WriteLine(Usage);
+            return 0;
+        }
+
         var totalUnits = command == "inspect" && args.Length >= 2 ? 1 + (args.Length - 2) : 1;
         var completedUnits = 0;
         using var progress = ProgressWriter.Begin("worktree-state", command is "inspect" or "cleanup-check" ? $"{command} Git worktree state" : "verify arguments",
