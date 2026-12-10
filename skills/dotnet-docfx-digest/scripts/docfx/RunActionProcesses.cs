@@ -81,6 +81,40 @@ internal static class RunActionProcesses
             : RunOwnedUnix(startInfo, stopCts.Token, cancellationToken, onLine, effectiveDrain);
     }
 
+    /// <summary>
+    /// Builds a child environment that keeps .NET build servers (MSBuild node reuse, MSBuild server, Roslyn
+    /// VBCSCompiler, and Razor build server) from detaching into the owned process tree and outliving the child.
+    /// Explicit <paramref name="overrides"/> are layered on top so caller or test configuration wins.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, string> CreateDotnetBuildEnvironment(
+        IReadOnlyDictionary<string, string>? overrides,
+        bool suppressCliNoise = false)
+    {
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var environment = new Dictionary<string, string>(comparer)
+        {
+            ["MSBUILDDISABLENODEREUSE"] = "1",
+            ["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1",
+            ["UseSharedCompilation"] = "false",
+            ["UseRazorBuildServer"] = "false",
+        };
+        if (suppressCliNoise)
+        {
+            environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
+            environment["DOTNET_NOLOGO"] = "1";
+        }
+
+        if (overrides is not null)
+        {
+            foreach (var (key, value) in overrides)
+            {
+                environment[key] = value;
+            }
+        }
+
+        return environment;
+    }
+
     public static string? FindExecutable(string name)
     {
         try
@@ -537,20 +571,7 @@ internal sealed class RunActionSampleTools(
         }
 
         var staging = Path.Combine(baseDir, $"{key}.staging-{Guid.NewGuid():N}");
-        var buildEnvironment = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
-            ["DOTNET_NOLOGO"] = "1",
-            ["MSBUILDDISABLENODEREUSE"] = "1",
-            ["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1",
-        };
-        if (environment is not null)
-        {
-            foreach (var (envKey, envValue) in environment)
-            {
-                buildEnvironment[envKey] = envValue;
-            }
-        }
+        var buildEnvironment = RunActionProcesses.CreateDotnetBuildEnvironment(environment, suppressCliNoise: true);
 
         try
         {

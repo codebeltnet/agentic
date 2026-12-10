@@ -779,7 +779,7 @@ internal sealed partial class DocfxRunActionGenerator
             ["-NoProfile", "-NonInteractive", "-File", execution.ScriptPath],
             workingDirectory: null,
             timeout: timeout,
-            environment: _host.Environment,
+            environment: RunActionProcesses.CreateDotnetBuildEnvironment(_host.Environment),
             cancellationToken: cancellationToken,
             onLine: Append);
 

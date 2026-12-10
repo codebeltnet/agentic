@@ -366,7 +366,13 @@ internal sealed partial class DocfxRunActionGenerator
             _o.CsrunImage);
         var hostScript = Path.Combine(tempDir, "validate-host.ps1");
         File.WriteAllText(hostScript, Normalize(pair.Native), new UTF8Encoding(false));
-        var run = RunActionProcesses.Run("pwsh", ["-NoProfile", "-NonInteractive", "-File", hostScript], tempDir, TimeSpan.FromSeconds(_o.TimeoutSeconds), _host.Environment, _cancellationToken);
+        var run = RunActionProcesses.Run(
+            "pwsh",
+            ["-NoProfile", "-NonInteractive", "-File", hostScript],
+            tempDir,
+            TimeSpan.FromSeconds(_o.TimeoutSeconds),
+            RunActionProcesses.CreateDotnetBuildEnvironment(_host.Environment),
+            _cancellationToken);
         if (run.Cancelled) throw new OperationCanceledException(_cancellationToken);
         outcome.TimedOut = run.TimedOut;
         outcome.ExitCode = run.ExitCode;
@@ -452,17 +458,7 @@ internal sealed partial class DocfxRunActionGenerator
             File.WriteAllText(buildTarget, string.Join("\n", header) + "\n\n" + candidate.CandidateSource + "\n", new UTF8Encoding(false));
         }
 
-        var buildEnv = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
-            ["DOTNET_NOLOGO"] = "1",
-            ["MSBUILDDISABLENODEREUSE"] = "1",
-            ["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1",
-        };
-        if (_host.Environment is not null)
-        {
-            foreach (var (k, v) in _host.Environment) buildEnv[k] = v;
-        }
+        var buildEnv = RunActionProcesses.CreateDotnetBuildEnvironment(_host.Environment, suppressCliNoise: true);
 
         var build = RunActionProcesses.Run("dotnet", ["build", buildTarget, "--artifacts-path", artifactsDir, "--nologo", "-v", "quiet"], tempDir,
             TimeSpan.FromSeconds(Math.Max(_o.TimeoutSeconds, 60)), buildEnv, _cancellationToken);
