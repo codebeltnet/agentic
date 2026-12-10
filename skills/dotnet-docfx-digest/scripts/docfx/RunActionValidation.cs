@@ -460,7 +460,7 @@ internal sealed partial class DocfxRunActionGenerator
 
         var buildEnv = RunActionProcesses.CreateDotnetBuildEnvironment(_host.Environment, suppressCliNoise: true);
 
-        var build = RunActionProcesses.Run("dotnet", ["build", buildTarget, "--artifacts-path", artifactsDir, "--nologo", "-v", "quiet"], tempDir,
+        var build = RunActionProcesses.Run("dotnet", RunActionProcesses.CreateDotnetBuildArguments(buildTarget, artifactsDir), tempDir,
             TimeSpan.FromSeconds(Math.Max(_o.TimeoutSeconds, 60)), buildEnv, _cancellationToken);
         if (build.Cancelled) throw new OperationCanceledException(_cancellationToken);
         if (build.TimedOut)

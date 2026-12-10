@@ -81,23 +81,27 @@ internal static class RunActionProcesses
             : RunOwnedUnix(startInfo, stopCts.Token, cancellationToken, onLine, effectiveDrain);
     }
 
+    private static readonly HashSet<string> MandatoryBuildServerSuppressionKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "MSBUILDDISABLENODEREUSE",
+        "DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER",
+        "DOTNET_CLI_USE_MSBUILD_SERVER",
+        "UseSharedCompilation",
+        "UseRazorBuildServer",
+    };
+
     /// <summary>
     /// Builds a child environment that keeps .NET build servers (MSBuild node reuse, MSBuild server, Roslyn
     /// VBCSCompiler, and Razor build server) from detaching into the owned process tree and outliving the child.
-    /// Explicit <paramref name="overrides"/> are layered on top so caller or test configuration wins.
+    /// Compatible caller <paramref name="overrides"/> are preserved, while mandatory build-server suppression keys
+    /// remain enforced for process-ownership integrity.
     /// </summary>
     internal static IReadOnlyDictionary<string, string> CreateDotnetBuildEnvironment(
         IReadOnlyDictionary<string, string>? overrides,
         bool suppressCliNoise = false)
     {
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        var environment = new Dictionary<string, string>(comparer)
-        {
-            ["MSBUILDDISABLENODEREUSE"] = "1",
-            ["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1",
-            ["UseSharedCompilation"] = "false",
-            ["UseRazorBuildServer"] = "false",
-        };
+        var environment = new Dictionary<string, string>(comparer);
         if (suppressCliNoise)
         {
             environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
@@ -108,12 +112,28 @@ internal static class RunActionProcesses
         {
             foreach (var (key, value) in overrides)
             {
-                environment[key] = value;
+                if (!MandatoryBuildServerSuppressionKeys.Contains(key))
+                {
+                    environment[key] = value;
+                }
             }
         }
 
+        environment["MSBUILDDISABLENODEREUSE"] = "1";
+        environment["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1";
+        environment["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0";
+        environment["UseSharedCompilation"] = "false";
+        environment["UseRazorBuildServer"] = "false";
+
         return environment;
     }
+
+    /// <summary>
+    /// Builds <c>dotnet build</c> arguments with <c>--disable-build-servers</c> enforced at the MSBuild global-property
+    /// level so project files or <c>Directory.Build.props</c> cannot re-enable shared build servers.
+    /// </summary>
+    internal static IReadOnlyList<string> CreateDotnetBuildArguments(string targetPath, string artifactsPath) =>
+        ["build", targetPath, "--disable-build-servers", "--artifacts-path", artifactsPath, "--nologo", "-v", "quiet"];
 
     public static string? FindExecutable(string name)
     {
@@ -578,7 +598,7 @@ internal sealed class RunActionSampleTools(
             onPhase?.Invoke("building sample-tools");
             var build = RunActionProcesses.Run(
                 "dotnet",
-                ["build", sourcePath, "--artifacts-path", staging, "--nologo", "-v", "quiet"],
+                RunActionProcesses.CreateDotnetBuildArguments(sourcePath, staging),
                 null,
                 TimeSpan.FromMinutes(10),
                 buildEnvironment,
