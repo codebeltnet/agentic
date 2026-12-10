@@ -575,7 +575,7 @@ public sealed class RunActionsHostHarnessTest(ITestOutputHelper output) : Test(o
             # 9. Stalled host build deadline & child process-tree teardown
             $stalledPair = Read-Pair '{{stalledNative}}' ''
             $childPidFile = Join-Path $work 'stalled-child.pid'
-            $buildArgsPattern = "foreach (`$a in @('build', `$csprojPath, '-c', 'Release', '--nologo', '-v', 'quiet')) { `$buildStartInfo.ArgumentList.Add(`$a) }"
+            $buildArgsPattern = "foreach (`$a in @('build', `$csprojPath, '-c', 'Release', '--nologo', '-v', 'quiet', '--disable-build-servers')) { `$buildStartInfo.ArgumentList.Add(`$a) }"
             if (-not $stalledPair.Native.Contains($buildArgsPattern)) { throw 'Host runner script no longer launches dotnet build via bounded ProcessStartInfo.' }
             $escapedPidFile = $childPidFile.Replace("'", "''")
             $stallCmd = "`$c = Start-Process -FilePath '$escapedFake' -ArgumentList @('--sleep','30000') -PassThru; [IO.File]::WriteAllText('$escapedPidFile', [string]`$c.Id); Start-Sleep -Seconds 30"

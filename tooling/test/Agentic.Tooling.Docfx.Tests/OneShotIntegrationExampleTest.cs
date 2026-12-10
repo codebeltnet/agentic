@@ -99,6 +99,7 @@ public sealed partial class OneShotIntegrationExampleTest(ITestOutputHelper outp
                         }
                         function dotnet {
                             if ($transport -ne 'Native') { throw 'Docker block required a host SDK.' }
+                            if ('--disable-build-servers' -notin $args) { throw 'Native repository run must enforce --disable-build-servers.' }
                             Invoke-TestDouble
                         }
                         function id {

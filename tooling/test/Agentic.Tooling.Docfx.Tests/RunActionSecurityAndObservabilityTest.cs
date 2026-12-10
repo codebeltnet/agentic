@@ -174,11 +174,12 @@ public sealed class RunActionSecurityAndObservabilityTest(ITestOutputHelper outp
     }
 
     [Fact]
-    public void CreateDotnetBuildEnvironment_ShouldIsolateDotnetBuildServersAndHonorOverrides()
+    public void CreateDotnetBuildEnvironment_ShouldIsolateDotnetBuildServersAndPreserveCompatibleOverrides()
     {
         var defaults = RunActionProcesses.CreateDotnetBuildEnvironment(overrides: null);
         Assert.Equal("1", defaults["MSBUILDDISABLENODEREUSE"]);
         Assert.Equal("1", defaults["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"]);
+        Assert.Equal("0", defaults["DOTNET_CLI_USE_MSBUILD_SERVER"]);
         Assert.Equal("false", defaults["UseSharedCompilation"]);
         Assert.Equal("false", defaults["UseRazorBuildServer"]);
         Assert.False(defaults.ContainsKey("DOTNET_CLI_TELEMETRY_OPTOUT"));
@@ -187,42 +188,68 @@ public sealed class RunActionSecurityAndObservabilityTest(ITestOutputHelper outp
         var withOverrides = RunActionProcesses.CreateDotnetBuildEnvironment(
             new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                ["UseSharedCompilation"] = "true",
+                ["MSBUILDDISABLENODEREUSE"] = "0",
+                ["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "0",
+                ["DOTNET_CLI_USE_MSBUILD_SERVER"] = "1",
+                ["usesharedcompilation"] = "true",
+                ["UseRazorBuildServer"] = "true",
+                ["DOTNET_NOLOGO"] = "0",
+                ["SharedCompilationId"] = "caller-pipe",
                 ["CUSTOM_VAR"] = "expected"
             },
             suppressCliNoise: true);
+        Assert.Equal("1", withOverrides["MSBUILDDISABLENODEREUSE"]);
+        Assert.Equal("1", withOverrides["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"]);
+        Assert.Equal("0", withOverrides["DOTNET_CLI_USE_MSBUILD_SERVER"]);
+        Assert.Equal("false", withOverrides["UseSharedCompilation"]);
+        Assert.Equal("false", withOverrides["UseRazorBuildServer"]);
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.False(withOverrides.ContainsKey("usesharedcompilation"));
+        }
+
         Assert.Equal("1", withOverrides["DOTNET_CLI_TELEMETRY_OPTOUT"]);
-        Assert.Equal("1", withOverrides["DOTNET_NOLOGO"]);
-        Assert.Equal("true", withOverrides["UseSharedCompilation"]);
+        Assert.Equal("0", withOverrides["DOTNET_NOLOGO"]);
+        Assert.Equal("caller-pipe", withOverrides["SharedCompilationId"]);
         Assert.Equal("expected", withOverrides["CUSTOM_VAR"]);
+
+        var buildArgs = RunActionProcesses.CreateDotnetBuildArguments("candidate.cs", "artifacts");
+        Assert.Equal(["build", "candidate.cs", "--disable-build-servers", "--artifacts-path", "artifacts", "--nologo", "-v", "quiet"], buildArgs);
     }
 
     [Fact]
     public void RunActionProcesses_ShouldAvoidLingeringDotnetBuildServersAfterColdExit()
     {
         using var temp = new TempDirectory();
-        var samplePath = temp.Write("Sample.cs", """
+        var isolatedTemp = temp.Combine("isolated-temp");
+        Directory.CreateDirectory(isolatedTemp);
+
+        // Establish isolated cold-start conditions via a unique Roslyn pipe id and dedicated temp directory
+        // without shutting down global build servers belonging to other builds, agents, or IDE sessions.
+        Dictionary<string, string> CreateColdOverrides() => new(StringComparer.Ordinal)
+        {
+            ["TEMP"] = isolatedTemp,
+            ["TMP"] = isolatedTemp,
+            ["TMPDIR"] = isolatedTemp,
+            ["SharedCompilationId"] = $"docfx-cold-{Guid.NewGuid():N}"
+        };
+
+        var cleanDir = temp.Combine("clean-run");
+        Directory.CreateDirectory(cleanDir);
+        var samplePath = Path.Combine(cleanDir, "Sample.cs");
+        File.WriteAllText(samplePath, """
             #:property TargetFramework=net10.0
             #:property RollForward=Major
             #:property PublishAot=false
             System.Console.WriteLine("cold-build-clean");
             """);
 
-        // Ensure no ambient MSBuild/VBCSCompiler/Razor build server is running outside the owned process tree.
-        var shutdown = RunActionProcesses.Run(
-            "dotnet",
-            ["build-server", "shutdown"],
-            temp.Path,
-            TimeSpan.FromSeconds(30),
-            cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal(0, shutdown.ExitCode);
-
         var isolated = RunActionProcesses.Run(
             "dotnet",
             ["run", "--file", samplePath, "--no-launch-profile"],
-            temp.Path,
+            cleanDir,
             TimeSpan.FromSeconds(90),
-            environment: RunActionProcesses.CreateDotnetBuildEnvironment(overrides: null),
+            environment: RunActionProcesses.CreateDotnetBuildEnvironment(CreateColdOverrides()),
             cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(isolated.ExitCode == 0, $"Cold dotnet run failed teardown (lingering={isolated.LingeringProcesses}, incompleteDrain={isolated.IncompleteDrain}): {isolated.StdOut}\n{isolated.StdErr}");
@@ -232,15 +259,81 @@ public sealed class RunActionSecurityAndObservabilityTest(ITestOutputHelper outp
         Assert.False(isolated.Cancelled);
         Assert.Contains("cold-build-clean", isolated.StdOut, StringComparison.Ordinal);
 
-        // Preserve strict failure when a child genuinely leaves a detached non-pipe-holding descendant behind.
+        // Project-level MSBuild properties (Directory.Build.props / .csproj) override environment-derived values;
+        // enforcing --disable-build-servers at the actual build invocation must still suppress shared build servers.
+        var propsDir = temp.Combine("props-override");
+        Directory.CreateDirectory(propsDir);
+        File.WriteAllText(Path.Combine(propsDir, "Directory.Build.props"), """
+            <Project>
+              <PropertyGroup>
+                <UseSharedCompilation>true</UseSharedCompilation>
+                <UseRazorBuildServer>true</UseRazorBuildServer>
+              </PropertyGroup>
+            </Project>
+            """);
+        var tinySampleTools = Path.Combine(propsDir, "sample-tools.cs");
+        File.WriteAllText(tinySampleTools, """
+            #:property TargetFramework=net10.0
+            #:property RollForward=Major
+            #:property PublishAot=false
+            System.Console.WriteLine("props-override-clean");
+            """);
+
+        var envOnlyEvaluated = RunActionProcesses.Run(
+            "dotnet",
+            ["build", tinySampleTools, "-getProperty:UseSharedCompilation,UseRazorBuildServer"],
+            propsDir,
+            TimeSpan.FromSeconds(60),
+            environment: RunActionProcesses.CreateDotnetBuildEnvironment(CreateColdOverrides()),
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(envOnlyEvaluated.ExitCode == 0, $"Env-only property evaluation failed: {envOnlyEvaluated.StdOut}\n{envOnlyEvaluated.StdErr}");
+        var envOnlyProps = JsonNode.Parse(envOnlyEvaluated.StdOut)!["Properties"]!.AsObject();
+        Assert.Equal("true", envOnlyProps["UseSharedCompilation"]!.GetValue<string>());
+        Assert.Equal("true", envOnlyProps["UseRazorBuildServer"]!.GetValue<string>());
+
+        var evaluated = RunActionProcesses.Run(
+            "dotnet",
+            ["build", tinySampleTools, "--disable-build-servers", "-getProperty:UseSharedCompilation,UseRazorBuildServer"],
+            propsDir,
+            TimeSpan.FromSeconds(60),
+            environment: RunActionProcesses.CreateDotnetBuildEnvironment(CreateColdOverrides()),
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(evaluated.ExitCode == 0, $"Property evaluation failed: {evaluated.StdOut}\n{evaluated.StdErr}");
+        var evaluatedProps = JsonNode.Parse(evaluated.StdOut)!["Properties"]!.AsObject();
+        Assert.Equal("false", evaluatedProps["UseSharedCompilation"]!.GetValue<string>());
+        Assert.Equal("false", evaluatedProps["UseRazorBuildServer"]!.GetValue<string>());
+
+        var privateCache = temp.Combine("private-sample-tools-cache");
+        var sampleTools = new RunActionSampleTools(
+            tinySampleTools,
+            prebuiltAssembly: null,
+            environment: CreateColdOverrides(),
+            cancellationToken: TestContext.Current.CancellationToken,
+            cacheBaseDirectory: privateCache);
+        var builtAssembly = sampleTools.ResolveAssemblyPath();
+        Assert.True(File.Exists(builtAssembly), $"Expected built sample-tools assembly at '{builtAssembly}'.");
+
+        // Preserve strict failure when a child genuinely leaves a detached non-pipe-holding descendant behind,
+        // including when temporary and script paths contain spaces.
         if (OperatingSystem.IsWindows() || Git.SetsidExecutable.Value is not null)
         {
-            var pidFile = temp.Combine("detached-sleeper.pid");
+            var spacedDir = temp.Combine("path with spaces");
+            Directory.CreateDirectory(spacedDir);
+            var pidFile = Path.Combine(spacedDir, "detached sleeper.pid");
             var fakeExe = FakeProcess.Executable.Replace("'", "''", StringComparison.Ordinal);
             var escapedPidFile = pidFile.Replace("'", "''", StringComparison.Ordinal);
-            var spawner = temp.Write("spawn-detached.ps1", $$"""
+            var spawner = Path.Combine(spacedDir, "spawn detached.ps1");
+            File.WriteAllText(spawner, $$"""
                 if ($IsWindows) {
-                    Start-Process -FilePath '{{fakeExe}}' -ArgumentList @('--write-pid', '{{escapedPidFile}}', '--sleep', '15000') -WindowStyle Hidden | Out-Null
+                    $psi = [Diagnostics.ProcessStartInfo]::new('{{fakeExe}}')
+                    foreach ($arg in @('--write-pid', '{{escapedPidFile}}', '--sleep', '15000')) {
+                        $psi.ArgumentList.Add($arg)
+                    }
+                    $psi.UseShellExecute = $true
+                    $psi.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+                    $proc = [Diagnostics.Process]::Start($psi)
+                    if ($null -eq $proc) { throw 'Failed to start detached descendant.' }
+                    $proc.Dispose()
                 } else {
                     & /bin/sh -c 'exec </dev/null >/dev/null 2>&1; "$1" --write-pid "$2" --sleep 15000 &' _ '{{fakeExe}}' '{{escapedPidFile}}'
                 }
@@ -253,7 +346,7 @@ public sealed class RunActionSecurityAndObservabilityTest(ITestOutputHelper outp
             var lingeringResult = RunActionProcesses.Run(
                 DocfxEnvironment.PwshPath,
                 ["-NoProfile", "-NonInteractive", "-File", spawner],
-                temp.Path,
+                spacedDir,
                 TimeSpan.FromSeconds(30),
                 cancellationToken: TestContext.Current.CancellationToken);
 
