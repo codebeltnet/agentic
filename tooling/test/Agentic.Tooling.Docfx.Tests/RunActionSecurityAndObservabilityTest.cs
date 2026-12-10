@@ -174,6 +174,101 @@ public sealed class RunActionSecurityAndObservabilityTest(ITestOutputHelper outp
     }
 
     [Fact]
+    public void CreateDotnetBuildEnvironment_ShouldIsolateDotnetBuildServersAndHonorOverrides()
+    {
+        var defaults = RunActionProcesses.CreateDotnetBuildEnvironment(overrides: null);
+        Assert.Equal("1", defaults["MSBUILDDISABLENODEREUSE"]);
+        Assert.Equal("1", defaults["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"]);
+        Assert.Equal("false", defaults["UseSharedCompilation"]);
+        Assert.Equal("false", defaults["UseRazorBuildServer"]);
+        Assert.False(defaults.ContainsKey("DOTNET_CLI_TELEMETRY_OPTOUT"));
+        Assert.False(defaults.ContainsKey("DOTNET_NOLOGO"));
+
+        var withOverrides = RunActionProcesses.CreateDotnetBuildEnvironment(
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["UseSharedCompilation"] = "true",
+                ["CUSTOM_VAR"] = "expected"
+            },
+            suppressCliNoise: true);
+        Assert.Equal("1", withOverrides["DOTNET_CLI_TELEMETRY_OPTOUT"]);
+        Assert.Equal("1", withOverrides["DOTNET_NOLOGO"]);
+        Assert.Equal("true", withOverrides["UseSharedCompilation"]);
+        Assert.Equal("expected", withOverrides["CUSTOM_VAR"]);
+    }
+
+    [Fact]
+    public void RunActionProcesses_ShouldAvoidLingeringDotnetBuildServersAfterColdExit()
+    {
+        using var temp = new TempDirectory();
+        var samplePath = temp.Write("Sample.cs", """
+            #:property TargetFramework=net10.0
+            #:property RollForward=Major
+            #:property PublishAot=false
+            System.Console.WriteLine("cold-build-clean");
+            """);
+
+        // Ensure no ambient MSBuild/VBCSCompiler/Razor build server is running outside the owned process tree.
+        var shutdown = RunActionProcesses.Run(
+            "dotnet",
+            ["build-server", "shutdown"],
+            temp.Path,
+            TimeSpan.FromSeconds(30),
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(0, shutdown.ExitCode);
+
+        var isolated = RunActionProcesses.Run(
+            "dotnet",
+            ["run", "--file", samplePath, "--no-launch-profile"],
+            temp.Path,
+            TimeSpan.FromSeconds(90),
+            environment: RunActionProcesses.CreateDotnetBuildEnvironment(overrides: null),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(isolated.ExitCode == 0, $"Cold dotnet run failed teardown (lingering={isolated.LingeringProcesses}, incompleteDrain={isolated.IncompleteDrain}): {isolated.StdOut}\n{isolated.StdErr}");
+        Assert.False(isolated.LingeringProcesses);
+        Assert.False(isolated.IncompleteDrain);
+        Assert.False(isolated.TimedOut);
+        Assert.False(isolated.Cancelled);
+        Assert.Contains("cold-build-clean", isolated.StdOut, StringComparison.Ordinal);
+
+        // Preserve strict failure when a child genuinely leaves a detached non-pipe-holding descendant behind.
+        if (OperatingSystem.IsWindows() || Git.SetsidExecutable.Value is not null)
+        {
+            var pidFile = temp.Combine("detached-sleeper.pid");
+            var fakeExe = FakeProcess.Executable.Replace("'", "''", StringComparison.Ordinal);
+            var escapedPidFile = pidFile.Replace("'", "''", StringComparison.Ordinal);
+            var spawner = temp.Write("spawn-detached.ps1", $$"""
+                if ($IsWindows) {
+                    Start-Process -FilePath '{{fakeExe}}' -ArgumentList @('--write-pid', '{{escapedPidFile}}', '--sleep', '15000') -WindowStyle Hidden | Out-Null
+                } else {
+                    & /bin/sh -c 'exec </dev/null >/dev/null 2>&1; "$1" --write-pid "$2" --sleep 15000 &' _ '{{fakeExe}}' '{{escapedPidFile}}'
+                }
+                $deadline = [Diagnostics.Stopwatch]::StartNew()
+                while (-not (Test-Path -LiteralPath '{{escapedPidFile}}') -and $deadline.Elapsed.TotalSeconds -lt 5) { Start-Sleep -Milliseconds 20 }
+                Write-Output 'parent-complete'
+                exit 0
+                """);
+
+            var lingeringResult = RunActionProcesses.Run(
+                DocfxEnvironment.PwshPath,
+                ["-NoProfile", "-NonInteractive", "-File", spawner],
+                temp.Path,
+                TimeSpan.FromSeconds(30),
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.Equal(1, lingeringResult.ExitCode);
+            Assert.True(lingeringResult.LingeringProcesses);
+            Assert.False(lingeringResult.IncompleteDrain);
+            Assert.Contains("parent-complete", lingeringResult.StdOut, StringComparison.Ordinal);
+            Assert.Contains("Child process left surviving descendants after exit; owned process tree terminated.", lingeringResult.StdErr, StringComparison.Ordinal);
+            Assert.True(File.Exists(pidFile));
+            var pid = int.Parse(File.ReadAllText(pidFile).Trim(), CultureInfo.InvariantCulture);
+            Assert.False(WaitForProcessExit(pid, TimeSpan.FromSeconds(3)), $"Detached descendant PID {pid} survived teardown.");
+        }
+    }
+
+    [Fact]
     public void RunActionGenerator_ShouldEmitStartHeartbeatProgressFileAndTerminalSnapshotAcrossModes()
     {
         using var temp = new TempDirectory();

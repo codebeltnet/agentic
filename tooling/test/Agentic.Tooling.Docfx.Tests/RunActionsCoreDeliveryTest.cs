@@ -929,4 +929,82 @@ public sealed class RunActionsBuildImageAndTemplatesTest(ITestOutputHelper outpu
             Assert.Equal(expected, actual);
         }
     }
+
+    [Fact]
+    public async Task BuildRunActions_ShouldEnforceCaseSensitiveLowercaseTransportNamesAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var scriptPath = Path.Combine(RepositoryPaths.Root, "skills", "dotnet-docfx-digest", "assets", "BuildRunActions.ps1");
+        using var root = new TempDirectory();
+
+        static JsonObject CreateManifest(string id, string framework, params JsonNode?[] transports) => new()
+        {
+            ["schemaVersion"] = 1,
+            ["examples"] = new JsonArray(new JsonObject
+            {
+                ["id"] = id,
+                ["exampleId"] = "Demo.Example#1",
+                ["uid"] = "Demo.Example",
+                ["fenceOrdinal"] = 1,
+                ["strategy"] = "standalone",
+                ["transports"] = new JsonArray(transports),
+                ["image"] = "codebeltnet/csrun:10",
+                ["manifest"] = new JsonObject
+                {
+                    ["schemaVersion"] = 1,
+                    ["mode"] = "console",
+                    ["framework"] = framework,
+                    ["dependsOn"] = new JsonArray(),
+                    ["source"] = "using System;\nConsole.WriteLine(\"ok\");"
+                }
+            })
+        };
+
+        // Mixed-case transport names must be rejected consistently across modern and .NET Framework targets.
+        (string CaseName, string Framework, JsonNode?[] Transports, string ExpectedRejected)[] invalidCases =
+        [
+            ("mixed-native-net10", "net10.0", [JsonValue.Create("Native")], "Native"),
+            ("mixed-docker-net10", "net10.0", [JsonValue.Create("native"), JsonValue.Create("Docker")], "Docker"),
+            ("upper-docker-net10", "net10.0", [JsonValue.Create("DOCKER")], "DOCKER"),
+            ("mixed-docker-net48", "net48", [JsonValue.Create("native"), JsonValue.Create("Docker")], "Docker"),
+            ("non-string-transport", "net10.0", [JsonValue.Create(42)], "42"),
+        ];
+
+        const string id = "0123456789abcdef01234567";
+        foreach (var (caseName, framework, transports, expectedRejected) in invalidCases)
+        {
+            var caseDir = root.Combine(caseName);
+            Directory.CreateDirectory(caseDir);
+            var manifestPath = Path.Combine(caseDir, "run-actions.manifest.json");
+            var outputRoot = Path.Combine(caseDir, "run-actions");
+            await File.WriteAllTextAsync(manifestPath, CreateManifest(id, framework, transports).ToJsonString(), new UTF8Encoding(false), ct);
+
+            var run = await RunActionsTestSupport.RunBuildRunActionsAsync(scriptPath, caseDir, ct, "-ManifestPath", manifestPath, "-OutputRoot", outputRoot);
+            Assert.NotEqual(0, run.ExitCode);
+            Assert.Contains($"Unsupported transport '{expectedRejected}' for {id}", run.StdErr + run.StdOut, StringComparison.Ordinal);
+            Assert.False(File.Exists(Path.Combine(outputRoot, id, "Docker.ps1")), $"{caseName} must not materialize mixed-case Docker.ps1.");
+            Assert.False(File.Exists(Path.Combine(outputRoot, id, "docker.ps1")), $"{caseName} must not materialize docker.ps1.");
+        }
+
+        // Canonical lowercase transport names succeed on both net10.0 (paired) and net48 (native-only).
+        var validNet10Dir = root.Combine("valid-net10");
+        Directory.CreateDirectory(validNet10Dir);
+        var validNet10Manifest = Path.Combine(validNet10Dir, "run-actions.manifest.json");
+        var validNet10Out = Path.Combine(validNet10Dir, "run-actions");
+        await File.WriteAllTextAsync(validNet10Manifest, CreateManifest(id, "net10.0", JsonValue.Create("native"), JsonValue.Create("docker")).ToJsonString(), new UTF8Encoding(false), ct);
+        var validNet10Run = await RunActionsTestSupport.RunBuildRunActionsAsync(scriptPath, validNet10Dir, ct, "-ManifestPath", validNet10Manifest, "-OutputRoot", validNet10Out);
+        Assert.True(validNet10Run.ExitCode == 0, validNet10Run.StdOut + validNet10Run.StdErr);
+        Assert.True(File.Exists(Path.Combine(validNet10Out, id, "native.ps1")));
+        Assert.True(File.Exists(Path.Combine(validNet10Out, id, "docker.ps1")));
+
+        var validNet48Dir = root.Combine("valid-net48");
+        Directory.CreateDirectory(validNet48Dir);
+        var validNet48Manifest = Path.Combine(validNet48Dir, "run-actions.manifest.json");
+        var validNet48Out = Path.Combine(validNet48Dir, "run-actions");
+        await File.WriteAllTextAsync(validNet48Manifest, CreateManifest(id, "net48", JsonValue.Create("native"), JsonValue.Create("docker")).ToJsonString(), new UTF8Encoding(false), ct);
+        var validNet48Run = await RunActionsTestSupport.RunBuildRunActionsAsync(scriptPath, validNet48Dir, ct, "-ManifestPath", validNet48Manifest, "-OutputRoot", validNet48Out);
+        Assert.True(validNet48Run.ExitCode == 0, validNet48Run.StdOut + validNet48Run.StdErr);
+        Assert.True(File.Exists(Path.Combine(validNet48Out, id, "native.ps1")));
+        Assert.False(File.Exists(Path.Combine(validNet48Out, id, "docker.ps1")));
+    }
 }

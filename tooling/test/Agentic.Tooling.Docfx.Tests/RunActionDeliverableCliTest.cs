@@ -546,4 +546,23 @@ public sealed class AgentsCliTest(ITestOutputHelper output) : Test(output)
         var check = await BuiltDocfxApp.RunAsync("dotnet", [agents, "--repo-root", repo, "--check"], repo, TestContext.Current.CancellationToken);
         Assert.Equal(0, check.ExitCode);
     }
+
+    [Fact]
+    public async Task AgentsCli_ShouldAllowScopedCompletionReportsWithoutClaimingRepositoryWideCompletion()
+    {
+        var repo = _temp.Combine("agents-scoped");
+        Directory.CreateDirectory(repo);
+        var agents = await BuiltDocfxApp.AgentsAsync();
+
+        var created = await BuiltDocfxApp.RunAsync("dotnet", [agents, "--repo-root", repo], repo, TestContext.Current.CancellationToken);
+        Assert.True(created.ExitCode == 0, "agents.cs failed: " + created.StdErr + created.StdOut);
+
+        var text = File.ReadAllText(Path.Combine(repo, "AGENTS.md"));
+        Assert.Contains("For repository-wide runs, do not emit a final report", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("\nDo not emit a final report, audit result, completion summary, or handoff while `summary.canClaimCompletion` is false", text, StringComparison.Ordinal);
+        Assert.Contains("scoped-passed", text, StringComparison.Ordinal);
+        Assert.Contains("dry-run-passed", text, StringComparison.Ordinal);
+        Assert.Contains("framework-scoped-passed", text, StringComparison.Ordinal);
+        Assert.Contains("keeping `summary.canClaimCompletion: false` and never claiming repository-wide completion", text, StringComparison.Ordinal);
+    }
 }
