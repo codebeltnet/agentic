@@ -46,7 +46,7 @@ internal static class RepositoryValidation
         }
     }
 
-    public static async Task<int> RunAsync(string root, string suite, string? gitRef, TextWriter output, TextWriter diagnostics, CancellationToken cancellationToken, ProgressWriter? progress = null)
+    public static async Task<int> RunAsync(string root, string suite, string? gitRef, TextWriter output, TextWriter diagnostics, CancellationToken cancellationToken, ProgressWriter? progress = null, string? explicitVersion = null)
     {
         progress ??= new ProgressWriter(diagnostics, "validate-repository", quiet: false, heartbeats: true, ProgressWriter.DefaultHeartbeatInterval);
         progress.Start(string.IsNullOrWhiteSpace(gitRef) ? suite : $"{suite} ({gitRef})");
@@ -79,7 +79,7 @@ internal static class RepositoryValidation
                     () => RepositoryPoliciesValidation.ValidateLocalShellDocsAsync(source, cancellationToken)).ConfigureAwait(false);
                 await CheckAsync("Maintained documentation names only scripts that exist",
                     () => RepositoryPoliciesValidation.ValidateScriptReferencesAsync(source, cancellationToken)).ConfigureAwait(false);
-                await CheckAsync("Skills run the .NET tool through dnx at the exact version it packs",
+                await CheckAsync("Skills run the .NET tool through versionless dnx without hardcoded version pins",
                     () => RepositoryPoliciesValidation.ValidateAgenticCliReferencesAsync(source, cancellationToken)).ConfigureAwait(false);
                 await ScaffoldTemplatesValidation.RegisterAsync(source, batchResults, CheckAsync, diagnostics, cancellationToken).ConfigureAwait(false);
                 await CheckAsync("Repository automation cannot launch AI or LLM evaluation sessions",
@@ -103,7 +103,7 @@ internal static class RepositoryValidation
                     }
                 }).ConfigureAwait(false);
                 await CheckAsync(".NET tooling and skill characterization tests pass",
-                    () => RunTestsAsync(root, "Agentic.Tooling.Tests", diagnostics, TimeSpan.FromMinutes(8), cancellationToken)).ConfigureAwait(false);
+                    () => RunTestsAsync(root, "Agentic.Tooling.Tests", explicitVersion, diagnostics, TimeSpan.FromMinutes(8), cancellationToken)).ConfigureAwait(false);
             }
             else if (suite == "Docfx")
             {
@@ -115,7 +115,7 @@ internal static class RepositoryValidation
                 if (missing.Count == 0)
                 {
                     await CheckAsync("DocFX xUnit unit, reporting, integration, quality, and run-action tests pass",
-                        () => RunTestsAsync(root, "Agentic.Tooling.Docfx.Tests", diagnostics, TimeSpan.FromMinutes(15), cancellationToken)).ConfigureAwait(false);
+                        () => RunTestsAsync(root, "Agentic.Tooling.Docfx.Tests", explicitVersion, diagnostics, TimeSpan.FromMinutes(15), cancellationToken)).ConfigureAwait(false);
                 }
             }
             else if (suite == "Pr")
@@ -235,11 +235,11 @@ internal static class RepositoryValidation
         };
     }
 
-    private static async Task RunTestsAsync(string root, string project, TextWriter diagnostics, TimeSpan timeout, CancellationToken cancellationToken)
+    private static async Task RunTestsAsync(string root, string project, string? explicitVersion, TextWriter diagnostics, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        // Validation builds the tool at the intended release version, as a pack before its tag does, so tests that run
-        // the packed tool exercise the version the skills pin.
-        var version = Packaging.AgenticCliVersion.Read(root);
+        // Validation builds the tool at the authoritative intended version, as a pack before its tag does, so tests
+        // that run the packed tool exercise the intended stable version.
+        var version = (await Packaging.AgenticCliVersion.ResolveAsync(root, explicitVersion, cancellationToken: cancellationToken).ConfigureAwait(false)).Version;
         var cliHome = Directory.CreateTempSubdirectory("agentic-dotnet-home-");
         try
         {

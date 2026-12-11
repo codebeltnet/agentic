@@ -1,7 +1,8 @@
 param(
     [string[]]$Skill,
     [switch]$VerifyOnly,
-    [switch]$Prune
+    [switch]$Prune,
+    [string]$Version
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,6 +14,9 @@ if ($PSBoundParameters.ContainsKey('Skill')) {
 }
 if ($VerifyOnly) { $arguments += '--verify-only' }
 if ($Prune) { $arguments += '--prune' }
+if ($PSBoundParameters.ContainsKey('Version') -and -not [string]::IsNullOrWhiteSpace($Version)) {
+    $arguments += @('--version', $Version)
+}
 
 Push-Location $repositoryRoot
 try {

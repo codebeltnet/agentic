@@ -19,13 +19,13 @@ internal static class Program
                                          [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
           agentic-tooling run-parallel --items <file> --out <dir> [--max-concurrency <n>] [--timeout-seconds <n>] [--label <text>]
                                        [--progress-file <file>] [--json] [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
-          agentic-tooling sync-skill-install [--repository-root <dir>] [--skill <name>]... [--verify-only] [--prune] [--feed <dir>] [--official-source <source>] [observability]
-          agentic-tooling cli-version [--repository-root <dir>]
+          agentic-tooling sync-skill-install [--repository-root <dir>] [--skill <name>]... [--verify-only] [--prune] [--feed <dir>] [--official-source <source>] [--version <version>] [observability]
+          agentic-tooling cli-version [--repository-root <dir>] [--version <version>]
           agentic-tooling build-file-app --source <file>
           agentic-tooling validate-metadata [--repository-root <dir>] [--ref <ref>]
           agentic-tooling verify-tooling-language [--repository-root <dir>]
           agentic-tooling run-ci-suite [--repository-root <dir>] --name <matrix-entry> [observability]
-          agentic-tooling validate-repository [--repository-root <dir>] --suite <Templates|Worktrees|Tooling|Docfx|Pr> [--ref <ref>] [observability]
+          agentic-tooling validate-repository [--repository-root <dir>] --suite <Templates|Worktrees|Tooling|Docfx|Pr> [--ref <ref>] [--version <version>] [observability]
           agentic-tooling validate-agent-smith [--repository-root <dir>] [--ref <ref>]
           agentic-tooling validate-agent-smith-ref [--repository-root <dir>]
           agentic-tooling validate-scaffold-mtp [--repository-root <dir>] [--scope <All|App|Library>]
@@ -90,7 +90,7 @@ internal static class Program
                 "validate-local" => await ValidateLocalCommand.RunAsync(ParseValidateLocal(args[1..]), Console.Out, Console.Error, cancellation.Token).ConfigureAwait(false),
                 "run-parallel" => await RunParallelCommand.RunAsync(ParseRunParallel(args[1..]), Console.Out, Console.Error, cancellation.Token).ConfigureAwait(false),
                 "sync-skill-install" => await SyncSkillInstallAsync(args[1..], cancellation.Token).ConfigureAwait(false),
-                "cli-version" => CliVersion(args[1..]),
+                "cli-version" => await CliVersionAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "build-file-app" => await BuildFileAppAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "validate-metadata" => await ValidateMetadataAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "verify-tooling-language" => await VerifyToolingLanguageAsync(args[1..], cancellation.Token).ConfigureAwait(false),
@@ -137,7 +137,8 @@ internal static class Program
         var prune = arguments.Flag("--prune");
         var package = new ContributorPackageOptions(repositoryRoot,
             Path.GetFullPath(arguments.Optional("--feed") ?? ContributorPackageOptions.DefaultFeed),
-            arguments.Optional("--official-source") ?? ContributorPackageOptions.NuGetOrg);
+            arguments.Optional("--official-source") ?? ContributorPackageOptions.NuGetOrg,
+            Version: arguments.Optional("--version"));
         var profileRoot = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var progress = CommandProgress(arguments, "sync-skill-install",
             Path.Combine(repositoryRoot, "skills"),
@@ -149,14 +150,24 @@ internal static class Program
             skills, verifyOnly, prune, Console.Error, cancellationToken, progress, package);
     }
 
-    /// <summary>Prints the intended release version of Codebelt.Agentic.Cli, the one version the skills pin.</summary>
-    private static int CliVersion(string[] args)
+    /// <summary>Prints the authoritative intended version of Codebelt.Agentic.Cli from explicit input, branch, PR head or release tag.</summary>
+    private static async Task<int> CliVersionAsync(string[] args, CancellationToken cancellationToken)
     {
         var arguments = new ArgumentReader(args);
         var repositoryRoot = arguments.RepositoryRoot();
+        var explicitVersion = arguments.Optional("--version");
         arguments.EnsureConsumed();
-        Console.Out.WriteLine(AgenticCliVersion.Read(repositoryRoot));
-        return 0;
+        try
+        {
+            var resolved = await AgenticCliVersion.ResolveAsync(repositoryRoot, explicitVersion, cancellationToken: cancellationToken).ConfigureAwait(false);
+            Console.Out.WriteLine(resolved.Version);
+            return 0;
+        }
+        catch (InvalidDataException exception)
+        {
+            Console.Error.WriteLine(exception.Message);
+            return 1;
+        }
     }
 
     private static async Task<int> BuildFileAppAsync(string[] args, CancellationToken cancellationToken)
@@ -246,9 +257,10 @@ internal static class Program
         var root = arguments.RepositoryRoot();
         var suite = arguments.Required("--suite");
         var reference = arguments.Optional("--ref");
+        var explicitVersion = arguments.Optional("--version");
         var progress = CommandProgress(arguments, "validate-repository");
         arguments.EnsureConsumed();
-        return RepositoryValidation.RunAsync(root, suite, reference, Console.Out, Console.Error, cancellationToken, progress);
+        return RepositoryValidation.RunAsync(root, suite, reference, Console.Out, Console.Error, cancellationToken, progress, explicitVersion);
     }
 
     private static async Task<int> CsrunIntegrationAsync(string[] args, CancellationToken cancellationToken)
@@ -356,6 +368,7 @@ internal static class Program
         var concurrency = Integer(arguments, "--concurrency", 16, 1, 128);
         var concurrencyExplicit = arguments.Optional("--concurrency") is not null;
         var collectResults = arguments.Optional("--collect-results");
+        var explicitVersion = arguments.Optional("--version");
         // Package outputs: the explicit output root, otherwise every skill's default .bot workspace, and a collected package.
         var outputDirectory = string.IsNullOrWhiteSpace(workingDirectory) ? Environment.CurrentDirectory : workingDirectory;
         var skillsRoot = Path.Combine(root, "skills");
@@ -392,6 +405,7 @@ internal static class Program
             Concurrency = concurrency,
             ConcurrencyExplicit = concurrencyExplicit,
             CollectResults = collectResults,
+            Version = explicitVersion,
         };
         var scope = collectResults is not null ? $"collect {collectResults}" : changed ? "changed skills" : skill ?? "unspecified";
         return ObserveAsync(progress, scope, "preparing evaluation packages",

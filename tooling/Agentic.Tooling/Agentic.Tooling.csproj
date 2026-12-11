@@ -11,6 +11,7 @@
     <Compile Include="../../src/Codebelt.Agentic.Cli/Execution/ExecutableResolver.cs" Link="Execution/ExecutableResolver.cs" />
     <Compile Include="../../src/Codebelt.Agentic.Cli/Execution/PrivateCacheDirectory.cs" Link="Execution/PrivateCacheDirectory.cs" />
     <Compile Include="../../src/Codebelt.Agentic.Cli/Execution/windows-owned-process.cs" Link="Execution/windows-owned-process.cs" />
+    <Compile Include="../../src/Codebelt.Agentic.Cli/Versioning/ReleaseVersionConvention.cs" Link="Versioning/ReleaseVersionConvention.cs" />
     <!-- Prepared eval packages compile these files themselves, so their source stays with the eval runners. -->
     <Compile Include="../eval-runners/eval-readiness.cs" Link="Readiness/eval-readiness.cs" />
     <Compile Include="../eval-runners/src/**/*.cs" Link="Evals/Package/%(RecursiveDir)%(Filename)%(Extension)" />

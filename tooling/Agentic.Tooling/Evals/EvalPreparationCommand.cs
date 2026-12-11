@@ -33,6 +33,7 @@ internal sealed record EvalPreparationOptions
     public int Concurrency { get; init; } = 16;
     public bool ConcurrencyExplicit { get; init; }
     public string? CollectResults { get; init; }
+    public string? Version { get; init; }
 
     /// <summary>The Anthropic skill-creator directory to package; when unset, SKILL_CREATOR_PATH and the local installs.</summary>
     public string? SkillCreatorPath { get; init; }
@@ -501,7 +502,7 @@ internal static partial class EvalPreparationCommand
         var inlineBudget = string.Equals(options.SkillExposure, "full-inline", StringComparison.OrdinalIgnoreCase) ? options.MaxInlineBytes : 0;
         var inventory = GetSkillFileInventory(skillDirectory, skillBody, inlineBudget);
         var skillHash = GetCandidateSkillHash(skillDirectory);
-        using var agenticCli = await PackAgenticCliAsync(repoRoot, skillDirectory, cancellationToken).ConfigureAwait(false);
+        using var agenticCli = await PackAgenticCliAsync(repoRoot, skillDirectory, options.Version, cancellationToken).ConfigureAwait(false);
 
         var generatedUtc = EvalPaths.FormatUtcTimestamp(DateTime.UtcNow);
         var manifestEvals = new List<JsonObject>();
@@ -1814,19 +1815,19 @@ internal static partial class EvalPreparationCommand
     /// Packs <c>Codebelt.Agentic.Cli</c> from this checkout when the candidate skill runs it, so the <c>with_skill</c> arm
     /// runs the tool under evaluation rather than a published one, whether or not that version was ever published.
     /// </summary>
-    private static async Task<AgenticCliPackage?> PackAgenticCliAsync(string repoRoot, string skillDirectory, CancellationToken cancellationToken)
+    private static async Task<AgenticCliPackage?> PackAgenticCliAsync(string repoRoot, string skillDirectory, string? explicitVersion, CancellationToken cancellationToken)
     {
-        var pinning = EnumerateSkillFiles(skillDirectory)
-            .Select(relative => (Path: $"skills/{Path.GetFileName(skillDirectory)}/{relative.Replace('\\', '/')}", Content: File.ReadAllText(Path.Combine(skillDirectory, relative))))
-            .Where(document => AgenticCliVersion.IsPinningDocument(document.Path) && AgenticCliVersion.FindPins(document.Content).Any())
-            .ToArray();
-        if (pinning.Length == 0)
+        var usesCli = EnumerateSkillFiles(skillDirectory)
+            .Select(relative => (Path: $"skills/{Path.GetFileName(skillDirectory)}/{relative.Replace('\\', '/')}", File: Path.Combine(skillDirectory, relative)))
+            .Where(entry => AgenticCliVersion.IsSkillDocument(entry.Path))
+            .Any(entry => AgenticCliVersion.UsesAgenticCli(File.ReadAllText(entry.File)));
+        if (!usesCli)
         {
             return null;
         }
 
-        // The version the candidate pins, packed from this checkout whether or not it was ever published.
-        var version = AgenticCliVersion.Resolve(pinning);
+        // The authoritative version of this checkout, packed whether or not it was ever published.
+        var version = (await AgenticCliVersion.ResolveAsync(repoRoot, explicitVersion, cancellationToken: cancellationToken).ConfigureAwait(false)).Version;
 
         var feed = Directory.CreateTempSubdirectory("agentic-eval-cli-").FullName;
         var log = new StringBuilder();

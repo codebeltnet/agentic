@@ -42,9 +42,9 @@ internal static partial class SkillInstallSync
                 return 1;
             }
 
-            // Installed skills are only as usable as the tool they run: make the pinned package runnable before any skill
-            // file changes, and leave every installation untouched when that fails.
-            if (package is not null && skills.Any(name => PinsAgenticCli(Path.Combine(skillsRoot, name))))
+            // Installed skills are only as usable as the tool they run: make the authoritative package runnable before
+            // any skill file changes, and leave every installation untouched when that fails.
+            if (package is not null && skills.Any(name => UsesAgenticCli(Path.Combine(skillsRoot, name))))
             {
                 activity = $"preparing {AgenticCliVersion.PackageId}";
                 var readiness = await ContributorPackage.EnsureAsync(package, verifyOnly, progress, cancellationToken).ConfigureAwait(false);
@@ -129,10 +129,10 @@ internal static partial class SkillInstallSync
         }
     }
 
-    private static bool PinsAgenticCli(string skill) =>
+    private static bool UsesAgenticCli(string skill) =>
         Directory.Exists(skill) && ReadFiles(skill)
-            .Where(relative => AgenticCliVersion.IsPinningDocument("skills/" + relative.Replace('\\', '/')))
-            .Any(relative => AgenticCliVersion.FindPins(File.ReadAllText(Path.Combine(skill, relative))).Any());
+            .Where(relative => AgenticCliVersion.IsSkillDocument("skills/" + relative.Replace('\\', '/')))
+            .Any(relative => AgenticCliVersion.UsesAgenticCli(File.ReadAllText(Path.Combine(skill, relative))));
 
     private static List<string> VerifyInstall(string source, string install, Dictionary<string, string> expected,
         bool verifyOnly, bool prune, CancellationToken cancellationToken)

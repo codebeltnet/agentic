@@ -3,15 +3,17 @@ using System.Text;
 using System.Text.Json;
 using Agentic.Tooling.Diagnostics;
 using Agentic.Tooling.Execution;
+using Agentic.Tooling.Versioning;
 
 namespace Agentic.Tooling.Packaging;
 
 /// <summary>Where the contributor-local lifecycle keeps, resolves and retires <c>Codebelt.Agentic.Cli</c>.</summary>
-/// <param name="RepositoryRoot">The Agentic checkout whose skills and sources define the intended package.</param>
+/// <param name="RepositoryRoot">The Agentic checkout whose Git authority and sources define the intended package.</param>
 /// <param name="Feed">The contributor-owned local folder feed that holds the interim package.</param>
 /// <param name="OfficialSource">The source that publishes official packages; nuget.org outside tests.</param>
 /// <param name="GlobalPackagesFolder">The NuGet global packages folder dnx runs from; resolved from NuGet when null.</param>
-internal sealed record ContributorPackageOptions(string RepositoryRoot, string Feed, string OfficialSource, string? GlobalPackagesFolder = null)
+/// <param name="Version">Optional explicit intended version when no authoritative branch or release tag exists.</param>
+internal sealed record ContributorPackageOptions(string RepositoryRoot, string Feed, string OfficialSource, string? GlobalPackagesFolder = null, string? Version = null)
 {
     public const string NuGetOrg = "https://api.nuget.org/v3/index.json";
 
@@ -27,14 +29,19 @@ internal sealed record ContributorPackageOptions(string RepositoryRoot, string F
 internal sealed record PackageReadiness(bool Ready, string Summary);
 
 /// <summary>
-/// Makes the version of <c>Codebelt.Agentic.Cli</c> that the skills pin runnable through <c>dnx</c> before skills are
-/// synchronized, and retires the contributor's interim build once the same version is officially published.
+/// Makes the authoritative version of <c>Codebelt.Agentic.Cli</c> runnable through <c>dnx</c> before skills are
+/// synchronized, and retires contributor interim builds once the same version is officially published.
 /// <list type="bullet">
+/// <item>The intended version comes from explicit <c>--version</c>, the checked-out <c>v&lt;version&gt;/&lt;topic&gt;</c>
+/// feature branch, <c>GITHUB_HEAD_REF</c>, or an exact <c>v&lt;version&gt;</c> release tag on <c>HEAD</c>; it is never
+/// guessed from the latest tag or read from skill files.</item>
 /// <item>An unpublished version is packed from the checkout into the contributor feed, stamped with a fingerprint of its
 /// sources (<c>--version</c> reports <c>&lt;version&gt;+local.&lt;fingerprint&gt;</c>), and acquired into the global packages folder
 /// from that feed alone. It is rebuilt only when the fingerprint that the cached package executes differs.</item>
 /// <item>A published version is first acquired and run from the official source alone, with empty caches. Only then are the
 /// interim package and a cached copy whose content hash differs from the official package removed.</item>
+/// <item>On untagged <c>main</c> or detached <c>HEAD</c> without <c>--version</c>, existing interim packages are reconciled
+/// against the official source and retired once published; no guessed development version is ever packed.</item>
 /// <item>NuGet never refreshes a cached version, so a replacement renames only <c>codebelt.agentic.cli/&lt;version&gt;</c>
 /// away, and restores it with the previous feed package when packing, acquisition or execution fails.</item>
 /// </list>
@@ -47,11 +54,43 @@ internal static class ContributorPackage
 
     public static async Task<PackageReadiness> EnsureAsync(ContributorPackageOptions options, bool verifyOnly, ProgressWriter progress, CancellationToken cancellationToken)
     {
-        var version = AgenticCliVersion.Read(options.RepositoryRoot);
-        var id = $"{AgenticCliVersion.PackageId} {version}";
+        var (resolved, missingReason) = await AgenticCliVersion.TryResolveAsync(options.RepositoryRoot, options.Version, cancellationToken: cancellationToken).ConfigureAwait(false);
         Directory.CreateDirectory(options.Feed);
         using var gate = await AcquireLockAsync(options.Feed, progress, cancellationToken).ConfigureAwait(false);
         var packages = options.GlobalPackagesFolder ?? await ResolveGlobalPackagesFolderAsync(cancellationToken).ConfigureAwait(false);
+
+        if (resolved is null)
+        {
+            return await ReconcileWithoutDevelopmentVersionAsync(options, packages, missingReason, verifyOnly, progress, cancellationToken).ConfigureAwait(false);
+        }
+
+        var version = resolved.Version;
+        var id = $"{AgenticCliVersion.PackageId} {version}";
+        progress.Progress($"{id}: resolved from {resolved.Detail}");
+
+        // Retire any published interim packages left behind from earlier branches so stale builds never linger in the feed.
+        if (!verifyOnly)
+        {
+            foreach (var stale in EnumerateFeedVersions(options.Feed).Where(candidate => !string.Equals(candidate, version, StringComparison.Ordinal)))
+            {
+                var staleOfficial = await ProbeOfficialAsync(options.OfficialSource, stale, cancellationToken).ConfigureAwait(false);
+                if (staleOfficial.Published)
+                {
+                    var staleInterim = Path.Combine(options.Feed, $"{AgenticCliVersion.PackageId}.{stale}.nupkg");
+                    var staleCached = Path.Combine(packages, LowerId, stale);
+                    var retired = await ReconcilePublishedAsync(options, stale, staleInterim, staleCached, packages, staleOfficial.ContentHash!, verifyOnly: false, progress, cancellationToken).ConfigureAwait(false);
+                    if (retired.Ready)
+                    {
+                        progress.Progress(retired.Summary);
+                    }
+                    else
+                    {
+                        progress.Warning(retired.Summary);
+                    }
+                }
+            }
+        }
+
         var interim = Path.Combine(options.Feed, $"{AgenticCliVersion.PackageId}.{version}.nupkg");
         var cached = Path.Combine(packages, LowerId, version);
 
@@ -96,6 +135,77 @@ internal static class ContributorPackage
         }
 
         return readiness;
+    }
+
+    private static async Task<PackageReadiness> ReconcileWithoutDevelopmentVersionAsync(ContributorPackageOptions options, string packages,
+        string missingReason, bool verifyOnly, ProgressWriter progress, CancellationToken cancellationToken)
+    {
+        var retiredVersions = new List<string>();
+        var remainingInterim = new List<string>();
+        foreach (var candidate in EnumerateFeedVersions(options.Feed))
+        {
+            var id = $"{AgenticCliVersion.PackageId} {candidate}";
+            progress.Progress($"{id}: reconciling interim package against {options.OfficialSource}");
+            var official = await ProbeOfficialAsync(options.OfficialSource, candidate, cancellationToken).ConfigureAwait(false);
+            if (official.Published)
+            {
+                var interim = Path.Combine(options.Feed, $"{AgenticCliVersion.PackageId}.{candidate}.nupkg");
+                var cached = Path.Combine(packages, LowerId, candidate);
+                var result = await ReconcilePublishedAsync(options, candidate, interim, cached, packages, official.ContentHash!, verifyOnly, progress, cancellationToken).ConfigureAwait(false);
+                if (!result.Ready)
+                {
+                    return result;
+                }
+
+                retiredVersions.Add(candidate);
+            }
+            else
+            {
+                remainingInterim.Add(candidate);
+            }
+        }
+
+        if (remainingInterim.Count > 0)
+        {
+            return new PackageReadiness(false,
+                $"{AgenticCliVersion.FormatMissingAuthority(missingReason)} Unpublished interim package(s) remain in {options.Feed}: {string.Join(", ", remainingInterim)}.");
+        }
+
+        var running = await RunAsync([options.OfficialSource], packages, version: null, cancellationToken).ConfigureAwait(false);
+        if (running is not null && ReleaseVersionConvention.TryParseVersion(running, out var stable) && !running.Contains(LocalMarker, StringComparison.Ordinal))
+        {
+            var prefix = retiredVersions.Count > 0
+                ? $"Retired interim package(s) ({string.Join(", ", retiredVersions)}); "
+                : string.Empty;
+            return new PackageReadiness(true, $"{prefix}{AgenticCliVersion.PackageId} {stable} runs from the official source (no branch or tag development version active).");
+        }
+
+        return new PackageReadiness(false,
+            $"{AgenticCliVersion.FormatMissingAuthority(missingReason)} No published {AgenticCliVersion.PackageId} package is runnable from {options.OfficialSource}.");
+    }
+
+    private static IReadOnlyList<string> EnumerateFeedVersions(string feed)
+    {
+        var prefix = AgenticCliVersion.PackageId + ".";
+        const string suffix = ".nupkg";
+        var versions = new List<string>();
+        foreach (var file in Directory.EnumerateFiles(feed, $"{prefix}*{suffix}", SearchOption.TopDirectoryOnly))
+        {
+            var name = Path.GetFileName(file);
+            if (name.Length <= prefix.Length + suffix.Length)
+            {
+                continue;
+            }
+
+            var rawVersion = name[prefix.Length..^suffix.Length];
+            if (ReleaseVersionConvention.TryParseVersion(rawVersion, out var parsed) && string.Equals(rawVersion, parsed, StringComparison.Ordinal))
+            {
+                versions.Add(parsed);
+            }
+        }
+
+        versions.Sort(StringComparer.Ordinal);
+        return versions;
     }
 
     /// <summary>
@@ -256,14 +366,14 @@ internal static class ContributorPackage
         }
     }
 
-    /// <summary>Runs <c>dotnet dnx &lt;id&gt;@&lt;version&gt; --yes -- --version</c> with only <paramref name="sources"/>; returns its first stdout line.</summary>
-    private static async Task<string?> RunAsync(IReadOnlyList<string> sources, string packages, string version, CancellationToken cancellationToken)
+    /// <summary>Runs <c>dotnet dnx &lt;id&gt;[@&lt;version&gt;] --yes -- --version</c> with only <paramref name="sources"/>; returns its first stdout line.</summary>
+    private static async Task<string?> RunAsync(IReadOnlyList<string> sources, string packages, string? version, CancellationToken cancellationToken)
     {
         var (exit, output) = await DnxAsync(sources, packages, version, httpCache: null, cancellationToken).ConfigureAwait(false);
         return exit == 0 ? output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() : null;
     }
 
-    private static async Task<(int? Exit, string Output)> DnxAsync(IReadOnlyList<string> sources, string packages, string version, string? httpCache, CancellationToken cancellationToken)
+    private static async Task<(int? Exit, string Output)> DnxAsync(IReadOnlyList<string> sources, string packages, string? version, string? httpCache, CancellationToken cancellationToken)
     {
         // A consumer directory of its own: no repository nuget.config or global.json applies, so dotnet selects the
         // newest SDK and NuGet sees exactly these sources.
@@ -273,9 +383,10 @@ internal static class ContributorPackage
             var entries = string.Concat(sources.Select((source, index) => $"<add key=\"source{index}\" value=\"{System.Security.SecurityElement.Escape(source)}\" />"));
             await File.WriteAllTextAsync(Path.Combine(consumer.FullName, "nuget.config"),
                 $"<configuration><packageSources><clear />{entries}</packageSources></configuration>", cancellationToken).ConfigureAwait(false);
+            var package = version is null ? AgenticCliVersion.PackageId : $"{AgenticCliVersion.PackageId}@{version}";
             var output = new StringBuilder();
             var outcome = await ChildProcess.RunAsync(
-                new ChildProcessRequest("dotnet", ["dnx", $"{AgenticCliVersion.PackageId}@{version}", "--yes", "--", "--version"], consumer.FullName,
+                new ChildProcessRequest("dotnet", ["dnx", package, "--yes", "--", "--version"], consumer.FullName,
                     DotnetEnvironment(packages, httpCache), DnxTimeout),
                 (line, _) => { lock (output) { output.AppendLine(line); } }, onStarted: null, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();

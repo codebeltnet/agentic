@@ -277,7 +277,7 @@ internal static partial class SkillContractsValidation
         TextWriter diagnostics,
         CancellationToken cancellationToken)
     {
-        var cli = AgenticCliVersion.Command(await AgenticCliVersion.ReadAsync(source, cancellationToken).ConfigureAwait(false));
+        const string cli = AgenticCliVersion.CommandPrefix;
         var skill = await source.ReadTextAsync("skills/git-remote-release/SKILL.md", cancellationToken).ConfigureAwait(false);
         RepoSourceReader.RequireContains("git-remote-release/SKILL.md", skill, "Do not put temporary evidence or draft release notes in the current repository, including ignored repository-local folders.");
         RepoSourceReader.RequireNotContains("git-remote-release/SKILL.md", skill, "or the repository's ignored `.bot/` directory");
@@ -298,7 +298,7 @@ internal static partial class SkillContractsValidation
 
     private static async Task ValidateDotnetNuGetUpdateSkillAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
-        var cli = AgenticCliVersion.Command(await AgenticCliVersion.ReadAsync(source, cancellationToken).ConfigureAwait(false));
+        const string cli = AgenticCliVersion.CommandPrefix;
         var skill = await source.ReadTextAsync("skills/dotnet-nuget-update/SKILL.md", cancellationToken).ConfigureAwait(false);
         RepoSourceReader.RequireContains("dotnet-nuget-update/SKILL.md", skill, $"{cli} nuget-update audit \"<repo-root>\"");
         RepoSourceReader.RequireNotContains("dotnet-nuget-update/SKILL.md", skill, ".ps1");
@@ -444,7 +444,7 @@ internal static partial class SkillContractsValidation
     // The command line itself is covered by RemoteTestingCommandLineTest in the Tooling suite.
     private static async Task ValidateDotnetRemoteTestingAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
-        var cli = AgenticCliVersion.Command(await AgenticCliVersion.ReadAsync(source, cancellationToken).ConfigureAwait(false));
+        const string cli = AgenticCliVersion.CommandPrefix;
         const string root = "skills/dotnet-remote-testing";
         foreach (var relative in new[] { "evals/evals.json", "references/testenvironments-json.md", "references/release-discovery.md", "references/docker-execution.md" })
         {
@@ -493,7 +493,7 @@ internal static partial class SkillContractsValidation
     // The command line itself is covered by SegregatedAssetsCommandLineTest in the Tooling suite.
     private static async Task ValidateDotnetSegregatedAssetsAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
-        var cli = AgenticCliVersion.Command(await AgenticCliVersion.ReadAsync(source, cancellationToken).ConfigureAwait(false));
+        const string cli = AgenticCliVersion.CommandPrefix;
         const string root = "skills/dotnet-segregated-assets";
         foreach (var relative in new[]
         {
@@ -629,7 +629,7 @@ internal static partial class SkillContractsValidation
 
     private static async Task ValidateDotnetBenchmarkContractAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
-        var cli = AgenticCliVersion.Command(await AgenticCliVersion.ReadAsync(source, cancellationToken).ConfigureAwait(false));
+        const string cli = AgenticCliVersion.CommandPrefix;
         var skill = await source.ReadTextAsync("skills/dotnet-benchmark/SKILL.md", cancellationToken).ConfigureAwait(false);
         var forms = await source.ReadTextAsync("skills/dotnet-benchmark/FORMS.md", cancellationToken).ConfigureAwait(false);
         var candidateSelection = await source.ReadTextAsync("skills/dotnet-benchmark/references/candidate-selection.md", cancellationToken).ConfigureAwait(false);

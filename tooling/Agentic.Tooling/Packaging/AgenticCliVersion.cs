@@ -1,72 +1,226 @@
-using System.Text.RegularExpressions;
-using Agentic.Tooling.Validation;
+using System.Text;
+using Agentic.Tooling.Execution;
+using Agentic.Tooling.Versioning;
 
 namespace Agentic.Tooling.Packaging;
 
+/// <summary>How the intended <c>Codebelt.Agentic.Cli</c> version was established.</summary>
+internal enum VersionAuthoritySource
+{
+    Explicit,
+    FeatureBranch,
+    PullRequestHeadBranch,
+    ReleaseTag,
+}
+
+/// <summary>An authoritative <c>Codebelt.Agentic.Cli</c> version and the Git or explicit source that established it.</summary>
+internal sealed record ResolvedVersion(string Version, VersionAuthoritySource Source, string Detail);
+
 /// <summary>
-/// The intended release version of <c>Codebelt.Agentic.Cli</c>: the one version every skill pins as
-/// <c>dnx Codebelt.Agentic.Cli@&lt;version&gt;</c>. It is the single declaration of that version. Development packs it with
-/// <c>-p:MinVerVersionOverride=&lt;version&gt;</c>, the release tag must name it, and the Templates suite rejects mixed pins.
+/// Resolves the authoritative intended version of <c>Codebelt.Agentic.Cli</c> from explicit input, the Codebelt
+/// version-prefixed feature branch convention (<c>v&lt;version&gt;/&lt;topic&gt;</c>), the pull request head branch
+/// (<c>GITHUB_HEAD_REF</c>), or an exact <c>v&lt;version&gt;</c> release tag on <c>HEAD</c> (matching MinVer).
+/// Never guesses the next version from the latest tag and never derives the version by scanning skill files.
 /// </summary>
-internal static partial class AgenticCliVersion
+internal static class AgenticCliVersion
 {
     public const string PackageId = "Codebelt.Agentic.Cli";
 
     public const string Project = "src/Codebelt.Agentic.Cli/Codebelt.Agentic.Cli.csproj";
 
-    /// <summary>The skill files that may pin the tool: Markdown, JSON and C# under <c>skills/</c>.</summary>
-    public static bool IsPinningDocument(string relativePath) =>
+    /// <summary>The documented versionless invocation prefix: <c>dnx Codebelt.Agentic.Cli --yes --</c>.</summary>
+    public const string CommandPrefix = $"dnx {PackageId} --yes --";
+
+    /// <summary>Skill documents (Markdown, JSON and C# under <c>skills/</c>) that may invoke the CLI tool.</summary>
+    public static bool IsSkillDocument(string relativePath) =>
         relativePath.StartsWith("skills/", StringComparison.Ordinal) &&
         (relativePath.EndsWith(".md", StringComparison.Ordinal) || relativePath.EndsWith(".json", StringComparison.Ordinal) || relativePath.EndsWith(".cs", StringComparison.Ordinal));
 
-    /// <summary>The distinct versions <paramref name="content"/> pins.</summary>
-    public static IEnumerable<string> FindPins(string content) => Pin().Matches(content).Select(match => match.Groups[1].Value);
+    /// <summary>Whether <paramref name="content"/> invokes or names <c>Codebelt.Agentic.Cli</c>.</summary>
+    public static bool UsesAgenticCli(string content) =>
+        content.Contains(PackageId, StringComparison.Ordinal);
 
-    /// <summary>Returns the single version that <paramref name="documents"/> pin, or fails naming every version found.</summary>
-    public static string Resolve(IEnumerable<(string Path, string Content)> documents)
+    /// <summary>
+    /// Resolves the authoritative version from explicit inputs and Git metadata without invoking external processes.
+    /// Throws <see cref="ArgumentException"/> when <paramref name="explicitVersion"/> is supplied but not a valid SemVer.
+    /// </summary>
+    public static bool TryResolveFromContext(
+        string? explicitVersion,
+        string? symbolicHead,
+        string? pullRequestHeadRef,
+        IReadOnlyList<string> headTags,
+        string? refType,
+        string? refName,
+        out ResolvedVersion? resolved,
+        out string reason)
     {
-        var versions = documents.SelectMany(document => FindPins(document.Content).Select(version => (version, document.Path)))
-            .GroupBy(pin => pin.version, StringComparer.Ordinal)
-            .ToArray();
-        return versions switch
+        if (!string.IsNullOrWhiteSpace(explicitVersion))
         {
-            [var single] => single.Key,
-            [] => throw new InvalidDataException($"No skill pins {PackageId}@<version>, so the intended release version is unknown."),
-            _ => throw new InvalidDataException($"Skills must pin one {PackageId} version, the intended release version; found " +
-                string.Join("; ", versions.Select(group => $"{group.Key} in {string.Join(", ", group.Select(pin => pin.Path).Distinct(StringComparer.Ordinal).Take(3))}"))),
-        };
-    }
+            if (!ReleaseVersionConvention.TryParseVersion(explicitVersion, out var parsed))
+            {
+                throw new ArgumentException($"Invalid version '{explicitVersion.Trim()}'. Expected a semantic version such as 0.15.0.");
+            }
 
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<RepoSourceReader, Task<string>> Versions = new();
-
-    /// <summary>Reads the intended release version from the tracked skills of <paramref name="source"/>, once per reader.</summary>
-    public static Task<string> ReadAsync(RepoSourceReader source, CancellationToken cancellationToken) =>
-        Versions.GetValue(source, reader => ReadCoreAsync(reader, cancellationToken));
-
-    /// <summary>The documented invocation prefix for <paramref name="version"/>: <c>dnx Codebelt.Agentic.Cli@&lt;version&gt; --yes --</c>.</summary>
-    public static string Command(string version) => $"dnx {PackageId}@{version} --yes --";
-
-    private static async Task<string> ReadCoreAsync(RepoSourceReader source, CancellationToken cancellationToken)
-    {
-        var documents = new List<(string, string)>();
-        foreach (var path in (await source.ListTrackedPathsAsync(cancellationToken).ConfigureAwait(false)).Where(IsPinningDocument))
-        {
-            documents.Add((path, await source.ReadTextAsync(path, cancellationToken).ConfigureAwait(false)));
+            resolved = new ResolvedVersion(parsed, VersionAuthoritySource.Explicit, $"explicit version '{explicitVersion.Trim()}'");
+            reason = string.Empty;
+            return true;
         }
 
-        return Resolve(documents);
+        var trimmedHead = string.IsNullOrWhiteSpace(symbolicHead) ? null : symbolicHead.Trim();
+        if (trimmedHead is not null && ReleaseVersionConvention.TryParseBranchVersion(trimmedHead, out var branchVersion, requireVPrefix: true))
+        {
+            resolved = new ResolvedVersion(branchVersion, VersionAuthoritySource.FeatureBranch, $"branch '{ShortBranch(trimmedHead)}'");
+            reason = string.Empty;
+            return true;
+        }
+
+        var trimmedPrHead = string.IsNullOrWhiteSpace(pullRequestHeadRef) ? null : pullRequestHeadRef.Trim();
+        if (trimmedPrHead is not null)
+        {
+            if (ReleaseVersionConvention.TryParseBranchVersion(trimmedPrHead, out var prVersion, requireVPrefix: true))
+            {
+                resolved = new ResolvedVersion(prVersion, VersionAuthoritySource.PullRequestHeadBranch, $"PR head branch '{trimmedPrHead}'");
+                reason = string.Empty;
+                return true;
+            }
+
+            resolved = null;
+            reason = $"PR head branch '{trimmedPrHead}' does not follow the v<version>/<topic> convention";
+            return false;
+        }
+
+        var matchingTags = new List<(string Tag, string Version)>();
+        foreach (var tag in headTags)
+        {
+            if (ReleaseVersionConvention.TryParseTagVersion(tag, out var tagVersion, requireVPrefix: true))
+            {
+                matchingTags.Add((tag.Trim(), tagVersion));
+            }
+        }
+
+        if (string.Equals(refType?.Trim(), "tag", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(refName))
+        {
+            var expectedTag = refName.Trim();
+            var matched = matchingTags.FirstOrDefault(entry => string.Equals(entry.Tag, expectedTag, StringComparison.Ordinal));
+            if (matched.Tag is not null)
+            {
+                resolved = new ResolvedVersion(matched.Version, VersionAuthoritySource.ReleaseTag, $"release tag '{matched.Tag}'");
+                reason = string.Empty;
+                return true;
+            }
+
+            resolved = null;
+            reason = $"release ref tag '{expectedTag}' is not an exact v<version> tag pointing to HEAD";
+            return false;
+        }
+
+        var distinctTagVersions = matchingTags
+            .GroupBy(entry => entry.Version, StringComparer.Ordinal)
+            .ToArray();
+        if (distinctTagVersions.Length == 1)
+        {
+            var tag = distinctTagVersions[0].First();
+            resolved = new ResolvedVersion(tag.Version, VersionAuthoritySource.ReleaseTag, $"release tag '{tag.Tag}'");
+            reason = string.Empty;
+            return true;
+        }
+
+        if (distinctTagVersions.Length > 1)
+        {
+            resolved = null;
+            reason = $"HEAD carries multiple release tags ({string.Join(", ", matchingTags.Select(entry => entry.Tag).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))})";
+            return false;
+        }
+
+        resolved = null;
+        reason = trimmedHead is not null
+            ? $"checked-out branch '{ShortBranch(trimmedHead)}' has no v<version> prefix and HEAD has no exact v<version> release tag"
+            : "detached HEAD has no exact v<version> release tag and GITHUB_HEAD_REF is not set";
+        return false;
     }
 
-    /// <summary>Reads the intended release version from the skills in the working tree at <paramref name="repositoryRoot"/>.</summary>
-    public static string Read(string repositoryRoot)
+    public static async Task<(ResolvedVersion? Resolved, string Reason)> TryResolveAsync(
+        string repositoryRoot,
+        string? explicitVersion = null,
+        Func<string, string?>? getEnvironmentVariable = null,
+        CancellationToken cancellationToken = default)
     {
-        var skills = Path.Combine(repositoryRoot, "skills");
-        return Resolve(Directory.EnumerateFiles(skills, "*", SearchOption.AllDirectories)
-            .Select(file => (Path: Path.GetRelativePath(repositoryRoot, file).Replace('\\', '/'), File: file))
-            .Where(entry => IsPinningDocument(entry.Path) && !entry.Path.Split('/').Any(part => part is "bin" or "obj"))
-            .Select(entry => (entry.Path, File.ReadAllText(entry.File))));
+        if (!string.IsNullOrWhiteSpace(explicitVersion))
+        {
+            TryResolveFromContext(explicitVersion, null, null, [], null, null, out var direct, out var directReason);
+            return (direct, directReason);
+        }
+
+        var env = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
+        var inside = await RunGitAsync(repositoryRoot, ["rev-parse", "--is-inside-work-tree"], cancellationToken).ConfigureAwait(false);
+        if (inside.ExitCode != 0 || inside.Lines.FirstOrDefault() != "true")
+        {
+            var prOnly = env("GITHUB_HEAD_REF");
+            if (!string.IsNullOrWhiteSpace(prOnly) &&
+                TryResolveFromContext(null, null, prOnly, [], env("GITHUB_REF_TYPE"), env("GITHUB_REF_NAME"), out var fromEnv, out var envReason))
+            {
+                return (fromEnv, envReason);
+            }
+
+            return (null, $"'{Path.GetFullPath(repositoryRoot)}' is not inside a Git worktree");
+        }
+
+        var head = await RunGitAsync(repositoryRoot, ["symbolic-ref", "--quiet", "HEAD"], cancellationToken).ConfigureAwait(false);
+        var symbolicHead = head.ExitCode == 0 ? head.Lines.FirstOrDefault() : null;
+        var tags = await RunGitAsync(repositoryRoot, ["tag", "--points-at", "HEAD"], cancellationToken).ConfigureAwait(false);
+        var headTags = tags.ExitCode == 0 ? tags.Lines : [];
+
+        TryResolveFromContext(
+            explicitVersion: null,
+            symbolicHead: symbolicHead,
+            pullRequestHeadRef: env("GITHUB_HEAD_REF"),
+            headTags: headTags,
+            refType: env("GITHUB_REF_TYPE"),
+            refName: env("GITHUB_REF_NAME"),
+            out var resolved,
+            out var reason);
+        return (resolved, reason);
     }
 
-    [GeneratedRegex(@"Codebelt\.Agentic\.Cli@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)", RegexOptions.CultureInvariant)]
-    private static partial Regex Pin();
+    public static async Task<ResolvedVersion> ResolveAsync(
+        string repositoryRoot,
+        string? explicitVersion = null,
+        Func<string, string?>? getEnvironmentVariable = null,
+        CancellationToken cancellationToken = default)
+    {
+        var (resolved, reason) = await TryResolveAsync(repositoryRoot, explicitVersion, getEnvironmentVariable, cancellationToken).ConfigureAwait(false);
+        return resolved ?? throw new InvalidDataException(FormatMissingAuthority(reason));
+    }
+
+    public static string Read(string repositoryRoot, string? explicitVersion = null, Func<string, string?>? getEnvironmentVariable = null) =>
+        ResolveAsync(repositoryRoot, explicitVersion, getEnvironmentVariable).GetAwaiter().GetResult().Version;
+
+    public static string FormatMissingAuthority(string reason) =>
+        $"Cannot determine the intended {PackageId} version: {reason}. Check out a version-prefixed feature branch (for example v0.15.0/<topic>), check out an exact v<version> release tag, or pass --version <version> explicitly. The version is never guessed from the latest tag or read from skill files.";
+
+    private static string ShortBranch(string symbolicRef) =>
+        symbolicRef.StartsWith("refs/heads/", StringComparison.Ordinal) ? symbolicRef["refs/heads/".Length..] : symbolicRef;
+
+    private static async Task<(int? ExitCode, string[] Lines)> RunGitAsync(string repositoryRoot, string[] arguments, CancellationToken cancellationToken)
+    {
+        var output = new StringBuilder();
+        var outcome = await ChildProcess.RunAsync(
+            new ChildProcessRequest("git", arguments, repositoryRoot, Timeout: TimeSpan.FromSeconds(15)),
+            (line, isStderr) =>
+            {
+                if (!isStderr)
+                {
+                    lock (output)
+                    {
+                        output.AppendLine(line);
+                    }
+                }
+            },
+            onStarted: null,
+            cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var lines = output.ToString()
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return (outcome.TimedOut ? null : outcome.ExitCode, lines);
+    }
 }

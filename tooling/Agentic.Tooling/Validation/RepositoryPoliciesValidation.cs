@@ -232,37 +232,53 @@ internal static partial class RepositoryPoliciesValidation
     }
 
     /// <summary>
-    /// Returns every reference to the skills' .NET tool that is not exactly
-    /// <c>dnx Codebelt.Agentic.Cli@&lt;version&gt; --yes -- </c>, where the version is the intended release version that the skills pin.
-    /// A skill therefore never names a package version that was not built with it, the <c>--</c> separator keeps
-    /// capability options such as <c>--version</c> or <c>--source</c> from being taken by <c>dnx</c> itself, and the
-    /// <c>dnx</c> command, unlike <c>dotnet dnx</c>, is not stopped by a consumer <c>global.json</c> that pins an SDK
-    /// older than 10 (from the 10.0.400 SDK on, it selects the newest installed SDK). C#
-    /// sources compose the command themselves and only need to name <c>"Codebelt.Agentic.Cli@&lt;version&gt;"</c> exactly.
+    /// Returns every reference to the skills' .NET tool that either hardcodes a concrete package version
+    /// (<c>Codebelt.Agentic.Cli@&lt;digit&gt;...</c>) or invokes <c>dnx Codebelt.Agentic.Cli</c> in any form other than
+    /// <c>dnx Codebelt.Agentic.Cli --yes -- </c>. The <c>--</c> separator keeps capability options such as
+    /// <c>--version</c> or <c>--source</c> from being taken by <c>dnx</c> itself, and the <c>dnx</c> command, unlike
+    /// <c>dotnet dnx</c>, is not stopped by a consumer <c>global.json</c> that pins an SDK older than 10 (from the
+    /// 10.0.400 SDK on, it selects the newest installed SDK). C# sources compose the command themselves and must not
+    /// hardcode <c>Codebelt.Agentic.Cli@&lt;version&gt;</c>. Abstract placeholders such as <c>@&lt;version&gt;</c> in
+    /// repository documentation outside <c>skills/</c> are allowed.
     /// </summary>
-    public static IReadOnlyList<string> FindMisalignedToolReferences(string version, IEnumerable<(string Path, string Content)> documents)
+    public static IReadOnlyList<string> FindMisalignedToolReferences(IEnumerable<(string Path, string Content)> documents)
     {
-        const string package = "Codebelt.Agentic.Cli@";
-        var expected = $"dnx {package}{version} --yes -- ";
-        var pinned = $"{package}{version}\"";
+        const string package = Packaging.AgenticCliVersion.PackageId;
+        const string expected = $"{Packaging.AgenticCliVersion.CommandPrefix} ";
         var misaligned = new List<string>();
         foreach (var (path, content) in documents)
         {
             var code = path.EndsWith(".cs", StringComparison.Ordinal);
+            var inSkills = path.StartsWith("skills/", StringComparison.Ordinal);
             for (var index = content.IndexOf(package, StringComparison.Ordinal); index >= 0; index = content.IndexOf(package, index + package.Length, StringComparison.Ordinal))
             {
-                // A placeholder such as @<version> describes the form; only a concrete version pins a package.
-                var versionStart = index + package.Length;
-                if (versionStart >= content.Length || !char.IsAsciiDigit(content[versionStart]))
+                var after = index + package.Length;
+                if (after < content.Length && content[after] == '@')
+                {
+                    var versionStart = after + 1;
+                    var hasConcreteVersion = versionStart < content.Length && char.IsAsciiDigit(content[versionStart]);
+                    if (hasConcreteVersion || inSkills)
+                    {
+                        var line = content.AsSpan(0, index).Count('\n') + 1;
+                        misaligned.Add($"{path}:{line}");
+                    }
+
+                    continue;
+                }
+
+                if (code)
                 {
                     continue;
                 }
 
-                var start = index - "dnx ".Length;
-                var aligned = code
-                    ? string.CompareOrdinal(content, index, pinned, 0, pinned.Length) == 0
-                    : start >= 0 && string.CompareOrdinal(content, start, expected, 0, expected.Length) == 0
-                        && !content.AsSpan(0, start).EndsWith("dotnet ", StringComparison.Ordinal);
+                var dnxStart = index - "dnx ".Length;
+                if (dnxStart < 0 || string.CompareOrdinal(content, dnxStart, "dnx ", 0, "dnx ".Length) != 0)
+                {
+                    continue;
+                }
+
+                var aligned = string.CompareOrdinal(content, dnxStart, expected, 0, expected.Length) == 0
+                    && !content.AsSpan(0, dnxStart).EndsWith("dotnet ", StringComparison.Ordinal);
                 if (!aligned)
                 {
                     var line = content.AsSpan(0, index).Count('\n') + 1;
@@ -276,19 +292,17 @@ internal static partial class RepositoryPoliciesValidation
 
     public static async Task ValidateAgenticCliReferencesAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
-        // One intended release version: the skills may pin only one, and every other document must name that one.
-        var version = await Packaging.AgenticCliVersion.ReadAsync(source, cancellationToken).ConfigureAwait(false);
         var documents = new List<(string, string)>();
         foreach (var path in (await source.ListTrackedPathsAsync(cancellationToken).ConfigureAwait(false))
-            .Where(path => path is "README.md" or "AGENTS.md" or "CONTRIBUTING.md" || (path.StartsWith("skills/", StringComparison.Ordinal) && (path.EndsWith(".md", StringComparison.Ordinal) || path.EndsWith(".json", StringComparison.Ordinal) || path.EndsWith(".cs", StringComparison.Ordinal)))))
+            .Where(path => path is "README.md" or "AGENTS.md" or "CONTRIBUTING.md" || Packaging.AgenticCliVersion.IsSkillDocument(path)))
         {
             documents.Add((path, await source.ReadTextAsync(path, cancellationToken).ConfigureAwait(false)));
         }
 
-        var misaligned = FindMisalignedToolReferences(version, documents);
+        var misaligned = FindMisalignedToolReferences(documents);
         if (misaligned.Count > 0)
         {
-            throw new InvalidDataException($"Skill tool references must read 'dnx Codebelt.Agentic.Cli@{version} --yes -- <capability>' (C#: \"Codebelt.Agentic.Cli@{version}\"): {string.Join(", ", misaligned)}");
+            throw new InvalidDataException($"Skill tool references must read '{Packaging.AgenticCliVersion.CommandPrefix} <capability>' without hardcoded version pins (C#: \"{Packaging.AgenticCliVersion.PackageId}\"): {string.Join(", ", misaligned)}");
         }
     }
 

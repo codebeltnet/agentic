@@ -120,7 +120,7 @@ internal static partial class ScaffoldTemplatesValidation
 
     private static async Task ValidateAppSkillAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
-        var cli = AgenticCliVersion.Command(await AgenticCliVersion.ReadAsync(source, cancellationToken).ConfigureAwait(false));
+        const string cli = AgenticCliVersion.CommandPrefix;
         var skill = await source.ReadTextAsync("skills/dotnet-new-app-slnx/SKILL.md", cancellationToken).ConfigureAwait(false);
         foreach (var needle in new[]
         {
@@ -377,7 +377,7 @@ internal static partial class ScaffoldTemplatesValidation
 
     private static async Task ValidateAppReferenceGuideAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
-        var cli = AgenticCliVersion.Command(await AgenticCliVersion.ReadAsync(source, cancellationToken).ConfigureAwait(false));
+        const string cli = AgenticCliVersion.CommandPrefix;
         var guide = await source.ReadTextAsync("skills/dotnet-new-app-slnx/references/app.md", cancellationToken).ConfigureAwait(false);
         RepoSourceReader.RequireNotContains("dotnet-new-app-slnx/references/app.md", guide, "{NS}");
         RepoSourceReader.RequireNotContains("dotnet-new-app-slnx/references/app.md", guide, "{REPO_SLUG}/");
@@ -737,7 +737,7 @@ internal static partial class ScaffoldTemplatesValidation
 
     private static async Task ValidateLibrarySkillAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
-        var cli = AgenticCliVersion.Command(await AgenticCliVersion.ReadAsync(source, cancellationToken).ConfigureAwait(false));
+        const string cli = AgenticCliVersion.CommandPrefix;
         var skill = await source.ReadTextAsync("skills/dotnet-new-lib-slnx/SKILL.md", cancellationToken).ConfigureAwait(false);
         foreach (var needle in new[]
         {
