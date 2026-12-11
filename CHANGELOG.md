@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.15.0] - 2026-12-14
 
 > [!WARNING]
 > Skills that run tools now run the `Codebelt.Agentic.Cli` NuGet package through `dnx` (.NET 10 SDK or newer) and download it on first use. The .NET 10 SDK resolves the package against its sources on every run, so these skills work offline only with .NET SDK 11 or newer once the package is acquired, and it can fail concurrent first runs of a version with a file-in-use error; run the first one alone, after which concurrent runs succeed. In a repository whose `global.json` pins an SDK older than .NET 10, `dnx` runs only when the newest installed SDK is 10.0.400 or later. Git Bash on Windows finds `dnx` only as `dnx.cmd`.
