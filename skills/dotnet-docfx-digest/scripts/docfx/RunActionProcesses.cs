@@ -483,9 +483,9 @@ internal static class RunActionEvidenceCache
 
 /// <summary>
 /// The dotnet-csrun <c>sample-tools</c> capability of the skills' .NET tool, run as a process through
-/// <c>dotnet dnx</c> at the exact package version this skill was released with. It runs from the temporary directory, not
-/// the repository, so a <c>global.json</c> that pins an SDK older than 10 cannot stop the SDK from finding <c>dnx</c>; every
-/// argument it passes is an absolute path.
+/// <c>dotnet dnx</c>. It runs from a private user-owned directory outside both the repository and the shared temporary
+/// directory, so neither a repository <c>global.json</c> nor a world-writable <c>/tmp/nuget.config</c> can interfere
+/// with SDK selection or NuGet package acquisition; every argument it passes is an absolute path.
 /// </summary>
 internal sealed class RunActionSampleTools(
     string? prebuiltAssembly,
@@ -540,9 +540,27 @@ internal sealed class RunActionSampleTools(
         ? ["dnx", AgenticCliPackage, "--yes", "--", "sample-tools", .. arguments]
         : [prebuiltAssembly, "sample-tools", .. arguments];
 
+    /// <summary>
+    /// Resolves a private, user-owned working directory outside the shared temporary directory for <c>dotnet dnx</c>,
+    /// so neither a repository <c>global.json</c> nor a world-writable <c>/tmp/nuget.config</c> can affect package
+    /// acquisition. Returns <see langword="null"/> when running a prebuilt assembly directly.
+    /// </summary>
+    internal string? ResolveWorkingDirectory()
+    {
+        if (prebuiltAssembly is not null)
+        {
+            return null;
+        }
+
+        var cacheRoot = RunActionEvidenceCache.GetPrivateCacheDirectory(ensureCreated: true)
+            ?? throw new InvalidOperationException("Cannot establish a private working directory for dotnet dnx outside the shared temporary directory.");
+        var dnxDirectory = Path.Combine(cacheRoot, "dnx");
+        return PrivateCacheDirectory.EnsurePrivateDirectoryAsync(dnxDirectory, "sample-tools dnx working directory", cancellationToken).GetAwaiter().GetResult();
+    }
+
     private string Invoke(IReadOnlyList<string> arguments)
     {
-        var result = RunActionProcesses.Run("dotnet", BuildCommand(arguments), prebuiltAssembly is null ? Path.GetTempPath() : null, TimeSpan.FromMinutes(5), environment, cancellationToken);
+        var result = RunActionProcesses.Run("dotnet", BuildCommand(arguments), ResolveWorkingDirectory(), TimeSpan.FromMinutes(5), environment, cancellationToken);
         if (result.Cancelled)
         {
             throw new OperationCanceledException(cancellationToken);

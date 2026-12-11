@@ -50,6 +50,20 @@ public sealed class RunActionSecurityAndObservabilityTest(ITestOutputHelper outp
     }
 
     [Fact]
+    public void SampleTools_ShouldUseAPrivateWorkingDirectoryOutsideSharedTempForDnx()
+    {
+        var prebuilt = new RunActionSampleTools(prebuiltAssembly: "agentic.dll", environment: null);
+        Assert.Null(prebuilt.ResolveWorkingDirectory());
+
+        var dnx = new RunActionSampleTools(prebuiltAssembly: null, environment: null);
+        var workingDirectory = dnx.ResolveWorkingDirectory();
+        Assert.NotNull(workingDirectory);
+        Assert.True(Directory.Exists(workingDirectory));
+        Assert.False(Agentic.Tooling.Execution.PrivateCacheDirectory.IsPathInsideDirectory(workingDirectory!, Path.GetTempPath()),
+            $"dnx working directory '{workingDirectory}' must not be inside the shared temp root '{Path.GetTempPath()}'.");
+    }
+
+    [Fact]
     public async Task RunActionProcesses_ShouldKillDescendantTreeOnTimeoutAndCancellationAsync()
     {
         using var temp = new TempDirectory();
