@@ -27,6 +27,8 @@ internal sealed class RunActionGeneratorOptions
     public string CsrunImage { get; set; } = "codebeltnet/csrun:10";
     public RunActionVerify Verify { get; set; } = RunActionVerify.None;
     public string? EnginePath { get; set; }
+    /// <summary>A locally built <c>agentic.dll</c> that runs <c>sample-tools</c> in place of the pinned <c>dotnet dnx</c> package.</summary>
+    public string? AgenticCli { get; set; }
     public bool RunActionPlan { get; set; }
     public bool CheckRecipes { get; set; }
     public string? ResolveDependencies { get; set; }
@@ -59,7 +61,7 @@ internal sealed record RunActionScriptExecution(string ScriptPath, string LogPat
 /// </summary>
 internal sealed class RunActionGeneratorHost
 {
-    /// <summary>The skill's scripts directory (docfx.cs, docfx/, ../assets, ../../dotnet-csrun).</summary>
+    /// <summary>The skill's scripts directory (docfx.cs, docfx/, ../assets).</summary>
     public string? ScriptsDirectory { get; init; }
 
     /// <summary>Produces <c>--run-action-inventory</c> output for (repoRoot, docfx); defaults to running it in-process.</summary>
@@ -74,7 +76,7 @@ internal sealed class RunActionGeneratorHost
     /// <summary>Extra environment for child processes (sample-tools, validation builds).</summary>
     public IReadOnlyDictionary<string, string>? Environment { get; init; }
 
-    /// <summary>A prebuilt sample-tools assembly, so callers that build it once can reuse it.</summary>
+    /// <summary>A prebuilt <c>agentic.dll</c> that runs <c>sample-tools</c> in place of the <c>dotnet dnx</c> package, for tests of an unpublished build.</summary>
     public string? SampleToolsAssembly { get; init; }
 }
 
@@ -302,6 +304,10 @@ internal sealed partial class DocfxRunActionGenerator
                     if (!TryValue(out value)) return (o, Fail("Missing value for --engine-path"));
                     o.EnginePath = value;
                     break;
+                case "--agentic-cli":
+                    if (!TryValue(out value)) return (o, Fail("Missing value for --agentic-cli"));
+                    o.AgenticCli = Path.GetFullPath(value);
+                    break;
                 case "--verify":
                     if (i + 1 < args.Count && Enum.TryParse<RunActionVerify>(args[i + 1], ignoreCase: true, out var verify) &&
                         args[i + 1].All(char.IsAsciiLetter))
@@ -432,7 +438,7 @@ internal sealed partial class DocfxRunActionGenerator
         try
         {
             full = ProgressFile.CheckTarget(o.ProgressFile!,
-                new[] { ("--docfx", o.Docfx), ("--settings", o.Settings), ("--engine-path", o.EnginePath) }.Select(input => new ProgressGuardPath(input.Item1, input.Item2)));
+                new[] { ("--docfx", o.Docfx), ("--settings", o.Settings), ("--engine-path", o.EnginePath), ("--agentic-cli", o.AgenticCli) }.Select(input => new ProgressGuardPath(input.Item1, input.Item2)));
         }
         catch (ArgumentException exception)
         {
@@ -478,12 +484,6 @@ internal sealed partial class DocfxRunActionGenerator
         try
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            var csrunTools = SampleToolsSourcePath();
-            if (!System.IO.File.Exists(csrunTools))
-            {
-                throw new InvalidOperationException($"Install dotnet-csrun beside this skill: {csrunTools}");
-            }
-
             progress.Phase("loading inventory and cache");
             LoadContext();
             _cancellationToken.ThrowIfCancellationRequested();
@@ -622,9 +622,6 @@ internal sealed partial class DocfxRunActionGenerator
 
         public void Dispose() => _progress.Dispose();
     }
-
-    private string SampleToolsSourcePath() =>
-        Path.GetFullPath(Path.Combine(_scriptsDirectory, "..", "..", "dotnet-csrun", "scripts", "sample-tools.cs"));
 
     // ---------------------------------------------------------------------------------------------
     // Shared helpers

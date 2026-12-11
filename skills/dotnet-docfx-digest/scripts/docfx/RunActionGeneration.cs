@@ -36,12 +36,7 @@ internal sealed partial class DocfxRunActionGenerator
 
     private RunActionSampleTools? _sampleTools;
 
-    private RunActionSampleTools SampleTools => _sampleTools ??= new RunActionSampleTools(
-        SampleToolsSourcePath(),
-        _host.SampleToolsAssembly,
-        _host.Environment,
-        _cancellationToken,
-        onPhase: phase => _progress?.Phase(phase));
+    private RunActionSampleTools SampleTools => _sampleTools ??= new RunActionSampleTools(_host.SampleToolsAssembly ?? _o.AgenticCli, _host.Environment, _cancellationToken);
 
     private bool VerifiesTransport(string transport) =>
         _o.Verify == RunActionVerify.Both || string.Equals(_o.Verify.ToString(), transport, StringComparison.OrdinalIgnoreCase);
@@ -79,7 +74,8 @@ internal sealed partial class DocfxRunActionGenerator
         }
 
         var bundle = string.Join("\n", files.Where(System.IO.File.Exists).Select(file => Rel(_scriptsDirectory, file) + "\n" + System.IO.File.ReadAllText(file)));
-        return Hash(bundle + System.IO.File.ReadAllText(SampleToolsSourcePath()));
+        // The bundle includes the pinned Codebelt.Agentic.Cli version that runs sample-tools.
+        return Hash(bundle);
     }
 
     // ---------------------------------------------------------------------------------------------

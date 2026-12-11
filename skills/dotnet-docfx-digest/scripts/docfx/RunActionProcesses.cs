@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Security.AccessControl;
-using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -67,6 +66,8 @@ internal static class RunActionProcesses
             }
         }
 
+        // An SDK first run (a dnx acquisition included) must never add its tool directory to the persistent user PATH.
+        startInfo.Environment["DOTNET_ADD_GLOBAL_TOOLS_TO_PATH"] = "false";
         startInfo.FileName = ExecutableResolver.ResolveFor(startInfo, fileName);
 
         var effectiveDrain = drainTimeout ?? DefaultDrainTimeout;
@@ -481,19 +482,18 @@ internal static class RunActionEvidenceCache
 }
 
 /// <summary>
-/// The sibling dotnet-csrun skill's sample-tools app, kept as a process boundary because it ships with that
-/// skill. It is built once per source revision into a private, user-owned temp cache verified by
-/// <see cref="PrivateCacheDirectory"/> and then executed as an assembly.
+/// The dotnet-csrun <c>sample-tools</c> capability of the skills' .NET tool, run as a process through
+/// <c>dotnet dnx</c> at the exact package version this skill was released with. It runs from the temporary directory, not
+/// the repository, so a <c>global.json</c> that pins an SDK older than 10 cannot stop the SDK from finding <c>dnx</c>; every
+/// argument it passes is an absolute path.
 /// </summary>
 internal sealed class RunActionSampleTools(
-    string sourcePath,
     string? prebuiltAssembly,
     IReadOnlyDictionary<string, string>? environment,
-    CancellationToken cancellationToken = default,
-    string? cacheBaseDirectory = null,
-    Action<string>? onPhase = null)
+    CancellationToken cancellationToken = default)
 {
-    private string? _assembly = prebuiltAssembly;
+    /// <summary>The package and version of the skills' .NET tool; kept equal to the version the repository packs.</summary>
+    internal const string AgenticCliPackage = "Codebelt.Agentic.Cli@0.15.0";
 
     public JsonNode? ResolveEngine() => PsJson.Parse(Invoke(BuildResolveEngineArguments()));
 
@@ -535,11 +535,14 @@ internal sealed class RunActionSampleTools(
         }
     }
 
-    internal string ResolveAssemblyPath() => Assembly();
+    /// <summary>The <c>dotnet</c> arguments that run <c>sample-tools</c> with <paramref name="arguments"/>.</summary>
+    internal IReadOnlyList<string> BuildCommand(IReadOnlyList<string> arguments) => prebuiltAssembly is null
+        ? ["dnx", AgenticCliPackage, "--yes", "--", "sample-tools", .. arguments]
+        : [prebuiltAssembly, "sample-tools", .. arguments];
 
     private string Invoke(IReadOnlyList<string> arguments)
     {
-        var result = RunActionProcesses.Run("dotnet", [Assembly(), .. arguments], null, TimeSpan.FromMinutes(2), environment, cancellationToken);
+        var result = RunActionProcesses.Run("dotnet", BuildCommand(arguments), prebuiltAssembly is null ? Path.GetTempPath() : null, TimeSpan.FromMinutes(5), environment, cancellationToken);
         if (result.Cancelled)
         {
             throw new OperationCanceledException(cancellationToken);
@@ -552,142 +555,5 @@ internal sealed class RunActionSampleTools(
         }
 
         return result.StdOut;
-    }
-
-    private string Assembly()
-    {
-        if (_assembly is not null && File.Exists(_assembly))
-        {
-            return _assembly;
-        }
-
-        // Key the cache on every source file of the app, so an edited include rebuilds it.
-        var sourceDirectory = Path.GetDirectoryName(sourcePath)!;
-        var hashInput = new StringBuilder();
-        foreach (var file in Directory.EnumerateFiles(sourceDirectory, "*.cs").Order(StringComparer.Ordinal))
-        {
-            hashInput.Append(Path.GetFileName(file)).Append('\n').Append(File.ReadAllText(file)).Append('\n');
-        }
-
-        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(hashInput.ToString())))[..16].ToLowerInvariant();
-        var baseDir = PrivateCacheDirectory.EnsurePrivateDirectoryAsync(
-            cacheBaseDirectory ?? PrivateCacheDirectory.GetUserScopedTempDirectory("docfx-digest-sample-tools"),
-            "docfx-digest sample-tools cache directory",
-            cancellationToken).GetAwaiter().GetResult();
-
-        var cacheRoot = Path.Combine(baseDir, key);
-        if (Directory.Exists(cacheRoot) || File.Exists(cacheRoot))
-        {
-            if (!PrivateCacheDirectory.IsPrivatePathAsync(cacheRoot, isDirectory: true, requirePrivateRead: false, cancellationToken).GetAwaiter().GetResult())
-            {
-                throw new InvalidOperationException($"docfx-digest sample-tools cache entry failed ownership, ACL, or symlink checks: {cacheRoot}");
-            }
-
-            var cached = FindVerifiedAssembly(cacheRoot, baseDir, failOnUnverifiedCandidate: true);
-            if (cached is not null)
-            {
-                return _assembly = cached;
-            }
-        }
-
-        var staging = Path.Combine(baseDir, $"{key}.staging-{Guid.NewGuid():N}");
-        var buildEnvironment = RunActionProcesses.CreateDotnetBuildEnvironment(environment, suppressCliNoise: true);
-
-        try
-        {
-            onPhase?.Invoke("building sample-tools");
-            var build = RunActionProcesses.Run(
-                "dotnet",
-                RunActionProcesses.CreateDotnetBuildArguments(sourcePath, staging),
-                null,
-                TimeSpan.FromMinutes(10),
-                buildEnvironment,
-                cancellationToken);
-            if (build.Cancelled)
-            {
-                throw new OperationCanceledException(cancellationToken);
-            }
-
-            if (build.ExitCode != 0)
-            {
-                throw new InvalidOperationException($"sample-tools.cs build exited {build.ExitCode}.");
-            }
-
-            // Output built just now under the verified private base directory carries the umask's group bits.
-            foreach (var built in Directory.EnumerateFiles(staging, "sample-tools.*", SearchOption.AllDirectories)
-                .Where(path => Regex.IsMatch(path, @"[\\/]bin[\\/]")))
-            {
-                PrivateCacheDirectory.RestrictBuiltOutputWrites(built, baseDir);
-            }
-
-            try
-            {
-                Directory.Move(staging, cacheRoot);
-            }
-            catch (IOException)
-            {
-                // Another generator for the same user published the same revision first; verify before reuse.
-            }
-
-            return _assembly = FindVerifiedAssembly(cacheRoot, baseDir, failOnUnverifiedCandidate: true)
-                ?? FindVerifiedAssembly(staging, baseDir, failOnUnverifiedCandidate: true)
-                ?? throw new InvalidOperationException("sample-tools.cs build did not produce sample-tools.dll.");
-        }
-        finally
-        {
-            if (Directory.Exists(staging) && _assembly is not null && !_assembly.StartsWith(staging, StringComparison.Ordinal))
-            {
-                try
-                {
-                    Directory.Delete(staging, recursive: true);
-                }
-                catch (IOException)
-                {
-                }
-            }
-        }
-    }
-
-    private string? FindVerifiedAssembly(string root, string verifiedBaseDir, bool failOnUnverifiedCandidate)
-    {
-        if (!Directory.Exists(root))
-        {
-            return null;
-        }
-
-        if (!PrivateCacheDirectory.IsPrivatePathAsync(root, isDirectory: true, requirePrivateRead: false, cancellationToken).GetAwaiter().GetResult())
-        {
-            if (failOnUnverifiedCandidate)
-            {
-                throw new InvalidOperationException($"docfx-digest sample-tools cache directory failed ownership, ACL, or symlink checks: {root}");
-            }
-
-            return null;
-        }
-
-        var candidate = Directory.EnumerateFiles(root, "sample-tools.dll", SearchOption.AllDirectories)
-            .Where(path => Regex.IsMatch(path, @"[\\/]bin[\\/]"))
-            .Order(StringComparer.Ordinal)
-            .FirstOrDefault();
-        if (candidate is null)
-        {
-            return null;
-        }
-
-        var runtimeConfig = Path.Combine(Path.GetDirectoryName(candidate)!, "sample-tools.runtimeconfig.json");
-        var verified = PrivateCacheDirectory.IsPathInsideDirectory(candidate, root)
-            && PrivateCacheDirectory.IsPrivatePathTreeAsync(candidate, verifiedBaseDir, isDirectory: false, requirePrivateRead: false, cancellationToken).GetAwaiter().GetResult()
-            && PrivateCacheDirectory.IsPrivatePathAsync(runtimeConfig, isDirectory: false, requirePrivateRead: false, cancellationToken).GetAwaiter().GetResult();
-        if (!verified)
-        {
-            if (failOnUnverifiedCandidate)
-            {
-                throw new InvalidOperationException($"Cached sample-tools assembly failed ownership, ACL, or symlink checks: {candidate}");
-            }
-
-            return null;
-        }
-
-        return candidate;
     }
 }
