@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Agentic.Tooling/Agentic.Tooling.csproj" />
+    <Project Path="src/Codebelt.Agentic.Cli/Codebelt.Agentic.Cli.csproj" />
   </Folder>
   <Folder Name="/test/">
     <Project Path="test/Agentic.Tooling.Docfx.Tests/Agentic.Tooling.Docfx.Tests.csproj" />
