@@ -229,8 +229,8 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         CopyTree(Path.Combine(RepoRoot, "tooling", "eval-runners"), Path.Combine(controlled, "tooling", "eval-runners"));
         File.Copy(Path.Combine(RepoRoot, "tooling", "eval-report-template.html"), Path.Combine(controlled, "tooling", "eval-report-template.html"));
         CopyTree(Path.Combine(RepoRoot, "skills", docfx), Path.Combine(controlled, "skills", docfx));
-        // The skill runs the .NET tool, which preparation packs from the repository at the version the skill pins, through
-        // MinVer's override; a minimal tool project that takes its version from that override packs in seconds.
+        // The skill runs the .NET tool, which preparation packs from the repository at the authoritative branch version,
+        // through MinVer's override; a minimal tool project that takes its version from that override packs in seconds.
         var tool = Directory.CreateDirectory(Path.Combine(controlled, "src", "Codebelt.Agentic.Cli")).FullName;
         await File.WriteAllTextAsync(Path.Combine(tool, "Codebelt.Agentic.Cli.csproj"), """
             <Project Sdk="Microsoft.NET.Sdk">
@@ -244,7 +244,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         Assert.Equal(architectureEvals.Length, kept.Length);
         evals["evals"] = new JsonArray(kept);
         EvalPaths.WriteJsonFile(evalsPath, evals);
-        await GitAsync(controlled, ct, "init", "--quiet");
+        await GitAsync(controlled, ct, "init", "-b", "v0.0.1/eval-fixture", "--quiet");
         await GitAsync(controlled, ct, "add", "-A");
         await GitAsync(controlled, ct, "commit", "--quiet", "-m", "fixture");
         const string marker = "// agentic fixture-preparation regression: uncommitted change";
@@ -309,7 +309,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
             ["HOME"] = home, ["USERPROFILE"] = home, ["APPDATA"] = Path.Combine(home, "AppData", "Roaming"), ["DOTNET_CLI_HOME"] = home,
             ["NUGET_PACKAGES"] = temp.File("packages"), ["NUGET_HTTP_CACHE_PATH"] = temp.File("http-cache"), ["DOTNET_NOLOGO"] = "1", ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
         };
-        var run = await SkillScript.RunAsync("dnx", [$"Codebelt.Agentic.Cli@{version}", "--yes", "--", "--version"], Path.Combine(eval, "with_skill", "repo"), platformHome, ct);
+        var run = await SkillScript.RunAsync("dnx", ["Codebelt.Agentic.Cli", "--yes", "--", "--version"], Path.Combine(eval, "with_skill", "repo"), platformHome, ct);
         Assert.True(run.ExitCode == 0, run.Stderr);
         Assert.Equal(version, run.Stdout.Trim());
     }

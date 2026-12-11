@@ -228,20 +228,21 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
     }
 
     [Fact]
-    public void FindMisalignedToolReferences_ShouldNameEveryReferenceThatIsNotTheExactPinnedCommand()
+    public void FindMisalignedToolReferences_ShouldEnforceVersionlessDnxAndRejectHardcodedPins()
     {
-        var misaligned = RepositoryPoliciesValidation.FindMisalignedToolReferences("1.2.3",
+        var misaligned = RepositoryPoliciesValidation.FindMisalignedToolReferences(
         [
-            ("skills/a/SKILL.md", "Run `dnx Codebelt.Agentic.Cli@1.2.3 --yes -- tool --x`.\ndnx Codebelt.Agentic.Cli@1.2.3 --yes -- tool"),
+            ("skills/a/SKILL.md", "Run `dnx Codebelt.Agentic.Cli --yes -- tool --x`.\ndnx Codebelt.Agentic.Cli --yes -- tool"),
             ("skills/b/SKILL.md", "one\nRun `dnx Codebelt.Agentic.Cli@1.2.2 --yes -- tool`."),
-            ("skills/c/SKILL.md", "Run `dotnet dnx Codebelt.Agentic.Cli@1.2.3 --yes -- tool`."),
-            ("skills/d/SKILL.md", "Run `dnx Codebelt.Agentic.Cli@1.2.3 tool`."),
-            ("skills/e/scripts/App.cs", "const string Package = \"Codebelt.Agentic.Cli@1.2.3\";"),
+            ("skills/c/SKILL.md", "Run `dotnet dnx Codebelt.Agentic.Cli --yes -- tool`."),
+            ("skills/d/SKILL.md", "Run `dnx Codebelt.Agentic.Cli tool`."),
+            ("skills/e/scripts/App.cs", "const string Package = \"Codebelt.Agentic.Cli\";"),
             ("skills/f/scripts/App.cs", "const string Package = \"Codebelt.Agentic.Cli@1.2.30\";"),
-            ("README.md", "Skills run `dnx Codebelt.Agentic.Cli@<version> --yes -- <capability>`; every `Codebelt.Agentic.Cli@` reference is checked."),
+            ("skills/g/SKILL.md", "Run `dnx Codebelt.Agentic.Cli@<version> --yes -- tool`."),
+            ("README.md", "Skills run `dnx Codebelt.Agentic.Cli --yes -- <capability>`; internal CI may pin `Codebelt.Agentic.Cli@<version>`."),
         ]);
 
-        Assert.Equal(["skills/b/SKILL.md:2", "skills/c/SKILL.md:1", "skills/d/SKILL.md:1", "skills/f/scripts/App.cs:1"], misaligned);
+        Assert.Equal(["skills/b/SKILL.md:2", "skills/c/SKILL.md:1", "skills/d/SKILL.md:1", "skills/f/scripts/App.cs:1", "skills/g/SKILL.md:1"], misaligned);
     }
 
     [Fact]

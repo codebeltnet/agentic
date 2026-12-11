@@ -12,20 +12,21 @@ using Xunit;
 namespace Agentic.Tooling.Tests;
 
 /// <summary>
-/// Runs the packed <c>Codebelt.Agentic.Cli</c> tool exactly as a skill does, <c>dnx Codebelt.Agentic.Cli@&lt;version&gt;
-/// --yes -- &lt;capability&gt;</c>, never through the built assembly: the documented <c>dnx</c> command, which selects the
-/// newest installed SDK, and <c>dotnet dnx</c> under a <c>global.json</c> that pins the newest installed .NET 10 SDK, so
-/// both SDK majors are covered on one machine. The package is the one this build packs, or, when
-/// <c>AGENTIC_CLI_PACKAGE_SOURCE</c> names a directory, the release artifact found there. Each case isolates the NuGet
-/// global packages folder, HTTP cache, user-level NuGet configuration and the .NET CLI home, so nothing reaches the
-/// host's caches, configuration or tool registrations. Its concurrent SDK processes run alone, after the parallel tests,
-/// so they neither crowd out the readiness deadlines of other tests nor time their own cancellation under that load.
+/// Runs the packed <c>Codebelt.Agentic.Cli</c> tool as a skill does, <c>dnx Codebelt.Agentic.Cli --yes -- &lt;capability&gt;</c>,
+/// never through the built assembly: the documented <c>dnx</c> command, which selects the newest installed SDK, and
+/// <c>dotnet dnx</c> under a <c>global.json</c> that pins the newest installed .NET 10 SDK, so both SDK majors are
+/// covered on one machine. Also verifies explicit <c>Codebelt.Agentic.Cli@&lt;version&gt;</c> pinning for internal,
+/// CI and release operations. The package is the one this build packs, or, when <c>AGENTIC_CLI_PACKAGE_SOURCE</c>
+/// names a directory, the release artifact found there. Each case isolates the NuGet global packages folder, HTTP cache,
+/// user-level NuGet configuration and the .NET CLI home, so nothing reaches the host's caches, configuration or tool
+/// registrations. Its concurrent SDK processes run alone, after the parallel tests, so they neither crowd out the
+/// readiness deadlines of other tests nor time their own cancellation under that load.
 /// </summary>
 [Collection(ProcessTimingCollection.Name)]
 public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, AgenticCliPackageTest.PackedTool tool) : Test(output), IClassFixture<AgenticCliPackageTest.PackedTool>
 {
     private const string PackageId = "Codebelt.Agentic.Cli";
-    private const string OtherVersion = "0.0.1-test";
+    private const string PrereleaseVersion = "99.0.0-alpha.1";
     private const string ValidSubject = "💬 update --source and --version docs";
 
     public enum Launcher
@@ -40,13 +41,14 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
     [Theory]
     [InlineData(Launcher.Dnx)]
     [InlineData(Launcher.Sdk10)]
-    public async Task Dnx_ShouldAcquireThePinnedPackageColdAndRunItWarmWithoutInstallingIt(Launcher launcher)
+    public async Task Dnx_ShouldAcquireTheLatestStablePackageColdAndRunItWarmWithoutInstallingIt(Launcher launcher)
     {
         using var consumer = new Consumer(tool, launcher);
         var before = HostEnvironmentIntegrityTest.PersistentPath.Read();
 
-        var cold = await consumer.DnxAsync(tool.Version, ["validate-commit", "subject", "--subject", ValidSubject]);
-        var warm = await consumer.DnxAsync(tool.Version, ["validate-commit", "subject", "--subject", "💬 Update docs"]);
+        // Feed also holds a higher prerelease (99.0.0-alpha.1); versionless dnx must select the latest stable version.
+        var cold = await consumer.DnxAsync(["validate-commit", "subject", "--subject", ValidSubject]);
+        var warm = await consumer.DnxAsync(["validate-commit", "subject", "--subject", "💬 Update docs"]);
         TestOutput.WriteLine($"SDK {consumer.SdkMajor}: cold {cold.Elapsed.TotalMilliseconds:F0} ms, warm {warm.Elapsed.TotalMilliseconds:F0} ms");
 
         Assert.Equal(0, cold.ExitCode);
@@ -54,7 +56,8 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         Assert.Equal(1, warm.ExitCode);
         Assert.Equal(string.Empty, warm.Stdout);
         Assert.Contains("Description must begin with a lowercase letter.", warm.Stderr, StringComparison.Ordinal);
-        Assert.True(Directory.Exists(Path.Combine(consumer.Packages, PackageId.ToLowerInvariant(), tool.Version)), "dnx keeps the package in the isolated global packages folder");
+        Assert.True(Directory.Exists(Path.Combine(consumer.Packages, PackageId.ToLowerInvariant(), tool.Version)), "dnx keeps the stable package in the isolated global packages folder");
+        Assert.False(Directory.Exists(Path.Combine(consumer.Packages, PackageId.ToLowerInvariant(), PrereleaseVersion)), "versionless dnx ignores prereleases");
         Assert.False(Directory.Exists(Path.Combine(consumer.CliHome, ".dotnet", "tools")), "dnx registers no global tool");
         Assert.Equal(before, HostEnvironmentIntegrityTest.PersistentPath.Read());
     }
@@ -72,7 +75,7 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         Assert.NotEmpty(documented);
 
         // The bare command lists what the package dispatches; it also makes the one cold acquisition before the rest run.
-        var usage = await consumer.RunAsync([$"{PackageId}@{tool.Version}", "--yes", "--"]);
+        var usage = await consumer.RunAsync([PackageId, "--yes", "--"]);
         Assert.Equal(0, usage.ExitCode);
         var dispatched = usage.Stderr.Split('\n').Single(line => line.TrimStart().StartsWith("capabilities: ", StringComparison.Ordinal))
             .Trim()["capabilities: ".Length..].Split(", ");
@@ -98,8 +101,8 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
     {
         using var consumer = new Consumer(tool, Launcher.Dnx);
 
-        var version = await consumer.DnxAsync(tool.Version, ["--version"]);
-        var unknown = await consumer.DnxAsync(tool.Version, ["no-such-capability", "--source", "x"]);
+        var version = await consumer.DnxAsync(["--version"]);
+        var unknown = await consumer.DnxAsync(["no-such-capability", "--source", "x"]);
 
         Assert.Equal(0, version.ExitCode);
         Assert.Equal(tool.Version, version.Stdout.Trim());
@@ -109,16 +112,16 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
     }
 
     [Fact]
-    public async Task Dnx_ShouldRunExactlyThePinnedVersionAndFailNoninteractivelyForAnUnavailableOne()
+    public async Task Dnx_ShouldRunExactlyAnExplicitlyPinnedVersionAndFailNoninteractivelyForAnUnavailableOne()
     {
         using var consumer = new Consumer(tool, Launcher.Dnx);
 
-        var other = await consumer.DnxAsync(OtherVersion, ["--version"]);
-        var missing = await consumer.DnxAsync("99.0.0", ["--version"]);
+        var other = await consumer.DnxPinnedAsync(PrereleaseVersion, ["--version"]);
+        var missing = await consumer.DnxPinnedAsync("99.0.0", ["--version"]);
 
         Assert.Equal(0, other.ExitCode);
-        Assert.True(Directory.Exists(Path.Combine(consumer.Packages, PackageId.ToLowerInvariant(), OtherVersion)));
-        Assert.False(Directory.Exists(Path.Combine(consumer.Packages, PackageId.ToLowerInvariant(), tool.Version)), "only the pinned version is acquired");
+        Assert.True(Directory.Exists(Path.Combine(consumer.Packages, PackageId.ToLowerInvariant(), PrereleaseVersion)));
+        Assert.False(Directory.Exists(Path.Combine(consumer.Packages, PackageId.ToLowerInvariant(), tool.Version)), "only the explicitly pinned version is acquired");
         Assert.NotEqual(0, missing.ExitCode);
         Assert.False(missing.TimedOut);
     }
@@ -131,12 +134,12 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         using var consumer = new Consumer(tool, launcher);
         var unavailable = Path.Combine(consumer.Root, "no-such-feed");
 
-        var offlineCold = await consumer.DnxAsync(tool.Version, ["--version"], source: unavailable);
-        var acquired = await consumer.DnxAsync(tool.Version, ["--version"]);
-        var offlineWarm = await consumer.DnxAsync(tool.Version, ["--version"], source: unavailable);
+        var offlineCold = await consumer.DnxAsync(["--version"], source: unavailable);
+        var acquired = await consumer.DnxAsync(["--version"]);
+        var offlineWarm = await consumer.DnxAsync(["--version"], source: unavailable);
 
-        // Measured behavior, not an assumption: SDK 10 resolves the exact version against its sources on every run, so a
-        // warm cache alone does not run offline; SDK 11 runs an acquired version without reaching any source.
+        // Measured behavior, not an assumption: SDK 10 resolves against its sources on every run, so a warm cache alone
+        // does not run offline; SDK 11 runs an acquired versionless package without reaching any source.
         TestOutput.WriteLine($"SDK {consumer.SdkMajor}: offline warm run exit {offlineWarm.ExitCode}: {offlineWarm.Stderr.Trim()}");
         Assert.NotEqual(0, offlineCold.ExitCode);
         Assert.Equal(0, acquired.ExitCode);
@@ -159,8 +162,8 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
     {
         using var consumer = new Consumer(tool, launcher);
 
-        var runs = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => consumer.DnxAsync(tool.Version, ["validate-commit", "subject", "--subject", ValidSubject])));
-        var after = await consumer.DnxAsync(tool.Version, ["validate-commit", "subject", "--subject", ValidSubject]);
+        var runs = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => consumer.DnxAsync(["validate-commit", "subject", "--subject", ValidSubject])));
+        var after = await consumer.DnxAsync(["validate-commit", "subject", "--subject", ValidSubject]);
 
         // The .NET 10 SDK can fail concurrent first acquisitions while another run extracts the same package ("being
         // used by another process"), observed for every one of four runs on Linux; SDK 11 serializes them. Either way the
@@ -183,8 +186,8 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         cancel.CancelAfter(TimeSpan.FromSeconds(3));
 
-        var stalled = await consumer.DnxAsync(tool.Version, ["--version"], source: $"http://127.0.0.1:{((IPEndPoint)silent.LocalEndpoint).Port}/v3/index.json", cancellationToken: cancel.Token);
-        var after = await consumer.DnxAsync(tool.Version, ["--version"]);
+        var stalled = await consumer.DnxAsync(["--version"], source: $"http://127.0.0.1:{((IPEndPoint)silent.LocalEndpoint).Port}/v3/index.json", cancellationToken: cancel.Token);
+        var after = await consumer.DnxAsync(["--version"]);
 
         Assert.True(stalled.Cancelled, $"exit {stalled.ExitCode}: {stalled.Stderr}");
         Assert.False(stalled.LingeringProcesses);
@@ -198,9 +201,9 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         using var consumer = new Consumer(tool, Launcher.Dnx);
         File.WriteAllText(Path.Combine(consumer.Root, "global.json"), """{ "sdk": { "version": "8.0.100", "rollForward": "disable" } }""");
 
-        var unmapped = await consumer.DnxAsync(tool.Version, ["--version"], mapping: "Other.*");
-        var mapped = await consumer.DnxAsync(tool.Version, ["--version"], mapping: "Codebelt.*");
-        var sdkCommand = await consumer.RunAsync(["dnx", $"{PackageId}@{tool.Version}", "--yes", "--", "--version"], dotnet: true);
+        var unmapped = await consumer.DnxAsync(["--version"], mapping: "Other.*");
+        var mapped = await consumer.DnxAsync(["--version"], mapping: "Codebelt.*");
+        var sdkCommand = await consumer.RunAsync(["dnx", PackageId, "--yes", "--", "--version"], dotnet: true);
 
         // The dnx command of the 10.0.400 SDK and later selects the newest installed SDK; dotnet dnx obeys the pin and,
         // with the 8.0.100 SDK unavailable or without dnx, cannot run at all. That is why skills document dnx.
@@ -210,7 +213,7 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         Assert.NotEqual(0, sdkCommand.ExitCode);
     }
 
-    [GeneratedRegex(@"(?<!dotnet )dnx Codebelt\.Agentic\.Cli@\S+ --yes -- [a-z][a-z-]*", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<!dotnet )dnx Codebelt\.Agentic\.Cli --yes -- [a-z][a-z-]*", RegexOptions.CultureInvariant)]
     private static partial Regex DocumentedInvocation();
 
     /// <summary>The tool packed once per test class: its current version, and a second version for the pinning case.</summary>
@@ -241,15 +244,15 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
                 File.Copy(File.Exists(artifact) ? artifact : throw new FileNotFoundException("AGENTIC_CLI_PACKAGE_SOURCE does not hold the package of this build's version.", artifact), Path.Combine(Feed, Path.GetFileName(artifact)));
             }
 
-            // Skills pin the intended release version, so the tool under test must be built at that version: a build of
-            // MinVer's untagged branch version would fail every documented invocation for want of the right package.
+            // The tool under test must be built at the authoritative intended version so versionless dnx finds a stable
+            // package (MinVer's untagged alpha prerelease is ignored by versionless dnx).
             var intended = Packaging.AgenticCliVersion.Read(SkillScript.RepositoryRoot);
-            if (Version != intended) throw new InvalidOperationException($"The tool under test was built as {Version}, but the skills pin {intended}. Build the tests with -p:MinVerVersionOverride={intended}, as validate-repository does.");
+            if (Version != intended) throw new InvalidOperationException($"The tool under test was built as {Version}, but version authority resolved {intended}. Build the tests with -p:MinVerVersionOverride={intended}, as validate-repository does.");
 
             var configuration = new DirectoryInfo(Path.GetDirectoryName(AgenticCli.Assembly)!).Parent!.Name;
             var project = Path.Combine(SkillScript.RepositoryRoot, Packaging.AgenticCliVersion.Project);
             // MinVer owns the package version, so each version is packed through its override.
-            var packs = string.IsNullOrEmpty(release) ? new[] { Version, OtherVersion } : [OtherVersion];
+            var packs = string.IsNullOrEmpty(release) ? new[] { Version, PrereleaseVersion } : [PrereleaseVersion];
             foreach (var packVersion in packs)
             {
                 var log = new StringBuilder();
@@ -304,7 +307,10 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         /// <summary>The major version of the SDK that runs <c>dnx</c> for this consumer.</summary>
         public int SdkMajor { get; }
 
-        public Task<DnxResult> DnxAsync(string version, string[] arguments, string? source = null, string? mapping = null, CancellationToken? cancellationToken = null) =>
+        public Task<DnxResult> DnxAsync(string[] arguments, string? source = null, string? mapping = null, CancellationToken? cancellationToken = null) =>
+            RunAsync([PackageId, "--yes", "--", .. arguments], source, mapping, cancellationToken: cancellationToken);
+
+        public Task<DnxResult> DnxPinnedAsync(string version, string[] arguments, string? source = null, string? mapping = null, CancellationToken? cancellationToken = null) =>
             RunAsync([$"{PackageId}@{version}", "--yes", "--", .. arguments], source, mapping, cancellationToken: cancellationToken);
 
         /// <summary>Runs <c>dnx</c> with <paramref name="arguments"/> through this consumer's launcher, or <c>dotnet</c> itself.</summary>
