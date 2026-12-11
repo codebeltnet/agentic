@@ -14,6 +14,8 @@ pwsh -NoProfile -File <docfx-dir>/BuildRunActions.ps1
 
 `BuildRunActions.ps1` is 100% deterministic and self-contained: it reads `run-actions.manifest.json` and materializes `run-actions/<identity>/{native,docker}.ps1` for `standalone`, `repository`, and `host` strategies without modifying Markdown pages, `docfx.json`, or requiring any external skill installation.
 
+For [source-bound C#](example-architecture.md), the recipe hash identifies the displayed code after the two binding lines. The generated asset ID also covers the bound source, project and dependency closure. Regenerate and reverify after changes to omitted context. Bound displays require an explicit execution recipe and keep their original binding during repair. A pinned repository test verifies the behavior it exercises. It cannot certify independent compilation of a reduced example, a missing brace or an omitted assertion.
+
 Programs that resolve against the platform and simple xUnit examples can generate immediately through `New-CsrunExecutionPair` and manifest v1. Defaults are `net10.0` and `codebeltnet/csrun:10`. A recipe can set `csrunImage` for a different reviewed tag. Both wrappers download and verify the publisher's latest stable csrun release at execution time. Docker uses the selected image for its SDK and PowerShell.
 
 ### Legacy `.NET Framework` (`net48`) Native-only recipes for conditional `netstandard2.0` APIs
