@@ -174,8 +174,9 @@ jobs:
         shell: pwsh
         run: |
           $version = dotnet run --project tooling/Agentic.Tooling --configuration Release --no-build -- cli-version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $skill = Get-Content (Join-Path $HOME '.claude/skills/git-visual-commits/SKILL.md') -Raw
-          $command = "dnx Codebelt.Agentic.Cli@$version --yes -- validate-commit subject"
+          $command = 'dnx Codebelt.Agentic.Cli --yes -- validate-commit subject'
           if (-not $skill.Contains($command)) { throw "The installed git-visual-commits skill does not document '$command'." }
           $consumer = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'consumer')
           Set-Location $consumer
@@ -186,15 +187,15 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "$($arguments -join ' ') exited $LASTEXITCODE" }
             $output
           }
-          $built = Invoke-Checked @('dnx', "Codebelt.Agentic.Cli@$version", '--yes', '--', '--version')
+          $built = Invoke-Checked @('dnx', 'Codebelt.Agentic.Cli', '--yes', '--', '--version')
           if ("$built".Trim() -notmatch "^$([regex]::Escape($version))\+local\.[0-9a-f]{12}$") { throw "dnx ran '$built', not the local build of $version." }
-          Invoke-Checked @('dnx', "Codebelt.Agentic.Cli@$version", '--yes', '--', 'validate-commit', 'subject', '--subject', '✨ add a feature') | Out-Null
-          Invoke-Checked @('dnx', "Codebelt.Agentic.Cli@$version", '--yes', '--', 'validate-commit', 'trailers', '--commit', 'HEAD') | Out-Null
+          Invoke-Checked @('dnx', 'Codebelt.Agentic.Cli', '--yes', '--', 'validate-commit', 'subject', '--subject', '✨ add a feature') | Out-Null
+          Invoke-Checked @('dnx', 'Codebelt.Agentic.Cli', '--yes', '--', 'validate-commit', 'trailers', '--commit', 'HEAD') | Out-Null
           # A repository pinned to .NET 10: dotnet dnx follows global.json, and the .NET 10 SDK resolves through the enrolled feed.
           Set-Content global.json '{ "sdk": { "version": "10.0.100", "rollForward": "latestFeature" } }'
-          $sdk10 = Invoke-Checked @('dotnet', 'dnx', "Codebelt.Agentic.Cli@$version", '--yes', '--', '--version')
+          $sdk10 = Invoke-Checked @('dotnet', 'dnx', 'Codebelt.Agentic.Cli', '--yes', '--', '--version')
           if ("$sdk10".Trim() -ne "$built".Trim()) { throw "dotnet dnx on .NET 10 ran '$sdk10', not '$built'." }
-          "Installed skills run $built through dnx and through dotnet dnx on .NET 10."
+          "Installed skills run $built through versionless dnx and through dotnet dnx on .NET 10."
 
   # Preserve the existing required status check and require every validation job.
   validate-skill-templates:
