@@ -500,6 +500,7 @@ internal static partial class EvalPreparationCommand
         var inlineBudget = string.Equals(options.SkillExposure, "full-inline", StringComparison.OrdinalIgnoreCase) ? options.MaxInlineBytes : 0;
         var inventory = GetSkillFileInventory(skillDirectory, skillBody, inlineBudget);
         var skillHash = GetCandidateSkillHash(skillDirectory);
+        using var agenticCli = await PackAgenticCliAsync(repoRoot, skillDirectory, cancellationToken).ConfigureAwait(false);
 
         var generatedUtc = EvalPaths.FormatUtcTimestamp(DateTime.UtcNow);
         var manifestEvals = new List<JsonObject>();
@@ -583,6 +584,7 @@ internal static partial class EvalPreparationCommand
 
                 if (configuration == "with_skill")
                 {
+                    agenticCli?.Stage(homeDir);
                     stagedPrerequisites = await EvalPrerequisites.InitializeAsync(requirements, runDir, skill, repoRoot, cancellationToken).ConfigureAwait(false);
                 }
                 else if (stagedPrerequisites is not null)
@@ -1805,6 +1807,70 @@ internal static partial class EvalPreparationCommand
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
             File.Copy(source, destination, overwrite: true);
         }
+    }
+
+    /// <summary>
+    /// Packs <c>Codebelt.Agentic.Cli</c> from this checkout when the candidate skill runs it, so the <c>with_skill</c> arm
+    /// runs the tool under evaluation rather than a published one, whether or not that version was ever published.
+    /// </summary>
+    private static async Task<AgenticCliPackage?> PackAgenticCliAsync(string repoRoot, string skillDirectory, CancellationToken cancellationToken)
+    {
+        if (!EnumerateSkillFiles(skillDirectory).Any(relative => File.ReadAllText(Path.Combine(skillDirectory, relative)).Contains("Codebelt.Agentic.Cli@", StringComparison.Ordinal)))
+        {
+            return null;
+        }
+
+        var feed = Directory.CreateTempSubdirectory("agentic-eval-cli-").FullName;
+        var log = new StringBuilder();
+        var pack = await ChildProcess.RunAsync(
+            new ChildProcessRequest("dotnet", ["pack", Path.Combine(repoRoot, "tooling", "src", "Codebelt.Agentic.Cli", "Codebelt.Agentic.Cli.csproj"), "-c", "Release", "-o", feed, "--nologo"],
+                repoRoot, new Dictionary<string, string> { ["MSBUILDDISABLENODEREUSE"] = "1", ["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0", ["UseSharedCompilation"] = "false", ["DOTNET_NOLOGO"] = "1" }, TimeSpan.FromMinutes(5)),
+            (line, _) => { lock (log) { log.AppendLine(line); } }, null, cancellationToken).ConfigureAwait(false);
+        var package = Directory.GetFiles(feed, "Codebelt.Agentic.Cli.*.nupkg").SingleOrDefault();
+        if (pack.ExitCode != 0 || package is null)
+        {
+            Directory.Delete(feed, recursive: true);
+            throw new InvalidOperationException($"Packing Codebelt.Agentic.Cli for the eval failed:\n{log}");
+        }
+
+        return new AgenticCliPackage(feed, package);
+    }
+
+    /// <summary>The packed tool, and how one arm's isolated home resolves it.</summary>
+    private sealed class AgenticCliPackage(string feed, string package) : IDisposable
+    {
+        /// <summary>
+        /// Copies the package into <c>home/agentic-cli/</c> and writes the user-level NuGet configuration of that isolated home
+        /// (<c>~/.nuget/NuGet</c>, and <c>%APPDATA%\NuGet</c> as the Windows runners map it): nuget.org for every package, and
+        /// the local source for <c>Codebelt.Agentic.Cli</c> alone. Sources are relative to each file, so the package moves.
+        /// </summary>
+        public void Stage(string homeDirectory)
+        {
+            var local = Directory.CreateDirectory(Path.Combine(homeDirectory, "agentic-cli")).FullName;
+            File.Copy(package, Path.Combine(local, Path.GetFileName(package)), overwrite: true);
+            foreach (var (directory, source) in new[] { (Path.Combine(".nuget", "NuGet"), "../../agentic-cli"), (Path.Combine("AppData", "Roaming", "NuGet"), "../../../agentic-cli") })
+            {
+                var path = Path.Combine(homeDirectory, directory, "NuGet.Config");
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                EvalPaths.WriteUtf8Lf(path, $"""
+                    <?xml version="1.0" encoding="utf-8"?>
+                    <configuration>
+                      <packageSources>
+                        <clear />
+                        <add key="nuget.org" value="https://api.nuget.org/v3/index.json" protocolVersion="3" />
+                        <add key="agentic-cli" value="{source}" />
+                      </packageSources>
+                      <packageSourceMapping>
+                        <packageSource key="nuget.org"><package pattern="*" /></packageSource>
+                        <packageSource key="agentic-cli"><package pattern="Codebelt.Agentic.Cli" /></packageSource>
+                      </packageSourceMapping>
+                    </configuration>
+
+                    """);
+            }
+        }
+
+        public void Dispose() => Directory.Delete(feed, recursive: true);
     }
 
     private static async Task InitializeGitWorkspaceAsync(string repoDirectory, CancellationToken cancellationToken)
