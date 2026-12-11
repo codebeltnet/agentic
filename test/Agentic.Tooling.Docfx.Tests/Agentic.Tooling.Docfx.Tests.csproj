@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- In-process tests of the dotnet-docfx-digest logic. A separate project because the skill brings its own
+       compilation boundary: Roslyn, MSBuild.StructuredLogger and MetadataLoadContext, pinned by docfx.cs.
+       DocfxPackagePinTest keeps those versions identical to the #:package directives. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+    <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
+    <!-- docfx.cs runs as a file-based app with full globalization; test the same mode. -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <RootNamespace>Agentic.Tooling.Docfx.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Codebelt.Extensions.Xunit" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.v3.runner.console" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <PackageReference Include="MSBuild.StructuredLogger" />
+    <PackageReference Include="System.Reflection.MetadataLoadContext" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <PackageReference Include="System.Management.Automation" />
+    <!-- Browser checks of assets/run-actions.js (exception X2); Chromium is installed on first use. -->
+    <PackageReference Include="Microsoft.Playwright" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../tooling/Agentic.Tooling/Agentic.Tooling.csproj" />
+    <ProjectReference Include="../Agentic.Tooling.FakeProcess/Agentic.Tooling.FakeProcess.csproj" ReferenceOutputAssembly="false" />
+    <!-- The skills' .NET tool, whose sample-tools capability the run-action generator calls; tests run this build of it. -->
+    <ProjectReference Include="../../src/Codebelt.Agentic.Cli/Codebelt.Agentic.Cli.csproj" ReferenceOutputAssembly="false" />
+    <!-- Everything docfx.cs includes. docfx.cs itself is only the command-line entry point. -->
+    <Compile Include="../../skills/dotnet-docfx-digest/scripts/docfx/*.cs" LinkBase="Skills/Docfx" />
+    <Compile Include="../../skills/dotnet-docfx-digest/scripts/GitProcess.cs" Link="Skills/Docfx/GitProcess.cs" />
+  </ItemGroup>
+</Project>
