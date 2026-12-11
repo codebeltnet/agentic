@@ -22,7 +22,7 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         var entries = SuiteMatrix.Load(WorkflowPath);
 
         Assert.Equal(SuiteMatrix.RepositorySuites.Order(StringComparer.Ordinal), entries.Select(entry => entry.Suite).Order(StringComparer.Ordinal));
-        Assert.Contains("run-ci-suite --repository-root .. --name \"$VALIDATION_NAME\"", Workflow, StringComparison.Ordinal);
+        Assert.Contains("run-ci-suite --repository-root . --name \"$VALIDATION_NAME\"", Workflow, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -35,6 +35,8 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         Assert.Contains("Agentic.Tooling.Tests.Evals.RunnerProcessOwnershipTest", classes);
         Assert.Contains("Agentic.Tooling.Tests.HostEnvironmentIntegrityTest", classes);
         Assert.Contains("Agentic.Tooling.Tests.AgenticCliPackageTest", classes);
+        Assert.Contains("Agentic.Tooling.Tests.ContributorPackageTest", classes);
+        Assert.Contains("-p:MinVerVersionOverride=$version", job, StringComparison.Ordinal);
         Assert.All(classes, name => Assert.NotNull(typeof(CiWorkflowTest).Assembly.GetType(name)));
     }
 
@@ -53,8 +55,8 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
     {
         var job = Job("validate-skill-templates");
 
-        Assert.Matches(@"(?m)^\s+needs:\s+\[validate,\s*validate-windows,\s*validate-arm64\]\s*$", job);
-        foreach (var result in new[] { "VALIDATION_RESULT", "WINDOWS_VALIDATION_RESULT", "ARM64_VALIDATION_RESULT" })
+        Assert.Matches(@"(?m)^\s+needs:\s+\[validate,\s*validate-windows,\s*validate-arm64,\s*contributor-package\]\s*$", job);
+        foreach (var result in new[] { "VALIDATION_RESULT", "WINDOWS_VALIDATION_RESULT", "ARM64_VALIDATION_RESULT", "PACKAGE_VALIDATION_RESULT" })
         {
             Assert.Contains($"$env:{result} -ne 'success'", job, StringComparison.Ordinal);
         }
