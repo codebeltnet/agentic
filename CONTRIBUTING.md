@@ -20,10 +20,10 @@ skills/
 
 ## Skill tools
 
-Executable tools that skills share are capabilities of one .NET tool, `Codebelt.Agentic.Cli` in `src/Codebelt.Agentic.Cli`. A skill runs one as `dnx Codebelt.Agentic.Cli@<version> --yes -- <capability> [arguments]`, which needs the .NET 10 SDK or newer and acquires the package from NuGet on first use. Skills document `dnx` rather than `dotnet dnx`, because from the 10.0.400 SDK on it runs the newest installed SDK even where a `global.json` pins an older one.
+Executable tools that skills share are capabilities of one .NET tool, `Codebelt.Agentic.Cli` in `src/Codebelt.Agentic.Cli`. A skill runs one versionlessly as `dnx Codebelt.Agentic.Cli --yes -- <capability> [arguments]`, which needs the .NET 10 SDK or newer and acquires the latest stable package from NuGet on first use. Skills document `dnx` rather than `dotnet dnx`, because from the 10.0.400 SDK on it runs the newest installed SDK even where a `global.json` pins an older one.
 
 - Add a capability as a folder under the tool project and one entry in its `Program.cs`. A capability takes everything it needs from its arguments; a packaged tool cannot find skill files next to its own code.
-- Every `Codebelt.Agentic.Cli@` reference in `skills/`, `README.md`, `AGENTS.md` and this file must name the intended release version, the one version the skills pin, which the Templates suite checks. `dotnet run --project tooling/Agentic.Tooling -c Release -- cli-version` prints it. The package version itself comes from MinVer and the release tag; before the tag exists, packs use `-p:MinVerVersionOverride=<version>`.
+- Skills must not hardcode `Codebelt.Agentic.Cli@<version>` pins; the Templates suite enforces versionless `dnx Codebelt.Agentic.Cli --yes -- <capability>` references across `skills/`, `README.md`, `AGENTS.md`, and this file. The intended version comes from Git conventions and MinVer: the checked-out `v<version>/<topic>` feature branch, the pull request head branch (`GITHUB_HEAD_REF`), an exact `v<version>` release tag on `HEAD`, or an explicit `--version <version>` argument. `dotnet run --project tooling/Agentic.Tooling -c Release -- cli-version` prints it. Before a tag exists, packs use `-p:MinVerVersionOverride=<version>`.
 - Tests run the built `agentic.dll`; `AgenticCliPackageTest` packs the tool into a private source and runs every documented invocation through `dnx`, and through `dotnet dnx` pinned to .NET 10, with isolated NuGet and CLI state.
 - Nothing needs a published package before release. Pull request validation packs the tool locally, and `prepare-evals` gives the `with_skill` arm of a skill that runs the tool the package packed from your checkout, through a NuGet configuration inside that arm's isolated home.
 - To use your skills in other repositories while you change the tool, enroll once and then just sync (see [Local sync](#local-sync)):
@@ -37,12 +37,12 @@ Executable tools that skills share are capabilities of one .NET tool, `Codebelt.
 
 ### Releasing the tool
 
-The release tag names the tool version: `v<version>` must equal the version every skill pins, the version MinVer derives from the tag, the top `Version:` in `.nuget/Codebelt.Agentic.Cli/PackageReleaseNotes.txt` and a section of `CHANGELOG.md`.
+The release tag names the tool version: `v<version>` must equal the version MinVer derives from the tag, the version `cli-version` resolves, the top `Version:` in `.nuget/Codebelt.Agentic.Cli/PackageReleaseNotes.txt`, and a section of `CHANGELOG.md`.
 
 1. Squash merge the release pull request and tag that commit on `main`. `release.yml` checks that the tag is on `main` and that the versions agree, reruns the pull request validation on the tagged commit, packs the tool once, validates the local package metadata, runs that package through `dnx` on Linux and Windows with .NET 10 and .NET 11, and keeps it with its SHA-256 as a 90-day artifact. It publishes nothing.
-2. `deploy.yml` follows a successful release run. After approval of the `Production` environment it pushes that artifact, without rebuilding it, to NuGet.org through Trusted Publishing with `--skip-duplicate`, waits until the exact version can be acquired from NuGet.org and run with `dnx`, and only then creates the GitHub Release.
+2. `deploy.yml` follows a successful release run. After approval of the `Production` environment it pushes that artifact, without rebuilding it, to NuGet.org through Trusted Publishing with `--skip-duplicate`, waits until the exact version (`Codebelt.Agentic.Cli@<version>`) can be acquired from NuGet.org and run with `dnx`, and only then creates the GitHub Release.
 
-Skills installed from `main` pin the new version from the merge on, so they cannot run their tools until the deployment completes: tag and deploy right after merging. Trusted Publishing needs a policy on NuGet.org for `codebeltnet/agentic`, workflow `deploy.yml` and environment `Production`, and a `NUGET_USER` GitHub Actions variable or secret (organization- or repository-level) holding the NuGet.org username of the policy creator; no API key is stored.
+Tag and deploy right after merging so ordinary consumers running versionless `dnx Codebelt.Agentic.Cli --yes -- <capability>` receive any newly added CLI capabilities promptly, and so contributors syncing `main` retire their interim package cleanly. Trusted Publishing needs a policy on NuGet.org for `codebeltnet/agentic`, workflow `deploy.yml` and environment `Production`, and a `NUGET_USER` GitHub Actions variable or secret (organization- or repository-level) holding the NuGet.org username of the policy creator; no API key is stored.
 
 ## Local sync
 
