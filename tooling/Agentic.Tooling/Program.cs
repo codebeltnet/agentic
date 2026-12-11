@@ -2,6 +2,7 @@ using Agentic.Tooling.Evals;
 using Agentic.Tooling.Execution;
 using Agentic.Tooling.Diagnostics;
 using Agentic.Tooling.Measurement;
+using Agentic.Tooling.Packaging;
 using Agentic.Tooling.Validation;
 
 namespace Agentic.Tooling;
@@ -18,7 +19,8 @@ internal static class Program
                                          [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
           agentic-tooling run-parallel --items <file> --out <dir> [--max-concurrency <n>] [--timeout-seconds <n>] [--label <text>]
                                        [--progress-file <file>] [--json] [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
-          agentic-tooling sync-skill-install [--repository-root <dir>] [--skill <name>]... [--verify-only] [--prune] [observability]
+          agentic-tooling sync-skill-install [--repository-root <dir>] [--skill <name>]... [--verify-only] [--prune] [--feed <dir>] [--official-source <source>] [observability]
+          agentic-tooling cli-version [--repository-root <dir>]
           agentic-tooling build-file-app --source <file>
           agentic-tooling validate-metadata [--repository-root <dir>] [--ref <ref>]
           agentic-tooling verify-tooling-language [--repository-root <dir>]
@@ -67,7 +69,7 @@ internal static class Program
                     engine (--engine-path) or the codebeltnet/csrun:10 and :11 images (--docker), one case at a time, and keeps
                     manifests, generated blocks, stdout, stderr and identities under a new OS temp directory, whose path is the
                     only stdout. Positive cases run the generated copy/paste block in a fresh pwsh process. Nothing is downloaded.
-                    The deterministic checks are the Csrun* tests of tooling/test/Agentic.Tooling.Tests.
+                    The deterministic checks are the Csrun* tests of test/Agentic.Tooling.Tests.
         """;
 
     public static async Task<int> Main(string[] args)
@@ -88,6 +90,7 @@ internal static class Program
                 "validate-local" => await ValidateLocalCommand.RunAsync(ParseValidateLocal(args[1..]), Console.Out, Console.Error, cancellation.Token).ConfigureAwait(false),
                 "run-parallel" => await RunParallelCommand.RunAsync(ParseRunParallel(args[1..]), Console.Out, Console.Error, cancellation.Token).ConfigureAwait(false),
                 "sync-skill-install" => await SyncSkillInstallAsync(args[1..], cancellation.Token).ConfigureAwait(false),
+                "cli-version" => CliVersion(args[1..]),
                 "build-file-app" => await BuildFileAppAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "validate-metadata" => await ValidateMetadataAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "verify-tooling-language" => await VerifyToolingLanguageAsync(args[1..], cancellation.Token).ConfigureAwait(false),
@@ -132,6 +135,9 @@ internal static class Program
         var skills = arguments.Many("--skill");
         var verifyOnly = arguments.Flag("--verify-only");
         var prune = arguments.Flag("--prune");
+        var package = new ContributorPackageOptions(repositoryRoot,
+            Path.GetFullPath(arguments.Optional("--feed") ?? ContributorPackageOptions.DefaultFeed),
+            arguments.Optional("--official-source") ?? ContributorPackageOptions.NuGetOrg);
         var profileRoot = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var progress = CommandProgress(arguments, "sync-skill-install",
             Path.Combine(repositoryRoot, "skills"),
@@ -140,7 +146,17 @@ internal static class Program
             Path.Combine(profileRoot, ".gemini", "antigravity-cli", "skills"));
         arguments.EnsureConsumed();
         return SkillInstallSync.RunAsync(repositoryRoot, profileRoot,
-            skills, verifyOnly, prune, Console.Error, cancellationToken, progress);
+            skills, verifyOnly, prune, Console.Error, cancellationToken, progress, package);
+    }
+
+    /// <summary>Prints the intended release version of Codebelt.Agentic.Cli, the one version the skills pin.</summary>
+    private static int CliVersion(string[] args)
+    {
+        var arguments = new ArgumentReader(args);
+        var repositoryRoot = arguments.RepositoryRoot();
+        arguments.EnsureConsumed();
+        Console.Out.WriteLine(AgenticCliVersion.Read(repositoryRoot));
+        return 0;
     }
 
     private static async Task<int> BuildFileAppAsync(string[] args, CancellationToken cancellationToken)

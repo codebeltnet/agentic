@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Agentic.Tooling.Diagnostics;
+using Agentic.Tooling.Packaging;
 
 namespace Agentic.Tooling.Validation;
 
@@ -10,13 +11,15 @@ internal static partial class SkillInstallSync
         ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     public static async Task<int> RunAsync(string repositoryRoot, string profileRoot, IReadOnlyList<string> requested,
-        bool verifyOnly, bool prune, TextWriter output, CancellationToken cancellationToken, ProgressWriter? progress = null)
+        bool verifyOnly, bool prune, TextWriter output, CancellationToken cancellationToken, ProgressWriter? progress = null,
+        ContributorPackageOptions? package = null)
     {
         progress ??= new ProgressWriter(output, "sync-skill-install", quiet: false, heartbeats: true,
             ProgressWriter.DefaultHeartbeatInterval);
         progress.Start(verifyOnly ? "verifying local skill installs" : "syncing local skill installs");
         using var heartbeatStop = new CancellationTokenSource();
-        var heartbeat = progress.HeartbeatUntilCancelledAsync(() => "checking local skill files", heartbeatStop.Token);
+        var activity = "checking local skill files";
+        var heartbeat = progress.HeartbeatUntilCancelledAsync(() => activity, heartbeatStop.Token);
 
         try
         {
@@ -37,6 +40,22 @@ internal static partial class SkillInstallSync
             {
                 progress.Failed("Install sync: no recognized local host installation roots found.");
                 return 1;
+            }
+
+            // Installed skills are only as usable as the tool they run: make the pinned package runnable before any skill
+            // file changes, and leave every installation untouched when that fails.
+            if (package is not null && skills.Any(name => PinsAgenticCli(Path.Combine(skillsRoot, name))))
+            {
+                activity = $"preparing {AgenticCliVersion.PackageId}";
+                var readiness = await ContributorPackage.EnsureAsync(package, verifyOnly, progress, cancellationToken).ConfigureAwait(false);
+                if (!readiness.Ready)
+                {
+                    progress.Failed($"{readiness.Summary} Installed skills were left unchanged.");
+                    return 1;
+                }
+
+                progress.Progress(readiness.Summary);
+                activity = "checking local skill files";
             }
 
             var allowedSkillsRoots = hosts.Select(host => Path.GetFullPath(Path.Combine(host, "skills"))).ToArray();
@@ -109,6 +128,11 @@ internal static partial class SkillInstallSync
             progress.EndIfUnfinished(cancellationToken);
         }
     }
+
+    private static bool PinsAgenticCli(string skill) =>
+        Directory.Exists(skill) && ReadFiles(skill)
+            .Where(relative => AgenticCliVersion.IsPinningDocument("skills/" + relative.Replace('\\', '/')))
+            .Any(relative => AgenticCliVersion.FindPins(File.ReadAllText(Path.Combine(skill, relative))).Any());
 
     private static List<string> VerifyInstall(string source, string install, Dictionary<string, string> expected,
         bool verifyOnly, bool prune, CancellationToken cancellationToken)

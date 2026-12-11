@@ -14,9 +14,9 @@ if ($PSBoundParameters.ContainsKey('Skill')) {
 if ($VerifyOnly) { $arguments += '--verify-only' }
 if ($Prune) { $arguments += '--prune' }
 
-Push-Location (Join-Path $repositoryRoot 'tooling')
+Push-Location $repositoryRoot
 try {
-    dotnet run --project src/Agentic.Tooling --configuration Release --no-launch-profile -- sync-skill-install @arguments
+    dotnet run --project tooling/Agentic.Tooling --configuration Release --no-launch-profile -- sync-skill-install @arguments
     exit $LASTEXITCODE
 } finally {
     Pop-Location
