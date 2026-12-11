@@ -50,7 +50,8 @@ internal sealed record PackageReadiness(bool Ready, string Summary);
 /// <item>On untagged <c>main</c> or detached <c>HEAD</c> without <c>--version</c>, existing interim packages are reconciled
 /// against the official source and retired once published; no guessed development version is ever packed.</item>
 /// <item>NuGet never refreshes a cached version, so a replacement renames only <c>codebelt.agentic.cli/&lt;version&gt;</c>
-/// away, and restores it with the previous feed package when packing, acquisition or execution fails.</item>
+/// away, and restores it with the previous feed package when packing, acquisition or execution fails, or when versionless
+/// dnx would select another version.</item>
 /// </list>
 /// </summary>
 internal static class ContributorPackage
@@ -159,15 +160,9 @@ internal static class ContributorPackage
             return new PackageReadiness(false, $"{id} is not published and the cached package does not run the current sources ({expected}); run the sync without --verify-only.");
         }
 
-        var readiness = await RefreshInterimAsync(options, version, fingerprint, interim, cached, packages, progress, cancellationToken).ConfigureAwait(false);
+        var readiness = await RefreshInterimAsync(options, version, fingerprint, interim, cached, packages, official.Known, progress, cancellationToken).ConfigureAwait(false);
         if (readiness.Ready)
         {
-            var conflict = await VerifyVersionlessSelectionAsync(options, version, expected, packages, official.Known, cancellationToken).ConfigureAwait(false);
-            if (conflict is not null)
-            {
-                return conflict;
-            }
-
             await WarnWhenNotEnrolledAsync(options.Feed, progress, cancellationToken).ConfigureAwait(false);
         }
 
@@ -359,7 +354,7 @@ internal static class ContributorPackage
     }
 
     private static async Task<PackageReadiness> RefreshInterimAsync(ContributorPackageOptions options, string version, string fingerprint, string interim,
-        string cached, string packages, ProgressWriter progress, CancellationToken cancellationToken)
+        string cached, string packages, bool officialKnown, ProgressWriter progress, CancellationToken cancellationToken)
     {
         var id = $"{AgenticCliVersion.PackageId} {version}";
         var expected = $"{version}{LocalMarker}{fingerprint}";
@@ -395,6 +390,14 @@ internal static class ContributorPackage
                 {
                     replacement.Rollback();
                     return new PackageReadiness(false, $"{id}: the new package did not run as {expected} (it reported {output ?? "nothing"}); the previous package was restored.");
+                }
+
+                // Only a package that versionless dnx selects may replace the working one; skills run what it selects.
+                var conflict = await VerifyVersionlessSelectionAsync(options, version, expected, packages, officialKnown, cancellationToken).ConfigureAwait(false);
+                if (conflict is not null)
+                {
+                    replacement.Rollback();
+                    return conflict with { Summary = $"{conflict.Summary} The previous package was restored." };
                 }
 
                 replacement.Commit();
