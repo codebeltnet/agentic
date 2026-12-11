@@ -1,0 +1,149 @@
+name: Deploy Flow
+
+# Promotes the package that release.yml built and validated for a tag to NuGet.org, without rebuilding it, through
+# NuGet.org Trusted Publishing (GitHub OIDC, no stored API key). Approval of the Production environment is the explicit
+# authorization. The GitHub Release is published only after the exact version is acquired from NuGet.org and runs.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag whose validated package to publish, for example v0.15.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-nuget
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve the validated release artifact
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      run-id: ${{ steps.resolve.outputs.run-id }}
+    steps:
+      - id: resolve
+        name: Find the successful release run of the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::'$TAG' is not a vMAJOR.MINOR.PATCH release tag."
+            exit 1
+          fi
+          sha="$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)"
+          run_id="$(gh run list --workflow release.yml --event push --branch "$TAG" --status success --limit 20 --json databaseId,headSha \
+            --jq "[.[] | select(.headSha == \"$sha\")][0].databaseId // empty")"
+          if [[ -z "$run_id" ]]; then
+            echo "::error::No successful release.yml run validated $TAG at $sha. Push the tag and let the release flow pass first."
+            exit 1
+          fi
+          { echo "version=${TAG#v}"; echo "run-id=$run_id"; } >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Publish to NuGet.org
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: Production
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - name: Download the validated package
+        uses: actions/download-artifact@v8
+        with:
+          name: Codebelt.Agentic.Cli-${{ needs.resolve.outputs.version }}
+          run-id: ${{ needs.resolve.outputs.run-id }}
+          github-token: ${{ github.token }}
+          path: release
+
+      - name: Verify the package is the one the release flow validated
+        working-directory: release
+        run: sha256sum --check "Codebelt.Agentic.Cli.${{ needs.resolve.outputs.version }}.nupkg.sha256"
+
+      - name: Install .NET
+        uses: codebeltnet/install-dotnet@v3
+
+      - name: NuGet login (Trusted Publishing)
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
+      - name: Push without rebuilding
+        working-directory: release
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push "Codebelt.Agentic.Cli.${{ needs.resolve.outputs.version }}.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+  verify:
+    name: Acquire and run the published version (${{ matrix.os }})
+    needs: [resolve, publish]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Install .NET LTS and STS SDKs
+        uses: codebeltnet/install-dotnet@v3
+        with:
+          versionPrecision: 'patch'
+
+      - name: Run the documented invocation against NuGet.org alone
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          # A consumer with nothing cached: nuget.org as the only source, and an empty global packages folder.
+          $consumer = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'consumer')
+          Set-Content (Join-Path $consumer 'nuget.config') '<configuration><packageSources><clear /><add key="nuget.org" value="https://api.nuget.org/v3/index.json" /></packageSources></configuration>'
+          $env:NUGET_PACKAGES = Join-Path $env:RUNNER_TEMP 'packages'
+          Set-Location $consumer
+          # NuGet.org validates and indexes a new package before it can be acquired; that usually takes minutes.
+          $deadline = (Get-Date).AddMinutes(40)
+          while ($true) {
+            $output = dnx "Codebelt.Agentic.Cli@$env:VERSION" --yes -- --version 2>&1
+            if ($LASTEXITCODE -eq 0 -and "$output".Trim() -eq $env:VERSION) { "Codebelt.Agentic.Cli $env:VERSION runs from NuGet.org."; break }
+            if ((Get-Date) -gt $deadline) { throw "Codebelt.Agentic.Cli $env:VERSION could not be acquired and run from NuGet.org: $output" }
+            "Not yet available ($output); retrying in 30 seconds."
+            Start-Sleep -Seconds 30
+          }
+
+  release:
+    name: Publish the GitHub Release
+    needs: [resolve, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download the validated package
+        uses: actions/download-artifact@v8
+        with:
+          name: Codebelt.Agentic.Cli-${{ needs.resolve.outputs.version }}
+          run-id: ${{ needs.resolve.outputs.run-id }}
+          github-token: ${{ github.token }}
+          path: release
+
+      - name: Create the release for the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: gh release create "$TAG" release/* --verify-tag --generate-notes --title "$TAG"
