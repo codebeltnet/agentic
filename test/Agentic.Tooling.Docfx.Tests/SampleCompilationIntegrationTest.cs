@@ -131,7 +131,13 @@ public sealed class SampleCompilationIntegrationTest(ITestOutputHelper output) :
             """);
         _temp.Write($"{name}/src/Widget.cs", """
             namespace Demo;
-            public class Widget {}
+            public class Widget
+            {
+                public int Value() => 42;
+                public int Other() => 0;
+            }
+            """);
+        _temp.Write($"{name}/src/Alternate.cs", """
             #if NETSTANDARD2_0
             public class Alternate {}
             #endif
@@ -158,12 +164,16 @@ public sealed class SampleCompilationIntegrationTest(ITestOutputHelper output) :
             ```csharp
             // docfx-context: src/Demo.csproj
             // docfx-source: src/Widget.cs
-            public class Widget {}
+            namespace Demo;
+            public class Widget
+            {
+                public int Value() => 42;
+            }
             ```
 
             ```csharp
             // docfx-context: src/Demo.csproj
-            // docfx-source: src/Widget.cs
+            // docfx-source: src/Alternate.cs
             public class Alternate {}
             ```
 

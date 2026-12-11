@@ -309,6 +309,31 @@ public sealed class BehavioralInventoryTest(ITestOutputHelper output) : Test(out
     }
 
     [Fact]
+    public void Build_ShouldInvalidateRepositoryEvidenceWhenOnlyOmittedSourceChanges()
+    {
+        const string id = "Demo.Core.BoundType#1";
+        var page = Path.Combine(_repo.Workspace, "api/types/Demo.Core.BoundType.md");
+        var source = Path.Combine(_repo.Root, "app/Demo.App/Program.cs");
+        File.WriteAllText(page, File.ReadAllText(page).ReplaceLineEndings("\n")
+            .Replace("using System;\nConsole.WriteLine(\"bound\");", "class Demo { void Check() {} }"));
+        _repo.WriteSettings("""{"examples":[{"exampleId":"Demo.Core.BoundType#1","repository":"acme/demo"}]}""", null);
+
+        BehavioralInventoryItem Read(int value)
+        {
+            File.WriteAllText(source, $"class Demo {{ void Check() {{}} int Other() => {value}; }}");
+            return Item(_repo.Build(_repo.CreateWorkspace([page]), new ScopePlan(), [], DocfxModels.GitState()), id);
+        }
+
+        var before = Read(1);
+        var after = Read(2);
+        Assert.Equal("repository", before.ExecutionTopology);
+        Assert.Equal(before.SourceSha256, after.SourceSha256);
+        Assert.NotEqual(before.DependencySha256, after.DependencySha256);
+        Assert.NotNull(before.BoundRunActionId);
+        Assert.NotEqual(before.BoundRunActionId, after.BoundRunActionId);
+    }
+
+    [Fact]
     public void Build_ShouldRestrictTheInventoryToChangedFiles()
     {
         var inventory = _repo.Build(_repo.CreateWorkspace(_repo.MarkdownFiles), new ScopePlan(), [], DocfxModels.GitState(), [Path.GetFullPath(_repo.Reader)]);

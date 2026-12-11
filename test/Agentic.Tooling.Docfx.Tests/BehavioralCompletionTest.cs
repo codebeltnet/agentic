@@ -415,6 +415,30 @@ public sealed class BehavioralCompletionContractTest(ITestOutputHelper output) :
         var savedCalcImplText = await File.ReadAllTextAsync(calcImplPath, ct);
         var savedSettingsText = await File.ReadAllTextAsync(settingsPath, ct);
 
+        // A successful pinned test cannot certify a class prefix, even with both transports verified.
+        try
+        {
+            var prefix = savedCalcImplText[..savedCalcImplText.IndexOf('}')].TrimEnd();
+            var malformed = "// docfx-context: src/Acme.Demo/Acme.Demo.csproj\n// docfx-source: src/Acme.Demo/Calculator.cs\n" + prefix;
+            var page = savedCalcText.ReplaceLineEndings("\n").Replace(calcSource.ReplaceLineEndings("\n"), malformed, StringComparison.Ordinal);
+            await File.WriteAllTextAsync(calcPage, page, ct);
+            var repositoryLedger = BehavioralTestSupport.CloneLedger(completeLedgerPath);
+            var verified = BehavioralTestSupport.FindExample(repositoryLedger, "Acme.Demo.Calculator#1");
+            verified["executionTopology"] = "repository";
+            verified["executionCommand"] = "dotnet test --filter AddTest";
+            verified["actualObservation"] = "AddTest passed with the expected sum of seven.";
+            var path = ledgerDir.Combine("repository.json");
+            BehavioralTestSupport.SaveLedger(path, repositoryLedger);
+            var rejected = DocfxInProcess.Run(repo, "--operation", "repair-csrun", "--behavioral-ledger", path).Report;
+            DocfxReportAssert.HasError(rejected, "SAMPLE_CONTEXT_INVALID");
+            Assert.Equal(0, DocfxReportAssert.Summary(rejected)["examplesBehaviorVerified"]!.GetValue<int>());
+            Assert.False(DocfxReportAssert.Summary(rejected)["canClaimCompletion"]!.GetValue<bool>());
+        }
+        finally
+        {
+            await File.WriteAllTextAsync(calcPage, savedCalcText, new UTF8Encoding(false), ct);
+        }
+
         // 4a. Stale source
         try
         {

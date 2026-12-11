@@ -44,6 +44,176 @@ public sealed class SampleValidationTest(ITestOutputHelper output) : Test(output
         return (error, context);
     }
 
+    // codebeltnet/xunit @ 84b13767cb9484f8f3a36a71875662edfdb3e511 (XML documentation elided).
+    private const string Fixture = """
+        using System;
+        using Microsoft.AspNetCore.Hosting;
+        using Microsoft.AspNetCore.TestHost;
+        using Microsoft.Extensions.Hosting;
+
+        namespace Codebelt.Extensions.Xunit.Hosting.AspNetCore;
+
+        public class ManagedWebApplicationFixture<TEntryPoint> : HostFixture, IWebApplicationFixture<TEntryPoint> where TEntryPoint : class
+        {
+            public ManagedWebApplicationFixture()
+            {
+            }
+
+            public virtual void ConfigureHost(Test hostTest)
+            {
+                ArgumentNullException.ThrowIfNull(hostTest);
+                if (!HasTypes(hostTest.GetType(), typeof(WebApplicationTest<,>))) { throw new ArgumentOutOfRangeException(nameof(hostTest), typeof(WebApplicationTest<,>), $"{nameof(hostTest)} is not assignable from WebApplicationTest<TEntryPoint, T>."); }
+                if (this.HasValidState()) { return; }
+
+                var applicationFixture = new ManagedApplicationFixture<TEntryPoint>
+                {
+                    ConfigureCallback = ConfigureCallback,
+                    ConfigureHostCallback = hostBuilder => hostBuilder.ConfigureWebHost(webHostBuilder =>
+                    {
+                        webHostBuilder.UseTestServer(o => o.PreserveExecutionContext = true);
+                        ConfigureWebHostCallback?.Invoke(webHostBuilder);
+                    })
+                };
+
+                applicationFixture.ConfigureHost(hostTest);
+
+                Host = applicationFixture.Host;
+                Server = Host.GetTestServer();
+                Configuration = applicationFixture.Configuration;
+                Environment = applicationFixture.Environment;
+            }
+
+            public Action<IWebHostBuilder> ConfigureWebHostCallback { get; set; }
+
+            public TestServer Server { get; protected set; }
+        }
+        """;
+
+    [Fact]
+    public void ResolveSampleContext_ShouldKeepTheFixtureClosedWithoutCopyingUnrelatedProperties()
+    {
+        _temp.Write("Demo.csproj", "<Project />");
+        _temp.Write("Demo.cs", Fixture);
+        var reduced = Fixture[..Fixture.IndexOf("    public Action", StringComparison.Ordinal)] + "}";
+        Assert.Null(Resolve(Binding + Fixture).Error);
+        Assert.Null(Resolve(Binding + reduced).Error);
+        Assert.NotNull(Resolve(Binding + reduced[..^1]).Error);
+        Assert.NotNull(Resolve(Binding + reduced.Replace("true", "false")).Error);
+        Assert.NotNull(Resolve(Binding + reduced.Replace("HostFixture", "OtherFixture")).Error);
+        Assert.NotNull(Resolve(Binding + reduced.Replace(" : class", " : struct")).Error);
+        Assert.NotNull(Resolve(Binding + reduced[..^1] + "void Invented() {} }").Error);
+    }
+
+    [Fact]
+    public void ResolveSampleContext_ShouldPreserveThePinnedFixtureTestAndItsAssertion()
+    {
+        // ManagedWebApplicationFixtureTest.cs at the same codebeltnet/xunit revision.
+        const string maintained = """
+            using System;
+            using Xunit;
+            using ModernProgram = Codebelt.Extensions.Xunit.Hosting.Program.App.Program;
+
+            namespace Codebelt.Extensions.Xunit.Hosting.AspNetCore;
+
+            public class ManagedWebApplicationFixtureTest : Test
+            {
+                public ManagedWebApplicationFixtureTest(ITestOutputHelper output) : base(output)
+                {
+                }
+
+                [Fact]
+                public void ConfigureHost_ShouldThrowArgumentOutOfRangeException_WhenHostTestIsNotWebApplicationTest()
+                {
+                    var fixture = new ManagedWebApplicationFixture<ModernProgram>();
+
+                    var ex = Assert.Throws<ArgumentOutOfRangeException>(() => fixture.ConfigureHost(this));
+
+                    Assert.Equal("hostTest", ex.ParamName);
+                }
+
+                [Fact]
+                public void ConfigureHost_ShouldThrowInvalidOperationException_WhenEntryPointAssemblyHasNoHost()
+                {
+                    var fixture = new ManagedWebApplicationFixture<ManagedWebHostFixture>();
+                    var test = new DeferredInvalidWebApplicationTest(fixture);
+
+                    fixture.ConfigureCallback = test.Configure;
+                    fixture.ConfigureWebHostCallback = test.Configure;
+
+                    Assert.Throws<InvalidOperationException>(() => fixture.ConfigureHost(test));
+                }
+
+                [Fact]
+                public void HasValidState_ShouldReturnFalse_WhenFixtureIsUninitialized()
+                {
+                    var fixture = new ManagedWebApplicationFixture<ModernProgram>();
+
+                    Assert.False(fixture.HasValidState());
+                }
+            }
+            """;
+        _temp.Write("Demo.csproj", "<Project />");
+        _temp.Write("Demo.cs", maintained);
+        var prefix = maintained[..maintained.IndexOf("    [Fact]", maintained.IndexOf("Assert.Equal", StringComparison.Ordinal), StringComparison.Ordinal)].TrimEnd();
+        var closed = Binding + prefix + "\n}";
+        Assert.Null(Resolve(Binding + maintained).Error);
+        Assert.Null(Resolve(closed).Error);
+        Assert.NotNull(Resolve(Binding + prefix).Error);
+        Assert.NotNull(Resolve(closed.Replace("hostTest", "other")).Error);
+        Assert.NotNull(Resolve(closed.Replace("[Fact]", "[Theory]")).Error);
+    }
+
+    [Fact]
+    public void ResolveSampleContext_ShouldPreserveNestedMembersAndExecutionOrder()
+    {
+        _temp.Write("Demo.csproj", "<Project />");
+        const string first = "[Check] void Verify() { Assert.Equal(42, Read()); }";
+        const string last = "int Read() => 42;";
+        const string header = "namespace Demo { class Outer<T> { class Inner<U> where U : T { ";
+        const string end = " } } }";
+        _temp.Write("Demo.cs", header + first + " void Other() {} " + last + end);
+        var reduced = header + first + " " + last + end;
+        Assert.Null(Resolve(Binding + reduced).Error);
+        Assert.NotNull(Resolve(Binding + reduced.Replace("42,", "41,")).Error);
+        Assert.NotNull(Resolve(Binding + reduced.Replace("[Check]", "")).Error);
+        Assert.NotNull(Resolve(Binding + header + last + " " + first + end).Error);
+        Assert.NotNull(Resolve(Binding + header + first + end).Error);
+    }
+
+    [Fact]
+    public void MatchesSource_ShouldRequireEveryRetainedRegionInOneConfiguration()
+    {
+        const string code = """
+            class Sample
+            {
+                void Always() {}
+            #if NET10_0
+                void Current() {}
+            #endif
+            }
+            """;
+        var source = _temp.Write("Demo.cs", code.Replace("void Always()", "void Other() {}\n    void Always()"));
+        var sample = new SampleFence("Demo.md", 1, 1, Binding + code);
+        var net10 = new Microsoft.CodeAnalysis.CSharp.CSharpParseOptions(preprocessorSymbols: ["NET10_0"]);
+        Assert.True(MatchesSource(sample, source, null));
+        Assert.True(MatchesSource(sample, source, net10));
+        Assert.False(MatchesSource(sample, source, net10.WithPreprocessorSymbols("NET8_0")));
+        Assert.False(MatchesSource(sample with { Code = sample.Code.Replace("NET10_0", "DEBUG") }, source, null));
+        Assert.False(MatchesSource(sample with { Code = sample.Code.Replace("Current", "Changed") }, source, null));
+    }
+
+    [Fact]
+    public void ResolveSampleContext_ShouldRejectMalformedMaintainedFilesAndPartialBodies()
+    {
+        _temp.Write("Demo.csproj", "<Project />");
+        const string prefix = "class Example\n{\n    void Check()\n    {\n        Assert.True(ok);";
+        _temp.Write("Demo.cs", prefix);
+        Assert.NotNull(Resolve(Binding + prefix).Error);
+        _temp.Write("Demo.cs", prefix + "\n    }\n}");
+        Assert.NotNull(Resolve(Binding + prefix).Error);
+        Assert.Null(Resolve(Binding + "        Assert.True(ok);").Error);
+    }
+
     [Fact]
     public void ResolveSampleContext_ShouldBindAWholeLineExcerptOfAMaintainedSource()
     {
