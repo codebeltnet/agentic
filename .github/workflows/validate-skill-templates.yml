@@ -84,29 +84,10 @@ jobs:
 
           "SKILL_CREATOR_PATH=$skillCreatorPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8
 
-      # TEMPORARY (PR #55 dnx root cause): the workflow shell's view of dotnet and dnx, compared with the test process's.
-      - name: Show dnx resolution from the workflow shell (temporary)
-        if: matrix.name == 'tooling'
-        shell: pwsh
-        run: |
-          $env:PATH -split [IO.Path]::PathSeparator
-          Get-Command dotnet, dnx -All | Format-Table CommandType, Source -AutoSize | Out-String -Width 300
-          $shim = (Get-Command dnx).Source
-          "dnx resolves to $shim"
-          Get-Content -Raw $shim
-
       - name: Run validator
         env:
           VALIDATION_NAME: ${{ matrix.name }}
-          AGENTIC_DNX_DIAGNOSTICS: ${{ runner.temp }}/dnx-diagnostics.txt
         run: dotnet run --project tooling/Agentic.Tooling --configuration Release -- run-ci-suite --repository-root . --name "$VALIDATION_NAME"
-
-      - name: Print dnx diagnostics (temporary)
-        if: always() && matrix.name == 'tooling'
-        shell: pwsh
-        run: |
-          $report = Join-Path $env:RUNNER_TEMP 'dnx-diagnostics.txt'
-          if (Test-Path $report) { Get-Content -Raw $report } else { 'No dnx diagnostics were written.' }
 
   validate-windows:
     name: Validate (windows-process-ownership)
@@ -128,33 +109,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet --version
 
-      # TEMPORARY (PR #55 dnx root cause): the workflow shell's view of dotnet and dnx, compared with the test process's.
-      - name: Show dnx resolution from the workflow shell (temporary)
-        shell: pwsh
-        run: |
-          $env:PATH -split [IO.Path]::PathSeparator
-          Get-Command dotnet, dnx -All | Format-Table CommandType, Source -AutoSize | Out-String -Width 300
-          $shim = (Get-Command dnx).Source
-          "dnx resolves to $shim"
-          Get-Content -Raw $shim
-
       - name: Run Windows process ownership, host environment integrity, dnx package and contributor package regression tests
         shell: pwsh
-        env:
-          AGENTIC_DNX_DIAGNOSTICS: ${{ runner.temp }}/dnx-diagnostics.txt
         run: |
           # The package these tests run carries the intended release version, as a release would.
           $version = dotnet run --project tooling/Agentic.Tooling --configuration Release -- cli-version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Set-Location test
           dotnet test --project Agentic.Tooling.Tests --configuration Release "-p:MinVerVersionOverride=$version" -- --filter-class Agentic.Tooling.Tests.ContributorPackageTest --filter-class Agentic.Tooling.Tests.Evals.RunnerProcessOwnershipTest --filter-class Agentic.Tooling.Tests.Evals.RunnerChildProcessTest --filter-class Agentic.Tooling.Tests.Evals.RunnerObservabilityTest --filter-class Agentic.Tooling.Tests.Evals.CodexRunnerPathsTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentOverrideTest --filter-class Agentic.Tooling.Tests.WindowsOwnedProcessTest --filter-class Agentic.Tooling.Tests.HostEnvironmentIntegrityTest --filter-class Agentic.Tooling.Tests.AgenticCliPackageTest --progress off
-
-      - name: Print dnx diagnostics (temporary)
-        if: always()
-        shell: pwsh
-        run: |
-          $report = Join-Path $env:RUNNER_TEMP 'dnx-diagnostics.txt'
-          if (Test-Path $report) { Get-Content -Raw $report } else { 'No dnx diagnostics were written.' }
 
   validate-arm64:
     name: Validate (linux-arm64)
@@ -234,27 +196,6 @@ jobs:
           $sdk10 = Invoke-Checked @('dotnet', 'dnx', 'Codebelt.Agentic.Cli', '--yes', '--', '--version')
           if ("$sdk10".Trim() -ne "$built".Trim()) { throw "dotnet dnx on .NET 10 ran '$sdk10', not '$built'." }
           "Installed skills run $built through versionless dnx and through dotnet dnx on .NET 10."
-
-      # TEMPORARY (PR #55 dnx root cause): this job only runs bare dnx where it succeeds without a global.json pin, so
-      # compare a failing exit code and an unavailable SDK pin through the same PowerShell route.
-      - name: Compare bare dnx with dotnet dnx from the workflow shell (temporary)
-        if: always()
-        shell: pwsh
-        run: |
-          Set-Location (Join-Path $env:RUNNER_TEMP 'consumer')
-          Remove-Item global.json -ErrorAction SilentlyContinue
-          Get-Command dotnet, dnx -All | Format-Table CommandType, Source -AutoSize | Out-String -Width 300
-          $shim = (Get-Command dnx).Source
-          "dnx resolves to $shim"
-          Get-Content -Raw $shim
-          & dnx Codebelt.Agentic.Cli --yes -- no-such-capability 2>&1 | Out-Null
-          "bare dnx, unknown capability: exit $LASTEXITCODE (the tool exits 2)"
-          & dotnet dnx Codebelt.Agentic.Cli --yes -- no-such-capability 2>&1 | Out-Null
-          "dotnet dnx, unknown capability: exit $LASTEXITCODE (the tool exits 2)"
-          Set-Content global.json '{ "sdk": { "version": "8.0.100", "rollForward": "disable" } }'
-          $pinned = & dnx Codebelt.Agentic.Cli --yes -- --version 2>&1 | Out-String
-          "bare dnx under an unavailable 8.0.100 pin: exit $LASTEXITCODE`n$pinned"
-          exit 0
 
   # Preserve the existing required status check and require every validation job.
   validate-skill-templates:
