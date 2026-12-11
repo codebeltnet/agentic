@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
-using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -16,8 +15,8 @@ namespace Codebelt.Agentic.Cli.GitRepoDigest;
 internal static class DigestScript
 {
     private const string ToolName = "git-repo-digest";
-    // The documented skill invocation of this very package version, so generated instructions never name another one.
-    private static readonly string ValidateResultsCommand = $"dnx Codebelt.Agentic.Cli@{typeof(DigestScript).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion} --yes -- digest";
+    // The documented versionless skill invocation so generated instructions never embed a hardcoded or local version.
+    private const string ValidateResultsCommand = "dnx Codebelt.Agentic.Cli --yes -- digest";
     private const string ResultDirectoryName = "result";
     private const string PromptDirectoryName = "prompts";
     private const string EvidenceDirectoryName = "evidence";

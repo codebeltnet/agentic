@@ -9,14 +9,14 @@ using Agentic.Tooling.CommandLine;
 using Agentic.Evals;
 using Agentic.Tooling.Diagnostics;
 using Agentic.Tooling.Execution;
+using Agentic.Tooling.Versioning;
 
 namespace Codebelt.Agentic.Cli.GitKeepAChangelog;
 
 internal static class ReleaseScopeApp
 {
-    private const string SemanticVersionPattern = @"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?";
+    private const string SemanticVersionPattern = ReleaseVersionConvention.SemanticVersionPattern;
     private static readonly Regex ReleaseVersionRegex = new($@"^v?({SemanticVersionPattern})(?:\+[0-9A-Za-z.-]+)?$", RegexOptions.CultureInvariant);
-    private static readonly Regex BranchVersionRegex = new($@"^refs/(?:heads|remotes/[^/]+)/v?({SemanticVersionPattern})(?:/|$)", RegexOptions.CultureInvariant);
     private static readonly Regex ChangelogHeadingRegex = new($@"^##\s+\[?v?({SemanticVersionPattern})(?:\+[0-9A-Za-z.-]+)?(?=\]|\s|$)", RegexOptions.CultureInvariant);
     private static readonly Regex GitHubRemoteRegex = new(@"^(?:https://(?:[^@/]+@)?|ssh://git@|git@)github\.com[:/]([^/]+)/(.+?)(?:\.git)?/?$", RegexOptions.CultureInvariant);
     private static readonly Regex RateLimitRegex = new(@"rate limit|HTTP 429", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -388,9 +388,10 @@ internal static class ReleaseScopeApp
                     : throw new InvalidOperationException($"TargetVersion is not a semantic version: {options.TargetVersion}");
             }
 
-            var match = BranchVersionRegex.Match(headFullName);
-            return match.Success && TryParseReleaseVersion(match.Groups[1].Value, out var branchVersion)
-                ? branchVersion
+            return headFullName.StartsWith("refs/", StringComparison.Ordinal)
+                && ReleaseVersionConvention.TryParseBranchVersion(headFullName, out var branchVersion)
+                && TryParseReleaseVersion(branchVersion, out var parsedBranchVersion)
+                ? parsedBranchVersion
                 : null;
         }
 

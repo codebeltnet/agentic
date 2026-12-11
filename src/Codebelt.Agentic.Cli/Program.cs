@@ -15,7 +15,7 @@ using Codebelt.Agentic.Cli.GitVisualCommits;
 using Codebelt.Agentic.Cli.GitWorktreeMerge;
 
 // agentic <capability> [arguments]: each capability keeps the command line, stdout result, stderr progress and exit codes
-// of the skill script it replaces. Skills run it as: dnx Codebelt.Agentic.Cli@<version> --yes -- <capability> ...
+// of the skill script it replaces. Skills run it as: dnx Codebelt.Agentic.Cli --yes -- <capability> ...
 var capabilities = new SortedDictionary<string, Func<string[], Task<int>>>(StringComparer.Ordinal)
 {
     ["check-benchmark-requirements"] = CheckBenchmarkRequirementsCommand.RunAsync,
