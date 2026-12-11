@@ -1,0 +1,25 @@
+Version: 0.15.0
+Availability: .NET 10
+
+# ALM
+- ADDED Support for TFM .NET 10 (net10.0) with major runtime roll-forward, so the tool also runs where only .NET 11 is installed
+- ADDED Packaging as a .NET tool (command name agentic) that runs on demand with dnx, dotnet dnx or dotnet tool exec without being installed
+
+# New Features
+- ADDED Codebelt.Agentic.Cli package that carries the executable capabilities of the Agentic skills, run as dnx Codebelt.Agentic.Cli@<version> --yes -- <capability>
+- ADDED validate-commit capability that validates commit subjects and commit trailers for the git-visual-commits skill
+- ADDED git-remote-pr capability that prepares pull request evidence, checks theme coverage, builds an approval plan and executes an approved plan for the git-remote-pr skill
+- ADDED resolve-release-scope and resolve-release-entity capabilities that resolve the release scope and release entity for the git-keep-a-changelog skill
+- ADDED collect-release-evidence capability that collects and verifies release evidence for the git-remote-release skill
+- ADDED worktree-state capability that reports worktree discovery and readiness state for the git-worktree-merge skill
+- ADDED digest capability that maintains repository digest workspaces for the git-repo-digest skill
+- ADDED nuget-update capability that audits and updates NuGet dependencies for the dotnet-nuget-update skill
+- ADDED resolve-package-versions capability that resolves scaffold package versions for the dotnet-new-app-slnx skill
+- ADDED restore-missing-shared-assets capability that restores shared scaffold assets for the dotnet-new-app-slnx and dotnet-new-lib-slnx skills
+- ADDED dotnet-test capability that inspects test projects and resolves test packages for the dotnet-test skill
+- ADDED remote-test capability that runs .NET tests in resolved Docker environments for the dotnet-remote-testing skill
+- ADDED segregate-assets capability that segregates ASP.NET Core static assets for the dotnet-segregated-assets skill
+- ADDED check-benchmark-requirements capability that checks BenchmarkDotNet prerequisites for the dotnet-benchmark skill
+- ADDED sample-tools capability that verifies C# samples for the dotnet-csrun and dotnet-docfx-digest skills
+- ADDED repair-roslyn-multiproject-artifacts capability that repairs Roslyn multi-project artifacts for the agent-smith skill
+- ADDED --version option that prints the informational version of the running tool

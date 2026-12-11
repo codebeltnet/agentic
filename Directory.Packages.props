@@ -1,8 +1,10 @@
 <Project>
   <PropertyGroup>
-    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <!-- Central package management for the repository's own projects only (see Directory.Build.props). -->
+    <ManagePackageVersionsCentrally Condition="'$(IsRepositoryProject)' == 'true'">true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
+    <PackageVersion Include="MinVer" Version="8.0.0" />
     <PackageVersion Include="Codebelt.Extensions.Xunit" Version="13.0.0" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
     <PackageVersion Include="xunit.v3" Version="4.0.3" />
