@@ -207,7 +207,7 @@ internal sealed partial class DocfxRunActionGenerator
 
         var target = targets[0];
         var plan = GetEffectivePlanEntry(target);
-        if (!T(plan["convertible"]) && !Eq(plan["suggestedMode"], "host"))
+        if (T(target.ContextError) || T(P(target.Raw, "source")) || (!T(plan["convertible"]) && !Eq(plan["suggestedMode"], "host")))
         {
             WriteJson(new JsonObject
             {
@@ -569,6 +569,11 @@ internal sealed partial class DocfxRunActionGenerator
         }
 
         var target = targets[0];
+        if (T(target.ContextError) || T(P(target.Raw, "source")))
+        {
+            WriteJson(new JsonObject { ["schemaVersion"] = 2, ["applied"] = false, ["reasonCode"] = Copy(GetEffectivePlanEntry(target)["reasonCode"]) });
+            return 1;
+        }
         AssertRepositoryPath(target.File ?? string.Empty);
         var candidate = BuildCandidateRecipeAndSource(target);
         var receiptPath = GetValidationReceiptPath(target.ExampleId, candidate.CandidateSourceSha256, candidate.RecipeSha256);

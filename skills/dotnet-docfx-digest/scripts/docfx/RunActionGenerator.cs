@@ -859,6 +859,8 @@ internal sealed partial class DocfxRunActionGenerator
 
         var seenOrdinalByUid = new Dictionary<string, int>(StringComparer.Ordinal);
         var seenIds = new HashSet<string>(StringComparer.Ordinal);
+        var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var projects = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var ex in examples)
         {
             var key = UidKey(ex);
@@ -876,13 +878,15 @@ internal sealed partial class DocfxRunActionGenerator
 
             var sourceHash = Hash(source);
             var wsHash = T(P(ex, "whitespaceSha256")) ? S(P(ex, "whitespaceSha256")) : Hash(CanonicalizeWhitespace(source));
-            var identity = T(P(ex, "source")) ? Rel(_root, S(P(ex, "source"))) + "|" + sourceHash : sourceHash;
             var fileRel = Rel(_root, S(P(ex, "file")));
             var uidText = S(P(ex, "uid"));
-            var id = Hash($"{uidText}|{fileRel}|{identity}")[..24].ToLowerInvariant();
+            var id = T(P(ex, "source"))
+                ? DocfxBehavioralInventory.BoundRunActionId(_root, new SampleContext(S(P(ex, "project")), S(P(ex, "source"))),
+                    exampleId, fileRel, sourceHash, files, projects)
+                : Hash($"{uidText}|{fileRel}|{sourceHash}")[..24].ToLowerInvariant();
             if (!seenIds.Add(id))
             {
-                id = Hash($"{uidText}|{fileRel}|{identity}|#{ordinal}")[..24].ToLowerInvariant();
+                id = Hash($"{uidText}|{fileRel}|{sourceHash}|#{ordinal}")[..24].ToLowerInvariant();
                 seenIds.Add(id);
             }
 
@@ -1342,7 +1346,11 @@ internal sealed partial class DocfxRunActionGenerator
         var manualHarness = Copy(P(classification, "manualHarness"));
         var recipeStatus = "unresolved";
 
-        if (recipe is not null && T(P(recipe, "intrinsicLimitation")))
+        if (T(example.ContextError))
+        {
+            blockingConstruct = Copy(example.ContextError);
+        }
+        else if (recipe is not null && T(P(recipe, "intrinsicLimitation")))
         {
             category = "intrinsic";
             reasonCode = "intrinsic-limitation";
@@ -1353,7 +1361,7 @@ internal sealed partial class DocfxRunActionGenerator
         else if (recipe is not null)
         {
             recipeStatus = "paired";
-            if (Eq(P(recipe, "mode"), "host") || Has(recipe, "hostHarness")) suggestedMode = "host";
+            if (!T(P(example.Raw, "source")) && (Eq(P(recipe, "mode"), "host") || Has(recipe, "hostHarness"))) suggestedMode = "host";
         }
         else if (example.SourceSha256 == KnownIntegrationSourceSha256)
         {

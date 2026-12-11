@@ -261,7 +261,7 @@ internal sealed partial class DocfxRunActionGenerator
     {
         foreach (var ex in examples)
         {
-            if (verifyTargetIds is not null && !verifyTargetIds.Contains(ex.ExampleId)) continue;
+            if (T(ex.ContextError) || (verifyTargetIds is not null && !verifyTargetIds.Contains(ex.ExampleId))) continue;
             var recipe = FindMatchingRecipe(ex);
             if (recipe is not null && (T(P(recipe, "intrinsicLimitation")) || Has(recipe, "repository") || Eq(P(recipe, "mode"), "host") || Has(recipe, "hostHarness"))) continue;
             if (recipe is null && ex.SourceSha256 == KnownIntegrationSourceSha256) continue;

@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Build.Framework;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using BuildLog = Microsoft.Build.Logging.StructuredLogger;
 using static DocfxCliReport;
 using static DocfxConfigLayout;
@@ -60,11 +61,9 @@ internal static class DocfxSampleValidation
         {
             var project = ResolveContextPath(repoRoot, lines[0][18..].Trim(), ".csproj");
             var source = ResolveContextPath(repoRoot, lines[1][17..].Trim(), ".cs");
-            var excerpt = string.Join("\n", lines.Skip(2)).Trim('\n');
-            var maintained = File.ReadAllText(source).Replace("\r\n", "\n").Trim('\n');
-            if (string.IsNullOrWhiteSpace(excerpt) || !("\n" + maintained + "\n").Contains("\n" + excerpt + "\n", StringComparison.Ordinal))
+            if (!MatchesSource(sample, source, null))
             {
-                return "The fence must match a complete maintained source file or a contiguous whole-line excerpt exactly (apart from CRLF/LF and outer blank lines). Repair source/documentation drift; do not remove Main or change assertions only in the displayed copy.";
+                return "Show valid C# from the maintained file. Keep enclosing declarations and braces, directives and implementations intact. Omit only unrelated members, or bind a contiguous whole-line excerpt of a complete declaration or statement.";
             }
             context = new SampleContext(project, source);
             return null;
@@ -714,26 +713,124 @@ internal static class DocfxSampleValidation
         return projects.Values.ToList();
     }
 
-    private static string? ValidateActiveSampleRegion(SampleFence sample, string sourcePath, List<CSharpCommandLineArguments> compilations)
+    // A parsed member list is the only place where a gap is permitted. Repeating the
+    // projection with Csc's options ties every retained token to the same active tree.
+    internal static bool MatchesSource(SampleFence sample, string sourcePath, CSharpParseOptions? options)
     {
         var source = File.ReadAllText(sourcePath).Replace("\r\n", "\n").Trim('\n');
-        var excerpt = string.Join("\n", sample.Code.Replace("\r\n", "\n").Split('\n').Skip(2)).Trim('\n');
-        var search = "\n" + source + "\n";
-        var pattern = "\n" + excerpt + "\n";
+        var code = string.Join("\n", sample.Code.Replace("\r\n", "\n").Split('\n').Skip(2)).Trim('\n');
+        var display = CSharpSyntaxTree.ParseText(code, options).GetCompilationUnitRoot();
+        var original = CSharpSyntaxTree.ParseText(source, options).GetCompilationUnitRoot();
+        if (options is not null && display.DescendantTrivia().Any(IsDisabled)) { return false; }
+
+        if (display.Members.Count > 0 && !HasErrors(display) && !HasErrors(original))
+        {
+            if (source == code) { return true; }
+            var references = display.DescendantNodes().OfType<SimpleNameSyntax>()
+                .Select(n => n.Identifier.ValueText).ToHashSet(StringComparer.Ordinal);
+            if (MatchesDeclaration(original, display, references)) { return true; }
+        }
+
+        // The two binding lines identify a literal excerpt. Require syntax boundaries
+        // in the original context (e.g. a constructor or assertion inside a test).
+        // A prefix ending before a closing brace is never such a node.
+        if (string.IsNullOrWhiteSpace(code)) { return false; }
+        if (ContainsExcerpt(original, code)) { return true; }
+
+        // Symbols are unknown during discovery. Recheck these provisional matches
+        // against active nodes only once the real compiler invocation is available.
+        return options is null && original.DescendantTrivia().Where(IsDisabled).Any(region =>
+            ContainsExcerpt(CSharpSyntaxTree.ParseText("class Container {\n" + region.ToFullString() + "\n}").GetRoot(), code));
+    }
+
+    private static bool IsDisabled(SyntaxTrivia trivia) =>
+        trivia.IsKind(SyntaxKind.DisabledTextTrivia) && !string.IsNullOrWhiteSpace(trivia.ToFullString());
+
+    private static bool HasErrors(SyntaxNode node) =>
+        node.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error);
+
+    private static bool ContainsExcerpt(SyntaxNode root, string code)
+    {
+        var text = root.SyntaxTree.GetText();
+        var offset = -1;
+        var lines = "\n" + text + "\n";
+        var pattern = "\n" + code + "\n";
+        while ((offset = lines.IndexOf(pattern, offset + 1, StringComparison.Ordinal)) >= 0)
+        {
+            var start = offset + code.Length - code.TrimStart().Length;
+            var end = offset + code.TrimEnd().Length;
+            foreach (var first in root.FindToken(start).Parent!.AncestorsAndSelf())
+            {
+                if (first.SpanStart != start || first is not (MemberDeclarationSyntax or StatementSyntax)) { continue; }
+                foreach (var sibling in first.Parent!.ChildNodes().SkipWhile(n => n != first))
+                {
+                    if (sibling is not (MemberDeclarationSyntax or StatementSyntax) || sibling.Span.End > end || HasErrors(sibling)) { break; }
+                    if (sibling.Span.End == end) { return true; }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static bool MatchesDeclaration(SyntaxNode source, SyntaxNode display, HashSet<string> references)
+    {
+        if (source.RawKind != display.RawKind) { return false; }
+        if (source is not (CompilationUnitSyntax or BaseNamespaceDeclarationSyntax or TypeDeclarationSyntax))
+        {
+            return source.ToString() == display.ToString() && Guards(source).SequenceEqual(Guards(display));
+        }
+
+        var expected = display.ChildNodesAndTokens();
+        var index = 0;
+        var retained = 0;
+        var omitted = false;
+        foreach (var child in source.ChildNodesAndTokens())
+        {
+            if (index < expected.Count && child.RawKind == expected[index].RawKind &&
+                (child.IsToken
+                    ? child.AsToken().Text == expected[index].AsToken().Text &&
+                      Guards(child).SequenceEqual(Guards(expected[index]))
+                    : MatchesDeclaration(child.AsNode()!, expected[index].AsNode()!, references)))
+            {
+                if (child.AsNode() is MemberDeclarationSyntax) { retained++; }
+                index++;
+                continue;
+            }
+
+            if (child.AsNode() is not MemberDeclarationSyntax member || !CanOmit(member, references)) { return false; }
+            omitted = true;
+        }
+        return index == expected.Count && (!omitted || retained > 0);
+    }
+
+    private static IEnumerable<string> Guards(SyntaxNodeOrToken item) =>
+        item.GetLeadingTrivia().Concat(item.GetTrailingTrivia())
+            .Where(t => t.IsDirective || IsDisabled(t)).Select(t => t.ToFullString());
+
+    private static bool CanOmit(MemberDeclarationSyntax member, HashSet<string> references)
+    {
+        if (member.ContainsDirectives || member.DescendantTrivia().Any(IsDisabled)) { return false; }
+        return member switch
+        {
+            MethodDeclarationSyntax method => method.Identifier.ValueText != "Main" && !references.Contains(method.Identifier.ValueText),
+            BaseNamespaceDeclarationSyntax ns => ns.Members.All(m => CanOmit(m, references)),
+            DelegateDeclarationSyntax declaration => !references.Contains(declaration.Identifier.ValueText),
+            BaseTypeDeclarationSyntax type => !references.Contains(type.Identifier.ValueText) &&
+                !type.DescendantNodes().OfType<MethodDeclarationSyntax>().Any(m => m.Identifier.ValueText == "Main"),
+            PropertyDeclarationSyntax property => property.Initializer is null &&
+                (!references.Contains(property.Identifier.ValueText) || property.AccessorList is { } list &&
+                    list.Accessors.All(a => a.Body is null && a.ExpressionBody is null)),
+            FieldDeclarationSyntax field => field.Declaration.Variables.All(v =>
+                (v.Initializer is null || field.Modifiers.Any(SyntaxKind.ConstKeyword)) && !references.Contains(v.Identifier.ValueText)),
+            _ => false
+        };
+    }
+
+    private static string? ValidateActiveSampleRegion(SampleFence sample, string sourcePath, List<CSharpCommandLineArguments> compilations)
+    {
         foreach (var compilation in compilations)
         {
-            // Parse the containing file, so #if/#elif/#else, nested guards and local #define/#undef
-            // preceding the displayed region all use the actual Csc invocation's symbols.
-            var root = CSharpSyntaxTree.ParseText(source, compilation.ParseOptions).GetRoot();
-            var inactive = root.DescendantTrivia(descendIntoTrivia: true)
-                .Where(t => t.IsKind(SyntaxKind.DisabledTextTrivia) && !string.IsNullOrWhiteSpace(t.ToFullString())).Select(t => t.FullSpan).ToList();
-            var offset = 0;
-            while ((offset = search.IndexOf(pattern, offset, StringComparison.Ordinal)) >= 0)
-            {
-                var span = new Microsoft.CodeAnalysis.Text.TextSpan(offset, excerpt.Length);
-                if (!inactive.Any(s => s.OverlapsWith(span))) { return null; }
-                offset++; // An identical excerpt may also occur in an active branch.
-            }
+            if (MatchesSource(sample, sourcePath, compilation.ParseOptions)) { return null; }
         }
         return "The displayed source region contains code excluded by conditional compilation for the selected framework/configuration. Select an active excerpt or validate the matching framework/configuration; a successful containing-project build does not compile this region.";
     }
