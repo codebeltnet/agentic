@@ -12,11 +12,30 @@ skills/
     SKILL.md          # Required — the skill content
     FORMS.md          # Optional — structured input collection for agents
     assets/           # Optional — literal templates and static files
-    scripts/          # Optional — executable helpers
+    scripts/          # Optional — file-based apps that only this skill needs
     references/       # Optional — deeper docs loaded on demand
     evals/            # Required for repo-managed skills — test prompts for validation
       evals.json
 ```
+
+## Skill tools
+
+Executable tools that skills share are capabilities of one .NET tool, `Codebelt.Agentic.Cli` in `tooling/src/Codebelt.Agentic.Cli`. A skill runs one as `dnx Codebelt.Agentic.Cli@<version> --yes -- <capability> [arguments]`, which needs the .NET 10 SDK or newer and acquires the package from NuGet on first use. Skills document `dnx` rather than `dotnet dnx`, because from the 10.0.400 SDK on it runs the newest installed SDK even where a `global.json` pins an older one.
+
+- Add a capability as a folder under the tool project and one entry in its `Program.cs`. A capability takes everything it needs from its arguments; a packaged tool cannot find skill files next to its own code.
+- Every `Codebelt.Agentic.Cli@` reference in `skills/`, `README.md`, `AGENTS.md` and this file must name the `<Version>` of the tool project, which the Templates suite checks. Raise that version together with the skills that need the change.
+- Tests run the built `agentic.dll`; `AgenticCliPackageTest` packs the tool into a private source and runs every documented invocation through `dnx`, and through `dotnet dnx` pinned to .NET 10, with isolated NuGet and CLI state.
+- Nothing needs a published package before release. Pull request validation packs the tool locally, and `prepare-evals` gives the `with_skill` arm of a skill that runs the tool the package packed from your checkout, through a NuGet configuration inside that arm's isolated home.
+- To use development skills before their version is published, acquire your local build once: `dotnet pack tooling/src/Codebelt.Agentic.Cli -c Release -o .bot/agentic-cli`, then `dnx Codebelt.Agentic.Cli@<version> --add-source .bot/agentic-cli --yes -- --version`. The .NET 11 SDK then runs it from the NuGet cache; the .NET 10 SDK keeps asking its sources and cannot. Delete `codebelt.agentic.cli/<version>` from your global packages folder (`dotnet nuget locals global-packages --list`) once that version is published, or the cache keeps your build in place of the published one.
+
+### Releasing the tool
+
+The release tag names the tool version: `v<version>` must equal the `<Version>` of the tool project, which every skill pins.
+
+1. Merge the release pull request and push the tag. `release.yml` reruns the pull request validation on the tagged commit, packs the tool once, runs that package through `dnx` on Linux and Windows with .NET 10 and .NET 11, and keeps it as a 90-day artifact. It publishes nothing.
+2. Run `deploy.yml` with the tag. After approval of the `Production` environment it pushes that artifact, without rebuilding it, to NuGet.org through Trusted Publishing, waits until the exact version can be acquired from NuGet.org and run with `dnx`, and only then creates the GitHub Release.
+
+Skills installed from `main` pin the new version from the merge on, so they cannot run their tools until the deployment completes: tag and deploy right after merging. Trusted Publishing needs a policy on NuGet.org for `codebeltnet/agentic`, workflow `deploy.yml` and environment `Production`, and a `NUGET_USER` repository secret that holds the NuGet.org profile name; no API key is stored.
 
 ## Local sync
 
