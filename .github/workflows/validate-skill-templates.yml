@@ -59,7 +59,6 @@ jobs:
       - name: Install Playwright Chromium with system dependencies
         if: matrix.name == 'docfx'
         shell: pwsh
-        working-directory: tooling
         run: |
           dotnet build test/Agentic.Tooling.Docfx.Tests --configuration Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -86,10 +85,9 @@ jobs:
           "SKILL_CREATOR_PATH=$skillCreatorPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8
 
       - name: Run validator
-        working-directory: tooling
         env:
           VALIDATION_NAME: ${{ matrix.name }}
-        run: dotnet run --project src/Agentic.Tooling --configuration Release -- run-ci-suite --repository-root .. --name "$VALIDATION_NAME"
+        run: dotnet run --project tooling/Agentic.Tooling --configuration Release -- run-ci-suite --repository-root . --name "$VALIDATION_NAME"
 
   validate-windows:
     name: Validate (windows-process-ownership)
@@ -111,9 +109,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet --version
 
-      - name: Run Windows process ownership, host environment integrity and dnx package regression tests
-        working-directory: tooling
-        run: dotnet test --project test/Agentic.Tooling.Tests --configuration Release -- --filter-class Agentic.Tooling.Tests.Evals.RunnerProcessOwnershipTest --filter-class Agentic.Tooling.Tests.Evals.RunnerChildProcessTest --filter-class Agentic.Tooling.Tests.Evals.RunnerObservabilityTest --filter-class Agentic.Tooling.Tests.Evals.CodexRunnerPathsTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentOverrideTest --filter-class Agentic.Tooling.Tests.WindowsOwnedProcessTest --filter-class Agentic.Tooling.Tests.HostEnvironmentIntegrityTest --filter-class Agentic.Tooling.Tests.AgenticCliPackageTest --progress off
+      - name: Run Windows process ownership, host environment integrity, dnx package and contributor package regression tests
+        shell: pwsh
+        run: |
+          # The package these tests run carries the intended release version, as a release would.
+          $version = dotnet run --project tooling/Agentic.Tooling --configuration Release -- cli-version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Location test
+          dotnet test --project Agentic.Tooling.Tests --configuration Release "-p:MinVerVersionOverride=$version" -- --filter-class Agentic.Tooling.Tests.ContributorPackageTest --filter-class Agentic.Tooling.Tests.Evals.RunnerProcessOwnershipTest --filter-class Agentic.Tooling.Tests.Evals.RunnerChildProcessTest --filter-class Agentic.Tooling.Tests.Evals.RunnerObservabilityTest --filter-class Agentic.Tooling.Tests.Evals.CodexRunnerPathsTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentOverrideTest --filter-class Agentic.Tooling.Tests.WindowsOwnedProcessTest --filter-class Agentic.Tooling.Tests.HostEnvironmentIntegrityTest --filter-class Agentic.Tooling.Tests.AgenticCliPackageTest --progress off
 
   validate-arm64:
     name: Validate (linux-arm64)
@@ -129,13 +132,74 @@ jobs:
           versionPrecision: 'patch'
 
       - name: Verify the .NET tooling on ARM64
-        working-directory: tooling
-        run: dotnet test --project test/Agentic.Tooling.Tests --configuration Release -- --filter-class Agentic.Tooling.Tests.FileBasedAppBuildTest --progress off
+        working-directory: test
+        run: dotnet test --project Agentic.Tooling.Tests --configuration Release -- --filter-class Agentic.Tooling.Tests.FileBasedAppBuildTest --progress off
+
+  # The contributor lifecycle a maintainer follows: enroll a local feed, let the package-aware sync pack the intended
+  # version (unpublished or not) and install the skills, then run the installed skills from another repository.
+  contributor-package:
+    name: Validate the contributor package lifecycle (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      NUGET_PACKAGES: ${{ github.workspace }}/../agentic-nuget-packages
+    steps:
+      - name: Checkout
+        uses: codebeltnet/git-checkout@v1
+
+      - name: Install .NET LTS and STS SDKs
+        uses: codebeltnet/install-dotnet@v3
+        with:
+          versionPrecision: 'patch'
+
+      - name: Enroll a local feed and sync the skills
+        shell: pwsh
+        run: |
+          $feed = Join-Path $env:RUNNER_TEMP 'agentic-local-feed'
+          New-Item -ItemType Directory -Force -Path $feed, (Join-Path $HOME '.claude') | Out-Null
+          Push-Location $env:RUNNER_TEMP
+          dotnet nuget add source $feed --name codebelt-agentic-local
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          dotnet run --project tooling/Agentic.Tooling --configuration Release -- sync-skill-install --feed $feed
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $again = dotnet run --project tooling/Agentic.Tooling --configuration Release --no-build -- sync-skill-install --feed $feed 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $again -notmatch 'nothing to rebuild') { throw "A second sync of unchanged sources must reuse the package:`n$again" }
+
+      - name: Run the installed skills from another repository
+        shell: pwsh
+        run: |
+          $version = dotnet run --project tooling/Agentic.Tooling --configuration Release --no-build -- cli-version
+          $skill = Get-Content (Join-Path $HOME '.claude/skills/git-visual-commits/SKILL.md') -Raw
+          $command = "dnx Codebelt.Agentic.Cli@$version --yes -- validate-commit subject"
+          if (-not $skill.Contains($command)) { throw "The installed git-visual-commits skill does not document '$command'." }
+          $consumer = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'consumer')
+          Set-Location $consumer
+          git init --quiet
+          git -c user.name=ci -c user.email=ci@example.invalid commit --quiet --allow-empty -m '✨ add a feature'
+          function Invoke-Checked([string[]] $arguments) {
+            $output = & $arguments[0] $arguments[1..($arguments.Length - 1)]
+            if ($LASTEXITCODE -ne 0) { throw "$($arguments -join ' ') exited $LASTEXITCODE" }
+            $output
+          }
+          $built = Invoke-Checked @('dnx', "Codebelt.Agentic.Cli@$version", '--yes', '--', '--version')
+          if ("$built".Trim() -notmatch "^$([regex]::Escape($version))\+local\.[0-9a-f]{12}$") { throw "dnx ran '$built', not the local build of $version." }
+          Invoke-Checked @('dnx', "Codebelt.Agentic.Cli@$version", '--yes', '--', 'validate-commit', 'subject', '--subject', '✨ add a feature') | Out-Null
+          Invoke-Checked @('dnx', "Codebelt.Agentic.Cli@$version", '--yes', '--', 'validate-commit', 'trailers', '--commit', 'HEAD') | Out-Null
+          # A repository pinned to .NET 10: dotnet dnx follows global.json, and the .NET 10 SDK resolves through the enrolled feed.
+          Set-Content global.json '{ "sdk": { "version": "10.0.100", "rollForward": "latestFeature" } }'
+          $sdk10 = Invoke-Checked @('dotnet', 'dnx', "Codebelt.Agentic.Cli@$version", '--yes', '--', '--version')
+          if ("$sdk10".Trim() -ne "$built".Trim()) { throw "dotnet dnx on .NET 10 ran '$sdk10', not '$built'." }
+          "Installed skills run $built through dnx and through dotnet dnx on .NET 10."
 
   # Preserve the existing required status check and require every validation job.
   validate-skill-templates:
     if: always()
-    needs: [validate, validate-windows, validate-arm64]
+    needs: [validate, validate-windows, validate-arm64, contributor-package]
     runs-on: ubuntu-latest
     steps:
       - name: Require all validation suites
@@ -144,6 +208,7 @@ jobs:
           VALIDATION_RESULT: ${{ needs.validate.result }}
           WINDOWS_VALIDATION_RESULT: ${{ needs.validate-windows.result }}
           ARM64_VALIDATION_RESULT: ${{ needs.validate-arm64.result }}
+          PACKAGE_VALIDATION_RESULT: ${{ needs.contributor-package.result }}
         run: |
           if ($env:VALIDATION_RESULT -ne 'success') {
             throw "Validation suites did not all pass: $env:VALIDATION_RESULT"
@@ -153,4 +218,7 @@ jobs:
           }
           if ($env:ARM64_VALIDATION_RESULT -ne 'success') {
             throw "ARM64 validation suite did not pass: $env:ARM64_VALIDATION_RESULT"
+          }
+          if ($env:PACKAGE_VALIDATION_RESULT -ne 'success') {
+            throw "Contributor package lifecycle did not pass: $env:PACKAGE_VALIDATION_RESULT"
           }

@@ -1,15 +1,14 @@
 name: Deploy Flow
 
 # Promotes the package that release.yml built and validated for a tag to NuGet.org, without rebuilding it, through
-# NuGet.org Trusted Publishing (GitHub OIDC, no stored API key). Approval of the Production environment is the explicit
-# authorization. The GitHub Release is published only after the exact version is acquired from NuGet.org and runs.
+# NuGet.org Trusted Publishing (GitHub OIDC, no stored API key). It follows every successful release run; approval of the
+# Production environment is the explicit authorization. Publication relies on NuGet.org's native immutability and
+# dotnet nuget push --skip-duplicate, and the GitHub Release is published only after the exact version is acquired from
+# NuGet.org and runs.
 on:
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: Release tag whose validated package to publish, for example v0.15.0
-        required: true
-        type: string
+  workflow_run:
+    workflows: [Release Flow]
+    types: [completed]
 
 permissions:
   contents: read
@@ -21,21 +20,24 @@ concurrency:
 jobs:
   resolve:
     name: Resolve the validated release artifact
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
-      actions: read
     outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
       version: ${{ steps.resolve.outputs.version }}
       run-id: ${{ steps.resolve.outputs.run-id }}
     steps:
       - id: resolve
-        name: Find the successful release run of the tagged commit
+        name: Verify the tagged commit of the release run
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
           if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
@@ -43,13 +45,11 @@ jobs:
             exit 1
           fi
           sha="$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)"
-          run_id="$(gh run list --workflow release.yml --event push --branch "$TAG" --status success --limit 20 --json databaseId,headSha \
-            --jq "[.[] | select(.headSha == \"$sha\")][0].databaseId // empty")"
-          if [[ -z "$run_id" ]]; then
-            echo "::error::No successful release.yml run validated $TAG at $sha. Push the tag and let the release flow pass first."
+          if [[ "$RUN_SHA" != "$sha" ]]; then
+            echo "::error::Tag $TAG now resolves to $sha, but the release run validated $RUN_SHA."
             exit 1
           fi
-          { echo "version=${TAG#v}"; echo "run-id=$run_id"; } >> "$GITHUB_OUTPUT"
+          { echo "tag=$TAG"; echo "version=${TAG#v}"; echo "run-id=$RUN_ID"; } >> "$GITHUB_OUTPUT"
 
   publish:
     name: Publish to NuGet.org
@@ -81,7 +81,7 @@ jobs:
         id: login
         uses: NuGet/login@v1
         with:
-          user: ${{ secrets.NUGET_USER }}
+          user: ${{ vars.NUGET_USER || secrets.NUGET_USER }}
 
       - name: Push without rebuilding
         working-directory: release
@@ -145,5 +145,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ inputs.tag }}
-        run: gh release create "$TAG" release/* --verify-tag --generate-notes --title "$TAG"
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" release/* --verify-tag --generate-notes --title "$TAG"
+          fi

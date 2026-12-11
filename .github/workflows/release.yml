@@ -1,7 +1,8 @@
 name: Release Flow
 
-# A version tag builds the Codebelt.Agentic.Cli package once, validates the tagged commit and that exact package, and
-# retains the package as the artifact deploy.yml promotes. Nothing is published here.
+# A version tag on main builds the Codebelt.Agentic.Cli package once, with the version MinVer derives from that tag,
+# validates the tagged commit and that exact package, and retains the package as the artifact deploy.yml promotes.
+# Nothing is published here.
 on:
   push:
     tags: ['v*']
@@ -14,59 +15,120 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  validate:
-    name: Validate tagged commit
-    uses: ./.github/workflows/validate-skill-templates.yml
-
-  pack:
-    name: Pack Codebelt.Agentic.Cli
+  preflight:
+    name: Validate the release tag and its metadata
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      version: ${{ steps.version.outputs.version }}
+      version: ${{ steps.validate.outputs.version }}
     steps:
-      - name: Checkout tagged commit
-        uses: actions/checkout@v4
+      # git-checkout fetches the full history and tags that MinVer and the ancestry check need.
+      - name: Checkout the tagged commit
+        uses: codebeltnet/git-checkout@v1
 
       - name: Install .NET LTS and STS SDKs
         uses: codebeltnet/install-dotnet@v3
         with:
           versionPrecision: 'patch'
 
-      - id: version
-        name: Require the tag to name the version the tool packs
+      - id: validate
+        name: Require the tag, MinVer, the skills and the release metadata to agree
+        shell: bash
         run: |
-          version="$(dotnet msbuild tooling/src/Codebelt.Agentic.Cli -getProperty:Version)"
+          set -euo pipefail
           if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             echo "::error::Release tags must read vMAJOR.MINOR.PATCH, for example v0.15.0."
             exit 1
           fi
-          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match Codebelt.Agentic.Cli version $version, which the skills pin."
+          version="${GITHUB_REF_NAME#v}"
+          tagged="$(git rev-parse --verify "refs/tags/$GITHUB_REF_NAME^{commit}")"
+          if [[ "$tagged" != "$GITHUB_SHA" || "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME resolves to $tagged, not the triggering commit $GITHUB_SHA."
             exit 1
           fi
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::Tagged commit $GITHUB_SHA is not on main. Tag a commit that main contains."
+            exit 1
+          fi
+          minver="$(dotnet msbuild src/Codebelt.Agentic.Cli -t:MinVer -getProperty:MinVerVersion -p:Configuration=Release)"
+          pinned="$(dotnet run --project tooling/Agentic.Tooling --configuration Release -- cli-version)"
+          notes="$(head -n 1 .nuget/Codebelt.Agentic.Cli/PackageReleaseNotes.txt | tr -d '\r')"
+          [[ "$minver" == "$version" ]] || { echo "::error::MinVer derives $minver, not the tag version $version."; exit 1; }
+          [[ "$pinned" == "$version" ]] || { echo "::error::Skills pin Codebelt.Agentic.Cli@$pinned, not $version."; exit 1; }
+          [[ "$notes" == "Version: $version" ]] || { echo "::error::PackageReleaseNotes.txt starts with '$notes', not 'Version: $version'."; exit 1; }
+          grep -q "^## \[$version\]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no [$version] section."; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Pack once
+  validate:
+    name: Validate tagged commit
+    needs: preflight
+    uses: ./.github/workflows/validate-skill-templates.yml
+
+  pack:
+    name: Pack Codebelt.Agentic.Cli
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout the tagged commit
+        uses: codebeltnet/git-checkout@v1
+
+      - name: Install .NET LTS and STS SDKs
+        uses: codebeltnet/install-dotnet@v3
+        with:
+          versionPrecision: 'patch'
+
+      - name: Pack once, with the version MinVer derives from the tag
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.preflight.outputs.version }}
         run: |
-          dotnet pack tooling/src/Codebelt.Agentic.Cli --configuration Release --output artifacts -p:ContinuousIntegrationBuild=true
+          set -euo pipefail
+          dotnet pack src/Codebelt.Agentic.Cli --configuration Release --output artifacts -p:ContinuousIntegrationBuild=true
           cd artifacts
           test -f "Codebelt.Agentic.Cli.$VERSION.nupkg"
+          test "$(ls *.nupkg | wc -l)" -eq 1
           sha256sum "Codebelt.Agentic.Cli.$VERSION.nupkg" > "Codebelt.Agentic.Cli.$VERSION.nupkg.sha256"
+
+      - name: Validate packed package metadata
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $packagePath = Join-Path 'artifacts' "Codebelt.Agentic.Cli.$env:VERSION.nupkg"
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $packagePath).Path)
+          try {
+            $nuspecs = @($zip.Entries | Where-Object { $_.FullName -like '*.nuspec' -and $_.FullName -notmatch '[/\\]' })
+            if ($nuspecs.Count -ne 1) { throw "Expected 1 root nuspec in $packagePath, found $($nuspecs.Count)." }
+            $reader = New-Object System.IO.StreamReader($nuspecs[0].Open())
+            try { [xml]$xml = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            $meta = $xml.package.metadata
+            if ($meta.id -ne 'Codebelt.Agentic.Cli') { throw "Unexpected package id '$($meta.id)'." }
+            if ($meta.version -ne $env:VERSION) { throw "Unexpected package version '$($meta.version)'; expected '$env:VERSION'." }
+            if ($meta.icon -ne 'icon.png' -or $null -eq $zip.GetEntry('icon.png')) { throw 'Package icon.png metadata or file is missing.' }
+            if ($meta.readme -ne 'README.md' -or $null -eq $zip.GetEntry('README.md')) { throw 'Package README.md metadata or file is missing.' }
+            $firstReleaseNoteLine = ("$($meta.releaseNotes)" -split "`r?`n")[0].Trim()
+            if ($firstReleaseNoteLine -ne "Version: $env:VERSION") { throw "Package releaseNotes starts with '$firstReleaseNoteLine', expected 'Version: $env:VERSION'." }
+            $isTool = @($meta.packageTypes.packageType | Where-Object { $_.name -eq 'DotnetTool' }).Count -eq 1
+            if (-not $isTool) { throw 'Package must declare packageType DotnetTool.' }
+            "Validated local metadata for $($meta.id) $($meta.version)."
+          } finally {
+            $zip.Dispose()
+          }
 
       - name: Retain the release artifact
         uses: actions/upload-artifact@v7
         with:
-          name: Codebelt.Agentic.Cli-${{ steps.version.outputs.version }}
+          name: Codebelt.Agentic.Cli-${{ needs.preflight.outputs.version }}
           path: artifacts/*
           if-no-files-found: error
           retention-days: 90
 
   package:
     name: Validate the release package (${{ matrix.os }})
-    needs: pack
+    needs: [preflight, pack]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
@@ -74,8 +136,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
-      - name: Checkout tagged commit
-        uses: actions/checkout@v4
+      - name: Checkout the tagged commit
+        uses: codebeltnet/git-checkout@v1
 
       - name: Install .NET LTS and STS SDKs
         uses: codebeltnet/install-dotnet@v3
@@ -85,20 +147,19 @@ jobs:
       - name: Download the release artifact
         uses: actions/download-artifact@v8
         with:
-          name: Codebelt.Agentic.Cli-${{ needs.pack.outputs.version }}
+          name: Codebelt.Agentic.Cli-${{ needs.preflight.outputs.version }}
           path: ${{ runner.temp }}/release
 
       - name: Run the release package through dnx on .NET 10 and .NET 11
         shell: pwsh
-        working-directory: tooling
+        working-directory: test
         env:
           AGENTIC_CLI_PACKAGE_SOURCE: ${{ runner.temp }}/release
+          VERSION: ${{ needs.preflight.outputs.version }}
         run: |
-          Push-Location $env:AGENTIC_CLI_PACKAGE_SOURCE
-          $file = Get-ChildItem -Filter 'Codebelt.Agentic.Cli.*.nupkg.sha256' | Select-Object -First 1
-          $expected = (Get-Content $file -Raw).Split(' ')[0]
-          $actual = (Get-FileHash ($file.Name -replace '\.sha256$', '') -Algorithm SHA256).Hash.ToLowerInvariant()
-          Pop-Location
+          $package = Join-Path $env:AGENTIC_CLI_PACKAGE_SOURCE "Codebelt.Agentic.Cli.$env:VERSION.nupkg"
+          $expected = (Get-Content "$package.sha256" -Raw).Split(' ')[0]
+          $actual = (Get-FileHash $package -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($expected -ne $actual) { throw "The downloaded package does not match its recorded SHA-256." }
-          dotnet test --project test/Agentic.Tooling.Tests --configuration Release -- --filter-class Agentic.Tooling.Tests.AgenticCliPackageTest --progress off
+          dotnet test --project Agentic.Tooling.Tests --configuration Release -- --filter-class Agentic.Tooling.Tests.AgenticCliPackageTest --progress off
           exit $LASTEXITCODE
