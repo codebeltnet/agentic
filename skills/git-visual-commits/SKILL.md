@@ -42,12 +42,12 @@ The first visible character after the emoji and its single separator space must 
 After selecting the emoji using the guidance in the bundled `references/commit-language.md`, run the bundled deterministic validator before showing the subject in a plan and again immediately before passing it to Git:
 
 ```text
-dotnet run --file <skill-root>/scripts/validate-commit.cs -- subject --subject '<subject>'
+dnx Codebelt.Agentic.Cli@0.15.0 --yes -- validate-commit subject --subject '<subject>'
 ```
 
-Only when the user explicitly requested the conventional-prefix combo, add `--prefix-mode Required`. Resolve `<skill-root>` from this skill's installed directory, not from the current repository. The tool needs the .NET 10 SDK or newer; its first run builds it and takes a few seconds longer. It prints a JSON result on stdout and each problem on its own stderr line. The validator must exit successfully. If it fails, correct the subject and rerun it; never show, commit, or preserve the invalid subject. `yolo` and `auto` do not bypass the full-read or subject-validation locks.
+Only when the user explicitly requested the conventional-prefix combo, add `--prefix-mode Required`. The validator is the `validate-commit` capability of the version-pinned `Codebelt.Agentic.Cli` .NET tool, which `dnx` runs without installing it; it needs the .NET 10 SDK or newer, and its first run downloads the package. It prints a JSON result on stdout and each problem on its own stderr line. The validator must exit successfully. If it fails, correct the subject and rerun it; never show, commit, or preserve the invalid subject. `yolo` and `auto` do not bypass the full-read or subject-validation locks.
 
-The validator checks for one Unicode emoji sequence without restricting it to the bundled tables, exactly one ASCII space after it, a lowercase first description character, the opt-in prefix contract, and the 70-character maximum. Semantic emoji selection still comes from reading the reference and inspecting the actual diff; the validator checks structure rather than meaning. Emoji bases are recognized using bundled Unicode 17.0 Emoji property data in `references/unicode-emoji-ranges.json`; update that data when adopting a newer Unicode release. Runtime validation is offline.
+The validator checks for one Unicode emoji sequence without restricting it to the bundled tables, exactly one ASCII space after it, a lowercase first description character, the opt-in prefix contract, and the 70-character maximum. Semantic emoji selection still comes from reading the reference and inspecting the actual diff; the validator checks structure rather than meaning. Emoji bases are recognized using the Unicode 17.0 Emoji property data bundled with the tool. Runtime validation is offline once the package is acquired.
 
 ### Identity Lock
 
@@ -60,8 +60,8 @@ The validator checks for one Unicode emoji sequence without restricting it to th
 ### Co-Authored-By Trailer Lock
 
 - `Co-authored-by` trailers are forbidden by default across `git commit`, `git bot commit`, and `git our commit`. Never emit or preserve harness-injected coding-agent trailers such as `Claude`, `Copilot`, or `Freebuff`.
-- Allow a `Co-authored-by` trailer only when the user explicitly requests it and `scripts/validate-commit.cs trailers --allow-verified-co-authors` deterministically verifies via `gh` that the trailer resolves to a GitHub `User` account (`type: User`, not `Bot`, `Mannequin`, or unmapped). If verification fails or `gh` is unavailable, remove the trailer.
-- Run `dotnet run --file <skill-root>/scripts/validate-commit.cs -- trailers --message '<message>'` before committing (adding `--allow-verified-co-authors` only when the user explicitly requested a verified collaborator trailer) and `dotnet run --file <skill-root>/scripts/validate-commit.cs -- trailers --commit HEAD` after every commit. If a hook or harness injected an unrequested or unverified `Co-authored-by` trailer, amend the commit to remove it and re-verify before reporting success. `yolo` and `auto` do not bypass this lock.
+- Allow a `Co-authored-by` trailer only when the user explicitly requests it and `validate-commit trailers --allow-verified-co-authors` deterministically verifies via `gh` that the trailer resolves to a GitHub `User` account (`type: User`, not `Bot`, `Mannequin`, or unmapped). If verification fails or `gh` is unavailable, remove the trailer.
+- Run `dnx Codebelt.Agentic.Cli@0.15.0 --yes -- validate-commit trailers --message '<message>'` before committing (adding `--allow-verified-co-authors` only when the user explicitly requested a verified collaborator trailer) and `dnx Codebelt.Agentic.Cli@0.15.0 --yes -- validate-commit trailers --commit HEAD` after every commit. If a hook or harness injected an unrequested or unverified `Co-authored-by` trailer, amend the commit to remove it and re-verify before reporting success. `yolo` and `auto` do not bypass this lock.
 
 ### Direct Git Execution Rule
 
@@ -153,7 +153,7 @@ git log -1 --format=%B
 If the body contains literal escape sequences such as `\n` instead of real line breaks, treat the commit message as invalid and repair it before reporting success.
 
 ```text
-dotnet run --file <skill-root>/scripts/validate-commit.cs -- trailers --commit HEAD
+dnx Codebelt.Agentic.Cli@0.15.0 --yes -- validate-commit trailers --commit HEAD
 ```
 
 Add `--allow-verified-co-authors` only when the user explicitly requested a verified GitHub `User` co-author trailer. If an unrequested or unverified `Co-authored-by` trailer is present, amend the commit to remove it and re-verify before reporting success.
@@ -365,7 +365,7 @@ Before staging or committing anything, present the full commit plan to the user.
    Files: tests/Identity.Tests/
 ```
 
-Before you render that plan, validate every proposed emoji and every proposed prefix against the inspected `references/commit-language.md`, then run `scripts/validate-commit.cs subject` for every exact subject. Fix failures before the user sees them. If the user did not explicitly ask for a conventional-commit combo, strip prefixes from the proposed subjects before presenting the plan. A plan containing an unvalidated subject is invalid, including in auto-approval mode.
+Before you render that plan, validate every proposed emoji and every proposed prefix against the inspected `references/commit-language.md`, then run `validate-commit subject` for every exact subject. Fix failures before the user sees them. If the user did not explicitly ask for a conventional-commit combo, strip prefixes from the proposed subjects before presenting the plan. A plan containing an unvalidated subject is invalid, including in auto-approval mode.
 
 If auto-approval is **not** active, Step 4 is a hard stop. Do not stage, do not commit, and do not treat silence or momentum as approval.
 
@@ -405,7 +405,7 @@ For each group:
 1. Refresh the inventory after approval and reconcile any changes with the plan. Stage each group's exact paths, including new files and deletions, with `git add -A -- <specific paths>`. Use literal pathspecs for names containing Git wildcard syntax. Do not use tracked-only staging such as `git add -u` or `git commit -a` as a substitute.
    Compare `git diff --staged --name-status` and the full staged diff against the group's planned changes before committing. Account for pre-existing staged changes too; resolve missing or extra staged paths without discarding their contents. Keep staging and commits sequential because they share the index.
 2. Compose the commit message (see format above)
-3. Run `scripts/validate-commit.cs subject` again against the exact subject that will be passed to Git. Add `--prefix-mode Required` only for an explicitly requested combo. Run `scripts/validate-commit.cs trailers --message` against the commit message/body (adding `--allow-verified-co-authors` only when the user explicitly requested a verified collaborator trailer). Do not run Git unless both validators exit successfully.
+3. Run `validate-commit subject` again against the exact subject that will be passed to Git. Add `--prefix-mode Required` only for an explicitly requested combo. Run `validate-commit trailers --message` against the commit message/body (adding `--allow-verified-co-authors` only when the user explicitly requested a verified collaborator trailer). Do not run Git unless both validators exit successfully.
 4. Run the appropriate commit command:
    - `git bot commit -m "<subject>"` — if the user asked the AI to commit (bot identity)
    - `git commit -m "<subject>"` — if the user asked to commit under their own identity
@@ -422,7 +422,7 @@ When the body is just one short explanatory paragraph, prefer a single natural p
 
 After each commit, compare its recorded paths (`git diff-tree --root --no-commit-id --name-status -r HEAD`) with the group, accounting for both sides of renames. After the last group, rerun `git status --short --untracked-files=all` and reconcile remaining paths with the original inventory and explicit exclusions. A full-worktree request is complete only when no in-scope changes remain, including untracked files. If a path was missed, review and include it through the same workflow under the existing authorization; do not silently leave it behind or claim completion. Report any concrete blocker or newly arriving change that prevents completion.
 
-After committing, run `git log --oneline -5` to confirm the commit looks right. Read the stored subject with `git log -1 --format=%s` and run `scripts/validate-commit.cs subject` against that exact value. Run `scripts/validate-commit.cs trailers --commit HEAD` (with `--allow-verified-co-authors` only when the user explicitly requested a verified GitHub `User` co-author) to confirm no unrequested or unverified `Co-authored-by` trailer was injected. Then always run `git log -1 --format="%an <%ae>"` and verify that the author matches the requested identity mode before reporting success. Also run `git log -1 --format=%B` and verify the stored body contains readable prose with real line breaks, not literal escape sequences such as `\n`, and is not hard-wrapped mid-sentence just to satisfy a column limit. If any verification fails, amend the commit immediately instead of merely warning about it.
+After committing, run `git log --oneline -5` to confirm the commit looks right. Read the stored subject with `git log -1 --format=%s` and run `validate-commit subject` against that exact value. Run `validate-commit trailers --commit HEAD` (with `--allow-verified-co-authors` only when the user explicitly requested a verified GitHub `User` co-author) to confirm no unrequested or unverified `Co-authored-by` trailer was injected. Then always run `git log -1 --format="%an <%ae>"` and verify that the author matches the requested identity mode before reporting success. Also run `git log -1 --format=%B` and verify the stored body contains readable prose with real line breaks, not literal escape sequences such as `\n`, and is not hard-wrapped mid-sentence just to satisfy a column limit. If any verification fails, amend the commit immediately instead of merely warning about it.
 
 If verification fails because the commit path used the wrong author or ignored the requested alias, stop treating it as a message-tweaking problem. Correct the tool path first, preserve the worktree safely, and only then repair the commit.
 

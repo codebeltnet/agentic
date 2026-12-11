@@ -1,6 +1,6 @@
 # Deterministic Docker execution model
 
-The runner (`scripts/remote-test.cs`) owns the entire container lifecycle so remote testing stays reproducible and never leaks infrastructure concerns to the caller. The AI orchestration layer never composes `docker run` commands directly.
+The runner (`remote-test`) owns the entire container lifecycle so remote testing stays reproducible and never leaks infrastructure concerns to the caller. The AI orchestration layer never composes `docker run` commands directly.
 
 ## Lifecycle
 

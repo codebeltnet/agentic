@@ -9,7 +9,7 @@ Neither one decides the other. A minor release can contain breaking changes, and
 
 ## Version class
 
-`resolve-release-scope.cs` emits `version_transition` whenever the run targets a concrete version:
+`resolve-release-scope` emits `version_transition` whenever the run targets a concrete version:
 
 | Field | Meaning |
 |---|---|

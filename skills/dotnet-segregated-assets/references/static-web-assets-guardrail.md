@@ -6,7 +6,7 @@ Cuemon ownership helpers do not change this boundary. Migrate only application-o
 
 ## Detect before deciding
 
-`segregate-assets.cs inspect` reports risk signals. Treat any of these as `RiskyGeneratedAssets` and preserve the complete generated-asset pipeline:
+`segregate-assets inspect` reports risk signals. Treat any of these as `RiskyGeneratedAssets` and preserve the complete generated-asset pipeline:
 
 - `BLAZOR_WEBASSEMBLY` — `Microsoft.NET.Sdk.BlazorWebAssembly` or a `Microsoft.AspNetCore.Components.WebAssembly` reference. The published app depends on `_framework/` runtime assets.
 - `BLAZOR_WEB_APP` — Razor components (`*.razor`) with `AddRazorComponents`/`MapRazorComponents` or a `Components.Web` reference. The app depends on `_framework/blazor.web.js` and generated component assets.

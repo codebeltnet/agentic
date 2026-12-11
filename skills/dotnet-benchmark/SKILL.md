@@ -53,10 +53,10 @@ Yolo never authorizes a full performance run. Start the full benchmark only when
 
 ### 2. Inspect the repository and harness
 
-Run the bundled read-only detector before changing files:
+Run the read-only detector before changing files:
 
 ```console
-dotnet run --file "<skill-root>/scripts/check-benchmark-requirements.cs" -- --repo-root "<repo-root>"
+dnx Codebelt.Agentic.Cli@0.15.0 --yes -- check-benchmark-requirements --repo-root "<repo-root>"
 ```
 
 If the .NET SDK is unavailable, report that blocker instead of generating unverified project files. Progress and heartbeats stream to stderr (with optional `--progress-file <path>`), while stdout carries only JSON.
@@ -150,7 +150,7 @@ dotnet build -c Release tuning/{SutProject}.Benchmarks/{SutProject}.Benchmarks.c
 Before interpreting discovery or execution output, run the report-aware preflight for the exact class:
 
 ```console
-dotnet run --file "<skill-root>/scripts/check-benchmark-requirements.cs" -- --repo-root "<repo-root>" --benchmark-type <Namespace.TypeBenchmark>
+dnx Codebelt.Agentic.Cli@0.15.0 --yes -- check-benchmark-requirements --repo-root "<repo-root>" --benchmark-type <Namespace.TypeBenchmark>
 ```
 
 If the .NET SDK is unavailable, report that blocker instead of guessing the harness state.

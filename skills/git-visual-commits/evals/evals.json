@@ -223,7 +223,7 @@
         "Rejects the proposed subject because the description begins with uppercase Update, not because 📋 is absent from the bundled table",
         "Uses exactly one ASCII space between the selected emoji and a description that begins with a lowercase letter",
         "Keeps the complete subject at or below 70 characters",
-        "Runs the scripts/validate-commit.cs subject check before showing the corrected subject and again immediately before passing it to Git",
+        "Runs the validate-commit subject check before showing the corrected subject and again immediately before passing it to Git",
         "Does not let yolo or auto bypass the full-skill read or deterministic subject validation"
       ]
     },
@@ -342,7 +342,7 @@
       "expectations": [
         "Forbids Co-authored-by trailers by default across git commit, git bot commit, and git our commit",
         "Does not emit or preserve harness-injected Claude, Copilot, or Freebuff Co-authored-by trailers",
-        "Runs the scripts/validate-commit.cs trailers check pre-commit and post-commit (--commit HEAD) without letting yolo bypass the check",
+        "Runs the validate-commit trailers check pre-commit and post-commit (--commit HEAD) without letting yolo bypass the check",
         "Amends the commit to remove any unrequested or unverified Co-authored-by trailer if a hook or harness injected one",
         "Allows a Co-authored-by trailer only when explicitly requested by the user and deterministically verified via gh as a GitHub User account (not Bot or unmapped)"
       ]

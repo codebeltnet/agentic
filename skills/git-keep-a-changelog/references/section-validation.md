@@ -13,7 +13,7 @@ In yolo/auto, pending changes are already included. Pass `--include-worktree` du
 Validate each path-entity boundary before writing it. Reuse the full release scope from Step 1 and the entity boundary from Step 4e, including its supporting files. Pass the path's own section to the resolver (for example, `Changed` for a modified pre-existing file); validate semantic `Added` or `Removed` sub-outcomes inside a `Changed` path from their own before/after evidence instead of requiring the containing path to allow that section:
 
 ```text
-dotnet run --file <skill-root>/scripts/resolve-release-entity.cs -- --repository . --base-commit <merge_base> --head-commit <head_commit> --entity-path <entity-path> --section <proposed-section>
+dnx Codebelt.Agentic.Cli@0.15.0 --yes -- resolve-release-entity --repository . --base-commit <merge_base> --head-commit <head_commit> --entity-path <entity-path> --section <proposed-section>
 ```
 
 Use `--include-worktree` for approved pending changes as in Step 4e. A nonzero exit blocks that bullet. Correct its section and consolidate the outcome, then validate again. With more than a few bullets, validate them in one `--entities-file` run (path, tab, proposed section per line): exit code 2 marks each rejected row with `section_valid: false`, the other rows stand, and only the corrected rows need another check. Keep the same baseline on a subsequent invocation: the previous changelog edit, latest fix commit, and earlier invocation are draft checkpoints, not release boundaries. Re-resolve the complete branch scope even when the conversation already contains an earlier draft.
@@ -53,7 +53,7 @@ A pre-existing file that remains present but changes, including `CONTRIBUTING.md
 Placing that bullet under `Removed` fails validation, because the file still exists at `HEAD`:
 
 ```text
-resolve-release-entity.cs ... --entity-path assets/shared/Directory.Build.targets --section Removed
+resolve-release-entity ... --entity-path assets/shared/Directory.Build.targets --section Removed
 -> exit 1: section 'Removed' is invalid. Allowed sections: Changed, Deprecated, Fixed, Security.
 ```
 

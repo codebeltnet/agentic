@@ -51,8 +51,8 @@ Only after this skill has been selected by explicit changelog or release-note in
 - Read full commit subjects and bodies before writing the changelog.
 - Inspect the net diff too; do not infer the release from subjects alone.
 - Classify each user-facing release entity from whether it existed at the resolved base before considering intermediate commits or individual files.
-- Treat branch or range topology, not author identity, as the scope source of truth. For branch-derived scope, run `scripts/resolve-release-scope.cs` and use its emitted ranges without widening them; a merge-base is a boundary, not a release commit.
-- For every path-backed release entity, run `scripts/resolve-release-entity.cs` with the emitted `merge_base` and `head_commit`; use its classification instead of inferring `Added`, `Removed`, or `Changed` from commit verbs.
+- Treat branch or range topology, not author identity, as the scope source of truth. For branch-derived scope, run `resolve-release-scope` and use its emitted ranges without widening them; a merge-base is a boundary, not a release commit.
+- For every path-backed release entity, run `resolve-release-entity` with the emitted `merge_base` and `head_commit`; use its classification instead of inferring `Added`, `Removed`, or `Changed` from commit verbs.
 - Before writing each path-backed outcome, rerun that resolver with `--section <proposed-section>` and require success. Its `allowed_sections` bind the final bullet, including on subsequent runs.
 - Include commits from every author/contributor in the selected scope unless the user explicitly asks for an author-filtered changelog.
 - If the current branch starts with a version hint such as `v0.3.0/`, use that to target a concrete release heading.
@@ -156,7 +156,7 @@ Explicit instructions such as `staged only` or `exclude untracked` refine scope 
 Use the most explicit scope the user gave you.
 
 - If the user named a complete range, use both of its endpoints exactly: pass the range start as `--base-ref` and the range end as `--head-ref`. Do not silently add `^`, move either boundary, or reinterpret inclusivity. Without `--head-ref` the resolver ends the range at `HEAD`, which would add later commits. For a concrete target, still run the resolver, because a range does not settle publication.
-- If the user named a base branch or PR target, pass it as `--base-ref` to the bundled resolver.
+- If the user named a base branch or PR target, pass it as `--base-ref` to the resolver.
 - If the user named a version, pass it as `--target-version`. Otherwise the resolver reads the branch prefix.
 - Otherwise, run the resolver without `--base-ref`. It derives the remote's default branch from the current branch's tracking remote, then falls back to `origin/main`, `origin/master`, `main`, or `master` only when those refs exist locally.
 - Never use the current feature branch's same-name tracking ref as its comparison base. For example, `origin/v1.2.3/service-update` tracks delivery of the feature branch; it is not the branch the PR changes are measured against.
@@ -167,10 +167,10 @@ Never add `--author`, `--committer`, or other identity filters to ordinary branc
 For a branch-derived scope, run:
 
 ```text
-dotnet run --file <skill-root>/scripts/resolve-release-scope.cs -- --repository .
+dnx Codebelt.Agentic.Cli@0.15.0 --yes -- resolve-release-scope --repository .
 
 # When the user named the PR target or base branch:
-dotnet run --file <skill-root>/scripts/resolve-release-scope.cs -- --repository . --base-ref origin/release/1.x
+dnx Codebelt.Agentic.Cli@0.15.0 --yes -- resolve-release-scope --repository . --base-ref origin/release/1.x
 ```
 
 The JSON output separates two evidence surfaces. `history_range` (SHA-pinned `<comparison-ref>..HEAD`) is for commit logs: it selects every branch-unique commit, including the earliest PR commit and every contributor. `diff_range` (SHA-pinned `<merge-base>..HEAD`) is for manifest and net diffs: it measures the branch's resulting file changes without treating later base-only work as removals.
@@ -258,10 +258,10 @@ Resolve cumulative deltas from base to `HEAD`; never accumulate labels from indi
 
 **4e — Determine the surviving outcomes at the final state.**
 
-- For each path-backed entity, run the bundled classifier. Pass `--include-worktree` on classification and `--section` validation whenever the entity's full pending state is included (always in yolo/auto); for a custom subset, verify that subset's effective state separately:
+- For each path-backed entity, run the classifier. Pass `--include-worktree` on classification and `--section` validation whenever the entity's full pending state is included (always in yolo/auto); for a custom subset, verify that subset's effective state separately:
 
 ```text
-dotnet run --file <skill-root>/scripts/resolve-release-entity.cs -- --repository . --base-commit <merge_base> --head-commit <head_commit> --entity-path skills/dotnet-test
+dnx Codebelt.Agentic.Cli@0.15.0 --yes -- resolve-release-entity --repository . --base-commit <merge_base> --head-commit <head_commit> --entity-path skills/dotnet-test
 ```
 
 - For more than a few entities, use one `--entities-file <file>` run (a path per line, optionally a tab and a proposed section) instead of per-path calls; exit code 2 means some `section_valid` is `false`.
@@ -305,7 +305,7 @@ Read `references/section-validation.md` and validate every path-entity boundary 
 Commits read: N of N; entities resolved: M of M; section validations passed: K of K.
 ```
 
-`N` is `selected_commit_count`, counted from the Step 4f log you actually read. `M` is every Step 4a path entity passed through `resolve-release-entity.cs`. `K` is every path cited in the draft, validated with `--section` (a `Changed` container of an `Added` sub-outcome validates as `Changed`). With an existing draft, add `Draft bullets: kept X, rewritten Y, dropped Z.` Do not edit `CHANGELOG.md` until every pair matches. A short count means a skipped step: do it and continue, never lower the denominator or stop there.
+`N` is `selected_commit_count`, counted from the Step 4f log you actually read. `M` is every Step 4a path entity passed through `resolve-release-entity`. `K` is every path cited in the draft, validated with `--section` (a `Changed` container of an `Added` sub-outcome validates as `Changed`). With an existing draft, add `Draft bullets: kept X, rewritten Y, dropped Z.` Do not edit `CHANGELOG.md` until every pair matches. A short count means a skipped step: do it and continue, never lower the denominator or stop there.
 
 - Map only the surviving outcomes into `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security`.
 - Keep bullets curated and human-written.

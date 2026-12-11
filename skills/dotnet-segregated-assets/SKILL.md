@@ -22,10 +22,10 @@ web-cdn-origin declares delivery: static content only
 
 ## Runner boundary
 
-The bundled .NET file-based program `scripts/segregate-assets.cs` is the deterministic inspection and verification layer. The agent is the orchestration and editing layer: it resolves repository conventions, makes semantic source/configuration edits, and verifies the result. The runner never edits or rewrites Razor, C#, project files, launch profiles, Dockerfiles, Compose, or documentation. Progress and heartbeats stream to stderr (with optional `--progress-file <path>`, `--quiet`, and `--no-heartbeat`), while stdout stays byte-clean for `--json` and human reports.
+The `segregate-assets` capability of the version-pinned `Codebelt.Agentic.Cli` .NET tool is the deterministic inspection and verification layer. The agent is the orchestration and editing layer: it resolves repository conventions, makes semantic source/configuration edits, and verifies the result. The runner never edits or rewrites Razor, C#, project files, launch profiles, Dockerfiles, Compose, or documentation. Progress and heartbeats stream to stderr (with optional `--progress-file <path>`, `--quiet`, and `--no-heartbeat`), while stdout stays byte-clean for `--json` and human reports.
 
 ```text
-dotnet run --file "<skill-root>/scripts/segregate-assets.cs" -- <command> [options]
+dnx Codebelt.Agentic.Cli@0.15.0 --yes -- segregate-assets <command> [options]
 ```
 
 Use `inspect` before changing anything, `plan` for a read-only ordered decision list, `verify` to publish into an isolated temporary directory and check local topology, and `--self-test` for the hermetic runner tests. When the selected project has an actual `Cuemon.AspNetCore.Razor.TagHelpers` package reference, `plan` discovers NuGet's package-content endpoint through the V3 service index, selects the highest stable version, and emits it in `resolvedNuGetPackages` plus the `nuget-package-version` decision. Prereleases are excluded. If NuGet cannot be queried, planning fails instead of copying a version from repository fixtures, examples, templates, or memory. Add `--json` when consuming results mechanically.
