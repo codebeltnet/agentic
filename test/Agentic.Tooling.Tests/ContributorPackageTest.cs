@@ -1,7 +1,9 @@
+using System.Text;
 using Agentic.Tooling.Diagnostics;
 using Agentic.Tooling.Execution;
 using Agentic.Tooling.Packaging;
 using Agentic.Tooling.Tests.Skills;
+using Agentic.Tooling.Validation;
 using Codebelt.Extensions.Xunit;
 using Xunit;
 
@@ -196,6 +198,86 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
         }
     }
 
+    [Fact]
+    public async Task Sync_ShouldKeepTheWorkingPackageAndInstalledSkillsWhenAHigherVersionShadowsTheRebuildOrTheReplacementIsCancelledAsync()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        using var temp = new TempDirectory();
+        var repository = await CopyToolSourcesAsync(temp.File("repo"), "v0.0.2/fix", cancellation);
+        var official = Directory.CreateDirectory(temp.File("nuget.org")).FullName;
+        var packages = Directory.CreateDirectory(temp.File("packages")).FullName;
+        var profile = Directory.CreateDirectory(Path.Combine(temp.File("profile"), ".claude")).Parent!.FullName;
+        var options = new ContributorPackageOptions(repository, temp.File("feed"), official, packages, GetEnvironmentVariable: _ => null);
+        var interim = Path.Combine(options.Feed, $"Codebelt.Agentic.Cli.{Version}.nupkg");
+        var cached = Path.Combine(packages, "codebelt.agentic.cli", Version);
+        var installed = Path.Combine(profile, ".claude", "skills", "example", "SKILL.md");
+        using var log = new StringWriter();
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        var cancelInReplacement = false;
+        var movedAside = false;
+        // The acquisition line is written after the working package was moved aside and the new one put in its place.
+        using var writer = new ObservedWriter(log, line =>
+        {
+            if (cancelInReplacement && line.Contains("from the local feed", StringComparison.Ordinal))
+            {
+                movedAside = Directory.EnumerateFileSystemEntries(options.Feed, "*.agentic-previous-*").Any();
+                cancel.Cancel();
+            }
+        });
+
+        async Task<int> SyncAsync(CancellationToken token)
+        {
+            using var progress = new ProgressWriter(writer, "sync-skill-install", quiet: false, heartbeats: false, TimeSpan.FromMinutes(1));
+            return await SkillInstallSync.RunAsync(repository, profile, ["example"], verifyOnly: false, prune: false, log, token, progress, options);
+        }
+
+        try
+        {
+            // The working state: the branch's 0.0.2 build runs through versionless dnx and its skill is installed.
+            Assert.Equal(0, await SyncAsync(cancellation));
+            var working = ContributorPackage.Sha512(interim);
+            var workingBuild = $"{Version}+local.{ContributorPackage.Fingerprint(repository)}";
+            var workingSkill = File.ReadAllText(installed);
+            Assert.Equal(working, ContributorPackage.ContentHash(cached));
+            Assert.Equal(workingBuild, await RunVersionlessAsync(packages, [official, options.Feed]));
+
+            void AssertWorkingStateKept()
+            {
+                Assert.Equal(working, ContributorPackage.Sha512(interim));
+                Assert.Equal(working, ContributorPackage.ContentHash(cached));
+                Assert.False(File.Exists(interim + ".tmp"));
+                Assert.Empty(Directory.EnumerateFileSystemEntries(options.Feed, "*.agentic-previous-*"));
+                Assert.Empty(Directory.EnumerateFileSystemEntries(Path.GetDirectoryName(cached)!, "*.agentic-previous-*"));
+                Assert.Equal(workingSkill, File.ReadAllText(installed));
+            }
+
+            // The branch changes its compiled code and its skill while a higher version, 0.0.3, is published.
+            File.AppendAllText(Path.Combine(repository, "src", "Codebelt.Agentic.Cli", "Program.cs"), "\n// changed\n");
+            File.WriteAllText(Path.Combine(repository, "skills", "example", "SKILL.md"), "Run `dnx Codebelt.Agentic.Cli --yes -- --version` after the change.\n");
+            var rebuild = $"{Version}+local.{ContributorPackage.Fingerprint(repository)}";
+            await PackOfficialAsync(repository, official, "0.0.3", cancellation);
+
+            // Versionless dnx selects 0.0.3 instead of the rebuild: the sync rejects it and keeps the working package and skills.
+            Assert.Equal(1, await SyncAsync(cancellation));
+            AssertWorkingStateKept();
+            Assert.Contains($"ran '0.0.3' instead of expected '{rebuild}'", log.ToString(), StringComparison.Ordinal);
+            Assert.Contains("The previous package was restored. Installed skills were left unchanged.", log.ToString(), StringComparison.Ordinal);
+
+            // Without the higher version, a sync cancelled inside the replacement restores the working package as well.
+            File.Delete(Path.Combine(official, "Codebelt.Agentic.Cli.0.0.3.nupkg"));
+            Directory.Delete(Path.Combine(packages, "codebelt.agentic.cli", "0.0.3"), recursive: true);
+            cancelInReplacement = true;
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SyncAsync(cancel.Token));
+            Assert.True(movedAside, "the sync was cancelled while the working package was moved aside");
+            AssertWorkingStateKept();
+            Assert.Equal(workingBuild, await RunVersionlessAsync(packages, [official, options.Feed]));
+        }
+        finally
+        {
+            TestOutput.WriteLine(log.ToString());
+        }
+    }
+
     /// <summary>The tool's sources, root build settings, package metadata and one versionless skill inside a real Git repo.</summary>
     private static async Task<string> CopyToolSourcesAsync(string destination, string branch, CancellationToken cancellationToken)
     {
@@ -242,6 +324,20 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
                 repository, new Dictionary<string, string> { ["MSBUILDDISABLENODEREUSE"] = "1", ["DOTNET_NOLOGO"] = "1" }, TimeSpan.FromMinutes(5)),
             (_, _) => { }, onStarted: null, cancellationToken);
         Assert.Equal(0, outcome.ExitCode);
+    }
+
+    /// <summary>Forwards every line to <paramref name="inner"/> and lets the test act on each line as it is written.</summary>
+    private sealed class ObservedWriter(TextWriter inner, Action<string> observe) : TextWriter
+    {
+        public override Encoding Encoding => inner.Encoding;
+
+        public override void Write(char value) => inner.Write(value);
+
+        public override void WriteLine(string? value)
+        {
+            inner.WriteLine(value);
+            observe(value ?? string.Empty);
+        }
     }
 
     /// <summary>What a consumer that uses <paramref name="sources"/> runs: versionless <c>dotnet dnx</c>, from a directory of its own.</summary>
