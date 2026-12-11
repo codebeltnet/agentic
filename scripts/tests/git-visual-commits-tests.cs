@@ -3,8 +3,8 @@
 #:property RollForward=Major
 #:property Nullable=enable
 #:property PublishAot=false
-#:include ../../skills/git-visual-commits/scripts/GitProcess.cs
-#:include ../../skills/git-visual-commits/scripts/ExecutableResolver.cs
+#:include ../../tooling/src/Codebelt.Agentic.Cli/Execution/GitProcess.cs
+#:include ../../tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs
 #:include ../eval-runners/windows-owned-process.cs
 
 using System.Diagnostics;
@@ -14,7 +14,7 @@ using System.Text.Json.Nodes;
 // A copy of this app named `gh` is first on PATH, so no case reaches GitHub.
 if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "gh") return FakeGitHub.Run(args);
 
-if (args.Length < 1 || !File.Exists(args[0])) throw new ArgumentException("Pass the built validate-commit.dll, then optional case name filters.");
+if (args.Length < 1 || !File.Exists(args[0])) throw new ArgumentException("Pass the built agentic.dll, then optional case name filters.");
 var app = Path.GetFullPath(args[0]);
 var watch = Stopwatch.StartNew();
 using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(3));
@@ -226,7 +226,7 @@ async Task<string> ObservabilityAsync(CancellationToken token)
 }
 
 Task<Git.Result> RunToolAsync(string[] arguments, string directory, string resolver, string state, CancellationToken token) =>
-    RunAsync(dotnet, [app, .. arguments], directory, resolver, state, token);
+    RunAsync(dotnet, [app, "validate-commit", .. arguments], directory, resolver, state, token);
 
 async Task<Git.Result> RunAsync(string executable, string[] arguments, string directory, string resolver, string state, CancellationToken token)
 {

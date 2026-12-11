@@ -6,8 +6,8 @@ using Xunit;
 namespace Agentic.Tooling.Tests;
 
 /// <summary>
-/// <see cref="CommandArguments"/> is the one command-line grammar of the distributed skill tools, vendored into each
-/// skill from <c>skills/dotnet-nuget-update/scripts</c>. These cases pin the grammar the tools share, in process, so
+/// <see cref="CommandArguments"/> is the one command-line grammar of the capabilities of the <c>Codebelt.Agentic.Cli</c>
+/// tool that skills run. These cases pin the grammar the capabilities share, in process, so
 /// the tools' own command-line tests only need to cover their options and exit codes.
 /// </summary>
 public sealed class CommandArgumentsTest(ITestOutputHelper output) : Test(output)

@@ -3,8 +3,8 @@
 #:property RollForward=Major
 #:property Nullable=enable
 #:property PublishAot=false
-#:include ../../skills/git-remote-release/scripts/GitProcess.cs
-#:include ../../skills/git-remote-release/scripts/ExecutableResolver.cs
+#:include ../../tooling/src/Codebelt.Agentic.Cli/Execution/GitProcess.cs
+#:include ../../tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs
 #:include ../eval-runners/windows-owned-process.cs
 
 using System.Diagnostics;
@@ -18,7 +18,7 @@ using Agentic.Tooling.Execution;
 // progress, heartbeat, timeout, missing-gh, usage and parallel-read cases.
 if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "gh") return FakeGitHub.Run(args);
 
-if (args.Length < 1 || !File.Exists(args[0])) throw new ArgumentException("Pass the built collect-release-evidence.dll, then optional case name filters.");
+if (args.Length < 1 || !File.Exists(args[0])) throw new ArgumentException("Pass the built agentic.dll, then optional case name filters.");
 var app = Path.GetFullPath(args[0]);
 var watch = Stopwatch.StartNew();
 using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(5));
@@ -892,7 +892,7 @@ string NewRunDirectory(Scenario scenario)
 
 async Task<Run> RunToolAsync(string[] arguments, string directory, bool noGitHub = false, CancellationToken token = default)
 {
-    var startInfo = Git.CreateStartInfo(dotnet, directory, [app, .. arguments]);
+    var startInfo = Git.CreateStartInfo(dotnet, directory, [app, "collect-release-evidence", .. arguments]);
     startInfo.Environment["PATH"] = noGitHub ? noGh : shim + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
     startInfo.Environment["DOTNET_ROOT"] = dotnetRoot;
     startInfo.Environment["RELEASE_TEST_STATE"] = directory;

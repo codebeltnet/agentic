@@ -6,13 +6,13 @@ using Xunit;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>
-/// Black-box tests of the distributed <c>skills/dotnet-segregated-assets/scripts/segregate-assets.cs</c> command line:
+/// Black-box tests of the distributed <c>segregate-assets</c> capability:
 /// its self-test, inspection, planning and publish verification against small fixture applications, with stdout kept
 /// for JSON and progress on stderr.
 /// </summary>
 public sealed class SegregatedAssetsCommandLineTest(ITestOutputHelper output) : Test(output)
 {
-    private const string Tool = "skills/dotnet-segregated-assets/scripts/segregate-assets.cs";
+    private const string Tool = "segregate-assets";
     private static readonly UTF8Encoding Utf8 = new(false);
 
     [Fact]
@@ -144,7 +144,7 @@ public sealed class SegregatedAssetsCommandLineTest(ITestOutputHelper output) : 
 
     private static async Task<SkillScriptResult> RunAsync(string workingDirectory, params string[] arguments)
     {
-        var assembly = await BuiltSkillApp.GetAsync(Tool);
-        return await SkillScript.RunAsync("dotnet", [assembly, .. arguments], workingDirectory, null, TestContext.Current.CancellationToken);
+        var assembly = AgenticCli.Command(Tool);
+        return await SkillScript.RunAsync("dotnet", [.. assembly, .. arguments], workingDirectory, null, TestContext.Current.CancellationToken);
     }
 }

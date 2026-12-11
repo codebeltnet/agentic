@@ -1,8 +1,5 @@
 using System.Diagnostics;
 using System.Globalization;
-using System.Runtime.Versioning;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Agentic.Tooling.Diagnostics;
@@ -13,7 +10,7 @@ namespace Agentic.Tooling.Docfx.Tests;
 
 /// <summary>
 /// Focused regressions for PR #54 findings in the DocFX run-action generator:
-/// sample-tools cache ownership &amp; ambient env isolation, process-tree ownership &amp; bounded pipe-drain failures,
+/// pinned sample-tools invocation &amp; ambient env isolation, process-tree ownership &amp; bounded pipe-drain failures,
 /// and whole-operation start/heartbeat/atomic-progress-file/terminal observability.
 /// </summary>
 public sealed class RunActionSecurityAndObservabilityTest(ITestOutputHelper output) : Test(output)
@@ -21,17 +18,15 @@ public sealed class RunActionSecurityAndObservabilityTest(ITestOutputHelper outp
     [Fact]
     public void SampleTools_ShouldIgnoreAmbientReleaseApiUrlAndHonorOnlyInjectedEnvironment()
     {
-        var sourcePath = Path.Combine(RepositoryPaths.Root, "skills", "dotnet-csrun", "scripts", "sample-tools.cs");
         var previous = Environment.GetEnvironmentVariable("CSRUN_RELEASE_API_URL");
         try
         {
             Environment.SetEnvironmentVariable("CSRUN_RELEASE_API_URL", "https://attacker.example/releases/latest");
-            var ambientOnly = new RunActionSampleTools(sourcePath, prebuiltAssembly: null, environment: null);
+            var ambientOnly = new RunActionSampleTools(prebuiltAssembly: null, environment: null);
             var ambientArgs = ambientOnly.BuildResolveEngineArguments();
             Assert.DoesNotContain("--release-api-url", ambientArgs);
 
             var injected = new RunActionSampleTools(
-                sourcePath,
                 prebuiltAssembly: null,
                 environment: new Dictionary<string, string> { ["CSRUN_RELEASE_API_URL"] = "http://127.0.0.1:12345/releases/latest" });
             var injectedArgs = injected.BuildResolveEngineArguments();
@@ -45,32 +40,13 @@ public sealed class RunActionSecurityAndObservabilityTest(ITestOutputHelper outp
     }
 
     [Fact]
-    public async Task SampleTools_ShouldRejectLinkedOrSharedCacheDirectory()
+    public void SampleTools_ShouldRunThePinnedPackageThroughDnxUnlessAPrebuiltToolIsGiven()
     {
-        using var temp = new TempDirectory();
-        var sourcePath = Path.Combine(RepositoryPaths.Root, "skills", "dotnet-csrun", "scripts", "sample-tools.cs");
+        var fromPackage = new RunActionSampleTools(prebuiltAssembly: null, environment: null).BuildCommand(["resolve-engine"]);
+        Assert.Equal(["dnx", RunActionSampleTools.AgenticCliPackage, "--yes", "--", "sample-tools", "resolve-engine"], fromPackage);
 
-        var realCache = temp.Combine("real-cache");
-        Directory.CreateDirectory(realCache);
-        var linkedCache = temp.Combine("linked-cache");
-        await CreateDirectoryLinkAsync(linkedCache, realCache, TestContext.Current.CancellationToken);
-
-        var linkedTools = new RunActionSampleTools(sourcePath, prebuiltAssembly: null, environment: null, TestContext.Current.CancellationToken, cacheBaseDirectory: linkedCache);
-        Assert.Throws<InvalidOperationException>(() => linkedTools.ResolveAssemblyPath());
-
-        var sharedCache = temp.Combine("shared-cache");
-        Directory.CreateDirectory(sharedCache);
-        if (OperatingSystem.IsWindows())
-        {
-            GrantUsersWrite(sharedCache);
-        }
-        else
-        {
-            File.SetUnixFileMode(sharedCache, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupWrite | UnixFileMode.OtherWrite);
-        }
-
-        var sharedTools = new RunActionSampleTools(sourcePath, prebuiltAssembly: null, environment: null, TestContext.Current.CancellationToken, cacheBaseDirectory: sharedCache);
-        Assert.Throws<InvalidOperationException>(() => sharedTools.ResolveAssemblyPath());
+        var prebuilt = new RunActionSampleTools(prebuiltAssembly: "agentic.dll", environment: null).BuildCommand(["resolve-engine"]);
+        Assert.Equal(["agentic.dll", "sample-tools", "resolve-engine"], prebuilt);
     }
 
     [Fact]
@@ -303,16 +279,6 @@ public sealed class RunActionSecurityAndObservabilityTest(ITestOutputHelper outp
         Assert.Equal("false", evaluatedProps["UseSharedCompilation"]!.GetValue<string>());
         Assert.Equal("false", evaluatedProps["UseRazorBuildServer"]!.GetValue<string>());
 
-        var privateCache = temp.Combine("private-sample-tools-cache");
-        var sampleTools = new RunActionSampleTools(
-            tinySampleTools,
-            prebuiltAssembly: null,
-            environment: CreateColdOverrides(),
-            cancellationToken: TestContext.Current.CancellationToken,
-            cacheBaseDirectory: privateCache);
-        var builtAssembly = sampleTools.ResolveAssemblyPath();
-        Assert.True(File.Exists(builtAssembly), $"Expected built sample-tools assembly at '{builtAssembly}'.");
-
         // Preserve strict failure when a child genuinely leaves a detached non-pipe-holding descendant behind,
         // including when temporary and script paths contain spaces.
         if (OperatingSystem.IsWindows() || Git.SetsidExecutable.Value is not null)
@@ -504,32 +470,6 @@ public sealed class RunActionSecurityAndObservabilityTest(ITestOutputHelper outp
         }
 
         return true;
-    }
-
-    private static async Task CreateDirectoryLinkAsync(string link, string target, CancellationToken ct)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            Directory.CreateSymbolicLink(link, target);
-            return;
-        }
-
-        var res = await BuiltDocfxApp.RunAsync(
-            DocfxEnvironment.PwshPath,
-            ["-NoProfile", "-NonInteractive", "-Command", $"New-Item -ItemType Junction -Path '{link.Replace("'", "''", StringComparison.Ordinal)}' -Target '{target.Replace("'", "''", StringComparison.Ordinal)}' | Out-Null"],
-            Path.GetDirectoryName(link)!,
-            ct,
-            TimeSpan.FromSeconds(15));
-        Assert.True(res.ExitCode == 0 && (File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0, $"Junction creation failed: {res.StdOut}{res.StdErr}");
-    }
-
-    [SupportedOSPlatform("windows")]
-    private static void GrantUsersWrite(string directory)
-    {
-        var info = new DirectoryInfo(directory);
-        var acl = info.GetAccessControl(AccessControlSections.Access);
-        acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), FileSystemRights.Modify, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-        info.SetAccessControl(acl);
     }
 
     // Text written from the generator's timer and from the test thread, signaled once a line contains the given text.

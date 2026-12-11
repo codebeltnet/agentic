@@ -9,11 +9,11 @@ namespace Agentic.Tooling.Tests.Skills;
 /// </summary>
 internal sealed class WorktreeStateFixture : IDisposable
 {
-    private const string Verifier = "skills/git-worktree-merge/scripts/worktree-state.cs";
-    private readonly string app;
+    private const string Verifier = "worktree-state";
+    private readonly string[] app;
     private readonly CancellationToken token;
 
-    private WorktreeStateFixture(string app, CancellationToken token)
+    private WorktreeStateFixture(string[] app, CancellationToken token)
     {
         this.app = app;
         this.token = token;
@@ -32,7 +32,7 @@ internal sealed class WorktreeStateFixture : IDisposable
 
     public static async Task<WorktreeStateFixture> CreateAsync()
     {
-        var fixture = new WorktreeStateFixture(await BuiltSkillApp.GetAsync(Verifier), TestContext.Current.CancellationToken);
+        var fixture = new WorktreeStateFixture(AgenticCli.Command(Verifier), TestContext.Current.CancellationToken);
         try
         {
             Directory.CreateDirectory(fixture.Target);
@@ -92,7 +92,7 @@ internal sealed class WorktreeStateFixture : IDisposable
     /// <summary>Runs the tool with extra environment variables, such as a private temporary directory.</summary>
     public async Task<Git.Result> ToolWith(IReadOnlyDictionary<string, string>? extra, params string[] arguments)
     {
-        var info = global::Git.CreateStartInfo(OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet", Target, [app, .. arguments]);
+        var info = global::Git.CreateStartInfo(OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet", Target, [.. app, .. arguments]);
         foreach (var (key, value) in Environment.Concat(extra ?? new Dictionary<string, string>()))
         {
             info.Environment[key] = value;

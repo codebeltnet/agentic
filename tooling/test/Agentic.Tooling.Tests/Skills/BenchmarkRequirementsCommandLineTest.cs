@@ -5,12 +5,12 @@ using Xunit;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>
-/// Black-box tests of the distributed, read-only <c>skills/dotnet-benchmark/scripts/check-benchmark-requirements.cs</c>
+/// Black-box tests of the distributed, read-only <c>check-benchmark-requirements</c> capability
 /// harness detector against a fixture repository with a centrally configured benchmark runner and an existing report.
 /// </summary>
 public sealed class BenchmarkRequirementsCommandLineTest(ITestOutputHelper output) : Test(output)
 {
-    private const string Tool = "skills/dotnet-benchmark/scripts/check-benchmark-requirements.cs";
+    private const string Tool = "check-benchmark-requirements";
 
     [Fact]
     public async Task Detector_ShouldRecognizeTheHarnessAndTheReportThatWouldSkipTheRequestedBenchmark()
@@ -90,7 +90,7 @@ public sealed class BenchmarkRequirementsCommandLineTest(ITestOutputHelper outpu
 
     private static async Task<SkillScriptResult> RunAsync(string workingDirectory, params string[] arguments)
     {
-        var assembly = await BuiltSkillApp.GetAsync(Tool);
-        return await SkillScript.RunAsync("dotnet", [assembly, .. arguments], workingDirectory, null, TestContext.Current.CancellationToken);
+        var assembly = AgenticCli.Command(Tool);
+        return await SkillScript.RunAsync("dotnet", [.. assembly, .. arguments], workingDirectory, null, TestContext.Current.CancellationToken);
     }
 }

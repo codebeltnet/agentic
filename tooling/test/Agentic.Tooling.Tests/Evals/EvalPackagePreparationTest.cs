@@ -228,6 +228,14 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         var controlled = temp.File("repo");
         CopyTree(Path.Combine(RepoRoot, "scripts"), Path.Combine(controlled, "scripts"));
         CopyTree(Path.Combine(RepoRoot, "skills", docfx), Path.Combine(controlled, "skills", docfx));
+        // The skill runs the .NET tool, which preparation packs from the repository; a minimal tool project packs in seconds.
+        var tool = Directory.CreateDirectory(Path.Combine(controlled, "tooling", "src", "Codebelt.Agentic.Cli")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(tool, "Codebelt.Agentic.Cli.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><PackAsTool>true</PackAsTool><Version>0.0.1-test</Version></PropertyGroup>
+            </Project>
+            """, ct);
+        await File.WriteAllTextAsync(Path.Combine(tool, "Program.cs"), "return 0;", ct);
         var evalsPath = Path.Combine(controlled, "skills", docfx, "evals", "evals.json");
         var evals = EvalPaths.ReadJsonNode(evalsPath).AsObject();
         var kept = evals["evals"]!.AsArray().Where(e => architectureEvals.Contains(EvalPaths.ReadInt(e!["id"]))).Select(e => e!.DeepClone()).ToArray();
@@ -271,6 +279,37 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         Assert.NotEqual(0, invalidExit);
         Assert.Contains("Fixture 'scripts/docfx.cs' must live under evals/files/", invalidOut + invalidErr, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(invalid, "iteration-1", "manifest.json")));
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldGiveOnlyTheWithSkillArmTheToolPackageUnderEvaluation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var temp = new TempDirectory();
+        var catalog = temp.File("catalog.json");
+        await File.WriteAllTextAsync(catalog, FullCatalog, ct);
+        var (exitCode, _, stderr) = await PrepareAsync(new EvalPreparationOptions
+        {
+            RepositoryRoot = RepoRoot, Skill = "git-visual-commits", Evals = [1], OutputRoot = temp.File("package"), Runner = "codex", ModelCatalogPath = catalog, SkillCreatorPath = PlaceholderSkillCreator(temp),
+        }, ct);
+        Assert.True(exitCode == 0, stderr);
+        var eval = Directory.GetDirectories(temp.File("package/iteration-1"), "eval-*").Single();
+        var home = Path.Combine(eval, "with_skill", "home");
+        var version = System.Diagnostics.FileVersionInfo.GetVersionInfo(AgenticCli.Assembly).ProductVersion!;
+
+        Assert.True(File.Exists(Path.Combine(home, "agentic-cli", $"Codebelt.Agentic.Cli.{version}.nupkg")));
+        Assert.False(Directory.Exists(Path.Combine(eval, "without_skill", "home", "agentic-cli")));
+        Assert.False(File.Exists(Path.Combine(eval, "without_skill", "home", ".nuget", "NuGet", "NuGet.Config")));
+
+        // The arm's own isolated home resolves the unpublished package through dnx, as the skill documents it.
+        var platformHome = new Dictionary<string, string>
+        {
+            ["HOME"] = home, ["USERPROFILE"] = home, ["APPDATA"] = Path.Combine(home, "AppData", "Roaming"), ["DOTNET_CLI_HOME"] = home,
+            ["NUGET_PACKAGES"] = temp.File("packages"), ["NUGET_HTTP_CACHE_PATH"] = temp.File("http-cache"), ["DOTNET_NOLOGO"] = "1", ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
+        };
+        var run = await SkillScript.RunAsync("dnx", [$"Codebelt.Agentic.Cli@{version}", "--yes", "--", "--version"], Path.Combine(eval, "with_skill", "repo"), platformHome, ct);
+        Assert.True(run.ExitCode == 0, run.Stderr);
+        Assert.Equal(version, run.Stdout.Trim());
     }
 
     [Fact]

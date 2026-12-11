@@ -52,14 +52,13 @@ internal sealed class GitRemotePrFixture : IDisposable
     public const string ForkUrl = "https://github.com/acme/widget-fork.git";
     public const string Body = "This pull request updates the behavior.\n\n**Behavior:**\n\n- Updates the committed changes.";
 
-    private const string Tool = "skills/git-remote-pr/scripts/git-remote-pr.cs";
     private static readonly string FakeGitHubDirectory = LocateFakeGitHub();
     private readonly Dictionary<string, string> environment = [];
     private readonly TempDirectory workspace = new();
-    private readonly string app;
+    private readonly string[] app;
     private readonly CancellationToken token;
 
-    private GitRemotePrFixture(string app, CancellationToken token)
+    private GitRemotePrFixture(string[] app, CancellationToken token)
     {
         this.app = app;
         this.token = token;
@@ -85,7 +84,7 @@ internal sealed class GitRemotePrFixture : IDisposable
 
     public static async Task<GitRemotePrFixture> CreateAsync()
     {
-        var fixture = new GitRemotePrFixture(await BuiltSkillApp.GetAsync(Tool), TestContext.Current.CancellationToken);
+        var fixture = new GitRemotePrFixture(AgenticCli.Command("git-remote-pr"), TestContext.Current.CancellationToken);
         try
         {
             await fixture.InitializeAsync();
@@ -134,14 +133,14 @@ internal sealed class GitRemotePrFixture : IDisposable
 
     public async Task<PrToolResult> RunAsync(params string[] arguments)
     {
-        var result = await StartAsync(OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet", [app, .. arguments]);
+        var result = await StartAsync(OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet", [.. app, .. arguments]);
         return new(result.Code, result.Output, result.Error);
     }
 
     /// <summary>Runs the tool with extra variables, such as the repository variables a Git hook exports.</summary>
     public async Task<PrToolResult> RunWithEnvironmentAsync(IReadOnlyDictionary<string, string> extra, params string[] arguments)
     {
-        var result = await StartAsync(OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet", [app, .. arguments], extra);
+        var result = await StartAsync(OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet", [.. app, .. arguments], extra);
         return new(result.Code, result.Output, result.Error);
     }
 

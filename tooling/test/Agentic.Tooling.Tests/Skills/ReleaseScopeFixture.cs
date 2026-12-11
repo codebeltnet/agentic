@@ -31,7 +31,7 @@ internal sealed record ReleaseScope(int? ExitCode, string Stdout, string Stderr,
 /// </summary>
 internal sealed class ReleaseScopeFixture : IDisposable
 {
-    private const string Resolver = "skills/git-keep-a-changelog/scripts/resolve-release-scope.cs";
+    private const string Resolver = "resolve-release-scope";
     private readonly TempDirectory workspace = new();
     private readonly StringBuilder stream = new();
     private readonly Dictionary<int, string> commits = [];
@@ -148,7 +148,7 @@ internal sealed class ReleaseScopeFixture : IDisposable
         var environment = new Dictionary<string, string> { ["PATH"] = ProviderDirectory + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH") };
         var result = await SkillScript.RunAsync(
             "dotnet",
-            [await BuiltSkillApp.GetAsync(Resolver), "--repository", Repository, .. arguments],
+            [.. AgenticCli.Command(Resolver), "--repository", Repository, .. arguments],
             Repository,
             environment,
             TestContext.Current.CancellationToken);

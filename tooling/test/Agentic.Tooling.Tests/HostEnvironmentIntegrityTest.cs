@@ -102,7 +102,7 @@ public sealed class HostEnvironmentIntegrityTest(ITestOutputHelper output) : Tes
     }
 
     /// <summary>The persistent User and Machine <c>PATH</c> exactly as stored, unexpanded; empty outside Windows.</summary>
-    private static class PersistentPath
+    internal static class PersistentPath
     {
         public static string Read() => OperatingSystem.IsWindows() ? ReadWindows() : string.Empty;
 

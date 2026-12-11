@@ -8,7 +8,7 @@ using Xunit;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>
-/// In-process tests of <c>skills/dotnet-csrun/scripts/SampleArtifacts.cs</c>, the deterministic logic behind
+/// In-process tests of <c>SampleArtifacts</c>, the deterministic logic behind
 /// <c>sample-tools.cs identity|pair|extract-manifest|replace-region</c>. The project compiles the skill's own source, so these
 /// tests exercise the distributed implementation; <see cref="CsrunCommandLineTest"/> covers the command-line contract.
 /// </summary>

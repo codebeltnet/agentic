@@ -12,7 +12,7 @@ namespace Agentic.Tooling.Tests.Skills;
 /// </summary>
 public class ReleaseEntityTest : Test
 {
-    private const string Resolver = "skills/git-keep-a-changelog/scripts/resolve-release-entity.cs";
+    private const string Resolver = "resolve-release-entity";
 
     public ReleaseEntityTest(ITestOutputHelper output) : base(output)
     {
@@ -325,7 +325,7 @@ public class ReleaseEntityTest : Test
 
         var result = await SkillScript.RunAsync(
             "dotnet",
-            [await BuiltSkillApp.GetAsync(Resolver), "--repository", fixture.Repository, "--base-commit", baseCommit, "--entities-file", entities, "--quiet"],
+            [.. AgenticCli.Command(Resolver), "--repository", fixture.Repository, "--base-commit", baseCommit, "--entities-file", entities, "--quiet"],
             fixture.Repository,
             null,
             TestContext.Current.CancellationToken);
@@ -389,7 +389,7 @@ public class ReleaseEntityTest : Test
         RunAsync(repository, null, arguments);
 
     private static async Task<SkillScriptResult> RunAsync(EntityRepository repository, IReadOnlyDictionary<string, string>? environment, params string[] arguments) =>
-        await SkillScript.RunAsync("dotnet", [await BuiltSkillApp.GetAsync(Resolver), "--repository", repository.Path, .. arguments], repository.Path, environment, TestContext.Current.CancellationToken);
+        await SkillScript.RunAsync("dotnet", [.. AgenticCli.Command(Resolver), "--repository", repository.Path, .. arguments], repository.Path, environment, TestContext.Current.CancellationToken);
 
     private static async Task<string> BuildSlowGitShimAsync(TempDirectory scratch)
     {

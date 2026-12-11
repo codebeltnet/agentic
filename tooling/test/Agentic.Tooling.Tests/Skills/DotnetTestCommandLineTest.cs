@@ -8,13 +8,13 @@ using Xunit;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>
-/// Black-box tests of the distributed <c>skills/dotnet-test/scripts/dotnet-test.cs</c> command line: project inspection
+/// Black-box tests of the distributed <c>dotnet-test</c> capability: project inspection
 /// and its postconditions, package resolution against a loopback feed with <c>agentic-fake-process restore</c> standing
 /// in for <c>dotnet restore</c>, and the migration verification gate.
 /// </summary>
 public sealed class DotnetTestCommandLineTest(ITestOutputHelper output) : Test(output)
 {
-    private const string Tool = "skills/dotnet-test/scripts/dotnet-test.cs";
+    private const string Tool = "dotnet-test";
     private const string WebTest = "test/App.FunctionalTests/App.FunctionalTests.csproj";
     private static readonly UTF8Encoding Utf8 = new(false);
 
@@ -434,8 +434,8 @@ public sealed class DotnetTestCommandLineTest(ITestOutputHelper output) : Test(o
 
     private static async Task<SkillScriptResult> RunAsync(string workingDirectory, IReadOnlyDictionary<string, string>? environment, params string[] arguments)
     {
-        var assembly = await BuiltSkillApp.GetAsync(Tool);
-        return await SkillScript.RunAsync("dotnet", [assembly, .. arguments], workingDirectory, environment, TestContext.Current.CancellationToken);
+        var assembly = AgenticCli.Command(Tool);
+        return await SkillScript.RunAsync("dotnet", [.. assembly, .. arguments], workingDirectory, environment, TestContext.Current.CancellationToken);
     }
 
     // One resolver run's world: a loopback flat-container feed and a fake restore whose requests are logged.

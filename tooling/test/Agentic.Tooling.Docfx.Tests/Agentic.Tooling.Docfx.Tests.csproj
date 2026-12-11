@@ -28,6 +28,8 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Agentic.Tooling/Agentic.Tooling.csproj" />
     <ProjectReference Include="../Agentic.Tooling.FakeProcess/Agentic.Tooling.FakeProcess.csproj" ReferenceOutputAssembly="false" />
+    <!-- The skills' .NET tool, whose sample-tools capability the run-action generator calls; tests run this build of it. -->
+    <ProjectReference Include="../../src/Codebelt.Agentic.Cli/Codebelt.Agentic.Cli.csproj" ReferenceOutputAssembly="false" />
     <!-- Everything docfx.cs includes. docfx.cs itself is only the command-line entry point. -->
     <Compile Include="../../../skills/dotnet-docfx-digest/scripts/docfx/*.cs" LinkBase="Skills/Docfx" />
     <Compile Include="../../../skills/dotnet-docfx-digest/scripts/GitProcess.cs" Link="Skills/Docfx/GitProcess.cs" />

@@ -2,14 +2,14 @@
 #:property TargetFramework=net10.0
 #:property RollForward=Major
 #:property PublishAot=false
-#:include ../../skills/git-worktree-merge/scripts/GitProcess.cs
+#:include ../../tooling/src/Codebelt.Agentic.Cli/Execution/GitProcess.cs
 #:include ../../tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs
 #:include ../eval-runners/windows-owned-process.cs
 
 using System.Diagnostics;
 using System.Text.Json;
 
-if (args is not [var hostApp, var verifier]) throw new ArgumentException("Pass the simulated host and worktree verifier assemblies.");
+if (args is not [var hostApp, var verifier]) throw new ArgumentException("Pass the simulated host assembly and the built agentic.dll that carries worktree-state.");
 hostApp = Path.GetFullPath(hostApp);
 verifier = Path.GetFullPath(verifier);
 const string owner = "standalone-owner";
@@ -296,14 +296,14 @@ async Task Verify(string root, string scenario, CancellationToken token)
 
     async Task<JsonElement> Snapshot(string checkout)
     {
-        var result = await cli(verifier, ["inspect", target, checkout, "--quiet"]);
+        var result = await cli(verifier, ["worktree-state", "inspect", target, checkout, "--quiet"]);
         Require(result.Code == 0, result.Output + result.Error);
         using var document = JsonDocument.Parse(result.Output);
         return document.RootElement.Clone();
     }
 
     async Task<Git.Result> CheckCleanup(string tip, string path) => await cli(verifier,
-        ["cleanup-check", target, "refs/heads/feature/delivery", await Ref("feature/delivery"), "refs/heads/agent/delivery", tip, path, "refs/heads/trunk", "--quiet"]);
+        ["worktree-state", "cleanup-check", target, "refs/heads/feature/delivery", await Ref("feature/delivery"), "refs/heads/agent/delivery", tip, path, "refs/heads/trunk", "--quiet"]);
 
     async Task MergeAndValidate(string tip)
     {

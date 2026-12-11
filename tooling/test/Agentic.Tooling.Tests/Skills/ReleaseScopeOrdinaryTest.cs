@@ -140,7 +140,7 @@ public class ReleaseScopeOrdinaryTest : Test
 
         var result = await SkillScript.RunAsync(
             "dotnet",
-            [await BuiltSkillApp.GetAsync("skills/git-keep-a-changelog/scripts/resolve-release-entity.cs"),
+            [.. AgenticCli.Command("resolve-release-entity"),
                 "--repository", fixture.Repository, "--base-commit", "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "--entity-path", "src/app.txt", "--section", "Added"],
             fixture.Repository,
             null,

@@ -41,9 +41,11 @@ internal static class RunActionDeliverableSupport
     public static async Task<CliRunResult> GenerateCliAsync(string repo, params string[] args)
     {
         var assembly = await BuiltDocfxApp.DocfxAsync().ConfigureAwait(false);
+        // The pinned package is not published while it is under test, so the tool this test project built stands in for it.
+        var agenticCli = await BuiltDocfxApp.SampleToolsAsync().ConfigureAwait(false);
         return await BuiltDocfxApp.RunAsync(
             DocfxEnvironment.DotnetPath,
-            [assembly, "--generate-run-actions", "--repo-root", repo, .. args],
+            [assembly, "--generate-run-actions", "--repo-root", repo, "--agentic-cli", agenticCli, .. args],
             repo,
             TestContext.Current.CancellationToken).ConfigureAwait(false);
     }

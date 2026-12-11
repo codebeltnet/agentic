@@ -24,17 +24,17 @@ internal sealed class NuGetUpdateFixture : IDisposable
           </PropertyGroup>
         """;
 
-    private const string Tool = "skills/dotnet-nuget-update/scripts/nuget-update.cs";
+    private const string Tool = "nuget-update";
     private static readonly string DotnetRoot = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(typeof(object).Assembly.Location)!)!)!)!;
     private readonly TempDirectory workspace = new();
-    private readonly string app;
+    private readonly string[] app;
     private int folders;
 
-    private NuGetUpdateFixture(string app) => this.app = app;
+    private NuGetUpdateFixture(string[] app) => this.app = app;
 
     public string Root => workspace.Path;
 
-    public static async Task<NuGetUpdateFixture> CreateAsync() => new(await BuiltSkillApp.GetAsync(Tool));
+    public static Task<NuGetUpdateFixture> CreateAsync() => Task.FromResult(new NuGetUpdateFixture(AgenticCli.Command(Tool)));
 
     public static string Central(string items) => CentralHeader + "\n  <ItemGroup>\n" + string.Join('\n', items.Split('\n').Select(line => "    " + line.Trim())) + "\n  </ItemGroup>\n</Project>\n";
 
@@ -79,7 +79,7 @@ internal sealed class NuGetUpdateFixture : IDisposable
 
     public async Task<NuGetUpdateRun> ToolAsync(string[] arguments, CancellationToken token, Dictionary<string, string>? environment = null)
     {
-        var startInfo = Git.CreateStartInfo(OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet", Root, [app, .. arguments]);
+        var startInfo = Git.CreateStartInfo(OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet", Root, [.. app, .. arguments]);
         startInfo.Environment["DOTNET_ROOT"] = DotnetRoot;
         foreach (var (key, value) in environment ?? [])
         {

@@ -560,7 +560,7 @@ internal static class DocfxEnvironment
         var tmp = dir.Write("csrun-block.ps1", block);
         var result = await BuiltDocfxApp.RunAsync(
             DotnetPath,
-            [sampleToolsDll, "extract-manifest", "--block-file", tmp, "--quiet", "--no-heartbeat"],
+            [sampleToolsDll, "sample-tools", "extract-manifest", "--block-file", tmp, "--quiet", "--no-heartbeat"],
             dir.Path,
             ct,
             TimeSpan.FromMinutes(1)).ConfigureAwait(false);
@@ -625,9 +625,13 @@ internal static class BuiltDocfxApp
 
     public static Task<string> AgentsAsync() => GetAsync("agents.cs");
 
-    public static Task<string> SampleToolsAsync() =>
-        Built.GetOrAdd("sample-tools.cs", static _ => new Lazy<Task<string>>(() =>
-            BuildPathAsync(Path.Combine(RepositoryPaths.Root, "skills", "dotnet-csrun", "scripts", "sample-tools.cs")))).Value;
+    /// <summary>The <c>agentic.dll</c> this test project's build of the skills' .NET tool produced; it carries <c>sample-tools</c>.</summary>
+    public static Task<string> SampleToolsAsync()
+    {
+        var output = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
+        var path = Path.Combine(output.Parent!.Parent!.Parent!.Parent!.Parent!.FullName, "src", "Codebelt.Agentic.Cli", "bin", output.Parent.Name, output.Name, "agentic.dll");
+        return File.Exists(path) ? Task.FromResult(path) : throw new FileNotFoundException("Build the Codebelt.Agentic.Cli project first.", path);
+    }
 
     public static Task<string> GetAsync(string scriptFileName) =>
         Built.GetOrAdd(scriptFileName, static key => new Lazy<Task<string>>(() =>

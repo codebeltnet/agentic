@@ -8,7 +8,7 @@ using Xunit;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>
-/// In-process tests of <c>skills/dotnet-csrun/scripts/EngineCache.cs</c> (<c>sample-tools.cs resolve-engine</c>) against a
+/// In-process tests of <c>EngineCache</c> (<c>sample-tools resolve-engine</c>) against a
 /// loopback release server: single-fetch caching, TTL hits, ETag revalidation, rate-limit fallback, tamper and checksum
 /// rejection, and the private cache directory checks. Each test owns its server and cache directory.
 /// </summary>

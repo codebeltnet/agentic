@@ -3,7 +3,7 @@
 #:property RollForward=Major
 #:property Nullable=enable
 #:property PublishAot=false
-#:include ../../skills/git-worktree-merge/scripts/GitProcess.cs
+#:include ../../tooling/src/Codebelt.Agentic.Cli/Execution/GitProcess.cs
 #:include ../../tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs
 #:include ../eval-runners/windows-owned-process.cs
 
@@ -13,10 +13,10 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Agentic.Tooling.Execution;
 
-// Black-box tests for skills/agent-smith/scripts/repair-roslyn-multiproject-artifacts.cs.
+// Black-box tests for the repair-roslyn-multiproject-artifacts capability of the Codebelt.Agentic.Cli tool.
 if (args.Length < 1 || !File.Exists(args[0]))
 {
-    throw new ArgumentException("Pass the built repair-roslyn-multiproject-artifacts.dll.");
+    throw new ArgumentException("Pass the built agentic.dll.");
 }
 
 var app = Path.GetFullPath(args[0]);
@@ -48,7 +48,7 @@ static void WriteUtf8Fixture(string path, string text, bool bom = false)
 
 async Task<Git.Result> InvokeRepairAsync(params string[] toolArgs)
 {
-    var startInfo = Git.CreateStartInfo(dotnet, testRoot, [app, .. toolArgs]);
+    var startInfo = Git.CreateStartInfo(dotnet, testRoot, [app, "repair-roslyn-multiproject-artifacts", .. toolArgs]);
     return await Git.RunProcessAsync(startInfo, stop.Token);
 }
 

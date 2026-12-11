@@ -6,13 +6,13 @@ using Xunit;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>
-/// Black-box tests of the distributed <c>skills/dotnet-remote-testing/scripts/remote-test.cs</c> command line, offline:
+/// Black-box tests of the distributed <c>remote-test</c> capability, offline:
 /// release metadata and the multi-SDK runner tags come from fixture files, so environment derivation, selection,
 /// compatibility and the plan's Docker arguments are deterministic. Nothing here pulls an image or starts a container.
 /// </summary>
 public sealed class RemoteTestingCommandLineTest(ITestOutputHelper output) : Test(output)
 {
-    private const string Tool = "skills/dotnet-remote-testing/scripts/remote-test.cs";
+    private const string Tool = "remote-test";
     private static readonly UTF8Encoding Utf8 = new(false);
 
     private const string ReleasesIndex = """
@@ -204,7 +204,7 @@ public sealed class RemoteTestingCommandLineTest(ITestOutputHelper output) : Tes
 
     private static async Task<SkillScriptResult> RunAsync(params string[] arguments)
     {
-        var assembly = await BuiltSkillApp.GetAsync(Tool);
-        return await SkillScript.RunAsync("dotnet", [assembly, .. arguments], SkillScript.Path("skills/dotnet-remote-testing"), null, TestContext.Current.CancellationToken);
+        var assembly = AgenticCli.Command(Tool);
+        return await SkillScript.RunAsync("dotnet", [.. assembly, .. arguments], SkillScript.Path("skills/dotnet-remote-testing"), null, TestContext.Current.CancellationToken);
     }
 }

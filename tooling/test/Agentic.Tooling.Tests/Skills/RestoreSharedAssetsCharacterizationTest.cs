@@ -151,12 +151,12 @@ public class RestoreSharedAssetsCharacterizationTest : Test
             """, TestContext.Current.CancellationToken);
 
         var progressPath = workspace.File("resolve-progress.json");
-        var assembly = await BuiltSkillApp.GetAsync("skills/dotnet-new-app-slnx/scripts/resolve-package-versions.cs");
+        var assembly = AgenticCli.Command("resolve-package-versions");
         await using var finalFeed = CreateSelfReferencingNuGetServer();
 
         var result = await SkillScript.RunAsync(
             "dotnet",
-            [assembly, "--target-framework", "net10.0", "--template-path", templatePath, "--service-index-url", $"{finalFeed.BaseUrl}/v3/index.json", "--max-parallel", "2", "--progress-file", progressPath],
+            [.. assembly, "--target-framework", "net10.0", "--template-path", templatePath, "--service-index-url", $"{finalFeed.BaseUrl}/v3/index.json", "--max-parallel", "2", "--progress-file", progressPath],
             workspace.Path,
             null,
             TestContext.Current.CancellationToken);
@@ -182,7 +182,7 @@ public class RestoreSharedAssetsCharacterizationTest : Test
         // Reject --progress-file overlapping --template-path without altering the template.
         var overlap = await SkillScript.RunAsync(
             "dotnet",
-            [assembly, "--target-framework", "net10.0", "--template-path", templatePath, "--progress-file", templatePath],
+            [.. assembly, "--target-framework", "net10.0", "--template-path", templatePath, "--progress-file", templatePath],
             workspace.Path,
             null,
             TestContext.Current.CancellationToken);
@@ -201,7 +201,7 @@ public class RestoreSharedAssetsCharacterizationTest : Test
             """, TestContext.Current.CancellationToken);
         var duplicate = await SkillScript.RunAsync(
             "dotnet",
-            [assembly, "--target-framework", "net10.0", "--template-path", shared, "--service-index-url", $"{finalFeed.BaseUrl}/v3/index.json"],
+            [.. assembly, "--target-framework", "net10.0", "--template-path", shared, "--service-index-url", $"{finalFeed.BaseUrl}/v3/index.json"],
             workspace.Path,
             null,
             TestContext.Current.CancellationToken);
@@ -290,8 +290,8 @@ public class RestoreSharedAssetsCharacterizationTest : Test
 
     private static async Task<SkillScriptResult> RunAsync(string skill, string skillRoot, params string[] extra)
     {
-        var assembly = await BuiltSkillApp.GetAsync($"skills/{skill}/scripts/restore-missing-shared-assets.cs");
-        return await SkillScript.RunAsync("dotnet", [assembly, "--skill-root", skillRoot, .. extra], skillRoot, null, TestContext.Current.CancellationToken);
+        var assembly = AgenticCli.Command("restore-missing-shared-assets");
+        return await SkillScript.RunAsync("dotnet", [.. assembly, "--skill-root", skillRoot, .. extra], skillRoot, null, TestContext.Current.CancellationToken);
     }
 
     private static void WriteManifest(string skillRoot, string repository, params string[] files)

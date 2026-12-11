@@ -33,7 +33,7 @@ public sealed class VendoredSourceValidationTest(ITestOutputHelper output) : Tes
         Write("skills/c/scripts/GitProcess.cs", "line one\nchanged\n");
         await GitAsync("add", "--all");
         var failure = await Assert.ThrowsAsync<InvalidDataException>(() => VendoredSourceValidation.VerifyAsync(new RepoSourceReader(temp.Path), ct));
-        Assert.Contains("skills/c/scripts/GitProcess.cs (canonical: skills/git-worktree-merge/scripts/GitProcess.cs)", failure.Message, StringComparison.Ordinal);
+        Assert.Contains($"skills/c/scripts/GitProcess.cs (canonical: {canonical})", failure.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("skills/a/", failure.Message, StringComparison.Ordinal);
 
         void Write(string relative, string content)

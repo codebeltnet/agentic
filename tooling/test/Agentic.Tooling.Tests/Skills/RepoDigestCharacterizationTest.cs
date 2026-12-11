@@ -6,20 +6,17 @@ using Xunit;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>
-/// Characterization of <c>skills/git-repo-digest/scripts/digest.cs</c>.
+/// Characterization of the <c>digest</c> capability of <c>Codebelt.Agentic.Cli</c> that git-repo-digest runs.
 /// The repository URL is rewritten to a local fixture repository through <c>GIT_CONFIG_*</c> environment variables (no
 /// git configuration is written), and documentation URLs are validated against a loopback HTTP server, so the tests are
-/// offline. The file-based app is built once per fixture and executed via its built assembly for every test.
+/// offline. Every test runs the built tool as a black box.
 /// </summary>
-public partial class RepoDigestCharacterizationTest : Test, IClassFixture<RepoDigestCharacterizationTest.DigestAppFixture>
+public partial class RepoDigestCharacterizationTest : Test
 {
-    private const string Digest = "skills/git-repo-digest/scripts/digest.cs";
     private const string RepositoryUrl = "https://example.invalid/acme/demo-repo";
-    private readonly DigestAppFixture app;
 
-    public RepoDigestCharacterizationTest(DigestAppFixture app, ITestOutputHelper output) : base(output)
+    public RepoDigestCharacterizationTest(ITestOutputHelper output) : base(output)
     {
-        this.app = app;
     }
 
     [Fact]
@@ -204,42 +201,7 @@ public partial class RepoDigestCharacterizationTest : Test, IClassFixture<RepoDi
             environment["GIT_CONFIG_VALUE_0"] = RepositoryUrl;
         }
 
-        return SkillScript.RunAsync("dotnet", [app.AssemblyPath, .. arguments], workingDirectory, environment, TestContext.Current.CancellationToken);
-    }
-
-    public sealed class DigestAppFixture : IAsyncLifetime
-    {
-        private readonly TempDirectory artifacts = new();
-
-        public string AssemblyPath { get; private set; } = string.Empty;
-
-        public async ValueTask InitializeAsync()
-        {
-            var sourcePath = SkillScript.Path(Digest);
-            var build = await SkillScript.RunAsync(
-                "dotnet",
-                ["build", sourcePath, "--artifacts-path", artifacts.Path, "--nologo", "-v", "quiet"],
-                SkillScript.RepositoryRoot,
-                new Dictionary<string, string>
-                {
-                    ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
-                    ["DOTNET_NOLOGO"] = "1",
-                },
-                CancellationToken.None);
-            Assert.True(build.ExitCode == 0, $"dotnet build {Digest} failed (exit {build.ExitCode}):\n{build.Stdout}\n{build.Stderr}");
-
-            var assemblyName = Path.GetFileNameWithoutExtension(sourcePath) + ".dll";
-            var runtimeConfigName = Path.GetFileNameWithoutExtension(sourcePath) + ".runtimeconfig.json";
-            var assembly = Directory.EnumerateFiles(artifacts.Path, assemblyName, SearchOption.AllDirectories)
-                .FirstOrDefault(path => File.Exists(Path.Combine(Path.GetDirectoryName(path)!, runtimeConfigName)));
-            AssemblyPath = assembly ?? throw new FileNotFoundException($"Built assembly '{assemblyName}' was not found under '{artifacts.Path}'.");
-        }
-
-        public ValueTask DisposeAsync()
-        {
-            artifacts.Dispose();
-            return ValueTask.CompletedTask;
-        }
+        return SkillScript.RunAsync("dotnet", [.. AgenticCli.Command("digest"), .. arguments], workingDirectory, environment, TestContext.Current.CancellationToken);
     }
 
     private static async Task CreateFixtureRepositoryAsync(string path, string documentationRoot, bool withProduct)

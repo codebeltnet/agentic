@@ -6,15 +6,14 @@ using Xunit;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>
-/// Black-box tests of the distributed <c>skills/dotnet-csrun/scripts/sample-tools.cs</c> and <c>validate.cs</c> command lines:
-/// argument handling, exit codes, the stdout/stderr split and the progress file. Each app is built once per test run and
+/// Black-box tests of the <c>sample-tools</c> capability of <c>Codebelt.Agentic.Cli</c> that dotnet-csrun runs, and the maintained artifact check:
+/// argument handling, exit codes, the stdout/stderr split and the progress file. The tool is built once with this project and
 /// started from its built assembly. The permutations of the underlying logic are covered in-process by
 /// <see cref="CsrunSampleArtifactsTest"/> and <see cref="CsrunEngineCacheTest"/>.
 /// </summary>
 public class CsrunCommandLineTest : Test
 {
-    private const string SampleTools = "skills/dotnet-csrun/scripts/sample-tools.cs";
-    private const string Validate = "skills/dotnet-csrun/scripts/validate.cs";
+    private const string SampleTools = "sample-tools";
 
     public CsrunCommandLineTest(ITestOutputHelper output) : base(output)
     {
@@ -148,24 +147,14 @@ public class CsrunCommandLineTest : Test
     }
 
     [Fact]
-    public async Task Validate_ShouldPrintHelpAndPassTheSkillTreeWithLifecycleLines()
+    public void MaintainedSkillArtifacts_ShouldKeepFixtureIntentLinksAndPublishedSourceParity()
     {
-        using var temp = new TempDirectory();
-
-        var help = await RunAsync(Validate, temp.Path, "--help");
-        var run = await RunAsync(Validate, temp.Path, Csrun.Root);
-
-        Assert.Equal(0, help.ExitCode);
-        Assert.Contains("validate <skills/dotnet-csrun directory>", help.Stderr, StringComparison.Ordinal);
-        Assert.Equal(0, run.ExitCode);
-        Assert.Contains("dotnet-csrun artifacts passed:", run.Stdout, StringComparison.Ordinal);
-        Assert.Contains("[START]", run.Stderr, StringComparison.Ordinal);
-        Assert.Contains("[COMPLETE]", run.Stderr, StringComparison.Ordinal);
+        Assert.True(CsrunSkillArtifacts.Validate(Csrun.Root) > 0);
     }
 
-    private static async Task<SkillScriptResult> RunAsync(string app, string workingDirectory, params string[] arguments)
+    private static async Task<SkillScriptResult> RunAsync(string capability, string workingDirectory, params string[] arguments)
     {
-        var assembly = await BuiltSkillApp.GetAsync(app);
-        return await SkillScript.RunAsync("dotnet", [assembly, .. arguments], workingDirectory, null, TestContext.Current.CancellationToken);
+        var assembly = AgenticCli.Command(capability);
+        return await SkillScript.RunAsync("dotnet", [.. assembly, .. arguments], workingDirectory, null, TestContext.Current.CancellationToken);
     }
 }
