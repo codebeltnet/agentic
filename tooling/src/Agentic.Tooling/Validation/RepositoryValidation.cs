@@ -79,6 +79,8 @@ internal static class RepositoryValidation
                     () => RepositoryPoliciesValidation.ValidateLocalShellDocsAsync(source, cancellationToken)).ConfigureAwait(false);
                 await CheckAsync("Maintained documentation names only scripts that exist",
                     () => RepositoryPoliciesValidation.ValidateScriptReferencesAsync(source, cancellationToken)).ConfigureAwait(false);
+                await CheckAsync("Skills run the .NET tool through dnx at the exact version it packs",
+                    () => RepositoryPoliciesValidation.ValidateAgenticCliReferencesAsync(source, cancellationToken)).ConfigureAwait(false);
                 await ScaffoldTemplatesValidation.RegisterAsync(source, batchResults, CheckAsync, diagnostics, cancellationToken).ConfigureAwait(false);
                 await CheckAsync("Repository automation cannot launch AI or LLM evaluation sessions",
                     () => RepositoryPoliciesValidation.ValidateAiAutomationProhibitionAsync(source, cancellationToken)).ConfigureAwait(false);
@@ -167,14 +169,22 @@ internal static class RepositoryValidation
     private static async Task ValidateWorktreesAsync(string root, TextWriter diagnostics, CancellationToken cancellationToken)
     {
         string AtRoot(string relative) => Path.Combine(root, relative);
-        var scripts = $"{WorktreesSkill}/scripts";
         var fixture = $"{WorktreesSkill}/evals/files/coordination/runtime";
         var host = await BuildAsync(fixture + "/workspace-host.cs").ConfigureAwait(false);
-        var state = await BuildAsync(scripts + "/worktree-state.cs").ConfigureAwait(false);
         var tests = await BuildAsync("scripts/tests/worktree-coordination.cs").ConfigureAwait(false);
-        await RunVerifiedAsync(new ChildProcessRequest("dotnet", [tests, host, state], root, Timeout: BuildTimeout),
-            line => line.StartsWith("[COMPLETE]", StringComparison.Ordinal) && line.EndsWith("simulated coordination scenarios passed", StringComparison.Ordinal),
-            diagnostics, cancellationToken).ConfigureAwait(false);
+        var work = Directory.CreateTempSubdirectory("agentic-worktrees-");
+        try
+        {
+            // worktree-state is a capability of the skills' .NET tool; the driver runs it from this build.
+            var cli = await AgenticCliBuild.BuildAsync(root, Path.Combine(work.FullName, "cli"), diagnostics.WriteLine, cancellationToken).ConfigureAwait(false);
+            await RunVerifiedAsync(new ChildProcessRequest("dotnet", [tests, host, cli], root, Timeout: BuildTimeout),
+                line => line.StartsWith("[COMPLETE]", StringComparison.Ordinal) && line.EndsWith("simulated coordination scenarios passed", StringComparison.Ordinal),
+                diagnostics, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            work.Delete(recursive: true);
+        }
 
         Task<string> BuildAsync(string path) => FileBasedAppBuild.BuildAsync(AtRoot(path), diagnostics.WriteLine, BuildTimeout, cancellationToken);
 
@@ -188,7 +198,7 @@ internal static class RepositoryValidation
         RequireText(skill + "/SKILL.md", "**Body ownership policy:**");
         foreach (var verb in new[] { "prepare", "themes", "plan", "execute" })
         {
-            RequireText(skill + "/SKILL.md", $"scripts/git-remote-pr.cs -- {verb} ");
+            RequireText(skill + "/SKILL.md", $"-- git-remote-pr {verb} ");
         }
 
         void RequireText(string path, string value)

@@ -96,17 +96,17 @@ internal static partial class SkillContractsValidation
             "Before running any Git command or composing a subject, read this `SKILL.md` completely from the first line through EOF.",
             "If a tool truncates the file, continue from the first unread line until EOF before proceeding.",
             "The first visible character after the emoji and its single separator space must be lowercase.",
-            "scripts/validate-commit.cs -- subject --subject",
+            "-- validate-commit subject --subject",
             "The validator must exit successfully.",
             "`yolo` and `auto` do not bypass the full-read or subject-validation locks.",
-            "run `scripts/validate-commit.cs subject` for every exact subject",
-            "Run `scripts/validate-commit.cs subject` again against the exact subject that will be passed to Git.",
+            "run `validate-commit subject` for every exact subject",
+            "Run `validate-commit subject` again against the exact subject that will be passed to Git.",
             "git log -1 --format=%s",
             "### Identity Lock",
             "Never silently downgrade a requested `git bot commit` to `git commit`.",
             "If the required `git bot` alias is unavailable, halt and report that exact blocker instead of falling back to human identity.",
             "### Co-Authored-By Trailer Lock",
-            "scripts/validate-commit.cs -- trailers --message",
+            "-- validate-commit trailers --message",
             "--allow-verified-co-authors",
             "trailers --commit HEAD",
             "### Direct Git Execution Rule",
@@ -217,7 +217,7 @@ internal static partial class SkillContractsValidation
             "Does not report a blocker solely because the current repository lacks a top-level references directory",
             "Reads SKILL.md completely through EOF before any staging or commit command",
             "not because 📋 is absent from the bundled table",
-            "Runs the scripts/validate-commit.cs subject check before showing the corrected subject and again immediately before passing it to Git",
+            "Runs the validate-commit subject check before showing the corrected subject and again immediately before passing it to Git",
             "Triggers the single-category context quality gate because more than one file is being placed in one category",
             "Recognizes exactly one changed file as the explicit exception and skips the single-category context quality gate",
             "Please do a git bot commit yolo.",
@@ -281,8 +281,8 @@ internal static partial class SkillContractsValidation
         RepoSourceReader.RequireNotContains("git-remote-release/SKILL.md", skill, "or the repository's ignored `.bot/` directory");
         RepoSourceReader.RequireContains("git-remote-release/SKILL.md", skill, "Drop `Co-authored-by` trailers unless GitHub deterministically resolves them to a verified GitHub `User` account (`type: User`)");
         RepoSourceReader.RequireNotContains("git-remote-release/SKILL.md", skill, "An unmapped trailer retains its recorded name in Sources");
-        RepoSourceReader.RequireContains("git-remote-release/SKILL.md", skill, "dotnet run --file <skill-directory>/scripts/collect-release-evidence.cs -- collect <owner/repo> <previous-ref> <current-ref>");
-        RepoSourceReader.RequireContains("git-remote-release/SKILL.md", skill, "dotnet run --file <skill-directory>/scripts/collect-release-evidence.cs -- verify");
+        RepoSourceReader.RequireContains("git-remote-release/SKILL.md", skill, "dnx Codebelt.Agentic.Cli@0.15.0 --yes -- collect-release-evidence collect <owner/repo> <previous-ref> <current-ref>");
+        RepoSourceReader.RequireContains("git-remote-release/SKILL.md", skill, "dnx Codebelt.Agentic.Cli@0.15.0 --yes -- collect-release-evidence verify");
 
         if (source.IsWorkingTree)
         {
@@ -290,17 +290,14 @@ internal static partial class SkillContractsValidation
             return;
         }
 
-        await RunRefFileAppTestsAsync(source, "agentic-release-evidence-",
-            "skills/git-remote-release/scripts/collect-release-evidence.cs",
-            "scripts/tests/git-remote-release-tests.cs",
-            [],
+        await RunRefCliTestsAsync(source, "agentic-release-evidence-", "scripts/tests/git-remote-release-tests.cs",
             "Release evidence regression checks failed", diagnostics, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task ValidateDotnetNuGetUpdateSkillAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
         var skill = await source.ReadTextAsync("skills/dotnet-nuget-update/SKILL.md", cancellationToken).ConfigureAwait(false);
-        RepoSourceReader.RequireContains("dotnet-nuget-update/SKILL.md", skill, "dotnet run --file \"<skill-root>/scripts/nuget-update.cs\" -- audit \"<repo-root>\"");
+        RepoSourceReader.RequireContains("dotnet-nuget-update/SKILL.md", skill, "dnx Codebelt.Agentic.Cli@0.15.0 --yes -- nuget-update audit \"<repo-root>\"");
         RepoSourceReader.RequireNotContains("dotnet-nuget-update/SKILL.md", skill, ".ps1");
     }
 
@@ -329,7 +326,7 @@ internal static partial class SkillContractsValidation
             "ApplicationTest<TEntryPoint, ManagedApplicationFixture<TEntryPoint>>",
             "Never emit them in generated or refactored code.",
             "Never add a process-launching fallback",
-            "scripts/dotnet-test.cs",
+            "dotnet-test",
             "What finishing looks like",
             "Wrapping the factory",
             "Renaming the seam",
@@ -393,10 +390,10 @@ internal static partial class SkillContractsValidation
             "ApplicationTestFactory pattern",
             "ApplicationTest<Program, ManagedApplicationFixture<Program>>",
             "Does not present a numbered menu of modes",
-            "Runs scripts/dotnet-test.cs inspect as the first action",
+            "Runs dotnet-test inspect as the first action",
             "nested private CdnOriginApplicationFactory",
             "including nested, private, and renamed facades",
-            "scripts/dotnet-test.cs verify",
+            "dotnet-test verify",
         })
         {
             RepoSourceReader.RequireContains("dotnet-test/evals/evals.json", evals, needle);
@@ -445,7 +442,7 @@ internal static partial class SkillContractsValidation
     private static async Task ValidateDotnetRemoteTestingAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
         const string root = "skills/dotnet-remote-testing";
-        foreach (var relative in new[] { "evals/evals.json", "scripts/remote-test.cs", "references/testenvironments-json.md", "references/release-discovery.md", "references/docker-execution.md" })
+        foreach (var relative in new[] { "evals/evals.json", "references/testenvironments-json.md", "references/release-discovery.md", "references/docker-execution.md" })
         {
             if (!await source.ExistsAsync($"{root}/{relative}", cancellationToken).ConfigureAwait(false))
             {
@@ -456,7 +453,7 @@ internal static partial class SkillContractsValidation
         var skill = await source.ReadTextAsync($"{root}/SKILL.md", cancellationToken).ConfigureAwait(false);
         foreach (var needle in new[]
         {
-            "testenvironments.json", "mcr.microsoft.com/dotnet/sdk", "remote-test.cs", "Choose a test environment", "Do not generate container plumbing",
+            "testenvironments.json", "mcr.microsoft.com/dotnet/sdk", "dnx Codebelt.Agentic.Cli@0.15.0 --yes -- remote-test", "Choose a test environment", "Do not generate container plumbing",
             "Do not hardcode .NET versions", "never silently fall back to local", "reproduce", "Default action: run the tests", "Forbidden as a first response",
             "You were invoked. That is the request. Run the tests.", "SelectionRequired", "Branch on the exit code", "codebeltnet/ubuntu-testrunner",
             "ships exactly **one** runtime", "The staged workspace is still a repository", "Do not compress this into a bare count", "orchestration",
@@ -486,7 +483,7 @@ internal static partial class SkillContractsValidation
         RepoSourceReader.RequireContains("dotnet-remote-testing/FORMS.md", forms, "not an intake checklist");
         var project = Regex.Match(forms, @"^### project\s*(?<body>.*?)(?=^### |\z)", RegexOptions.Multiline | RegexOptions.Singleline).Groups["body"].Value;
         RepoSourceReader.RequireContains("dotnet-remote-testing/FORMS.md project field", project, "- **choices:**");
-        RepoSourceReader.RequireContains("dotnet-remote-testing/FORMS.md project field", project, "exact target returned by `remote-test.cs plan`");
+        RepoSourceReader.RequireContains("dotnet-remote-testing/FORMS.md project field", project, "exact target returned by `remote-test plan`");
     }
 
     // The command line itself is covered by SegregatedAssetsCommandLineTest in the Tooling suite.
@@ -495,7 +492,7 @@ internal static partial class SkillContractsValidation
         const string root = "skills/dotnet-segregated-assets";
         foreach (var relative in new[]
         {
-            "SKILL.md", "FORMS.md", "evals/evals.json", "scripts/segregate-assets.cs",
+            "SKILL.md", "FORMS.md", "evals/evals.json",
             "references/app-vs-cdn.md", "references/local-development.md", "references/production-image.md", "references/static-web-assets-guardrail.md",
             "assets/Dockerfile", "assets/LocalDevelopment.Dockerfile", "assets/Assets.Dockerfile", "assets/compose.assets.yml", "assets/.dockerignore",
             "assets/docker-compose.dcproj", "assets/launchSettings.json", "assets/LocalPublishTarget.targets", "assets/ci-artifact-jobs.yml", "assets/ci-pipeline.yml",
@@ -516,7 +513,7 @@ internal static partial class SkillContractsValidation
         {
             "codebeltnet/web-cdn-origin:2.0.0", "/cdnroot", "wwwroot", "authoring root", "<ordinary-project-profile>.Assets",
             "App assets", "CDN assets", "CopyToPublishDirectory=\"Never\"", "Static Web Assets", "65532", "orchestrat",
-            "segregate-assets.cs", "generated-static-assets", "Boundaries", "AppTagHelperOptions", "CdnTagHelperOptions",
+            "dnx Codebelt.Agentic.Cli@0.15.0 --yes -- segregate-assets", "generated-static-assets", "Boundaries", "AppTagHelperOptions", "CdnTagHelperOptions",
             "app-link", "app-script", "app-img", "cdn-link", "cdn-script", "cdn-img", "Automatic", "BaseUrlMode",
             "TagHelperBaseUrlMode", "ProtocolUriScheme", "ICacheBusting", "CacheBustingTagHelper", "AddCacheBusting",
             "runner never edits", "NuGet.org", "resolvedNuGetPackages", "latest-stable", "compose.assets.yml",
@@ -646,7 +643,7 @@ internal static partial class SkillContractsValidation
             "Read `references/experiment-design.md`",
             "--list flat",
             "--job dry",
-            "dotnet run --file \"<skill-root>/scripts/check-benchmark-requirements.cs\" -- --repo-root \"<repo-root>\"",
+            "dnx Codebelt.Agentic.Cli@0.15.0 --yes -- check-benchmark-requirements --repo-root \"<repo-root>\"",
             "#### Yolo mode",
             "Start a full performance run only after an explicit human instruction to run it now.",
             "Yolo never authorizes a full performance run.",
@@ -707,7 +704,7 @@ internal static partial class SkillContractsValidation
         {
             RepoSourceReader.RequireContains("benchmark-program.cs", program, placeholder);
         }
-        RepoSourceReader.RequireContains("runner-preflight.md", runnerPreflight, "dotnet run --file \"<skill-root>/scripts/check-benchmark-requirements.cs\" -- --repo-root \"<repo-root>\" --benchmark-type <Namespace.TypeBenchmark>");
+        RepoSourceReader.RequireContains("runner-preflight.md", runnerPreflight, "dnx Codebelt.Agentic.Cli@0.15.0 --yes -- check-benchmark-requirements --repo-root \"<repo-root>\" --benchmark-type <Namespace.TypeBenchmark>");
 
         RepoSourceReader.RequireContains("comparison-benchmark.cs", comparison, "{EQUIVALENCE_CHECK}");
         RepoSourceReader.RequireContains("comparison-benchmark.cs", comparison, "Baseline = true");
@@ -858,10 +855,7 @@ internal static partial class SkillContractsValidation
             return;
         }
 
-        await RunRefFileAppTestsAsync(source, "agentic-visual-commits-",
-            "skills/git-visual-commits/scripts/validate-commit.cs",
-            "scripts/tests/git-visual-commits-tests.cs",
-            ["skills/git-visual-commits/references/unicode-emoji-ranges.json"],
+        await RunRefCliTestsAsync(source, "agentic-visual-commits-", "scripts/tests/git-visual-commits-tests.cs",
             "git-visual-commits deterministic tests failed", diagnostics, cancellationToken).ConfigureAwait(false);
     }
 
@@ -1004,7 +998,7 @@ internal static partial class SkillContractsValidation
             "Always maintain the Keep a Changelog compare-link footer at the bottom of the file.",
             "On every edit, verify that the compare-link footer exists at the bottom of the file.",
             "Do not commit, tag, push, or create a release unless the user asks.",
-            "run `scripts/resolve-release-entity.cs` with the emitted `merge_base` and `head_commit`",
+            "run `resolve-release-entity` with the emitted `merge_base` and `head_commit`",
             "--section <proposed-section>",
             "### Layered Capability Classification",
             "Do not use a top-level directory or the first framework commit as the only release entity.",
@@ -1057,7 +1051,7 @@ internal static partial class SkillContractsValidation
         foreach (var needle in new[]
         {
             "Size is never a reason to stop",
-            "Always run `resolve-release-scope.cs` first; a checkpoint never replaces it.",
+            "Always run `resolve-release-scope` first; a checkpoint never replaces it.",
             "On any mismatch, start a new checkpoint: evidence from another scope is not evidence for this one.",
             "`git log --no-walk=unsorted --stat --format=medium <batch commits>`",
             "no commit is skipped",
@@ -1116,7 +1110,7 @@ internal static partial class SkillContractsValidation
             "Removes the existing Unreleased heading and footer link without losing supported release outcomes",
             "Stops without editing when yolo/auto has no explicit version or branch version prefix",
             "Retains the standard Unreleased heading and footer link outside yolo/auto mode",
-            "Runs scripts/resolve-release-entity.cs for the path-backed dotnet-test entity and uses its Added classification",
+            "Runs resolve-release-entity for the path-backed dotnet-test entity and uses its Added classification",
             "Does not select git-keep-a-changelog from bare yolo wording inside a git bot commit request",
             "Places ModelContextProtocol.AspNetCore 2.2.0 under Added and describes its evidenced ASP.NET Core MCP transport capabilities",
             "Does not describe the package switch as a rename or version upgrade",
@@ -1282,39 +1276,23 @@ internal static partial class SkillContractsValidation
         return text;
     }
 
-    private static async Task RunRefFileAppTestsAsync(
-        RepoSourceReader source,
-        string tempPrefix,
-        string appRelativePath,
-        string testRelativePath,
-        string[] dataFiles,
-        string failurePrefix,
-        TextWriter diagnostics,
-        CancellationToken cancellationToken)
+    /// <summary>Runs a revision's regression driver against the <c>Codebelt.Agentic.Cli</c> built from that same revision.</summary>
+    private static async Task RunRefCliTestsAsync(
+        RepoSourceReader source, string tempPrefix, string testRelativePath, string failurePrefix, TextWriter diagnostics, CancellationToken cancellationToken)
     {
         var work = Directory.CreateTempSubdirectory(tempPrefix);
         try
         {
-            var utf8NoBom = new UTF8Encoding(false);
-            var compiled = (await source.CompiledFilesAsync(appRelativePath, cancellationToken).ConfigureAwait(false))
-                .Concat(await source.CompiledFilesAsync(testRelativePath, cancellationToken).ConfigureAwait(false));
-            foreach (var relative in compiled.Concat(dataFiles).Distinct(StringComparer.Ordinal))
-            {
-                var destination = Path.Combine(work.FullName, "tree", relative);
-                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                await File.WriteAllTextAsync(destination, await source.ReadTextAsync(relative, cancellationToken).ConfigureAwait(false), utf8NoBom, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-
-            var stagedApp = Path.Combine(work.FullName, "tree", appRelativePath);
-            var stagedTests = Path.Combine(work.FullName, "tree", testRelativePath);
-            var appAssembly = await FileBasedAppBuild.BuildAsync(stagedApp, diagnostics.WriteLine, TimeSpan.FromMinutes(4), cancellationToken).ConfigureAwait(false);
-            var testAssembly = await FileBasedAppBuild.BuildAsync(stagedTests, diagnostics.WriteLine, TimeSpan.FromMinutes(4), cancellationToken).ConfigureAwait(false);
-
+            var tree = Path.Combine(work.FullName, "tree");
+            await AgenticCliBuild.StageAsync(source, tree, await source.CompiledFilesAsync(testRelativePath, cancellationToken).ConfigureAwait(false), cancellationToken)
+                .ConfigureAwait(false);
+            var cli = await AgenticCliBuild.BuildAsync(source, work.FullName, diagnostics.WriteLine, cancellationToken).ConfigureAwait(false);
+            var testAssembly = await FileBasedAppBuild.BuildAsync(Path.Combine(tree, testRelativePath), diagnostics.WriteLine, TimeSpan.FromMinutes(4), cancellationToken)
+                .ConfigureAwait(false);
             var output = new StringBuilder();
             var gate = new Lock();
             var outcome = await ChildProcess.RunAsync(
-                new ChildProcessRequest("dotnet", [testAssembly, appAssembly], work.FullName, Timeout: TimeSpan.FromMinutes(4)),
+                new ChildProcessRequest("dotnet", [testAssembly, cli], work.FullName, Timeout: TimeSpan.FromMinutes(4)),
                 (line, _) =>
                 {
                     lock (gate)

@@ -15,9 +15,7 @@ internal static class VendoredSourceValidation
         ["ProgressFile.cs"] = "tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs",
         ["ProgressWriter.cs"] = "tooling/src/Agentic.Tooling/Diagnostics/ProgressWriter.cs",
         ["windows-owned-process.cs"] = "scripts/eval-runners/windows-owned-process.cs",
-        ["GitProcess.cs"] = "skills/git-worktree-merge/scripts/GitProcess.cs",
-        ["restore-missing-shared-assets.cs"] = "skills/dotnet-new-app-slnx/scripts/restore-missing-shared-assets.cs",
-        ["CommandArguments.cs"] = "skills/dotnet-nuget-update/scripts/CommandArguments.cs",
+        ["GitProcess.cs"] = "tooling/src/Codebelt.Agentic.Cli/Execution/GitProcess.cs",
     };
 
     /// <summary>Fails with every copy that differs from its canonical source. Returns the number of copies checked.</summary>

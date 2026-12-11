@@ -28,14 +28,16 @@ internal static class TemplateRegressionBatch
         var preserve = true;
         try
         {
+            // The skill capabilities are one tool: build it once here and hand the same assembly to every driver.
+            var cli = await AgenticCliBuild.BuildAsync(root, Path.Combine(work.FullName, "cli"), diagnostics.WriteLine, cancellationToken).ConfigureAwait(false);
             var items = new ParallelItem[]
             {
                 Tooling("scaffold-mtp-lib", "validate-scaffold-mtp", "--repository-root", root, "--scope", "Library"),
                 Tooling("scaffold-mtp-app", "validate-scaffold-mtp", "--repository-root", root, "--scope", "App"),
-                FileApp("git-remote-release", "collect-release-evidence.cs"),
+                CliDriver("git-remote-release", cli),
                 Tooling("agent-smith-ref", "validate-agent-smith-ref", "--repository-root", root),
                 Tooling("agent-smith", "validate-agent-smith", "--repository-root", root),
-                FileApp("git-visual-commits", "validate-commit.cs"),
+                CliDriver("git-visual-commits", cli),
             };
             var definition = Path.Combine(work.FullName, "items.json");
             await File.WriteAllTextAsync(definition, JsonSerializer.Serialize(new ParallelItemFile(RunParallelCommand.ItemsSchema, items), Json),
@@ -85,10 +87,9 @@ internal static class TemplateRegressionBatch
         ParallelItem Tooling(string key, params string[] arguments) => new(key, root, null,
             [new ParallelStep(null, ["dotnet", toolingAssembly, .. arguments])]);
 
-        // A regression driver that stays a file-based app, so a ref's own driver can run against that ref's tool.
-        ParallelItem FileApp(string key, string file) => new(key, root, null,
-            [new ParallelStep(Path.Combine(root, "skills", key, "scripts", file), null),
-             new ParallelStep(Path.Combine(root, "scripts", "tests", key + "-tests.cs"), null),
-             new ParallelStep(null, ["dotnet", "{build:1}", "{build:0}"])]);
+        // A regression driver that stays a file-based app and runs the tool's capability as a black box.
+        ParallelItem CliDriver(string key, string cli) => new(key, root, null,
+            [new ParallelStep(Path.Combine(root, "scripts", "tests", key + "-tests.cs"), null),
+             new ParallelStep(null, ["dotnet", "{build:0}", cli])]);
     }
 }

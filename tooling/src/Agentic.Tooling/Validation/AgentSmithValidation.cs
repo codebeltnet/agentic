@@ -14,7 +14,7 @@ internal static partial class AgentSmithValidation
 {
     private const string SkillPath = "skills/agent-smith";
     private const string RegressionRelative = "scripts/tests/agent-smith-repair-tests.cs";
-    private const string RepairRelative = "skills/agent-smith/scripts/repair-roslyn-multiproject-artifacts.cs";
+    private const string RepairRelative = "tooling/src/Codebelt.Agentic.Cli/AgentSmith/RepairRoslynArtifactsCommand.cs";
     private const string PassMarker = "Console.Out.WriteLine(\"All Roslyn multi-project artifact repair tests passed.\");";
     private const string EncodingMarker = "Console.OutputEncoding = new UTF8Encoding(false);";
 
@@ -357,25 +357,16 @@ internal static partial class AgentSmithValidation
         var workRoot = Directory.CreateTempSubdirectory("agent-smith-repair-work-");
         try
         {
-            var sourcePath = Path.Combine(source.RepositoryRoot, RepairRelative);
             var testsPath = Path.Combine(source.RepositoryRoot, RegressionRelative);
             if (!source.IsWorkingTree)
             {
-                var utf8NoBom = new UTF8Encoding(false);
-                foreach (var rel in (await source.CompiledFilesAsync(RepairRelative, cancellationToken).ConfigureAwait(false))
-                    .Concat(await source.CompiledFilesAsync(RegressionRelative, cancellationToken).ConfigureAwait(false)))
-                {
-                    var destination = Path.Combine(workRoot.FullName, "tree", rel);
-                    Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                    await File.WriteAllTextAsync(destination, await source.ReadTextAsync(rel, cancellationToken).ConfigureAwait(false), utf8NoBom, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-
-                sourcePath = Path.Combine(workRoot.FullName, "tree", RepairRelative);
+                await AgenticCliBuild.StageAsync(source, Path.Combine(workRoot.FullName, "tree"),
+                    await source.CompiledFilesAsync(RegressionRelative, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
                 testsPath = Path.Combine(workRoot.FullName, "tree", RegressionRelative);
             }
 
-            var repairAssembly = await FileBasedAppBuild.BuildAsync(sourcePath, diagnostics.WriteLine, TimeSpan.FromMinutes(4), cancellationToken).ConfigureAwait(false);
+            // The repair is the tool's repair-roslyn-multiproject-artifacts capability, built from the same source.
+            var repairAssembly = await AgenticCliBuild.BuildAsync(source, workRoot.FullName, diagnostics.WriteLine, cancellationToken).ConfigureAwait(false);
             var testsAssembly = await FileBasedAppBuild.BuildAsync(testsPath, diagnostics.WriteLine, TimeSpan.FromMinutes(4), cancellationToken).ConfigureAwait(false);
 
             var runOutput = new StringBuilder();
@@ -416,19 +407,9 @@ internal static partial class AgentSmithValidation
     {
         var fixtureRoot = Path.Combine(testRoot, name);
         Directory.CreateDirectory(fixtureRoot);
-        foreach (var rel in new[]
-        {
-            RegressionRelative,
-            "scripts/eval-runners/windows-owned-process.cs",
-            "skills/git-worktree-merge/scripts/GitProcess.cs",
-            "tooling/src/Agentic.Tooling/Diagnostics/ProgressFile.cs",
-            "tooling/src/Agentic.Tooling/Execution/ExecutableResolver.cs",
-        })
-        {
-            var destination = Path.Combine(fixtureRoot, rel);
-            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            File.Copy(Path.Combine(repoRoot, rel), destination, overwrite: true);
-        }
+        AgenticCliBuild.CopyBuildInputs(repoRoot, fixtureRoot);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(fixtureRoot, RegressionRelative))!);
+        File.Copy(Path.Combine(repoRoot, RegressionRelative), Path.Combine(fixtureRoot, RegressionRelative), overwrite: true);
 
         CopyDirectory(Path.Combine(repoRoot, SkillPath), Path.Combine(fixtureRoot, SkillPath));
         await RunFixtureGitAsync(fixtureRoot, ["init", "--quiet"], cancellationToken).ConfigureAwait(false);

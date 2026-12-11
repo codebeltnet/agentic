@@ -108,14 +108,14 @@ internal static class CsrunIntegrationCommand
         Directory.CreateDirectory(evidence);
         progress.Start($"{Cases.Count} dotnet-csrun cases through the {transport} engine; evidence {evidence}");
 
-        var active = "building sample-tools.cs";
+        var active = "building the skills' .NET tool";
         using var heartbeatStop = new CancellationTokenSource();
         var heartbeat = progress.HeartbeatUntilCancelledAsync(() => $"{active} ({ProgressWriter.FormatElapsed(progress.Elapsed)})", heartbeatStop.Token);
         var passed = 0;
         try
         {
-            var sampleTools = await FileBasedAppBuild.BuildAsync(Path.Combine(skillRoot, "scripts", "sample-tools.cs"),
-                stderr.WriteLine, TimeSpan.FromMinutes(5), cancellationToken).ConfigureAwait(false);
+            // sample-tools is a capability of the skills' .NET tool, built here from the working tree.
+            var sampleTools = await AgenticCliBuild.BuildAsync(repositoryRoot, Path.Combine(evidence, "cli"), stderr.WriteLine, cancellationToken).ConfigureAwait(false);
 
             active = "recording the engine environment";
             var environment = docker
@@ -290,7 +290,7 @@ internal static class CsrunIntegrationCommand
         new(text.Split('\n').Select(line => line.TrimEnd('\r')).Where(line => line.Length > 0).Select(line => (JsonNode?)line).ToArray());
 
     private static async Task<string> RunToolAsync(string assembly, IReadOnlyList<string> arguments, CancellationToken cancellationToken) =>
-        await RequireAsync(new("dotnet", [assembly, .. arguments], Directory.GetCurrentDirectory(), Timeout: InventoryTimeout),
+        await RequireAsync(new("dotnet", [assembly, "sample-tools", .. arguments], Directory.GetCurrentDirectory(), Timeout: InventoryTimeout),
             $"sample-tools {arguments[0]}", cancellationToken).ConfigureAwait(false);
 
     private static async Task<string> RequireAsync(ChildProcessRequest request, string description, CancellationToken cancellationToken)

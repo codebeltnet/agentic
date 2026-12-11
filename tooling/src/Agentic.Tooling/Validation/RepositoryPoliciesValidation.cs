@@ -232,6 +232,68 @@ internal static partial class RepositoryPoliciesValidation
     }
 
     /// <summary>
+    /// Returns every reference to the skills' .NET tool that is not exactly
+    /// <c>dnx Codebelt.Agentic.Cli@&lt;version&gt; --yes -- </c>, where the version is the one the tool project packs.
+    /// A skill therefore never names a package version that was not built with it, the <c>--</c> separator keeps
+    /// capability options such as <c>--version</c> or <c>--source</c> from being taken by <c>dnx</c> itself, and the
+    /// <c>dnx</c> command, unlike <c>dotnet dnx</c>, is not stopped by a consumer <c>global.json</c> that pins an SDK
+    /// older than 10 (from the 10.0.400 SDK on, it selects the newest installed SDK). C#
+    /// sources compose the command themselves and only need to name <c>"Codebelt.Agentic.Cli@&lt;version&gt;"</c> exactly.
+    /// </summary>
+    public static IReadOnlyList<string> FindMisalignedToolReferences(string version, IEnumerable<(string Path, string Content)> documents)
+    {
+        const string package = "Codebelt.Agentic.Cli@";
+        var expected = $"dnx {package}{version} --yes -- ";
+        var pinned = $"{package}{version}\"";
+        var misaligned = new List<string>();
+        foreach (var (path, content) in documents)
+        {
+            var code = path.EndsWith(".cs", StringComparison.Ordinal);
+            for (var index = content.IndexOf(package, StringComparison.Ordinal); index >= 0; index = content.IndexOf(package, index + package.Length, StringComparison.Ordinal))
+            {
+                // A placeholder such as @<version> describes the form; only a concrete version pins a package.
+                var versionStart = index + package.Length;
+                if (versionStart >= content.Length || !char.IsAsciiDigit(content[versionStart]))
+                {
+                    continue;
+                }
+
+                var start = index - "dnx ".Length;
+                var aligned = code
+                    ? string.CompareOrdinal(content, index, pinned, 0, pinned.Length) == 0
+                    : start >= 0 && string.CompareOrdinal(content, start, expected, 0, expected.Length) == 0
+                        && !content.AsSpan(0, start).EndsWith("dotnet ", StringComparison.Ordinal);
+                if (!aligned)
+                {
+                    var line = content.AsSpan(0, index).Count('\n') + 1;
+                    misaligned.Add($"{path}:{line}");
+                }
+            }
+        }
+
+        return misaligned;
+    }
+
+    public static async Task ValidateAgenticCliReferencesAsync(RepoSourceReader source, CancellationToken cancellationToken)
+    {
+        var project = System.Xml.Linq.XDocument.Parse(await source.ReadTextAsync(AgenticCliBuild.Project, cancellationToken).ConfigureAwait(false));
+        var version = project.Descendants("Version").SingleOrDefault()?.Value
+            ?? throw new InvalidDataException($"{AgenticCliBuild.Project} must declare the <Version> that skills pin.");
+        var documents = new List<(string, string)>();
+        foreach (var path in (await source.ListTrackedPathsAsync(cancellationToken).ConfigureAwait(false))
+            .Where(path => path is "README.md" or "AGENTS.md" or "CONTRIBUTING.md" || (path.StartsWith("skills/", StringComparison.Ordinal) && (path.EndsWith(".md", StringComparison.Ordinal) || path.EndsWith(".json", StringComparison.Ordinal) || path.EndsWith(".cs", StringComparison.Ordinal)))))
+        {
+            documents.Add((path, await source.ReadTextAsync(path, cancellationToken).ConfigureAwait(false)));
+        }
+
+        var misaligned = FindMisalignedToolReferences(version, documents);
+        if (misaligned.Count > 0)
+        {
+            throw new InvalidDataException($"Skill tool references must read 'dnx Codebelt.Agentic.Cli@{version} --yes -- <capability>' (C#: \"Codebelt.Agentic.Cli@{version}\"): {string.Join(", ", misaligned)}");
+        }
+    }
+
+    /// <summary>
     /// Returns the file-based apps (a <c>.cs</c> file that declares <c>#:property TargetFramework=</c>) that do not also
     /// declare <c>#:property RollForward=Major</c>, so a machine with only a newer major runtime can still run them.
     /// </summary>
