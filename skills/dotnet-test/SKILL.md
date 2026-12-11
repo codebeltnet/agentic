@@ -52,7 +52,7 @@ There is exactly one shape of legitimate question, and it comes *after* the evid
 
 ## Critical
 
-- Inspect before editing. Run `dnx Codebelt.Agentic.Cli@0.15.0 --yes -- dotnet-test inspect` against the selected project and treat its role, package ownership, `WebApplicationFactory` inventory, and blockers as the starting contract.
+- Inspect before editing. Run `dnx Codebelt.Agentic.Cli --yes -- dotnet-test inspect` against the selected project and treat its role, package ownership, `WebApplicationFactory` inventory, and blockers as the starting contract.
 - Classify every selected project as exactly one of: **Ordinary unit test**, **ASP.NET Core functional test**, or **Console or worker functional test**.
 - Treat the selected Codebelt host abstraction as an output contract. Removing `WebApplicationFactory` is not a migration unless focused web tests use `WebApplicationTestFactory` or shared web tests use `WebApplicationTest<TEntryPoint, T>`.
 - Use entrypoint-owned `ManagedWebApplicationFixture<TEntryPoint>` and `ManagedApplicationFixture<TEntryPoint>` for new and migrated functional tests. Do not emit their deprecated blocking variants; they are scheduled for removal.
@@ -73,7 +73,7 @@ There is exactly one shape of legitimate question, and it comes *after* the evid
 Run the inspector first. Omit `--project-path` when the request did not name a project — the inspector then discovers and classifies every test project itself:
 
 ```console
-dnx Codebelt.Agentic.Cli@0.15.0 --yes -- dotnet-test inspect --repo-root "<repo-root>" [--project-path "<project-path>"]
+dnx Codebelt.Agentic.Cli --yes -- dotnet-test inspect --repo-root "<repo-root>" [--project-path "<project-path>"]
 ```
 
 `<skill-root>` is the directory containing this `SKILL.md`; quote both paths. Keep stdout as JSON; progress and heartbeats stream to stderr (with optional `--progress-file <path>` for buffering hosts). A non-zero exit or a reported blocker is a real stop condition.
@@ -110,7 +110,7 @@ If the evidence conflicts with the requested role, report the conflict and ask b
 Run the resolver for the selected target frameworks and role:
 
 ```console
-dnx Codebelt.Agentic.Cli@0.15.0 --yes -- dotnet-test resolve-packages --target-framework <tfm> --role <Unit|WebFunctional|ApplicationFunctional> [--xunit-anchor-version <codebelt-xunit-version>]
+dnx Codebelt.Agentic.Cli --yes -- dotnet-test resolve-packages --target-framework <tfm> --role <Unit|WebFunctional|ApplicationFunctional> [--xunit-anchor-version <codebelt-xunit-version>]
 ```
 
 The resolver queries NuGet stable versions, tries newer candidates first, and verifies each candidate against the selected package set through isolated compatibility-project restores; it emits only a set whose combined package restore passes. If it fails, report the package, target frameworks, and restore evidence instead of guessing.
@@ -212,7 +212,7 @@ Replace every placeholder with repository evidence. Do not invent an endpoint, s
 For a migration, run the gate before anything expensive — it is static analysis and it fails in seconds, so there is no reason to spend a restore and a full test run discovering that the host never moved:
 
 ```console
-dnx Codebelt.Agentic.Cli@0.15.0 --yes -- dotnet-test verify --repo-root "<repo-root>" --project-path "<project-path>" --expected-web-pattern <Focused|Shared>
+dnx Codebelt.Agentic.Cli --yes -- dotnet-test verify --repo-root "<repo-root>" --project-path "<project-path>" --expected-web-pattern <Focused|Shared>
 ```
 
 Use `--expected-application-pattern <Focused|Shared>` instead for a console or worker migration. The gate reruns the inspector under that postcondition and adds the checks that can only exist once the edits do: a type still deriving from `WebApplicationFactory`, a retained `Microsoft.AspNetCore.Mvc.Testing` reference, `xunit*` pins past the major the restored Codebelt package declares, and files changed under the project while the target pattern appears zero times. Exit 0 prints `PASSED`, exit 1 prints `FAILED` with numbered violations and their file and line, and exit 2 means the gate itself could not run.

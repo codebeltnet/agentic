@@ -50,7 +50,7 @@ For example, `reports/tuning/Acme.Core.ParserBenchmark-report-github.md` causes 
 2. Run the detector with the intended benchmark type:
 
    ```console
-   dnx Codebelt.Agentic.Cli@0.15.0 --yes -- check-benchmark-requirements --repo-root "<repo-root>" --benchmark-type <Namespace.TypeBenchmark>
+   dnx Codebelt.Agentic.Cli --yes -- check-benchmark-requirements --repo-root "<repo-root>" --benchmark-type <Namespace.TypeBenchmark>
    ```
 
    If the .NET SDK is unavailable, report that blocker instead of guessing the harness state.

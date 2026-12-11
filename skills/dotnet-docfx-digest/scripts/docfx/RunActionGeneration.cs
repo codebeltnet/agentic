@@ -74,7 +74,7 @@ internal sealed partial class DocfxRunActionGenerator
         }
 
         var bundle = string.Join("\n", files.Where(System.IO.File.Exists).Select(file => Rel(_scriptsDirectory, file) + "\n" + System.IO.File.ReadAllText(file)));
-        // The bundle includes the pinned Codebelt.Agentic.Cli version that runs sample-tools.
+        // The bundle includes RunActionProcesses.cs, which invokes sample-tools through Codebelt.Agentic.Cli.
         return Hash(bundle);
     }
 

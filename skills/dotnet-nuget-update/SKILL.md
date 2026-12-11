@@ -21,10 +21,10 @@ Use this skill when a .NET repository needs a complete dependency audit or a con
 Your first deterministic step is:
 
 ```text
-dnx Codebelt.Agentic.Cli@0.15.0 --yes -- nuget-update audit "<repo-root>"
+dnx Codebelt.Agentic.Cli --yes -- nuget-update audit "<repo-root>"
 ```
 
-The tool is the version-pinned `Codebelt.Agentic.Cli` .NET tool, run through `dnx`; it needs the .NET 10 SDK or later and acquires the package from NuGet on first run. Its JSON result is the only thing on stdout; progress, heartbeats and errors go to stderr. Exit code 0 means the command finished, 1 that it failed, and 2 that it was called wrongly.
+The tool is the `Codebelt.Agentic.Cli` .NET tool, run through `dnx`; it needs the .NET 10 SDK or later and acquires the package from NuGet on first run. Its JSON result is the only thing on stdout; progress, heartbeats and errors go to stderr. Exit code 0 means the command finished, 1 that it failed, and 2 that it was called wrongly.
 
 For yolo runs, keep the default bounded fan-out (`--max-parallel 8`, and `--timeout-seconds 15` for each feed read) unless the feed or repository imposes a stricter limit; for a rate-limited private feed, use `--max-parallel 1`. Do not resolve package IDs one at a time. All independent NuGet index requests should be issued through the audit's batch lookup; only declaration classification and file edits remain ordered.
 

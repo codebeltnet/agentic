@@ -2,10 +2,10 @@
 
 Deliver two complete PowerShell 7 blocks for every compatible completed sample: native (SDK/runtime and trusted engine, no Docker) and disposable Docker (Linux containers and compatible image, no host SDK). Each includes its own full manifest construction, UTF-8 transport setup, invocation, and immediate exit capture. Do not require variables, helper scripts, downloads of fixtures, or execution of the other block. An unavailable transport is still delivered but labeled **Not executed / Unverified**.
 
-Generate both from the same canonical manifest using the `sample-tools` capability of the version-pinned `Codebelt.Agentic.Cli` .NET tool. This maintainer operation produces the standalone strings to present; the developer does not need the helper:
+Generate both from the same canonical manifest using the `sample-tools` capability of the `Codebelt.Agentic.Cli` .NET tool. This maintainer operation produces the standalone strings to present; the developer does not need the helper:
 
 ```console
-dnx Codebelt.Agentic.Cli@0.15.0 --yes -- sample-tools pair --manifest-file "<manifest.json>" --image codebeltnet/csrun:10
+dnx Codebelt.Agentic.Cli --yes -- sample-tools pair --manifest-file "<manifest.json>" --image codebeltnet/csrun:10
 ```
 
 Pass `--engine-path "<absolute-reviewed-csrun.ps1>"` (using the path returned by `sample-tools resolve-engine` during skill verification sweeps) to execute against a locally verified engine without hitting GitHub per example. Always omit `--engine-path` when generating delivered or published blocks: by default, the generated Native and Docker blocks query GitHub at runtime for the latest stable release and verify the downloaded script against the SHA-256 digest in that release's asset metadata. Both this release selection and SDK-oriented Docker tags can change over time. The helper generates the blocks without making network requests or executing samples. Its JSON literal preserves multiline C#, Unicode, quotes, raw strings, dollars, and PowerShell here-string terminators. [csrun source and releases](https://github.com/codebeltnet/csrun)

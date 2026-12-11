@@ -51,10 +51,10 @@ Use this skill to turn a deterministic digest workspace into website-ready or do
 
 ## Runner Contract
 
-The runner is the `digest` capability of the version-pinned `Codebelt.Agentic.Cli` .NET tool, run through `dnx`; the first run acquires the package from NuGet:
+The runner is the `digest` capability of the `Codebelt.Agentic.Cli` .NET tool, run through `dnx`; the first run acquires the package from NuGet:
 
 ```console
-dnx Codebelt.Agentic.Cli@0.15.0 --yes -- digest --repo-url <repo-url> --output-root <output-root>
+dnx Codebelt.Agentic.Cli --yes -- digest --repo-url <repo-url> --output-root <output-root>
 ```
 
 Required inputs:
@@ -94,7 +94,7 @@ The runner requires the .NET 10 SDK or newer and `git`. It performs one shallow 
 The runner also supports deterministic result validation for authored workspaces:
 
 ```console
-dnx Codebelt.Agentic.Cli@0.15.0 --yes -- digest --validate-results --workspace <workspace>
+dnx Codebelt.Agentic.Cli --yes -- digest --validate-results --workspace <workspace>
 ```
 
 Use this as a deterministic gate after authoring result files. It reports unsupported package-owned API member access in C# examples, low-signal Basic usage patterns, non-Codebelt-style xUnit snippets, non-PascalCase `MethodName_Scenario_ExpectedBehavior` test-method names, and Basic usage snippets that do not compile and pass as temporary Codebelt.Extensions.Xunit tests. For executable validation, the runner creates temp test projects with direct package references for the page's NuGet package plus xUnit test packages and `Codebelt.Extensions.Xunit`, then runs `dotnet test` with bounded parallelism. The agent must revise from source evidence and rerun until validation passes.
@@ -211,7 +211,7 @@ Choose the workspace mode from the user's input, not from folders you happen to 
 For a fresh run, execute the runner:
 
 ```console
-dnx Codebelt.Agentic.Cli@0.15.0 --yes -- digest --repo-url <repo-url> --output-root <output-root> [--external-repo-url <external-url>]...
+dnx Codebelt.Agentic.Cli --yes -- digest --repo-url <repo-url> --output-root <output-root> [--external-repo-url <external-url>]...
 ```
 
 The runner writes deterministic evidence files, prompt files, and the `result` folder. It does not call an LLM and does not overwrite existing `result/*.md` files.
@@ -327,7 +327,7 @@ If any package digest is missing, decide from the manifest:
 Run the deterministic result validator and require a pass before reporting completion:
 
 ```console
-dnx Codebelt.Agentic.Cli@0.15.0 --yes -- digest --validate-results --workspace <workspace>
+dnx Codebelt.Agentic.Cli --yes -- digest --validate-results --workspace <workspace>
 ```
 
 This validator catches C# Basic usage member accesses on package-owned receiver types that do not exist in source evidence, non-Codebelt-style xUnit snippets, test methods not named with the exact PascalCase `MethodName_Scenario_ExpectedBehavior` convention, malformed Basic usage sections, low-signal Basic usage examples, and snippets that fail an executable Codebelt.Extensions.Xunit harness. It intentionally does not guess replacement APIs. If it reports an error, revise the example from source evidence and rerun validation until it passes.

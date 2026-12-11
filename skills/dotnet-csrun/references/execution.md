@@ -18,9 +18,9 @@ The paired wrappers fetch the latest stable csrun release from GitHub and check 
 During skill-driven verification, repairs, and multi-example or parallel sweeps, do not execute the GitHub-fetching wrapper repeatedly per example: `GET https://api.github.com/repos/codebeltnet/csrun/releases/latest` is subject to GitHub's 60-requests/hour unauthenticated REST rate limit and burst abuse detection. Instead, resolve the verified engine once with `sample-tools` (`resolve-engine`), then pass `--engine-path <path>` to `pair` for verification execution only:
 
 ```console
-dnx Codebelt.Agentic.Cli@0.15.0 --yes -- sample-tools resolve-engine
-dnx Codebelt.Agentic.Cli@0.15.0 --yes -- sample-tools pair --manifest-file "<manifest.json>" --image codebeltnet/csrun:10 --engine-path "<engine-path>"
-dnx Codebelt.Agentic.Cli@0.15.0 --yes -- sample-tools pair --manifest-file "<manifest.json>" --image codebeltnet/csrun:10
+dnx Codebelt.Agentic.Cli --yes -- sample-tools resolve-engine
+dnx Codebelt.Agentic.Cli --yes -- sample-tools pair --manifest-file "<manifest.json>" --image codebeltnet/csrun:10 --engine-path "<engine-path>"
+dnx Codebelt.Agentic.Cli --yes -- sample-tools pair --manifest-file "<manifest.json>" --image codebeltnet/csrun:10
 ```
 
 `resolve-engine` fetches the latest stable `csrun.ps1`, verifies its SHA-256 digest against the release asset metadata, and caches it with its tag, digest, ETag, and timestamp in a private user-owned cache outside any repository (`%LOCALAPPDATA%/codebeltnet/csrun-cache` on Windows, `$HOME/.cache/codebeltnet/csrun-cache` on Unix; override with `--cache-directory` or `CSRUN_CACHE_DIR`). Progress and heartbeats stream to stderr (with optional `--progress-file <path>`), while stdout carries only JSON. Subsequent calls within the freshness window (default 60 minutes) re-verify the local file's SHA-256 and reuse it with zero GitHub calls. Expired entries revalidate with `If-None-Match` (`304 Not Modified` does not consume GitHub REST quota), concurrent callers serialize on a cache lock, and rate-limited (`403`/`429`) revalidations fall back to an existing SHA-256-verified cached copy with a warning citing the cached tag and digest. Always generate final developer-facing and published artifacts **without** `--engine-path` so they remain self-contained and continue to fetch and verify from GitHub.

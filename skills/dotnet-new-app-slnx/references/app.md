@@ -156,7 +156,7 @@ Resolve each package-specific `*_VERSION` placeholder in `Directory.Packages.pro
 
 Keep target-framework selection centralized too: the generated root `Directory.Build.props` owns `<TargetFramework>{TARGET_FRAMEWORK}</TargetFramework>` for source and test projects. Do **not** duplicate `<TargetFramework>` inside the generated app or test `.csproj` files as a workaround.
 
-When the .NET SDK is available, prefer `dnx Codebelt.Agentic.Cli@0.15.0 --yes -- resolve-package-versions --target-framework {TARGET_FRAMEWORK} --template-path "<skill-root>/assets/shared/Directory.Packages.props"` to produce the package placeholder map for this skill's own template. It returns stable listed candidates in descending version order on stdout while reporting progress and heartbeats on stderr. Verify framework assets, ASP.NET Core runtime requirements, dependency ranges, restore, and build for the selected TFM before accepting a version. Try the next candidate when a newer release is incompatible.
+When the .NET SDK is available, prefer `dnx Codebelt.Agentic.Cli --yes -- resolve-package-versions --target-framework {TARGET_FRAMEWORK} --template-path "<skill-root>/assets/shared/Directory.Packages.props"` to produce the package placeholder map for this skill's own template. It returns stable listed candidates in descending version order on stdout while reporting progress and heartbeats on stderr. Verify framework assets, ASP.NET Core runtime requirements, dependency ranges, restore, and build for the selected TFM before accepting a version. Try the next candidate when a newer release is incompatible.
 
 ## Native MTP Testing
 

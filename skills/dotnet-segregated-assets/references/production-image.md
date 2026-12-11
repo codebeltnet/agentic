@@ -91,7 +91,7 @@ Against a conventional `Microsoft.NET.Sdk.Web` application on .NET 10 that calls
 Prove the invariant instead of trusting the declaration. `verify` publishes to an isolated temporary directory and asserts application-owned `wwwroot` files are absent (shared `_content`/`_framework` assets may remain):
 
 ```
-dnx Codebelt.Agentic.Cli@0.15.0 --yes -- segregate-assets verify --repo-root "<root>" -p "<web.csproj>" --run-publish --check-local --json
+dnx Codebelt.Agentic.Cli --yes -- segregate-assets verify --repo-root "<root>" -p "<web.csproj>" --run-publish --check-local --json
 ```
 
 The required invariant for a supported ordinary MVC/Razor application is: **application-owned files from source `wwwroot` are absent from the deployed web application publish artifact.** Never write verification output into the repository — the runner publishes into a temp directory it owns and removes.

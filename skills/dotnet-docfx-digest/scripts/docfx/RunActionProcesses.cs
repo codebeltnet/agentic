@@ -492,8 +492,8 @@ internal sealed class RunActionSampleTools(
     IReadOnlyDictionary<string, string>? environment,
     CancellationToken cancellationToken = default)
 {
-    /// <summary>The package and version of the skills' .NET tool; kept equal to the version the repository packs.</summary>
-    internal const string AgenticCliPackage = "Codebelt.Agentic.Cli@0.15.0";
+    /// <summary>The package of the skills' .NET tool, run versionlessly through <c>dnx</c>.</summary>
+    internal const string AgenticCliPackage = "Codebelt.Agentic.Cli";
 
     public JsonNode? ResolveEngine() => PsJson.Parse(Invoke(BuildResolveEngineArguments()));
 

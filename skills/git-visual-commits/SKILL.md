@@ -42,10 +42,10 @@ The first visible character after the emoji and its single separator space must 
 After selecting the emoji using the guidance in the bundled `references/commit-language.md`, run the bundled deterministic validator before showing the subject in a plan and again immediately before passing it to Git:
 
 ```text
-dnx Codebelt.Agentic.Cli@0.15.0 --yes -- validate-commit subject --subject '<subject>'
+dnx Codebelt.Agentic.Cli --yes -- validate-commit subject --subject '<subject>'
 ```
 
-Only when the user explicitly requested the conventional-prefix combo, add `--prefix-mode Required`. The validator is the `validate-commit` capability of the version-pinned `Codebelt.Agentic.Cli` .NET tool, which `dnx` runs without installing it; it needs the .NET 10 SDK or newer, and its first run downloads the package. It prints a JSON result on stdout and each problem on its own stderr line. The validator must exit successfully. If it fails, correct the subject and rerun it; never show, commit, or preserve the invalid subject. `yolo` and `auto` do not bypass the full-read or subject-validation locks.
+Only when the user explicitly requested the conventional-prefix combo, add `--prefix-mode Required`. The validator is the `validate-commit` capability of the `Codebelt.Agentic.Cli` .NET tool, which `dnx` runs without installing it; it needs the .NET 10 SDK or newer, and its first run downloads the package. It prints a JSON result on stdout and each problem on its own stderr line. The validator must exit successfully. If it fails, correct the subject and rerun it; never show, commit, or preserve the invalid subject. `yolo` and `auto` do not bypass the full-read or subject-validation locks.
 
 The validator checks for one Unicode emoji sequence without restricting it to the bundled tables, exactly one ASCII space after it, a lowercase first description character, the opt-in prefix contract, and the 70-character maximum. Semantic emoji selection still comes from reading the reference and inspecting the actual diff; the validator checks structure rather than meaning. Emoji bases are recognized using the Unicode 17.0 Emoji property data bundled with the tool. Runtime validation is offline once the package is acquired.
 
@@ -61,7 +61,7 @@ The validator checks for one Unicode emoji sequence without restricting it to th
 
 - `Co-authored-by` trailers are forbidden by default across `git commit`, `git bot commit`, and `git our commit`. Never emit or preserve harness-injected coding-agent trailers such as `Claude`, `Copilot`, or `Freebuff`.
 - Allow a `Co-authored-by` trailer only when the user explicitly requests it and `validate-commit trailers --allow-verified-co-authors` deterministically verifies via `gh` that the trailer resolves to a GitHub `User` account (`type: User`, not `Bot`, `Mannequin`, or unmapped). If verification fails or `gh` is unavailable, remove the trailer.
-- Run `dnx Codebelt.Agentic.Cli@0.15.0 --yes -- validate-commit trailers --message '<message>'` before committing (adding `--allow-verified-co-authors` only when the user explicitly requested a verified collaborator trailer) and `dnx Codebelt.Agentic.Cli@0.15.0 --yes -- validate-commit trailers --commit HEAD` after every commit. If a hook or harness injected an unrequested or unverified `Co-authored-by` trailer, amend the commit to remove it and re-verify before reporting success. `yolo` and `auto` do not bypass this lock.
+- Run `dnx Codebelt.Agentic.Cli --yes -- validate-commit trailers --message '<message>'` before committing (adding `--allow-verified-co-authors` only when the user explicitly requested a verified collaborator trailer) and `dnx Codebelt.Agentic.Cli --yes -- validate-commit trailers --commit HEAD` after every commit. If a hook or harness injected an unrequested or unverified `Co-authored-by` trailer, amend the commit to remove it and re-verify before reporting success. `yolo` and `auto` do not bypass this lock.
 
 ### Direct Git Execution Rule
 
@@ -153,7 +153,7 @@ git log -1 --format=%B
 If the body contains literal escape sequences such as `\n` instead of real line breaks, treat the commit message as invalid and repair it before reporting success.
 
 ```text
-dnx Codebelt.Agentic.Cli@0.15.0 --yes -- validate-commit trailers --commit HEAD
+dnx Codebelt.Agentic.Cli --yes -- validate-commit trailers --commit HEAD
 ```
 
 Add `--allow-verified-co-authors` only when the user explicitly requested a verified GitHub `User` co-author trailer. If an unrequested or unverified `Co-authored-by` trailer is present, amend the commit to remove it and re-verify before reporting success.

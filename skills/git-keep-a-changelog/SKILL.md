@@ -167,10 +167,10 @@ Never add `--author`, `--committer`, or other identity filters to ordinary branc
 For a branch-derived scope, run:
 
 ```text
-dnx Codebelt.Agentic.Cli@0.15.0 --yes -- resolve-release-scope --repository .
+dnx Codebelt.Agentic.Cli --yes -- resolve-release-scope --repository .
 
 # When the user named the PR target or base branch:
-dnx Codebelt.Agentic.Cli@0.15.0 --yes -- resolve-release-scope --repository . --base-ref origin/release/1.x
+dnx Codebelt.Agentic.Cli --yes -- resolve-release-scope --repository . --base-ref origin/release/1.x
 ```
 
 The JSON output separates two evidence surfaces. `history_range` (SHA-pinned `<comparison-ref>..HEAD`) is for commit logs: it selects every branch-unique commit, including the earliest PR commit and every contributor. `diff_range` (SHA-pinned `<merge-base>..HEAD`) is for manifest and net diffs: it measures the branch's resulting file changes without treating later base-only work as removals.
@@ -261,7 +261,7 @@ Resolve cumulative deltas from base to `HEAD`; never accumulate labels from indi
 - For each path-backed entity, run the classifier. Pass `--include-worktree` on classification and `--section` validation whenever the entity's full pending state is included (always in yolo/auto); for a custom subset, verify that subset's effective state separately:
 
 ```text
-dnx Codebelt.Agentic.Cli@0.15.0 --yes -- resolve-release-entity --repository . --base-commit <merge_base> --head-commit <head_commit> --entity-path skills/dotnet-test
+dnx Codebelt.Agentic.Cli --yes -- resolve-release-entity --repository . --base-commit <merge_base> --head-commit <head_commit> --entity-path skills/dotnet-test
 ```
 
 - For more than a few entities, use one `--entities-file <file>` run (a path per line, optionally a tab and a proposed section) instead of per-path calls; exit code 2 means some `section_valid` is `false`.

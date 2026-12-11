@@ -148,17 +148,17 @@ Never invoke `dotnet format` in mutating mode to apply bulk code fixes to a mult
 If a previous mutating formatter invocation already inserted those annotations, stop invoking the formatter and recover before continuing:
 
 1. Record the current working-tree state and inspect the complete diff so pre-existing user changes remain distinguishable.
-2. Run the Roslyn multi-project artifact capability of the version-pinned `Codebelt.Agentic.Cli` .NET tool in non-mutating check mode. The tool name and detection contract are diagnostic-neutral because the merge failure is not unique to one formatter rule:
+2. Run the Roslyn multi-project artifact capability of the `Codebelt.Agentic.Cli` .NET tool in non-mutating check mode. The tool name and detection contract are diagnostic-neutral because the merge failure is not unique to one formatter rule:
 
    ```console
-   dnx Codebelt.Agentic.Cli@0.15.0 --yes -- repair-roslyn-multiproject-artifacts --path "<scoped-source-path>"
+   dnx Codebelt.Agentic.Cli --yes -- repair-roslyn-multiproject-artifacts --path "<scoped-source-path>"
    ```
 
 3. Inspect its JSON. Detection is generic: any `Unmerged change from project` signature is an artifact. Automatic repair is handler-based and currently accepts only the `whole-document-namespace-conversion` pattern: one complete current-format Roslyn block whose `Before` branch is block-scoped namespace form, whose partial `After` branch is file-scoped namespace form for the same namespace, and whose partial `After` lines are an exact prefix of the retained complete document. It reports `unsafe` with pattern `unrecognized` and exits `2` for mismatches, legacy comment artifacts, localized conflicts, multiple blocks, or any other unsupported shape.
 4. Only when every artifact is `recoverable`, apply the preflighted repair:
 
    ```console
-   dnx Codebelt.Agentic.Cli@0.15.0 --yes -- repair-roslyn-multiproject-artifacts --path "<scoped-source-path>" --apply
+   dnx Codebelt.Agentic.Cli --yes -- repair-roslyn-multiproject-artifacts --path "<scoped-source-path>" --apply
    ```
 
    Directory application is all-or-nothing at preflight: if any scanned artifact is unsafe, the tool writes no files. It preserves UTF-8 BOM state, uses the formatter-produced complete tail as the source of truth, collapses each proven duplicate once, and ignores `bin` and `obj`.
