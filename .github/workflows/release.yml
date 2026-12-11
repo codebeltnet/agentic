@@ -51,6 +51,7 @@ jobs:
             echo "::error::Tagged commit $GITHUB_SHA is not on main. Tag a commit that main contains."
             exit 1
           fi
+          dotnet restore src/Codebelt.Agentic.Cli --nologo
           minver="$(dotnet msbuild src/Codebelt.Agentic.Cli -t:MinVer -getProperty:MinVerVersion -p:Configuration=Release)"
           resolved="$(dotnet run --project tooling/Agentic.Tooling --configuration Release -- cli-version)"
           notes="$(head -n 1 .nuget/Codebelt.Agentic.Cli/PackageReleaseNotes.txt | tr -d '\r')"

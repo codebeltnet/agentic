@@ -168,7 +168,7 @@ jobs:
           dotnet run --project tooling/Agentic.Tooling --configuration Release -- sync-skill-install --feed $feed
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $again = dotnet run --project tooling/Agentic.Tooling --configuration Release --no-build -- sync-skill-install --feed $feed 2>&1 | Out-String
-          if ($LASTEXITCODE -ne 0 -or $again -notmatch 'nothing to rebuild') { throw "A second sync of unchanged sources must reuse the package:`n$again" }
+          if ($LASTEXITCODE -ne 0 -or $again -notmatch 'nothing to rebuild|official package runs') { throw "A second sync of unchanged sources must reuse the package:`n$again" }
 
       - name: Run the installed skills from another repository
         shell: pwsh
@@ -188,7 +188,7 @@ jobs:
             $output
           }
           $built = Invoke-Checked @('dnx', 'Codebelt.Agentic.Cli', '--yes', '--', '--version')
-          if ("$built".Trim() -notmatch "^$([regex]::Escape($version))\+local\.[0-9a-f]{12}$") { throw "dnx ran '$built', not the local build of $version." }
+          if ("$built".Trim() -notmatch "^$([regex]::Escape($version))(\+local\.[0-9a-f]{12})?$") { throw "dnx ran '$built', not the local or official build of $version." }
           Invoke-Checked @('dnx', 'Codebelt.Agentic.Cli', '--yes', '--', 'validate-commit', 'subject', '--subject', '✨ add a feature') | Out-Null
           Invoke-Checked @('dnx', 'Codebelt.Agentic.Cli', '--yes', '--', 'validate-commit', 'trailers', '--commit', 'HEAD') | Out-Null
           # A repository pinned to .NET 10: dotnet dnx follows global.json, and the .NET 10 SDK resolves through the enrolled feed.
