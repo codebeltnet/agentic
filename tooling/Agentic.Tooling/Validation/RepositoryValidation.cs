@@ -241,11 +241,17 @@ internal static class RepositoryValidation
         // that run the packed tool exercise the intended stable version.
         var version = (await Packaging.AgenticCliVersion.ResolveAsync(root, explicitVersion, cancellationToken: cancellationToken).ConfigureAwait(false)).Version;
         var cliHome = Directory.CreateTempSubdirectory("agentic-dotnet-home-");
+        var environment = new Dictionary<string, string>(CreateIsolatedDotNetEnvironment(cliHome.FullName), StringComparer.Ordinal);
+        if (!string.IsNullOrWhiteSpace(explicitVersion))
+        {
+            environment["AGENTIC_CLI_VERSION"] = version;
+        }
+
         try
         {
             await RunVerifiedAsync(
                 new ChildProcessRequest("dotnet", ["test", "--project", project, "--configuration", "Release", $"-p:MinVerVersionOverride={version}"],
-                    Path.Combine(root, "test"), Environment: CreateIsolatedDotNetEnvironment(cliHome.FullName), Timeout: timeout),
+                    Path.Combine(root, "test"), Environment: environment, Timeout: timeout),
                 line => line.Contains("Test run summary: Passed!", StringComparison.Ordinal),
                 diagnostics, cancellationToken).ConfigureAwait(false);
         }

@@ -246,7 +246,8 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
 
             // The tool under test must be built at the authoritative intended version so versionless dnx finds a stable
             // package (MinVer's untagged alpha prerelease is ignored by versionless dnx).
-            var intended = Packaging.AgenticCliVersion.Read(SkillScript.RepositoryRoot);
+            var explicitVersion = Environment.GetEnvironmentVariable("AGENTIC_CLI_VERSION");
+            var intended = Packaging.AgenticCliVersion.Read(SkillScript.RepositoryRoot, explicitVersion);
             if (Version != intended) throw new InvalidOperationException($"The tool under test was built as {Version}, but version authority resolved {intended}. Build the tests with -p:MinVerVersionOverride={intended}, as validate-repository does.");
 
             var configuration = new DirectoryInfo(Path.GetDirectoryName(AgenticCli.Assembly)!).Parent!.Name;

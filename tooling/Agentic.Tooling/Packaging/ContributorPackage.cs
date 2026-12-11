@@ -13,7 +13,14 @@ namespace Agentic.Tooling.Packaging;
 /// <param name="OfficialSource">The source that publishes official packages; nuget.org outside tests.</param>
 /// <param name="GlobalPackagesFolder">The NuGet global packages folder dnx runs from; resolved from NuGet when null.</param>
 /// <param name="Version">Optional explicit intended version when no authoritative branch or release tag exists.</param>
-internal sealed record ContributorPackageOptions(string RepositoryRoot, string Feed, string OfficialSource, string? GlobalPackagesFolder = null, string? Version = null)
+/// <param name="GetEnvironmentVariable">Optional environment variable lookup override for isolating tests from ambient CI variables.</param>
+internal sealed record ContributorPackageOptions(
+    string RepositoryRoot,
+    string Feed,
+    string OfficialSource,
+    string? GlobalPackagesFolder = null,
+    string? Version = null,
+    Func<string, string?>? GetEnvironmentVariable = null)
 {
     public const string NuGetOrg = "https://api.nuget.org/v3/index.json";
 
@@ -54,7 +61,7 @@ internal static class ContributorPackage
 
     public static async Task<PackageReadiness> EnsureAsync(ContributorPackageOptions options, bool verifyOnly, ProgressWriter progress, CancellationToken cancellationToken)
     {
-        var (resolved, missingReason) = await AgenticCliVersion.TryResolveAsync(options.RepositoryRoot, options.Version, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var (resolved, missingReason) = await AgenticCliVersion.TryResolveAsync(options.RepositoryRoot, options.Version, options.GetEnvironmentVariable, cancellationToken).ConfigureAwait(false);
         Directory.CreateDirectory(options.Feed);
         using var gate = await AcquireLockAsync(options.Feed, progress, cancellationToken).ConfigureAwait(false);
         var packages = options.GlobalPackagesFolder ?? await ResolveGlobalPackagesFolderAsync(cancellationToken).ConfigureAwait(false);
@@ -98,7 +105,13 @@ internal static class ContributorPackage
         var official = await ProbeOfficialAsync(options.OfficialSource, version, cancellationToken).ConfigureAwait(false);
         if (official.Published)
         {
-            return await ReconcilePublishedAsync(options, version, interim, cached, packages, official.ContentHash!, verifyOnly, progress, cancellationToken).ConfigureAwait(false);
+            var published = await ReconcilePublishedAsync(options, version, interim, cached, packages, official.ContentHash!, verifyOnly, progress, cancellationToken).ConfigureAwait(false);
+            if (!published.Ready)
+            {
+                return published;
+            }
+
+            return await VerifyVersionlessSelectionAsync(options, version, version, packages, officialKnown: true, cancellationToken).ConfigureAwait(false) ?? published;
         }
 
         if (!official.Known)
@@ -106,9 +119,21 @@ internal static class ContributorPackage
             if (!File.Exists(interim))
             {
                 var executable = Directory.Exists(cached) ? await RunAsync([options.OfficialSource], packages, version, cancellationToken).ConfigureAwait(false) : null;
-                return executable == version
-                    ? new PackageReadiness(true, $"{id} runs from the package cache; whether it is the official package could not be checked: {official.Detail}")
-                    : new PackageReadiness(false, $"{id} is not available locally and its publication could not be established: {official.Detail}");
+                if (executable == version)
+                {
+                    if (EnumerateFeedVersions(options.Feed).Count > 0)
+                    {
+                        var conflict = await VerifyVersionlessSelectionAsync(options, version, version, packages, officialKnown: false, cancellationToken).ConfigureAwait(false);
+                        if (conflict is not null)
+                        {
+                            return conflict;
+                        }
+                    }
+
+                    return new PackageReadiness(true, $"{id} runs from the package cache; whether it is the official package could not be checked: {official.Detail}");
+                }
+
+                return new PackageReadiness(false, $"{id} is not available locally and its publication could not be established: {official.Detail}");
             }
 
             progress.Warning($"{id}: publication could not be established ({official.Detail}); keeping the interim package line.");
@@ -119,6 +144,12 @@ internal static class ContributorPackage
         if (File.Exists(interim) && ContentHash(cached) == Sha512(interim) &&
             await RunAsync([options.Feed], packages, version, cancellationToken).ConfigureAwait(false) == expected)
         {
+            var conflict = await VerifyVersionlessSelectionAsync(options, version, expected, packages, official.Known, cancellationToken).ConfigureAwait(false);
+            if (conflict is not null)
+            {
+                return conflict;
+            }
+
             await WarnWhenNotEnrolledAsync(options.Feed, progress, cancellationToken).ConfigureAwait(false);
             return new PackageReadiness(true, $"{id} interim package is current ({expected}); nothing to rebuild.");
         }
@@ -131,10 +162,61 @@ internal static class ContributorPackage
         var readiness = await RefreshInterimAsync(options, version, fingerprint, interim, cached, packages, progress, cancellationToken).ConfigureAwait(false);
         if (readiness.Ready)
         {
+            var conflict = await VerifyVersionlessSelectionAsync(options, version, expected, packages, official.Known, cancellationToken).ConfigureAwait(false);
+            if (conflict is not null)
+            {
+                return conflict;
+            }
+
             await WarnWhenNotEnrolledAsync(options.Feed, progress, cancellationToken).ConfigureAwait(false);
         }
 
         return readiness;
+    }
+
+    private static async Task<PackageReadiness?> VerifyVersionlessSelectionAsync(
+        ContributorPackageOptions options,
+        string version,
+        string expected,
+        string packages,
+        bool officialKnown,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<string> sources = officialKnown ? [options.OfficialSource, options.Feed] : [options.Feed];
+        var actual = await RunAsync(sources, packages, version: null, cancellationToken).ConfigureAwait(false);
+        if (actual == expected)
+        {
+            return null;
+        }
+
+        var competing = EnumerateFeedVersions(options.Feed)
+            .Where(candidate => !string.Equals(candidate, version, StringComparison.Ordinal))
+            .ToArray();
+        var actualVersion = actual?.Split('+', 2)[0];
+        var competingCache = !string.IsNullOrEmpty(actualVersion)
+            && !string.Equals(actualVersion, version, StringComparison.Ordinal)
+            && Directory.Exists(Path.Combine(packages, LowerId, actualVersion))
+            ? Path.Combine(packages, LowerId, actualVersion)
+            : null;
+        var details = new List<string>();
+        if (competing.Length > 0)
+        {
+            details.Add($"Competing interim package(s) in {options.Feed}: {string.Join(", ", competing.Select(candidate => $"{AgenticCliVersion.PackageId}.{candidate}.nupkg"))}.");
+        }
+
+        if (competingCache is not null)
+        {
+            details.Add($"Competing cached package directory: {competingCache}.");
+        }
+
+        if (details.Count > 0)
+        {
+            details.Add("Remove the competing package(s) from the local feed and global packages cache, or switch back to that version's branch.");
+        }
+
+        var suffix = details.Count > 0 ? " " + string.Join(' ', details) : string.Empty;
+        return new PackageReadiness(false,
+            $"Versionless '{AgenticCliVersion.CommandPrefix} --version' ran '{actual ?? "nothing"}' instead of expected '{expected}'.{suffix}");
     }
 
     private static async Task<PackageReadiness> ReconcileWithoutDevelopmentVersionAsync(ContributorPackageOptions options, string packages,
@@ -250,7 +332,7 @@ internal static class ContributorPackage
         }
 
         progress.Progress($"{id} is published and runs from {options.OfficialSource} alone; switching to the official package");
-        var replacement = new Replacement();
+        using var replacement = new Replacement();
         try
         {
             replacement.Remove(interim);
@@ -300,7 +382,7 @@ internal static class ContributorPackage
                 return new PackageReadiness(false, $"{id}: packing failed (exit {pack.ExitCode?.ToString() ?? "timeout"}); the installed package was kept.{Environment.NewLine}{Tail(log)}");
             }
 
-            var replacement = new Replacement();
+            using var replacement = new Replacement();
             try
             {
                 replacement.Remove(interim);
@@ -499,9 +581,11 @@ internal static class ContributorPackage
     /// Moves paths aside instead of deleting them, so a failed replacement restores exactly the previous state. A path
     /// that is in use cannot be moved on Windows; that fails before anything was changed.
     /// </summary>
-    private sealed class Replacement
+    private sealed class Replacement : IDisposable
     {
         private readonly List<(string Path, string? Backup)> _entries = [];
+
+        public void Dispose() => Rollback();
 
         public void Remove(string path)
         {

@@ -85,6 +85,16 @@ public sealed class AgenticCliVersionTest(ITestOutputHelper output) : Test(outpu
         Assert.Contains("main", mainReason, StringComparison.Ordinal);
         Assert.False(AgenticCliVersion.TryResolveFromContext(null, null, null, [], null, null, out _, out var detachedReason));
         Assert.Contains("detached HEAD", detachedReason, StringComparison.Ordinal);
+
+        // Prerelease versions are rejected everywhere because versionless dnx excludes prerelease packages.
+        Assert.Throws<ArgumentException>(() => AgenticCliVersion.TryResolveFromContext("1.0.0-rc.1", "refs/heads/v0.15.0/dnx", null, [], null, null, out _, out _));
+        Assert.False(AgenticCliVersion.TryResolveFromContext(null, "refs/heads/v1.0.0-rc.1/preview", null, ["v0.15.0"], null, null, out _, out var preBranchReason));
+        Assert.Contains("prerelease", preBranchReason, StringComparison.OrdinalIgnoreCase);
+        Assert.False(AgenticCliVersion.TryResolveFromContext(null, null, "v1.0.0-rc.1/preview", ["v0.15.0"], null, null, out _, out var prePrReason));
+        Assert.Contains("prerelease", prePrReason, StringComparison.OrdinalIgnoreCase);
+        Assert.False(AgenticCliVersion.TryResolveFromContext(null, "refs/heads/main", null, ["v1.0.0-rc.1"], null, null, out _, out _));
+        Assert.False(AgenticCliVersion.TryResolveFromContext(null, null, null, ["v1.0.0-rc.1"], "tag", "v1.0.0-rc.1", out _, out var preTagReason));
+        Assert.Contains("stable", preTagReason, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

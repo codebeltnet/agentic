@@ -56,9 +56,9 @@ internal static class AgenticCliVersion
     {
         if (!string.IsNullOrWhiteSpace(explicitVersion))
         {
-            if (!ReleaseVersionConvention.TryParseVersion(explicitVersion, out var parsed))
+            if (!ReleaseVersionConvention.TryParseVersion(explicitVersion, out var parsed) || IsPrerelease(parsed))
             {
-                throw new ArgumentException($"Invalid version '{explicitVersion.Trim()}'. Expected a semantic version such as 0.15.0.");
+                throw new ArgumentException($"Invalid version '{explicitVersion.Trim()}'. Expected a stable semantic version (MAJOR.MINOR.PATCH, such as 0.15.0) because versionless dnx excludes prerelease packages.");
             }
 
             resolved = new ResolvedVersion(parsed, VersionAuthoritySource.Explicit, $"explicit version '{explicitVersion.Trim()}'");
@@ -69,6 +69,13 @@ internal static class AgenticCliVersion
         var trimmedHead = string.IsNullOrWhiteSpace(symbolicHead) ? null : symbolicHead.Trim();
         if (trimmedHead is not null && ReleaseVersionConvention.TryParseBranchVersion(trimmedHead, out var branchVersion, requireVPrefix: true))
         {
+            if (IsPrerelease(branchVersion))
+            {
+                resolved = null;
+                reason = $"branch '{ShortBranch(trimmedHead)}' specifies prerelease version '{branchVersion}', which versionless dnx excludes; use a stable vMAJOR.MINOR.PATCH/<topic> branch or pass --version <MAJOR.MINOR.PATCH>";
+                return false;
+            }
+
             resolved = new ResolvedVersion(branchVersion, VersionAuthoritySource.FeatureBranch, $"branch '{ShortBranch(trimmedHead)}'");
             reason = string.Empty;
             return true;
@@ -79,6 +86,13 @@ internal static class AgenticCliVersion
         {
             if (ReleaseVersionConvention.TryParseBranchVersion(trimmedPrHead, out var prVersion, requireVPrefix: true))
             {
+                if (IsPrerelease(prVersion))
+                {
+                    resolved = null;
+                    reason = $"PR head branch '{trimmedPrHead}' specifies prerelease version '{prVersion}', which versionless dnx excludes; use a stable vMAJOR.MINOR.PATCH/<topic> branch or pass --version <MAJOR.MINOR.PATCH>";
+                    return false;
+                }
+
                 resolved = new ResolvedVersion(prVersion, VersionAuthoritySource.PullRequestHeadBranch, $"PR head branch '{trimmedPrHead}'");
                 reason = string.Empty;
                 return true;
@@ -92,7 +106,7 @@ internal static class AgenticCliVersion
         var matchingTags = new List<(string Tag, string Version)>();
         foreach (var tag in headTags)
         {
-            if (ReleaseVersionConvention.TryParseTagVersion(tag, out var tagVersion, requireVPrefix: true))
+            if (ReleaseVersionConvention.TryParseTagVersion(tag, out var tagVersion, requireVPrefix: true) && !IsPrerelease(tagVersion))
             {
                 matchingTags.Add((tag.Trim(), tagVersion));
             }
@@ -110,7 +124,7 @@ internal static class AgenticCliVersion
             }
 
             resolved = null;
-            reason = $"release ref tag '{expectedTag}' is not an exact v<version> tag pointing to HEAD";
+            reason = $"release ref tag '{expectedTag}' is not an exact stable v<version> tag pointing to HEAD";
             return false;
         }
 
@@ -197,6 +211,9 @@ internal static class AgenticCliVersion
 
     public static string FormatMissingAuthority(string reason) =>
         $"Cannot determine the intended {PackageId} version: {reason}. Check out a version-prefixed feature branch (for example v0.15.0/<topic>), check out an exact v<version> release tag, or pass --version <version> explicitly. The version is never guessed from the latest tag or read from skill files.";
+
+    private static bool IsPrerelease(string version) =>
+        version.Contains('-', StringComparison.Ordinal);
 
     private static string ShortBranch(string symbolicRef) =>
         symbolicRef.StartsWith("refs/heads/", StringComparison.Ordinal) ? symbolicRef["refs/heads/".Length..] : symbolicRef;

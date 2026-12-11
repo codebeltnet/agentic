@@ -28,7 +28,7 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
         var packages = Directory.CreateDirectory(temp.File("packages")).FullName;
         var unrelated = Directory.CreateDirectory(Path.Combine(packages, "unrelated.package", "1.0.0")).FullName;
         File.WriteAllText(Path.Combine(unrelated, "marker"), "untouched");
-        var options = new ContributorPackageOptions(repository, temp.File("feed"), official, packages);
+        var options = new ContributorPackageOptions(repository, temp.File("feed"), official, packages, GetEnvironmentVariable: _ => null);
         var interim = Path.Combine(options.Feed, $"Codebelt.Agentic.Cli.{Version}.nupkg");
         var cached = Path.Combine(packages, "codebelt.agentic.cli", Version);
         using var log = new StringWriter();
@@ -126,7 +126,7 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
         var repository = await CopyToolSourcesAsync(temp.File("repo"), "v0.0.2/test", cancellation);
         var official = Directory.CreateDirectory(temp.File("nuget.org")).FullName;
         var packages = Directory.CreateDirectory(temp.File("packages")).FullName;
-        var options = new ContributorPackageOptions(repository, temp.File("feed"), official, packages);
+        var options = new ContributorPackageOptions(repository, temp.File("feed"), official, packages, GetEnvironmentVariable: _ => null);
         var interim = Path.Combine(options.Feed, $"Codebelt.Agentic.Cli.{Version}.nupkg");
         using var log = new StringWriter();
         using var progress = new ProgressWriter(log, "sync-skill-install", quiet: false, heartbeats: false, TimeSpan.FromMinutes(1));
@@ -152,6 +152,43 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
             Assert.Contains("Retired interim package", reconciled.Summary, StringComparison.Ordinal);
             Assert.False(File.Exists(interim));
             Assert.Equal(Version, await RunVersionlessAsync(packages, [official, options.Feed]));
+        }
+        finally
+        {
+            TestOutput.WriteLine(log.ToString());
+        }
+    }
+
+    [Fact]
+    public async Task Sync_ShouldFailReadinessWhenHigherUnpublishedInterimInFeedShadowsLowerBranchAsync()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        using var temp = new TempDirectory();
+        var repository = await CopyToolSourcesAsync(temp.File("repo"), "v0.0.3/topic", cancellation);
+        var official = Directory.CreateDirectory(temp.File("nuget.org")).FullName;
+        var packages = Directory.CreateDirectory(temp.File("packages")).FullName;
+        var options = new ContributorPackageOptions(repository, temp.File("feed"), official, packages, GetEnvironmentVariable: _ => null);
+        using var log = new StringWriter();
+        using var progress = new ProgressWriter(log, "sync-skill-install", quiet: false, heartbeats: false, TimeSpan.FromMinutes(1));
+
+        try
+        {
+            var higher = await ContributorPackage.EnsureAsync(options, verifyOnly: false, progress, cancellation);
+            Assert.True(higher.Ready, higher.Summary);
+
+            await GitAsync(repository, ["checkout", "-b", "v0.0.2/fix"], cancellation);
+            var shadowed = await ContributorPackage.EnsureAsync(options, verifyOnly: false, progress, cancellation);
+            Assert.False(shadowed.Ready);
+            Assert.Contains("0.0.3", shadowed.Summary, StringComparison.Ordinal);
+            Assert.Contains("Codebelt.Agentic.Cli.0.0.3.nupkg", shadowed.Summary, StringComparison.Ordinal);
+            Assert.Contains(Path.Combine(packages, "codebelt.agentic.cli", "0.0.3"), shadowed.Summary, StringComparison.Ordinal);
+
+            File.Delete(Path.Combine(options.Feed, "Codebelt.Agentic.Cli.0.0.3.nupkg"));
+            Directory.Delete(Path.Combine(packages, "codebelt.agentic.cli", "0.0.3"), recursive: true);
+            var unshadowed = await ContributorPackage.EnsureAsync(options, verifyOnly: false, progress, cancellation);
+            Assert.True(unshadowed.Ready, unshadowed.Summary);
+            var expected = $"0.0.2+local.{ContributorPackage.Fingerprint(repository)}";
+            Assert.Equal(expected, await RunVersionlessAsync(packages, [official, options.Feed]));
         }
         finally
         {
