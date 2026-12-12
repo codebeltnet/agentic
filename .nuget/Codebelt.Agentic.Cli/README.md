@@ -18,6 +18,7 @@ The tool targets .NET 10 and rolls forward to newer major runtimes, so it also r
 | `validate-commit` | git-visual-commits: commit subject and trailer validation |
 | `git-remote-pr` | git-remote-pr: evidence, plan and approved execution of a pull request |
 | `resolve-release-scope`, `resolve-release-entity` | git-keep-a-changelog: release scope and release entity resolution |
+| `nuget-tp [directory]` | git-nuget-tp workflow inventory (JSON). Exit 1 requests review and 2 indicates a scan error. |
 | `collect-release-evidence` | git-remote-release: release evidence collection and verification |
 | `worktree-state` | git-worktree-merge: worktree discovery and readiness |
 | `digest` | git-repo-digest: repository digest workspaces |

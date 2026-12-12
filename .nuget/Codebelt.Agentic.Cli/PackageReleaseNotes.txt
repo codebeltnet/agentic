@@ -7,6 +7,7 @@ Availability: .NET 10
 
 # New Features
 - ADDED Codebelt.Agentic.Cli package that carries the executable capabilities of the Agentic skills, run as dnx Codebelt.Agentic.Cli@<version> --yes -- <capability>
+- ADDED nuget-tp capability for static GitHub Actions publication and trust checks
 - ADDED validate-commit capability that validates commit subjects and commit trailers for the git-visual-commits skill
 - ADDED git-remote-pr capability that prepares pull request evidence, checks theme coverage, builds an approval plan and executes an approved plan for the git-remote-pr skill
 - ADDED resolve-release-scope and resolve-release-entity capabilities that resolve the release scope and release entity for the git-keep-a-changelog skill
