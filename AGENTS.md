@@ -440,7 +440,9 @@ When a repo-managed skill was edited, `tooling/sync-skill-install.ps1` runs last
 ### Reporting long-running work
 
 - Run long operations so their feedback can be read while they execute. When the host shows a foreground command's output only after it exits, run the command in the background and read its stderr log or progress file.
+- Relay periodic progress and heartbeat updates to the user while tests or validation suites are running (for example, about every 60 seconds and whenever a suite or major phase finishes or fails). Read the live stderr log or `progress.json` so the user sees active work, elapsed time, and pass/fail counts instead of waiting in silence.
 - Treat heartbeats as liveness. A silent child process is not evidence of failure, and a healthy operation is not stopped merely because it takes time. A stale progress file, a timeout or a `[FAILED]` line is evidence; report it promptly.
+- When a check or suite fails during local verification, report the failure, step out to diagnose and fix it, and re-verify with a focused test before considering a broader re-run.
 - Never report completion before the operation's terminal result exists and has been checked.
 
 ### Status Update Hygiene
