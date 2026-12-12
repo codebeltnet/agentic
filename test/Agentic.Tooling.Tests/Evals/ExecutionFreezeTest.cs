@@ -111,6 +111,68 @@ public sealed class ExecutionFreezeTest(ITestOutputHelper output) : Test(output)
         Assert.Contains("a second freeze would re-bless a new raw-evidence state", failure.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Verify_ShouldFreezeAndStageReadOnlyWorkspaceOutputsForGrading()
+    {
+        using var package = FreezePackage.Create();
+        var produced = Path.Combine(package.Root, "eval", "with_skill", "repo", "docs", "output.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(produced)!);
+        File.WriteAllText(produced, "Generated report content\n", EvalPaths.Utf8NoBom);
+        var gitDir = Directory.CreateDirectory(Path.Combine(package.Root, "eval", "with_skill", "repo", ".git")).FullName;
+        File.WriteAllText(Path.Combine(gitDir, "index"), "ignored", EvalPaths.Utf8NoBom);
+        package.WriteState(completedStatus: "completed");
+
+        package.Freeze();
+
+        var manifest = EvalResultBridge.ReadManifest(package.Root);
+        var record = EvalManifestPaths.GetRunRecords(package.Root, manifest).Single(r => r.Configuration == "with_skill");
+        var graderWork = Directory.CreateTempSubdirectory("grader-stage-test-");
+        try
+        {
+            var evidence = new JsonObject();
+            Agentic.Tooling.Evals.AutomatedEvaluation.StageGraderEvidence(package.Root, record, graderWork.FullName, evidence);
+
+            var stagedEvents = Path.Combine(graderWork.FullName, "events.jsonl");
+            var stagedOutput = Path.Combine(graderWork.FullName, "docs", "output.md");
+            Assert.True(File.Exists(stagedEvents));
+            Assert.True(File.Exists(stagedOutput));
+            Assert.Equal("Generated report content\n", File.ReadAllText(stagedOutput));
+            Assert.True(File.GetAttributes(stagedEvents).HasFlag(FileAttributes.ReadOnly));
+            Assert.True(File.GetAttributes(stagedOutput).HasFlag(FileAttributes.ReadOnly));
+            Assert.False(File.Exists(Path.Combine(graderWork.FullName, ".git", "index")));
+            Assert.Equal(["docs/output.md"], evidence["staged_files"]!.AsArray().Select(n => n!.GetValue<string>()));
+
+            File.WriteAllText(produced, "Tampered after freeze\n", EvalPaths.Utf8NoBom);
+            var failure = Assert.Throws<InvalidOperationException>(() => ExecutionFreeze.Verify(package.Root, requireOrchestrationState: true));
+            Assert.Contains("frozen workspace file changed", failure.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            foreach (var file in graderWork.EnumerateFiles("*", SearchOption.AllDirectories))
+            {
+                file.Attributes &= ~FileAttributes.ReadOnly;
+            }
+
+            graderWork.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void InputIdentity_ShouldIgnoreGitIndexDifferences()
+    {
+        using var package = FreezePackage.Create();
+        Directory.CreateDirectory(Path.Combine(package.Root, "tools"));
+        File.WriteAllText(Path.Combine(package.Root, "tools", "placeholder.txt"), "same", EvalPaths.Utf8NoBom);
+        var gitDir = Directory.CreateDirectory(Path.Combine(package.Root, "eval", "with_skill", "repo", ".git")).FullName;
+        File.WriteAllBytes(Path.Combine(gitDir, "index"), [1, 2, 3]);
+        var before = Agentic.Tooling.Evals.AutomatedEvaluation.InputIdentity(package.Root);
+
+        File.WriteAllBytes(Path.Combine(gitDir, "index"), [4, 5, 6]);
+        var after = Agentic.Tooling.Evals.AutomatedEvaluation.InputIdentity(package.Root);
+
+        Assert.Equal(before, after);
+    }
+
     [Theory]
     [InlineData("completed", "completed", true)]
     [InlineData("completed", "timed_out", false)]

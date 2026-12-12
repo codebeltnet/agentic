@@ -23,6 +23,9 @@ internal static class ExecutionFreeze
     private static readonly string[] RequiredEntryFields =
         ["worker_id", "eval_id", "eval_name", "configuration", "run_manifest", "execution_result", "execution_result_sha256", "runner", "harness", "requested_model", "session_id", "terminal_status", "finished_utc"];
 
+    private static readonly HashSet<string> ExcludedWorkspaceSegments = new(StringComparer.OrdinalIgnoreCase)
+        { ".git", "bin", "obj", ".vs", ".bot", "__pycache__", "BenchmarkDotNet.Artifacts", "TestResults", "node_modules" };
+
     public static string GetPath(string iterationDirectory, string relativePath = DefaultRelativePath)
     {
         EvalPaths.AssertSafeRelativePath(relativePath, "execution freeze path");
@@ -90,6 +93,7 @@ internal static class ExecutionFreeze
                 ["execution_result"] = record.ExecutionResultRelative,
                 ["execution_result_sha256"] = EvalPaths.FileSha256Hex(record.ExecutionResultPath),
                 ["raw_artifacts"] = artifacts,
+                ["workspace_files"] = CollectWorkspaceFiles(run),
                 ["runner"] = new JsonObject { ["name"] = Text(runner?["name"]), ["version"] = Text(runner?["version"]) },
                 ["harness"] = new JsonObject { ["name"] = Text(harness?["name"]), ["version"] = Text(harness?["version"]) },
                 ["requested_model"] = Text((raw["requested"] as JsonObject)?["model"]),
@@ -389,6 +393,23 @@ internal static class ExecutionFreeze
                 throw new InvalidOperationException($"Execution integrity failure: raw artifact record changed for {workerId} at '{Text(artifact["path"])}'; requires fresh Phase 1 execution.");
             }
         }
+
+        if (entry["workspace_files"] is JsonArray frozenWorkspaceFiles)
+        {
+            foreach (var item in frozenWorkspaceFiles.OfType<JsonObject>())
+            {
+                var relative = Text(item["path"]);
+                var fullPath = EvalPaths.ResolveContainedPath(run.WorkingDirectoryPath, relative, "workspace_files.path", "File");
+                var actualHash = EvalPaths.FileSha256Hex(fullPath);
+                var expectedHash = Text(item["sha256"]);
+                if (!string.Equals(actualHash, expectedHash, StringComparison.Ordinal)
+                    || new FileInfo(fullPath).Length != ReadLong(item["size"]))
+                {
+                    throw new InvalidOperationException(
+                        $"Execution integrity failure: frozen workspace file changed for {workerId} at '{relative}'; requires fresh Phase 1 execution.");
+                }
+            }
+        }
     }
 
     private static Dictionary<string, JsonObject> EntryMap(JsonObject freeze)
@@ -426,6 +447,40 @@ internal static class ExecutionFreeze
             .ToList();
 
     private static List<JsonObject> ArtifactsOf(JsonObject raw) => (raw["artifacts"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+
+    private static JsonArray CollectWorkspaceFiles(ResolvedRunContract run)
+    {
+        var entries = new JsonArray();
+        if (!Directory.Exists(run.WorkingDirectoryPath))
+        {
+            return entries;
+        }
+
+        var fullRoot = Path.GetFullPath(run.WorkingDirectoryPath);
+        var files = new List<(string Relative, string Full)>();
+        foreach (var file in Directory.EnumerateFiles(fullRoot, "*", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(fullRoot, file).Replace('\\', '/');
+            if (relative.Split('/').Any(seg => ExcludedWorkspaceSegments.Contains(seg)))
+            {
+                continue;
+            }
+
+            files.Add((relative, file));
+        }
+
+        foreach (var (relative, full) in files.OrderBy(item => item.Relative, StringComparer.Ordinal))
+        {
+            entries.Add(new JsonObject
+            {
+                ["path"] = relative,
+                ["sha256"] = EvalPaths.FileSha256Hex(full),
+                ["size"] = new FileInfo(full).Length,
+            });
+        }
+
+        return entries;
+    }
 
     private static JsonObject CreateArtifactEntry(JsonObject artifact, ResolvedRunContract run, string iteration)
     {
