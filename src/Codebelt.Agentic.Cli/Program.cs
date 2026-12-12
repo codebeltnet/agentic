@@ -10,6 +10,7 @@ using Codebelt.Agentic.Cli.DotnetTest;
 using Codebelt.Agentic.Cli.GitKeepAChangelog;
 using Codebelt.Agentic.Cli.GitNugetTp;
 using Codebelt.Agentic.Cli.GitRemotePr;
+using Codebelt.Agentic.Cli.GitRemoteProtect;
 using Codebelt.Agentic.Cli.GitRemoteRelease;
 using Codebelt.Agentic.Cli.GitRepoDigest;
 using Codebelt.Agentic.Cli.GitVisualCommits;
@@ -26,6 +27,7 @@ var capabilities = new SortedDictionary<string, Func<string[], Task<int>>>(Strin
     ["digest"] = DigestScript.RunAsync,
     ["dotnet-test"] = DotnetTestCommand.RunAsync,
     ["git-remote-pr"] = PullRequestApp.RunAsync,
+    ["git-remote-protect"] = ProtectApp.RunAsync,
     ["nuget-tp"] = arguments => Task.FromResult(PublishingAudit.Run(arguments)),
     ["nuget-update"] = NuGetUpdateCommand.RunAsync,
     ["remote-test"] = RemoteTestProgram.RunAsync,
