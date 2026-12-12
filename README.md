@@ -897,7 +897,7 @@ CI includes a focused Linux ARM64 check for file-based app builds. The same .NET
 
 ### Product layout and package lifecycle
 
-Agentic is laid out as a Codebelt .NET product: the distributable `Codebelt.Agentic.Cli` tool in `src/`, every test project and regression driver in `test/`, repository tooling, eval runners and the install sync in `tooling/`, and the skills in `skills/`, with `Agentic.slnx` and the Codebelt MSBuild files at the root, scoped to those projects. Version intent flows from Git conventions and MinVer: feature branches (`v<version>/<topic>`), pull request head branches (`GITHUB_HEAD_REF`), release tags (`v<version>`), or an explicit `--version` argument establish the intended version, never skill files. MinVer versions official releases from `v` tags, and the release flow refuses a tag that disagrees with MinVer, `cli-version`, the package release notes, or the changelog.
+Agentic is laid out as a Codebelt .NET product: the distributable `Codebelt.Agentic.Cli` tool in `src/`, every test project and regression driver in `test/`, repository tooling and the install sync in `tooling/`, and the skills in `skills/`, with `Agentic.slnx` and the Codebelt MSBuild files at the root, scoped to those projects. Version intent flows from Git conventions and MinVer: feature branches (`v<version>/<topic>`), pull request head branches (`GITHUB_HEAD_REF`), release tags (`v<version>`), or an explicit `--version` argument establish the intended version, never skill files. MinVer versions official releases from `v` tags, and the release flow refuses a tag that disagrees with MinVer, `cli-version`, the package release notes, or the changelog.
 
 Contributors never wait for a publication: after a one-time `dotnet nuget add source "$HOME/.nuget/agentic-local-feed" --name codebelt-agentic-local`, the install sync packs an unpublished version from the checkout, makes `dnx` run exactly that build (`--version` prints `<version>+local.<fingerprint>`), keeps the previous package when anything fails, and switches to the NuGet.org package once that version is published.
 
@@ -907,11 +907,21 @@ Local skill synchronization is verified efficiently and mechanically: run determ
 
 ### Evaluation methodology
 
+Evaluate a standalone skill from any workspace with the .NET 10+ SDK, Python 3 for reporting and a signed-in Claude Code CLI. The package includes the runner, grading instructions and upstream viewer. The following commands discover skills, prepare a portable package without invoking models, and start a fresh automatic evaluation.
+
+```sh
+dnx Codebelt.Agentic.Cli --yes -- skill-evaluations discover
+dnx Codebelt.Agentic.Cli --yes -- skill-evaluations prepare --skill ./custom/label --definitions ./cases.json
+dnx Codebelt.Agentic.Cli --yes -- skill-evaluations run --skill ./custom/label --definitions ./cases.json
+```
+
+Use `--runner codex` or `--runner opencode --model provider/model` to select another configured CLI. Each run uses the selected profile for both workers and fresh grading sessions. The default workspace is temporary. See [skill-evaluations](skills/skill-evaluations/SKILL.md) for case format and selection.
+
 Every repo-managed skill ships with its own `evals/evals.json`. Local validation checks its metadata and fixture paths.
 
 After focused checks, the implementing agent uses [skill-evaluations](skills/skill-evaluations/SKILL.md) for new skills and behavior changes. Ask for `eval <skill>` to run a focused comparison directly or `full eval <skill>` for all cases. Claude Code is the default. Codex and OpenCode are available by request. The agent handles delegation and returns the paired results or a specific blocker. CI and package preparation stay model-free.
 
-See the [Eval Runner protocol](tooling/eval-runners/README.md) for worker isolation and evidence requirements.
+See the [Eval Runner protocol](src/Codebelt.Agentic.Cli/Evals/Resources/eval-runners/README.md) for worker isolation and evidence requirements.
 
 Phase 1 closes by writing an immutable `execution-freeze.json` ledger with the exact manifest result paths and hashes of every runner-produced execution result and referenced raw transcript/event artifact. The bridge, grading application, and report adapter validate that ledger and never re-bless changed bytes. The external Grader writes only package-root `grading.json` (`codebeltnet/agentic/eval-grading/1`); `eval-runner grading apply` projects only `passed` and `evidence` decisions onto canonical results. `eval-runner finalize` owns the deterministic completion boundary and succeeds only after validating the freeze, bridge, complete grading, and all four report artifacts. A changed raw file requires a fresh Phase 1 execution, and prose cannot substitute for finalizer success. Optional scripted `interaction.json` sidecars provide deterministic same-session user turns only when the selected runner advertises and preflights that capability; ordinary single-turn runs remain unchanged.
 

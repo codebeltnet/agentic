@@ -113,7 +113,7 @@ Evals let you verify the skill works and measure improvement over a baseline. Ev
 
 Aim for 3–5 evals that cover distinct scenarios: happy path, edge cases, and cases where the skill should *not* do something.
 
-The implementing agent follows [skill-evaluations](skills/skill-evaluations/SKILL.md) after focused checks for new skills and behavior changes. It owns the paired comparison through finalization. Use the same capability for direct requests, explicit opt-outs and optional portable packages. See the [Eval Runner protocol](tooling/eval-runners/README.md) for readiness, transport and evidence contracts.
+The implementing agent follows [skill-evaluations](skills/skill-evaluations/SKILL.md) after focused checks for new skills and behavior changes. It owns the paired comparison through finalization. Use the same capability for direct requests, explicit opt-outs and optional portable packages. See the [Eval Runner protocol](src/Codebelt.Agentic.Cli/Evals/Resources/eval-runners/README.md) for readiness, transport and evidence contracts.
 
 An explicitly authorized forensic recovery of an old or broken package may validate an existing iteration with:
 
