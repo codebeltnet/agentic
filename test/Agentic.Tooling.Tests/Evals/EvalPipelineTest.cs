@@ -287,7 +287,7 @@ public sealed class EvalPipelineTest(ITestOutputHelper output) : Test(output)
         {
             if (configuration == "with_skill") File.WriteAllText(Path.Combine(home, "final-response"), marker, EvalPaths.Utf8NoBom);
         }));
-        File.Copy(SkillScript.Path("tooling/eval-report-template.html"), Path.Combine(package.Iteration, "eval-report-template.html"));
+        File.Copy(SkillScript.Path("src/Codebelt.Agentic.Cli/Evals/Resources/eval-report-template.html"), Path.Combine(package.Iteration, "eval-report-template.html"));
         package.WriteGrading(package.ValidGrading());
         await EvalGrading.ApplyAsync(package.Iteration, cancellationToken: ct);
 
@@ -319,7 +319,7 @@ public sealed class EvalPipelineTest(ITestOutputHelper output) : Test(output)
         // Collecting results between Phase 1 and grading writes a partial report; finalization must refuse the same package.
         using var package = await RunnerOwnedPackage.CreateFrozenAsync(ct);
         await EvalResultBridge.BridgeManifestAsync(package.Iteration, StrictBridge, ct);
-        File.Copy(SkillScript.Path("tooling/eval-report-template.html"), Path.Combine(package.Iteration, "eval-report-template.html"));
+        File.Copy(SkillScript.Path("src/Codebelt.Agentic.Cli/Evals/Resources/eval-report-template.html"), Path.Combine(package.Iteration, "eval-report-template.html"));
         EvalReportOptions Options(bool requireComplete) => new(
             SkillCreatorPath: tools.Value.SkillCreator, PythonPath: tools.Value.Python,
             TemplatePath: Path.Combine(package.Iteration, "eval-report-template.html"), RequireComplete: requireComplete);

@@ -126,7 +126,9 @@ Write(new JsonObject
     ["subtype"] = isError ? "error_during_execution" : "success",
     ["is_error"] = isError,
     ["session_id"] = reportedSession,
-    ["result"] = $"Claude fixture final response turn {turn}",
+    ["result"] = System.Text.Encoding.UTF8.GetString(input.ToArray()).StartsWith("Grade this one response independently.", StringComparison.Ordinal)
+        ? """[{"passed":true,"evidence":"Fixture confirmed"}]"""
+        : $"Claude fixture final response turn {turn}",
     ["num_turns"] = 1,
     ["duration_ms"] = 10,
     ["duration_api_ms"] = 8,

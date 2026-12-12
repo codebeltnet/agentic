@@ -41,7 +41,7 @@ public sealed class HarnessModelsTest(ITestOutputHelper output) : Test(output)
     public async Task RunAsync_ShouldHandleClaudeReferenceCatalogExplicitFullIdAndRejectAliases()
     {
         var ct = TestContext.Current.CancellationToken;
-        var referencePath = Path.Combine(RepoRoot, "tooling", "eval-runners", "claude", "reference.json");
+        var referencePath = Path.Combine(RepoRoot, "src", "Codebelt.Agentic.Cli", "Evals", "Resources", "eval-runners", "claude", "reference.json");
         using var refDoc = JsonDocument.Parse(await File.ReadAllTextAsync(referencePath, ct));
         var referenceModel = refDoc.RootElement.GetProperty("model").GetString()!;
 

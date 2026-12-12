@@ -38,6 +38,48 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         Sdk10,
     }
 
+    [Fact]
+    public async Task Evaluations_ShouldRunAnIndependentConsumerThroughThePackedTool()
+    {
+        using var consumer = new Consumer(tool, Launcher.Dnx);
+        using var output = new TempDirectory();
+        var skill = Directory.CreateDirectory(Path.Combine(consumer.Root, "custom", "label")).FullName;
+        File.WriteAllText(Path.Combine(skill, "SKILL.md"), "---\nname: label\n---\nFormat a label.");
+        File.WriteAllText(Path.Combine(consumer.Root, "cases.json"),
+            """{"evals":[{"id":7,"prompt":"Label this","expected_output":"Fixture","expectations":["Secret assertion"]}]}""");
+        var bin = Path.Combine(consumer.Root, "bin");
+        Evals.FakeHarness.WriteShim(bin, "claude", Evals.FakeHarness.Assembly("Agentic.Tooling.FakeClaude", "claude"));
+        var environment = new Dictionary<string, string>
+        {
+            ["PATH"] = bin + Path.PathSeparator + Evals.FakeHarness.HostPathWithoutSandbox(),
+            ["CLAUDE_CONFIG_DIR"] = Directory.CreateDirectory(Path.Combine(consumer.Root, "fake-config")).FullName,
+            ["ANTHROPIC_API_KEY"] = string.Empty, ["CLAUDE_CODE_OAUTH_TOKEN"] = string.Empty,
+        };
+        var result = await consumer.RunAsync([PackageId, "--yes", "--", "skill-evaluations", "run", "--skill", "label",
+            "--definitions", "cases.json", "--eval", "7", "--output-root", output.Path], overrides: environment);
+        Assert.True(result.ExitCode == 0, result.Stderr + result.Stdout);
+        var summary = JsonNode.Parse(result.Stdout)!;
+        Assert.Equal("claude", summary["runner"]!.GetValue<string>());
+        Assert.Equal(2, summary["graded_assertions"]!.GetValue<int>());
+        Assert.Equal(4, summary["artifacts"]!.AsArray().Count);
+        var iteration = output.File("iteration-1");
+        var pair = Directory.GetDirectories(iteration, "eval-*").Single();
+        Assert.True(File.Exists(Path.Combine(pair, "with_skill", "skill", "label", "SKILL.md")));
+        Assert.False(Directory.Exists(Path.Combine(pair, "without_skill", "skill")));
+        foreach (var prompt in Directory.GetFiles(pair, "prompt.md", SearchOption.AllDirectories))
+            Assert.DoesNotContain("Secret assertion", File.ReadAllText(prompt), StringComparison.Ordinal);
+        Agentic.Evals.ExecutionFreeze.Verify(iteration, requireOrchestrationState: true);
+        string[] verify = [PackageId, "--yes", "--", "skill-evaluations", "verify", "--previous", iteration,
+            "--skill", skill, "--definitions", "cases.json", "--eval", "7"];
+        var reusable = await consumer.RunAsync(verify, overrides: environment);
+        Assert.True(reusable.ExitCode == 0, reusable.Stderr);
+        var different = await consumer.RunAsync([.. verify, "--reasoning-effort", "high"], overrides: environment);
+        Assert.NotEqual(0, different.ExitCode);
+        File.AppendAllText(Path.Combine(iteration, "report.html"), "changed");
+        var changed = await consumer.RunAsync(verify, overrides: environment);
+        Assert.NotEqual(0, changed.ExitCode);
+    }
+
     [Theory]
     [InlineData(Launcher.Dnx)]
     [InlineData(Launcher.Sdk10)]
@@ -170,7 +212,19 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         // shared cache stays usable for the next run.
         var succeeded = consumer.SdkMajor >= 11 ? runs : runs.Where(run => run.ExitCode == 0).ToArray();
         TestOutput.WriteLine($"SDK {consumer.SdkMajor}: {runs.Length - succeeded.Length} of {runs.Length} concurrent cold runs failed");
-        Assert.All(runs.Except(succeeded), run => Assert.Contains("being used by another process", run.Stderr, StringComparison.Ordinal));
+        // With the larger runner payload SDK 10 also observes a partially extracted directory. Accept only
+        // these specific cold-cache diagnostics, and require both files and a working command after the race.
+        foreach (var run in runs.Except(succeeded))
+        {
+            Assert.Equal(10, consumer.SdkMajor);
+            Assert.True(run.Stderr.Contains("being used by another process", StringComparison.Ordinal)
+                || run.Stderr.Trim() is "Unhandled exception: Settings file 'DotnetToolSettings.xml' was not found in the package."
+                    or "Unhandled exception: Entry point file 'agentic.dll' for command 'agentic' was not found in the package.", run.Stderr);
+        }
+
+        var extracted = Path.Combine(consumer.Packages, PackageId.ToLowerInvariant(), tool.Version, "tools", "net10.0", "any");
+        Assert.True(File.Exists(Path.Combine(extracted, "DotnetToolSettings.xml")));
+        Assert.True(File.Exists(Path.Combine(extracted, "agentic.dll")));
         Assert.All(succeeded.Append(after), run => Assert.Equal(0, run.ExitCode));
         Assert.All(succeeded.Append(after), run => Assert.Equal(ValidSubject, JsonNode.Parse(run.Stdout)!["Subject"]!.GetValue<string>()));
         var versions = Directory.GetDirectories(Path.Combine(consumer.Packages, PackageId.ToLowerInvariant()));
@@ -315,7 +369,7 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
             RunAsync([$"{PackageId}@{version}", "--yes", "--", .. arguments], source, mapping, cancellationToken: cancellationToken);
 
         /// <summary>Runs <c>dnx</c> with <paramref name="arguments"/> through this consumer's launcher, or <c>dotnet</c> itself.</summary>
-        public async Task<DnxResult> RunAsync(string[] arguments, string? source = null, string? mapping = null, bool dotnet = false, CancellationToken? cancellationToken = null)
+        public async Task<DnxResult> RunAsync(string[] arguments, string? source = null, string? mapping = null, bool dotnet = false, CancellationToken? cancellationToken = null, Dictionary<string, string>? overrides = null)
         {
             var mappingXml = mapping is null ? string.Empty : $"""<packageSourceMapping><packageSource key="local"><package pattern="{mapping}" /></packageSource></packageSourceMapping>""";
             var config = $"""
@@ -341,6 +395,8 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
                 ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
                 ["DOTNET_NOLOGO"] = "1",
             };
+
+            if (overrides != null) foreach (var entry in overrides) environment[entry.Key] = entry.Value;
 
             // On Windows the launcher finds dnx as dnx.cmd on PATH and runs it through the command processor, as a shell does.
             (string FileName, string[] Arguments) command = dotnet || launcher == Launcher.Sdk10

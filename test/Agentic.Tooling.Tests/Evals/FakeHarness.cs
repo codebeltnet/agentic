@@ -28,7 +28,7 @@ public sealed class RunnerToolsFixture : IAsyncLifetime
         File.Copy(assembly, Path.Combine(cli, "eval-runner.dll"));
         File.Copy(Path.ChangeExtension(assembly, ".runtimeconfig.json"), Path.Combine(cli, "eval-runner.runtimeconfig.json"));
         var claude = Directory.CreateDirectory(Path.Combine(Tools, "claude")).FullName;
-        File.Copy(SkillScript.Path("tooling/eval-runners/claude/reference.json"), Path.Combine(claude, "reference.json"));
+        File.Copy(SkillScript.Path("src/Codebelt.Agentic.Cli/Evals/Resources/eval-runners/claude/reference.json"), Path.Combine(claude, "reference.json"));
     }
 
     public ValueTask DisposeAsync()

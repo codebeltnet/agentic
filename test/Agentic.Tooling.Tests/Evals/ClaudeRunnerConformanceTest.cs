@@ -14,7 +14,7 @@ namespace Agentic.Tooling.Tests.Evals;
 /// </summary>
 public sealed class ClaudeRunnerConformanceTest(RunnerToolsFixture tools, ITestOutputHelper output) : Test(output), IClassFixture<RunnerToolsFixture>
 {
-    private static readonly JsonObject Reference = EvalPaths.ReadJsonNode(SkillScript.Path("tooling/eval-runners/claude/reference.json")).AsObject();
+    private static readonly JsonObject Reference = EvalPaths.ReadJsonNode(SkillScript.Path("src/Codebelt.Agentic.Cli/Evals/Resources/eval-runners/claude/reference.json")).AsObject();
     private static readonly string ReferenceModel = PackageIntegrity.JsonText(Reference["model"]);
     private static readonly string ReferenceEffort = PackageIntegrity.JsonText(Reference["reasoning_effort"]);
 

@@ -18,7 +18,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
 {
     private const string Skill = "dotnet-strong-name-signing";
     private static readonly string RepoRoot = SkillScript.RepositoryRoot;
-    private static readonly JsonObject ClaudeReference = EvalPaths.ReadJsonNode(Path.Combine(RepoRoot, "tooling", "eval-runners", "claude", "reference.json")).AsObject();
+    private static readonly JsonObject ClaudeReference = EvalPaths.ReadJsonNode(Path.Combine(RepoRoot, "src", "Codebelt.Agentic.Cli", "Evals", "Resources", "eval-runners", "claude", "reference.json")).AsObject();
 
     private const string FullCatalog = """
         {
@@ -61,7 +61,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         var referenceEffort = Text(ClaudeReference["reasoning_effort"]);
         var (prepared, expected) = selection switch
         {
-            "codebelt-reference" => (options with { CodebeltReference = true }, ("claude", referenceModel, referenceEffort, 16, "Concurrency: 16 (repository default)")),
+            "codebelt-reference" => (options with { CodebeltReference = true }, ("claude", referenceModel, referenceEffort, 16, "Concurrency: 16 (default)")),
             "explicit-claude" => (options with { Runner = "claude", Model = "claude-sonnet-5-5", ReasoningEffort = "low" }, ("claude", "claude-sonnet-5-5", "low", 16, (string?)null)),
             "claude-alias" => (options with { Runner = "claude", Model = "opus" }, Refused("not a full Claude model id")),
             "codex-default" => (options with { Runner = "codex" }, ("codex", "gpt-6-luna", "high", 16, null)),
@@ -227,8 +227,6 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
 
         // A controlled, committed repository proves that -Changed selects an uncommitted skill change and stages it.
         var controlled = temp.File("repo");
-        CopyTree(Path.Combine(RepoRoot, "tooling", "eval-runners"), Path.Combine(controlled, "tooling", "eval-runners"));
-        File.Copy(Path.Combine(RepoRoot, "tooling", "eval-report-template.html"), Path.Combine(controlled, "tooling", "eval-report-template.html"));
         CopyTree(Path.Combine(RepoRoot, "skills", docfx), Path.Combine(controlled, "skills", docfx));
         // The skill runs the .NET tool, which preparation packs from the repository at the authoritative branch version,
         // through MinVer's override; a minimal tool project that takes its version from that override packs in seconds.
@@ -460,13 +458,10 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
 
     [Theory]
     [InlineData("skip", "granted", "stop")]
-    [InlineData("cosmetic", "required", "stop")]
     [InlineData("portable", "required", "select resolve prepare export")]
-    [InlineData("direct", "required", "select resolve reuse prepare delegate verify report")]
-    [InlineData("new", "required", "select resolve reuse approve prepare delegate verify report")]
-    [InlineData("behavior", "required", "select resolve reuse approve prepare delegate verify report")]
-    [InlineData("new", "granted", "select resolve reuse prepare delegate verify report")]
-    [InlineData("behavior", "granted", "select resolve reuse prepare delegate verify report")]
+    [InlineData("direct", "required", "select resolve reuse run verify report")]
+    [InlineData("automatic", "required", "select resolve reuse approve run verify report")]
+    [InlineData("automatic", "granted", "select resolve reuse run verify report")]
     public void SkillEvaluation_ShouldRouteBatchThroughOrderedActions(string trigger, string authorization, string expected)
     {
         var skill = File.ReadAllLines(Path.Combine(RepoRoot, "skills", "skill-evaluations", "SKILL.md"));
@@ -751,7 +746,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
     {
         var stdout = new StringWriter();
         var stderr = new StringWriter();
-        var exitCode = await EvalPreparationCommand.RunAsync(options, stdout, stderr, cancellationToken);
+        var exitCode = await EvalPreparationCommand.RunAsync(options with { PackageFactory = EvalPreparationCommand.PackAgenticCliAsync }, stdout, stderr, cancellationToken);
         return (exitCode, stdout.ToString(), stderr.ToString());
     }
 

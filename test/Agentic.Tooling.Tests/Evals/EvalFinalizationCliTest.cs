@@ -44,7 +44,7 @@ public sealed partial class EvalFinalizationCliTest(ITestOutputHelper output) : 
         var ct = TestContext.Current.CancellationToken;
         using var package = await RunnerOwnedPackage.CreateFrozenAsync(ct);
         package.WriteGrading(package.ValidGrading());
-        File.Copy(SkillScript.Path("tooling/eval-report-template.html"), Path.Combine(package.Iteration, "eval-report-template.html"));
+        File.Copy(SkillScript.Path("src/Codebelt.Agentic.Cli/Evals/Resources/eval-report-template.html"), Path.Combine(package.Iteration, "eval-report-template.html"));
 
         // Report generation is held open by a stand-in Python that waits until the test has seen a heartbeat, then
         // exits non-zero: the heartbeat is observed, not raced, and the outcome is the same on every host.
