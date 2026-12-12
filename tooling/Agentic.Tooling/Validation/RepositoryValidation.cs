@@ -82,8 +82,8 @@ internal static class RepositoryValidation
                 await CheckAsync("Skills run the .NET tool through versionless dnx without hardcoded version pins",
                     () => RepositoryPoliciesValidation.ValidateAgenticCliReferencesAsync(source, cancellationToken)).ConfigureAwait(false);
                 await ScaffoldTemplatesValidation.RegisterAsync(source, batchResults, CheckAsync, diagnostics, cancellationToken).ConfigureAwait(false);
-                await CheckAsync("Repository automation cannot launch AI or LLM evaluation sessions",
-                    () => RepositoryPoliciesValidation.ValidateAiAutomationProhibitionAsync(source, cancellationToken)).ConfigureAwait(false);
+                await CheckAsync("CI and deterministic checks stay model-free",
+                    () => RepositoryPoliciesValidation.ValidateModelFreeAutomationAsync(source, cancellationToken)).ConfigureAwait(false);
                 await SkillContractsValidation.RegisterPostPolicyAsync(source, batchResults, CheckAsync, diagnostics, cancellationToken).ConfigureAwait(false);
                 await ScaffoldTemplatesValidation.RegisterRenderedTemplateChecksAsync(source, CheckAsync, diagnostics, cancellationToken).ConfigureAwait(false);
             }

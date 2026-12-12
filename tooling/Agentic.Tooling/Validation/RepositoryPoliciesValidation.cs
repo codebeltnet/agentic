@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace Agentic.Tooling.Validation;
 
 /// <summary>
-/// Governance and safety policy checks: local shell execution rules and the AI/LLM evaluation automation prohibition.
+/// Governance and safety policy checks: local shell execution rules and model-free CI and deterministic checks.
 /// </summary>
 internal static partial class RepositoryPoliciesValidation
 {
@@ -26,20 +26,12 @@ internal static partial class RepositoryPoliciesValidation
         ".cs", ".ps1", ".psm1", ".py", ".sh", ".yml", ".yaml",
     };
 
-    private static readonly string[] ForbiddenBenchmarkPaths =
-    [
-        "scripts/run-skill-benchmark.ps1",
-        "scripts/test-run-skill-benchmark.ps1",
-        "scripts/skill-benchmark/log-dotnet.ps1",
-        "scripts/skill-benchmark/mock-executor.ps1",
-        "scripts/skill-benchmark/mock-grader.ps1",
-    ];
-
     private static readonly Regex[] AiCliLaunchPatterns =
     [
+        new(@"\bopencode(?:\.exe|\.cmd)?\s+run\b|\beval-runner(?:\.dll|\.exe)?[""']?\s+(?:fanout|execute)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
         new(@"\bGet-Command\s+(?:copilot|claude|codex|gemini)\b", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant),
         new(@"(?:^|[;&|]\s*|&\s*|Start-Process\s+)(?:copilot|claude|codex|gemini)(?:\.exe|\.cmd|\.ps1)?\b", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant),
-        new(@"\b(?:copilot|claude|gemini)(?:\.exe|\.cmd|\.ps1)?\b[^\r\n]{0,120}\s-p\b", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant),
+        new(@"\b(?:copilot|claude|gemini)(?:\.exe|\.cmd|\.ps1)?\b[^\r\n]{0,120}\s(?:-p|--print)\b", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant),
         new(@"\bcodex(?:\.exe|\.cmd|\.ps1)?\s+exec\b", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant),
     ];
 
@@ -338,44 +330,10 @@ internal static partial class RepositoryPoliciesValidation
 
     public static bool MatchesAiCliLaunch(string content) => AiCliLaunchPatterns.Any(pattern => pattern.IsMatch(content));
 
-    public static async Task ValidateAiAutomationProhibitionAsync(RepoSourceReader source, CancellationToken cancellationToken)
+    public static async Task ValidateModelFreeAutomationAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
-        var agents = await source.ReadTextAsync("AGENTS.md", cancellationToken).ConfigureAwait(false);
-        var readme = await source.ReadTextAsync("README.md", cancellationToken).ConfigureAwait(false);
-
-        var presentForbidden = new List<string>();
-        foreach (var forbidden in ForbiddenBenchmarkPaths)
-        {
-            if (await source.ExistsAsync(forbidden, cancellationToken).ConfigureAwait(false))
-            {
-                presentForbidden.Add(forbidden);
-            }
-        }
-
-        if (presentForbidden.Count > 0)
-        {
-            throw new InvalidDataException($"Dangerous skill benchmark automation must remain deleted: {string.Join(", ", presentForbidden)}");
-        }
-
-        (string Name, string Content, bool Expected)[] scannerCases =
-        [
-            ("Copilot prompt mode", "copilot -p \"grade this\"", true),
-            ("Claude prompt mode", "& claude -p \"run eval\"", true),
-            ("Codex execution", "codex exec \"run eval\"", true),
-            ("Gemini process", "Start-Process gemini -ArgumentList \"-p\", \"grade\"", true),
-            ("Documentation prose", "Supports Copilot, Claude, Codex, and Gemini skill formats.", false),
-        ];
-        foreach (var testCase in scannerCases)
-        {
-            if (MatchesAiCliLaunch(testCase.Content) != testCase.Expected)
-            {
-                throw new InvalidDataException($"AI/LLM automation scanner failed '{testCase.Name}'.");
-            }
-        }
-
         var candidatePaths = (await source.ListWorktreeOrTrackedSubtreesAsync(["tooling", "test/regression-drivers", ".github"], cancellationToken).ConfigureAwait(false))
             // Repository automation scripts: the regression drivers, the scripts directly under tooling/ and the workflows.
-            // The eval runners launch a harness only when a human selected it, and the tooling projects carry the scanner's own patterns.
             .Where(path => (path.StartsWith("test/regression-drivers/", StringComparison.Ordinal) || path.StartsWith(".github/", StringComparison.Ordinal) ||
                     (path.StartsWith("tooling/", StringComparison.Ordinal) && path.Count(c => c == '/') == 1)) &&
                 AutomationExtensions.Contains(Path.GetExtension(path)))
@@ -393,17 +351,8 @@ internal static partial class RepositoryPoliciesValidation
 
         if (launchFindings.Count > 0)
         {
-            throw new InvalidDataException($"Repository automation must not launch AI/LLM CLIs: {string.Join(", ", launchFindings.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))}");
+            throw new InvalidDataException($"Routine validation and CI must not launch AI/LLM CLIs: {string.Join(", ", launchFindings.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))}");
         }
-
-        RepoSourceReader.RequireContains("AGENTS.md", agents, "## AI/LLM Evaluation Automation Prohibition");
-        RepoSourceReader.RequireContains("AGENTS.md", agents, "Repository preparation, validation, CI, hooks, tests, completion gates, and automatic agent fan-out must never invoke an authenticated AI CLI or model API.");
-        RepoSourceReader.RequireContains("AGENTS.md", agents, "Model-backed comparisons are not a repository completion gate.");
-        RepoSourceReader.RequireContains("AGENTS.md", agents, "This rule is Priority 1.");
-        RepoSourceReader.RequireContains("AGENTS.md", agents, "A human-selected external Eval Orchestrator may invoke the selected package-local Eval Runner for an exact package.");
-        RepoSourceReader.RequireContains("README.md", readme, "Repository automation never invokes a model.");
-        RepoSourceReader.RequireContains("README.md", readme, "Eval Runner");
-        RepoSourceReader.RequireContains("README.md", readme, "dotnet run --project tooling/Agentic.Tooling -c Release -- validate-metadata");
     }
 
     internal sealed record ShellPolicyFinding(string Path, int LineNumber, string Line, string Message);

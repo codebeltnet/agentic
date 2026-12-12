@@ -217,6 +217,22 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
     }
 
     [Fact]
+    public async Task ModelFreeAutomation_ShouldRejectLiveDispatchInVerificationWorkflow()
+    {
+        var root = SkillScript.RepositoryRoot;
+        var ct = TestContext.Current.CancellationToken;
+        await RepositoryPoliciesValidation.ValidateModelFreeAutomationAsync(new RepoSourceReader(root, string.Empty), ct);
+        var injected = new RepoSourceReader(root, string.Empty, async (path, token) =>
+        {
+            var source = await File.ReadAllTextAsync(Path.Combine(root, path), token);
+            return path == ".github/workflows/verify.yml" ? source + "\n  - run: opencode run task" : source;
+        });
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            RepositoryPoliciesValidation.ValidateModelFreeAutomationAsync(injected, ct));
+        Assert.Contains(".github/workflows/verify.yml", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void LocalShellAndAiAutomationScanners_ShouldPassSelfTests()
     {
         RepositoryPoliciesValidation.ValidateLocalShellScannerSelfTests();
@@ -224,6 +240,10 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
         Assert.True(RepositoryPoliciesValidation.MatchesAiCliLaunch("& claude -p \"run eval\""));
         Assert.True(RepositoryPoliciesValidation.MatchesAiCliLaunch("codex exec \"run eval\""));
         Assert.True(RepositoryPoliciesValidation.MatchesAiCliLaunch("Start-Process gemini -ArgumentList \"-p\", \"grade\""));
+        Assert.True(RepositoryPoliciesValidation.MatchesAiCliLaunch("run: claude --print task"));
+        Assert.True(RepositoryPoliciesValidation.MatchesAiCliLaunch("run: opencode run task"));
+        Assert.True(RepositoryPoliciesValidation.MatchesAiCliLaunch("run: dotnet eval-runner.dll fanout --iteration package"));
+        Assert.False(RepositoryPoliciesValidation.MatchesAiCliLaunch("run: agentic-tooling prepare-evals --codebelt-reference"));
         Assert.False(RepositoryPoliciesValidation.MatchesAiCliLaunch("Supports Copilot, Claude, Codex, and Gemini skill formats."));
     }
 
