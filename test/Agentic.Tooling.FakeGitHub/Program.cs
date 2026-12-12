@@ -7,6 +7,12 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
+var protectState = Environment.GetEnvironmentVariable("PROTECT_TEST_STATE");
+if (!string.IsNullOrEmpty(protectState))
+{
+    return await ProtectFakeHandler.RunAsync(protectState, args);
+}
+
 var state = Environment.GetEnvironmentVariable("PR_TEST_STATE") ?? throw new InvalidOperationException("PR_TEST_STATE is not set.");
 var repository = Environment.GetEnvironmentVariable("PR_TEST_REPO") ?? throw new InvalidOperationException("PR_TEST_REPO is not set.");
 const string Branch = "v0.10.2/service-update";

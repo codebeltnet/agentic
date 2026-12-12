@@ -23,7 +23,13 @@
     <ProjectReference Include="../Agentic.Tooling.FakeOpenCode/Agentic.Tooling.FakeOpenCode.csproj" ReferenceOutputAssembly="false" />
     <!-- The git-remote-pr rules (titles, body shape, approval slots and IDs) are tested in-process. -->
     <Compile Include="../../src/Codebelt.Agentic.Cli/GitRemotePr/PullRequestRules.cs" Link="Skills/GitRemotePr/PullRequestRules.cs" />
+    <!-- The git-remote-protect rules, workflow inspector, assessment, and planner are tested in-process. -->
+    <Compile Include="../../src/Codebelt.Agentic.Cli/GitRemoteProtect/ProtectRules.cs" Link="Skills/GitRemoteProtect/ProtectRules.cs" />
+    <Compile Include="../../src/Codebelt.Agentic.Cli/GitRemoteProtect/ProtectWorkflowInspector.cs" Link="Skills/GitRemoteProtect/ProtectWorkflowInspector.cs" />
+    <Compile Include="../../src/Codebelt.Agentic.Cli/GitRemoteProtect/ProtectAssessment.cs" Link="Skills/GitRemoteProtect/ProtectAssessment.cs" />
+    <Compile Include="../../src/Codebelt.Agentic.Cli/GitRemoteProtect/ProtectPlanner.cs" Link="Skills/GitRemoteProtect/ProtectPlanner.cs" />
     <Using Include="Codebelt.Agentic.Cli.GitRemotePr" />
+    <Using Include="Codebelt.Agentic.Cli.GitRemoteProtect" />
     <Using Include="Codebelt.Agentic.Cli.DotnetCsrun" />
     <Using Include="Codebelt.Agentic.Cli.DotnetNugetUpdate" />
     <!-- Compile the canonical GitProcess source directly so process-lifecycle regressions are covered on both Windows and Linux. -->

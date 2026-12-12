@@ -1,0 +1,125 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using Codebelt.Extensions.Xunit;
+using Xunit;
+
+namespace Agentic.Tooling.Tests.Skills;
+
+/// <summary>
+/// Black-box lifecycle tests for <c>git-remote-protect</c>: compliant repositories, drift remediation with
+/// preservation of unrelated settings, idempotent reruns, and timeout/child teardown.
+/// </summary>
+public sealed class GitRemoteProtectExecutionTest : Test
+{
+    public GitRemoteProtectExecutionTest(ITestOutputHelper output) : base(output)
+    {
+    }
+
+    [Fact]
+    public async Task CompliantRepository_ShouldReportZeroDriftPerformZeroWritesAndPassVerify()
+    {
+        using var f = await GitRemoteProtectFixture.CreateAsync(GitRemoteProtectFixture.CreateCompliantXunitStyleState());
+        var work = Path.Combine(f.Root, "compliant-run");
+
+        var assess = await f.RunAsync("assess", "--output-directory", work);
+        Assert.True(assess.Code == 0, assess.Stdout + assess.Stderr);
+        Assert.Equal("compliant", ProtectRules.Text(assess.Json["status"]));
+        Assert.Equal(0, ProtectRules.Int(assess.Json["drift_count"]));
+
+        var plan = await f.RunAsync("plan", "--snapshot-file", Path.Combine(work, "snapshot.json"), "--assessment-file", Path.Combine(work, "assessment.json"));
+        Assert.True(plan.Code == 0, plan.Stdout + plan.Stderr);
+        Assert.Equal(0, ProtectRules.Int(plan.Json["mutation_count"]));
+
+        var approvalId = ProtectRules.Text(plan.Json["approval_id"])!;
+        var apply = await f.RunAsync("apply", "--plan-file", Path.Combine(work, "plan.json"), "--approval-id", approvalId);
+        Assert.True(apply.Code == 0, apply.Stdout + apply.Stderr);
+        Assert.Equal("already_compliant", ProtectRules.Text(apply.Json["result"]));
+        Assert.Empty(f.Writes);
+
+        var verify = await f.RunAsync("verify", "--plan-file", Path.Combine(work, "plan.json"));
+        Assert.True(verify.Code == 0 && ProtectRules.Flag(verify.Json["verified"]), verify.Stdout + verify.Stderr);
+    }
+
+    [Fact]
+    public async Task DriftedRepository_ShouldRemediateIdempotentlyAndPreserveUnrelatedSettings()
+    {
+        using var f = await GitRemoteProtectFixture.CreateAsync(GitRemoteProtectFixture.CreateDriftedCuemonStyleState());
+        var work1 = Path.Combine(f.Root, "drift-run-1");
+
+        var assess = await f.RunAsync("assess", "--output-directory", work1);
+        Assert.True(assess.Code == 0, assess.Stdout + assess.Stderr);
+        Assert.Equal("drift_detected", ProtectRules.Text(assess.Json["status"]));
+        Assert.True(ProtectRules.Int(assess.Json["drift_count"]) >= 5);
+
+        var assessmentDoc = JsonNode.Parse(File.ReadAllText(Path.Combine(work1, "assessment.json")))!.AsObject();
+        var preservedEnvs = (assessmentDoc["preserved_unrelated"]?["environments"] as JsonArray)!.Select(ProtectRules.Text).ToArray();
+        Assert.Contains("copilot", preservedEnvs);
+        Assert.True(ProtectRules.Flag(assessmentDoc["preserved_unrelated"]?["legacy_branch_protection_present"]));
+
+        var plan = await f.RunAsync("plan", "--snapshot-file", Path.Combine(work1, "snapshot.json"), "--assessment-file", Path.Combine(work1, "assessment.json"));
+        Assert.True(plan.Code == 0, plan.Stdout + plan.Stderr);
+        Assert.True(ProtectRules.Int(plan.Json["mutation_count"]) >= 6);
+        var preview = File.ReadAllText(Path.Combine(work1, "preview.md"));
+        Assert.Contains("copilot", preview, StringComparison.Ordinal);
+        Assert.Contains("unrelated-docs-lock", preview, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(work1, "recovery.md")));
+
+        var approvalId = ProtectRules.Text(plan.Json["approval_id"])!;
+        var apply = await f.RunAsync("apply", "--plan-file", Path.Combine(work1, "plan.json"), "--approval-id", approvalId);
+        Assert.True(apply.Code == 0, apply.Stdout + apply.Stderr);
+        Assert.Equal("applied", ProtectRules.Text(apply.Json["result"]));
+        Assert.True(ProtectRules.Flag(apply.Json["verified"]));
+        Assert.True(File.Exists(Path.Combine(work1, "pre-apply-export.json")));
+
+        var live = f.GitHubState;
+        var liveRulesets = (live["rulesets"] as JsonArray)!.OfType<JsonObject>().ToArray();
+        Assert.Contains(liveRulesets, r => ProtectRules.Text(r["name"]) == "unrelated-docs-lock");
+        var liveMain = liveRulesets.Single(r => ProtectRules.Text(r["name"]) == "main");
+        Assert.Contains((liveMain["rules"] as JsonArray)!.OfType<JsonObject>(), r => ProtectRules.Text(r["type"]) == "required_signatures");
+
+        var liveImmutable = liveRulesets.Single(r => ProtectRules.Text(r["name"]) == "Immutable release tags");
+        Assert.Empty((liveImmutable["bypass_actors"] as JsonArray)!);
+        var liveCreation = liveRulesets.Single(r => ProtectRules.Text(r["name"]) == "Release tag creation");
+        Assert.Single((liveCreation["bypass_actors"] as JsonArray)!);
+
+        var liveEnvs = (live["environments"] as JsonArray)!.OfType<JsonObject>().ToArray();
+        Assert.Contains(liveEnvs, e => ProtectRules.Text(e["name"]) == "copilot");
+        var liveProd = liveEnvs.Single(e => ProtectRules.Text(e["name"]) == "Production");
+        Assert.False(ProtectRules.Flag(liveProd["can_admins_bypass"]));
+        Assert.NotNull(live["legacy_branch_protection"]);
+
+        var work2 = Path.Combine(f.Root, "drift-run-2");
+        var secondAssess = await f.RunAsync("assess", "--output-directory", work2);
+        Assert.True(secondAssess.Code == 0, secondAssess.Stdout + secondAssess.Stderr);
+        Assert.Equal("compliant", ProtectRules.Text(secondAssess.Json["status"]));
+        Assert.Equal(0, ProtectRules.Int(secondAssess.Json["drift_count"]));
+    }
+
+    [Collection(ProcessTimingCollection.Name)]
+    public sealed class DiscoverTimeout(ITestOutputHelper output) : Test(output)
+    {
+        [Fact]
+        public async Task CommandLine_ShouldFailTimedOutDiscoverEmitHeartbeatAndStopChild()
+        {
+            using var f = await GitRemoteProtectFixture.CreateAsync(GitRemoteProtectFixture.CreateCompliantXunitStyleState());
+            f.Mark("slow");
+            var slowProgress = Path.Combine(f.Root, "slow.json");
+            var clock = Stopwatch.StartNew();
+            var slow = await f.RunAsync("discover", "--output-directory", Path.Combine(f.Root, "slow"), "--timeout-seconds", "3", "--heartbeat-seconds", "1", "--progress-file", slowProgress);
+            Assert.True(slow.Code == 1 && slow.Stdout.Contains("timed out after 3 seconds", StringComparison.Ordinal) && clock.Elapsed < TimeSpan.FromSeconds(20), slow.Stdout + slow.Stderr);
+            Assert.Contains("[HEARTBEAT]", slow.Stderr, StringComparison.Ordinal);
+            Assert.StartsWith("[FAILED]", slow.Stderr.TrimEnd().Split('\n')[^1], StringComparison.Ordinal);
+            Assert.Equal("failed", ProtectRules.Text(JsonNode.Parse(File.ReadAllText(slowProgress))!.AsObject()["state"]));
+
+            var child = int.Parse(File.ReadAllText(Path.Combine(f.State, "slow-pid")));
+            var gone = false;
+            for (var attempt = 0; attempt < 40 && !gone; attempt++)
+            {
+                try { using var process = Process.GetProcessById(child); gone = process.HasExited; } catch (ArgumentException) { gone = true; }
+                if (!gone) await Task.Delay(50, TestContext.Current.CancellationToken);
+            }
+
+            Assert.True(gone, "timeout must stop the child gh process");
+        }
+    }
+}
