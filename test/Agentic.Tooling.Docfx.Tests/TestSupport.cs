@@ -314,7 +314,7 @@ internal static class DocfxEnvironment
 
     /// <summary>The DocFX CLI. A test that needs it fails at once with how to install it, rather than dropping the build gate.</summary>
     public static string DocfxCliPath => DocfxCli ?? throw new InvalidOperationException(
-        "The DocFX CLI was not found on PATH. Install the version that .github/workflows/validate-skill-templates.yml pins " +
+        "The DocFX CLI was not found on PATH. Install the version that .github/workflows/verify.yml pins " +
         "(dotnet tool install --global docfx --version <version>) and put the .NET global tools directory (~/.dotnet/tools) on PATH.");
 
     /// <summary>Call first in a test that needs the DocFX CLI, so a missing CLI fails before any other work.</summary>

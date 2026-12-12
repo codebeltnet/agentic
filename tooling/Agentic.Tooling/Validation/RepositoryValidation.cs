@@ -16,7 +16,7 @@ internal static class RepositoryValidation
     internal static IReadOnlyList<string> MissingDocfxPrerequisites(string? searchPath) =>
         new[]
         {
-            ("docfx", "the DocFX CLI (dotnet tool install --global docfx --version <the version .github/workflows/validate-skill-templates.yml pins>), with the .NET global tools directory ~/.dotnet/tools on PATH"),
+            ("docfx", "the DocFX CLI (dotnet tool install --global docfx --version <the version .github/workflows/verify.yml pins>), with the .NET global tools directory ~/.dotnet/tools on PATH"),
             ("pwsh", "PowerShell 7+ (pwsh)"),
         }.Where(prerequisite => !IsOnPath(prerequisite.Item1, searchPath)).Select(prerequisite => prerequisite.Item2).ToArray();
 

@@ -16,7 +16,7 @@ internal static class RepositoryLocator
 
         for (var directory = new DirectoryInfo(Directory.GetCurrentDirectory()); directory is not null; directory = directory.Parent)
         {
-            if (File.Exists(Path.Combine(directory.FullName, ".github", "workflows", "validate-skill-templates.yml")))
+            if (File.Exists(Path.Combine(directory.FullName, ".github", "workflows", "verify.yml")))
             {
                 return directory.FullName;
             }

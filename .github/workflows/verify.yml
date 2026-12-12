@@ -1,21 +1,15 @@
-name: Validate Skill Templates
+name: Shared Verification
 
 on:
-  pull_request:
-  # The release flow reruns the same validation on the tagged commit.
   workflow_call:
 
 permissions:
   contents: read
 
-concurrency:
-  group: validate-skill-templates-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
 jobs:
   validate:
     name: Validate (${{ matrix.name }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: ${{ matrix.name == 'docfx' && 15 || matrix.name == 'tooling' && 10 || 5 }}
     strategy:
       fail-fast: false
@@ -144,7 +138,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-26.04, windows-latest]
     env:
       NUGET_PACKAGES: ${{ github.workspace }}/../agentic-nuget-packages
     steps:
@@ -197,29 +191,14 @@ jobs:
           if ("$sdk10".Trim() -ne "$built".Trim()) { throw "dotnet dnx on .NET 10 ran '$sdk10', not '$built'." }
           "Installed skills run $built through versionless dnx and through dotnet dnx on .NET 10."
 
-  # Preserve the existing required status check and require every validation job.
-  validate-skill-templates:
+  quality-gate:
     if: always()
     needs: [validate, validate-windows, validate-arm64, contributor-package]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - name: Require all validation suites
-        shell: pwsh
-        env:
-          VALIDATION_RESULT: ${{ needs.validate.result }}
-          WINDOWS_VALIDATION_RESULT: ${{ needs.validate-windows.result }}
-          ARM64_VALIDATION_RESULT: ${{ needs.validate-arm64.result }}
-          PACKAGE_VALIDATION_RESULT: ${{ needs.contributor-package.result }}
         run: |
-          if ($env:VALIDATION_RESULT -ne 'success') {
-            throw "Validation suites did not all pass: $env:VALIDATION_RESULT"
-          }
-          if ($env:WINDOWS_VALIDATION_RESULT -ne 'success') {
-            throw "Windows validation suite did not pass: $env:WINDOWS_VALIDATION_RESULT"
-          }
-          if ($env:ARM64_VALIDATION_RESULT -ne 'success') {
-            throw "ARM64 validation suite did not pass: $env:ARM64_VALIDATION_RESULT"
-          }
-          if ($env:PACKAGE_VALIDATION_RESULT -ne 'success') {
-            throw "Contributor package lifecycle did not pass: $env:PACKAGE_VALIDATION_RESULT"
-          }
+          test "${{ needs.validate.result }}" = success
+          test "${{ needs.validate-windows.result }}" = success
+          test "${{ needs.validate-arm64.result }}" = success
+          test "${{ needs.contributor-package.result }}" = success

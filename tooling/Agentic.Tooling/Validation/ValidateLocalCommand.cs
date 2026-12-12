@@ -64,7 +64,7 @@ internal static class ValidateLocalCommand
     public static async Task<int> RunAsync(ValidateLocalOptions options, TextWriter stdout, TextWriter stderr, CancellationToken cancellationToken)
     {
         var repositoryRoot = ResolveRepositoryRoot(options.RepositoryRoot);
-        var workflow = Path.GetFullPath(options.WorkflowPath ?? Path.Combine(repositoryRoot, ".github", "workflows", "validate-skill-templates.yml"));
+        var workflow = Path.GetFullPath(options.WorkflowPath ?? Path.Combine(repositoryRoot, ".github", "workflows", "verify.yml"));
         IReadOnlyList<SuiteEntry> matrix;
         string outputRoot;
         try
@@ -240,7 +240,7 @@ internal static class ValidateLocalCommand
 
         for (var directory = new DirectoryInfo(Directory.GetCurrentDirectory()); directory is not null; directory = directory.Parent)
         {
-            if (File.Exists(Path.Combine(directory.FullName, ".github", "workflows", "validate-skill-templates.yml")))
+            if (File.Exists(Path.Combine(directory.FullName, ".github", "workflows", "verify.yml")))
             {
                 return directory.FullName;
             }

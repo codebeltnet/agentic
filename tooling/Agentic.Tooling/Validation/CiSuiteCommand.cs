@@ -14,7 +14,7 @@ internal static class CiSuiteCommand
         var heartbeat = progress.HeartbeatUntilCancelledAsync(() => $"running {name}", heartbeatStop.Token);
         try
         {
-            var workflow = Path.Combine(root, ".github", "workflows", "validate-skill-templates.yml");
+            var workflow = Path.Combine(root, ".github", "workflows", "verify.yml");
             var entry = SuiteMatrix.Load(workflow).SingleOrDefault(item => item.Name == name)
                 ?? throw new ValidationSetupException($"No CI validation suite named '{name}' exists.");
             if (!SuiteMatrix.RepositorySuites.Contains(entry.Suite, StringComparer.Ordinal))

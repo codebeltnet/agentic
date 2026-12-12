@@ -45,7 +45,7 @@ internal static class SkillScript
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
         {
-            if (File.Exists(System.IO.Path.Combine(directory.FullName, ".github", "workflows", "validate-skill-templates.yml")))
+            if (File.Exists(System.IO.Path.Combine(directory.FullName, ".github", "workflows", "verify.yml")))
             {
                 return directory.FullName;
             }

@@ -1,8 +1,5 @@
 name: Release Flow
 
-# A version tag on main builds the Codebelt.Agentic.Cli package once, with the version MinVer derives from that tag,
-# validates the tagged commit and that exact package, and retains the package as the artifact deploy.yml promotes.
-# Nothing is published here.
 on:
   push:
     tags: ['v*']
@@ -17,7 +14,7 @@ concurrency:
 jobs:
   preflight:
     name: Validate the release tag and its metadata
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     outputs:
       version: ${{ steps.validate.outputs.version }}
@@ -58,18 +55,18 @@ jobs:
           [[ "$minver" == "$version" ]] || { echo "::error::MinVer derives $minver, not the tag version $version."; exit 1; }
           [[ "$resolved" == "$version" ]] || { echo "::error::Version authority resolved $resolved, not $version."; exit 1; }
           [[ "$notes" == "Version: $version" ]] || { echo "::error::PackageReleaseNotes.txt starts with '$notes', not 'Version: $version'."; exit 1; }
-          grep -q "^## \[$version\]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no [$version] section."; exit 1; }
+          grep -Fq "## [$version]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no [$version] section."; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   validate:
     name: Validate tagged commit
     needs: preflight
-    uses: ./.github/workflows/validate-skill-templates.yml
+    uses: ./.github/workflows/verify.yml
 
   pack:
     name: Pack Codebelt.Agentic.Cli
     needs: preflight
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - name: Checkout the tagged commit
@@ -135,7 +132,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-26.04, windows-latest]
     steps:
       - name: Checkout the tagged commit
         uses: codebeltnet/git-checkout@v1
@@ -164,3 +161,105 @@ jobs:
           if ($expected -ne $actual) { throw "The downloaded package does not match its recorded SHA-256." }
           dotnet test --project Agentic.Tooling.Tests --configuration Release -- --filter-class Agentic.Tooling.Tests.AgenticCliPackageTest --progress off
           exit $LASTEXITCODE
+
+  publish:
+    name: Publish to NuGet.org
+    needs: [preflight, validate, package]
+    concurrency:
+      group: publish-nuget
+      cancel-in-progress: false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    environment: Production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Confirm the approved tag still points to the verified commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+
+      - name: Download the validated package
+        uses: actions/download-artifact@v8
+        with:
+          name: Codebelt.Agentic.Cli-${{ needs.preflight.outputs.version }}
+          path: release
+
+      - name: Verify the package is the one the release flow validated
+        working-directory: release
+        run: sha256sum --check "Codebelt.Agentic.Cli.${{ needs.preflight.outputs.version }}.nupkg.sha256"
+
+      - name: Install .NET
+        uses: codebeltnet/install-dotnet@v3
+
+      - name: NuGet login (Trusted Publishing)
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER || secrets.NUGET_USER }}
+
+      - name: Push without rebuilding
+        working-directory: release
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push "Codebelt.Agentic.Cli.${{ needs.preflight.outputs.version }}.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+  smoke:
+    name: Acquire and run the published version (${{ matrix.os }})
+    needs: [preflight, publish]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, windows-latest]
+    steps:
+      - name: Install .NET LTS and STS SDKs
+        uses: codebeltnet/install-dotnet@v3
+        with:
+          versionPrecision: 'patch'
+
+      - name: Run the documented invocation against NuGet.org alone
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          # A consumer with nothing cached: nuget.org as the only source, and an empty global packages folder.
+          $consumer = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'consumer')
+          Set-Content (Join-Path $consumer 'nuget.config') '<configuration><packageSources><clear /><add key="nuget.org" value="https://api.nuget.org/v3/index.json" /></packageSources></configuration>'
+          $env:NUGET_PACKAGES = Join-Path $env:RUNNER_TEMP 'packages'
+          Set-Location $consumer
+          # NuGet.org validates and indexes a new package before it can be acquired; that usually takes minutes.
+          $deadline = (Get-Date).AddMinutes(40)
+          while ($true) {
+            $output = dnx "Codebelt.Agentic.Cli@$env:VERSION" --yes -- --version 2>&1
+            if ($LASTEXITCODE -eq 0 -and "$output".Trim() -eq $env:VERSION) { "Codebelt.Agentic.Cli $env:VERSION runs from NuGet.org."; break }
+            if ((Get-Date) -gt $deadline) { throw "Codebelt.Agentic.Cli $env:VERSION could not be acquired and run from NuGet.org: $output" }
+            "Not yet available ($output); retrying in 30 seconds."
+            Start-Sleep -Seconds 30
+          }
+
+  draft:
+    name: Draft the GitHub Release
+    needs: [preflight, smoke]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Download the validated package
+        uses: actions/download-artifact@v8
+        with:
+          name: Codebelt.Agentic.Cli-${{ needs.preflight.outputs.version }}
+          path: release
+
+      - name: Draft the release for manual review
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          sha256sum --check "Codebelt.Agentic.Cli.${TAG#v}.nupkg.sha256"
+          gh release create "$TAG" *.nupkg *.sha256 --draft --verify-tag --generate-notes --title "$TAG"
