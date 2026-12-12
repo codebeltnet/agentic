@@ -152,7 +152,11 @@ internal static class RestoreMissingSharedAssetsCommand
                     }
                     catch
                     {
-                        try { if (File.Exists(tempFile)) File.Delete(tempFile); } catch { }
+                        try { if (File.Exists(tempFile)) File.Delete(tempFile); }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            System.Diagnostics.Debug.WriteLine(ex.Message);
+                        }
                         throw;
                     }
 
