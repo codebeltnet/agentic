@@ -20,4 +20,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Agentic.Tooling.Tests" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Codebelt.Extensions.YamlDotNet" />
+  </ItemGroup>
 </Project>
