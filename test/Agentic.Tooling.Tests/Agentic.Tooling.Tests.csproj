@@ -38,4 +38,8 @@
     <!-- The git-keep-a-changelog SemVer transition rules that resolve-release-scope.cs includes, tested in-process. -->
     <Compile Include="../../src/Codebelt.Agentic.Cli/GitKeepAChangelog/VersionTransition.cs" Link="Skills/Changelog/VersionTransition.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Codebelt.Extensions.YamlDotNet" />
+    <Compile Include="../../src/Codebelt.Agentic.Cli/GitNugetTp/PublishingAudit.cs" Link="Skills/PublishingAudit.cs" />
+  </ItemGroup>
 </Project>
