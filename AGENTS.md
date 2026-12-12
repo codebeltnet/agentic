@@ -173,6 +173,10 @@ When the user asks to merge contributions from Git worktrees or agent sessions i
 
 Use Anthropic's `skill-creator` when creating or modifying skills or designing eval cases. Its paired methodology and packaged grading guidance apply to existing eval cases. Follow [Portable Eval Handoff](#portable-eval-handoff) to prepare or run them.
 
+## Convention discovery
+
+Across skills, discover consumer conventions before applying defaults. Keep repository-specific requirements local. Independent consumers can retain compatible workflows, providers and naming. Prefer destination-specific protected environments for publication (NuGet.org, Docker Hub or GitHub Packages) and reserve deployment stages for applications. Keep current protections until replacement policies and approvals have been verified.
+
 ## Third-Party Skills
 
 Never modify skills maintained by others (e.g. `skill-creator` by Anthropic). If a third-party skill needs repo-specific behavior, add the rule here in `AGENTS.md` — not in the skill file itself, and not in a companion overlay around the third-party skill. Upstream updates will overwrite local edits without warning.
