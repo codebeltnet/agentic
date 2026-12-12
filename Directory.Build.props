@@ -1,0 +1,62 @@
+<Project>
+  <!-- Applies only to the repository's own .csproj projects under src/, test/ and tooling/. Skill assets, eval fixtures,
+       file-based apps and prepared eval packages under .bot/ also find this file when MSBuild walks up the tree; for
+       them every condition is false, so it never becomes their ambient configuration. -->
+  <PropertyGroup>
+    <_AgenticRoot>$(MSBuildThisFileDirectory.ToLowerInvariant().Replace('\', '/'))</_AgenticRoot>
+    <_AgenticProjectDirectory>$(MSBuildProjectDirectory.ToLowerInvariant().Replace('\', '/'))/</_AgenticProjectDirectory>
+    <IsRepositoryProject>false</IsRepositoryProject>
+    <IsRepositoryProject Condition="Exists('$(MSBuildProjectDirectory)/$(MSBuildProjectName).csproj') AND ($(_AgenticProjectDirectory.StartsWith('$(_AgenticRoot)src/')) OR $(_AgenticProjectDirectory.StartsWith('$(_AgenticRoot)test/')) OR $(_AgenticProjectDirectory.StartsWith('$(_AgenticRoot)tooling/')))">true</IsRepositoryProject>
+    <IsSourceProject Condition="'$(IsRepositoryProject)' == 'true'">$(_AgenticProjectDirectory.StartsWith('$(_AgenticRoot)src/'))</IsSourceProject>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(IsRepositoryProject)' == 'true'">
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- .NET 10 (LTS) tools that a machine with only a newer major runtime can still run. -->
+    <RollForward>Major</RollForward>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- validate-local runs from this build output while its tooling suite builds the same project. Without the commit
+         id in the assembly, a new commit alone does not change the output that is in use. A contributor-local package
+         build sets SourceRevisionId and this property on the command line to stamp its source fingerprint. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(IsRepositoryProject)' == 'true' AND '$(CI)' == 'true'">
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+
+  <!-- Distributable packages: Codebelt package metadata, MinVer versions from v-prefixed tags, and the package README,
+       icon and cumulative release notes kept under .nuget/<ProjectName>/. -->
+  <PropertyGroup Condition="'$(IsSourceProject)' == 'true'">
+    <IsPackable>true</IsPackable>
+    <Copyright>Copyright © Geekle 2026. All rights reserved.</Copyright>
+    <Authors>gimlichael</Authors>
+    <Company>Geekle</Company>
+    <Product>Agentic by Codebelt</Product>
+    <PackageIcon>icon.png</PackageIcon>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/codebeltnet/agentic</PackageProjectUrl>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/codebeltnet/agentic</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <NeutralLanguage>en-US</NeutralLanguage>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <DebugType>embedded</DebugType>
+    <PackageReleaseNotesFile>$(MSBuildThisFileDirectory).nuget/$(MSBuildProjectName)/PackageReleaseNotes.txt</PackageReleaseNotesFile>
+    <MinVerTagPrefix>v</MinVerTagPrefix>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(IsSourceProject)' == 'true'">
+    <PackageReference Include="MinVer" PrivateAssets="all" />
+    <None Include="$(MSBuildThisFileDirectory).nuget/icon.png" Pack="true" Visible="false" PackagePath="icon.png" />
+    <None Include="$(MSBuildThisFileDirectory).nuget/$(MSBuildProjectName)/README.md" Pack="true" Visible="false" PackagePath="\" />
+  </ItemGroup>
+</Project>

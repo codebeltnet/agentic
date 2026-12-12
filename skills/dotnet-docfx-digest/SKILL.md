@@ -52,6 +52,8 @@ Every public non-abstraction type and every public extension method needs a cons
 
 Unbound fences are complete library compilation units or explicitly labelled `// Program.cs` programs. Bind partial sources to their maintained context. Show the program or test that runs; identify a related pinned repository test separately. Preserve the supported Native and Docker delivery options together. Keep tests as evidence for consumer examples; leave test source and application startup under their existing ownership.
 
+For [source-bound examples](references/example-architecture.md), retain enclosing braces, constraints, directives and complete implementations. Omit only unrelated declarations. Label literal excerpts and explain the context supplied by the linked project. A passing repository test cannot validate missing syntax or establish a claim about code the reader cannot see.
+
 Use only pre-existing, approved and allowlisted compilation waivers. A missing dependency, difficult setup or empty example is repair work. If no source-backed example can be written, explain the omission and retain its unresolved inventory entry.
 
 ## Work to completion
@@ -88,7 +90,7 @@ Distinguish the evidence for each requested outcome:
 | Dimension | Evidence |
 | --- | --- |
 | Structure | Correct UID ownership, overwrite mapping, namespace coverage, extension signatures and clean validator gates. |
-| Compilation | The final displayed C# compiles against its intended framework, package or maintained project. |
+| Compilation | Standalone samples compile as displayed. Bound samples require valid displayed syntax and active retained regions in the compiled maintained source. |
 | Execution | Exact command/source, prerequisites and observed process or test outcome. |
 | Behavior | Source-backed expectation compared with an observation caused by the documented operation. Record expected-only, failed and verified claims separately. |
 | Presentation | The lead, readable code, order, labels and expected output tell the same consumer story. |

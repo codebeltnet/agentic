@@ -36,12 +36,7 @@ internal sealed partial class DocfxRunActionGenerator
 
     private RunActionSampleTools? _sampleTools;
 
-    private RunActionSampleTools SampleTools => _sampleTools ??= new RunActionSampleTools(
-        SampleToolsSourcePath(),
-        _host.SampleToolsAssembly,
-        _host.Environment,
-        _cancellationToken,
-        onPhase: phase => _progress?.Phase(phase));
+    private RunActionSampleTools SampleTools => _sampleTools ??= new RunActionSampleTools(_host.SampleToolsAssembly ?? _o.AgenticCli, _host.Environment, _cancellationToken);
 
     private bool VerifiesTransport(string transport) =>
         _o.Verify == RunActionVerify.Both || string.Equals(_o.Verify.ToString(), transport, StringComparison.OrdinalIgnoreCase);
@@ -79,7 +74,8 @@ internal sealed partial class DocfxRunActionGenerator
         }
 
         var bundle = string.Join("\n", files.Where(System.IO.File.Exists).Select(file => Rel(_scriptsDirectory, file) + "\n" + System.IO.File.ReadAllText(file)));
-        return Hash(bundle + System.IO.File.ReadAllText(SampleToolsSourcePath()));
+        // The bundle includes RunActionProcesses.cs, which invokes sample-tools through Codebelt.Agentic.Cli.
+        return Hash(bundle);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -265,7 +261,7 @@ internal sealed partial class DocfxRunActionGenerator
     {
         foreach (var ex in examples)
         {
-            if (verifyTargetIds is not null && !verifyTargetIds.Contains(ex.ExampleId)) continue;
+            if (T(ex.ContextError) || (verifyTargetIds is not null && !verifyTargetIds.Contains(ex.ExampleId))) continue;
             var recipe = FindMatchingRecipe(ex);
             if (recipe is not null && (T(P(recipe, "intrinsicLimitation")) || Has(recipe, "repository") || Eq(P(recipe, "mode"), "host") || Has(recipe, "hostHarness"))) continue;
             if (recipe is null && ex.SourceSha256 == KnownIntegrationSourceSha256) continue;
@@ -779,7 +775,7 @@ internal sealed partial class DocfxRunActionGenerator
             ["-NoProfile", "-NonInteractive", "-File", execution.ScriptPath],
             workingDirectory: null,
             timeout: timeout,
-            environment: _host.Environment,
+            environment: RunActionProcesses.CreateDotnetBuildEnvironment(_host.Environment),
             cancellationToken: cancellationToken,
             onLine: Append);
 

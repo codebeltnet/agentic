@@ -1,27 +1,40 @@
 ---
 name: skill-evaluations
 description: >
-  Run an explicitly requested live paired evaluation of one skill in the codebeltnet/agentic repository. Use for `/skill-evaluations <skill> <claude|codex|opencode> [model]` or `$skill-evaluations` with those arguments. Ordinary eval package preparation and skill maintenance follow the repository's separate instructions.
+  Evaluate skills through isolated, reproducible comparisons using Claude Code, Codex or OpenCode. Discover evaluation cases, compare behavior with and without a skill, and return verified results, metrics and reports. Use for skill development, regression evaluation, cross-model comparisons and portable evaluation packages.
 ---
 
-# Skill Evaluations
+# Skill evaluations
 
-Run from the `codebeltnet/agentic` checkout and follow Portable Eval Handoff in the checkout's `AGENTS.md`. An explicit live invocation by the user authorizes one handoff for the requested skill, runner, and resolved model in this turn. If this skill loaded implicitly, require an explicit live request before dispatch. Plain `eval <skill>` continues to prepare a package for manual handoff.
+Own the batch through reporting. Never start evaluations inside a worker or grader. Respect explicit opt-outs and the workspace's invocation policy. An explicit evaluation request authorizes that batch. Use the first applicable route.
 
-1. **Resolve the arguments.** Accept one repo-managed skill with `evals/evals.json`, one case-insensitive harness ID (`claude`, `codex`, or `opencode`), and an optional exact runner-native model selector. Ask only for a required value the user omitted or left ambiguous. Use the existing eval cases as written.
-2. **Resolve the execution profile.** Apply the table below. Keep a supplied model verbatim. Report validation failures for the selected runner or model without substituting another.
-3. **Prepare the package.** From the checkout root, run `dotnet run --project tooling/src/Agentic.Tooling -c Release -- prepare-evals --skill <skill>` with the resolved arguments below. Use the absolute `RUN-THIS.prompt.md` path printed by that successful invocation. Preparation stays model-free.
-4. **Hand off once.** Use a host-native fresh evaluator with no inherited conversation or grading material and shared read/write access to the package. For example, when the host exposes `spawn_agent`, use `fork_turns="none"`. Convey only the absolute prompt path and the user's execution authorization for that exact package. The evaluator follows the file, stays inside the package, and returns finalizer status, report path, and the paired comparison. The preparer only waits for that evaluator and reports the result. If the host lacks a suitable fresh evaluator, give the user the prepared file path and explain the limitation. After a launch attempt, observe the same evaluator handle and follow the package's interruption rules.
-5. **Return the outcome.** Present the harness, model, effort when set, and the verified comparison with a link to `report.html` after successful package finalization. Report an incomplete run with its specific failure if the evaluator cannot finalize it.
-
-| Harness | Omitted model | Explicit model |
+| Trigger | Authorization | Actions in order |
 | --- | --- | --- |
-| `claude` | `--codebelt-reference` selects Claude Haiku 5.5 at `medium` from the repository reference preset. | `--runner claude --model <full-model-id>` |
-| `codex` | `--runner codex --model gpt-6-luna --reasoning-effort xhigh` | `--runner codex --model <model>` |
-| `opencode` | Resolve a verified free `provider/model` in the range below, then pass it explicitly. | `--runner opencode --model <provider/model>` |
+| skip | any | stop |
+| portable | any | select resolve prepare export |
+| direct | any | select resolve reuse run verify report |
+| automatic | granted | select resolve reuse run verify report |
+| automatic | required | select resolve reuse approve run verify report |
 
-## OpenCode default
+Use `dnx Codebelt.Agentic.Cli --yes -- skill-evaluations` followed by the subcommand below. The host agent and execution CLI are independent. Use an existing authenticated CLI and .NET 10+ SDK. The packaged benchmark and viewer require Python 3. Never install, sign in, copy credentials, edit settings or switch providers on failure.
 
-Run `dotnet run --project tooling/src/Agentic.Tooling -c Release -- eval-models --runner opencode` to discover the installed harness's selectors. Consult the hosting provider's current published pricing to verify free input and output and the [Artificial Analysis model leaderboard](https://artificialanalysis.ai/models) or its model pages for the current Intelligence Index of the same model and variant. Require a concrete selector, confirmed free access, and a score from 22 through 28 inclusive. Use the closest score to 25, breaking ties by selector in alphabetical order. Tell the user the selected model and cite both sources. Offers and scores can change, so resolve this for each omitted-model request.
+- **stop** ends the batch before preparation or model use. Preserve unrelated requested checks.
+- **select** honors explicit names, directories, case IDs and definitions. Use `discover` for local and installed skills, or `discover --changed` from a Git root for staged, unstaged and untracked changes. Add `--base-ref <revision>` for branch changes when the base is known. Resolve duplicate names by path. Prefer maintained cases in `evals/evals.json`, `evals.json` or a supplied file. Explain a focused selection covering distinct decisions and failure modes. For full evaluation include every case.
+- **resolve** defaults to the packaged Claude Code reference profile. Use `models --runner claude|codex|opencode` for model-free discovery. Preserve explicit `--runner`, `--model` and `--reasoning-effort`. Claude requires a full ID. Let the tool resolve omitted Codex settings. For OpenCode obtain the exact provider/model selector from the user if missing. Compare multiple requested profiles in separate iterations with identical cases and inputs. Never mix profiles within a pair.
+- **reuse** only previously verified results when candidate bytes including tools, inputs, fixtures, assertions and complete profiles match. Run model-free `verify --previous <iteration>` with the same selection arguments as `run` to check the frozen ledger, finalization and unchanged reports. When uncertain or asked for fresh evidence, run anew.
+- **approve** asks once if policy requires consent for an automatic batch. Include targets, case IDs, paired arm count, grading sessions and profiles. Wait for authorization. Refusal ends the batch. Never ask again per case, arm or grader.
+- **run** invokes `run --skill <directory-or-name>` per target and profile. Repeat `--eval <id>` to select cases, omit for all. Include resolved overrides and `--definitions <file>` where applicable. Use the default temporary workspace. Monitor progress and heartbeats through completion. The tool prepares, preflights, dispatches bounded independent workers, freezes, bridges, grades in fresh CLI sessions and finalizes. Never execute an arm or grade in your own conversation.
+- **prepare** uses `prepare` with the same arguments for model-free portable generation only.
+- **export** returns the absolute `RUN-THIS.prompt.md` path and marks the package unexecuted. If explicitly requested, delegate the package through a fresh native context with only that path and batch authorization. Follow the enclosed protocol without exposing the grading key to workers.
+- **verify** requires successful finalization, runner-produced evidence, identical profiles and fixtures, a candidate-free baseline and immutable execution freeze before grading. Observe an existing launch instead of duplicating it. An interrupted execution without a valid freeze requires a fresh iteration.
+- **report** gives the actual profile, paired per-case results, aggregate metrics, limitations and verified links to `report.html`, `skill-creator-report.html`, `benchmark.json` and `benchmark.md`. On failure report incomplete with the concrete blocker and affected cases. Never claim preparation or partial evidence as success.
 
-If the discovery command fails, report its diagnostic and stop. If discovery works but no qualifying model can be verified, ask for an explicit selector and wait. Use the selected runner's normal preflight for execution compatibility.
+## Designing cases
+
+When cases are missing, read the candidate and derive concrete prompts and assertions from its intended behavior. If the behavior is unknown, ask for that missing detail. Do not request approval again. Include a normal use and a boundary or regression case. Use observable, independently gradeable expectations. Keep prompts neutral and withhold the desired answer. Adapt existing consumer formats in a temporary file outside the skill, preserving IDs and assertions. Freeze it before dispatch. Explain that neither execution worker sees the definitions file, expected outputs or assertions. Only fresh grading sessions receive that key after the execution freeze is verified. Never change grading criteria after observing outputs.
+
+```json
+{"evals":[{"id":1,"prompt":"Format a high priority label.","expected_output":"HIGH","expectations":["Returns only HIGH"]}]}
+```
+
+Optional `files` entries are skill-relative paths under `evals/files/`. Keep definitions outside the candidate or under `evals/`. Avoid permanent files unless requested.

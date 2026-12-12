@@ -1,6 +1,6 @@
 # Release lifecycle and corrective continuations
 
-Read this when `resolve-release-scope.cs` reports `scope_mode: corrective-continuation`, or exits with code 2. Ordinary scopes do not need it.
+Read this when `resolve-release-scope` reports `scope_mode: corrective-continuation`, or exits with code 2. Ordinary scopes do not need it.
 
 A Git tag identifies a revision. It does not, by itself, establish that a release has been published. The same holds for a merge, a versioned changelog heading, and a branch name: they show intent or preparation.
 
@@ -36,7 +36,7 @@ Write the result to a JSON file in the system temp directory:
 ```
 
 ```text
-dotnet run --file <skill-root>/scripts/resolve-release-scope.cs -- --repository . --check-publication --publication-evidence <file>
+dnx Codebelt.Agentic.Cli --yes -- resolve-release-scope --repository . --check-publication --publication-evidence <file>
 ```
 
 - `--check-publication` lists GitHub Releases once through `gh` and fills the `github-release` channel for every version it needs. A non-draft release is `published`, a draft is `prepared`, and absence from a complete listing is `unpublished` for that channel only. A prerelease flag does not make a release a draft.

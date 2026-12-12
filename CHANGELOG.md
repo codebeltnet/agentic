@@ -4,6 +4,49 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.0] - 2026-12-12
+
+This is a minor release that contains breaking changes: it replaces the per-skill file-based apps and the root `scripts` layout with the `Codebelt.Agentic.Cli` .NET tool run through versionless `dnx`, adopts the Codebelt `src/`, `test/`, and `tooling/` repository layout with MinVer versioning, and adds the `git-nuget-tp` skill, the `skill-evaluations` CLI capability with relocated eval runners, contributor-local package sync, Roslyn member-reduced bound sample validation for `dotnet-docfx-digest`, and owned build-server isolation.
+
+> [!WARNING]
+> Skills that run tools now run the `Codebelt.Agentic.Cli` NuGet package through `dnx` (.NET 10 SDK or newer) and download it on first use. The .NET 10 SDK resolves the package against its sources on every run, so these skills work offline only with .NET SDK 11 or newer once the package is acquired, and it can fail concurrent first runs of a version with a file-in-use error; run the first one alone, after which concurrent runs succeed. In a repository whose `global.json` pins an SDK older than .NET 10, `dnx` runs only when the newest installed SDK is 10.0.400 or later. In Git Bash on Windows, run `dotnet dnx` rather than `dnx.cmd`, which breaks arguments that contain spaces.
+
+### Added
+
+- Added the `git-nuget-tp` skill (`skills/git-nuget-tp`) and the `nuget-tp` CLI capability (`src/Codebelt.Agentic.Cli/GitNugetTp/PublishingAudit.cs`) to audit GitHub Actions publication workflows, prepare NuGet.org Trusted Publishing policies, and detect trust drift,
+- Added `Codebelt.Extensions.YamlDotNet` `11.0.0` to `Directory.Packages.props`, referenced by `src/Codebelt.Agentic.Cli` and `test/Agentic.Tooling.Tests` for YAML workflow parsing in `nuget-tp`,
+- Added the `Codebelt.Agentic.Cli` .NET tool (`src/Codebelt.Agentic.Cli`), packed as the `agentic` command, which carries the tools of every repo-managed skill except `dotnet-docfx-digest` as capabilities that skills run with versionless `dnx Codebelt.Agentic.Cli --yes -- <capability>`,
+- Added the `skill-evaluations` capability to `Codebelt.Agentic.Cli` (`src/Codebelt.Agentic.Cli/Evals/SkillEvaluationsCommand.cs`) to discover, prepare, run, and verify paired skill evaluations through one versionless `dnx` invocation, relocating the eval runner engine, readiness probes, and report resources from `tooling/` into `src/Codebelt.Agentic.Cli`,
+- Added Git and MinVer version authority resolution (`ReleaseVersionConvention` in `src/Codebelt.Agentic.Cli` and `AgenticCliVersion` in `tooling/Agentic.Tooling`), which derives the intended `Codebelt.Agentic.Cli` version from explicit `--version` input, `v<version>/<topic>` feature branches, `GITHUB_HEAD_REF`, or exact `v<version>` tags on `HEAD`, together with Templates checks that enforce versionless `dnx Codebelt.Agentic.Cli --yes --` skill invocations (`tooling/Agentic.Tooling/Validation/RepositoryPoliciesValidation.cs`),
+- Added MinVer versioning from `v` tags (`MinVer` `8.0.0` in `Directory.Packages.props`), the Codebelt package metadata (`.nuget/icon.png`, `.nuget/Codebelt.Agentic.Cli/README.md` and the cumulative `PackageReleaseNotes.txt`) and the `cli-version` command, which prints the resolved release version,
+- Added the contributor package lifecycle to `tooling/sync-skill-install.ps1`: before it installs skills that run the tool, it packs an unpublished version from the checkout into an enrolled local feed, refreshes only that version's cached copy, verifies that `dnx` runs the build it just packed (`<version>+local.<fingerprint>`), keeps the previous package when any step fails, and reconciles and retires interim packages on both tagged and untagged `main` once NuGet.org serves the version,
+- Added `ContributorPackageTest` (`test/Agentic.Tooling.Tests/ContributorPackageTest.cs`), which covers rebuilds of an unchanged version, a package in use, a failed pack, an unreachable official source and retirement against an isolated feed, cache and official source, and a pull request job that runs the same lifecycle on Linux and Windows and invokes the installed skills from another repository,
+- Added `AgenticCliPackageTest` (`test/Agentic.Tooling.Tests/AgenticCliPackageTest.cs`), which packs the tool into a private package source and verifies every documented skill invocation, cold and warm runs, versionless `dnx` execution, argument forwarding, exit codes, cancellation, concurrent acquisition, offline behavior per SDK, `global.json` and package source mapping with isolated NuGet and CLI state, through `dnx` and through `dotnet dnx` pinned to .NET 10, also on Windows CI,
+- Added PR Flow and Release Flow with shared verification. Release Flow packs once with MinVer, publishes the verified package through NuGet Trusted Publishing after Production approval, then tests the published version before drafting the GitHub Release for manual review,
+- Added the tool package under evaluation to the `with_skill` arm of eval packages for skills that run it, so evals never need a published package,
+- Added `.bot/README.md` to explain the local-only purpose of the `.bot` workspace directory across clones.
+
+### Changed
+
+- Changed `agent-smith`, `dotnet-benchmark`, `dotnet-csrun`, `dotnet-new-app-slnx`, `dotnet-new-lib-slnx`, `dotnet-nuget-update`, `dotnet-remote-testing`, `dotnet-segregated-assets`, `dotnet-test`, `git-keep-a-changelog`, `git-remote-pr`, `git-remote-release`, `git-repo-digest`, `git-visual-commits`, `git-worktree-merge`, and `skill-evaluations` to run their tools through versionless `dnx` in place of `dotnet run --file` or repository-local scripts,
+- Changed `resolve-package-versions` and `restore-missing-shared-assets` of the scaffold skills to require `--template-path` and `--skill-root`, because a packaged tool cannot locate the calling skill's assets,
+- Changed `dotnet-docfx-digest` to run csrun's `sample-tools` through `dotnet dnx`, started outside the repository so its `global.json` does not apply, in place of building the sibling skill's source into a private cache, so it no longer needs `dotnet-csrun` installed beside it,
+- Changed `dotnet-docfx-digest` source-bound sample validation to allow omitting unrelated declarations via Roslyn syntax-tree projection while still requiring valid syntax, complete enclosing declarations, active conditional compilation regions, and bound run-action IDs that invalidate evidence when omitted context or dependencies change (`skills/dotnet-docfx-digest`),
+- Changed managed `AGENTS.md` guidance in `dotnet-docfx-digest` so scoped `--uid`, `--project`, `--dry-run`, and framework-narrowed runs can report scoped completion while repository-wide completion remains gated on `summary.canClaimCompletion` (`skills/dotnet-docfx-digest/scripts/agents.cs`),
+- Changed `AGENTS.md` and `agent-smith` to route automatic skill evaluation for new or behavior-changing skills through `skill-evaluations` with batch authorization, require `--runner` when `--model` is specified in eval preparation, replace the AI prohibition check with a model-free automation check (`tooling/Agentic.Tooling/Validation/RepositoryPoliciesValidation.cs`), and document convention discovery and progress-relay rules,
+- Changed `Codebelt.Agentic.Cli` regex matching to enforce 2-second match timeouts on untrusted inputs and narrowed cleanup and kill exception handlers to log expected IO, permission, and process-state errors via `Debug` output (`src/Codebelt.Agentic.Cli`),
+- Changed the repository to the Codebelt layout: the tool in `src/`, every test project and regression driver in `test/`, repository tooling, eval runners and the install sync in `tooling/`, and `Agentic.slnx`, `Directory.Build.props`, `Directory.Build.targets` and `Directory.Packages.props` at the root, scoped to the projects under those folders.
+
+### Removed
+
+- Removed the file-based apps and vendored helper copies from the `scripts` folders of the skills that now run `Codebelt.Agentic.Cli`,
+- Removed the root `scripts` folder and the nested `tooling/src` and `tooling/test` folders.
+
+### Fixed
+
+- Fixed `BuildRunActions.ps1` transport validation in `dotnet-docfx-digest` to reject mixed-case transport names consistently across modern and .NET Framework targets (`skills/dotnet-docfx-digest/assets/BuildRunActions.ps1`),
+- Fixed owned run-action, sample-tools, and host-harness build invocations in `dotnet-docfx-digest` to isolate and disable shared MSBuild, Roslyn, and Razor build servers via `CreateDotnetBuildEnvironment` and `--disable-build-servers` so compiler daemons do not outlive owned process trees on cold hosts (`skills/dotnet-docfx-digest`).
+
 ## [0.14.0] - 2026-12-10
 
 This is a minor release that contains breaking changes: it removes the `skill-creator-agnostic` skill and the PowerShell and Python helper scripts that repository skills ran, and the skills that replaced them run as .NET tools that need .NET SDK 10.0.300 or later. It adds the `git-worktree-merge` and `skill-evaluations` skills, a `tooling` .NET solution with a bounded validation scheduler, executable tooling standards in `AGENTS.md` that include DRY by design, publication-aware release scope and SemVer version transitions for `git-keep-a-changelog`, and bounded work packets for `dotnet-docfx-digest`. It fixes pipe inheritance between concurrently started processes on Windows, keeps the previous run-action files after any failed generation, applies NuGet updates by the file that declares each version, and hardens the DocFX evidence cache and eval package path containment.
@@ -1004,6 +1047,7 @@ This is a minor release that introduces two complementary git workflow skills, e
 
 - Improved scaffold fidelity with hidden `.bot` asset preservation, explicit UTF-8 and BOM handling, and checks aimed at preventing mojibake or incomplete generated output.
 
+[0.15.0]: https://github.com/codebeltnet/agentic/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/codebeltnet/agentic/compare/v0.13.3...v0.14.0
 [0.13.3]: https://github.com/codebeltnet/agentic/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/codebeltnet/agentic/compare/v0.13.1...v0.13.2

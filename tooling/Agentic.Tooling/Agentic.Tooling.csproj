@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>agentic-tooling</AssemblyName>
+    <RootNamespace>Agentic.Tooling</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Helpers the distributable CLI owns; repository tooling compiles the same sources rather than a second copy. -->
+    <Compile Include="../../src/Codebelt.Agentic.Cli/Diagnostics/ProgressFile.cs" Link="Diagnostics/ProgressFile.cs" />
+    <Compile Include="../../src/Codebelt.Agentic.Cli/Diagnostics/ProgressWriter.cs" Link="Diagnostics/ProgressWriter.cs" />
+    <Compile Include="../../src/Codebelt.Agentic.Cli/Execution/ExecutableResolver.cs" Link="Execution/ExecutableResolver.cs" />
+    <Compile Include="../../src/Codebelt.Agentic.Cli/Execution/PrivateCacheDirectory.cs" Link="Execution/PrivateCacheDirectory.cs" />
+    <Compile Include="../../src/Codebelt.Agentic.Cli/Execution/windows-owned-process.cs" Link="Execution/windows-owned-process.cs" />
+    <Compile Include="../../src/Codebelt.Agentic.Cli/Versioning/ReleaseVersionConvention.cs" Link="Versioning/ReleaseVersionConvention.cs" />
+    <Compile Include="../../src/Codebelt.Agentic.Cli/Execution/ChildProcess.cs;../../src/Codebelt.Agentic.Cli/Execution/ScratchLocation.cs" />
+    <Compile Include="../../src/Codebelt.Agentic.Cli/Evals/**/*.cs" Exclude="../../src/Codebelt.Agentic.Cli/Evals/SkillEvaluationsCommand.cs" />
+    <Content Include="../../src/Codebelt.Agentic.Cli/Evals/Resources/**/*" Link="Evals/Resources/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Agentic.Tooling.Tests" />
+    <InternalsVisibleTo Include="Agentic.Tooling.Docfx.Tests" />
+  </ItemGroup>
+</Project>

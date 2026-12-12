@@ -1,6 +1,6 @@
 # .NET Segregated Static Assets Input Form
 
-Collect only the fields that are still unresolved after running `segregate-assets.cs inspect` and reading the repository. Use the runner's Cuemon and custom-abstraction evidence to resolve `asset_configuration`; do not infer an abstraction from a filename alone. Most fields have a computed or recommended default — present it first and accept a blank answer as acceptance. Prefer the host's native structured input controls when they are available; otherwise use the deterministic plain-text fallback described under **Presentation rules** without changing field order, defaults, recommended choices, or the final confirmation.
+Collect only the fields that are still unresolved after running `segregate-assets inspect` and reading the repository. Use the runner's Cuemon and custom-abstraction evidence to resolve `asset_configuration`; do not infer an abstraction from a filename alone. Most fields have a computed or recommended default — present it first and accept a blank answer as acceptance. Prefer the host's native structured input controls when they are available; otherwise use the deterministic plain-text fallback described under **Presentation rules** without changing field order, defaults, recommended choices, or the final confirmation.
 
 The single question you must always resolve is `cdn_equivalent`. It changes whether a second local origin is provisioned and how shared assets are referenced, and it must never be assumed.
 
@@ -10,7 +10,7 @@ The single question you must always resolve is `cdn_equivalent`. It changes whet
 
 - **type:** single-choice
 - **prompt:** Which web project should be segregated?
-- **choices:** The `Microsoft.NET.Sdk.Web` projects reported by `segregate-assets.cs inspect`
+- **choices:** The `Microsoft.NET.Sdk.Web` projects reported by `segregate-assets inspect`
 - **default:** The single resolved web project, or the project named by the user (Recommended)
 - **required:** true
 - **show_when:** `inspect` reports classification `Ambiguous` (more than one web project)
@@ -129,7 +129,7 @@ This field controls only the IDE registration layer — `docker-compose.dcproj`,
 
 ## Presentation rules
 
-- Run `segregate-assets.cs inspect` first and infer explicit answers from its output and the repository; do not ask questions the inspection already answers.
+- Run `segregate-assets inspect` first and infer explicit answers from its output and the repository; do not ask questions the inspection already answers.
 - Treat `assetAbstractions.cuemon` and `assetAbstractions.custom` as evidence. If both are present, plan a semantic migration and cleanup; do not leave two URL-generation systems behind.
 - Ask one unresolved field at a time. Never bundle multiple questions.
 - Present the recommended/default choice first and suffix it with `(Recommended)`.

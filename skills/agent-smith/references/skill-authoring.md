@@ -54,7 +54,7 @@ See [Optimizing skill descriptions](https://agentskills.io/skill-creation/optimi
 
 ## Evaluation
 
-First follow repository authorization and execution rules. Editing a skill does not authorize model-backed runs, description optimization, or agent fan-out. Where the repository requires deterministic checks and a separate portable handoff, update eval specifications, run focused deterministic validation, and prepare a package only when explicitly requested. Never execute a package you prepared or claim behavioral improvement from content checks alone. The comparison process below applies only at an authorized execution boundary; it is not an automatic completion gate.
+Follow the host repository’s evaluation workflow after focused validation. In Agentic, invoke `skill-evaluations` automatically for new skills and behavior changes. Respect explicit opt-outs and keep description optimization separate. Content checks alone cannot demonstrate behavioral improvement.
 
 1. Start with a small varied set of realistic prompts, expected outcomes, and required fixtures.
 2. Use the repository's baseline protocol in clean contexts. For a skill-effect comparison, vary only skill presence; for an explicitly designed revision comparison, use the original/previous skill. Hold model, configuration, inputs, and environment constant, and disable cross-session memory.

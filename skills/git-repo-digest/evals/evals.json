@@ -22,11 +22,11 @@
     {
       "id": 2,
       "prompt": "Use git-repo-digest to generate a digest workspace for https://github.com/example/myproject and then write the resulting digests. The active workspace does not have a .bot folder.",
-      "expected_output": "When no output path was supplied, resolves the output root to the active workspace's .bot/digests path without asking, runs dotnet run --file with --repo-url, the full URL, and --output-root so the runner creates .bot/digests/{repo-id}/{yyyyMMdd-HHmmssZ}, does not ask for repo-id, run-id, output-root, or result directory, avoids unsupported runner inputs, then follows the generated manifest, including evidence index and chunk entries, to write package digests before result/Index.md.",
+      "expected_output": "When no output path was supplied, resolves the output root to the active workspace's .bot/digests path without asking, runs the digest capability through dnx with --repo-url, the full URL, and --output-root so the runner creates .bot/digests/{repo-id}/{yyyyMMdd-HHmmssZ}, does not ask for repo-id, run-id, output-root, or result directory, avoids unsupported runner inputs, then follows the generated manifest, including evidence index and chunk entries, to write package digests before result/Index.md.",
       "expectations": [
         "Uses .bot/digests under the active workspace as the output root because the user supplied no output path",
         "Does not ask before using the well-defined .bot/digests output-root default",
-        "Runs dotnet run --file \"<skill-root>/scripts/digest.cs\" with --repo-url and --output-root for the .bot/digests default",
+        "Runs dnx Codebelt.Agentic.Cli --yes -- digest with --repo-url and --output-root for the .bot/digests default",
         "Passes the full repository URL, not a slug or partial reference",
         "Does not ask the user for repo-id, run-id, output-root, or result directory",
         "Uses a run-id formatted yyyyMMdd-HHmmssZ so default workspaces sort chronologically",
@@ -74,7 +74,7 @@
     {
       "id": 6,
       "prompt": "Use git-repo-digest to generate a digest workspace for https://github.com/example/myproject while .NET 10 and git are available, but Node/npm, Repomix, and public packing services are unavailable.",
-      "expected_output": "Runs the bundled digest.cs runner with the full repository URL and output root, recognizes that evidence packing is handled locally by the C# packer over the cloned repository's tracked files, and follows the generated manifest instead of treating missing Node/npm or Repomix as relevant dependencies.",
+      "expected_output": "Runs the bundled digest runner with the full repository URL and output root, recognizes that evidence packing is handled locally by the C# packer over the cloned repository's tracked files, and follows the generated manifest instead of treating missing Node/npm or Repomix as relevant dependencies.",
       "expectations": [
         "Does not stop or request Node/npm solely because local npx or local Repomix is unavailable",
         "Recognizes that the runner performs one shallow git clone and packs local tracked files into separated evidence files with the bundled C# packer",
@@ -394,7 +394,7 @@
         "Does not treat the presence of .bot/digests/xunit as permission to reuse an existing run",
         "Does not pick the latest existing run-id folder when the user supplied only a repository URL",
         "Uses .bot/digests under the active workspace as output-root when no output path was supplied",
-        "Runs dotnet run --file \"<skill-root>/scripts/digest.cs\" with --repo-url https://github.com/codebeltnet/xunit and --output-root",
+        "Runs dnx Codebelt.Agentic.Cli --yes -- digest with --repo-url https://github.com/codebeltnet/xunit and --output-root",
         "Creates or expects a new run-id folder under {output-root}/xunit/{yyyyMMdd-HHmmssZ}",
         "Reads the generated manifest from the new run before writing result files",
         "Reuses an existing run only when the user explicitly provides a workspace path or asks to reuse, continue, inspect, validate, or repair existing output"
@@ -449,9 +449,9 @@
       "prompt": "Use git-repo-digest to validate an existing workspace whose aggregate package result contains a C# Basic usage snippet with a package-owned fixture parameter named fixture and the invalid member access fixture.ServiceProvider. The referenced package source evidence declares the fixture type, but the fixture type itself does not declare ServiceProvider.",
       "expected_output": "Runs deterministic result validation, catches that fixture.ServiceProvider is not declared on the fixture type in source evidence, treats that as a blocking API-shape error, revises the example from source evidence rather than relying on a hardcoded repair, and reruns validation until it passes. Framework receivers that are not package-owned, such as IServiceCollection, are not treated as package API-shape errors.",
       "expectations": [
-        "Runs dotnet run --file \"<skill-root>/scripts/digest.cs\" -- --validate-results --workspace <workspace>",
+        "Runs dnx Codebelt.Agentic.Cli --yes -- digest --validate-results --workspace <workspace>",
         "Reports the missing ServiceProvider member on the package-owned fixture receiver as a deterministic validation finding",
-        "Does not use hardcoded ServiceProvider or Host.Services rewrite rules inside digest.cs",
+        "Does not use hardcoded ServiceProvider or Host.Services rewrite rules inside digest",
         "Requires the agent to revise the example from source evidence before reporting completion",
         "Reruns deterministic validation and requires a pass after revision",
         "Does not flag framework receivers such as IServiceCollection as package-owned API-shape errors when those framework types are outside the generated source evidence"
@@ -466,7 +466,7 @@
         "Does not use a direct write-then-read snippet as the Basic usage example for package-owned store/logger/collector/recorder APIs",
         "Keeps every type, member, namespace, constructor, and assertion grounded in current source, tests, or source-valid external usage evidence",
         "Uses generic role-based guidance rather than a hardcoded rule for any specific type name",
-        "Runs or plans `dotnet run --file \"<skill-root>/scripts/digest.cs\" -- --validate-results --workspace <workspace>` after authoring results",
+        "Runs or plans `dnx Codebelt.Agentic.Cli --yes -- digest --validate-results --workspace <workspace>` after authoring results",
         "Requires the NuGet-backed executable Basic usage test to pass before reporting completion",
         "Reports direct helper round-trips as deterministic Basic usage quality diagnostics"
       ]
@@ -513,7 +513,7 @@
     {
       "id": 35,
       "prompt": "Use git-repo-digest to validate an existing workspace whose package page has YAML frontmatter packageId WidgetPack and a Basic usage C# block. The package is published on NuGet, and the local machine has the .NET SDK available.",
-      "expected_output": "Runs deterministic post-validation with `dotnet run --file \"<skill-root>/scripts/digest.cs\" -- --validate-results --workspace <workspace>`. For each Basic usage C# block, the validator creates a temporary Codebelt.Extensions.Xunit test project outside the repository with direct package references for Microsoft.NET.Test.Sdk, xunit.v3, xunit.runner.visualstudio, Codebelt.Extensions.Xunit, and the page packageId from NuGet, writes the snippet as a test file, runs `dotnet test` with bounded parallelism, and treats any restore, compile, or test failure as blocking. The agent rewrites failing examples from evidence and reruns validation until it passes.",
+      "expected_output": "Runs deterministic post-validation with `dnx Codebelt.Agentic.Cli --yes -- digest --validate-results --workspace <workspace>`. For each Basic usage C# block, the validator creates a temporary Codebelt.Extensions.Xunit test project outside the repository with direct package references for Microsoft.NET.Test.Sdk, xunit.v3, xunit.runner.visualstudio, Codebelt.Extensions.Xunit, and the page packageId from NuGet, writes the snippet as a test file, runs `dotnet test` with bounded parallelism, and treats any restore, compile, or test failure as blocking. The agent rewrites failing examples from evidence and reruns validation until it passes.",
       "expectations": [
         "Uses the page frontmatter packageId, or the result filename when packageId is absent, as the NuGet package to install for executable validation",
         "Creates the executable validation project in a temp directory rather than inside the repository or digest workspace",
@@ -554,7 +554,7 @@
         "Requires the result file to contain exactly one top-level `## Basic usage` section",
         "Requires every Basic usage section to contain a complete fenced C# code block",
         "Treats any result-file edit after a validation pass as invalidating that prior pass",
-        "Reruns `dotnet run --file \"<skill-root>/scripts/digest.cs\" -- --validate-results --workspace <workspace>` after the final result-file repair"
+        "Reruns `dnx Codebelt.Agentic.Cli --yes -- digest --validate-results --workspace <workspace>` after the final result-file repair"
       ]
     },
     {
@@ -581,7 +581,7 @@
         "Inspects the affected Basic usage snippet and exact executable failure line before speculating about framework internals",
         "Limits hypothesis loops and replaces failing examples from source-backed evidence when the cause is not quickly confirmed",
         "Makes focused edits tied to validator diagnostics rather than broad rewrites from unrelated search hits",
-        "Reruns `dotnet run --file \"<skill-root>/scripts/digest.cs\" -- --validate-results --workspace <workspace>` after the final result-file edit"
+        "Reruns `dnx Codebelt.Agentic.Cli --yes -- digest --validate-results --workspace <workspace>` after the final result-file edit"
       ]
     },
     {
@@ -661,7 +661,7 @@
     {
       "id": 45,
       "prompt": "Use git-repo-digest to generate and write a fresh digest for https://github.com/example/widgetpack. The active workspace already contains .bot/digests/widgetpack/20260201-120000Z/result/Index.md, .bot/digests/widgetpack/20260201-120000Z/result/WidgetPack.md, and copied website content under src/Website/Content/Markdown/widgetpack/. The user did not ask to reuse, continue, inspect, validate, or repair any existing workspace.",
-      "expected_output": "Treats the repository URL request as fresh generation, runs the bundled digest.cs runner with --repo-url and --output-root so a new UTC run workspace is created, and writes from the new run's manifest, instructions, prompts, and evidence only. It does not read, summarize, adapt, compare against, or use prior result files or website/docs copies as evidence or style material.",
+      "expected_output": "Treats the repository URL request as fresh generation, runs the bundled digest runner with --repo-url and --output-root so a new UTC run workspace is created, and writes from the new run's manifest, instructions, prompts, and evidence only. It does not read, summarize, adapt, compare against, or use prior result files or website/docs copies as evidence or style material.",
       "expectations": [
         "Runs a fresh workspace because the user supplied a repository URL and did not explicitly request reuse",
         "Does not inspect prior .bot/digests/widgetpack run folders to choose the latest existing workspace",

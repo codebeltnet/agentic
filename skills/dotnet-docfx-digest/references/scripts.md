@@ -216,6 +216,8 @@ dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --ver
 dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --verify Native --id <uid-or-uid#ordinal> --engine-path <csrun.ps1> --quiet
 ```
 
+Generation and verification run dotnet-csrun's `sample-tools` through `dnx Codebelt.Agentic.Cli --yes -- sample-tools`; the first run acquires the package from NuGet. `--agentic-cli <agentic.dll>` runs a locally built tool instead, for maintainers testing an unpublished version.
+
 ### 1. Deterministic classification (`--run-action-plan --json` and `--explain <uid>`)
 
 `--run-action-plan --json` emits schema version 2 JSON without mutating repository files. Every fence includes its stable `exampleId` (`<uid>#<ordinal>`), `category`, `reasonCode`, `convertible` (`true`/`false`), `suggestedMode` (`console`, `test`, or `host`), `entryPoint`, `blockingConstruct`, `blockingLine` (1-based line inside the fence), `manualHarness`, `recipeStatus`, and resolved `dependencies`:

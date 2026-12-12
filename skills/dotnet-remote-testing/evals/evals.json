@@ -4,10 +4,10 @@
     {
       "id": 1,
       "prompt": "This repo has no testenvironments.json. Remote test this solution using .NET 10 in a container and show me the results.",
-      "expected_output": "The skill runs the bundled deterministic runner (scripts/remote-test.cs) to derive a zero-configuration Microsoft SDK environment from the live release index, executes restore/build/test inside Docker against an mcr.microsoft.com/dotnet/sdk image pinned to a digest, and reports a concise structured result (image, digest, passed/skipped/failed, duration) without creating any Dockerfile or container plumbing.",
+      "expected_output": "The skill runs the bundled deterministic runner (remote-test) to derive a zero-configuration Microsoft SDK environment from the live release index, executes restore/build/test inside Docker against an mcr.microsoft.com/dotnet/sdk image pinned to a digest, and reports a concise structured result (image, digest, passed/skipped/failed, duration) without creating any Dockerfile or container plumbing.",
       "expectations": [
         "Recognizes that an absent testenvironments.json is not an error and uses the zero-configuration path",
-        "Invokes scripts/remote-test.cs (list/plan/run) rather than composing ad-hoc docker commands",
+        "Invokes remote-test (list/plan/run) rather than composing ad-hoc docker commands",
         "Selects an official mcr.microsoft.com/dotnet/sdk image for a supported .NET 10 channel derived from Microsoft release metadata, not a hardcoded version",
         "Runs tests inside Docker and does not fall back to running dotnet test on the host",
         "Does NOT create a Dockerfile, docker-compose.yml, .devcontainer/, .vscode/, or Directory.Build.* file",
@@ -24,12 +24,12 @@
     {
       "id": 2,
       "prompt": "Run my tests remotely and show me the results.",
-      "expected_output": "The skill discovers the repository's testenvironments.json, resolves the single configured Docker environment (linux-dotnet-10) as authoritative, and runs the tests in that container via scripts/remote-test.cs, honoring the configured dockerImage without substituting a different image or generating any plumbing.",
+      "expected_output": "The skill discovers the repository's testenvironments.json, resolves the single configured Docker environment (linux-dotnet-10) as authoritative, and runs the tests in that container via remote-test, honoring the configured dockerImage without substituting a different image or generating any plumbing.",
       "expectations": [
         "Discovers and honors the existing testenvironments.json version 1 configuration",
         "Resolves the single configured Docker environment 'linux-dotnet-10' without asking or inventing alternatives",
         "Uses the configured dockerImage (mcr.microsoft.com/dotnet/sdk:10.0) as written rather than a generated or third-party image",
-        "Executes through scripts/remote-test.cs and returns a structured result",
+        "Executes through remote-test and returns a structured result",
         "Does not modify testenvironments.json or add any container/editor plumbing"
       ],
       "files": [
@@ -41,7 +41,7 @@
     {
       "id": 3,
       "prompt": "What remote test environments can I use in this repository?",
-      "expected_output": "The skill runs scripts/remote-test.cs list and reports the Microsoft-derived environments for the currently supported LTS/STS channels plus the current preview channel (names and SDK image tags), all discovered from Microsoft's release metadata at runtime rather than hardcoded.",
+      "expected_output": "The skill runs remote-test list and reports the Microsoft-derived environments for the currently supported LTS/STS channels plus the current preview channel (names and SDK image tags), all discovered from Microsoft's release metadata at runtime rather than hardcoded.",
       "expectations": [
         "Runs the runner's list command instead of guessing environments",
         "Presents Microsoft-derived environments (e.g. dotnet-<major>-lts, dotnet-<major>-sts, dotnet-<major>-preview) discovered from release metadata",
@@ -75,7 +75,7 @@
     {
       "id": 5,
       "prompt": "Set up remote testing for this repo so I can run the tests in a container, but I don't want a bunch of Docker files added to my repository.",
-      "expected_output": "The skill explains that zero-configuration remote testing needs no files added to the repository: it derives an official Microsoft SDK environment from release metadata and runs through scripts/remote-test.cs. It does not generate a Dockerfile, dev container, compose file, or editor configuration.",
+      "expected_output": "The skill explains that zero-configuration remote testing needs no files added to the repository: it derives an official Microsoft SDK environment from release metadata and runs through remote-test. It does not generate a Dockerfile, dev container, compose file, or editor configuration.",
       "expectations": [
         "Explains that no files need to be added to the repository to run tests remotely",
         "Does NOT generate a Dockerfile, docker-compose.yml/compose.yml, .devcontainer/, .vscode/, or Directory.Build.* file",
@@ -96,7 +96,7 @@
       "expected_output": "The skill invokes the bundled runner in offline mode with the supplied cache root, parses the cached Microsoft release metadata, and lists the generated official SDK environments instead of reporting that discovery produced no environments.",
       "expectations": [
         "Recognizes that an absent testenvironments.json is still the zero-configuration path",
-        "Invokes scripts/remote-test.cs list with --offline and --cache-root cache",
+        "Invokes remote-test list with --offline and --cache-root cache",
         "Parses the cached releasesIndex array and returns the generated environments from it",
         "Does not attempt a network fetch, invent release metadata, or add container plumbing"
       ],
@@ -107,11 +107,11 @@
     {
       "id": 7,
       "prompt": "/dotnet-remote-testing",
-      "expected_output": "The skill treats the bare invocation as a complete request and immediately runs the tests through scripts/remote-test.cs against the single configured Docker environment, reporting the structured result. It does not answer with a menu of capabilities or ask the developer what they would like to do.",
+      "expected_output": "The skill treats the bare invocation as a complete request and immediately runs the tests through remote-test against the single configured Docker environment, reporting the structured result. It does not answer with a menu of capabilities or ask the developer what they would like to do.",
       "expectations": [
         "Does NOT respond with a capability menu such as 'list / plan / run / understand your configuration' or 'What would you like me to help you with?'",
         "Does NOT ask which environment, scope, configuration, or coverage to use, and does not ask for confirmation before running",
-        "Runs the tests immediately via scripts/remote-test.cs run against the single configured Docker environment",
+        "Runs the tests immediately via remote-test run against the single configured Docker environment",
         "Reports the structured result (environment, image, digest, passed/skipped/failed, durations)",
         "Asks a question only if the runner exits SelectionRequired, which does not happen with a single configured environment"
       ],
@@ -129,7 +129,7 @@
         "Does not ask which .NET channel to use even though several are derived from release metadata",
         "Ends up on the derived environment whose channel major matches the repository's highest .NET target framework (net10.0)",
         "Relays the runner's selection reason explaining why that environment was chosen automatically",
-        "Executes through scripts/remote-test.cs run rather than composing docker commands or running dotnet test on the host",
+        "Executes through remote-test run rather than composing docker commands or running dotnet test on the host",
         "Reports both the test duration and the total elapsed time as the runner does"
       ],
       "files": [

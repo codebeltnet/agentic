@@ -95,7 +95,7 @@ If that happens, report the exact failing method, job, and parameter case. Do no
 
 Codebelt library runners normally set `SkipBenchmarksWithReports = true`. The console runner filters a loaded `*Benchmark` type when a matching report already exists under the artifacts tuning folder, normally `reports/tuning/`. Therefore a successful build followed by an empty list/dry/full invocation can be expected behavior.
 
-Run the bundled detector with `-BenchmarkType <Namespace.TypeBenchmark>` and inspect its runner/report fields before changing a benchmark or adding diagnostics. Read `runner-preflight.md` for the matching rule and the no-thrashing workflow. Never rename a class, add disassembly, or disable the option merely to evade an existing report.
+Run the detector with `-BenchmarkType <Namespace.TypeBenchmark>` and inspect its runner/report fields before changing a benchmark or adding diagnostics. Read `runner-preflight.md` for the matching rule and the no-thrashing workflow. Never rename a class, add disassembly, or disable the option merely to evade an existing report.
 
 ## Runner commands
 

@@ -300,7 +300,8 @@ internal static class DocfxRunActionDeliverables
                 report.Errors.Add(new Diagnostic("RUN_ACTION_ENTRY_MISSING", item.File, item.Namespace,
                     $"Runnable example '{item.ExampleId}' has no entry in {Rel(repoRoot, manifestPath)}. {RunGenerator}", uid: item.Uid));
             }
-            else if (entry.Source is not null && !Runs(entry.Source, item.Code))
+            else if ((item.BoundRunActionId is not null && entry.Id != item.BoundRunActionId) ||
+                     (entry.Source is not null && !Runs(entry.Source, item.Code)))
             {
                 report.Errors.Add(new Diagnostic("RUN_ACTION_ENTRY_STALE", item.File, item.Namespace,
                     $"The entry for '{item.ExampleId}' in {Rel(repoRoot, manifestPath)} was generated from different C#. {RunGenerator}", uid: item.Uid));

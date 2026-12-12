@@ -1,0 +1,23 @@
+name: PR Flow
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-skill-templates-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verification:
+    uses: ./.github/workflows/verify.yml
+
+  # Keep the required check outside the reusable workflow to preserve its name.
+  validate-skill-templates:
+    if: always()
+    needs: verification
+    runs-on: ubuntu-26.04
+    steps:
+      - run: test "${{ needs.verification.result }}" = success

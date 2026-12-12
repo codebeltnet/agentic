@@ -26,15 +26,15 @@ Update `progress.md` after each completed batch, so an interruption loses at mos
 
 ## Reuse only matching evidence
 
-Always run `resolve-release-scope.cs` first; a checkpoint never replaces it. Reuse a checkpoint only when `merge_base`, `head_commit`, `history_range`, `diff_range`, `release_state`, and the pending-change record, including the approved selection and its selected paths, all match the current run exactly. Then resume at the first incomplete phase or batch in `progress.md` and keep its classifications, ledger rows, and verified bullets. On any mismatch, start a new checkpoint: evidence from another scope is not evidence for this one. An earlier report, an earlier `CHANGELOG.md` edit, or a conversation summary is never a checkpoint.
+Always run `resolve-release-scope` first; a checkpoint never replaces it. Reuse a checkpoint only when `merge_base`, `head_commit`, `history_range`, `diff_range`, `release_state`, and the pending-change record, including the approved selection and its selected paths, all match the current run exactly. Then resume at the first incomplete phase or batch in `progress.md` and keep its classifications, ledger rows, and verified bullets. On any mismatch, start a new checkpoint: evidence from another scope is not evidence for this one. An earlier report, an earlier `CHANGELOG.md` edit, or a conversation summary is never a checkpoint.
 
 ## Process in bounded batches
 
-1. **Classify once.** Write `paths.txt` and run `resolve-release-entity.cs --entities-file paths.txt` once, adding `--include-worktree` when pending changes are included, with stdout redirected to `entities.json`. Read the `[COMPLETE]` totals on stderr and only the rows of the group in progress.
+1. **Classify once.** Write `paths.txt` and run `resolve-release-entity --entities-file paths.txt` once, adding `--include-worktree` when pending changes are included, with stdout redirected to `entities.json`. Read the `[COMPLETE]` totals on stderr and only the rows of the group in progress.
 2. **Group related entities.** Group paths into user-facing release entities (Step 4e) and process one group at a time: read its cumulative diff (`git diff <diff_range> -- <group paths>`), list its commits (`git log --format=%H <history_range> -- <group paths>`), write its ledger rows, and verify every draft bullet that cites it in the same pass.
 3. **Read history in batches.** Read the commits in `commits.txt` in order, about 25 to 40 at a time, with `git log --no-walk=unsorted --stat --format=medium <batch commits>`. Record which outcomes each batch explains and which claims it contradicts, mark its lines, and work from those notes rather than rereading raw history. A large body can make a batch smaller; no commit is skipped. `N` counts marked lines.
 4. **Validate sections once.** Write every cited path with a tab and its proposed section to one file and run the entity resolver with `--entities-file` again. Exit code 2 marks rejected rows with `section_valid: false`; correct those outcomes and recheck only them.
-5. **Reuse built tooling.** Invoke the bundled scripts from the skill path every time, so the SDK reuses its cached build. Never copy them or run one process per path.
+5. **Reuse the acquired tool.** Run the pinned `dnx` command every time; after the first acquisition it starts from the NuGet cache. Never run one process per path.
 
 Independent read-only Git queries for different groups may run in parallel, about four at a time. Writes to the checkpoint and to `CHANGELOG.md` stay sequential.
 

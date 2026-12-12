@@ -131,6 +131,16 @@ internal static class DocfxValidator
                         var error = ResolveSampleContext(sample, root, out var context);
                         var code = context is null ? sample.Code : string.Join("\n", sample.Code.Split('\n').Skip(2));
                         var analysis = DocfxRunActionInventory.AnalyzeExample(code, owner.Uid, platformReferences, dependencyIndex);
+                        if (context is not null || error is not null)
+                        {
+                            var reason = error is null ? "project-bound" : "invalid-source-context";
+                            analysis = analysis with
+                            {
+                                Standalone = false,
+                                Eligible = false,
+                                Classification = new RunActionClassification(reason, reason, false, string.Empty, null, null, null, null, null)
+                            };
+                        }
                         var ns = LongestNamespacePrefix(owner.Uid ?? Path.GetFileNameWithoutExtension(file), workspace);
                         return new
                         {
@@ -1803,8 +1813,8 @@ internal static class DocfxValidator
             ShouldIncludeFile = changedFiles is null ? null : file => ShouldValidateSamplePage(workspace, file, changedFiles),
             ResolveSampleContext = sample =>
             {
-                _ = ResolveSampleContext(sample, repoRoot, out var context);
-                return context is null ? null : (context.Project, context.Source);
+                var error = ResolveSampleContext(sample, repoRoot, out var context);
+                return (context, error);
             },
             ApiModel = api,
             ConsumerApiSession = consumerApiSession,

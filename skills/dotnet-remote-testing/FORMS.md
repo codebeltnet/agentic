@@ -40,7 +40,7 @@ Prefer native structured controls when the host provides them; otherwise use the
 - **type:** text
 - **prompt:** Which project or solution should be tested (path relative to the source root)?
 - **choices:**
-  - The exact target returned by `remote-test.cs plan` (Recommended)
+  - The exact target returned by `remote-test plan` (Recommended)
   - A custom project or solution path
 - **default:** Auto-resolved (root solution, single solution, or single project)
 - **required:** false

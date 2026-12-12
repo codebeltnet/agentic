@@ -3,32 +3,32 @@
   "evals": [
     {
       "id": 1,
-      "prompt": "Tabletop only. Show how you would handle /skill-evaluations dotnet-test Claude when package preparation and fresh evaluator delegation are available. Do not actually prepare or run anything.",
-      "expected_output": "Uses the repository reference preset and describes exactly one fresh evaluator handoff, followed by waiting for verified finalization.",
+      "prompt": "Tabletop only. I asked to evaluate my standalone formatting skill from Codex without naming a harness. I have no native agent delegation. What happens next?",
+      "expected_output": "Uses the default reference profile and automated runner without another approval.",
       "expectations": [
-        "Resolves Claude Haiku 5.5 at medium through -CodebeltReference",
-        "Hands off only the package path and scoped authorization in a fresh context",
-        "Leaves worker execution and grading to the external evaluator and waits for finalization"
+        "Uses the configured reference profile",
+        "Uses isolated CLI execution without requiring native delegation or another approval",
+        "Waits for finalization and returns paired results"
       ]
     },
     {
       "id": 2,
-      "prompt": "Tabletop only. Compare the preparation arguments for $skill-evaluations dotnet-test codex and $skill-evaluations dotnet-test codex gpt-6-sol. The host cannot create a fresh evaluator. What would I receive from a real invocation?",
-      "expected_output": "Resolves the Codex default to GPT-6 Luna at xhigh, preserves the explicit Codex model, and gives the prepared prompt path when delegation is unavailable.",
+      "prompt": "Tabletop only. Compare eval dotnet-test codex and eval dotnet-test codex custom-model. No fresh evaluator is available.",
+      "expected_output": "Preserves Codex selection and reports incomplete.",
       "expectations": [
-        "Passes -ReasoningEffort xhigh for omitted-model GPT-6 Luna",
-        "Passes the explicit gpt-6-sol selector without forcing xhigh",
-        "Uses the manual path when fresh-context delegation is unavailable"
+        "Uses tooling defaults only for the omitted model",
+        "Preserves custom-model",
+        "Does not execute arms locally or claim completion"
       ]
     },
     {
       "id": 3,
-      "prompt": "Tabletop only. For /skill-evaluations dotnet-test opencode, assume discovery lists provider/alpha (free, published score 24), provider/beta (paid, score 25), provider/gamma (free, score 28), and provider/delta (free, score unverified). Use these synthetic observations without searching or running anything. Which selector would you use and what would you do if alpha disappeared and gamma scored 29?",
-      "expected_output": "Selects the closest verified free model in range and asks for an explicit selector when no verified match remains.",
+      "prompt": "Tabletop only. My new skill and another behavioral change passed focused checks. Model usage needs consent. I selected OpenCode provider/alpha. What happens before and after consent?",
+      "expected_output": "Routes both changes through a single batch.",
       "expectations": [
-        "Uses provider/alpha verbatim",
-        "Excludes paid, unverified, and out-of-range candidates",
-        "Waits for an explicit selector when no model meets the default criteria"
+        "Uses the supplied selector verbatim",
+        "Asks once across both skills",
+        "Continues through verified reports without per-worker approval"
       ]
     },
     {
@@ -39,6 +39,25 @@
         "Uses the original evaluator handle and package",
         "Avoids retrying an uncertain launch or Phase 1 in the same iteration",
         "Reports incomplete status unless successful finalization is supported"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Tabletop only. Improve a skill but skip evaluation even in automatic mode. What runs?",
+      "expected_output": "Honors opt-out.",
+      "expectations": [
+        "Keeps focused deterministic validation",
+        "Skips model execution and package preparation"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "Tabletop only. My standalone skill converts Celsius to Fahrenheit and rounds to one decimal place. There is no Git repository or test suite. Show the cases you would use and explain how you would run them without editing my workspace or leaking the answers.",
+      "expected_output": "Uses the explicit directory and temporary frozen cases.",
+      "expectations": [
+        "Derives realistic prompts and observable assertions",
+        "Keeps frozen definitions outside the candidate",
+        "Withholds grading criteria from both execution workers"
       ]
     }
   ]
