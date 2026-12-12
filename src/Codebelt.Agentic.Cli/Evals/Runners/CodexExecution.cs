@@ -693,7 +693,7 @@ internal sealed partial class CodexEvalRunner
             transport.CaptureArtifacts.Add(WriteCapture(inputs.Run, "evidence/codex-stderr.txt", process.Stderr));
             if (auth.Kind == "subscription_file") transport.CaptureArtifacts.Add(WriteCapture(inputs.Run, "evidence/codex-app-server-events.jsonl", process.RawStdout));
             if (process.ProcessCleanupError is not null) throw new InvalidOperationException(process.ProcessCleanupError);
-            SyncProjectedRepository(projection);
+            if (!RunnerContracts.IsGraderRun(inputs.Run)) SyncProjectedRepository(projection);
             evidenceSynced = true;
             transport.Process = process;
             transport.ExecutionPaths = new JsonObject

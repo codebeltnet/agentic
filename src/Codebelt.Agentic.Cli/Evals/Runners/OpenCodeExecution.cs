@@ -426,7 +426,7 @@ internal sealed partial class OpenCodeEvalRunner
                 try
                 {
                     RemoveProjectedCandidateSkill(projection);
-                    if (environment is not null) SyncProjectedRepository(projection);
+                    if (environment is not null && !RunnerContracts.IsGraderRun(inputs.Run)) SyncProjectedRepository(projection);
                 }
                 finally
                 {

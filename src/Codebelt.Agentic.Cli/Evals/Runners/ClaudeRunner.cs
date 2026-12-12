@@ -466,10 +466,6 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
         {
             var logical = Path.Combine(logicalRepository, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(logical)!);
-            if (File.Exists(logical) && (File.GetAttributes(logical) & FileAttributes.ReadOnly) != 0)
-            {
-                File.SetAttributes(logical, File.GetAttributes(logical) & ~FileAttributes.ReadOnly);
-            }
             File.Copy(Path.Combine(projection.PhysicalWorkingDirectory, relative), logical, overwrite: true);
         }
     }
@@ -484,14 +480,7 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
 
         if (Directory.Exists(root))
         {
-            foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
-            {
-                if ((File.GetAttributes(file) & FileAttributes.ReadOnly) != 0)
-                {
-                    File.SetAttributes(file, FileAttributes.Normal);
-                }
-            }
-
+            EvalPaths.ClearReadOnlyAttributes(root);
             Directory.Delete(root, recursive: true);
         }
     }
@@ -928,7 +917,7 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
             {
                 try
                 {
-                    if (environment is not null) SyncProjection(projection, run.WorkingDirectoryPath);
+                    if (environment is not null && !RunnerContracts.IsGraderRun(run)) SyncProjection(projection, run.WorkingDirectoryPath);
                 }
                 finally
                 {

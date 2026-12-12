@@ -121,6 +121,10 @@ internal static partial class RunnerContracts
     public static string FormatUtcTimestamp(DateTime? value = null) =>
         (value ?? DateTime.UtcNow).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
 
+    public static bool IsGraderRun(ResolvedRunContract run) =>
+        string.Equals(run.EvalName, "grade", StringComparison.Ordinal)
+        && string.Equals(run.CandidateSkillName, "grader", StringComparison.Ordinal);
+
     public static bool IsSha256(string? value) =>
         !string.IsNullOrEmpty(value) && Sha256Pattern().IsMatch(value);
 

@@ -295,6 +295,19 @@ internal static partial class EvalPaths
         }
     }
 
+    public static void ClearReadOnlyAttributes(string root)
+    {
+        if (!Directory.Exists(root)) return;
+        foreach (var file in Directory.EnumerateFiles(root, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }))
+        {
+            var attributes = File.GetAttributes(file);
+            if ((attributes & FileAttributes.ReadOnly) != 0)
+            {
+                File.SetAttributes(file, attributes & ~FileAttributes.ReadOnly);
+            }
+        }
+    }
+
     private static JsonNode? CanonicalizeNode(JsonNode? node)
     {
         switch (node)

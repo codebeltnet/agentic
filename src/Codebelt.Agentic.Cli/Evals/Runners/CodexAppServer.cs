@@ -597,7 +597,11 @@ internal sealed partial class CodexEvalRunner
     /// </summary>
     internal static string? RemoveExecutionProjection(ExecutionProjection projection, Action<string>? delete = null)
     {
-        delete ??= static path => Directory.Delete(path, recursive: true);
+        delete ??= static path =>
+        {
+            EvalPaths.ClearReadOnlyAttributes(path);
+            Directory.Delete(path, recursive: true);
+        };
         var root = System.IO.Path.GetFullPath(projection.Root);
         var tempRoot = System.IO.Path.GetFullPath(System.IO.Path.GetTempPath());
         var name = System.IO.Path.GetFileName(root);

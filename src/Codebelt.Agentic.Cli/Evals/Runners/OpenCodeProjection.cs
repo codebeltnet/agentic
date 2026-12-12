@@ -204,7 +204,11 @@ internal sealed partial class OpenCodeEvalRunner
         {
             try
             {
-                if (Directory.Exists(plan.Root)) Directory.Delete(plan.Root, recursive: true);
+                if (Directory.Exists(plan.Root))
+                {
+                    EvalPaths.ClearReadOnlyAttributes(plan.Root);
+                    Directory.Delete(plan.Root, recursive: true);
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -277,7 +281,11 @@ internal sealed partial class OpenCodeEvalRunner
             throw new InvalidOperationException($"Refusing to remove an OpenCode projection outside its validated temporary parent: '{root}'.");
         }
 
-        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        if (Directory.Exists(root))
+        {
+            EvalPaths.ClearReadOnlyAttributes(root);
+            Directory.Delete(root, recursive: true);
+        }
     }
 
     private static JsonObject CreateExecutionPaths(Inputs logical, Projection projection, IReadOnlyDictionary<string, string> environment, HomeIsolation? home)

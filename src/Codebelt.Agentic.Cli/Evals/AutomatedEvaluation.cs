@@ -170,7 +170,7 @@ internal static class AutomatedEvaluation
         }
         finally
         {
-            ClearReadOnlyAttributes(root);
+            EvalPaths.ClearReadOnlyAttributes(root.FullName);
             root.Delete(recursive: true);
         }
     }
@@ -223,14 +223,5 @@ internal static class AutomatedEvaluation
     private static void SetReadOnly(string path)
     {
         File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.ReadOnly);
-    }
-
-    private static void ClearReadOnlyAttributes(DirectoryInfo root)
-    {
-        if (!Directory.Exists(root.FullName)) return;
-        foreach (var file in Directory.EnumerateFiles(root.FullName, "*", SearchOption.AllDirectories))
-        {
-            File.SetAttributes(file, FileAttributes.Normal);
-        }
     }
 }
