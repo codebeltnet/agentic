@@ -3,7 +3,7 @@ name: dotnet-remote-testing
 description: >
   Use when the user wants to run, list, or plan .NET tests in Docker remote-test environments, including `testenvironments.json` or a requested SDK/container. Do not use to write or refactor tests, create Dockerfiles, use WSL/SSH, or run tests on the host.
 compatibility: >
-  Requires the .NET 10 SDK or later (`dotnet run --file`) and a running Docker daemon. Zero-config discovery needs network access; a cache enables offline reuse.
+  Requires the .NET 10 SDK or later (`dnx`) and a running Docker daemon. Zero-config discovery needs network access; a cache enables offline reuse.
 ---
 
 # .NET Remote Testing
@@ -17,7 +17,7 @@ compatibility: >
 Your first action is this command — not a question, not a menu, not a summary of what you could do:
 
 ```
-dotnet run --file "<skill-root>/scripts/remote-test.cs" -- run --repo-root "<repo-root>"
+dnx Codebelt.Agentic.Cli --yes -- remote-test run --repo-root "<repo-root>"
 ```
 
 Run it immediately, then report the result. This holds for a bare `/dotnet-remote-testing` with no other words, and for "remote test this repo", "run my tests in Docker", or any equivalent. There is nothing to clarify first: the runner resolves the environment, the target, and the configuration by itself, and it is the *only* thing that decides whether a question is needed.
@@ -35,7 +35,7 @@ Prerequisites, and the exact way each one fails:
 
 | Requirement | Why | If missing |
 |---|---|---|
-| .NET 10 SDK or later | `dotnet run --file` (file-based apps) | The CLI rejects `--file`; report the SDK requirement — do not rewrite the runner into a project |
+| .NET 10 SDK or later | `dnx` (the `Codebelt.Agentic.Cli` tool) | `dnx` is not found or not known to the SDK; report the SDK requirement — do not rewrite the runner into a project |
 | Docker, running | Test execution | The runner exits `DockerUnavailable` (`5`); report it, never fall back to the host |
 | Network (first run) | Release metadata, image pull | Use `--offline` with `--cache-root` when a cache exists; otherwise exit `15` explains it |
 
@@ -49,10 +49,10 @@ Everything between those actions — configuration discovery, .NET release disco
 
 ## Architecture: you orchestrate, the runner executes
 
-The bundled .NET file-based program `scripts/remote-test.cs` is the **execution layer**. It is deterministic and self-tested (`--self-test`). You are the **orchestration layer**. Always route execution through it instead of driving Docker directly:
+The `remote-test` capability of the `Codebelt.Agentic.Cli` .NET tool is the **execution layer**. It is deterministic and self-tested (`--self-test`). You are the **orchestration layer**. Always route execution through it instead of driving Docker directly:
 
 ```
-dotnet run --file "<skill-root>/scripts/remote-test.cs" -- <command> [options]
+dnx Codebelt.Agentic.Cli --yes -- remote-test <command> [options]
 ```
 
 Commands: `run` (execute restore/build/test in the resolved container — the default action above), `list` (show environments, when the developer asks to *see* them), `plan` (resolve an environment + image and print the execution plan without running, when the developer asks what *would* happen), and `--self-test`. Add `--json` to any command for machine-readable output.
@@ -113,7 +113,7 @@ The runner performs all of this inside `run` itself, so **do not call `list` as 
 Use `list` when the developer wants to *see* the environments:
 
 ```
-dotnet run --file "<skill-root>/scripts/remote-test.cs" -- list --repo-root "<root>"
+dnx Codebelt.Agentic.Cli --yes -- remote-test list --repo-root "<root>"
 ```
 
 Absence of `testenvironments.json` is **not** an error. In that case the runner derives environments from Microsoft's live release index (`mcr.microsoft.com/dotnet/sdk` images for each supported LTS/STS channel plus the current preview), so no files need to be added to the repository. Environment names look like `dotnet-10-lts`, `dotnet-9-sts`, `dotnet-11-preview`; for a multi-targeted repository a multi-SDK runner named `ubuntu-testrunner-8-9-10-11` is offered alongside them. The exact set comes from live metadata and the publisher's tag feed at runtime — never a hardcoded list.
@@ -125,7 +125,7 @@ If the user names a WSL or SSH environment, the runner reports it as unsupported
 `plan` is for when the developer asks what will happen — not a gate in front of a run they already asked for. Do not insert it before an unambiguous `run`. When it is called for, it resolves the environment, validates the image tag against Microsoft's registry, pre-resolves the immutable digest, inspects target frameworks for SDK compatibility, and prints the deterministic execution plan without touching Docker:
 
 ```
-dotnet run --file "<skill-root>/scripts/remote-test.cs" -- plan --repo-root "<root>" -e <name> [-p <project>] [-c Release] --json
+dnx Codebelt.Agentic.Cli --yes -- remote-test plan --repo-root "<root>" -e <name> [-p <project>] [-c Release] --json
 ```
 
 Use the plan's `compatibility` result to catch an SDK/target-framework mismatch early. If it is incompatible, report the reason — do not change the repository to force it.
@@ -133,7 +133,7 @@ Use the plan's `compatibility` result to catch an SDK/target-framework mismatch 
 ## Step 4: Run the tests
 
 ```
-dotnet run --file "<skill-root>/scripts/remote-test.cs" -- run --repo-root "<root>" [-e <name>] [options]
+dnx Codebelt.Agentic.Cli --yes -- remote-test run --repo-root "<root>" [-e <name>] [options]
 ```
 
 Common scoping options (pass through only what the developer asked for):

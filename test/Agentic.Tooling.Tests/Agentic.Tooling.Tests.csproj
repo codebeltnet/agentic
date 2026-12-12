@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+    <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Codebelt.Extensions.Xunit" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.v3.runner.console" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../tooling/Agentic.Tooling/Agentic.Tooling.csproj" />
+    <ProjectReference Include="../../src/Codebelt.Agentic.Cli/Codebelt.Agentic.Cli.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../Agentic.Tooling.FakeProcess/Agentic.Tooling.FakeProcess.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../Agentic.Tooling.FakeGitHub/Agentic.Tooling.FakeGitHub.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../Agentic.Tooling.FakeClaude/Agentic.Tooling.FakeClaude.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../Agentic.Tooling.FakeCodex/Agentic.Tooling.FakeCodex.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../Agentic.Tooling.FakeOpenCode/Agentic.Tooling.FakeOpenCode.csproj" ReferenceOutputAssembly="false" />
+    <!-- The git-remote-pr rules (titles, body shape, approval slots and IDs) are tested in-process. -->
+    <Compile Include="../../src/Codebelt.Agentic.Cli/GitRemotePr/PullRequestRules.cs" Link="Skills/GitRemotePr/PullRequestRules.cs" />
+    <Using Include="Codebelt.Agentic.Cli.GitRemotePr" />
+    <Using Include="Codebelt.Agentic.Cli.DotnetCsrun" />
+    <Using Include="Codebelt.Agentic.Cli.DotnetNugetUpdate" />
+    <!-- Compile the canonical GitProcess source directly so process-lifecycle regressions are covered on both Windows and Linux. -->
+    <Compile Include="../../src/Codebelt.Agentic.Cli/Execution/GitProcess.cs" Link="Skills/GitProcess.cs" />
+    <!-- The deterministic dotnet-csrun logic that sample-tools.cs includes, tested in-process rather than one process per case. -->
+    <Compile Include="../../src/Codebelt.Agentic.Cli/DotnetCsrun/SampleArtifacts.cs" Link="Skills/Csrun/SampleArtifacts.cs" />
+    <Compile Include="../../src/Codebelt.Agentic.Cli/DotnetCsrun/EngineCache.cs" Link="Skills/Csrun/EngineCache.cs" />
+    <!-- The dotnet-nuget-update version logic that nuget-update.cs includes, tested in-process rather than one process per case. -->
+    <Compile Include="../../src/Codebelt.Agentic.Cli/DotnetNugetUpdate/NuGetCore.cs" Link="Skills/NuGetUpdate/NuGetCore.cs" />
+    <Compile Include="../../src/Codebelt.Agentic.Cli/DotnetNugetUpdate/NuGetCommands.cs" Link="Skills/NuGetUpdate/NuGetCommands.cs" />
+    <Compile Include="../../src/Codebelt.Agentic.Cli/CommandLine/CommandArguments.cs" Link="Skills/CommandArguments.cs" />
+    <!-- The git-keep-a-changelog SemVer transition rules that resolve-release-scope.cs includes, tested in-process. -->
+    <Compile Include="../../src/Codebelt.Agentic.Cli/GitKeepAChangelog/VersionTransition.cs" Link="Skills/Changelog/VersionTransition.cs" />
+  </ItemGroup>
+</Project>

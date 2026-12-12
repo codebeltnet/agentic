@@ -27,6 +27,8 @@ internal sealed class RunActionGeneratorOptions
     public string CsrunImage { get; set; } = "codebeltnet/csrun:10";
     public RunActionVerify Verify { get; set; } = RunActionVerify.None;
     public string? EnginePath { get; set; }
+    /// <summary>A locally built <c>agentic.dll</c> that runs <c>sample-tools</c> in place of the pinned <c>dotnet dnx</c> package.</summary>
+    public string? AgenticCli { get; set; }
     public bool RunActionPlan { get; set; }
     public bool CheckRecipes { get; set; }
     public string? ResolveDependencies { get; set; }
@@ -59,7 +61,7 @@ internal sealed record RunActionScriptExecution(string ScriptPath, string LogPat
 /// </summary>
 internal sealed class RunActionGeneratorHost
 {
-    /// <summary>The skill's scripts directory (docfx.cs, docfx/, ../assets, ../../dotnet-csrun).</summary>
+    /// <summary>The skill's scripts directory (docfx.cs, docfx/, ../assets).</summary>
     public string? ScriptsDirectory { get; init; }
 
     /// <summary>Produces <c>--run-action-inventory</c> output for (repoRoot, docfx); defaults to running it in-process.</summary>
@@ -74,7 +76,7 @@ internal sealed class RunActionGeneratorHost
     /// <summary>Extra environment for child processes (sample-tools, validation builds).</summary>
     public IReadOnlyDictionary<string, string>? Environment { get; init; }
 
-    /// <summary>A prebuilt sample-tools assembly, so callers that build it once can reuse it.</summary>
+    /// <summary>A prebuilt <c>agentic.dll</c> that runs <c>sample-tools</c> in place of the <c>dotnet dnx</c> package, for tests of an unpublished build.</summary>
     public string? SampleToolsAssembly { get; init; }
 }
 
@@ -302,6 +304,10 @@ internal sealed partial class DocfxRunActionGenerator
                     if (!TryValue(out value)) return (o, Fail("Missing value for --engine-path"));
                     o.EnginePath = value;
                     break;
+                case "--agentic-cli":
+                    if (!TryValue(out value)) return (o, Fail("Missing value for --agentic-cli"));
+                    o.AgenticCli = Path.GetFullPath(value);
+                    break;
                 case "--verify":
                     if (i + 1 < args.Count && Enum.TryParse<RunActionVerify>(args[i + 1], ignoreCase: true, out var verify) &&
                         args[i + 1].All(char.IsAsciiLetter))
@@ -432,7 +438,7 @@ internal sealed partial class DocfxRunActionGenerator
         try
         {
             full = ProgressFile.CheckTarget(o.ProgressFile!,
-                new[] { ("--docfx", o.Docfx), ("--settings", o.Settings), ("--engine-path", o.EnginePath) }.Select(input => new ProgressGuardPath(input.Item1, input.Item2)));
+                new[] { ("--docfx", o.Docfx), ("--settings", o.Settings), ("--engine-path", o.EnginePath), ("--agentic-cli", o.AgenticCli) }.Select(input => new ProgressGuardPath(input.Item1, input.Item2)));
         }
         catch (ArgumentException exception)
         {
@@ -478,12 +484,6 @@ internal sealed partial class DocfxRunActionGenerator
         try
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            var csrunTools = SampleToolsSourcePath();
-            if (!System.IO.File.Exists(csrunTools))
-            {
-                throw new InvalidOperationException($"Install dotnet-csrun beside this skill: {csrunTools}");
-            }
-
             progress.Phase("loading inventory and cache");
             LoadContext();
             _cancellationToken.ThrowIfCancellationRequested();
@@ -622,9 +622,6 @@ internal sealed partial class DocfxRunActionGenerator
 
         public void Dispose() => _progress.Dispose();
     }
-
-    private string SampleToolsSourcePath() =>
-        Path.GetFullPath(Path.Combine(_scriptsDirectory, "..", "..", "dotnet-csrun", "scripts", "sample-tools.cs"));
 
     // ---------------------------------------------------------------------------------------------
     // Shared helpers
@@ -862,6 +859,8 @@ internal sealed partial class DocfxRunActionGenerator
 
         var seenOrdinalByUid = new Dictionary<string, int>(StringComparer.Ordinal);
         var seenIds = new HashSet<string>(StringComparer.Ordinal);
+        var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var projects = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var ex in examples)
         {
             var key = UidKey(ex);
@@ -879,13 +878,15 @@ internal sealed partial class DocfxRunActionGenerator
 
             var sourceHash = Hash(source);
             var wsHash = T(P(ex, "whitespaceSha256")) ? S(P(ex, "whitespaceSha256")) : Hash(CanonicalizeWhitespace(source));
-            var identity = T(P(ex, "source")) ? Rel(_root, S(P(ex, "source"))) + "|" + sourceHash : sourceHash;
             var fileRel = Rel(_root, S(P(ex, "file")));
             var uidText = S(P(ex, "uid"));
-            var id = Hash($"{uidText}|{fileRel}|{identity}")[..24].ToLowerInvariant();
+            var id = T(P(ex, "source"))
+                ? DocfxBehavioralInventory.BoundRunActionId(_root, new SampleContext(S(P(ex, "project")), S(P(ex, "source"))),
+                    exampleId, fileRel, sourceHash, files, projects)
+                : Hash($"{uidText}|{fileRel}|{sourceHash}")[..24].ToLowerInvariant();
             if (!seenIds.Add(id))
             {
-                id = Hash($"{uidText}|{fileRel}|{identity}|#{ordinal}")[..24].ToLowerInvariant();
+                id = Hash($"{uidText}|{fileRel}|{sourceHash}|#{ordinal}")[..24].ToLowerInvariant();
                 seenIds.Add(id);
             }
 
@@ -1345,7 +1346,11 @@ internal sealed partial class DocfxRunActionGenerator
         var manualHarness = Copy(P(classification, "manualHarness"));
         var recipeStatus = "unresolved";
 
-        if (recipe is not null && T(P(recipe, "intrinsicLimitation")))
+        if (T(example.ContextError))
+        {
+            blockingConstruct = Copy(example.ContextError);
+        }
+        else if (recipe is not null && T(P(recipe, "intrinsicLimitation")))
         {
             category = "intrinsic";
             reasonCode = "intrinsic-limitation";
@@ -1356,7 +1361,7 @@ internal sealed partial class DocfxRunActionGenerator
         else if (recipe is not null)
         {
             recipeStatus = "paired";
-            if (Eq(P(recipe, "mode"), "host") || Has(recipe, "hostHarness")) suggestedMode = "host";
+            if (!T(P(example.Raw, "source")) && (Eq(P(recipe, "mode"), "host") || Has(recipe, "hostHarness"))) suggestedMode = "host";
         }
         else if (example.SourceSha256 == KnownIntegrationSourceSha256)
         {

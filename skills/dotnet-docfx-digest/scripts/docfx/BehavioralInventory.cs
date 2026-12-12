@@ -32,6 +32,7 @@ internal sealed record BehavioralInventoryItem(
     HashSet<string> InvokedConsumerApiIdentities)
 {
     public IReadOnlyList<string> OwnerProjects { get; init; } = [];
+    public string? BoundRunActionId { get; init; }
     public bool HasOwnerUid { get; init; } = true;
     public string? Namespace { get; init; }
     public string Code { get; init; } = string.Empty;
@@ -53,7 +54,7 @@ internal sealed class BehavioralInventoryInputs
     public required IReadOnlySet<string> DirtyFiles { get; init; }
     public required ScopePlan Scope { get; init; }
     public Func<string, bool>? ShouldIncludeFile { get; init; }
-    public required Func<SampleFence, (string Project, string Source)?> ResolveSampleContext { get; init; }
+    public required Func<SampleFence, (SampleContext? Context, string? Error)> ResolveSampleContext { get; init; }
     public ApiModel? ApiModel { get; init; }
     public ConsumerApiDiscoverySession? ConsumerApiSession { get; init; }
 
@@ -125,7 +126,7 @@ internal static class DocfxBehavioralInventory
                         continue;
                     }
 
-                    var context = inputs.ResolveSampleContext(sample);
+                    var (context, contextError) = inputs.ResolveSampleContext(sample);
                     var code = context is null ? sample.Code : string.Join("\n", sample.Code.Split('\n').Skip(2));
                     var normalizedCode = code.Replace("\r\n", "\n").TrimEnd('\r', '\n');
                     var sourceSha256 = ComputeSha256Hex(normalizedCode);
@@ -157,8 +158,9 @@ internal static class DocfxBehavioralInventory
                     var isTestSyntax = syntax.DescendantNodes().OfType<AttributeSyntax>().Any(a =>
                         a.Name.GetLastToken().ValueText is "Fact" or "Theory" or "FactAttribute" or "TheoryAttribute");
 
-                    var (topology, executionApplicable, applicableTransports) = ClassifyBehavioralTopology(
-                        settingsEntry, manifestEntry, context is not null, isStandaloneSyntax, isTestSyntax);
+                    var (topology, executionApplicable, applicableTransports) = contextError is null
+                        ? ClassifyBehavioralTopology(settingsEntry, manifestEntry, context is not null, isStandaloneSyntax, isTestSyntax)
+                        : ("invalid-source-context", false, new List<string>());
 
                     var depBuilder = new StringBuilder();
                     foreach (var projPath in ownerProjectPaths.OrderBy(p => Rel(inputs.RepoRoot, p), StringComparer.OrdinalIgnoreCase))
@@ -201,6 +203,8 @@ internal static class DocfxBehavioralInventory
                             .Select(p => NormalizeDocfxPath(Rel(inputs.RepoRoot, p)))
                             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
                             .ToList(),
+                        BoundRunActionId = context is null ? null : BoundRunActionId(inputs.RepoRoot, context, exampleId, relFile,
+                            sourceSha256, fileContentHashCache, projectClosureHashCache),
                         HasOwnerUid = ownerUid is not null,
                         Namespace = ns,
                         Code = code,
@@ -388,6 +392,17 @@ internal static class DocfxBehavioralInventory
             // DocfxRunActionDeliverables reports an unreadable manifest.
             return null;
         }
+    }
+
+    // A repository command can stay byte-identical while its bound source or dependencies change.
+    internal static string BoundRunActionId(string root, SampleContext context, string exampleId, string file, string sourceHash,
+        Dictionary<string, string> files, Dictionary<string, string> projects)
+    {
+        var project = NormalizeDocfxPath(Rel(root, context.Project));
+        var source = NormalizeDocfxPath(Rel(root, context.Source));
+        var closure = HashProjectClosure(root, context.Project, files, projects);
+        var content = HashFileIfExists(context.Source, files);
+        return ComputeSha256Hex($"{exampleId}|{file}|{project}|{closure}|{source}|{content}|{sourceHash}")[..24].ToLowerInvariant();
     }
 
     internal static string HashFileIfExists(string path, Dictionary<string, string> cache)

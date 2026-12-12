@@ -4,7 +4,7 @@ Use this when Step 1 detection shows the harness is missing or partial. The goal
 what is missing while matching whatever layout the repo already uses. Never restructure the repo,
 rename its solution, or convert `.sln` to `.slnx`.
 
-## Decision inputs (from `scripts/check-benchmark-requirements.cs`)
+## Decision inputs (from `check-benchmark-requirements`)
 
 | Signal | Why it matters |
 |--------|----------------|

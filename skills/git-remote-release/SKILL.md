@@ -14,13 +14,13 @@ When explicit tags or a compare URL are provided, the skill works entirely throu
 
 ## Evidence collection gate
 
-When the .NET 10 SDK (or newer) and authenticated `gh` are available, run the bundled `scripts/collect-release-evidence.cs` after resolving the range. This is the default collection path. It expands squash merges into original PR commits, checks counts, preserves final file patches, and builds contributor-complete source lines. A PR opener alone cannot establish who contributed.
+When the .NET 10 SDK (or newer) and authenticated `gh` are available, run `collect-release-evidence`, a capability of the `Codebelt.Agentic.Cli` .NET tool, after resolving the range. This is the default collection path. It expands squash merges into original PR commits, checks counts, preserves final file patches, and builds contributor-complete source lines. A PR opener alone cannot establish who contributed.
 
 ```text
-dotnet run --file <skill-directory>/scripts/collect-release-evidence.cs -- collect <owner/repo> <previous-ref> <current-ref> --output <temporary-directory>/release-evidence.json
+dnx Codebelt.Agentic.Cli --yes -- collect-release-evidence collect <owner/repo> <previous-ref> <current-ref> --output <temporary-directory>/release-evidence.json
 ```
 
-Use an absolute skill path and an output directory under the operating system's temporary directory. Do not put temporary evidence or draft release notes in the current repository, including ignored repository-local folders. The collector reads GitHub through `gh api` REST GET requests and read-only GraphQL queries and writes the requested evidence file. It does not change Git configuration, refs, or remote content. It requires the .NET 10 SDK or newer and a `gh` version supporting `--paginate --slurp`. Progress lines go to stderr; stdout carries only a one-line JSON summary. It reads up to four GitHub endpoints at once; if GitHub reports a secondary rate limit, run it again with `--max-parallel 1`.
+Use an output directory under the operating system's temporary directory. Do not put temporary evidence or draft release notes in the current repository, including ignored repository-local folders. The collector reads GitHub through `gh api` REST GET requests and read-only GraphQL queries and writes the requested evidence file. It does not change Git configuration, refs, or remote content. It requires the .NET 10 SDK or newer and a `gh` version supporting `--paginate --slurp`. Progress lines go to stderr; stdout carries only a one-line JSON summary. It reads up to four GitHub endpoints at once; if GitHub reports a secondary rate limit, run it again with `--max-parallel 1`.
 
 Read the resulting `commits`, every `pull_requests[].commits`, and final `files` before writing the summary. Use `sources` verbatim in the Sources section. The opening PR body is context, not the change inventory. Check each meaningful final file change against the summary. Inspect `files_without_patch` through another read-only route when needed; binary files and omitted patches still require consideration. Distinguish repository test/build tooling changes from changes to dependencies shipped to package consumers before claiming a breaking change.
 
@@ -31,7 +31,7 @@ Exit code 1 or `complete: false` means collection is incomplete. Read `issues` a
 Save the draft as UTF-8 `release-notes.md` beside the evidence in a task-specific working directory under the operating system's temporary directory, outside the repository, and check it before returning:
 
 ```text
-dotnet run --file <skill-directory>/scripts/collect-release-evidence.cs -- verify <temporary-directory>/release-evidence.json <temporary-directory>/release-notes.md
+dnx Codebelt.Agentic.Cli --yes -- collect-release-evidence verify <temporary-directory>/release-evidence.json <temporary-directory>/release-notes.md
 ```
 
 Fix source omissions, extra source entries, contributor changes, structural summary errors, and format errors until verification succeeds. This checks exact sources plus the release-note structure (`This release ...`, release-highlight bullets, the em dash prohibition, and final changelog positioning), not whether the narrative fully captures every change or weighs the release perfectly. Incomplete evidence cannot pass this gate; report that limitation rather than claiming verification passed. If .NET or `gh` is unavailable, refs exist only locally, or the user supplies an offline snapshot, follow the manual workflow below with the same count and contributor checks. State the collection limitation; do not quietly skip PR commit expansion. Never call an AI service from either script.
@@ -148,7 +148,7 @@ Determine which input path applies:
 
 Validate that the repository exists and both refs are reachable before continuing.
 
-For an initial release, validate only the current ref and record the previous ref as absent, never as an invented tag or the root commit. Use `dotnet run --file <skill-directory>/scripts/collect-release-evidence.cs -- collect <owner/repo> <current-ref> --initial-release --output <temporary-directory>/release-evidence.json`. The collector paginates the entire reachable history and reads the final recursive Git tree. Its `files_without_patch` entries must be inspected at the resolved current SHA through read-only file/blob retrieval before summarizing; intermediate commit patches do not prove the initial release's final contents. A truncated tree or failed history request is incomplete evidence.
+For an initial release, validate only the current ref and record the previous ref as absent, never as an invented tag or the root commit. Use `dnx Codebelt.Agentic.Cli --yes -- collect-release-evidence collect <owner/repo> <current-ref> --initial-release --output <temporary-directory>/release-evidence.json`. The collector paginates the entire reachable history and reads the final recursive Git tree. Its `files_without_patch` entries must be inspected at the resolved current SHA through read-only file/blob retrieval before summarizing; intermediate commit patches do not prove the initial release's final contents. A truncated tree or failed history request is incomplete evidence.
 
 ### Step 2: Collect commits in the comparison range
 
@@ -196,7 +196,7 @@ For a tag range, GitHub's generated release-note content is optional supporting 
 
 ```bash
 gh api --method POST "repos/{owner}/{repo}/releases/generate-notes" -f "tag_name={currentRef}" -f "previous_tag_name={previousRef}" --jq '{request: {repository: "{owner}/{repo}", tag_name: "{currentRef}", previous_tag_name: "{previousRef}"}, response: .}' > <temporary-directory>/generated-notes.json
-dotnet run --file <skill-directory>/scripts/collect-release-evidence.cs -- collect <owner/repo> <previous-ref> <current-ref> --generated-notes <temporary-directory>/generated-notes.json --output <temporary-directory>/release-evidence.json
+dnx Codebelt.Agentic.Cli --yes -- collect-release-evidence collect <owner/repo> <previous-ref> <current-ref> --generated-notes <temporary-directory>/generated-notes.json --output <temporary-directory>/release-evidence.json
 ```
 
 The [generate-notes endpoint](https://docs.github.com/en/rest/releases/releases#generate-release-notes-content-for-a-release) generates content without saving a release or creating a tag. It uses POST and can require Contents write permission even though it does not mutate repository state. Never call the create-release endpoint or publish anything to discover contributors. Check the command succeeded before using its output; an authentication failure, unsupported range, or malformed response is not evidence of zero newcomers.
@@ -434,7 +434,7 @@ The skill uses GitHub's API and local Git commands to gather data. The preferred
 
 **When explicit tags or a compare URL are provided**, use GitHub's API. The preferred approach depends on what tools are available in the agent environment.
 
-Use the bundled collector when its prerequisites are available. Otherwise, when GitHub MCP tools are available (such as `github_list_commits`, `github_get_commit`, `github_pull_request_read`), use them directly with the same completeness checks. They provide structured data without requiring shell access.
+Use the collector when its prerequisites are available. Otherwise, when GitHub MCP tools are available (such as `github_list_commits`, `github_get_commit`, `github_pull_request_read`), use them directly with the same completeness checks. They provide structured data without requiring shell access.
 
 When `gh` CLI is available, use these commands:
 

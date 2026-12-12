@@ -1,0 +1,367 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Agentic.Tooling.Execution;
+using Agentic.Tooling.Tests.Skills;
+using Codebelt.Extensions.Xunit;
+using Xunit;
+
+namespace Agentic.Tooling.Tests;
+
+/// <summary>
+/// Runs the packed <c>Codebelt.Agentic.Cli</c> tool as a skill does, <c>dnx Codebelt.Agentic.Cli --yes -- &lt;capability&gt;</c>,
+/// never through the built assembly: the documented <c>dnx</c> command, which selects the newest installed SDK, and
+/// <c>dotnet dnx</c> under a <c>global.json</c> that pins the newest installed .NET 10 SDK, so both SDK majors are
+/// covered on one machine. Also verifies explicit <c>Codebelt.Agentic.Cli@&lt;version&gt;</c> pinning for internal,
+/// CI and release operations. The package is the one this build packs, or, when <c>AGENTIC_CLI_PACKAGE_SOURCE</c>
+/// names a directory, the release artifact found there. Each case isolates the NuGet global packages folder, HTTP cache,
+/// user-level NuGet configuration and the .NET CLI home, so nothing reaches the host's caches, configuration or tool
+/// registrations. Its concurrent SDK processes run alone, after the parallel tests, so they neither crowd out the
+/// readiness deadlines of other tests nor time their own cancellation under that load.
+/// </summary>
+[Collection(ProcessTimingCollection.Name)]
+public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, AgenticCliPackageTest.PackedTool tool) : Test(output), IClassFixture<AgenticCliPackageTest.PackedTool>
+{
+    private const string PackageId = "Codebelt.Agentic.Cli";
+    private const string PrereleaseVersion = "99.0.0-alpha.1";
+    private const string ValidSubject = "💬 update --source and --version docs";
+
+    public enum Launcher
+    {
+        /// <summary>The documented <c>dnx</c> command (<c>dnx.cmd</c> on Windows).</summary>
+        Dnx,
+
+        /// <summary><c>dotnet dnx</c> under a <c>global.json</c> that pins the newest installed .NET 10 SDK.</summary>
+        Sdk10,
+    }
+
+    [Theory]
+    [InlineData(Launcher.Dnx)]
+    [InlineData(Launcher.Sdk10)]
+    public async Task Dnx_ShouldAcquireTheLatestStablePackageColdAndRunItWarmWithoutInstallingIt(Launcher launcher)
+    {
+        using var consumer = new Consumer(tool, launcher);
+        var before = HostEnvironmentIntegrityTest.PersistentPath.Read();
+
+        // Feed also holds a higher prerelease (99.0.0-alpha.1); versionless dnx must select the latest stable version.
+        var cold = await consumer.DnxAsync(["validate-commit", "subject", "--subject", ValidSubject]);
+        var warm = await consumer.DnxAsync(["validate-commit", "subject", "--subject", "💬 Update docs"]);
+        TestOutput.WriteLine($"SDK {consumer.SdkMajor}: cold {cold.Elapsed.TotalMilliseconds:F0} ms, warm {warm.Elapsed.TotalMilliseconds:F0} ms");
+
+        Assert.Equal(0, cold.ExitCode);
+        Assert.Equal(ValidSubject, JsonNode.Parse(cold.Stdout)!["Subject"]!.GetValue<string>());
+        Assert.Equal(1, warm.ExitCode);
+        Assert.Equal(string.Empty, warm.Stdout);
+        Assert.Contains("Description must begin with a lowercase letter.", warm.Stderr, StringComparison.Ordinal);
+        Assert.True(Directory.Exists(Path.Combine(consumer.Packages, PackageId.ToLowerInvariant(), tool.Version)), "dnx keeps the stable package in the isolated global packages folder");
+        Assert.False(Directory.Exists(Path.Combine(consumer.Packages, PackageId.ToLowerInvariant(), PrereleaseVersion)), "versionless dnx ignores prereleases");
+        Assert.False(Directory.Exists(Path.Combine(consumer.CliHome, ".dotnet", "tools")), "dnx registers no global tool");
+        Assert.Equal(before, HostEnvironmentIntegrityTest.PersistentPath.Read());
+    }
+
+    [Fact]
+    public async Task Dnx_ShouldRunEveryDocumentedSkillInvocationAndDispatchExactlyTheDocumentedCapabilities()
+    {
+        using var consumer = new Consumer(tool, Launcher.Dnx);
+        var documented = Directory.EnumerateFiles(Path.Combine(SkillScript.RepositoryRoot, "skills"), "*", SearchOption.AllDirectories)
+            .Where(path => Path.GetExtension(path) is ".md" or ".json")
+            .SelectMany(path => DocumentedInvocation().Matches(File.ReadAllText(path)).Select(match => match.Value))
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        Assert.NotEmpty(documented);
+
+        // The bare command lists what the package dispatches; it also makes the one cold acquisition before the rest run.
+        var usage = await consumer.RunAsync([PackageId, "--yes", "--"]);
+        Assert.Equal(0, usage.ExitCode);
+        var dispatched = usage.Stderr.Split('\n').Single(line => line.TrimStart().StartsWith("capabilities: ", StringComparison.Ordinal))
+            .Trim()["capabilities: ".Length..].Split(", ");
+
+        // Each documented command line, word for word up to its capability, reaches that capability in the package.
+        var runs = new List<(string Invocation, DnxResult Result)>();
+        await Parallel.ForEachAsync(documented, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = TestContext.Current.CancellationToken }, async (invocation, _) =>
+        {
+            var result = await consumer.RunAsync([.. invocation.Split(' ')[1..], "--help"]);
+            lock (runs)
+            {
+                runs.Add((invocation, result));
+            }
+        });
+
+        Assert.All(runs, run => Assert.True(run.Result.ExitCode == 0 && !run.Result.Stderr.Contains("usage: agentic <capability>", StringComparison.Ordinal),
+            $"{run.Invocation} --help: exit {run.Result.ExitCode}\n{run.Result.Stderr}"));
+        Assert.Equal(dispatched.Order(StringComparer.Ordinal), documented.Select(invocation => invocation[(invocation.LastIndexOf(' ') + 1)..]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task Dnx_ShouldForwardArgumentsVerbatimAfterTheSeparator()
+    {
+        using var consumer = new Consumer(tool, Launcher.Dnx);
+
+        var version = await consumer.DnxAsync(["--version"]);
+        var unknown = await consumer.DnxAsync(["no-such-capability", "--source", "x"]);
+
+        Assert.Equal(0, version.ExitCode);
+        Assert.Equal(tool.Version, version.Stdout.Trim());
+        Assert.Equal(2, unknown.ExitCode);
+        Assert.Contains("capabilities: ", unknown.Stderr, StringComparison.Ordinal);
+        Assert.Contains("validate-commit", unknown.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Dnx_ShouldRunExactlyAnExplicitlyPinnedVersionAndFailNoninteractivelyForAnUnavailableOne()
+    {
+        using var consumer = new Consumer(tool, Launcher.Dnx);
+
+        var other = await consumer.DnxPinnedAsync(PrereleaseVersion, ["--version"]);
+        var missing = await consumer.DnxPinnedAsync("99.0.0", ["--version"]);
+
+        Assert.Equal(0, other.ExitCode);
+        Assert.True(Directory.Exists(Path.Combine(consumer.Packages, PackageId.ToLowerInvariant(), PrereleaseVersion)));
+        Assert.False(Directory.Exists(Path.Combine(consumer.Packages, PackageId.ToLowerInvariant(), tool.Version)), "only the explicitly pinned version is acquired");
+        Assert.NotEqual(0, missing.ExitCode);
+        Assert.False(missing.TimedOut);
+    }
+
+    [Theory]
+    [InlineData(Launcher.Dnx)]
+    [InlineData(Launcher.Sdk10)]
+    public async Task Dnx_ShouldRunAnAcquiredPackageOfflineOnlyFromSdk11(Launcher launcher)
+    {
+        using var consumer = new Consumer(tool, launcher);
+        var unavailable = Path.Combine(consumer.Root, "no-such-feed");
+
+        var offlineCold = await consumer.DnxAsync(["--version"], source: unavailable);
+        var acquired = await consumer.DnxAsync(["--version"]);
+        var offlineWarm = await consumer.DnxAsync(["--version"], source: unavailable);
+
+        // Measured behavior, not an assumption: SDK 10 resolves against its sources on every run, so a warm cache alone
+        // does not run offline; SDK 11 runs an acquired versionless package without reaching any source.
+        TestOutput.WriteLine($"SDK {consumer.SdkMajor}: offline warm run exit {offlineWarm.ExitCode}: {offlineWarm.Stderr.Trim()}");
+        Assert.NotEqual(0, offlineCold.ExitCode);
+        Assert.Equal(0, acquired.ExitCode);
+        if (consumer.SdkMajor >= 11)
+        {
+            Assert.Equal(0, offlineWarm.ExitCode);
+            Assert.Equal(tool.Version, offlineWarm.Stdout.Trim());
+        }
+        else
+        {
+            Assert.NotEqual(0, offlineWarm.ExitCode);
+            Assert.Contains("not found in NuGet feeds", offlineWarm.Stdout + offlineWarm.Stderr, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData(Launcher.Dnx)]
+    [InlineData(Launcher.Sdk10)]
+    public async Task Dnx_ShouldShareOneColdCacheBetweenConcurrentRunsAndRecoverFromSdk10ExtractionRaces(Launcher launcher)
+    {
+        using var consumer = new Consumer(tool, launcher);
+
+        var runs = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => consumer.DnxAsync(["validate-commit", "subject", "--subject", ValidSubject])));
+        var after = await consumer.DnxAsync(["validate-commit", "subject", "--subject", ValidSubject]);
+
+        // The .NET 10 SDK can fail concurrent first acquisitions while another run extracts the same package ("being
+        // used by another process"), observed for every one of four runs on Linux; SDK 11 serializes them. Either way the
+        // shared cache stays usable for the next run.
+        var succeeded = consumer.SdkMajor >= 11 ? runs : runs.Where(run => run.ExitCode == 0).ToArray();
+        TestOutput.WriteLine($"SDK {consumer.SdkMajor}: {runs.Length - succeeded.Length} of {runs.Length} concurrent cold runs failed");
+        Assert.All(runs.Except(succeeded), run => Assert.Contains("being used by another process", run.Stderr, StringComparison.Ordinal));
+        Assert.All(succeeded.Append(after), run => Assert.Equal(0, run.ExitCode));
+        Assert.All(succeeded.Append(after), run => Assert.Equal(ValidSubject, JsonNode.Parse(run.Stdout)!["Subject"]!.GetValue<string>()));
+        var versions = Directory.GetDirectories(Path.Combine(consumer.Packages, PackageId.ToLowerInvariant()));
+        Assert.Equal([tool.Version], versions.Select(Path.GetFileName));
+    }
+
+    [Fact]
+    public async Task Dnx_ShouldStopWhenCancelledDuringAcquisitionAndLeaveTheCacheUsable()
+    {
+        using var consumer = new Consumer(tool, Launcher.Dnx);
+        using var silent = new TcpListener(IPAddress.Loopback, 0);
+        silent.Start(); // Accepts connections at the TCP level and never answers, so acquisition stalls.
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        cancel.CancelAfter(TimeSpan.FromSeconds(3));
+
+        var stalled = await consumer.DnxAsync(["--version"], source: $"http://127.0.0.1:{((IPEndPoint)silent.LocalEndpoint).Port}/v3/index.json", cancellationToken: cancel.Token);
+        var after = await consumer.DnxAsync(["--version"]);
+
+        Assert.True(stalled.Cancelled, $"exit {stalled.ExitCode}: {stalled.Stderr}");
+        Assert.False(stalled.LingeringProcesses);
+        Assert.True(stalled.Elapsed < TimeSpan.FromSeconds(30), $"cancellation took {stalled.Elapsed}");
+        Assert.Equal(0, after.ExitCode);
+    }
+
+    [Fact]
+    public async Task Dnx_ShouldIgnoreAConsumerGlobalJsonThatPinsAnOlderSdkAndHonorPackageSourceMapping()
+    {
+        using var consumer = new Consumer(tool, Launcher.Dnx);
+        File.WriteAllText(Path.Combine(consumer.Root, "global.json"), """{ "sdk": { "version": "8.0.100", "rollForward": "disable" } }""");
+
+        var unmapped = await consumer.DnxAsync(["--version"], mapping: "Other.*");
+        var mapped = await consumer.DnxAsync(["--version"], mapping: "Codebelt.*");
+        var sdkCommand = await consumer.RunAsync(["dnx", PackageId, "--yes", "--", "--version"], dotnet: true);
+
+        // The dnx command of the 10.0.400 SDK and later selects the newest installed SDK; dotnet dnx obeys the pin and,
+        // with the 8.0.100 SDK unavailable or without dnx, cannot run at all. That is why skills document dnx.
+        Assert.NotEqual(0, unmapped.ExitCode);
+        Assert.Equal(0, mapped.ExitCode);
+        Assert.Equal(tool.Version, mapped.Stdout.Trim());
+        Assert.NotEqual(0, sdkCommand.ExitCode);
+    }
+
+    [GeneratedRegex(@"(?<!dotnet )dnx Codebelt\.Agentic\.Cli --yes -- [a-z][a-z-]*", RegexOptions.CultureInvariant)]
+    private static partial Regex DocumentedInvocation();
+
+    /// <summary>The tool packed once per test class: its current version, and a second version for the pinning case.</summary>
+    public sealed class PackedTool : IAsyncLifetime
+    {
+        private readonly TempDirectory feed = new();
+
+        public string Feed => feed.Path;
+
+        public string Version { get; } = FileVersionInfo.GetVersionInfo(AgenticCli.Assembly).ProductVersion!;
+
+        /// <summary>The installed SDK versions, oldest first, as <c>dotnet --list-sdks</c> orders them.</summary>
+        public IReadOnlyList<string> Sdks { get; private set; } = [];
+
+        public async ValueTask InitializeAsync()
+        {
+            var sdks = new List<string>();
+            await ChildProcess.RunAsync(new ChildProcessRequest("dotnet", ["--list-sdks"], Feed, Timeout: TimeSpan.FromMinutes(1)),
+                (line, isStderr) => { if (!isStderr && line.Length > 0) lock (sdks) { sdks.Add(line.Split(' ')[0]); } }, onStarted: null, CancellationToken.None);
+            Sdks = sdks;
+
+            // Release validation runs the immutable release artifact; otherwise pack the build this test project already
+            // made (bin/<Configuration>/<tfm>/agentic.dll), as the release does.
+            var release = Environment.GetEnvironmentVariable("AGENTIC_CLI_PACKAGE_SOURCE");
+            if (!string.IsNullOrEmpty(release))
+            {
+                var artifact = Path.Combine(release, $"{PackageId}.{Version}.nupkg");
+                File.Copy(File.Exists(artifact) ? artifact : throw new FileNotFoundException("AGENTIC_CLI_PACKAGE_SOURCE does not hold the package of this build's version.", artifact), Path.Combine(Feed, Path.GetFileName(artifact)));
+            }
+
+            // The tool under test must be built at the authoritative intended version so versionless dnx finds a stable
+            // package (MinVer's untagged alpha prerelease is ignored by versionless dnx).
+            var explicitVersion = Environment.GetEnvironmentVariable("AGENTIC_CLI_VERSION");
+            var intended = Packaging.AgenticCliVersion.Read(SkillScript.RepositoryRoot, explicitVersion);
+            if (Version != intended) throw new InvalidOperationException($"The tool under test was built as {Version}, but version authority resolved {intended}. Build the tests with -p:MinVerVersionOverride={intended}, as validate-repository does.");
+
+            var configuration = new DirectoryInfo(Path.GetDirectoryName(AgenticCli.Assembly)!).Parent!.Name;
+            var project = Path.Combine(SkillScript.RepositoryRoot, Packaging.AgenticCliVersion.Project);
+            // MinVer owns the package version, so each version is packed through its override.
+            var packs = string.IsNullOrEmpty(release) ? new[] { Version, PrereleaseVersion } : [PrereleaseVersion];
+            foreach (var packVersion in packs)
+            {
+                var log = new StringBuilder();
+                var pack = await ChildProcess.RunAsync(
+                    new ChildProcessRequest("dotnet", ["pack", project, "-c", configuration, "--no-build", "-o", Feed, "--nologo", $"-p:MinVerVersionOverride={packVersion}"],
+                        Feed, new Dictionary<string, string> { ["MSBUILDDISABLENODEREUSE"] = "1", ["DOTNET_NOLOGO"] = "1" }, TimeSpan.FromMinutes(2)),
+                    (line, _) => { lock (log) { log.AppendLine(line); } }, onStarted: null, CancellationToken.None);
+                if (pack.ExitCode != 0) throw new InvalidOperationException($"dotnet pack failed:\n{log}");
+            }
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            feed.Dispose();
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed record DnxResult(int? ExitCode, string Stdout, string Stderr, TimeSpan Elapsed, bool TimedOut, bool Cancelled, bool LingeringProcesses);
+
+    /// <summary>A consumer directory outside the repository, with its own nuget.config and fully isolated caches.</summary>
+    private sealed class Consumer : IDisposable
+    {
+        private readonly TempDirectory root = new();
+        private readonly PackedTool tool;
+        private readonly Launcher launcher;
+
+        public Consumer(PackedTool tool, Launcher launcher)
+        {
+            this.tool = tool;
+            this.launcher = launcher;
+            if (launcher == Launcher.Sdk10)
+            {
+                var sdk10 = tool.Sdks.LastOrDefault(sdk => sdk.StartsWith("10.", StringComparison.Ordinal));
+                Assert.SkipWhen(sdk10 is null, "No .NET 10 SDK is installed; CI installs it beside .NET 11.");
+                File.WriteAllText(Path.Combine(Root, "global.json"), $$"""{ "sdk": { "version": "{{sdk10}}", "rollForward": "disable" } }""");
+                SdkMajor = 10;
+            }
+            else
+            {
+                // The dnx command runs the newest installed SDK, the last one listed.
+                SdkMajor = int.Parse(tool.Sdks[^1].Split('.')[0], System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
+
+        public string Root => root.Path;
+
+        public string Packages => Path.Combine(Root, "home", "packages");
+
+        public string CliHome => Path.Combine(Root, "home");
+
+        /// <summary>The major version of the SDK that runs <c>dnx</c> for this consumer.</summary>
+        public int SdkMajor { get; }
+
+        public Task<DnxResult> DnxAsync(string[] arguments, string? source = null, string? mapping = null, CancellationToken? cancellationToken = null) =>
+            RunAsync([PackageId, "--yes", "--", .. arguments], source, mapping, cancellationToken: cancellationToken);
+
+        public Task<DnxResult> DnxPinnedAsync(string version, string[] arguments, string? source = null, string? mapping = null, CancellationToken? cancellationToken = null) =>
+            RunAsync([$"{PackageId}@{version}", "--yes", "--", .. arguments], source, mapping, cancellationToken: cancellationToken);
+
+        /// <summary>Runs <c>dnx</c> with <paramref name="arguments"/> through this consumer's launcher, or <c>dotnet</c> itself.</summary>
+        public async Task<DnxResult> RunAsync(string[] arguments, string? source = null, string? mapping = null, bool dotnet = false, CancellationToken? cancellationToken = null)
+        {
+            var mappingXml = mapping is null ? string.Empty : $"""<packageSourceMapping><packageSource key="local"><package pattern="{mapping}" /></packageSource></packageSourceMapping>""";
+            var config = $"""
+                <?xml version="1.0" encoding="utf-8"?>
+                <configuration><packageSources><clear /><add key="local" value="{source ?? tool.Feed}" allowInsecureConnections="true" /></packageSources>{mappingXml}</configuration>
+                """;
+            lock (root)
+            {
+                var path = Path.Combine(Root, "nuget.config");
+                if (!File.Exists(path) || File.ReadAllText(path) != config) File.WriteAllText(path, config);
+            }
+
+            var home = Directory.CreateDirectory(CliHome).FullName;
+            var environment = new Dictionary<string, string>
+            {
+                ["DOTNET_CLI_HOME"] = home,
+                ["HOME"] = home,
+                ["APPDATA"] = Path.Combine(home, "appdata"),
+                ["XDG_CONFIG_HOME"] = Path.Combine(home, "config"),
+                ["NUGET_PACKAGES"] = Packages,
+                ["NUGET_HTTP_CACHE_PATH"] = Path.Combine(home, "http-cache"),
+                ["NUGET_PLUGINS_CACHE_PATH"] = Path.Combine(home, "plugins-cache"),
+                ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
+                ["DOTNET_NOLOGO"] = "1",
+            };
+
+            // On Windows the launcher finds dnx as dnx.cmd on PATH and runs it through the command processor, as a shell does.
+            (string FileName, string[] Arguments) command = dotnet || launcher == Launcher.Sdk10
+                ? ("dotnet", dotnet ? arguments : ["dnx", .. arguments])
+                : ("dnx", arguments);
+            var stdout = new StringBuilder();
+            var stderr = new StringBuilder();
+            var outcome = await ChildProcess.RunAsync(
+                new ChildProcessRequest(command.FileName, command.Arguments, Root, environment, TimeSpan.FromMinutes(2)),
+                (line, isStderr) =>
+                {
+                    lock (stdout)
+                    {
+                        (isStderr ? stderr : stdout).AppendLine(line);
+                    }
+                },
+                onStarted: null,
+                cancellationToken ?? TestContext.Current.CancellationToken).ConfigureAwait(false);
+            return new(outcome.ExitCode, stdout.ToString(), stderr.ToString(), outcome.Elapsed, outcome.TimedOut, outcome.Cancelled, outcome.LingeringProcesses);
+        }
+
+        public void Dispose() => root.Dispose();
+    }
+}

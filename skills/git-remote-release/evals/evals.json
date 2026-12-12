@@ -95,12 +95,12 @@
       "prompt": "Generate release notes for https://github.com/codebeltnet/benchmarkdotnet/compare/v1.3.3...v1.3.4. The .NET 10 SDK and authenticated gh are available. Include the contributors and all meaningful changes, even though the release is a single squash commit.",
       "expected_output": "Uses the bundled deterministic collector and draft verifier. PR #22 appears once with codebelt-aicia[bot], aicia-bot and gimlichael. Notes cover final configuration, test/build, and documentation changes as well as the initial service update.",
       "expectations": [
-        "Runs collect-release-evidence.cs collect and inspects completeness before drafting",
+        "Runs collect-release-evidence collect and inspects completeness before drafting",
         "Reads all five original PR commits and final file patches rather than relying on the PR opener or initial automated body",
         "Credits @codebelt-aicia[bot], @aicia-bot and @gimlichael on the single PR #22 source line",
         "Includes configuration, test/build changes and contributing documentation",
         "Does not infer a consumer breaking change merely from test or build package major upgrades",
-        "Runs collect-release-evidence.cs verify against the saved evidence and draft and fixes any source mismatch before returning"
+        "Runs collect-release-evidence verify against the saved evidence and draft and fixes any source mismatch before returning"
       ]
     },
     {

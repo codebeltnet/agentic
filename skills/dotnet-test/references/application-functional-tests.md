@@ -31,7 +31,7 @@ Pass `ManagedApplicationFixture<Program>` explicitly for focused tests and use i
 
 A repeated focused setup may be encapsulated in a narrow `Test`-derived harness. It must accept `ITestOutputHelper`, retain the `IHostTest`, and dispose that host test plus every owned resource in both the synchronous and asynchronous `Test` disposal hooks.
 
-After migration, run `dotnet-test.cs -- verify` for the selected project with `--expected-application-pattern Focused` or `--expected-application-pattern Shared`. A `FAILED` verdict is a migration failure even when restore, build, and tests all pass, because green tests only prove the host that ran still works, not that it is the one you were asked to move to.
+After migration, run `dotnet-test -- verify` for the selected project with `--expected-application-pattern Focused` or `--expected-application-pattern Shared`. A `FAILED` verdict is a migration failure even when restore, build, and tests all pass, because green tests only prove the host that ran still works, not that it is the one you were asked to move to.
 
 ## Host seam gate
 

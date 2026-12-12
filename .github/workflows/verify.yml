@@ -1,0 +1,204 @@
+name: Shared Verification
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate (${{ matrix.name }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: ${{ matrix.name == 'docfx' && 15 || matrix.name == 'tooling' && 10 || 5 }}
+    strategy:
+      fail-fast: false
+      max-parallel: 14
+      matrix:
+        include:
+          - { name: templates, suite: Templates }
+          - { name: pr, suite: Pr }
+          - { name: docfx, suite: Docfx }
+          - { name: tooling, suite: Tooling }
+          - { name: worktrees, suite: Worktrees }
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install .NET LTS and STS SDKs
+        uses: codebeltnet/install-dotnet@v3
+        with:
+          versionPrecision: 'patch'
+
+      - name: Verify .NET SDK selection
+        shell: pwsh
+        run: |
+          dotnet --list-sdks
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet --version
+
+      - name: Install DocFX CLI
+        if: matrix.name == 'docfx'
+        shell: pwsh
+        run: |
+          if (Get-Command docfx -ErrorAction SilentlyContinue) {
+            dotnet tool update --global docfx --version 2.82.0
+          } else {
+            dotnet tool install --global docfx --version 2.82.0
+          }
+          "$HOME/.dotnet/tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          docfx --version
+
+      - name: Install Playwright Chromium with system dependencies
+        if: matrix.name == 'docfx'
+        shell: pwsh
+        run: |
+          dotnet build test/Agentic.Tooling.Docfx.Tests --configuration Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh test/Agentic.Tooling.Docfx.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+          exit $LASTEXITCODE
+
+      - name: Install Anthropic skill-creator eval assets
+        if: matrix.name == 'tooling'
+        shell: pwsh
+        run: |
+          $sourceRoot = Join-Path $env:RUNNER_TEMP 'anthropic-skills'
+          $skillCreatorCommit = '0a64e398ec6bb34a494f0c347e8ccae53a862f8e'
+          git init $sourceRoot
+          git -C $sourceRoot remote add origin https://github.com/anthropics/skills.git
+          git -C $sourceRoot fetch --depth 1 origin $skillCreatorCommit
+          git -C $sourceRoot checkout --detach FETCH_HEAD
+
+          $skillCreatorPath = Join-Path $sourceRoot 'skills/skill-creator'
+          $graderPath = Join-Path $skillCreatorPath 'agents/grader.md'
+          if (-not (Test-Path -LiteralPath $graderPath)) {
+            throw "Anthropic skill-creator eval assets were not found at '$skillCreatorPath'."
+          }
+
+          "SKILL_CREATOR_PATH=$skillCreatorPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8
+
+      - name: Run validator
+        env:
+          VALIDATION_NAME: ${{ matrix.name }}
+        run: dotnet run --project tooling/Agentic.Tooling --configuration Release -- run-ci-suite --repository-root . --name "$VALIDATION_NAME"
+
+  validate-windows:
+    name: Validate (windows-process-ownership)
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install .NET LTS and STS SDKs
+        uses: codebeltnet/install-dotnet@v3
+        with:
+          versionPrecision: 'patch'
+
+      - name: Verify .NET SDK selection
+        shell: pwsh
+        run: |
+          dotnet --list-sdks
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet --version
+
+      - name: Run Windows process ownership, host environment integrity, dnx package and contributor package regression tests
+        shell: pwsh
+        run: |
+          # The package these tests run carries the intended release version, as a release would.
+          $version = dotnet run --project tooling/Agentic.Tooling --configuration Release -- cli-version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Location test
+          dotnet test --project Agentic.Tooling.Tests --configuration Release "-p:MinVerVersionOverride=$version" -- --filter-class Agentic.Tooling.Tests.ContributorPackageTest --filter-class Agentic.Tooling.Tests.Evals.RunnerProcessOwnershipTest --filter-class Agentic.Tooling.Tests.Evals.RunnerChildProcessTest --filter-class Agentic.Tooling.Tests.Evals.RunnerObservabilityTest --filter-class Agentic.Tooling.Tests.Evals.CodexRunnerPathsTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentOverrideTest --filter-class Agentic.Tooling.Tests.WindowsOwnedProcessTest --filter-class Agentic.Tooling.Tests.HostEnvironmentIntegrityTest --filter-class Agentic.Tooling.Tests.AgenticCliPackageTest --progress off
+
+  validate-arm64:
+    name: Validate (linux-arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install .NET LTS and STS SDKs
+        uses: codebeltnet/install-dotnet@v3
+        with:
+          versionPrecision: 'patch'
+
+      - name: Verify the .NET tooling on ARM64
+        working-directory: test
+        run: dotnet test --project Agentic.Tooling.Tests --configuration Release -- --filter-class Agentic.Tooling.Tests.FileBasedAppBuildTest --progress off
+
+  # The contributor lifecycle a maintainer follows: enroll a local feed, let the package-aware sync pack the intended
+  # version (unpublished or not) and install the skills, then run the installed skills from another repository.
+  contributor-package:
+    name: Validate the contributor package lifecycle (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, windows-latest]
+    env:
+      NUGET_PACKAGES: ${{ github.workspace }}/../agentic-nuget-packages
+    steps:
+      - name: Checkout
+        uses: codebeltnet/git-checkout@v1
+
+      - name: Install .NET LTS and STS SDKs
+        uses: codebeltnet/install-dotnet@v3
+        with:
+          versionPrecision: 'patch'
+
+      - name: Enroll a local feed and sync the skills
+        shell: pwsh
+        run: |
+          $feed = Join-Path $env:RUNNER_TEMP 'agentic-local-feed'
+          New-Item -ItemType Directory -Force -Path $feed, (Join-Path $HOME '.claude') | Out-Null
+          Push-Location $env:RUNNER_TEMP
+          dotnet nuget add source $feed --name codebelt-agentic-local
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          dotnet run --project tooling/Agentic.Tooling --configuration Release -- sync-skill-install --feed $feed
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $again = dotnet run --project tooling/Agentic.Tooling --configuration Release --no-build -- sync-skill-install --feed $feed 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $again -notmatch 'nothing to rebuild|official package runs') { throw "A second sync of unchanged sources must reuse the package:`n$again" }
+
+      - name: Run the installed skills from another repository
+        shell: pwsh
+        run: |
+          $version = dotnet run --project tooling/Agentic.Tooling --configuration Release --no-build -- cli-version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $skill = Get-Content (Join-Path $HOME '.claude/skills/git-visual-commits/SKILL.md') -Raw
+          $command = 'dnx Codebelt.Agentic.Cli --yes -- validate-commit subject'
+          if (-not $skill.Contains($command)) { throw "The installed git-visual-commits skill does not document '$command'." }
+          $consumer = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'consumer')
+          Set-Location $consumer
+          git init --quiet
+          git -c user.name=ci -c user.email=ci@example.invalid commit --quiet --allow-empty -m '✨ add a feature'
+          function Invoke-Checked([string[]] $arguments) {
+            $output = & $arguments[0] $arguments[1..($arguments.Length - 1)]
+            if ($LASTEXITCODE -ne 0) { throw "$($arguments -join ' ') exited $LASTEXITCODE" }
+            $output
+          }
+          $built = Invoke-Checked @('dnx', 'Codebelt.Agentic.Cli', '--yes', '--', '--version')
+          if ("$built".Trim() -notmatch "^$([regex]::Escape($version))(\+local\.[0-9a-f]{12})?$") { throw "dnx ran '$built', not the local or official build of $version." }
+          Invoke-Checked @('dnx', 'Codebelt.Agentic.Cli', '--yes', '--', 'validate-commit', 'subject', '--subject', '✨ add a feature') | Out-Null
+          Invoke-Checked @('dnx', 'Codebelt.Agentic.Cli', '--yes', '--', 'validate-commit', 'trailers', '--commit', 'HEAD') | Out-Null
+          # A repository pinned to .NET 10: dotnet dnx follows global.json, and the .NET 10 SDK resolves through the enrolled feed.
+          Set-Content global.json '{ "sdk": { "version": "10.0.100", "rollForward": "latestFeature" } }'
+          $sdk10 = Invoke-Checked @('dotnet', 'dnx', 'Codebelt.Agentic.Cli', '--yes', '--', '--version')
+          if ("$sdk10".Trim() -ne "$built".Trim()) { throw "dotnet dnx on .NET 10 ran '$sdk10', not '$built'." }
+          "Installed skills run $built through versionless dnx and through dotnet dnx on .NET 10."
+
+  quality-gate:
+    if: always()
+    needs: [validate, validate-windows, validate-arm64, contributor-package]
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Require all validation suites
+        run: |
+          test "${{ needs.validate.result }}" = success
+          test "${{ needs.validate-windows.result }}" = success
+          test "${{ needs.validate-arm64.result }}" = success
+          test "${{ needs.contributor-package.result }}" = success

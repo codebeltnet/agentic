@@ -355,6 +355,15 @@ internal static class DocfxBehavioralLedger
 
             foreach (var inv in inventory)
             {
+                if (inv.ExecutionTopology == "invalid-source-context")
+                {
+                    // The fast gate reports SAMPLE_CONTEXT_INVALID. No ledger disposition can certify this display.
+                    examplesUnreviewed++;
+                    behavioralEvidenceMissing++;
+                    Track(inv, BehavioralState.Unreviewed, "Repair the invalid source binding before reviewing behavior.");
+                    continue;
+                }
+
                 if (duplicateIds.Contains(inv.ExampleId))
                 {
                     examplesUnreviewed++;
