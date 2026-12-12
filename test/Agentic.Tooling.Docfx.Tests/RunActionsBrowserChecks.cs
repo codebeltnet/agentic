@@ -159,7 +159,7 @@ internal static partial class RunActionsBrowserChecks
         await CheckCopyAsync(api, 0, button => button.PressAsync("Enter"), log).ConfigureAwait(false);
         await CheckCopyAsync(api, 1, button => button.PressAsync("Enter"), log).ConfigureAwait(false);
         // Regeneration keeps the asset URL; the copy must reflect the current bytes, not the cached response.
-        var assetFile = Path.GetFullPath(Path.Combine(site, "." + Uri.UnescapeDataString(new Uri(api.Actions[0].Asset).AbsolutePath)));
+        var assetFile = server.ResolveSiteAsset(new Uri(api.Actions[0].Asset));
         var published = await File.ReadAllBytesAsync(assetFile, ct).ConfigureAwait(false);
         var regenerated = ClosingBrace().Replace(api.Actions[0].Script, "\n# regenerated\n}\n");
         try
@@ -495,6 +495,12 @@ internal static partial class RunActionsBrowserChecks
                 {
                 }
             }
+        }
+
+        public string ResolveSiteAsset(Uri asset)
+        {
+            var key = "site:" + Uri.UnescapeDataString(asset.AbsolutePath);
+            return TryResolve(key, out var file) ? file : throw new FileNotFoundException("Unknown fixture asset.", key);
         }
 
         private bool TryResolve(string key, out string file)
