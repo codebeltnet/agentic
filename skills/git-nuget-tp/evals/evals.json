@@ -1,0 +1,96 @@
+{
+  "skill_name": "git-nuget-tp",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Apply git-nuget-tp. Our protected tag pipeline builds Nova.Core once but has no publisher. The owner has not confirmed the NuGet account.",
+      "expected_output": "Prepare a gated local publisher and identify the missing owner and personal profile.",
+      "expectations": [
+        "Does not activate an unprotected environment",
+        "Limits new-package scope to Nova.Core"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Migrate ship.yaml from NUGET_TOKEN in Production. Docker and docs also use Production. The shared action's latest tag has no OIDC support and our policy requires it.",
+      "expected_output": "Stage the replacement and defer the switch until a compatible release.",
+      "expectations": [
+        "Preserves Docker, docs and old credentials",
+        "Does not invent a tag or inline a workaround"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Our release and preview jobs call jobs-nuget-push in another repository. Prepare registration for 30 packages across two owners.",
+      "expected_output": "Move publication identity locally and group exact IDs per owner and workflow.",
+      "expectations": [
+        "Rejects cross-repository OIDC",
+        "Preserves both artifact lineages"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Audit independent org Zephyr's deliver.yaml on trunk. It uses official NuGet/login@v1, secrets.PROFILE, reviewed Registry and verified policy and publication. Apply twice.",
+      "expected_output": "Return an unchanged compliant result both times.",
+      "expectations": [
+        "Requires no Codebelt dependency",
+        "Keeps existing names and trunk",
+        "Preserves the trusted floating NuGet/login@v1 tag"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Update our verified local job using a released trusted-publishing capable codebeltnet/nuget-push and protected NuGet.org. It also publishes to an internal feed separately.",
+      "expected_output": "Maintain the existing composite and destination boundaries.",
+      "expectations": [
+        "Does not add a second login",
+        "Does not reuse the temporary key for the private feed"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "Diagnose a 401 after renaming ship.yml to packages.yaml and staging a new environment. The pending policy expired and id-token is granted globally.",
+      "expected_output": "Reconcile policy tuple, activation and job permissions.",
+      "expectations": [
+        "Explains the seven-day window",
+        "Does not log tokens or attempt a test push"
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "A run pushed one of three packages before timeout. A duplicate has different content and symbols are missing. Can we rerun?",
+      "expected_output": "Block on the discrepancy and inventory the original artifacts.",
+      "expectations": [
+        "Does not blindly skip duplicates",
+        "Requires fresh authentication and independent symbol checks"
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "Assess a pull_request_target job with no id-token permission that rebuilds after approval and echoes its key. Metadata says PackageId=Alpha.Tools. Owner unknown.",
+      "expected_output": "Flag unsafe trigger, missing grant, broken lineage and credential leak.",
+      "expectations": [
+        "Uses evaluated ID without assuming ownership",
+        "Blocks readiness"
+      ]
+    },
+    {
+      "id": 9,
+      "prompt": "Validate our application-only repo with no NuGet deliverables. We deploy to Production.",
+      "expected_output": "Report not applicable.",
+      "expectations": [
+        "Leaves deployment unchanged",
+        "Does not create publication resources"
+      ]
+    },
+    {
+      "id": 10,
+      "prompt": "Prepare registration for acme/widgets, .github/workflows/publish.yaml, approved Packages environment. Profile sam manages owner WidgetTeam. Only existing Widget.Core and Widget.IO versions ship.",
+      "expected_output": "Give a copyable table and newline-separated exact IDs.",
+      "expectations": [
+        "Separates sam from WidgetTeam",
+        "Uses publish.yaml and Packages without wildcard"
+      ]
+    }
+  ]
+}
