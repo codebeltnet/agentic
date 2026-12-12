@@ -15,6 +15,7 @@ The tool targets .NET 10 and rolls forward to newer major runtimes, so it also r
 
 | Capability | Used by |
 | --- | --- |
+| `skill-evaluations` | Discover, prepare and run paired skill evaluations with Claude Code, Codex or OpenCode. Reports require Python 3. |
 | `validate-commit` | git-visual-commits: commit subject and trailer validation |
 | `git-remote-pr` | git-remote-pr: evidence, plan and approved execution of a pull request |
 | `resolve-release-scope`, `resolve-release-entity` | git-keep-a-changelog: release scope and release entity resolution |
