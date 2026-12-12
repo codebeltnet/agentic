@@ -59,6 +59,8 @@ internal static partial class SkillContractsValidation
             () => ValidateGitKeepAChangelogAsync(source, cancellationToken)).ConfigureAwait(false);
         await checkAsync("Git summary skills reduce ranges to surviving final-state outcomes before using history",
             () => ValidateGitSummarySkillsAsync(source, cancellationToken)).ConfigureAwait(false);
+        await checkAsync("Git remote protect skill keeps distinct lifecycle commands, safety invariants, and README catalog entry",
+            () => ValidateGitRemoteProtectAsync(source, cancellationToken)).ConfigureAwait(false);
     }
 
     internal static async Task ValidateGitVisualCommitsLocksAsync(RepoSourceReader source, CancellationToken cancellationToken)
@@ -1283,6 +1285,38 @@ internal static partial class SkillContractsValidation
     }
 
     /// <summary>Runs a revision's regression driver against the <c>Codebelt.Agentic.Cli</c> built from that same revision.</summary>
+    private static async Task ValidateGitRemoteProtectAsync(RepoSourceReader source, CancellationToken cancellationToken)
+    {
+        const string cli = AgenticCliVersion.CommandPrefix;
+        const string root = "skills/git-remote-protect";
+        var skill = await source.ReadTextAsync($"{root}/SKILL.md", cancellationToken).ConfigureAwait(false);
+        var policyRef = await source.ReadTextAsync($"{root}/references/github-policy-model.md", cancellationToken).ConfigureAwait(false);
+        var recoveryRef = await source.ReadTextAsync($"{root}/references/recovery-and-export.md", cancellationToken).ConfigureAwait(false);
+        var readme = await source.ReadTextAsync("README.md", cancellationToken).ConfigureAwait(false);
+
+        foreach (var verb in new[] { "discover", "assess", "plan", "apply", "verify", "export" })
+        {
+            RepoSourceReader.RequireContains("git-remote-protect/SKILL.md", skill, $"{cli} git-remote-protect {verb}");
+        }
+
+        foreach (var needle in new[]
+        {
+            "Default read-only",
+            "approve APR-...",
+            "Tag immutability separation",
+            "Never silently weaken",
+            "[github-policy-model.md](references/github-policy-model.md)",
+            "[recovery-and-export.md](references/recovery-and-export.md)",
+        })
+        {
+            RepoSourceReader.RequireContains("git-remote-protect/SKILL.md", skill, needle);
+        }
+
+        RepoSourceReader.RequireContains("git-remote-protect/references/github-policy-model.md", policyRef, "integration_id: 15368");
+        RepoSourceReader.RequireContains("git-remote-protect/references/recovery-and-export.md", recoveryRef, "pre-apply-export.json");
+        RepoSourceReader.RequireContains("README.md", readme, "| [git-remote-protect](skills/git-remote-protect/SKILL.md) |");
+    }
+
     private static async Task RunRefCliTestsAsync(
         RepoSourceReader source, string tempPrefix, string testRelativePath, string failurePrefix, TextWriter diagnostics, CancellationToken cancellationToken)
     {
