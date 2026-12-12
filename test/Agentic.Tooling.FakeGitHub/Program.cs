@@ -68,6 +68,8 @@ async Task<string> ApiAsync(string endpoint)
             return fork.ToJsonString();
         case "repos/acme/widget/assignees/reviewer":
             return Has("no-assignee") ? throw new InvalidOperationException("not assignable") : string.Empty;
+        default:
+            break; // Match parameterized endpoints below.
     }
 
     if (endpoint.StartsWith("repos/acme/widget/pulls?", StringComparison.Ordinal))
@@ -87,18 +89,18 @@ async Task<string> ApiAsync(string endpoint)
         return new JsonArray(new JsonArray(open)).ToJsonString();
     }
 
-    if (Regex.IsMatch(endpoint, @"^repos/acme/widget/pulls/\d+/files\?"))
+    if (Regex.IsMatch(endpoint, @"^repos/acme/widget/pulls/\d+/files\?", RegexOptions.None, TimeSpan.FromSeconds(2)))
     {
         return await FilesAsync();
     }
 
     var pr = Read()!;
-    if (Regex.IsMatch(endpoint, @"^repos/acme/widget/issues/\d+$"))
+    if (Regex.IsMatch(endpoint, @"^repos/acme/widget/issues/\d+$", RegexOptions.None, TimeSpan.FromSeconds(2)))
     {
         return new JsonObject { ["assignees"] = pr["assignees"]!.DeepClone() }.ToJsonString();
     }
 
-    if (!Regex.IsMatch(endpoint, @"^repos/acme/widget/pulls/\d+$"))
+    if (!Regex.IsMatch(endpoint, @"^repos/acme/widget/pulls/\d+$", RegexOptions.None, TimeSpan.FromSeconds(2)))
     {
         throw new InvalidOperationException($"Unexpected API endpoint: {endpoint}");
     }

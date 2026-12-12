@@ -120,7 +120,7 @@ internal static class Program
         record["stdin_exact"] = stdinHash == expected;
         record["stdin_expected_sha256"] = expected;
         record["stdin_utf8_round_trip"] = stdinHash == expected;
-        record["candidate_canary_in_stdin"] = Regex.IsMatch(Utf8.GetString(stdin), AnyCanary);
+        record["candidate_canary_in_stdin"] = Regex.IsMatch(Utf8.GetString(stdin), AnyCanary, RegexOptions.None, TimeSpan.FromSeconds(2));
         // What a tool the harness launches would inherit: this process's own environment.
         record["worker_provider_visible"] = !string.IsNullOrWhiteSpace(Env("OPENAI_API_KEY"));
         record["worker_auth_file_visible"] = _home.Length > 0 && File.Exists(Path.Combine(_home, ".codex", "auth.json"));

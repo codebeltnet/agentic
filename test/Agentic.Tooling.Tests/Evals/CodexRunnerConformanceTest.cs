@@ -400,7 +400,7 @@ public sealed class CodexRunnerConformanceTest(RunnerToolsFixture tools, ITestOu
         // The strong-name override eval names one relative destination; independently allocated projections keep it arm-local.
         var evals = EvalPaths.ReadJsonNode(Skills.SkillScript.Path("skills/dotnet-strong-name-signing/evals/evals.json"));
         var request = Text(Items(evals["evals"]).Single(e => EvalPaths.ReadInt(e!["id"]) == 2)!["prompt"]);
-        var directory = System.Text.RegularExpressions.Regex.Match(request, @"in the relative directory (?<directory>[^ ]+) under this repository\.$");
+        var directory = System.Text.RegularExpressions.Regex.Match(request, @"in the relative directory (?<directory>[^ ]+) under this repository\.$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(2));
         Assert.True(directory.Success, "the strong-name eval keeps an explicit relative directory override");
         var overridePath = Path.Combine(directory.Groups["directory"].Value, "signing-key.snk");
         Assert.False(Path.IsPathRooted(overridePath));

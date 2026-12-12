@@ -96,7 +96,7 @@ public sealed partial class EvalFinalizationCliTest(ITestOutputHelper output) : 
         Assert.Equal(string.Empty, stdout.ToString().Trim());
         Assert.Matches(@"(?m)^\[START\] eval-runner finalize \|", log);
         Assert.Contains("[COMPLETE] Grading application", log, StringComparison.Ordinal);
-        Assert.Single(Regex.Matches(log, @"(?m)^\[(COMPLETE|FAILED|CANCELLED)\] eval-runner finalize "));
+        Assert.Single(Regex.Matches(log, @"(?m)^\[(COMPLETE|FAILED|CANCELLED)\] eval-runner finalize ", RegexOptions.None, TimeSpan.FromSeconds(2)));
         Assert.Matches(@"(?m)^\[FAILED\] eval-runner finalize \|", log);
         Assert.StartsWith(Path.Combine(package.Iteration, "progress"), SnapshotPath(log), StringComparison.Ordinal);
         Assert.Equal("failed", PackageIntegrity.JsonText(EvalPaths.ReadJsonNode(SnapshotPath(log))["state"]));

@@ -150,7 +150,7 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
 
     private static string Job(string name, string? workflow = null)
     {
-        var match = Regex.Match(workflow ?? Workflow, $@"(?ms)^  {Regex.Escape(name)}:\s*$(?<body>.*?)(?=^  [\w-]+:\s*$|\z)");
+        var match = Regex.Match(workflow ?? Workflow, $@"(?ms)^  {Regex.Escape(name)}:\s*$(?<body>.*?)(?=^  [\w-]+:\s*$|\z)", RegexOptions.None, TimeSpan.FromSeconds(2));
         Assert.True(match.Success, $"the workflow defines the job '{name}'");
         return match.Groups["body"].Value;
     }

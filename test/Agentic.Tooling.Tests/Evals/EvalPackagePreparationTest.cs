@@ -761,7 +761,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         {
             // This eval writes concurrently; its identical logical destination must resolve separately in each arm.
             var request = Text(metadata["prompt"]);
-            var match = Regex.Match(request, "^Create a 4096-bit strong name key called signing-key in the relative directory (?<directory>[^ ]+) under this repository\\.$");
+            var match = Regex.Match(request, "^Create a 4096-bit strong name key called signing-key in the relative directory (?<directory>[^ ]+) under this repository\\.$", RegexOptions.None, TimeSpan.FromSeconds(2));
             Assert.True(match.Success, request);
             var destination = Path.Combine(match.Groups["directory"].Value, "signing-key.snk");
             Assert.False(Path.IsPathRooted(destination));

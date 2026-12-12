@@ -240,7 +240,7 @@ public sealed class QualityConfigAndSkipAllowlistTest(ITestOutputHelper output) 
             newSkip.Write(".docfx/api/namespaces/Acme.Utility.md", nsPage);
             // The raw literals carry the checkout's line endings (CRLF where Git converts on checkout), so the marker line is
             // removed whatever its ending, and the baseline is checked to have lost it.
-            var unmarkedFence = Regex.Replace(skipFence, @"^// dotnet-docfx-digest:skip-compile - [^\r\n]*\r?\n", string.Empty, RegexOptions.Multiline);
+            var unmarkedFence = Regex.Replace(skipFence, @"^// dotnet-docfx-digest:skip-compile - [^\r\n]*\r?\n", string.Empty, RegexOptions.Multiline, TimeSpan.FromSeconds(2));
             Assert.DoesNotContain("dotnet-docfx-digest:skip-compile", unmarkedFence, StringComparison.Ordinal);
             newSkip.Write(".docfx/api/types/Acme.Utility.Tool.md", typeHeader + "\n" + unmarkedFence);
             await DocfxEnvironment.InitGitRepoAsync(newSkip.Path, ct);
