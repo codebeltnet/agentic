@@ -491,7 +491,7 @@ internal static class Commands
     private static string Expand(string value, Dictionary<string, string> map, int depth = 0)
     {
         if (string.IsNullOrWhiteSpace(value) || depth >= 10) return value;
-        var expanded = Regex.Replace(value, @"\$\(([A-Za-z0-9_]+)\)", match => map.TryGetValue(match.Groups[1].Value, out var known) ? known : match.Value);
+        var expanded = Regex.Replace(value, @"\$\(([A-Za-z0-9_]+)\)", match => map.TryGetValue(match.Groups[1].Value, out var known) ? known : match.Value, RegexOptions.None, TimeSpan.FromSeconds(2));
         return expanded != value && expanded.Contains("$(") ? Expand(expanded, map, depth + 1) : expanded;
     }
 
@@ -621,16 +621,16 @@ internal static class Commands
     internal static string? UpdateDeclaration(string text, string element, string id, string? condition, string from, string to)
     {
         const RegexOptions ci = RegexOptions.IgnoreCase;
-        var lines = Regex.Split(text, "\r\n|\n|\r");
-        var open = new Regex("<" + Regex.Escape(element) + @"\b", ci);
-        var close = new Regex("</" + Regex.Escape(element) + @"\s*>", ci);
-        var conditionAttribute = new Regex(@"Condition\s*=\s*(['""])(.*?)\1");
+        var lines = Regex.Split(text, "\r\n|\n|\r", RegexOptions.None, TimeSpan.FromSeconds(2));
+        var open = new Regex("<" + Regex.Escape(element) + @"\b", ci, TimeSpan.FromSeconds(2));
+        var close = new Regex("</" + Regex.Escape(element) + @"\s*>", ci, TimeSpan.FromSeconds(2));
+        var conditionAttribute = new Regex(@"Condition\s*=\s*(['""])(.*?)\1", RegexOptions.None, TimeSpan.FromSeconds(2));
         string? groupCondition = null;
 
         for (var index = 0; index < lines.Length; index++)
         {
             var line = lines[index];
-            if (Regex.IsMatch(line, @"<ItemGroup\b", ci))
+            if (Regex.IsMatch(line, @"<ItemGroup\b", ci, TimeSpan.FromSeconds(2)))
             {
                 var (tag, tagEnd) = Tag(index);
                 var match = conditionAttribute.Match(tag);
@@ -641,14 +641,14 @@ internal static class Commands
                     line = lines[index];
                 }
             }
-            if (Regex.IsMatch(line, @"</ItemGroup\s*>", ci)) groupCondition = null;
+            if (Regex.IsMatch(line, @"</ItemGroup\s*>", ci, TimeSpan.FromSeconds(2))) groupCondition = null;
             if (!open.IsMatch(line)) continue;
 
             var blockStart = index;
             var (tagText, end) = Tag(index);
             var blockEnd = end;
             var block = lines[blockStart..(blockEnd + 1)].ToList();
-            if (!Regex.IsMatch(tagText, @"/\s*>"))
+            if (!Regex.IsMatch(tagText, @"/\s*>", RegexOptions.None, TimeSpan.FromSeconds(2)))
             {
                 var greater = tagText.IndexOf('>');
                 var afterStart = greater >= 0 && greater + 1 < tagText.Length ? tagText[(greater + 1)..] : string.Empty;
@@ -664,7 +664,7 @@ internal static class Commands
                             closed = true;
                             break;
                         }
-                        if (Regex.IsMatch(lines[next], @"<ItemGroup\b", ci) || open.IsMatch(lines[next])) break;
+                        if (Regex.IsMatch(lines[next], @"<ItemGroup\b", ci, TimeSpan.FromSeconds(2)) || open.IsMatch(lines[next])) break;
                     }
                     if (!closed)
                     {
@@ -675,7 +675,7 @@ internal static class Commands
             }
 
             var blockText = string.Join('\n', block);
-            if (!Regex.IsMatch(blockText, @"Include\s*=\s*(['""])" + Regex.Escape(id) + @"\1"))
+            if (!Regex.IsMatch(blockText, @"Include\s*=\s*(['""])" + Regex.Escape(id) + @"\1", RegexOptions.None, TimeSpan.FromSeconds(2)))
             {
                 index = blockEnd;
                 continue;
@@ -692,17 +692,16 @@ internal static class Commands
                 index = blockEnd;
                 continue;
             }
-            return string.Join('\n', [.. lines[..blockStart], .. Regex.Split(updated, "\r\n|\n|\r"), .. lines[(blockEnd + 1)..]]);
+            return string.Join('\n', [.. lines[..blockStart], .. Regex.Split(updated, "\r\n|\n|\r", RegexOptions.None, TimeSpan.FromSeconds(2)), .. lines[(blockEnd + 1)..]]);
         }
         return null;
 
         // A start tag can span several lines; it ends at the first line holding '>'.
         (string Tag, int End) Tag(int start)
         {
-            var tag = lines[start];
             var end = start;
-            while (!tag.Contains('>') && end + 1 < lines.Length) tag += "\n" + lines[++end];
-            return (tag, end);
+            while (end + 1 < lines.Length && !lines[end].Contains('>')) end++;
+            return (string.Join('\n', lines, start, end - start + 1), end);
         }
 
         static string? Decode(string? value) => string.IsNullOrEmpty(value) ? value : WebUtility.HtmlDecode(value);
@@ -713,12 +712,12 @@ internal static class Commands
         var escaped = Regex.Escape(from);
         foreach (var name in new[] { "Version", "VersionOverride" })
         {
-            var match = Regex.Match(block, "(" + name + @"\s*=\s*)(['""])" + escaped + @"\2");
+            var match = Regex.Match(block, "(" + name + @"\s*=\s*)(['""])" + escaped + @"\2", RegexOptions.None, TimeSpan.FromSeconds(2));
             if (match.Success) return Splice(match.Index + match.Groups[1].Length + match.Groups[2].Length);
         }
         foreach (var name in new[] { "Version", "VersionOverride" })
         {
-            var match = Regex.Match(block, "(<" + name + @"\s*>\s*)" + escaped + @"(\s*</" + name + @"\s*>)");
+            var match = Regex.Match(block, "(<" + name + @"\s*>\s*)" + escaped + @"(\s*</" + name + @"\s*>)", RegexOptions.None, TimeSpan.FromSeconds(2));
             if (match.Success) return Splice(match.Index + match.Groups[1].Length);
         }
         return null;

@@ -109,7 +109,7 @@ internal static class MigrationVerification
                         if (targetProp.Value.ValueKind != JsonValueKind.Object) continue;
                         foreach (var libProp in targetProp.Value.EnumerateObject())
                         {
-                            var m = Regex.Match(libProp.Name, @"^Codebelt\.Extensions\.Xunit(?:\.App)?/(?<version>.+)$");
+                            var m = Regex.Match(libProp.Name, @"^Codebelt\.Extensions\.Xunit(?:\.App)?/(?<version>.+)$", RegexOptions.None, TimeSpan.FromSeconds(2));
                             if (!m.Success) continue;
                             if (!libProp.Value.TryGetProperty("dependencies", out var deps) || deps.ValueKind != JsonValueKind.Object) continue;
                             foreach (var dep in deps.EnumerateObject())
@@ -189,8 +189,9 @@ internal static class MigrationVerification
                     }
                 }
             }
-            catch
+            catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception)
             {
+                System.Diagnostics.Debug.WriteLine(ex.Message);
             }
 
             if (changed.Count > 0)

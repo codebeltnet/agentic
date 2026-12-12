@@ -88,8 +88,8 @@ internal sealed class Evidence(string repository, string? previous, string curre
 /// <summary>Release evidence collection and release-note source verification. Process and network access happen only through the delegates.</summary>
 internal static class ReleaseEvidence
 {
-    private static readonly Regex SupportedAlertStart = new(@"^> \[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\z", RegexOptions.CultureInvariant);
-    private static readonly Regex AnyAlertMarker = new(@"^> \[!([A-Z]+)\]", RegexOptions.CultureInvariant);
+    private static readonly Regex SupportedAlertStart = new(@"^> \[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\z", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+    private static readonly Regex AnyAlertMarker = new(@"^> \[!([A-Z]+)\]", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
     /// <summary>Called before each read, with the work that is about to happen. Used for progress output.</summary>
     public static Action<string>? Step { get; set; }
@@ -97,7 +97,7 @@ internal static class ReleaseEvidence
     public static async Task<Evidence> CollectAsync(string repository, string? previous, string current, GitHubPages api, CommitAuthors authorApi,
         JsonNode? generatedNotes = null, bool identifyNew = true, bool historyOnly = false, Action<IEnumerable<Ahead>>? prefetch = null)
     {
-        if (!Regex.IsMatch(repository, @"^[\w.-]+/[\w.-]+\z")) throw new EvidenceException("Repository must be owner/repo");
+        if (!Regex.IsMatch(repository, @"^[\w.-]+/[\w.-]+\z", RegexOptions.None, TimeSpan.FromSeconds(2))) throw new EvidenceException("Repository must be owner/repo");
         var root = $"repos/{repository}";
         var evidence = new Evidence(repository, previous, current);
         if (historyOnly)
@@ -125,7 +125,7 @@ internal static class ReleaseEvidence
         {
             foreach (var commit in commits)
             {
-                if (!Regex.IsMatch(Str(Field(Field(commit, "commit"), "message")), "^Co-authored-by:", RegexOptions.IgnoreCase | RegexOptions.Multiline)) continue;
+                if (!Regex.IsMatch(Str(Field(Field(commit, "commit"), "message")), "^Co-authored-by:", RegexOptions.IgnoreCase | RegexOptions.Multiline, TimeSpan.FromSeconds(2))) continue;
                 var sha = Str(Field(commit, "sha"));
                 if (!authorCache.ContainsKey(sha))
                 {
@@ -612,7 +612,7 @@ internal static class ReleaseEvidence
                 errors.Add("Release-highlight bullets must use a bold lead-in followed by natural sentence prose");
                 break;
             }
-            if (!Regex.IsMatch(match.Groups[1].Value, @"[\w`]"))
+            if (!Regex.IsMatch(match.Groups[1].Value, @"[\w`]", RegexOptions.None, TimeSpan.FromSeconds(2)))
             {
                 errors.Add("Release-highlight bullets must include explanatory prose after the bold lead-in");
                 break;
@@ -680,7 +680,7 @@ internal static class ReleaseEvidence
         {
             JsonValueKind.False => false,
             JsonValueKind.String => value.GetValue<string>().Length > 0,
-            JsonValueKind.Number => value.GetValue<double>() != 0,
+            JsonValueKind.Number => !value.GetValue<double>().Equals(0d),
             _ => true,
         },
         _ => true,

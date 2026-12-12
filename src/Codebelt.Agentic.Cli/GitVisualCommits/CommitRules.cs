@@ -28,7 +28,7 @@ internal static class CommitRules
 
         string? emoji = null;
         string? description = null;
-        var match = Regex.Match(subject, @"^(?<emoji>\S+)(?<separator>\s+)(?<remainder>.*)$");
+        var match = Regex.Match(subject, @"^(?<emoji>\S+)(?<separator>\s+)(?<remainder>.*)$", RegexOptions.None, TimeSpan.FromSeconds(2));
         if (!match.Success)
         {
             errors.Add("Subject must use the exact form <emoji><one ASCII space><description>.");
@@ -47,18 +47,18 @@ internal static class CommitRules
                 if (emojiRanges.Any(range => rune.Value >= range[0] && rune.Value <= range[1])) hasEmojiBase = true;
             }
 
-            var single = new StringInfo(emoji).LengthInTextElements == 1 && (hasEmojiBase || Regex.IsMatch(emoji, "^[0-9#*]️?⃣$"));
+            var single = new StringInfo(emoji).LengthInTextElements == 1 && (hasEmojiBase || Regex.IsMatch(emoji, "^[0-9#*]️?⃣$", RegexOptions.None, TimeSpan.FromSeconds(2)));
             if (!single) errors.Add("Subject must begin with one Unicode emoji sequence, not text, a shortcode, an ordinary symbol, or multiple emoji.");
             if (match.Groups["separator"].Value != " ") errors.Add("Use exactly one ASCII space between the emoji and the following text.");
 
             if (!prefixRequired)
             {
                 description = remainder;
-                if (Regex.IsMatch(remainder, @"^[a-z]+:\s")) errors.Add("A conventional prefix is forbidden unless the user explicitly requested combo mode.");
+                if (Regex.IsMatch(remainder, @"^[a-z]+:\s", RegexOptions.None, TimeSpan.FromSeconds(2))) errors.Add("A conventional prefix is forbidden unless the user explicitly requested combo mode.");
             }
             else
             {
-                var prefixed = Regex.Match(remainder, "^(?<prefix>[a-z]+): (?<description>.+)$");
+                var prefixed = Regex.Match(remainder, "^(?<prefix>[a-z]+): (?<description>.+)$", RegexOptions.None, TimeSpan.FromSeconds(2));
                 if (!prefixed.Success)
                 {
                     errors.Add("Combo mode requires <emoji><space><allowed-lowercase-prefix>:<space><description>.");
@@ -78,7 +78,7 @@ internal static class CommitRules
         if (description is not null)
         {
             if (string.IsNullOrWhiteSpace(description)) errors.Add("Description is required.");
-            else if (!Regex.IsMatch(description, @"^\p{Ll}")) errors.Add("Description must begin with a lowercase letter.");
+            else if (!Regex.IsMatch(description, @"^\p{Ll}", RegexOptions.None, TimeSpan.FromSeconds(2))) errors.Add("Description must begin with a lowercase letter.");
         }
 
         var result = new JsonObject
@@ -105,7 +105,7 @@ internal static class CommitRules
 
     /// <summary>Every line that starts a Co-authored-by trailer, trimmed.</summary>
     public static List<string> GetTrailerLines(string message) =>
-        Regex.Split(message, "\r?\n").Where(line => Regex.IsMatch(line, @"^\s*Co-authored-by\s*:", RegexOptions.IgnoreCase)).Select(line => line.Trim()).ToList();
+        Regex.Split(message, "\r?\n", RegexOptions.None, TimeSpan.FromSeconds(2)).Where(line => Regex.IsMatch(line, @"^\s*Co-authored-by\s*:", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2))).Select(line => line.Trim()).ToList();
 
     /// <summary>
     /// Verifies trailers against GitHub through <paramref name="lookup"/>, which returns the parsed <c>gh api</c> response
@@ -166,7 +166,7 @@ internal static class CommitRules
     private static async Task<string?> VerifyOneAsync(string line, string email, Func<string, Task<JsonNode?>> lookup, JsonArray verified)
     {
         JsonNode? account;
-        var noreply = Regex.Match(email, @"^(?:(?<id>\d+)\+)?(?<login>[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)@users\.noreply\.github\.com$", RegexOptions.IgnoreCase);
+        var noreply = Regex.Match(email, @"^(?:(?<id>\d+)\+)?(?<login>[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)@users\.noreply\.github\.com$", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
         if (noreply.Success)
         {
             var id = noreply.Groups["id"].Value;

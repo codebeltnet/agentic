@@ -269,22 +269,22 @@ internal static class TestInspection
             || packageIds.Contains("Microsoft.AspNetCore.Mvc.Testing")
             || packageIds.Contains("Microsoft.AspNetCore.TestHost")
             || packageIds.Contains("Codebelt.Extensions.Xunit.Hosting.AspNetCore")
-            || Regex.IsMatch(combinedSource, @"\b(WebApplicationTestFactory|WebApplicationTest<|TestServer)\b")
+            || Regex.IsMatch(combinedSource, @"\b(WebApplicationTestFactory|WebApplicationTest<|TestServer)\b", RegexOptions.None, TimeSpan.FromSeconds(2))
             || referencedHosts.Any(h => h.WebHost);
 
         var isApplication = !isWeb && (
-            Regex.IsMatch(combinedSource, @"\b(ApplicationTestFactory|ApplicationTest<|ManagedApplicationFixture|BlockingManagedApplicationFixture)\b")
+            Regex.IsMatch(combinedSource, @"\b(ApplicationTestFactory|ApplicationTest<|ManagedApplicationFixture|BlockingManagedApplicationFixture)\b", RegexOptions.None, TimeSpan.FromSeconds(2))
             || referencedHosts.Any(h => h.GenericHost)
             || referencedHosts.Any(h => h.Executable)
-            || Regex.IsMatch(combinedSource, @"\b(IHostedService|BackgroundService)\b"));
+            || Regex.IsMatch(combinedSource, @"\b(IHostedService|BackgroundService)\b", RegexOptions.None, TimeSpan.FromSeconds(2)));
 
         var role = isWeb ? "ASP.NET Core functional test"
             : isApplication ? "Console or worker functional test"
             : "Ordinary unit test";
 
-        var xunitGeneration = packageIds.Contains("xunit.v3") || Regex.IsMatch(combinedSource, @"\bXunit\.v3\b")
+        var xunitGeneration = packageIds.Contains("xunit.v3") || Regex.IsMatch(combinedSource, @"\bXunit\.v3\b", RegexOptions.None, TimeSpan.FromSeconds(2))
             ? "v3"
-            : packageIds.Contains("xunit") || packageIds.Contains("xunit.core") || Regex.IsMatch(combinedSource, @"\bXunit\.Abstractions\b")
+            : packageIds.Contains("xunit") || packageIds.Contains("xunit.core") || Regex.IsMatch(combinedSource, @"\bXunit\.Abstractions\b", RegexOptions.None, TimeSpan.FromSeconds(2))
                 ? "v2"
                 : "unknown";
 
@@ -299,7 +299,7 @@ internal static class TestInspection
         {
             blockers.Add("The referenced executable does not expose a detectable Generic Host entry point. Test-only scope must report the required application-host adaptation; application scope must adapt bootstrap before using ApplicationTestFactory.");
         }
-        if (role == "Console or worker functional test" && projectReferences.Count == 0 && !Regex.IsMatch(combinedSource, @"\b(ApplicationTestFactory|ApplicationTest<)\b"))
+        if (role == "Console or worker functional test" && projectReferences.Count == 0 && !Regex.IsMatch(combinedSource, @"\b(ApplicationTestFactory|ApplicationTest<)\b", RegexOptions.None, TimeSpan.FromSeconds(2)))
         {
             blockers.Add("No referenced executable or existing Codebelt application-test entry point was found for the console/worker functional-test role.");
         }
@@ -544,20 +544,20 @@ internal static class TestInspection
             .ToList();
 
     private static bool TestGenericHostEntryPoint(string source) =>
-        Regex.IsMatch(source, @"Host\.Create(DefaultBuilder|ApplicationBuilder)|HostApplicationBuilder|WebApplication\.CreateBuilder|CreateHostBuilder\s*\(|:\s*(ConsoleProgram|MinimalConsoleProgram|WorkerProgram|MinimalWorkerProgram|WebProgram|MinimalWebProgram)");
+        Regex.IsMatch(source, @"Host\.Create(DefaultBuilder|ApplicationBuilder)|HostApplicationBuilder|WebApplication\.CreateBuilder|CreateHostBuilder\s*\(|:\s*(ConsoleProgram|MinimalConsoleProgram|WorkerProgram|MinimalWorkerProgram|WebProgram|MinimalWebProgram)", RegexOptions.None, TimeSpan.FromSeconds(2));
 
     private static bool TestWebEntryPoint(string projectText, string source) =>
-        Regex.IsMatch(projectText, @"Microsoft\.NET\.Sdk\.Web")
-        || Regex.IsMatch(source, @"WebApplication\.CreateBuilder|:\s*(WebProgram|MinimalWebProgram)");
+        Regex.IsMatch(projectText, @"Microsoft\.NET\.Sdk\.Web", RegexOptions.None, TimeSpan.FromSeconds(2))
+        || Regex.IsMatch(source, @"WebApplication\.CreateBuilder|:\s*(WebProgram|MinimalWebProgram)", RegexOptions.None, TimeSpan.FromSeconds(2));
 
     private static string? GetHostPattern(string source)
     {
         foreach (var pattern in new[] { "MinimalConsoleProgram", "MinimalWorkerProgram", "MinimalWebProgram", "ConsoleProgram", "WorkerProgram", "WebProgram" })
         {
-            if (Regex.IsMatch(source, $@":\s*{pattern}(?:\s*<|\b)")) return pattern;
+            if (Regex.IsMatch(source, $@":\s*{pattern}(?:\s*<|\b)", RegexOptions.None, TimeSpan.FromSeconds(2))) return pattern;
         }
-        if (Regex.IsMatch(source, @"WebApplication\.CreateBuilder")) return "ASP.NET Core minimal host";
-        if (Regex.IsMatch(source, @"Host\.Create(DefaultBuilder|ApplicationBuilder)|HostApplicationBuilder|CreateHostBuilder\s*\(")) return "Generic Host";
+        if (Regex.IsMatch(source, @"WebApplication\.CreateBuilder", RegexOptions.None, TimeSpan.FromSeconds(2))) return "ASP.NET Core minimal host";
+        if (Regex.IsMatch(source, @"Host\.Create(DefaultBuilder|ApplicationBuilder)|HostApplicationBuilder|CreateHostBuilder\s*\(", RegexOptions.None, TimeSpan.FromSeconds(2))) return "Generic Host";
         return null;
     }
 

@@ -10,7 +10,7 @@ namespace Codebelt.Agentic.Cli.DotnetNugetUpdate;
 /// <summary>A literal NuGet version split into its parts. Build metadata is dropped.</summary>
 internal sealed record NuGetVersion(long Major, long Minor, long Patch, long[] Rest, string? Pre, string Raw)
 {
-    private static readonly Regex Literal = new(@"^\d+(\.\d+){0,3}(-[0-9A-Za-z\-.]+)?(\+[0-9A-Za-z\-.]+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex Literal = new(@"^\d+(\.\d+){0,3}(-[0-9A-Za-z\-.]+)?(\+[0-9A-Za-z\-.]+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
     public bool IsPrerelease => !string.IsNullOrEmpty(Pre);
 
@@ -113,7 +113,7 @@ internal sealed record NuGetVersion(long Major, long Minor, long Patch, long[] R
     public static List<int> TfmBands(string? condition)
     {
         if (string.IsNullOrWhiteSpace(condition)) return [];
-        return [.. Regex.Matches(condition, @"net(\d+)(?:\.\d+)?[^'""]*['""]").Select(match => int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture)).Where(band => band >= 5).Distinct().Order()];
+        return [.. Regex.Matches(condition, @"net(\d+)(?:\.\d+)?[^'""]*['""]", RegexOptions.None, TimeSpan.FromSeconds(2)).Select(match => int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture)).Where(band => band >= 5).Distinct().Order()];
     }
 }
 

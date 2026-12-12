@@ -15,9 +15,9 @@ namespace Codebelt.Agentic.Cli.DotnetTest;
 internal static class PackageResolution
 {
     public const string DefaultServiceIndexUrl = "https://api.nuget.org/v3/index.json";
-    private static readonly Regex XunitPackageRegex = new(@"^xunit(\.|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    private static readonly Regex StableVersionRegex = new(@"^\d+(?:\.\d+){1,3}$", RegexOptions.CultureInvariant);
-    private static readonly Regex TfmRegex = new(@"^net(?:standard)?\d+(?:\.\d+)+$|^net\d{2,3}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex XunitPackageRegex = new(@"^xunit(\.|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+    private static readonly Regex StableVersionRegex = new(@"^\d+(?:\.\d+){1,3}$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+    private static readonly Regex TfmRegex = new(@"^net(?:standard)?\d+(?:\.\d+)+$|^net\d{2,3}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
     private static readonly UTF8Encoding Utf8NoBom = new(false);
 
     public static async Task<JsonObject> ResolveAsync(
@@ -219,7 +219,11 @@ internal static class PackageResolution
         {
             if (Directory.Exists(workspace))
             {
-                try { Directory.Delete(workspace, recursive: true); } catch { }
+                try { Directory.Delete(workspace, recursive: true); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    System.Diagnostics.Debug.WriteLine(ex.Message);
+                }
             }
         }
     }

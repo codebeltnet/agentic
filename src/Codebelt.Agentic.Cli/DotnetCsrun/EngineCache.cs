@@ -284,7 +284,11 @@ internal static class EngineCache
         {
             if (tmpScript is not null && File.Exists(tmpScript))
             {
-                try { File.Delete(tmpScript); } catch { }
+                try { File.Delete(tmpScript); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    System.Diagnostics.Debug.WriteLine(ex.Message);
+                }
             }
             lockStream.Dispose();
         }
@@ -401,7 +405,7 @@ internal static class EngineCache
                 return null;
             }
             var expectedSha = shaProp.GetString() ?? string.Empty;
-            if (!Regex.IsMatch(expectedSha, @"^[0-9A-Fa-f]{64}$")) return null;
+            if (!Regex.IsMatch(expectedSha, @"^[0-9A-Fa-f]{64}$", RegexOptions.None, TimeSpan.FromSeconds(2))) return null;
             var fetched = DateTimeOffset.Parse(fetchedProp.GetString()!, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
             var actualSha = SampleArtifacts.ComputeFileSha256(scriptPath);
             if (!string.Equals(actualSha, expectedSha, StringComparison.OrdinalIgnoreCase)) return null;

@@ -404,7 +404,7 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
             state.WritesStarted = true;
             string[] draftOption = draft ? ["--draft"] : [];
             state.Url = (await tools.GhAsync(["pr", "create", "--repo", repository, "--base", Text(fresh["base"])!, "--head", $"{Text(fresh["head_repository"])!.Split('/')[0]}:{remoteBranch}", "--title", title, "--body-file", bodyFile, .. draftOption])).Trim();
-            var match = Regex.Match(state.Url, @"/pull/(\d+)$");
+            var match = Regex.Match(state.Url, @"/pull/(\d+)$", RegexOptions.None, TimeSpan.FromSeconds(2));
             if (!match.Success) throw new InvalidOperationException($"PR creation returned an unexpected URL: {state.Url}");
             number = match.Groups[1].Value;
             result = "created";

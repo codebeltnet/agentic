@@ -75,10 +75,10 @@ internal static class RepairRoslynArtifactsCommand
 
             var artifactPattern = new Regex(
                 @"^<<<<<<< TODO: Unmerged change from project '(?<project>[^']+)', Before:\r?\n(?<before>.*?)^=======\r?\n(?<after>.*?)^>>>>>>> After(?:\r?\n|$)",
-                RegexOptions.Multiline | RegexOptions.Singleline | RegexOptions.CultureInvariant);
-            var markerRegex = new Regex(@"^<<<<<<< TODO: Unmerged change from project ", RegexOptions.Multiline | RegexOptions.CultureInvariant);
-            var endRegex = new Regex(@"^>>>>>>> After\r?$", RegexOptions.Multiline | RegexOptions.CultureInvariant);
-            var anyUnmergedRegex = new Regex(@"Unmerged change from project", RegexOptions.CultureInvariant);
+                RegexOptions.Multiline | RegexOptions.Singleline | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+            var markerRegex = new Regex(@"^<<<<<<< TODO: Unmerged change from project ", RegexOptions.Multiline | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+            var endRegex = new Regex(@"^>>>>>>> After\r?$", RegexOptions.Multiline | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+            var anyUnmergedRegex = new Regex(@"Unmerged change from project", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
             var results = new JsonArray();
             var pendingRepairs = new List<(string Path, string Text, bool HasBom, JsonObject Result)>();
@@ -120,9 +120,9 @@ internal static class RepairRoslynArtifactsCommand
                 var afterLines = match is not null ? GetNormalizedLines(match.Groups["after"].Value) : [];
                 var tailLines = match is not null ? GetNormalizedLines(tailText) : [];
 
-                var beforeNamespace = beforeLines.Length > 0 ? Regex.Match(beforeLines[0], @"^namespace\s+(?<name>[^;{]+)\s*$") : Match.Empty;
-                var afterNamespace = afterLines.Length > 0 ? Regex.Match(afterLines[0], @"^namespace\s+(?<name>[^;{]+)\s*;\s*$") : Match.Empty;
-                var tailNamespace = tailLines.Length > 0 ? Regex.Match(tailLines[0], @"^namespace\s+(?<name>[^;{]+)\s*;\s*$") : Match.Empty;
+                var beforeNamespace = beforeLines.Length > 0 ? Regex.Match(beforeLines[0], @"^namespace\s+(?<name>[^;{]+)\s*$", RegexOptions.None, TimeSpan.FromSeconds(2)) : Match.Empty;
+                var afterNamespace = afterLines.Length > 0 ? Regex.Match(afterLines[0], @"^namespace\s+(?<name>[^;{]+)\s*;\s*$", RegexOptions.None, TimeSpan.FromSeconds(2)) : Match.Empty;
+                var tailNamespace = tailLines.Length > 0 ? Regex.Match(tailLines[0], @"^namespace\s+(?<name>[^;{]+)\s*;\s*$", RegexOptions.None, TimeSpan.FromSeconds(2)) : Match.Empty;
 
                 if (reason is null && (!beforeNamespace.Success || !afterNamespace.Success || !tailNamespace.Success))
                 {
@@ -153,7 +153,7 @@ internal static class RepairRoslynArtifactsCommand
                     continue;
                 }
 
-                var tailLineEndingMatch = Regex.Match(tailText, @"\r\n|\n|\r");
+                var tailLineEndingMatch = Regex.Match(tailText, @"\r\n|\n|\r", RegexOptions.None, TimeSpan.FromSeconds(2));
                 var lineEnding = tailLineEndingMatch.Success ? tailLineEndingMatch.Value : Environment.NewLine;
                 var header = Regex.Replace(headerText.TrimEnd('\r', '\n'), @"\r\n|\n|\r", lineEnding);
                 var tail = Regex.Replace(tailText.TrimStart('\r', '\n'), @"\r\n|\n|\r", lineEnding);
@@ -220,7 +220,7 @@ internal static class RepairRoslynArtifactsCommand
 
         static string[] GetNormalizedLines(string text)
         {
-            var lines = Regex.Split(text, @"\r\n|\n|\r").ToList();
+            var lines = Regex.Split(text, @"\r\n|\n|\r", RegexOptions.None, TimeSpan.FromSeconds(2)).ToList();
             while (lines.Count > 0 && string.IsNullOrWhiteSpace(lines[0])) lines.RemoveAt(0);
             while (lines.Count > 0 && string.IsNullOrWhiteSpace(lines[^1])) lines.RemoveAt(lines.Count - 1);
             return [.. lines];
@@ -279,7 +279,11 @@ internal static class RepairRoslynArtifactsCommand
             }
             catch
             {
-                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    System.Diagnostics.Debug.WriteLine(ex.Message);
+                }
                 throw;
             }
         }

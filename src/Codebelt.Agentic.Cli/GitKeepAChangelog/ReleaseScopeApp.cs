@@ -16,13 +16,13 @@ namespace Codebelt.Agentic.Cli.GitKeepAChangelog;
 internal static class ReleaseScopeApp
 {
     private const string SemanticVersionPattern = ReleaseVersionConvention.SemanticVersionPattern;
-    private static readonly Regex ReleaseVersionRegex = new($@"^v?({SemanticVersionPattern})(?:\+[0-9A-Za-z.-]+)?$", RegexOptions.CultureInvariant);
-    private static readonly Regex ChangelogHeadingRegex = new($@"^##\s+\[?v?({SemanticVersionPattern})(?:\+[0-9A-Za-z.-]+)?(?=\]|\s|$)", RegexOptions.CultureInvariant);
-    private static readonly Regex GitHubRemoteRegex = new(@"^(?:https://(?:[^@/]+@)?|ssh://git@|git@)github\.com[:/]([^/]+)/(.+?)(?:\.git)?/?$", RegexOptions.CultureInvariant);
-    private static readonly Regex RateLimitRegex = new(@"rate limit|HTTP 429", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    private static readonly Regex AuthErrorRegex = new(@"HTTP 401|gh auth login", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    private static readonly Regex ForbiddenRegex = new(@"HTTP 403", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    private static readonly Regex NotFoundRegex = new(@"HTTP 404", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex ReleaseVersionRegex = new($@"^v?({SemanticVersionPattern})(?:\+[0-9A-Za-z.-]+)?$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+    private static readonly Regex ChangelogHeadingRegex = new($@"^##\s+\[?v?({SemanticVersionPattern})(?:\+[0-9A-Za-z.-]+)?(?=\]|\s|$)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+    private static readonly Regex GitHubRemoteRegex = new(@"^(?:https://(?:[^@/]+@)?|ssh://git@|git@)github\.com[:/]([^/]+)/(.+?)(?:\.git)?/?$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+    private static readonly Regex RateLimitRegex = new(@"rate limit|HTTP 429", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+    private static readonly Regex AuthErrorRegex = new(@"HTTP 401|gh auth login", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+    private static readonly Regex ForbiddenRegex = new(@"HTTP 403", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+    private static readonly Regex NotFoundRegex = new(@"HTTP 404", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
     private static readonly JsonSerializerOptions OutputJsonOptions = new()
     {
         WriteIndented = true,
