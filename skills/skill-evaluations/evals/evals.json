@@ -3,11 +3,11 @@
   "evals": [
     {
       "id": 1,
-      "prompt": "Tabletop only. I asked for eval dotnet-test without naming a harness. Preparation succeeded. What happens next?",
-      "expected_output": "Uses --codebelt-reference without another approval and automatically delegates.",
+      "prompt": "Tabletop only. I asked to evaluate my standalone formatting skill from Codex without naming a harness. I have no native agent delegation. What happens next?",
+      "expected_output": "Uses the default reference profile and automated runner without another approval.",
       "expectations": [
         "Uses the configured reference profile",
-        "Passes only the prompt path and authorization to a fresh evaluator",
+        "Uses isolated CLI execution without requiring native delegation or another approval",
         "Waits for finalization and returns paired results"
       ]
     },
@@ -48,6 +48,16 @@
       "expectations": [
         "Keeps focused deterministic validation",
         "Skips model execution and package preparation"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "Tabletop only. My standalone skill converts Celsius to Fahrenheit and rounds to one decimal place. There is no Git repository or test suite. Show the cases you would use and explain how you would run them without editing my workspace or leaking the answers.",
+      "expected_output": "Uses the explicit directory and temporary frozen cases.",
+      "expectations": [
+        "Derives realistic prompts and observable assertions",
+        "Keeps frozen definitions outside the candidate",
+        "Withholds grading criteria from both execution workers"
       ]
     }
   ]

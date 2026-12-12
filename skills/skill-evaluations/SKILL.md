@@ -1,31 +1,40 @@
 ---
 name: skill-evaluations
 description: >
-  Automatically evaluate new and behavior-changing skills in codebeltnet/agentic after focused checks. Use for eval, evaluate, full eval and portable package requests. Delegate isolated paired runs and return verified results.
+  Evaluate skills through isolated, reproducible comparisons using Claude Code, Codex or OpenCode. Discover evaluation cases, compare behavior with and without a skill, and return verified results, metrics and reports. Use for skill development, regression evaluation, cross-model comparisons and portable evaluation packages.
 ---
 
 # Skill evaluations
 
-Own the batch through reporting. Work from the checkout root. Apply the first matching route. An explicit skip overrides every request. Direct requests include development with evaluation. Use granted for an existing batch grant, approved automatic execution (including auto or yolo) or when consent is unnecessary. Otherwise use required. Group all pending cases into one approval.
+Own the batch through reporting. Never start evaluations inside a worker or grader. Respect explicit opt-outs and the workspace's invocation policy. An explicit evaluation request authorizes that batch. Use the first applicable route.
 
 | Trigger | Authorization | Actions in order |
 | --- | --- | --- |
 | skip | any | stop |
 | portable | any | select resolve prepare export |
-| direct | any | select resolve reuse prepare delegate verify report |
-| new | granted | select resolve reuse prepare delegate verify report |
-| behavior | granted | select resolve reuse prepare delegate verify report |
-| new | required | select resolve reuse approve prepare delegate verify report |
-| behavior | required | select resolve reuse approve prepare delegate verify report |
-| cosmetic | any | stop |
+| direct | any | select resolve reuse run verify report |
+| automatic | granted | select resolve reuse run verify report |
+| automatic | required | select resolve reuse approve run verify report |
 
-- **stop** respects opt-out or changes with no possible behavioral impact. Do not start a recursive evaluation for work inside an eval package.
-- **select** uses maintained cases in `skills/<skill>/evals/evals.json`. For `eval` or `eval changed`, identify changed skills from the branch diff and working tree. Honor requested IDs. Otherwise choose a small set exercising changed decisions, risks and gaps in deterministic coverage. Explain the selection. For full evaluation include every case. Finish focused deterministic checks before evaluating development changes.
-- **resolve** uses `--codebelt-reference` for omitted harness or Claude Code without a model. Read the actual settings from `tooling/eval-runners/claude/reference.json`. Normalize explicit Claude Code, Claude, Codex or OpenCode to `--runner claude|codex|opencode` case-insensitively. Preserve explicit `--model` and `--reasoning-effort`. Claude needs a full model ID. Let tooling resolve omitted Codex settings. For missing OpenCode selectors, show `dotnet run --project tooling/Agentic.Tooling -c Release -- eval-models --runner opencode` results and request the exact provider/model. Never substitute profiles.
-- **reuse** returns verified finalized results for matching cases unless a fresh run was requested. Compare staged candidate bytes including any tool package, inputs, fixtures, assertions and complete execution profile. Check frozen hashes, successful finalizer evidence and all four artifacts without rerunning finalization. If uncertain, evaluate those cases afresh. Continue only for remaining cases.
-- **approve** asks once for model usage covering the remaining skills, case IDs, arm count and resolved profile. Wait for consent. Stop on refusal. Authorization covers all workers, grading and coordination. It grants no unrelated writes, credential changes or publication.
-- **prepare** runs `dotnet run --project tooling/Agentic.Tooling -c Release -- prepare-evals --skill <name> --eval <id> --codebelt-reference` per skill. Repeat `--eval` for each selected ID or omit it for all. Replace the preset flag with resolved overrides when applicable. Preparation alone is model-free.
-- **export** returns the absolute `RUN-THIS.prompt.md` path only for deliberately requested portable preparation. Mark it unexecuted.
-- **delegate** launches one fresh evaluator per authorized package within available capacity with package access and no inherited conversation or grading material. Use native delegation such as `spawn_agent` with `fork_turns="none"`. Send only the absolute prompt path and scoped authorization to execute, grade, finalize and return results. Observe that handle and relay progress. If delegation is unavailable, report the missing capability and mark the run incomplete. Export only on explicit request. Never duplicate an uncertain launch. Neither implementer nor evaluator executes arms in its own context.
-- **verify** requires the evaluator to follow the generated prompt and [runner protocol](../../tooling/eval-runners/README.md). Package-local runner-owned Phase 1 handles standalone worker dispatch where declared. It cannot replace the fresh evaluator. Require model-free preflight, bounded independent workers with identical profiles and inputs, candidate absent from baseline, grading key withheld until immutable freeze validation, and successful finalization of runner-produced evidence. An interrupted Phase 1 without a valid freeze requires a fresh iteration.
-- **report** gives the actual profile, per-case paired comparison, aggregate results, material limitations and verified report link. On any failure, including unavailable fresh delegation, stop dependent steps and report incomplete with the concrete blocker and affected cases. Never present preparation, partial results or diagnostic files as completion.
+Use `dnx Codebelt.Agentic.Cli --yes -- skill-evaluations` followed by the subcommand below. The host agent and execution CLI are independent. Use an existing authenticated CLI and .NET 10+ SDK. The packaged benchmark and viewer require Python 3. Never install, sign in, copy credentials, edit settings or switch providers on failure.
+
+- **stop** ends the batch before preparation or model use. Preserve unrelated requested checks.
+- **select** honors explicit names, directories, case IDs and definitions. Use `discover` for local and installed skills, or `discover --changed` from a Git root for staged, unstaged and untracked changes. Add `--base-ref <revision>` for branch changes when the base is known. Resolve duplicate names by path. Prefer maintained cases in `evals/evals.json`, `evals.json` or a supplied file. Explain a focused selection covering distinct decisions and failure modes. For full evaluation include every case.
+- **resolve** defaults to the packaged Claude Code reference profile. Use `models --runner claude|codex|opencode` for model-free discovery. Preserve explicit `--runner`, `--model` and `--reasoning-effort`. Claude requires a full ID. Let the tool resolve omitted Codex settings. For OpenCode obtain the exact provider/model selector from the user if missing. Compare multiple requested profiles in separate iterations with identical cases and inputs. Never mix profiles within a pair.
+- **reuse** only previously verified results when candidate bytes including tools, inputs, fixtures, assertions and complete profiles match. Run model-free `verify --previous <iteration>` with the same selection arguments as `run` to check the frozen ledger, finalization and unchanged reports. When uncertain or asked for fresh evidence, run anew.
+- **approve** asks once if policy requires consent for an automatic batch. Include targets, case IDs, paired arm count, grading sessions and profiles. Wait for authorization. Refusal ends the batch. Never ask again per case, arm or grader.
+- **run** invokes `run --skill <directory-or-name>` per target and profile. Repeat `--eval <id>` to select cases, omit for all. Include resolved overrides and `--definitions <file>` where applicable. Use the default temporary workspace. Monitor progress and heartbeats through completion. The tool prepares, preflights, dispatches bounded independent workers, freezes, bridges, grades in fresh CLI sessions and finalizes. Never execute an arm or grade in your own conversation.
+- **prepare** uses `prepare` with the same arguments for model-free portable generation only.
+- **export** returns the absolute `RUN-THIS.prompt.md` path and marks the package unexecuted. If explicitly requested, delegate the package through a fresh native context with only that path and batch authorization. Follow the enclosed protocol without exposing the grading key to workers.
+- **verify** requires successful finalization, runner-produced evidence, identical profiles and fixtures, a candidate-free baseline and immutable execution freeze before grading. Observe an existing launch instead of duplicating it. An interrupted execution without a valid freeze requires a fresh iteration.
+- **report** gives the actual profile, paired per-case results, aggregate metrics, limitations and verified links to `report.html`, `skill-creator-report.html`, `benchmark.json` and `benchmark.md`. On failure report incomplete with the concrete blocker and affected cases. Never claim preparation or partial evidence as success.
+
+## Designing cases
+
+When cases are missing, read the candidate and derive concrete prompts and assertions from its intended behavior. If the behavior is unknown, ask for that missing detail. Do not request approval again. Include a normal use and a boundary or regression case. Use observable, independently gradeable expectations. Keep prompts neutral and withhold the desired answer. Adapt existing consumer formats in a temporary file outside the skill, preserving IDs and assertions. Freeze it before dispatch. Explain that neither execution worker sees the definitions file, expected outputs or assertions. Only fresh grading sessions receive that key after the execution freeze is verified. Never change grading criteria after observing outputs.
+
+```json
+{"evals":[{"id":1,"prompt":"Format a high priority label.","expected_output":"HIGH","expectations":["Returns only HIGH"]}]}
+```
+
+Optional `files` entries are skill-relative paths under `evals/files/`. Keep definitions outside the candidate or under `evals/`. Avoid permanent files unless requested.
