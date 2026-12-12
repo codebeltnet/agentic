@@ -29,9 +29,9 @@ An executing harness stays inside its package. Building, testing, or writing any
 
 ## Skill evaluation
 
-After focused deterministic validation of a new skill or a substantive behavior change, automatically invoke [skill-evaluations](skills/skill-evaluations/SKILL.md). Route direct evaluation requests there too. The implementing agent owns completion and reports the outcome. Follow that skill for scope, authorization, fresh delegation, reuse and optional portable execution.
+After focused deterministic validation of a new skill or a substantive behavior change, automatically invoke [skill-evaluations](skills/skill-evaluations/SKILL.md). Route direct evaluation requests there too. The implementing agent owns completion and reports the outcome. Follow that skill for scope, batch authorization, isolated execution, reuse and optional portable handoff. Use the same distributed CLI as consumers.
 
-CI, hooks, deterministic validators, tests and package preparation stay model-free. Use fixture runners in regression tests. A fresh evaluator receiving an authorized package follows its RUN-THIS.prompt.md inside the package. The delegated authorization covers the workers and finalization.
+CI, hooks, deterministic validators, tests and package preparation stay model-free. Use fixture runners in regression tests. For optional native delegation, a fresh evaluator receiving an authorized package follows its RUN-THIS.prompt.md inside the package. The delegated authorization covers the workers and finalization.
 
 ## Per-Skill Evals
 
@@ -150,9 +150,9 @@ Never modify skills maintained by others (e.g. `skill-creator` by Anthropic). If
 
 Agentic is a Codebelt .NET product: one repository, one distributable package, `Codebelt.Agentic.Cli`, and one intended release version that development, pull request validation, evaluation and the release share.
 
-- `src/` holds distributable production code: `src/Codebelt.Agentic.Cli`, including the helpers it shares with repository tooling. Code in `src/` never depends on `tooling/` or `test/`.
+- `src/` holds distributable production code: `src/Codebelt.Agentic.Cli`, including the evaluation engine, packaged resources and helpers it shares with repository tooling. Code in `src/` never depends on `tooling/` or `test/`.
 - `test/` holds every automated test: the xUnit v3 projects, their fake executables (`Agentic.Tooling.Fake*`) and the file-based regression drivers in `test/regression-drivers/`. `test/global.json` selects Microsoft.Testing.Platform, so run `dotnet test` from `test/`.
-- `tooling/` holds repository engineering tools: `tooling/Agentic.Tooling` (validation, evaluation preparation, measurement, install sync), `tooling/eval-runners` and `tooling/sync-skill-install.ps1`. It may compile sources from `src/`, never the reverse.
+- `tooling/` holds repository engineering tools: `tooling/Agentic.Tooling` (validation, evaluation preparation, measurement, install sync), the runner test entry point in `tooling/eval-runners` and `tooling/sync-skill-install.ps1`. It may compile sources from `src/`, never the reverse.
 - `skills/` holds agent instructions, workflows and genuinely skill-specific assets.
 - `Agentic.slnx`, `Directory.Build.props`, `Directory.Build.targets` and `Directory.Packages.props` live at the root. They apply only to `.csproj` projects under `src/`, `test/` and `tooling/` (`IsRepositoryProject`), so skill assets, eval fixtures, file-based apps and eval packages under `.bot/` never inherit them. Do not add a root `global.json`: it would change `dotnet test` for every fixture and eval workspace.
 - Package metadata follows Codebelt conventions: `.nuget/icon.png`, `.nuget/Codebelt.Agentic.Cli/README.md` and the cumulative `.nuget/Codebelt.Agentic.Cli/PackageReleaseNotes.txt`, maintained with `git-nuget-readme` and `git-nuget-release-notes`. `CHANGELOG.md` describes the Agentic product; the release notes describe the package.
