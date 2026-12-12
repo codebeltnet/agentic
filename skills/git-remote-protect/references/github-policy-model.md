@@ -1,0 +1,121 @@
+# GitHub Repository Protection Policy Model
+
+This reference documents the GitHub REST API governance surfaces, safety invariants, and policy schema used by `git-remote-protect`.
+
+## Reference cases: xUnit and Cuemon
+
+The baseline governance model comes directly from the Codebelt CI/CD modernization across `codebeltnet/xunit` (compliant reference) and `codebeltnet/cuemon` (drift reference):
+
+- **Default branch ruleset (`main`)**: targets `~DEFAULT_BRANCH`, enforces `deletion`, `non_fast_forward`, `required_linear_history`, and `pull_request` (with `dismiss_stale_reviews_on_push: true` and repository-compatible `allowed_merge_methods` such as `["squash", "rebase"]`). Unrelated existing rules on the ruleset (such as `required_signatures`) are preserved on update.
+- **Required status checks ruleset (`PR quality gate`)**: targets `~DEFAULT_BRANCH`, enforces `required_status_checks` with explicit trusted provider `integration_id: 15368` (GitHub Actions) and `bypass_actors: []`. Never leave `integration_id` unset (`null`), which would allow any third-party app or commit status to satisfy the gate.
+- **Split release-tag rulesets (`refs/tags/v*`)**:
+  - `Immutable release tags`: enforces `update` and `deletion` with `bypass_actors: []` so even repository administrators cannot move or delete released tags.
+  - `Release tag creation`: enforces `creation` with authorized creator bypass (for example, `RepositoryRole` `actor_id: 5` for Repository Admin, `bypass_mode: "always"`). Because GitHub applies `bypass_actors` to every rule in a ruleset, combining `creation` with `update` or `deletion` in one ruleset creates a tag-immutability bypass hazard and is blocked.
+- **Deployment environments and trusted refs**:
+  - Dedicated publication environments (such as `NuGet.org`) restrict deployments via `custom_branch_policies: true` to tag pattern `v*`.
+  - Promotion/deployment environments (such as `Production` when used by `deploy.yml` on `release: [published]` and `workflow_dispatch` on `main`) restrict deployments via `custom_branch_policies: true` to both branch `main` and tag `v*`.
+  - GitHub's `protected_branches: true` policy never matches tags; enabling it on an environment targeted by tag-push or published-release workflows causes incompatible-ref failures and is blocked.
+  - Unrelated environments (such as `copilot`) and pre-existing legacy branch protection are preserved untouched.
+- **Sole-reviewer awareness**: in single-maintainer repositories, enabling `prevent_self_review: true` on a single-reviewer environment or requiring approving PR reviews (`required_approving_review_count >= 1`) with zero bypass actors causes a self-lockout and is blocked before planning.
+- **GitHub Actions workflow permissions**: least-privilege defaults (`default_workflow_permissions: "read"`, `can_approve_pull_request_reviews: false`) while preserving unrelated repository Actions settings.
+
+## Policy JSON schema (`codebeltnet/git-remote-protect/policy/1`)
+
+When `--policy-file` is omitted, `assess` and `plan` dynamically derive a repository-tailored policy from discovered workflows, rulesets, environments, and collaborators while preserving stricter existing settings. Supply `--policy-file` to evaluate or enforce an explicit policy:
+
+```json
+{
+  "schema": "codebeltnet/git-remote-protect/policy/1",
+  "branch_rulesets": [
+    {
+      "name": "main",
+      "enforcement": "active",
+      "include_refs": ["~DEFAULT_BRANCH"],
+      "exclude_refs": [],
+      "bypass_actors": [],
+      "rules": [
+        { "type": "deletion" },
+        { "type": "non_fast_forward" },
+        { "type": "required_linear_history" },
+        {
+          "type": "pull_request",
+          "parameters": {
+            "required_approving_review_count": 0,
+            "dismiss_stale_reviews_on_push": true,
+            "require_code_owner_review": false,
+            "require_last_push_approval": false,
+            "required_review_thread_resolution": false,
+            "allowed_merge_methods": ["squash", "rebase"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "PR quality gate",
+      "enforcement": "active",
+      "include_refs": ["~DEFAULT_BRANCH"],
+      "exclude_refs": [],
+      "bypass_actors": [],
+      "rules": [
+        {
+          "type": "required_status_checks",
+          "parameters": {
+            "strict_required_status_checks_policy": false,
+            "do_not_enforce_on_create": false,
+            "required_status_checks": [
+              { "context": "PR quality gate", "integration_id": 15368 }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "tag_rulesets": [
+    {
+      "name": "Immutable release tags",
+      "enforcement": "active",
+      "include_refs": ["refs/tags/v*"],
+      "exclude_refs": [],
+      "bypass_actors": [],
+      "rules": [{ "type": "update" }, { "type": "deletion" }]
+    },
+    {
+      "name": "Release tag creation",
+      "enforcement": "active",
+      "include_refs": ["refs/tags/v*"],
+      "exclude_refs": [],
+      "bypass_actors": [
+        { "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always" }
+      ],
+      "rules": [{ "type": "creation" }]
+    }
+  ],
+  "environments": [
+    {
+      "name": "Production",
+      "wait_timer": 0,
+      "prevent_self_review": false,
+      "can_admins_bypass": false,
+      "reviewers": [{ "type": "User", "id": 8550919, "login": "gimlichael" }],
+      "deployment_branch_policy": {
+        "protected_branches": false,
+        "custom_branch_policies": true
+      },
+      "custom_branch_policies": [
+        { "name": "main", "type": "branch" },
+        { "name": "v*", "type": "tag" }
+      ]
+    }
+  ],
+  "actions_workflow_permissions": {
+    "default_workflow_permissions": "read",
+    "can_approve_pull_request_reviews": false
+  }
+}
+```
+
+## GitHub REST endpoints used
+
+- Read-only discovery: `GET user`, `GET repos/{owner}/{repo}`, `GET repos/{owner}/{repo}/collaborators`, `GET repos/{owner}/{repo}/rulesets?includes_parents=true`, `GET repos/{owner}/{repo}/rulesets/{id}`, `GET repos/{owner}/{repo}/rules/branches/{default_branch}`, `GET repos/{owner}/{repo}/branches/{default_branch}/protection`, `GET repos/{owner}/{repo}/environments`, `GET repos/{owner}/{repo}/environments/{name}/deployment-branch-policies`, `GET repos/{owner}/{repo}/actions/permissions`, `GET repos/{owner}/{repo}/actions/permissions/workflow`, and recent commit/PR `check-runs`.
+- Approval-gated mutations: `POST repos/{owner}/{repo}/rulesets`, `PUT repos/{owner}/{repo}/rulesets/{id}`, `PUT repos/{owner}/{repo}/environments/{name}`, `POST/DELETE repos/{owner}/{repo}/environments/{name}/deployment-branch-policies`, and `PUT repos/{owner}/{repo}/actions/permissions/workflow`.
+- Inherited Organization and Enterprise rulesets (`source_type` other than `Repository`) are never mutated through repository endpoints.
