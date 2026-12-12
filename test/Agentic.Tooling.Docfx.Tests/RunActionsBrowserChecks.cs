@@ -415,18 +415,33 @@ internal static partial class RunActionsBrowserChecks
 
         public static StaticSiteServer Start(string site, string? representative)
         {
-            int port;
-            using (var tcp = new TcpListener(IPAddress.Loopback, 0))
+            const int maxAttempts = 16;
+            for (var attempt = 0; ; attempt++)
             {
-                tcp.Start();
-                port = ((IPEndPoint)tcp.LocalEndpoint).Port;
-            }
+                int port;
+                using (var tcp = new TcpListener(IPAddress.Loopback, 0))
+                {
+                    tcp.Start();
+                    port = ((IPEndPoint)tcp.LocalEndpoint).Port;
+                }
 
-            var baseUrl = $"http://127.0.0.1:{port}";
-            var listener = new HttpListener();
-            listener.Prefixes.Add(baseUrl + "/");
-            listener.Start();
-            return new StaticSiteServer(listener, baseUrl, site, representative);
+                var baseUrl = $"http://127.0.0.1:{port}";
+                var listener = new HttpListener();
+                try
+                {
+                    listener.Prefixes.Add(baseUrl + "/");
+                    listener.Start();
+                    return new StaticSiteServer(listener, baseUrl, site, representative);
+                }
+                catch (HttpListenerException)
+                {
+                    listener.Close();
+                    if (attempt + 1 == maxAttempts)
+                    {
+                        throw;
+                    }
+                }
+            }
         }
 
         private async Task ServeAsync()
