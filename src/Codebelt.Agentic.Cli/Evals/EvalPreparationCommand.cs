@@ -5,7 +5,6 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Agentic.Evals;
 using Agentic.Tooling.Execution;
-using Agentic.Tooling.Packaging;
 
 namespace Agentic.Tooling.Evals;
 
@@ -13,6 +12,10 @@ internal sealed record EvalPreparationOptions
 {
     public required string RepositoryRoot { get; init; }
     public string? WorkingDirectory { get; init; }
+    public Func<string, string>? ResolveSkill { get; init; }
+    public string? SkillDirectory { get; init; }
+    public string? Definitions { get; init; }
+    public Func<string, string, string?, CancellationToken, Task<EvalPreparationCommand.AgenticCliPackage?>>? PackageFactory { get; init; }
     public string? Skill { get; init; }
     public IReadOnlyList<int> Evals { get; init; } = [];
     public int? Iteration { get; init; }
@@ -35,7 +38,7 @@ internal sealed record EvalPreparationOptions
     public string? CollectResults { get; init; }
     public string? Version { get; init; }
 
-    /// <summary>The Anthropic skill-creator directory to package; when unset, SKILL_CREATOR_PATH and the local installs.</summary>
+    /// <summary>Optional explicit override of the bundled Anthropic skill-creator assets.</summary>
     public string? SkillCreatorPath { get; init; }
 }
 
@@ -55,7 +58,7 @@ internal static partial class EvalPreparationCommand
     private const string EvalRunnerToolRelativePath = "tools/eval-runners";
     private const string EvalRunnerCliDirectory = "cli";
     private const string EvalRunnerCliRelativePath = EvalRunnerToolRelativePath + "/" + EvalRunnerCliDirectory + "/eval-runner.dll";
-    private static readonly TimeSpan EvalRunnerBuildTimeout = TimeSpan.FromMinutes(5);
+    internal static readonly string Resources = Path.Combine(AppContext.BaseDirectory, "Evals", "Resources");
 
     private const string EvalRunnerRuntimeConfig = """
         {
@@ -110,6 +113,8 @@ internal static partial class EvalPreparationCommand
 
     private const string WorkingEnvironmentSection = """
         # Working environment
+
+        This is an isolated evaluation worker. Never start a nested evaluation or launch other evaluation workers.
 
         Your working directory is a repository that was staged for this task. Treat it as the project root. The files under it are real, complete, and the only source of truth. Read and edit those files directly.
 
@@ -274,7 +279,7 @@ internal static partial class EvalPreparationCommand
         sb.AppendLine($"Profile: {profilePath}");
         sb.AppendLine($"Selected runner: {selection.Runner}");
         sb.AppendLine($"Selected model: {selection.Model}");
-        sb.AppendLine("Run the commands below from any shell. They need only the .NET 10 runtime (or newer); the package tools are prebuilt. Each command prints one JSON document on stdout and reports progress on stderr.");
+        sb.AppendLine("Run the commands below from any shell. Use .NET 10 or newer and Python 3 for reporting. The package tools are prebuilt. Each command prints one JSON document on stdout and reports progress on stderr.");
         sb.AppendLine();
         sb.AppendLine("## Phase 1 — blind execution");
         sb.AppendLine();
@@ -361,7 +366,7 @@ internal static partial class EvalPreparationCommand
     private static async Task PrepareSkillAsync(EvalPreparationOptions options, string skill, TextWriter stdout, CancellationToken cancellationToken)
     {
         var repoRoot = Path.GetFullPath(options.RepositoryRoot);
-        var skillDirectory = Path.Combine(repoRoot, "skills", skill);
+        var skillDirectory = options.SkillDirectory ?? Path.Combine(repoRoot, "skills", skill);
         if (!Directory.Exists(skillDirectory))
         {
             throw new InvalidOperationException($"Unknown repo-managed skill '{skill}'. Expected skills/{skill}/ under {repoRoot}.");
@@ -373,10 +378,10 @@ internal static partial class EvalPreparationCommand
             throw new InvalidOperationException($"Missing skills/{skill}/SKILL.md.");
         }
 
-        var evalsPath = Path.Combine(skillDirectory, "evals", "evals.json");
+        var evalsPath = options.Definitions ?? Path.Combine(skillDirectory, "evals", "evals.json");
         if (!File.Exists(evalsPath))
         {
-            throw new InvalidOperationException($"Missing skills/{skill}/evals/evals.json.");
+            throw new InvalidOperationException($"Missing evaluation definitions at {evalsPath}. Supply --definitions <file>.");
         }
 
         var evalsDoc = EvalPaths.ReadJsonNode(evalsPath).AsObject();
@@ -404,8 +409,14 @@ internal static partial class EvalPreparationCommand
             throw new InvalidOperationException($"No evals selected for '{skill}'.");
         }
 
+        if (selectedEvals.Select(entry => entry["id"]!.GetValue<int>()).Distinct().Count() != selectedEvals.Count)
+            throw new InvalidOperationException("Duplicate evaluation IDs.");
         foreach (var evalEntry in selectedEvals)
         {
+            if (options.SkillDirectory is not null && (string.IsNullOrWhiteSpace(evalEntry["prompt"]?.GetValue<string>())
+                || evalEntry["expectations"] is not JsonArray { Count: > 0 } expectations
+                || expectations.Any(item => string.IsNullOrWhiteSpace(item?.GetValue<string>()))))
+                throw new InvalidOperationException("Each evaluation needs a prompt and nonempty expectations.");
             if (evalEntry["prerequisites"] is JsonObject reqs)
             {
                 try
@@ -463,11 +474,11 @@ internal static partial class EvalPreparationCommand
         }
 
         Directory.CreateDirectory(iterationDirectory);
-        CopyReportTool(repoRoot, iterationDirectory);
-        var skillCreatorSource = ResolveSkillCreatorSourcePath(repoRoot, options.SkillCreatorPath);
+        CopyReportTool(iterationDirectory);
+        var skillCreatorSource = ResolveSkillCreatorSourcePath(options.SkillCreatorPath);
         CopySkillCreatorEvalTools(iterationDirectory, skillCreatorSource);
-        var copiedRunnerTools = CopyEvalRunnerTools(repoRoot, iterationDirectory);
-        await StageEvalRunnerAssemblyAsync(repoRoot, copiedRunnerTools, cancellationToken).ConfigureAwait(false);
+        var copiedRunnerTools = CopyEvalRunnerTools(iterationDirectory);
+        await StageEvalRunnerAssemblyAsync(copiedRunnerTools, cancellationToken).ConfigureAwait(false);
         var runnerToolsIntegrity = EvalPaths.GetPackageTreeIntegrity(copiedRunnerTools);
         var runnerToolsIntegrityJson = new JsonObject
         {
@@ -502,7 +513,7 @@ internal static partial class EvalPreparationCommand
         var inlineBudget = string.Equals(options.SkillExposure, "full-inline", StringComparison.OrdinalIgnoreCase) ? options.MaxInlineBytes : 0;
         var inventory = GetSkillFileInventory(skillDirectory, skillBody, inlineBudget);
         var skillHash = GetCandidateSkillHash(skillDirectory);
-        using var agenticCli = await PackAgenticCliAsync(repoRoot, skillDirectory, options.Version, cancellationToken).ConfigureAwait(false);
+        using var agenticCli = options.PackageFactory is null ? null : await options.PackageFactory(repoRoot, skillDirectory, options.Version, cancellationToken).ConfigureAwait(false);
 
         var generatedUtc = EvalPaths.FormatUtcTimestamp(DateTime.UtcNow);
         var manifestEvals = new List<JsonObject>();
@@ -533,10 +544,10 @@ internal static partial class EvalPreparationCommand
                 layoutFiles = layout.Files;
                 foreach (var (evalPath, repoRel) in layoutFiles)
                 {
-                    var sourcePath = Path.Combine(skillDirectory, evalPath.Replace('/', Path.DirectorySeparatorChar));
+                    var sourcePath = EvalPaths.ResolveContainedPath(skillDirectory, evalPath, "fixture", "File", requireExists: false);
                     if (!File.Exists(sourcePath))
                     {
-                        throw new InvalidOperationException($"Missing fixture 'skills/{skill}/{evalPath}' referenced by eval {evalId}.");
+                        throw new InvalidOperationException($"Missing fixture '{skill}/{evalPath}' referenced by eval {evalId}.");
                     }
 
                     var bytes = new FileInfo(sourcePath).Length;
@@ -587,7 +598,7 @@ internal static partial class EvalPreparationCommand
                 if (configuration == "with_skill")
                 {
                     agenticCli?.Stage(homeDir);
-                    stagedPrerequisites = await EvalPrerequisites.InitializeAsync(requirements, runDir, skill, repoRoot, cancellationToken).ConfigureAwait(false);
+                    stagedPrerequisites = await EvalPrerequisites.InitializeAsync(requirements, runDir, skill, repoRoot, cancellationToken, options.ResolveSkill).ConfigureAwait(false);
                 }
                 else if (stagedPrerequisites is not null)
                 {
@@ -765,7 +776,7 @@ internal static partial class EvalPreparationCommand
         {
             ["schema"] = EvalSchemas.Package,
             ["skill_name"] = skill,
-            ["skill_source"] = $"skills/{skill}",
+            ["skill_source"] = options.SkillDirectory == null ? $"skills/{skill}" : skill,
             ["iteration"] = iterationNumber,
             ["generated_utc"] = generatedUtc,
             ["configurations"] = new JsonArray("with_skill", "without_skill"),
@@ -1194,7 +1205,7 @@ internal static partial class EvalPreparationCommand
         string? referenceEffort = null;
         if (!hasRunner || string.Equals(options.Runner, "claude", StringComparison.OrdinalIgnoreCase))
         {
-            var referencePath = Path.Combine(repoRoot, "tooling", "eval-runners", "claude", "reference.json");
+            var referencePath = Path.Combine(Resources, "eval-runners", "claude", "reference.json");
             if (!File.Exists(referencePath))
             {
                 throw new InvalidOperationException($"Codebelt Reference configuration '{referencePath}' is missing.");
@@ -1285,7 +1296,7 @@ internal static partial class EvalPreparationCommand
     private static EffectiveConcurrency ResolveEffectiveConcurrency(string runner, int requested, bool explicitFlag) =>
         runner == "opencode" && !explicitFlag
             ? new EffectiveConcurrency(2, "OpenCode safe default", false)
-            : new EffectiveConcurrency(requested, explicitFlag ? "explicit --concurrency" : "repository default", explicitFlag);
+            : new EffectiveConcurrency(requested, explicitFlag ? "explicit --concurrency" : "default", explicitFlag);
 
     private static string GetEvalName(JsonObject evalEntry)
     {
@@ -1317,12 +1328,13 @@ internal static partial class EvalPreparationCommand
         return string.Format(CultureInfo.InvariantCulture, "eval-{0:d2}-{1}", evalId, slug);
     }
 
-    private static List<string> EnumerateSkillFiles(string skillDirectory)
+    internal static List<string> EnumerateSkillFiles(string skillDirectory)
     {
         var fullRoot = Path.GetFullPath(skillDirectory);
-        return Directory.EnumerateFiles(fullRoot, "*", SearchOption.AllDirectories)
+        return Directory.EnumerateFiles(fullRoot, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false })
             .Select(f => Path.GetRelativePath(fullRoot, f).Replace('\\', '/'))
             .Where(rel => !rel.StartsWith("evals/", StringComparison.OrdinalIgnoreCase)
+                && !rel.Equals("evals.json", StringComparison.OrdinalIgnoreCase)
                 && !IgnoredSkillSegmentPattern().IsMatch(rel))
             .OrderBy(rel => rel, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -1374,7 +1386,7 @@ internal static partial class EvalPreparationCommand
         return EvalPaths.Sha256Hex(EvalPaths.Utf8NoBom.GetBytes(string.Join("\n", entries)));
     }
 
-    private static string GetCandidateSkillName(string skillDirectory, string folderName, string skillText)
+    internal static string GetCandidateSkillName(string skillDirectory, string folderName, string skillText)
     {
         var declaredName = string.Empty;
         var fm = FrontmatterOnlyPattern().Match(skillText);
@@ -1564,7 +1576,7 @@ internal static partial class EvalPreparationCommand
         };
     }
 
-    private static JsonObject BuildRunManifest(
+    internal static JsonObject BuildRunManifest(
         string skillName,
         string candidateSkillName,
         int iterationNumber,
@@ -1806,38 +1818,9 @@ internal static partial class EvalPreparationCommand
     /// Packs <c>Codebelt.Agentic.Cli</c> from this checkout when the candidate skill runs it, so the <c>with_skill</c> arm
     /// runs the tool under evaluation rather than a published one, whether or not that version was ever published.
     /// </summary>
-    private static async Task<AgenticCliPackage?> PackAgenticCliAsync(string repoRoot, string skillDirectory, string? explicitVersion, CancellationToken cancellationToken)
-    {
-        var usesCli = EnumerateSkillFiles(skillDirectory)
-            .Select(relative => (Path: $"skills/{Path.GetFileName(skillDirectory)}/{relative.Replace('\\', '/')}", File: Path.Combine(skillDirectory, relative)))
-            .Where(entry => AgenticCliVersion.IsSkillDocument(entry.Path))
-            .Any(entry => AgenticCliVersion.UsesAgenticCli(File.ReadAllText(entry.File)));
-        if (!usesCli)
-        {
-            return null;
-        }
-
-        // The authoritative version of this checkout, packed whether or not it was ever published.
-        var version = (await AgenticCliVersion.ResolveAsync(repoRoot, explicitVersion, cancellationToken: cancellationToken).ConfigureAwait(false)).Version;
-
-        var feed = Directory.CreateTempSubdirectory("agentic-eval-cli-").FullName;
-        var log = new StringBuilder();
-        var pack = await ChildProcess.RunAsync(
-            new ChildProcessRequest("dotnet", ["pack", Path.Combine(repoRoot, AgenticCliVersion.Project), "-c", "Release", "-o", feed, "--nologo", $"-p:MinVerVersionOverride={version}"],
-                repoRoot, new Dictionary<string, string> { ["MSBUILDDISABLENODEREUSE"] = "1", ["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0", ["UseSharedCompilation"] = "false", ["DOTNET_NOLOGO"] = "1" }, TimeSpan.FromMinutes(5)),
-            (line, _) => { lock (log) { log.AppendLine(line); } }, null, cancellationToken).ConfigureAwait(false);
-        var package = Directory.GetFiles(feed, $"Codebelt.Agentic.Cli.{version}.nupkg").SingleOrDefault();
-        if (pack.ExitCode != 0 || package is null)
-        {
-            Directory.Delete(feed, recursive: true);
-            throw new InvalidOperationException($"Packing Codebelt.Agentic.Cli for the eval failed:\n{log}");
-        }
-
-        return new AgenticCliPackage(feed, package);
-    }
 
     /// <summary>The packed tool, and how one arm's isolated home resolves it.</summary>
-    private sealed class AgenticCliPackage(string feed, string package) : IDisposable
+    internal sealed class AgenticCliPackage(string? feed, string package) : IDisposable
     {
         /// <summary>
         /// Copies the package into <c>home/agentic-cli/</c> and writes the user-level NuGet configuration of that isolated home
@@ -1870,7 +1853,10 @@ internal static partial class EvalPreparationCommand
             }
         }
 
-        public void Dispose() => Directory.Delete(feed, recursive: true);
+        public void Dispose()
+        {
+            if (feed != null) Directory.Delete(feed, recursive: true);
+        }
     }
 
     private static async Task InitializeGitWorkspaceAsync(string repoDirectory, CancellationToken cancellationToken)
@@ -1912,41 +1898,25 @@ internal static partial class EvalPreparationCommand
             static (_, _) => { }, null, cancellationToken).ConfigureAwait(false);
     }
 
-    private static void CopyReportTool(string repoRoot, string iterationDirectory)
+    private static void CopyReportTool(string iterationDirectory)
     {
-        var template = Path.Combine(repoRoot, "tooling", "eval-report-template.html");
+        var template = Path.Combine(Resources, "eval-report-template.html");
         if (!File.Exists(template)) throw new InvalidOperationException($"Missing first-party eval report template '{template}'.");
         var destination = Path.Combine(iterationDirectory, ReportTemplateRelativePath.Replace('/', Path.DirectorySeparatorChar));
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
         File.Copy(template, destination, overwrite: true);
     }
 
-    private static string ResolveSkillCreatorSourcePath(string repoRoot, string? requestedPath)
+    private static string ResolveSkillCreatorSourcePath(string? requestedPath)
     {
-        var candidates = new List<string>();
-        if (!string.IsNullOrWhiteSpace(requestedPath)) candidates.Add(requestedPath);
-        var envPath = Environment.GetEnvironmentVariable("SKILL_CREATOR_PATH");
-        if (!string.IsNullOrWhiteSpace(envPath)) candidates.Add(envPath);
-        candidates.Add(Path.Combine(repoRoot, "skills", "skill-creator"));
-
-        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (!string.IsNullOrWhiteSpace(profile))
+        var candidate = requestedPath ?? Path.Combine(Resources, "vendor", "skill-creator");
+        if (SkillCreatorEvalFiles.All(rel => File.Exists(Path.Combine(candidate, rel.Replace('/', Path.DirectorySeparatorChar)))))
         {
-            candidates.Add(Path.Combine(profile, ".agents", "skills", "skill-creator"));
-            candidates.Add(Path.Combine(profile, ".claude", "skills", "skill-creator"));
-            candidates.Add(Path.Combine(profile, ".gemini", "antigravity-cli", "skills", "skill-creator"));
-        }
-
-        foreach (var candidate in candidates)
-        {
-            if (SkillCreatorEvalFiles.All(rel => File.Exists(Path.Combine(candidate, rel.Replace('/', Path.DirectorySeparatorChar)))))
-            {
-                return Path.GetFullPath(candidate);
-            }
+            return Path.GetFullPath(candidate);
         }
 
         throw new InvalidOperationException(
-            $"Anthropic skill-creator eval assets were not found. Install skill-creator or set SKILL_CREATOR_PATH before preparing an eval package. Required files: {string.Join(", ", SkillCreatorEvalFiles)}.");
+            $"Anthropic skill-creator eval assets were not found. Check the packaged grading assets. Required files: {string.Join(", ", SkillCreatorEvalFiles)}.");
     }
 
     private static void CopySkillCreatorEvalTools(string iterationDirectory, string sourcePath)
@@ -1961,9 +1931,9 @@ internal static partial class EvalPreparationCommand
         }
     }
 
-    private static string CopyEvalRunnerTools(string repoRoot, string iterationDirectory)
+    private static string CopyEvalRunnerTools(string iterationDirectory)
     {
-        var sourceRoot = Path.Combine(repoRoot, "tooling", "eval-runners");
+        var sourceRoot = Path.Combine(Resources, "eval-runners");
         if (!Directory.Exists(sourceRoot)) throw new InvalidOperationException($"Missing Eval Runner protocol source '{sourceRoot}'.");
 
         var destinationRoot = Path.Combine(iterationDirectory, EvalRunnerToolRelativePath.Replace('/', Path.DirectorySeparatorChar));
@@ -1983,31 +1953,9 @@ internal static partial class EvalPreparationCommand
         return destinationRoot;
     }
 
-    /// <summary>
-    /// Ships <c>eval-runner.cs</c> prebuilt in <c>cli/</c>, so package scripts start it with <c>dotnet</c> instead of
-    /// building their own copy: the SDK caches a file-based app by path, and every package is a new path. One build of
-    /// the repository source serves every package. The runtime configuration is written here because the SDK's copy
-    /// records the absolute path of the source on this machine.
-    /// </summary>
-    private static async Task StageEvalRunnerAssemblyAsync(string repoRoot, string runnerToolsDirectory, CancellationToken cancellationToken)
+    private static async Task StageEvalRunnerAssemblyAsync(string runnerToolsDirectory, CancellationToken cancellationToken)
     {
-        var source = Path.Combine(repoRoot, "tooling", "eval-runners", "eval-runner.cs");
-        var output = new StringBuilder();
-        var gate = new Lock();
-        string assembly;
-        try
-        {
-            assembly = await FileBasedAppBuild.BuildAsync(
-                source,
-                line => { lock (gate) output.AppendLine(line); },
-                EvalRunnerBuildTimeout,
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (FileBasedAppBuildException ex)
-        {
-            throw new InvalidOperationException($"{ex.Message} {output}".TrimEnd(), ex);
-        }
-
+        var assembly = typeof(EvalRunnerCli).Assembly.Location;
         var cli = Directory.CreateDirectory(Path.Combine(runnerToolsDirectory, EvalRunnerCliDirectory)).FullName;
         File.Copy(assembly, Path.Combine(cli, "eval-runner.dll"), overwrite: true);
         await File.WriteAllTextAsync(Path.Combine(cli, "eval-runner.runtimeconfig.json"), EvalRunnerRuntimeConfig, cancellationToken).ConfigureAwait(false);
@@ -2077,7 +2025,7 @@ internal static partial class EvalPreparationCommand
         var sb = new StringBuilder();
         sb.AppendLine($"# Eval package: {skillName} (iteration {iterationNumber})");
         sb.AppendLine();
-        sb.AppendLine("Prepared by `agentic-tooling prepare-evals` in `codebeltnet/agentic`. Nothing in this package was executed. `execution-profile.json` selects the resolved Eval Runner, runner-native model, and limits; the external Eval Orchestrator follows the selected descriptor's `delegation.dispatch_owner`, using either orchestrator-owned native workers or runner-owned native transports, then grades and generates the report.");
+        sb.AppendLine("Prepared by the skill evaluation tool. Nothing in this package was executed. `execution-profile.json` selects the resolved Eval Runner, runner-native model, and limits; the external Eval Orchestrator follows the selected descriptor's `delegation.dispatch_owner`, using either orchestrator-owned native workers or runner-owned native transports, then grades and generates the report.");
         sb.AppendLine();
         sb.AppendLine($"Execution selection: runner={selection.Runner}; model={selection.Model}; timeout_seconds={timeoutSeconds}; concurrency={effectiveConcurrency.Value}; concurrency_source={effectiveConcurrency.Source}.");
         sb.AppendLine();
@@ -2330,7 +2278,7 @@ internal static partial class EvalPreparationCommand
     [GeneratedRegex(@"[^a-z0-9]+", RegexOptions.CultureInvariant)]
     private static partial Regex NonSlugPattern();
 
-    [GeneratedRegex(@"(^|/)(bin|obj|__pycache__)/", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(^|/)(\.git|\.bot|bin|obj|__pycache__|node_modules)/", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex IgnoredSkillSegmentPattern();
 
     [GeneratedRegex(@"^iteration-(\d+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

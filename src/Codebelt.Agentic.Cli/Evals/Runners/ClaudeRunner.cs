@@ -37,7 +37,9 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
     public override string Name => "claude";
 
     /// <summary>The package-local <c>claude/reference.json</c> beside the shipped <c>cli/</c> directory.</summary>
-    internal static string ReferencePath => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "claude", "reference.json"));
+    internal static string ReferencePath => Path.GetFileName(typeof(ClaudeEvalRunner).Assembly.Location) == "eval-runner.dll"
+        ? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "claude", "reference.json"))
+        : Path.Combine(AppContext.BaseDirectory, "Evals", "Resources", "eval-runners", "claude", "reference.json");
 
     public override async Task<JsonObject> DescribeAsync(CancellationToken cancellationToken)
     {

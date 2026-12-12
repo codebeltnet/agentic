@@ -258,9 +258,9 @@ internal static partial class HarnessModelsCommand
             throw new InvalidOperationException("Claude Code CLI did not report a version.");
         }
 
-        var referencePath = Path.Combine(options.RepositoryRoot, "tooling", "eval-runners", "claude", "reference.json");
+        var referencePath = Path.Combine(EvalPreparationCommand.Resources, "eval-runners", "claude", "reference.json");
         using var doc = JsonDocument.Parse(File.ReadAllText(referencePath, new UTF8Encoding(false)));
-        return ParseCatalogJson(doc.RootElement, "claude", "tooling/eval-runners/claude/reference.json (Claude Code has no model-free listing command)");
+        return ParseCatalogJson(doc.RootElement, "claude", "Claude reference profile (Claude Code has no model-free listing command)");
     }
 
     private static async Task<IReadOnlyList<HarnessModelChoice>> DiscoverCodexAsync(HarnessModelsOptions options, CancellationToken cancellationToken)
@@ -419,7 +419,7 @@ internal static partial class HarnessModelsCommand
 
     private static string ReadClaudeSelectorPattern(string repositoryRoot)
     {
-        var referencePath = Path.Combine(repositoryRoot, "tooling", "eval-runners", "claude", "reference.json");
+        var referencePath = Path.Combine(EvalPreparationCommand.Resources, "eval-runners", "claude", "reference.json");
         using var doc = JsonDocument.Parse(File.ReadAllText(referencePath, new UTF8Encoding(false)));
         if (TryGetPropertyIgnoreCase(doc.RootElement, "model_selector_pattern", out var prop) && prop.ValueKind == JsonValueKind.String)
         {

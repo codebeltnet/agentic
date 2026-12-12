@@ -63,7 +63,8 @@ internal static partial class EvalPrerequisites
         string runRoot,
         string candidateName,
         string repoRoot,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<string, string>? resolveSkill = null)
     {
         if (requirements is null)
         {
@@ -101,7 +102,7 @@ internal static partial class EvalPrerequisites
                 throw new InvalidOperationException($"Invalid complementary skill '{name}'.");
             }
 
-            var source = Path.Combine(repoRoot, "skills", name);
+            var source = resolveSkill?.Invoke(name) ?? Path.Combine(repoRoot, "skills", name);
             if (!File.Exists(Path.Combine(source, "SKILL.md")))
             {
                 throw new InvalidOperationException($"Complementary skill '{name}' is missing from the source tree.");

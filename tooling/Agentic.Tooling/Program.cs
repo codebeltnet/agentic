@@ -74,6 +74,7 @@ internal static class Program
 
     public static async Task<int> Main(string[] args)
     {
+        if (Path.GetFileName(typeof(EvalRunnerCli).Assembly.Location) == "eval-runner.dll") return await EvalRunnerCli.RunAsync(args);
         using var cancellation = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) =>
         {
@@ -383,6 +384,7 @@ internal static class Program
 
         var options = new EvalPreparationOptions
         {
+            PackageFactory = EvalPreparationCommand.PackAgenticCliAsync,
             RepositoryRoot = root,
             WorkingDirectory = workingDirectory,
             Skill = skill,
