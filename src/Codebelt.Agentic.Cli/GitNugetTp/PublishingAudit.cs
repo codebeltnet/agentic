@@ -17,7 +17,13 @@ internal static class PublishingAudit
             Console.Error.WriteLine("Usage: nuget-tp [repository-directory]");
             return arguments is ["--help"] ? 0 : 2;
         }
-        var directory = Path.Combine(arguments.FirstOrDefault() ?? ".", ".github", "workflows");
+        var repository = arguments.FirstOrDefault() ?? ".";
+        if (!Directory.Exists(repository))
+        {
+            Console.Error.WriteLine($"Repository directory '{repository}' does not exist.");
+            return 2;
+        }
+        var directory = Path.Combine(repository, ".github", "workflows");
         var findings = new List<Finding>();
         try
         {

@@ -82,4 +82,25 @@ public sealed class PublishingAuditTest(ITestOutputHelper output) : Test(output)
         Assert.Equal("ship.yaml", first.Workflow);
         Assert.Equal(first.Checks, Assert.Single(PublishingAudit.Inspect("ship.yaml", Workflow)).Checks);
     }
+
+    [Fact]
+    public void Run_ShouldReturnExit2WhenRepositoryDirectoryDoesNotExist()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), "agentic-missing-repo-" + Guid.NewGuid().ToString("N"));
+        Assert.Equal(2, PublishingAudit.Run([missing]));
+    }
+
+    [Fact]
+    public void Run_ShouldReturnExit0WhenExistingRepositoryHasNoWorkflows()
+    {
+        var temp = Directory.CreateTempSubdirectory("agentic-empty-repo-");
+        try
+        {
+            Assert.Equal(0, PublishingAudit.Run([temp.FullName]));
+        }
+        finally
+        {
+            temp.Delete(recursive: true);
+        }
+    }
 }
