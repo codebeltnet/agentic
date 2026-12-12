@@ -15,6 +15,7 @@
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
+    <Content Include="Evals/Resources/**/*" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="GitVisualCommits/unicode-emoji-ranges.json" LogicalName="unicode-emoji-ranges.json" />
   </ItemGroup>
   <ItemGroup>

@@ -1,0 +1,183 @@
+using System.Text;
+using System.Text.Json;
+using Agentic.Evals;
+using Agentic.Tooling.CommandLine;
+using Agentic.Tooling.Execution;
+
+namespace Agentic.Tooling.Evals;
+
+internal static class SkillEvaluationsCommand
+{
+    private const string Usage = """
+        agentic skill-evaluations discover [--changed [--base-ref <commit>]]
+        agentic skill-evaluations models [--runner claude|codex|opencode]
+        agentic skill-evaluations verify --previous <iteration> --skill <name|directory> [same selection options]
+        agentic skill-evaluations prepare|run --skill <name|directory> [--definitions <json>] [--eval <id>]...
+            [--runner claude|codex|opencode] [--model <id>] [--reasoning-effort <effort>]
+            [--output-root <external-directory>] [--concurrency <count>] [--timeout-seconds <seconds>]
+        """;
+
+    public static async Task<int> RunAsync(string[] args)
+    {
+        if (args is [] or ["--help" or "-h" or "help"])
+        {
+            Console.WriteLine(Usage);
+            return 0;
+        }
+
+        using var cancellation = new CancellationTokenSource();
+        ConsoleCancelEventHandler cancel = (_, eventArgs) => { eventArgs.Cancel = true; cancellation.Cancel(); };
+        Console.CancelKeyPress += cancel;
+        try
+        {
+            var token = cancellation.Token;
+            var root = Environment.CurrentDirectory;
+            if (args[0] == "models")
+            {
+                var runner = CommandArguments.Parse(args[1..], ["runner"], []).Single("runner") ?? "claude";
+                return await HarnessModelsCommand.RunAsync(new(runner, null, null, false, root), Console.Out, Console.Error, token);
+            }
+
+            if (args[0] == "discover")
+            {
+                var discovery = CommandArguments.Parse(args[1..], ["baseref"], ["changed"]);
+                var paths = discovery.Has("changed") || discovery.Single("baseref") != null
+                    ? await ChangedAsync(root, discovery.Single("baseref"), token)
+                    : Local(root).Concat(Installed()).Distinct().ToArray();
+                Console.WriteLine(JsonSerializer.Serialize(paths.Select(path => new { name = TryName(path), path, definitions = Definitions(path) })));
+                return 0;
+            }
+
+            if (args[0] is not ("prepare" or "run" or "verify")) throw new UsageException(Usage);
+            var options = CommandArguments.Parse(args[1..],
+                ["previous", "skill", "definitions", "eval", "runner", "model", "reasoningeffort", "outputroot", "concurrency", "timeoutseconds"], [], repeatable: ["eval"]);
+            var previous = args[0] == "verify" ? options.Required("previous") : null;
+            if (previous == null && options.Single("previous") != null) throw new UsageException("--previous requires verify.");
+            var directory = Resolve(root, options.Required("skill"));
+            var definitions = options.Single("definitions") ?? Definitions(directory);
+            if (definitions == null) throw new UsageException("Supply --definitions <file> with evals containing id, prompt, expected_output and expectations.");
+            definitions = EvalPaths.ResolveRealPath(definitions);
+            if (EvalPaths.IsPathInside(directory, definitions) && !EvalPaths.IsPathInside(Path.Combine(directory, "evals"), definitions)
+                && definitions != Path.Combine(directory, "evals.json"))
+                throw new UsageException("Keep custom grading definitions outside the candidate tree or under evals/.");
+            var output = options.Single("outputroot") is { } path ? EvalPaths.ResolveRealPath(path) : Directory.CreateTempSubdirectory("skill-evaluations-").FullName;
+            foreach (var source in new[] { root, directory })
+            {
+                var boundary = new DirectoryInfo(source);
+                while (boundary != null && !Path.Exists(Path.Combine(boundary.FullName, ".git"))) boundary = boundary.Parent;
+                if (EvalPaths.IsPathInside(EvalPaths.ResolveRealPath(boundary?.FullName ?? source), output))
+                    throw new UsageException("Choose an output directory outside the source workspace.");
+            }
+
+            var request = new EvalPreparationOptions
+            {
+                ResolveSkill = name => Resolve(root, name), PackageFactory = InstalledPackageAsync,
+                RepositoryRoot = root, SkillDirectory = directory, Skill = Name(directory), Definitions = definitions,
+                OutputRoot = output, Iteration = 1, Runner = options.Single("runner") ?? "claude",
+                Model = options.Single("model"), ReasoningEffort = options.Single("reasoningeffort"),
+                Evals = options.All("eval").Select(int.Parse).ToArray(),
+                Concurrency = options.Number("concurrency", 16, 1, 256), ConcurrencyExplicit = options.Single("concurrency") != null,
+                TimeoutSeconds = options.Number("timeoutseconds", 900, 1, 86400),
+            };
+            var execute = args[0] == "run";
+            var status = await EvalPreparationCommand.RunAsync(request, execute || previous != null ? Console.Error : Console.Out, Console.Error, token);
+            if (status != 0) return status;
+            if (previous != null) return AutomatedEvaluation.Verify(Path.Combine(output, "iteration-1"), previous);
+            if (!execute) return 0;
+            return await AutomatedEvaluation.RunAsync(Path.Combine(output, "iteration-1"), token);
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine(error.Message);
+            return error is ArgumentException ? 2 : 1;
+        }
+        finally { Console.CancelKeyPress -= cancel; }
+    }
+
+    // dnx retains the exact acquired tool in the global packages folder. Only the candidate gets this local feed.
+    private static Task<EvalPreparationCommand.AgenticCliPackage?> InstalledPackageAsync(
+        string root, string skill, string? version, CancellationToken token)
+    {
+        EvalPreparationCommand.AgenticCliPackage? result = null;
+        if (EvalPreparationCommand.EnumerateSkillFiles(skill).Any(file => Path.GetExtension(file) is ".md" or ".json" or ".cs"
+            && File.ReadAllText(Path.Combine(skill, file)).Contains("Codebelt.Agentic.Cli", StringComparison.Ordinal)))
+        {
+            var directory = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Parent?.Parent;
+            if (directory?.Parent?.Name.Equals("codebelt.agentic.cli", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                var package = Path.Combine(directory.FullName, $"codebelt.agentic.cli.{directory.Name}.nupkg");
+                if (!File.Exists(package)) throw new InvalidOperationException("The acquired CLI package is missing from the NuGet cache.");
+                result = new(null, package);
+            }
+        }
+
+        return Task.FromResult(result);
+    }
+
+    private static string? Definitions(string path) =>
+        new[] { Path.Combine(path, "evals", "evals.json"), Path.Combine(path, "evals.json") }.FirstOrDefault(File.Exists);
+
+    private static string Name(string path) => EvalPreparationCommand.GetCandidateSkillName(path, Path.GetFileName(path), File.ReadAllText(Path.Combine(path, "SKILL.md")));
+
+    private static string? TryName(string path)
+    {
+        try { return Name(path); }
+        catch (InvalidOperationException) { return null; }
+    }
+
+    private static string Resolve(string root, string value)
+    {
+        if (File.Exists(Path.Combine(value, "SKILL.md"))) return Path.TrimEndingDirectorySeparator(EvalPaths.ResolveRealPath(value));
+        foreach (var candidates in new[] { Local(root), Installed() })
+        {
+            var matches = candidates.Where(path => Path.GetFileName(path) == value || TryName(path) == value).Distinct().Take(2).ToArray();
+            if (matches.Length > 1) throw new UsageException($"Ambiguous skill '{value}'. Specify its directory.");
+            if (matches.Length == 1) return matches[0];
+        }
+
+        throw new UsageException($"Cannot find '{value}'. Specify a directory containing SKILL.md.");
+    }
+
+    private static IEnumerable<string> Local(string root)
+    {
+        if (File.Exists(Path.Combine(root, "SKILL.md")))
+        {
+            yield return root;
+            yield break;
+        }
+
+        foreach (var child in Directory.EnumerateDirectories(root, "*", new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint }))
+        {
+            if (Path.GetFileName(child) is ".git" or ".trash" or ".bot" or "node_modules" or "bin" or "obj" or ".venv") continue;
+            foreach (var skill in Local(child)) yield return skill;
+        }
+    }
+
+    private static IEnumerable<string> Installed()
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        foreach (var location in new[] { ".agents/skills", ".claude/skills", ".codex/skills", ".config/opencode/skills", ".gemini/antigravity-cli/skills" })
+        {
+            var path = Path.GetFullPath(Path.Combine(home, location));
+            if (Directory.Exists(path)) foreach (var skill in Local(path)) yield return skill;
+        }
+    }
+
+    private static async Task<string[]> ChangedAsync(string root, string? baseline, CancellationToken token)
+    {
+        async Task<string[]> Git(params string[] args)
+        {
+            var output = new StringBuilder();
+            var result = await ChildProcess.RunAsync(new("git", args, root, Timeout: TimeSpan.FromSeconds(30)),
+                (line, error) => { if (!error) output.Append(line); }, null, token);
+            if (result.ExitCode != 0) throw new UsageException("Git discovery failed. Check the workspace and base revision.");
+            return output.ToString().Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        }
+
+        var paths = await Git("ls-files", "-z", "--modified", "--others", "--exclude-standard");
+        var staged = await Git("diff", "--relative", "--cached", "--name-only", "-z");
+        var committed = baseline == null ? [] : await Git("diff", "--relative", "--name-only", "-z", "--end-of-options", $"{baseline}...HEAD", "--");
+        var files = paths.Concat(staged).Concat(committed).Select(Path.GetFullPath).ToArray();
+        return Local(root).Where(skill => files.Any(file => EvalPaths.IsPathInside(skill, file))).ToArray();
+    }
+}

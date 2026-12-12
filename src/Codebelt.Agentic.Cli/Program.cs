@@ -15,6 +15,8 @@ using Codebelt.Agentic.Cli.GitRepoDigest;
 using Codebelt.Agentic.Cli.GitVisualCommits;
 using Codebelt.Agentic.Cli.GitWorktreeMerge;
 
+if (Path.GetFileName(typeof(EvalRunnerCli).Assembly.Location) == "eval-runner.dll") return await EvalRunnerCli.RunAsync(args);
+
 // agentic <capability> [arguments]: each capability keeps the command line, stdout result, stderr progress and exit codes
 // of the skill script it replaces. Skills run it as: dnx Codebelt.Agentic.Cli --yes -- <capability> ...
 var capabilities = new SortedDictionary<string, Func<string[], Task<int>>>(StringComparer.Ordinal)
@@ -32,6 +34,7 @@ var capabilities = new SortedDictionary<string, Func<string[], Task<int>>>(Strin
     ["resolve-release-entity"] = ResolveReleaseEntityCommand.RunAsync,
     ["resolve-release-scope"] = ReleaseScopeApp.RunAsync,
     ["restore-missing-shared-assets"] = RestoreMissingSharedAssetsCommand.RunAsync,
+    ["skill-evaluations"] = Agentic.Tooling.Evals.SkillEvaluationsCommand.RunAsync,
     ["sample-tools"] = SampleToolsCommand.RunAsync,
     ["segregate-assets"] = SegregateAssetsProgram.RunAsync,
     ["validate-commit"] = ValidateCommitCommand.RunAsync,
