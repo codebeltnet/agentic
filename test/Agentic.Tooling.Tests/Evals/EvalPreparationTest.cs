@@ -198,7 +198,7 @@ public sealed class EvalPreparationTest(ITestOutputHelper output) : Test(output)
             await File.WriteAllTextAsync(asset, $"fixture {relative}", ct);
         }
 
-        // Missing runner/model must fail without creating a package
+        // Model without a runner must fail without creating a package
         var missingRoot = Path.Combine(temp.Path, "missing-selection");
         var stdout = new StringWriter();
         var stderr = new StringWriter();
@@ -208,10 +208,11 @@ public sealed class EvalPreparationTest(ITestOutputHelper output) : Test(output)
             Skill = "dotnet-strong-name-signing",
             Evals = [1],
             OutputRoot = missingRoot,
+            Model = "custom-model",
             ModelCatalogPath = catalogPath,
         }, stdout, stderr, ct);
         Assert.Equal(1, missingExit);
-        Assert.Contains("requires a resolved Harness + Model", stderr.ToString(), StringComparison.Ordinal);
+        Assert.Contains("requires --runner", stderr.ToString(), StringComparison.Ordinal);
         Assert.False(Directory.Exists(missingRoot));
 
         // In-repo path outside .bot/ must be refused
@@ -246,12 +247,14 @@ public sealed class EvalPreparationTest(ITestOutputHelper output) : Test(output)
             SkillCreatorPath = skillCreator,
         }, stdout, stderr, ct);
         Assert.True(prepExit == 0, stderr.ToString());
-        Assert.Contains("It did not run them, and nothing here will.", stdout.ToString(), StringComparison.Ordinal);
+
 
         var iterationDir = Path.Combine(outRoot, "iteration-1");
         Assert.True(File.Exists(Path.Combine(iterationDir, "manifest.json")));
         Assert.True(File.Exists(Path.Combine(iterationDir, "execution-profile.json")));
+        Assert.Contains(Path.Combine(iterationDir, "RUN-THIS.prompt.md"), stdout.ToString(), StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(iterationDir, "RUN-THIS.prompt.md")));
+        Assert.False(File.Exists(Path.Combine(iterationDir, "execution-freeze.json")));
         Assert.True(File.Exists(Path.Combine(iterationDir, "README.md")));
 
         using var manifest = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(iterationDir, "manifest.json"), ct));

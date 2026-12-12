@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Agentic.Evals;
 using Agentic.Tooling.Evals;
+using Agentic.Tooling.Execution;
 using Agentic.Tooling.Tests.Skills;
 using Codebelt.Extensions.Xunit;
 using Xunit;
@@ -41,7 +42,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
     public static TheoryData<string> SelectionCases => new()
     {
         "codebelt-reference", "explicit-claude", "claude-alias", "codex-default", "explicit-codex", "missing-codex-model",
-        "opencode-default", "opencode-explicit-concurrency", "missing-selection", "missing-runner", "missing-opencode-model", "retired-runner",
+        "opencode-default", "opencode-explicit-concurrency", "implicit-reference", "missing-runner", "missing-opencode-model", "retired-runner",
     };
 
     [Theory]
@@ -68,7 +69,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
             "missing-codex-model" => (options with { Runner = "codex", Model = "gpt-6-luna", ModelCatalogPath = paid }, Refused("model 'gpt-6-luna' could not be verified")),
             "opencode-default" => (options with { Runner = "opencode", Model = "provider-paid/Paid.Model" }, ("opencode", "provider-paid/Paid.Model", (string?)null, 2, "Concurrency: 2 (OpenCode safe default)")),
             "opencode-explicit-concurrency" => (options with { Runner = "opencode", Model = "provider-paid/Paid.Model", Concurrency = 16, ConcurrencyExplicit = true }, ("opencode", "provider-paid/Paid.Model", null, 16, "Concurrency: 16 (explicit --concurrency)")),
-            "missing-selection" => (options, Refused("requires a resolved Harness + Model")),
+            "implicit-reference" => (options, ("claude", referenceModel, referenceEffort, 16, null)),
             "missing-runner" => (options with { Runner = "missing-runner", Model = "fixture-model" }, Refused("Unsupported runner 'missing-runner'")),
             "missing-opencode-model" => (options with { Runner = "opencode" }, Refused("OpenCode requires an explicit --model selector")),
             "retired-runner" => (options with { Runner = "github-copilot", Model = "gpt-6-luna" }, Refused("Unsupported runner 'github-copilot'")),
@@ -95,14 +96,14 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         Assert.Equal(concurrency, EvalPaths.ReadInt(profile["concurrency"]));
         if (message is not null) Assert.Contains(message, stdout, StringComparison.Ordinal);
         var manifest = EvalPaths.ReadJsonNode(Path.Combine(iteration, "manifest.json")).AsObject();
-        if (selection == "codebelt-reference")
+        if (selection is "codebelt-reference" or "implicit-reference")
         {
             Assert.Equal("Codebelt Reference", Text(ClaudeReference["preset"]));
             Assert.Equal("Codebelt Reference", Text(manifest["execution_selection"]!["preset"]));
             Assert.Equal("Claude Code", Text(manifest["execution_selection"]!["harness"]));
         }
 
-        if (selection is "codebelt-reference" or "codex-default" or "explicit-codex" or "opencode-default")
+        if (selection is "codebelt-reference" or "implicit-reference" or "codex-default" or "explicit-codex" or "opencode-default")
         {
             var identity = await PackageIntegrity.AssertRunnerIdentityAsync(iteration, manifest, runner, ct);
             Assert.Equal(runner, identity.Runner);
@@ -358,7 +359,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
             RepositoryRoot = RepoRoot, Skill = Skill, OutputRoot = temp.File("package"), CodebeltReference = true, ModelCatalogPath = catalog, SkillCreatorPath = tools.Value.SkillCreator,
         }, ct);
         Assert.True(exitCode == 0, stderr);
-        var iteration = temp.File("package/iteration-1");
+        var iteration = Path.Combine(temp.File("package"), "iteration-1");
         var collect = new EvalPreparationOptions { RepositoryRoot = RepoRoot, CollectResults = iteration };
 
         var (unrunExit, unrunOut, _) = await PrepareAsync(collect, ct);
@@ -389,10 +390,22 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
             File.WriteAllText(Path.Combine(home, "metrics"), string.Empty);
         }
 
-        var (phaseOne, phaseOneExit) = await RunnerOwnedFanout.RunAsync(iteration, ct);
-        Assert.True(phaseOneExit == 0, phaseOne.ToJsonString());
-        var (bridgedExit, bridgedOut, bridgedErr) = await PrepareAsync(collect, ct);
-        Assert.True(bridgedExit == 0, bridgedOut + bridgedErr);
+        // Exercise the generated commands in order, with only the fixture transport and typed arguments.
+        var commands = new Queue<string>(File.ReadLines(Path.Combine(iteration, "RUN-THIS.prompt.md"))
+            .Where(line => line.StartsWith("dotnet ", StringComparison.Ordinal)));
+        var cli = Path.Combine(iteration, "tools", "eval-runners", "cli", "eval-runner.dll");
+        async Task RunStepAsync(params string[] args)
+        {
+            var rendered = string.Join(" ", args.Select(arg => arg == iteration || arg == "grading.json" ? $"\"{arg}\"" : arg));
+            Assert.Equal($"dotnet \"{cli}\" {rendered}", commands.Dequeue());
+            var result = await SkillScript.RunAsync(DotnetHost.Resolve(), [cli, .. args], iteration, null, ct);
+            Assert.True(result.ExitCode == 0, result.Stderr + result.Stdout);
+        }
+
+        await RunStepAsync("fanout", "--iteration", iteration);
+        Assert.True(File.Exists(Path.Combine(iteration, "execution-freeze.json")));
+        await RunStepAsync("bridge", "--iteration", iteration, "--require-complete", "--require-parallel-dispatch");
+        await RunStepAsync("grading", "skeleton");
 
         var grading = new JsonArray();
         foreach (var entry in manifest["evals"]!.AsArray().Select(e => e!.AsObject()))
@@ -412,8 +425,9 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         }
 
         EvalPaths.WriteJsonFile(Path.Combine(iteration, Text(manifest["grading"])), new JsonObject { ["schema"] = EvalSchemas.Grading, ["grading"] = grading });
-        _ = EvalGrading.Validate(iteration, Text(manifest["grading"]));
-        await EvalFinalizer.FinalizeAsync(iteration, Text(manifest["grading"]), TextWriter.Null, cancellationToken: ct);
+        await RunStepAsync("grading", "validate", "--iteration", iteration, "--grading", "grading.json");
+        await RunStepAsync("finalize", "--iteration", iteration);
+        Assert.Empty(commands);
         var (metricsExit, metricsOut, metricsErr) = await PrepareAsync(collect, ct);
         Assert.True(metricsExit == 0, metricsOut + metricsErr);
 
@@ -444,96 +458,26 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         Assert.Equal("123", benchmark["run_summary"]!["without_skill"]!["tokens"]!["mean"]!.ToJsonString().Split('.')[0]);
     }
 
-    [Fact]
-    public void Documentation_ShouldDescribeAPortableHandoffThatPreparesInsteadOfExecuting()
+    [Theory]
+    [InlineData("skip", "granted", "stop")]
+    [InlineData("cosmetic", "required", "stop")]
+    [InlineData("portable", "required", "select resolve prepare export")]
+    [InlineData("direct", "required", "select resolve reuse prepare delegate verify report")]
+    [InlineData("new", "required", "select resolve reuse approve prepare delegate verify report")]
+    [InlineData("behavior", "required", "select resolve reuse approve prepare delegate verify report")]
+    [InlineData("new", "granted", "select resolve reuse prepare delegate verify report")]
+    [InlineData("behavior", "granted", "select resolve reuse prepare delegate verify report")]
+    public void SkillEvaluation_ShouldRouteBatchThroughOrderedActions(string trigger, string authorization, string expected)
     {
-        var agents = ReadRepositoryFile("AGENTS.md");
-        var readme = ReadRepositoryFile("README.md");
-        var contributing = ReadRepositoryFile("CONTRIBUTING.md");
-        var runnerReadme = ReadRepositoryFile("tooling/eval-runners/README.md");
-        var liveSkill = ReadRepositoryFile("skills/skill-evaluations/SKILL.md");
-        var prepare = ReadRepositoryFile("tooling/Agentic.Tooling/Evals/EvalPreparationCommand.cs");
-        var expectations = new (string Name, string Content, string[] Needles)[]
+        var skill = File.ReadAllLines(Path.Combine(RepoRoot, "skills", "skill-evaluations", "SKILL.md"));
+        var route = skill.Where(line => line.StartsWith('|'))
+            .Select(line => line.Trim('|').Split('|', StringSplitOptions.TrimEntries))
+            .First(row => row[0] == trigger && (row[1] == "any" || row[1] == authorization));
+        Assert.Equal(expected, route[2]);
+        foreach (var action in route[2].Split(' '))
         {
-            ("AGENTS.md", agents,
-            [
-                "## Portable Eval Handoff",
-                "Explicit requests such as `eval <skill>` and `evaluate <skill>` authorize package preparation.",
-                "Resolve the harness and model before preparation. Honor explicit choices.",
-                "OpenCode requires the user's exact `provider/model` selector.",
-                "present the entire discovered catalog and wait for their choice",
-                "absolute path to the generated `RUN-THIS.prompt.md` and stop",
-                "Authorization must come from the user's current request",
-                "that delegates the package once to a fresh evaluator",
-                "Run the requested package only in a fresh external context. The agent that prepared it cannot execute it.",
-                "the same harness, model version, configuration, tools, limits, and inputs",
-                "Keep the candidate skill exclusive to its own arm and the grading key outside both.",
-                "Read the grading key only after the execution freeze validates.",
-                "Claude Code is the canonical reference harness",
-                "`.bot/<skill-name>-workspace/` — the default.",
-                "Anywhere else inside the repository is forbidden",
-            ]),
-            ("skills/skill-evaluations/SKILL.md", liveSkill,
-            [
-                "If this skill loaded implicitly, require an explicit live request before dispatch.",
-                "--codebelt-reference",
-                "--runner codex --model gpt-6-luna --reasoning-effort xhigh",
-                "confirmed free access, and a score from 22 through 28 inclusive",
-                "After a launch attempt, observe the same evaluator handle and follow the package's interruption rules.",
-            ]),
-            ("README.md", readme,
-            [
-                "Package preparation is optional and happens only when the user explicitly asks for an evaluation",
-                "prepares the paired candidate and baseline inputs as a portable package and stops",
-                "OpenCode discovery mirrors every model exposed by all configured providers",
-                "the user must choose from the discovered selectors before package preparation",
-                "full operational permission inside each isolated behavioral harness configuration",
-                "Hard filesystem confinement is a separate optional outer capability",
-            ]),
-            ("CONTRIBUTING.md", contributing,
-            [
-                "Package preparation is optional and happens only after an explicit eval request",
-                "dotnet run --project tooling/Agentic.Tooling -c Release -- prepare-evals --changed",
-                "dotnet run --project tooling/Agentic.Tooling -c Release -- prepare-evals --skill <skill-name> --runner <runner-id> --model <runner-native-model>",
-                "choose a Harness + Model when the user did not already do so",
-                "OpenCode mirrors every model exposed by all configured providers",
-                "ask the user to choose one, and wait",
-                "Normalize explicit harness wording immediately",
-            ]),
-            ("tooling/eval-runners/README.md", runnerReadme,
-            [
-                "OpenCode v2 through `opencode models` and `opencode api model.list`",
-                "without filtering the selectable catalog",
-                "full harness operational permission inside each isolated eval boundary",
-                "sandboxPolicy.type=dangerFullAccess",
-                "`claude/reference.json` is the single source of truth for the Codebelt Reference",
-                "`codex` with `gpt-6-luna` and high reasoning",
-            ]),
-            ("EvalPreparationCommand.cs", prepare,
-            [
-                "Eval packages inside this repository must live under .bot/.",
-                "git does not ignore it",
-                "It did not run them, and nothing here will.",
-            ]),
-        };
-
-        foreach (var (name, content, needles) in expectations)
-        {
-            Assert.All(needles, needle => Assert.True(content.Contains(needle, StringComparison.Ordinal), $"{name} must state '{needle}'."));
+            Assert.Single(skill, line => line.StartsWith($"- **{action}**", StringComparison.Ordinal));
         }
-
-        Assert.DoesNotContain("a completion gate an agent cannot skip", readme, StringComparison.Ordinal);
-        Assert.DoesNotContain("run-skill-benchmark.ps1", contributing, StringComparison.Ordinal);
-        foreach (var (name, content) in new[] { ("AGENTS.md", agents), ("README.md", readme), ("CONTRIBUTING.md", contributing), ("tooling/eval-runners/README.md", runnerReadme), ("skills/skill-evaluations/SKILL.md", liveSkill) })
-        {
-            foreach (var retired in new[] { "OpenCode discovery is " + "free-only", "OpenCode is " + "free-only", "opencode models " + "opencode --verbose",
-                "prepare-skill-evals.ps1", "Get-HarnessModels.ps1", "validate-skill-templates.ps1", "validate-local.ps1", "agentic-tooling.ps1", "runner.ps1" })
-            {
-                Assert.False(content.Contains(retired, StringComparison.Ordinal), $"{name} must not state '{retired}'.");
-            }
-        }
-
-        static string ReadRepositoryFile(string relative) => File.ReadAllText(Path.Combine(RepoRoot, relative.Replace('/', Path.DirectorySeparatorChar)));
     }
 
     private static void AssertManifestAndTools(string iteration, JsonObject manifest)
