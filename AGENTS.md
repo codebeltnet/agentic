@@ -27,45 +27,11 @@ Eval preparation (`agentic-tooling prepare-evals`) enforces this: it writes to `
 
 An executing harness stays inside its package. Building, testing, or writing anywhere else in this repository is the failure this rule exists to prevent, and it has happened: an eval run once left 68 `bin/` and `obj/` directories across four skills' `evals/files/` fixtures.
 
-## AI/LLM Evaluation Automation Prohibition
+## Skill evaluation
 
-This rule is Priority 1. Repository preparation, validation, CI, hooks, tests, completion gates, and automatic agent fan-out must never invoke an authenticated AI CLI or model API. Skill maintenance, urgency, prior approval, and `yolo` or `auto` provide no exception. Use deterministic validators for routine skill work. Model-backed comparisons are not a repository completion gate.
+After focused deterministic validation of a new skill or a substantive behavior change, automatically invoke [skill-evaluations](skills/skill-evaluations/SKILL.md). Route direct evaluation requests there too. The implementing agent owns completion and reports the outcome. Follow that skill for scope, authorization, fresh delegation, reuse and optional portable execution.
 
-A human-selected external Eval Orchestrator may invoke the selected package-local Eval Runner for an exact package. Authorization must come from the user's current request, either directly to the evaluator or through an explicit live invocation of [skill-evaluations](skills/skill-evaluations/SKILL.md) that delegates the package once to a fresh evaluator. Keep any future model-backed research workflow separately designed and explicitly approved by the user.
-
-## Portable Eval Handoff
-
-### Asking for an eval
-
-Explicit requests such as `eval <skill>` and `evaluate <skill>` authorize package preparation. Use `--changed` for `eval` with no skill or `eval changed`. Validate routine skill changes deterministically.
-
-For a live comparison, explicitly invoke [skill-evaluations](skills/skill-evaluations/SKILL.md). Its invocation supplies the authorization for one fresh evaluator handoff and defines its own model selection before using the same preparation command.
-
-Resolve the harness and model before preparation. Honor explicit choices. Normalize harness names case-insensitively as Claude Code or Claude (`claude`), Codex (`codex`), and OpenCode (`opencode`). If the user omitted the harness, offer Claude Code — Codebelt Reference (Recommended), Codex CLI, then OpenCode. If the selected configuration is unavailable, report the reason and let the user choose.
-
-- Claude Code is the canonical reference harness. Use `--codebelt-reference` for that option. `--runner claude` without a model applies the same model and effort from `tooling/eval-runners/claude/reference.json`. Explicit Claude models require a full model ID.
-- `--runner codex` without a model applies the repository default.
-- OpenCode requires the user's exact `provider/model` selector. If they omitted it, present the entire discovered catalog and wait for their choice. Availability is display metadata. Preserve an explicit selector verbatim even if discovery fails.
-
-Use `dotnet run --project tooling/Agentic.Tooling -c Release -- eval-models --runner <runner-id>` for manual model selection.
-
-```shell
-dotnet run --project tooling/Agentic.Tooling -c Release -- prepare-evals --skill <name> --runner <runner-id> --model <runner-native-model>
-```
-
-Run the repository commands from the checkout root; `dotnet run` builds the tool only when it changed.
-
-Follow [Eval Isolation](#eval-isolation). Give the user the absolute path to the generated `RUN-THIS.prompt.md` and stop. Pass the file by path so package paths stay intact. If the selected harness cannot read files, the user can open the file and paste its contents directly.
-
-### Executing a package you were handed
-
-Run the requested package only in a fresh external context. The agent that prepared it cannot execute it. Stay inside the package and follow `RUN-THIS.prompt.md` for dispatch, grading, and reporting. The orchestrator coordinates the phases without executing any eval arm in its own context.
-
-- Use a fresh, memory-isolated worker for every arm. Pair `with_skill` and `without_skill` on the same harness, model version, configuration, tools, limits, and inputs. Keep the candidate skill exclusive to its own arm and the grading key outside both. Report mixed harnesses or models separately.
-- Honor the declared dispatch owner and package timeout. Finish preflight before dispatch and preserve runner-produced evidence at the manifest paths. An interrupted Phase 1 without a valid freeze requires a fresh iteration.
-- Read the grading key only after the execution freeze validates. Follow the packaged `skill-creator` grading guidance and return the paired report and comparison after the package finalizer succeeds. Report incomplete execution if evidence is missing or invalid.
-
-See [Adding evals](CONTRIBUTING.md#adding-evals-required-for-repo-managed-skills) for preparation options and forensic collection, and the [Eval Runner protocol](tooling/eval-runners/README.md) for prerequisite readiness, isolation, and execution evidence.
+CI, hooks, deterministic validators, tests and package preparation stay model-free. Use fixture runners in regression tests. A fresh evaluator receiving an authorized package follows its RUN-THIS.prompt.md inside the package. The delegated authorization covers the workers and finalization.
 
 ## Per-Skill Evals
 
@@ -74,17 +40,16 @@ Every repo-managed skill must include its own `evals/evals.json` file at `skills
 - Treat this as a required artifact for every first-party skill in this repo
 - Eval entries may include an optional `files` array of skill-relative fixture paths such as `evals/files/example.md`
 - When `files` is present, keep the paths relative to `skills/<name>/` and under `evals/files/`, and validate that every fixture exists; eval preparation rejects any other location, and a fixture that deterministic test drivers also use is still owned by `evals/files/`
-- Treat eval prompts, expected outcomes, and assertions as versioned review specifications; their presence never authorizes automated model execution
+- Treat eval prompts, expected outcomes, and assertions as versioned review specifications.
 - Start with `dotnet run --project tooling/Agentic.Tooling -c Release -- validate-metadata` for a fast repository-wide metadata and fixture check
 - Run only the changed skill's deterministic validator and focused regression scripts during iteration; run independent checks concurrently with bounded local parallelism, while shared-file mutations stay sequential.
 - Full local validation requires explicit human approval for that specific run. A request to create, fix, test, validate, finalize, or release a skill, including `auto` or `yolo`, does not authorize the full matrix. Default to focused deterministic checks for the changed skill or component. Complete that work before proposing a full run, explain its scope and cost, and wait for approval. Without approval, focused checks satisfy the local completion gate; state that the full matrix was not run. After approval, run the complete CI matrix locally with the permanent parallel scheduler: `dotnet run --project tooling/Agentic.Tooling -c Release -- validate-local`. It derives every suite from `.github/workflows/verify.yml`, so local and CI coverage stay aligned, and that matrix remains the source of truth for the suite names. The scheduler runs each suite as a separate `agentic-tooling validate-repository --suite <name>` process with bounded concurrency, streams a log per suite, kills timed-out process trees, isolates temporary fixtures, and exits non-zero unless every suite passed and printed its terminal success marker. It reports progress and heartbeats on stderr and in `progress.json` under the output root, and writes `summary.json` beside the logs with per-suite status, exit codes, timings, and coverage counts. A timeout or a skipped check is a failure, never a pass.
 - `validate-local` is the only sanctioned local full-run entry point. Do not hand-roll process fan-out, and do not rely on ad hoc, under-parallelized dispatch. For focused iteration, run a single suite directly (`dotnet run --project tooling/Agentic.Tooling -c Release -- validate-repository --suite <Templates|Pr|Docfx|Tooling|Worktrees>`), a single test class (`dotnet test --project test/Agentic.Tooling.Tests -- --filter-class <class>`), or `validate-metadata` for the metadata and fixture check. Do not run the CI suite matrix in a sequential loop. If concurrent execution is unavailable, report the limitation instead of silently falling back to sequential execution.
 - `validate-local` is covered by `ValidateLocalCommandTest` and `CiWorkflowTest` in `test/Agentic.Tooling.Tests`, which assert scheduling, concurrency bounding, failure propagation, silent-skip detection, timeout and process-tree teardown, deadline cancellation, coverage parity, and output-root safety against fixture workflows. Update those tests when the scheduler's contract changes.
 - An explicit user instruction to skip or stop testing overrides these validation gates for that session. Stop any tests you started, run no further validation, and report the unvalidated work.
-- Follow the top-level **AI/LLM Evaluation Automation Prohibition** for every eval. No per-skill or third-party requirement overrides it.
 - Deterministic scaffold/template skills must keep local deterministic validators as well; evals supplement validators, they do not replace them
 
-Update `evals/evals.json` when its definitions or fixtures change. Follow [Portable Eval Handoff](#portable-eval-handoff) for explicit eval requests.
+Update `evals/evals.json` when its definitions or fixtures change.
 
 ## Git Identity
 
@@ -171,7 +136,7 @@ When the user asks to merge contributions from Git worktrees or agent sessions i
 
 ## Skill Creation
 
-Use Anthropic's `skill-creator` when creating or modifying skills or designing eval cases. Its paired methodology and packaged grading guidance apply to existing eval cases. Follow [Portable Eval Handoff](#portable-eval-handoff) to prepare or run them.
+Use Anthropic's `skill-creator` when creating or modifying skills or designing eval cases. Apply its paired methodology and packaged grading guidance through [skill evaluation](#skill-evaluation).
 
 ## Convention discovery
 
@@ -396,8 +361,6 @@ Test execution performance is a permanent engineering requirement, not an option
 - Run independent tests and validation workloads concurrently with resource-aware bounds; never parallelize unsafe shared mutations merely to improve timing.
 - Cache build artifacts and immutable setup where appropriate, never test outcomes.
 
-These standards change nothing in the [AI/LLM Evaluation Automation Prohibition](#aillm-evaluation-automation-prohibition): no tool, test or CI step invokes a model.
-
 ## Scaffold Invariants
 
 For repo-managed .NET scaffolding skills, preserve semantic versioning infrastructure unless you are replacing it end-to-end in the same change.
@@ -435,7 +398,7 @@ Before any completion message, reread the skill instructions and the current con
 
 For script-backed workflows, creating or editing files is not enough on its own. If a skill requires deterministic maintenance or verification commands, run them before completion and report their concrete outcome. For `dotnet-docfx-digest`, `scripts/agents.cs` and `scripts/docfx.cs --build-api-model --validate-samples --verify-docfx-build` are blocking completion gates whenever the skill or task summary says they are required.
 
-When a repo-managed skill was edited, `tooling/sync-skill-install.ps1` runs last, because every other step can still change a file. Report its actual output; an earlier run in the same session satisfies neither. If the user explicitly requested an eval, prepare the package before handing it over as described in [Asking for an eval](#asking-for-an-eval), but do not treat that preparation as a completion gate. See [Local Install Sync](#local-install-sync).
+When a repo-managed skill was edited, run `tooling/sync-skill-install.ps1` last and report its actual output. See [Local Install Sync](#local-install-sync).
 
 ### Reporting long-running work
 
