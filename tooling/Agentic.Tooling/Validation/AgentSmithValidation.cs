@@ -267,7 +267,7 @@ internal static partial class AgentSmithValidation
         Require("skill-authoring.md", skillAuthoring, "Batch independent retrieval through one multi-call request where the tool supports it.");
         Require("skill-authoring.md", skillAuthoring, "Load `automation.md`");
         Require("skill-authoring.md", skillAuthoring, "## Required authoring feedback");
-        Require("skill-authoring.md", skillAuthoring, "Editing a skill does not authorize model-backed runs");
+        Require("skill-authoring.md", skillAuthoring, "skill-evaluations");
         Require("skill-authoring.md", skillAuthoring, "Optimizing skill descriptions");
         Require("skill-authoring.md", skillAuthoring, "Evaluating skill output quality");
 
