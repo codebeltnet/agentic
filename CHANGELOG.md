@@ -13,6 +13,8 @@ This is a minor release that contains breaking changes: it replaces the per-skil
 
 ### Added
 
+- **git-nuget-tp** prepares NuGet.org trust policies, migrates GitHub publication jobs and checks for workflow drift with the read-only `nuget-tp` command.
+
 - Added the `Codebelt.Agentic.Cli` .NET tool (`src/Codebelt.Agentic.Cli`), packed as the `agentic` command, which carries the tools of every repo-managed skill except `dotnet-docfx-digest` as capabilities that skills run with versionless `dnx Codebelt.Agentic.Cli --yes -- <capability>`,
 - Added Git and MinVer version authority resolution (`ReleaseVersionConvention` in `src/Codebelt.Agentic.Cli` and `AgenticCliVersion` in `tooling/Agentic.Tooling`), which derives the intended `Codebelt.Agentic.Cli` version from explicit `--version` input, `v<version>/<topic>` feature branches, `GITHUB_HEAD_REF`, or exact `v<version>` tags on `HEAD`, together with Templates checks that enforce versionless `dnx Codebelt.Agentic.Cli --yes --` skill invocations (`tooling/Agentic.Tooling/Validation/RepositoryPoliciesValidation.cs`),
 - Added MinVer versioning from `v` tags (`MinVer` `8.0.0` in `Directory.Packages.props`), the Codebelt package metadata (`.nuget/icon.png`, `.nuget/Codebelt.Agentic.Cli/README.md` and the cumulative `PackageReleaseNotes.txt`) and the `cli-version` command, which prints the resolved release version,
