@@ -261,5 +261,18 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          sha256sum --check "Codebelt.Agentic.Cli.${TAG#v}.nupkg.sha256"
-          gh release create "$TAG" *.nupkg *.sha256 --draft --verify-tag --generate-notes --title "$TAG"
+          package="Codebelt.Agentic.Cli.${TAG#v}.nupkg"
+          sha256sum --check "$package.sha256"
+          if assets=$(gh release view "$TAG" --json assets --jq '.assets[].name'); then
+            # Preserve the release notes and any assets already uploaded before a retry.
+            for file in "$package" "$package.sha256"; do
+              if grep -Fxq "$file" <<< "$assets"; then
+                gh release download "$TAG" --pattern "$file" --output "$RUNNER_TEMP/$file"
+                cmp "$file" "$RUNNER_TEMP/$file"
+              else
+                gh release upload "$TAG" "$file"
+              fi
+            done
+          else
+            gh release create "$TAG" "$package" "$package.sha256" --draft --verify-tag --generate-notes --title "$TAG"
+          fi

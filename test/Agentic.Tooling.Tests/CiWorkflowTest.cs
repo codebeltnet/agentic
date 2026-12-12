@@ -141,7 +141,9 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         }
         var draft = Job("draft", release);
         Assert.Contains("needs: [preflight, smoke]", draft, StringComparison.Ordinal);
-        Assert.Matches(@"(?s)sha256sum --check.*gh release create.*--draft --verify-tag --generate-notes", draft);
+        Assert.Matches(@"(?s)sha256sum --check.*if assets=\$\(gh release view.*--json assets.*gh release download.*cmp .*else\s+gh release upload.*else\s+gh release create.*--draft --verify-tag --generate-notes", draft);
+        Assert.DoesNotContain("gh release edit", draft, StringComparison.Ordinal);
+        Assert.DoesNotContain("--clobber", draft, StringComparison.Ordinal);
     }
 
     private static string ReadWorkflow(string file) => File.ReadAllText(Path.Combine(Path.GetDirectoryName(WorkflowPath)!, file));
