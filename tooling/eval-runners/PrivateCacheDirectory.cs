@@ -110,7 +110,11 @@ internal static class PrivateCacheDirectory
         {
             if (File.Exists(tempPath))
             {
-                try { File.Delete(tempPath); } catch { }
+                try { File.Delete(tempPath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    System.Diagnostics.Debug.WriteLine(ex.Message);
+                }
             }
         }
     }
@@ -461,7 +465,11 @@ internal static class PrivateCacheDirectory
             }
             catch
             {
-                try { process.Kill(entireProcessTree: true); } catch { }
+                try { process.Kill(entireProcessTree: true); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException or NotSupportedException)
+                {
+                    System.Diagnostics.Debug.WriteLine(ex.Message);
+                }
                 throw;
             }
         }
