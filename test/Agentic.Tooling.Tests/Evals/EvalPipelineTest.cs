@@ -367,6 +367,33 @@ public sealed class EvalPipelineTest(ITestOutputHelper output) : Test(output)
         Assert.Equal(0, stats["total_bytes"]!.GetValue<long>());
     }
 
+    [Fact]
+    public async Task GenerateReviewPy_ShouldEscapeScriptClosingTagsInEmbeddedData()
+    {
+        var upstream = UpstreamReportTools.Find();
+        if (upstream is null) return;
+
+        var ct = TestContext.Current.CancellationToken;
+        using var workspace = new TempDirectory();
+        var runOutputs = Directory.CreateDirectory(Path.Combine(workspace.Path, "eval-1-xss", "with_skill", "run-1", "outputs")).FullName;
+        var payload = "</script><img src=x onerror=alert(1)>";
+        File.WriteAllText(Path.Combine(runOutputs, "response.txt"), payload, EvalPaths.Utf8NoBom);
+        var htmlPath = Path.Combine(workspace.Path, "skill-creator-report.html");
+        var script = Path.Combine(SkillScript.RepositoryRoot, "src", "Codebelt.Agentic.Cli", "Evals", "Resources", "vendor", "skill-creator", "eval-viewer", "generate_review.py");
+        var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+            .ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? string.Empty);
+
+        var process = await RunnerEnvironment.InvokeProcessAsync(
+            upstream.Value.Python,
+            [script, workspace.Path, "--skill-name", "xss-test", "--static", htmlPath],
+            workspace.Path, env, timeoutSeconds: 30, cancellationToken: ct);
+
+        Assert.True(process.ExitCode == 0, process.Stderr);
+        var html = File.ReadAllText(htmlPath);
+        Assert.DoesNotContain(payload, html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("\\u003c/script\\u003e\\u003cimg", html, StringComparison.Ordinal);
+    }
+
     private static async Task AssertRestoredAfterRejectionAsync(RunnerOwnedPackage package, string path, Func<byte[], JsonNode> mutate, string expected, CancellationToken ct)
     {
         var bytes = File.ReadAllBytes(path);
