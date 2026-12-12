@@ -466,6 +466,10 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
         {
             var logical = Path.Combine(logicalRepository, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(logical)!);
+            if (File.Exists(logical) && (File.GetAttributes(logical) & FileAttributes.ReadOnly) != 0)
+            {
+                File.SetAttributes(logical, File.GetAttributes(logical) & ~FileAttributes.ReadOnly);
+            }
             File.Copy(Path.Combine(projection.PhysicalWorkingDirectory, relative), logical, overwrite: true);
         }
     }
@@ -478,7 +482,18 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
             throw new InvalidOperationException($"Refusing to remove a Claude Code projection outside its validated parent: '{root}'.");
         }
 
-        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        if (Directory.Exists(root))
+        {
+            foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+            {
+                if ((File.GetAttributes(file) & FileAttributes.ReadOnly) != 0)
+                {
+                    File.SetAttributes(file, FileAttributes.Normal);
+                }
+            }
+
+            Directory.Delete(root, recursive: true);
+        }
     }
 
     private static Dictionary<string, string> CreateEnvironment(Projection projection, ResolvedExecutionProfile profile)

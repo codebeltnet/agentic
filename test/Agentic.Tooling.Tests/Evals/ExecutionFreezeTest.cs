@@ -133,14 +133,14 @@ public sealed class ExecutionFreezeTest(ITestOutputHelper output) : Test(output)
             Agentic.Tooling.Evals.AutomatedEvaluation.StageGraderEvidence(package.Root, record, graderWork.FullName, evidence);
 
             var stagedEvents = Path.Combine(graderWork.FullName, "events.jsonl");
-            var stagedOutput = Path.Combine(graderWork.FullName, "docs", "output.md");
+            var stagedOutput = Path.Combine(graderWork.FullName, "outputs", "docs", "output.md");
             Assert.True(File.Exists(stagedEvents));
             Assert.True(File.Exists(stagedOutput));
             Assert.Equal("Generated report content\n", File.ReadAllText(stagedOutput));
             Assert.True(File.GetAttributes(stagedEvents).HasFlag(FileAttributes.ReadOnly));
             Assert.True(File.GetAttributes(stagedOutput).HasFlag(FileAttributes.ReadOnly));
-            Assert.False(File.Exists(Path.Combine(graderWork.FullName, ".git", "index")));
-            Assert.Equal(["docs/output.md"], evidence["staged_files"]!.AsArray().Select(n => n!.GetValue<string>()));
+            Assert.False(File.Exists(Path.Combine(graderWork.FullName, "outputs", ".git", "index")));
+            Assert.Equal(["outputs/docs/output.md"], evidence["staged_files"]!.AsArray().Select(n => n!.GetValue<string>()));
 
             File.WriteAllText(produced, "Tampered after freeze\n", EvalPaths.Utf8NoBom);
             var failure = Assert.Throws<InvalidOperationException>(() => ExecutionFreeze.Verify(package.Root, requireOrchestrationState: true));
