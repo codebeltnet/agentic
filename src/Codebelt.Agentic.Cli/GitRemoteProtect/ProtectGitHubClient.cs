@@ -91,14 +91,14 @@ internal sealed class ProtectGitHubClient(string directory, CancellationToken to
 
     public async Task<string?> TryGetRepositoryRootAsync()
     {
-        var check = await TryGitAsync("rev-parse", "--is-inside-work-tree");
-        if (check.Code != 0 || check.Output.Trim() != "true")
+        var check = await TryGitAsync("rev-parse", "--is-inside-work-tree", "--show-toplevel");
+        if (check.Code != 0)
         {
             return null;
         }
 
-        var top = await TryGitAsync("rev-parse", "--show-toplevel");
-        return top.Code == 0 ? top.Output.Trim() : null;
+        var lines = check.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return lines.Length >= 2 && lines[0] == "true" ? lines[1] : null;
     }
 
     public async Task<string> EnsureScratchPathAsync(string path, string? repositoryRoot)

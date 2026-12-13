@@ -30,11 +30,11 @@ internal sealed class ProtectDiscovery(ProtectGitHubClient client, Action<string
         }
 
         step("verifying GitHub authentication");
-        await client.GhAsync(null, "auth", "status");
         var viewerResult = await client.TryGetJsonAsync("user");
         if (!viewerResult.Succeeded || viewerResult.Value is not JsonObject viewerJson || string.IsNullOrWhiteSpace(ProtectRules.Text(viewerJson["login"])))
         {
-            throw new InvalidOperationException("GitHub authentication did not return an account. Run gh auth login.");
+            var reason = string.IsNullOrWhiteSpace(viewerResult.Error) ? "Run gh auth login." : viewerResult.Error;
+            throw new InvalidOperationException($"GitHub authentication failed. {reason}");
         }
 
         var viewer = new JsonObject
