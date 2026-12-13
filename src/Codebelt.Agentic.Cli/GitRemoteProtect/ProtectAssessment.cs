@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Codebelt.Agentic.Cli.GitRemoteProtect;
 
@@ -264,7 +265,7 @@ internal static class ProtectAssessment
         // 3. Assess deployment environments.
         var wfEnvMap = (workflows["environments"] as JsonArray ?? []).OfType<JsonObject>()
             .ToDictionary(e => ProtectRules.Text(e["name"]) ?? string.Empty, StringComparer.OrdinalIgnoreCase);
-        var protectedBranches = DefaultBranchIsProtected(snapshot, existingRulesets, inheritedRulesets, defaultBranch) ? new[] { defaultBranch } : [];
+        var protectedBranches = ProtectedBranchPatterns(snapshot, existingRulesets, inheritedRulesets, defaultBranch);
         foreach (var desiredEnv in (policy["environments"] as JsonArray ?? []).OfType<JsonObject>())
         {
             AssessEnvironment(desiredEnv, existingEnvironments, wfEnvMap, protectedBranches, pushCapableCount, allowWeaken, matchedEnvironmentNames, driftItems, findings);
@@ -975,7 +976,7 @@ internal static class ProtectAssessment
                 var existingPatterns = exCustom ? ReadRefPolicies(existing["custom_branch_policies"] as JsonArray) : [];
                 var widened = ReadRefPolicies(desired["custom_branch_policies"] as JsonArray)
                     .Where(d => !existingPatterns.Any(e => e.Type == d.Type && RefPatternCovers(e.Name, d.Name))
-                        && !(!exCustom && d.Type == "branch" && protectedBranches.Contains(d.Name, StringComparer.Ordinal)))
+                        && !(!exCustom && d.Type == "branch" && protectedBranches.Any(p => PatternCovers(p, d.Name))))
                     .Select(d => $"{d.Type}:{d.Name}")
                     .ToArray();
                 if (widened.Length > 0)
@@ -991,12 +992,40 @@ internal static class ProtectAssessment
             .Select(p => ((ProtectRules.Text(p["type"]) ?? "branch").ToLowerInvariant(), ProtectRules.Text(p["name"]) ?? string.Empty))
             .Where(p => p.Item2.Length > 0)];
 
-    private static bool DefaultBranchIsProtected(JsonObject snapshot, JsonObject[] rulesets, JsonObject[] inheritedRulesets, string defaultBranch) =>
-        snapshot["legacy_branch_protection"] is JsonObject
-        || rulesets.Concat(inheritedRulesets).Any(r =>
-            ProtectRules.Text(r["target"]) == "branch"
-            && string.Equals(ProtectRules.Text(r["enforcement"]), "active", StringComparison.OrdinalIgnoreCase)
-            && TargetsDefaultBranch(r, defaultBranch));
+    /// <summary>
+    /// Branch-name patterns known to be protected: the default branch under legacy protection, plus every ref included by
+    /// an active, readable branch ruleset that has rules and no exclusions. A ruleset with exclusions is skipped, because
+    /// which refs it leaves unprotected cannot be established here.
+    /// </summary>
+    private static string[] ProtectedBranchPatterns(JsonObject snapshot, JsonObject[] rulesets, JsonObject[] inheritedRulesets, string defaultBranch)
+    {
+        var patterns = new List<string>();
+        if (snapshot["legacy_branch_protection"] is JsonObject)
+        {
+            patterns.Add(defaultBranch);
+        }
+
+        foreach (var ruleset in rulesets.Concat(inheritedRulesets))
+        {
+            if (ProtectRules.Text(ruleset["target"]) != "branch"
+                || !string.Equals(ProtectRules.Text(ruleset["enforcement"]), "active", StringComparison.OrdinalIgnoreCase)
+                || ProtectRules.OptionalFlag(ruleset["details_accessible"]) == false
+                || (ruleset["rules"] as JsonArray ?? []).Count == 0
+                || ReadStringArray(ruleset["conditions"]?["ref_name"]?["exclude"]).Length > 0)
+            {
+                continue;
+            }
+
+            foreach (var include in ReadStringArray(ruleset["conditions"]?["ref_name"]?["include"]))
+            {
+                if (include == "~ALL") patterns.Add("**");
+                else if (include == "~DEFAULT_BRANCH") patterns.Add(defaultBranch);
+                else if (include.StartsWith("refs/heads/", StringComparison.Ordinal)) patterns.Add(include["refs/heads/".Length..]);
+            }
+        }
+
+        return [.. patterns.Distinct(StringComparer.Ordinal)];
+    }
 
     private static JsonObject BuildInheritedSummary(JsonObject[] inheritedRulesets, JsonObject[] effectiveBranchRules, JsonArray findings)
     {
@@ -1372,7 +1401,36 @@ internal static class ProtectAssessment
     private static bool RefCovered(string candidate, string[] refs) =>
         refs.Contains("~ALL", StringComparer.Ordinal)
         || refs.Contains(candidate, StringComparer.Ordinal)
-        || (!candidate.StartsWith('~') && refs.Any(r => !r.StartsWith('~') && ProtectWorkflowInspector.MatchesBranchPattern(r, candidate)));
+        || (!candidate.StartsWith('~') && refs.Any(r => !r.StartsWith('~') && PatternCovers(r, candidate)));
+
+    /// <summary>
+    /// Whether every ref that <paramref name="candidate"/> matches is also matched by <paramref name="pattern"/>, under the
+    /// fnmatch model used for refs: <c>*</c> never crosses <c>/</c>, <c>**</c> does. When containment cannot be
+    /// established the answer is <see langword="false"/>, so uncertain coverage is never assumed.
+    /// </summary>
+    private static bool PatternCovers(string pattern, string candidate)
+    {
+        if (string.Equals(pattern, candidate, StringComparison.Ordinal)) return true;
+
+        // `?` and character classes in the candidate are not modeled: only an exact match is known to cover them.
+        if (candidate.IndexOfAny(['?', '[']) >= 0) return false;
+
+        if (candidate.Contains("**", StringComparison.Ordinal))
+        {
+            // A deep candidate is covered only by a literal prefix followed by `**` that the candidate starts with.
+            if (!pattern.EndsWith("**", StringComparison.Ordinal)) return false;
+            var prefix = pattern[..^2];
+            return prefix.IndexOfAny(['*', '?', '[']) < 0 && candidate.StartsWith(prefix, StringComparison.Ordinal);
+        }
+
+        // The candidate's single `*` wildcards stand for text without `/`. Matching them as literal characters is sound:
+        // the pattern's literals never match `*`, so each one is consumed by a pattern wildcard that can consume any such
+        // text instead. `?` and `[` in the pattern stay literal, which can only under-report coverage.
+        var regex = "^" + Regex.Escape(pattern)
+            .Replace(@"\*\*", ".*", StringComparison.Ordinal)
+            .Replace(@"\*", "[^/]*", StringComparison.Ordinal) + "$";
+        return Regex.IsMatch(candidate, regex, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    }
 
     private static string[] MergeRefs(string[] existing, string[] additions) =>
         [.. existing, .. additions.Where(a => !RefCovered(a, existing)).Distinct(StringComparer.Ordinal)];
@@ -1418,9 +1476,7 @@ internal static class ProtectAssessment
             .Select(p => $"{(ProtectRules.Text(p["type"]) ?? "branch").ToLowerInvariant()}:{ProtectRules.Text(p["name"])}")
             .ToHashSet(StringComparer.Ordinal);
 
-    private static bool RefPatternCovers(string policyPattern, string requiredRef) =>
-        string.Equals(policyPattern, requiredRef, StringComparison.Ordinal)
-        || ProtectWorkflowInspector.MatchesBranchPattern(policyPattern, requiredRef);
+    private static bool RefPatternCovers(string policyPattern, string requiredRef) => PatternCovers(policyPattern, requiredRef);
 
     private static int EnforcementRank(string enforcement) => enforcement.ToLowerInvariant() switch
     {
