@@ -16,7 +16,9 @@ The baseline governance model comes directly from the Codebelt CI/CD modernizati
   - Promotion/deployment environments (such as `Production` when used by `deploy.yml` on `release: [published]` and `workflow_dispatch` on `main`) restrict deployments via `custom_branch_policies: true` to both branch `main` and tag `v*`.
   - GitHub's `protected_branches: true` policy never matches tags; enabling it on an environment targeted by tag-push or published-release workflows causes incompatible-ref failures and is blocked.
   - Unrelated environments (such as `copilot`) and pre-existing legacy branch protection are preserved untouched.
-- **Sole-reviewer awareness**: in single-maintainer repositories, enabling `prevent_self_review: true` on a single-reviewer environment or requiring approving PR reviews (`required_approving_review_count >= 1`) with zero bypass actors causes a self-lockout and is blocked before planning.
+- **Administrator deployment bypass and sole-reviewer awareness**:
+  - Codebelt convention preserves administrator deployment bypass (`can_admins_bypass: true`) as an explicit, auditable recovery mechanism. An existing `can_admins_bypass: false` setting is not silently treated as compliant merely because it is stricter; it is surfaced as a policy deviation (`admin_bypass_recovery_policy`), distinguished from security weakening, and requires explicit preview approval before applying.
+  - In single-maintainer repositories, enabling `prevent_self_review: true` on a single-reviewer environment or requiring approving PR reviews (`required_approving_review_count >= 1`) with zero bypass actors causes an operational self-lockout and is blocked before planning. Preserving or restoring sole-reviewer self-approval (`prevent_self_review: false`) is distinguished from security weakening (`sole_reviewer_deadlock_remediation`) and still requires explicit preview approval, whereas relaxing `prevent_self_review` on a multi-reviewer environment remains a blocking security weakening unless `--allow-weaken` is explicitly authorized.
 - **GitHub Actions workflow permissions**: least-privilege defaults (`default_workflow_permissions: "read"`, `can_approve_pull_request_reviews: false`) while preserving unrelated repository Actions settings.
 
 ## Policy JSON schema (`codebeltnet/git-remote-protect/policy/1`)
@@ -95,7 +97,7 @@ When `--policy-file` is omitted, `assess` and `plan` dynamically derive a reposi
       "name": "Production",
       "wait_timer": 0,
       "prevent_self_review": false,
-      "can_admins_bypass": false,
+      "can_admins_bypass": true,
       "reviewers": [{ "type": "User", "id": 8550919, "login": "gimlichael" }],
       "deployment_branch_policy": {
         "protected_branches": false,

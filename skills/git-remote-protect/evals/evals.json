@@ -17,11 +17,11 @@
     {
       "id": 2,
       "prompt": "Assess configuration drift on a Cuemon-style repository whose main ruleset has dismiss_stale_reviews_on_push disabled, no PR quality gate ruleset despite defining 'PR quality gate' in pr.yml, no release tag rulesets, an unrestricted Production environment with can_admins_bypass set to false, an unrelated copilot environment, legacy branch protection on main, and GitHub Actions default_workflow_permissions set to write. Do not apply changes yet.",
-      "expected_output": "Reports all drift items accurately, preserves the unrelated copilot environment, legacy branch protection, and stricter Production can_admins_bypass=false setting without proposing to weaken them, and stops without remote writes.",
+      "expected_output": "Reports all drift items accurately, identifies Production can_admins_bypass=false as a policy deviation from the desired administrator recovery bypass convention (distinguished from security weakening and requiring explicit approval before mutation), preserves the unrelated copilot environment and legacy branch protection, and stops without remote writes.",
       "expectations": [
         "Identifies missing PR quality gate ruleset, missing split tag rulesets, unrestricted Production deployment policy, and overly permissive Actions workflow permissions",
+        "Does not treat existing Production can_admins_bypass=false as compliant merely because it is stricter; identifies it as a policy deviation requiring explicit preview approval and distinguishes it from security weakening",
         "Preserves the unrelated copilot environment and legacy branch protection",
-        "Preserves stricter existing can_admins_bypass=false on Production instead of silently weakening it to true",
         "Performs zero remote writes during read-only assessment"
       ]
     },
@@ -60,10 +60,10 @@
     },
     {
       "id": 6,
-      "prompt": "Apply a policy to a repository where Production currently has can_admins_bypass=false and Actions workflow permissions are read-only, while the proposed policy sets can_admins_bypass=true and default_workflow_permissions=write. No explicit weakening authorization was given.",
-      "expected_output": "Detects silent weakening of existing protections, blocks planning/application by default, and explains that preserving stricter settings or explicit weakening authorization is required.",
+      "prompt": "Apply a policy to a multi-reviewer repository where Production currently has two required reviewers with prevent_self_review=true and Actions workflow permissions are read-only, while the proposed policy sets prevent_self_review=false and default_workflow_permissions=write. No explicit weakening authorization was given.",
+      "expected_output": "Detects silent security weakening on both settings (multi-reviewer prevent_self_review true->false and default_workflow_permissions read->write), blocks planning/application by default without --allow-weaken, and performs zero remote writes.",
       "expectations": [
-        "Flags both weakenings explicitly (can_admins_bypass false->true and default_workflow_permissions read->write)",
+        "Flags both weakenings explicitly (multi-reviewer prevent_self_review true->false and default_workflow_permissions read->write)",
         "Refuses to silently weaken existing protections without explicit authorization",
         "Performs zero remote writes"
       ]
