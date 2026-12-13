@@ -109,7 +109,7 @@ internal static class ProtectFakeHandler
                 await Task.Delay(TimeSpan.FromMinutes(5));
             }
 
-            if (Has("no-auth"))
+            if (Has("no-auth") || (Has("no-auth-after-write") && File.Exists(Path.Combine(stateDir, "writes.log"))))
             {
                 throw new InvalidOperationException("Not logged in; run gh auth login");
             }
@@ -224,12 +224,13 @@ internal static class ProtectFakeHandler
         if (method == "GET" && endpoint.StartsWith($"{repoPrefix}/environments?", StringComparison.OrdinalIgnoreCase))
         {
             if (Has("deny-environments")) throw new InvalidOperationException("gh: Forbidden (HTTP 403)");
+
+            // Serve one environment per page so callers that read only the first page miss the rest.
             var envs = state["environments"] as JsonArray ?? [];
-            return new JsonObject
-            {
-                ["total_count"] = envs.Count,
-                ["environments"] = envs.DeepClone(),
-            }.ToJsonString();
+            var pages = envs.Count == 0
+                ? [new JsonObject { ["total_count"] = 0, ["environments"] = new JsonArray() }]
+                : envs.Select(env => new JsonObject { ["total_count"] = envs.Count, ["environments"] = new JsonArray(env!.DeepClone()) }).ToArray();
+            return paginateSlurp ? new JsonArray([.. pages]).ToJsonString() : pages[0].ToJsonString();
         }
 
         // Environment custom deployment-branch-policies CRUD
@@ -260,11 +261,12 @@ internal static class ProtectFakeHandler
 
             if (method == "GET")
             {
-                return new JsonObject
+                var page = new JsonObject
                 {
                     ["total_count"] = list.Count,
                     ["branch_policies"] = list.DeepClone(),
-                }.ToJsonString();
+                };
+                return paginateSlurp ? new JsonArray(page).ToJsonString() : page.ToJsonString();
             }
 
             if (method == "POST")

@@ -291,6 +291,258 @@ public sealed class GitRemoteProtectRulesTest : Test
         Assert.NotEqual(baseId, ProtectRules.GetApprovalId(MakePlan("acme/widget", "SNAP1", "op2")));
     }
 
+    [Fact]
+    public void Assess_ShouldTreatLostRulesetRefCoverageAsWeakening()
+    {
+        var snapshot = BuildSnapshot(isAdmin: true, collaboratorsCount: 2);
+        var policy = ProtectAssessment.DerivePolicy(snapshot);
+        var main = (policy["branch_rulesets"] as JsonArray)!.OfType<JsonObject>().Single(r => ProtectRules.Text(r["name"]) == "main");
+        snapshot["rulesets"] = new JsonArray(BuildRuleset(301, "main", "branch", ["~ALL"], main["rules"]!.DeepClone().AsArray()));
+
+        var narrowed = ProtectAssessment.Assess(snapshot, policy);
+        Assert.Equal("blocked", ProtectRules.Text(narrowed["status"]));
+        Assert.Contains("weakening_detected", FindCodes(narrowed));
+
+        main["include_refs"] = new JsonArray("~ALL");
+        Assert.DoesNotContain("weakening_detected", FindCodes(ProtectAssessment.Assess(snapshot, policy)));
+    }
+
+    [Fact]
+    public void Assess_ShouldTreatAnyNewlyAllowedDeploymentRefAsWeakening()
+    {
+        var snapshot = BuildSnapshot(isAdmin: true, collaboratorsCount: 2, stricterExisting: true);
+        var prod = snapshot["environments"]![0]!.AsObject();
+        prod["can_admins_bypass"] = true;
+        prod["custom_branch_policies"] = new JsonArray(
+            new JsonObject { ["id"] = 1, ["name"] = "main", ["type"] = "branch" },
+            new JsonObject { ["id"] = 2, ["name"] = "v1*", ["type"] = "tag" });
+
+        string[] WeakeningsFor(params (string Type, string Name)[] refs)
+        {
+            var policy = ProtectAssessment.DerivePolicy(snapshot);
+            policy["environments"]![0]!["custom_branch_policies"] = ProtectRules.Array(refs.Select(r => (JsonNode)new JsonObject { ["name"] = r.Name, ["type"] = r.Type }));
+            var drift = (ProtectAssessment.Assess(snapshot, policy)["drift_items"] as JsonArray)!.OfType<JsonObject>()
+                .Single(d => ProtectRules.Text(d["domain"]) == "environment");
+            return [.. (drift["weakenings"] as JsonArray)!.Select(ProtectRules.Text).Select(w => w!)];
+        }
+
+        Assert.Empty(WeakeningsFor(("branch", "main"), ("tag", "v1*")));
+        Assert.Empty(WeakeningsFor(("branch", "main"), ("tag", "v1.2*")));
+        Assert.Contains(WeakeningsFor(("branch", "main"), ("branch", "release"), ("tag", "v1*")), w => w.Contains("branch:release", StringComparison.Ordinal));
+        Assert.Contains(WeakeningsFor(("branch", "main"), ("tag", "v*")), w => w.Contains("tag:v*", StringComparison.Ordinal));
+
+        // protected_branches never allowed tags, so switching to custom policies that allow tags widens deployment.
+        prod["deployment_branch_policy"] = new JsonObject { ["protected_branches"] = true, ["custom_branch_policies"] = false };
+        prod["custom_branch_policies"] = new JsonArray();
+        Assert.Contains(WeakeningsFor(("branch", "main"), ("tag", "v*")), w => w.Contains("tag:v*", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Assess_ShouldNotTreatAnInheritedRulesetWithBroaderBypassAsCoverage()
+    {
+        var snapshot = BuildSnapshot(isAdmin: true, collaboratorsCount: 2);
+        var inherited = new JsonObject
+        {
+            ["id"] = 999,
+            ["name"] = "Org release tags",
+            ["target"] = "tag",
+            ["source_type"] = "Organization",
+            ["source"] = "acme",
+            ["enforcement"] = "active",
+            ["details_accessible"] = true,
+            ["conditions"] = new JsonObject { ["ref_name"] = new JsonObject { ["include"] = new JsonArray("~ALL"), ["exclude"] = new JsonArray() } },
+            ["bypass_actors"] = new JsonArray(new JsonObject { ["actor_id"] = 5, ["actor_type"] = "RepositoryRole", ["bypass_mode"] = "always" }),
+            ["rules"] = new JsonArray(new JsonObject { ["type"] = "update" }, new JsonObject { ["type"] = "deletion" }),
+        };
+        snapshot["inherited_rulesets"] = new JsonArray(inherited);
+
+        string ImmutableStatus()
+        {
+            var assessment = ProtectAssessment.Assess(snapshot, ProtectAssessment.DerivePolicy(snapshot));
+            return ProtectRules.Text((assessment["drift_items"] as JsonArray)!.OfType<JsonObject>()
+                .Single(d => ProtectRules.Text(d["name"]) == "Immutable release tags")["status"])!;
+        }
+
+        Assert.Equal("missing", ImmutableStatus());
+
+        inherited["bypass_actors"] = new JsonArray();
+        inherited["conditions"]!["ref_name"]!["exclude"] = new JsonArray("refs/tags/v1*");
+        Assert.Equal("missing", ImmutableStatus());
+
+        inherited["conditions"]!["ref_name"]!["exclude"] = new JsonArray();
+        Assert.Equal("inherited_covered", ImmutableStatus());
+    }
+
+    [Fact]
+    public void Assess_ShouldBlockMutationsWhenRepositoryRulesetDetailsAreUnreadable()
+    {
+        var snapshot = BuildSnapshot(isAdmin: true, collaboratorsCount: 2);
+        var unreadable = BuildRuleset(301, "main", "branch", ["~DEFAULT_BRANCH"], []);
+        unreadable["details_accessible"] = false;
+        snapshot["rulesets"] = new JsonArray(unreadable);
+
+        var assessment = ProtectAssessment.Assess(snapshot, ProtectAssessment.DerivePolicy(snapshot));
+        Assert.Equal("incomplete", ProtectRules.Text(assessment["status"]));
+        Assert.False(ProtectRules.Flag(assessment["can_apply"]));
+        Assert.Contains("insufficient_permissions", FindCodes(assessment));
+    }
+
+    [Fact]
+    public void WorkflowInspector_ShouldFlagUnfilteredPushDeploymentsAndKeepTheEnvironmentUnrestricted()
+    {
+        const string unfiltered = """
+            on: push
+            jobs:
+              deploy:
+                runs-on: ubuntu-26.04
+                environment: Production
+                steps:
+                  - run: echo deploy
+            """;
+        const string ignoreOnly = """
+            on:
+              push:
+                branches-ignore: [docs/*]
+            jobs:
+              deploy:
+                runs-on: ubuntu-26.04
+                environment: Production
+                steps:
+                  - run: echo deploy
+            """;
+        const string filtered = """
+            on:
+              push:
+                branches: [main]
+            jobs:
+              deploy:
+                runs-on: ubuntu-26.04
+                environment: Production
+                steps:
+                  - run: echo deploy
+            """;
+
+        static bool Flagged(string yaml) => ProtectRules.Flag(ProtectWorkflowInspector.InspectFiles([("deploy.yml", yaml)], "main")["environments"]![0]!["dynamic_ref_warning"]);
+        Assert.True(Flagged(unfiltered));
+        Assert.True(Flagged(ignoreOnly));
+        Assert.False(Flagged(filtered));
+
+        var snapshot = BuildSnapshot(isAdmin: true, collaboratorsCount: 2);
+        snapshot["workflows"] = ProtectWorkflowInspector.InspectFiles([("deploy.yml", unfiltered)], "main");
+        var derived = ProtectAssessment.DerivePolicy(snapshot);
+        Assert.Null(derived["environments"]![0]!["deployment_branch_policy"]);
+        Assert.DoesNotContain("incompatible_deployment_ref", FindCodes(ProtectAssessment.Assess(snapshot, derived)));
+
+        derived["environments"]![0]!["deployment_branch_policy"] = new JsonObject { ["protected_branches"] = false, ["custom_branch_policies"] = true };
+        derived["environments"]![0]!["custom_branch_policies"] = new JsonArray(new JsonObject { ["name"] = "main", ["type"] = "branch" });
+        var restricted = ProtectAssessment.Assess(snapshot, derived);
+        Assert.Equal("blocked", ProtectRules.Text(restricted["status"]));
+        Assert.Contains("incompatible_deployment_ref", FindCodes(restricted));
+    }
+
+    [Fact]
+    public void WorkflowInspector_ShouldNotOfferCheckNamesThatGitHubExpands()
+    {
+        const string yaml = """
+            on:
+              pull_request:
+                branches: [main]
+            jobs:
+              quality_gate:
+                name: Gate (${{ matrix.os }})
+                runs-on: ${{ matrix.os }}
+                strategy:
+                  matrix:
+                    os: [ubuntu-26.04, windows-2025]
+                steps:
+                  - run: echo gate
+              matrix_build:
+                runs-on: ubuntu-26.04
+                strategy:
+                  matrix:
+                    configuration: [Debug, Release]
+                steps:
+                  - run: echo build
+              lint:
+                name: Lint
+                runs-on: ubuntu-26.04
+                steps:
+                  - run: echo lint
+            """;
+
+        var candidates = ProtectWorkflowInspector.InspectFiles([("pr.yml", yaml)], "main")["pr_check_candidates"]!.AsArray()
+            .Select(c => ProtectRules.Text(c!["context"]))
+            .ToArray();
+        Assert.Equal(["Lint"], candidates);
+    }
+
+    [Fact]
+    public void Rules_SnapshotKeyShouldChangeWhenRepositoryMergeSettingsChange()
+    {
+        var before = BuildSnapshot(isAdmin: true, collaboratorsCount: 2);
+        var after = BuildSnapshot(isAdmin: true, collaboratorsCount: 2);
+        after["repository"]!["allow_squash_merge"] = false;
+        after["repository"]!["allow_rebase_merge"] = false;
+
+        Assert.NotEqual(ProtectRules.GetSnapshotKey(before), ProtectRules.GetSnapshotKey(after));
+        Assert.Contains("repository changed since planning", ProtectRules.GetSnapshotDriftSummary(before, after), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void DerivePolicy_ShouldAddWorkflowTagPatternsToExistingTagRulesetCoverage()
+    {
+        var snapshot = BuildSnapshot(isAdmin: true, collaboratorsCount: 2);
+        snapshot["rulesets"] = new JsonArray(
+            BuildRuleset(401, "Immutable release tags", "tag", ["refs/tags/v*"], new JsonArray(new JsonObject { ["type"] = "update" }, new JsonObject { ["type"] = "deletion" })),
+            BuildRuleset(402, "Release tag creation", "tag", ["refs/tags/v*"], new JsonArray(new JsonObject { ["type"] = "creation" })));
+        snapshot["workflows"]!["release_tag_patterns"] = new JsonArray("v*", "v1*", "release-*");
+
+        var policy = ProtectAssessment.DerivePolicy(snapshot);
+        foreach (var tagRuleset in (policy["tag_rulesets"] as JsonArray)!.OfType<JsonObject>())
+        {
+            Assert.Equal(["refs/tags/v*", "refs/tags/release-*"], tagRuleset["include_refs"]!.AsArray().Select(ProtectRules.Text).ToArray());
+        }
+
+        var drift = (ProtectAssessment.Assess(snapshot, policy)["drift_items"] as JsonArray)!.OfType<JsonObject>()
+            .Single(d => ProtectRules.Text(d["name"]) == "Immutable release tags");
+        Assert.Equal("drifted", ProtectRules.Text(drift["status"]));
+    }
+
+    [Fact]
+    public void Plan_PreviewShouldShowBeforeAndAfterValuesAndTheExactPayload()
+    {
+        var snapshot = BuildSnapshot(isAdmin: true, collaboratorsCount: 2);
+        var policy = ProtectAssessment.DerivePolicy(snapshot);
+        var main = (policy["branch_rulesets"] as JsonArray)!.OfType<JsonObject>().Single(r => ProtectRules.Text(r["name"]) == "main");
+        var existingRules = main["rules"]!.DeepClone().AsArray();
+        existingRules.OfType<JsonObject>().Single(r => ProtectRules.Text(r["type"]) == "pull_request")["parameters"]!["required_approving_review_count"] = 1;
+        snapshot["rulesets"] = new JsonArray(BuildRuleset(301, "main", "branch", ["~DEFAULT_BRANCH"], existingRules));
+        main["rules"]!.AsArray().OfType<JsonObject>().Single(r => ProtectRules.Text(r["type"]) == "pull_request")["parameters"]!["required_approving_review_count"] = 3;
+
+        var assessment = ProtectAssessment.Assess(snapshot, policy);
+        var (plan, preview, _) = ProtectPlanner.BuildPlan(snapshot, "snapshot.json", "S", policy, "policy.json", "P", assessment, "assessment.json", "A", "preview.md", "recovery.md", allowWeaken: false);
+
+        Assert.Contains(plan["operations"]!.AsArray(), op => ProtectRules.Text(op!["kind"]) == "update_ruleset");
+        Assert.Contains("  - required_approving_review_count: 1 -> 3", preview, StringComparison.Ordinal);
+        Assert.Contains("  - Proposed payload:", preview, StringComparison.Ordinal);
+        Assert.Contains("\"required_approving_review_count\": 3", preview, StringComparison.Ordinal);
+        Assert.Equal(preview, ProtectRules.SetApprovalSlots(ProtectRules.SetApprovalSlots(preview, ProtectRules.Text(plan["approval_id"])!, ProtectRules.ApprovalPlaceholder), ProtectRules.ApprovalPlaceholder, ProtectRules.Text(plan["approval_id"])!));
+    }
+
+    private static JsonObject BuildRuleset(long id, string name, string target, string[] include, JsonArray rules) => new()
+    {
+        ["id"] = id,
+        ["name"] = name,
+        ["target"] = target,
+        ["source_type"] = "Repository",
+        ["source"] = GitRemoteProtectFixture.RepoSlug,
+        ["enforcement"] = "active",
+        ["details_accessible"] = true,
+        ["conditions"] = new JsonObject { ["ref_name"] = new JsonObject { ["include"] = ProtectRules.StringArray(include), ["exclude"] = new JsonArray() } },
+        ["bypass_actors"] = new JsonArray(),
+        ["rules"] = rules,
+    };
+
     private static string[] FindCodes(JsonObject assessment) =>
         (assessment["findings"] as JsonArray ?? []).OfType<JsonObject>()
             .Select(f => ProtectRules.Text(f["code"]) ?? string.Empty)

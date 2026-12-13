@@ -130,4 +130,67 @@ public sealed class GitRemoteProtectRecoveryTest : Test
         Assert.True(quiet.Code == 0, quiet.Stdout + quiet.Stderr);
         Assert.Single(quiet.Stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries));
     }
+
+    [Fact]
+    public async Task ApplyConcurrencyAndFailedVerification_ShouldHoldTheWorkspaceAndRecordCompletedWrites()
+    {
+        using var f = await GitRemoteProtectFixture.CreateAsync(GitRemoteProtectFixture.CreateDriftedCuemonStyleState());
+        var work = Path.Combine(f.Root, "locked");
+        var plan = await f.RunAsync("plan", "--output-directory", work);
+        Assert.True(plan.Code == 0, plan.Stdout + plan.Stderr);
+        var approvalId = ProtectRules.Text(plan.Json["approval_id"])!;
+        var planned = ProtectRules.Int(plan.Json["mutation_count"])!.Value;
+
+        // A concurrent apply holding the workspace must turn this one away before any check or write.
+        using (new FileStream(Path.Combine(work, "apply.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            var concurrent = await f.RunAsync("apply", "--plan-file", Path.Combine(work, "plan.json"), "--approval-id", approvalId);
+            Assert.NotEqual(0, concurrent.Code);
+            Assert.Contains("Another apply is already running", concurrent.Stdout, StringComparison.Ordinal);
+        }
+
+        Assert.Empty(f.Writes);
+        Assert.False(File.Exists(Path.Combine(work, "approval-invalidated.json")));
+
+        // Every write succeeds but post-apply discovery fails: the completed writes are still recorded.
+        f.Mark("no-auth-after-write");
+        var apply = await f.RunAsync("apply", "--plan-file", Path.Combine(work, "plan.json"), "--approval-id", approvalId);
+        Assert.NotEqual(0, apply.Code);
+        Assert.Equal(planned, f.Writes.Length);
+
+        var result = JsonNode.Parse(File.ReadAllText(Path.Combine(work, "apply-result.json")))!.AsObject();
+        Assert.Equal("applied_unverified", ProtectRules.Text(result["status"]));
+        Assert.Equal(planned, (result["completed_operations"] as JsonArray)!.Count);
+        Assert.False(ProtectRules.Flag(result["verified"]));
+        var marker = JsonNode.Parse(File.ReadAllText(Path.Combine(work, "approval-invalidated.json")))!.AsObject();
+        Assert.Equal(Path.Combine(work, "apply-result.json"), ProtectRules.Text(marker["apply_result"]));
+    }
+
+    [Fact]
+    public async Task Plan_ShouldRecomputeASuppliedAssessmentForTheRequestedPolicy()
+    {
+        using var f = await GitRemoteProtectFixture.CreateAsync(GitRemoteProtectFixture.CreateDriftedCuemonStyleState());
+        var work = Path.Combine(f.Root, "assessed");
+        var assess = await f.RunAsync("assess", "--output-directory", work);
+        Assert.True(assess.Code == 0, assess.Stdout + assess.Stderr);
+        Assert.Equal("drift_detected", ProtectRules.Text(assess.Json["status"]));
+
+        // Policy B adds a missing environment; its overall status is unchanged, but its drift items are not.
+        var policyB = JsonNode.Parse(File.ReadAllText(Path.Combine(work, "policy.json")))!.AsObject();
+        var staging = (policyB["environments"] as JsonArray)!.OfType<JsonObject>()
+            .Single(e => ProtectRules.Text(e["name"]) == "Production").DeepClone().AsObject();
+        staging["name"] = "Staging";
+        (policyB["environments"] as JsonArray)!.Add(staging);
+        var policyBPath = Path.Combine(f.Root, "policy-b.json");
+        File.WriteAllText(policyBPath, policyB.ToJsonString());
+
+        var plan = await f.RunAsync(
+            "plan",
+            "--snapshot-file", Path.Combine(work, "snapshot.json"),
+            "--policy-file", policyBPath,
+            "--assessment-file", Path.Combine(work, "assessment.json"));
+        Assert.True(plan.Code == 0, plan.Stdout + plan.Stderr);
+        var operations = JsonNode.Parse(File.ReadAllText(Path.Combine(work, "plan.json")))!["operations"]!.AsArray().OfType<JsonObject>();
+        Assert.Contains(operations, op => ProtectRules.Text(op["kind"]) == "create_environment" && ProtectRules.Text(op["endpoint"])!.EndsWith("/environments/Staging", StringComparison.Ordinal));
+    }
 }
