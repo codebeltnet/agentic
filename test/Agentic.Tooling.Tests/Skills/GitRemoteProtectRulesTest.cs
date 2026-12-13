@@ -15,6 +15,35 @@ public sealed class GitRemoteProtectRulesTest : Test
     }
 
     [Fact]
+    public void OfflineFixtures_ShouldExerciseTheIntendedGovernanceDecisions()
+    {
+        static JsonObject Read(string scenario, string name = "snapshot.json") =>
+            JsonNode.Parse(File.ReadAllText(Path.Combine(SkillScript.RepositoryRoot, "skills", "git-remote-protect", "evals", "files", scenario, name)))!.AsObject();
+
+        static JsonObject Assess(string scenario)
+        {
+            var snapshot = Read(scenario);
+            return ProtectAssessment.Assess(snapshot, ProtectAssessment.DerivePolicy(snapshot));
+        }
+
+        Assert.Equal(0, ProtectRules.Int(Assess("audit")["drift_count"]));
+        var drift = Assess("drift");
+        Assert.Equal(6, ProtectRules.Int(drift["drift_count"]));
+        Assert.Contains("admin_bypass_recovery_policy", FindCodes(drift));
+        var blocked = ProtectAssessment.Assess(Read("preflight"), Read("preflight", "requested.json"));
+        Assert.Equal(4, ProtectRules.Int(blocked["blocking_count"]));
+        var inherited = Assess("inherited");
+        Assert.Contains("inherited_policy_partial_visibility", FindCodes(inherited));
+        Assert.Contains(inherited["drift_items"]!.AsArray(), item => ProtectRules.Text(item?["status"]) == "inherited_covered");
+        Assert.Equal(1, ProtectRules.Int(Assess("recovery")["drift_count"]));
+        var failed = Read("recovery", "failed/apply-result.json");
+        Assert.Equal(2, failed["completed_operations"]!.AsArray().Count);
+        Assert.Equal(ProtectRules.Text(failed["approval_id"]), ProtectRules.Text(Read("recovery", "failed/approval-invalidated.json")["approval_id"]));
+        Assert.Empty(Read("recovery", "failed/pre-apply-export.json")["rulesets"]!.AsArray());
+        Assert.False(Assess("export")["can_apply"]!.GetValue<bool>());
+    }
+
+    [Fact]
     public void WorkflowInspector_ShouldExtractAggregateGateTagPatternsAndEnvironmentRefs()
     {
         var evidence = ProtectWorkflowInspector.InspectFiles(

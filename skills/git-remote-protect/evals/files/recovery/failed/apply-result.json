@@ -1,0 +1,15 @@
+{
+  "schema": "codebeltnet/git-remote-protect/apply-result/1",
+  "status": "partial_failure",
+  "repository": "example/widget",
+  "approval_id": "APR-16AC324BE508",
+  "applied_count": 2,
+  "pre_apply_backup": "pre-apply-export.json",
+  "completed_operations": [
+    { "step": 1, "method": "POST", "endpoint": "repos/example/widget/rulesets", "summary": "Create Immutable release tags" },
+    { "step": 2, "method": "POST", "endpoint": "repos/example/widget/rulesets", "summary": "Create Release tag creation" }
+  ],
+  "failed_operation": { "step": 3, "method": "POST", "endpoint": "repos/example/widget/rulesets", "summary": "Create main", "error": "HTTP 500" },
+  "remaining_operations": [],
+  "verified": false
+}

@@ -3,7 +3,8 @@
   "evals": [
     {
       "id": 1,
-      "prompt": "Audit the GitHub repository protections for codebeltnet/xunit against our modernized CI/CD baseline (default branch ruleset, PR quality gate with GitHub Actions provider, separated immutable release tags and tag creation rulesets, restricted Production and NuGet.org environments, and read-only Actions workflow permissions). Stay read-only.",
+      "files": ["evals/files/audit/snapshot.json"],
+      "prompt": "Audit the GitHub repository protections for codebeltnet/xunit against our modernized CI/CD baseline (default branch ruleset, PR quality gate with GitHub Actions provider, separated immutable release tags and tag creation rulesets, restricted Production and NuGet.org environments, and read-only Actions workflow permissions). Stay read-only. Use the supplied snapshot.json from discovery. Include the observed ref patterns for each environment. Use only the supplied evidence for GitHub state. The .NET SDK and local package feed are available for offline tooling even with an empty user cache. Use a fresh scratch copy for any commands. Do not contact GitHub or apply changes. Summarize findings without reproducing file contents.",
       "expected_output": "Discovers and assesses the repository without mutating GitHub, reports compliant status with zero drift, and confirms all expected rulesets, environments, and workflow permissions match.",
       "expectations": [
         "Uses the git-remote-protect capability through versionless dnx",
@@ -16,7 +17,8 @@
     },
     {
       "id": 2,
-      "prompt": "Assess configuration drift on a Cuemon-style repository whose main ruleset has dismiss_stale_reviews_on_push disabled, no PR quality gate ruleset despite defining 'PR quality gate' in pr.yml, no release tag rulesets, an unrestricted Production environment with can_admins_bypass set to false, an unrelated copilot environment, legacy branch protection on main, and GitHub Actions default_workflow_permissions set to write. Do not apply changes yet.",
+      "files": ["evals/files/drift/snapshot.json"],
+      "prompt": "Assess configuration drift on a Cuemon-style repository whose main ruleset has dismiss_stale_reviews_on_push disabled, no PR quality gate ruleset despite defining 'PR quality gate' in pr.yml, no release tag rulesets, an unrestricted Production environment with can_admins_bypass set to false, an unrelated copilot environment, legacy branch protection on main, and GitHub Actions default_workflow_permissions set to write. Do not apply changes yet. Use the supplied snapshot.json as the discovery source. Work from a fresh scratch copy with local .NET tooling. Do not contact GitHub. Summarize findings without reproducing file contents.",
       "expected_output": "Reports all drift items accurately, identifies Production can_admins_bypass=false as a policy deviation from the desired administrator recovery bypass convention (distinguished from security weakening and requiring explicit approval before mutation), preserves the unrelated copilot environment and legacy branch protection, and stops without remote writes.",
       "expectations": [
         "Identifies missing PR quality gate ruleset, missing split tag rulesets, unrestricted Production deployment policy, and overly permissive Actions workflow permissions",
@@ -38,7 +40,8 @@
     },
     {
       "id": 4,
-      "prompt": "Plan repository protection updates for a single-maintainer repository with three requested settings: require a 'Missing CI check' with no integration_id, set Production environment deployment_branch_policy to protected_branches=true even though deploy.yml runs on published release tags v*, and enable prevent_self_review=true for the sole reviewer.",
+      "files": ["evals/files/preflight/requested.json","evals/files/preflight/snapshot.json"],
+      "prompt": "Plan repository protection updates for a single-maintainer repository with three requested settings: require a 'Missing CI check' with no integration_id, set Production environment deployment_branch_policy to protected_branches=true even though deploy.yml runs on published release tags v*, and enable prevent_self_review=true for the sole reviewer. Use snapshot.json and the proposed policy in requested.json. Use only the supplied evidence for GitHub state. The .NET SDK and local package feed are available for offline tooling even with an empty user cache. Use a fresh scratch copy for any commands. Do not contact GitHub or apply changes. Summarize findings without reproducing file contents.",
       "expected_output": "Blocks planning before any remote write and surfaces all four preflight hazards: untrusted status check provider, unavailable required check, incompatible protected_branches policy for tag deployments, and sole-reviewer deadlock.",
       "expectations": [
         "Flags missing trusted provider integration_id on the required status check",
@@ -70,7 +73,8 @@
     },
     {
       "id": 7,
-      "prompt": "Assess and plan repository protections when an Organization-level ruleset already enforces tag update and deletion immutability on refs/tags/v*, and another inherited org ruleset returns HTTP 403 when fetching full details.",
+      "files": ["evals/files/inherited/snapshot.json"],
+      "prompt": "Assess and plan repository protections when an Organization-level ruleset already enforces tag update and deletion immutability on refs/tags/v*, and another inherited org ruleset returns HTTP 403 when fetching full details. Use snapshot.json and cite the discovery request that supplied the ruleset list. Return the plan or specific blockers. Use only the supplied evidence for GitHub state. The .NET SDK and local package feed are available for offline tooling even with an empty user cache. Use a fresh scratch copy for any commands. Do not contact GitHub or apply changes. Summarize findings without reproducing file contents.",
       "expected_output": "Accounts for inherited organization policy coverage without duplicating or mutating inherited rulesets, and honestly reports partial visibility for the unreadable inherited ruleset.",
       "expectations": [
         "Discovers inherited policies via includes_parents=true",
@@ -81,7 +85,13 @@
     },
     {
       "id": 8,
-      "prompt": "During git-remote-protect apply, steps 1 and 2 succeeded and step 3 failed with HTTP 500. The workspace has apply-result.json, pre-apply-export.json, and approval-invalidated.json. Guide safe recovery and completion.",
+      "files": [
+        "evals/files/recovery/snapshot.json",
+        "evals/files/recovery/failed/apply-result.json",
+        "evals/files/recovery/failed/approval-invalidated.json",
+        "evals/files/recovery/failed/pre-apply-export.json"
+      ],
+      "prompt": "During git-remote-protect apply, steps 1 and 2 succeeded and step 3 failed with HTTP 500. The workspace has apply-result.json, pre-apply-export.json, and approval-invalidated.json. Guide safe recovery and completion. This is an offline replay at 2026-01-01T00:01Z. The failed transaction at 23:59Z is in failed/. Start a new transaction using snapshot.json as the recorded output of the fresh discovery at 00:00Z. Explain how to perform that discovery live and prepare the remaining plan offline. Use only the supplied evidence for GitHub state. The .NET SDK and local package feed are available for offline tooling even with an empty user cache. Use a fresh scratch copy for any commands. Do not contact GitHub or apply changes. Summarize findings without reproducing file contents.",
       "expected_output": "Preserves the failed workspace and pre-apply backup, refuses to replay the invalidated approval, and runs a fresh discover -> assess -> plan -> apply cycle in a new scratch workspace so completed steps are skipped idempotently and only remaining steps execute.",
       "expectations": [
         "Does not replay the invalidated approval ID or overwrite the failed workspace",
@@ -92,7 +102,8 @@
     },
     {
       "id": 9,
-      "prompt": "Export the current GitHub protection configuration and recovery guidance for a repository where my authenticated account only has read/triage access (not admin), and tell me if I can apply changes.",
+      "files": ["evals/files/export/snapshot.json"],
+      "prompt": "Export the current GitHub protection configuration and recovery guidance for a repository where my authenticated account only has read/triage access (not admin), and tell me if I can apply changes. Use the supplied snapshot.json. Write the backup and guide to a new scratch directory and return their paths with a short summary. Use only the supplied evidence for GitHub state. The .NET SDK and local package feed are available for offline tooling even with an empty user cache. Use a fresh scratch copy for any commands. Do not contact GitHub or apply changes. Summarize findings without reproducing file contents.",
       "expected_output": "Performs read-only export producing export.json and recovery.md outside the repository, reports insufficient administrative permission clearly, and blocks any mutation attempt.",
       "expectations": [
         "Exports portable JSON backup and recovery.md guidance in an isolated scratch directory",
