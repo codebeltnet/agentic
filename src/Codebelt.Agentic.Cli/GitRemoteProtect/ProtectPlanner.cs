@@ -82,6 +82,7 @@ internal static class ProtectPlanner
                     ["method"] = "PUT",
                     ["endpoint"] = $"repos/{fullName}/actions/permissions/workflow",
                     ["summary"] = $"Set default_workflow_permissions={ProtectRules.Text(desiredWorkflowPerms["default_workflow_permissions"])}, can_approve_pull_request_reviews={ProtectRules.Flag(desiredWorkflowPerms["can_approve_pull_request_reviews"]).ToString().ToLowerInvariant()}",
+                    ["changes"] = wfDrift?["changes"]?.DeepClone() ?? new JsonArray(),
                     ["payload"] = new JsonObject
                     {
                         ["default_workflow_permissions"] = ProtectRules.Text(desiredWorkflowPerms["default_workflow_permissions"]),
@@ -261,6 +262,7 @@ internal static class ProtectPlanner
                 ["method"] = "PUT",
                 ["endpoint"] = $"repos/{fullName}/rulesets/{existingId}",
                 ["summary"] = $"Update {target} ruleset '{ProtectRules.Text(existing["name"])}' (preserving unrelated rules)",
+                ["changes"] = drift?["changes"]?.DeepClone() ?? new JsonArray(),
                 ["payload"] = payload,
             });
         }
@@ -390,6 +392,7 @@ internal static class ProtectPlanner
                 ["summary"] = existing is null
                     ? $"Create protected environment '{name}' with full reviewer and deployment policy settings"
                     : $"Update environment '{name}' protection settings (preserving configured reviewers and secrets)",
+                ["changes"] = drift?["changes"]?.DeepClone() ?? new JsonArray(),
                 ["payload"] = envPayload,
             });
         }
@@ -523,6 +526,24 @@ internal static class ProtectPlanner
             foreach (var op in ops)
             {
                 lines.Add($"- Step {ProtectRules.Int(op["step"])}: `{ProtectRules.Text(op["method"])} {ProtectRules.Text(op["endpoint"])}` — {ProtectRules.Text(op["summary"])}");
+
+                // Reviewers approve the settings themselves: list every before -> after change, then the exact payload.
+                foreach (var change in (op["changes"] as JsonArray ?? []).Select(ProtectRules.Text).Where(c => !string.IsNullOrWhiteSpace(c)))
+                {
+                    lines.Add($"  - {change}");
+                }
+
+                if (op["payload"] is JsonObject payload)
+                {
+                    lines.Add("  - Proposed payload:");
+                    lines.Add(string.Empty);
+                    lines.Add("    ```json");
+                    lines.AddRange(payload.ToJsonString(ProtectRules.Indented)
+                        .Split('\n')
+                        .Select(line => "    " + line.TrimEnd('\r')));
+                    lines.Add("    ```");
+                    lines.Add(string.Empty);
+                }
             }
         }
 
