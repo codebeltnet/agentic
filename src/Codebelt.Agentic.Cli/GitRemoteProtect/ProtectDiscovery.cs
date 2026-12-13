@@ -338,7 +338,8 @@ internal sealed class ProtectDiscovery(ProtectGitHubClient client, Action<string
         Func<Func<Task<ApiResult<JsonNode>>>, Task<ApiResult<JsonNode>>> boundedJson)
     {
         var environments = new JsonArray();
-        var listResult = await boundedJson(() => client.TryGetJsonAsync($"repos/{fullName}/environments?per_page=100"));
+        // Every page is read: an environment on a later page treated as missing would be recreated with default protection.
+        var listResult = await boundedJson(() => client.TryGetPagedItemsAsync($"repos/{fullName}/environments?per_page=100", "environments"));
         if (!listResult.Succeeded)
         {
             if (listResult.HttpStatus != 404)
@@ -349,7 +350,7 @@ internal sealed class ProtectDiscovery(ProtectGitHubClient client, Action<string
             return environments;
         }
 
-        var items = ((listResult.Value as JsonObject)?["environments"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
+        var items = (listResult.Value as JsonArray ?? []).OfType<JsonObject>().ToArray();
         var tasks = items.Select(async item =>
         {
             var name = ProtectRules.Text(item["name"]);
@@ -394,10 +395,10 @@ internal sealed class ProtectDiscovery(ProtectGitHubClient client, Action<string
             if (deploymentPolicy is not null && ProtectRules.Flag(deploymentPolicy["custom_branch_policies"]))
             {
                 var encodedName = Uri.EscapeDataString(name);
-                var policyResult = await boundedJson(() => client.TryGetJsonAsync($"repos/{fullName}/environments/{encodedName}/deployment-branch-policies?per_page=100"));
-                if (policyResult.Succeeded && policyResult.Value is JsonObject policyObj)
+                var policyResult = await boundedJson(() => client.TryGetPagedItemsAsync($"repos/{fullName}/environments/{encodedName}/deployment-branch-policies?per_page=100", "branch_policies"));
+                if (policyResult.Succeeded && policyResult.Value is JsonArray policyItems)
                 {
-                    foreach (var bp in (policyObj["branch_policies"] as JsonArray ?? []).OfType<JsonObject>())
+                    foreach (var bp in policyItems.OfType<JsonObject>())
                     {
                         customPolicies.Add(new JsonObject
                         {

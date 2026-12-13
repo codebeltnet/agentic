@@ -79,6 +79,27 @@ internal sealed class ProtectGitHubClient(string directory, CancellationToken to
         return ApiResult<JsonObject[]>.Ok([]);
     }
 
+    /// <summary>Follows every page of an endpoint that wraps its items in <paramref name="property"/> and returns them as one array.</summary>
+    public async Task<ApiResult<JsonNode>> TryGetPagedItemsAsync(string endpoint, string property)
+    {
+        var pages = await TryGetPagesAsync(endpoint);
+        if (!pages.Succeeded)
+        {
+            return ApiResult<JsonNode>.Fail(pages.HttpStatus, pages.Error);
+        }
+
+        var items = new JsonArray();
+        foreach (var page in pages.Value!)
+        {
+            foreach (var item in page[property] as JsonArray ?? [])
+            {
+                items.Add(item?.DeepClone());
+            }
+        }
+
+        return ApiResult<JsonNode>.Ok(items);
+    }
+
     public async Task<JsonNode?> SendJsonAsync(string method, string endpoint, JsonObject? payload)
     {
         var body = payload?.ToJsonString(ProtectRules.Compact);
