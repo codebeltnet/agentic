@@ -529,6 +529,78 @@ public sealed class GitRemoteProtectRulesTest : Test
         Assert.Equal(preview, ProtectRules.SetApprovalSlots(ProtectRules.SetApprovalSlots(preview, ProtectRules.Text(plan["approval_id"])!, ProtectRules.ApprovalPlaceholder), ProtectRules.ApprovalPlaceholder, ProtectRules.Text(plan["approval_id"])!));
     }
 
+    [Fact]
+    public void Assess_ShouldCountRulesetProtectedBranchesAsAllowedUnderProtectedBranchesPolicy()
+    {
+        var snapshot = BuildSnapshot(isAdmin: true, collaboratorsCount: 2, stricterExisting: true);
+        var prod = snapshot["environments"]![0]!.AsObject();
+        prod["can_admins_bypass"] = true;
+        prod["deployment_branch_policy"] = new JsonObject { ["protected_branches"] = true, ["custom_branch_policies"] = false };
+        prod["custom_branch_policies"] = new JsonArray();
+        snapshot["rulesets"] = new JsonArray(BuildRuleset(501, "release-lock", "branch", ["refs/heads/release"], new JsonArray(new JsonObject { ["type"] = "deletion" })));
+
+        string[] WeakeningsFor(string branch)
+        {
+            var policy = ProtectAssessment.DerivePolicy(snapshot);
+            policy["environments"]![0]!["custom_branch_policies"] = new JsonArray(new JsonObject { ["name"] = branch, ["type"] = "branch" });
+            var drift = (ProtectAssessment.Assess(snapshot, policy)["drift_items"] as JsonArray)!.OfType<JsonObject>()
+                .Single(d => ProtectRules.Text(d["domain"]) == "environment");
+            return [.. (drift["weakenings"] as JsonArray)!.Select(ProtectRules.Text).Select(w => w!)];
+        }
+
+        Assert.Empty(WeakeningsFor("release"));
+        Assert.Contains(WeakeningsFor("feature"), w => w.Contains("branch:feature", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Plan_ShouldKeepExistingParametersForARuleListedWithoutParameters()
+    {
+        var snapshot = BuildSnapshot(isAdmin: true, collaboratorsCount: 2);
+        var policy = ProtectAssessment.DerivePolicy(snapshot);
+        var main = (policy["branch_rulesets"] as JsonArray)!.OfType<JsonObject>().Single(r => ProtectRules.Text(r["name"]) == "main");
+        var existingRules = main["rules"]!.DeepClone().AsArray();
+        existingRules.OfType<JsonObject>().Single(r => ProtectRules.Text(r["type"]) == "pull_request")["parameters"]!["required_approving_review_count"] = 2;
+        existingRules.Remove(existingRules.OfType<JsonObject>().Single(r => ProtectRules.Text(r["type"]) == "required_linear_history"));
+        snapshot["rulesets"] = new JsonArray(BuildRuleset(301, "main", "branch", ["~DEFAULT_BRANCH"], existingRules));
+        main["rules"]!.AsArray().OfType<JsonObject>().Single(r => ProtectRules.Text(r["type"]) == "pull_request").Remove("parameters");
+
+        var assessment = ProtectAssessment.Assess(snapshot, policy);
+        var (plan, _, _) = ProtectPlanner.BuildPlan(snapshot, "snapshot.json", "S", policy, "policy.json", "P", assessment, "assessment.json", "A", "preview.md", "recovery.md", allowWeaken: false);
+
+        var update = plan["operations"]!.AsArray().OfType<JsonObject>().Single(op => ProtectRules.Text(op["kind"]) == "update_ruleset");
+        var pullRequest = update["payload"]!["rules"]!.AsArray().OfType<JsonObject>().Single(r => ProtectRules.Text(r["type"]) == "pull_request");
+        Assert.Equal(2, ProtectRules.Int(pullRequest["parameters"]?["required_approving_review_count"]));
+    }
+
+    [Fact]
+    public void Assess_ShouldNotTreatSingleStarInheritedRefsAsCoveringDeepRefs()
+    {
+        var snapshot = BuildSnapshot(isAdmin: true, collaboratorsCount: 2);
+        var inherited = BuildRuleset(900, "Org branch lock", "branch", ["refs/heads/*"], new JsonArray(new JsonObject { ["type"] = "deletion" }, new JsonObject { ["type"] = "non_fast_forward" }));
+        inherited["source_type"] = "Organization";
+        inherited["source"] = "acme";
+        snapshot["inherited_rulesets"] = new JsonArray(inherited);
+
+        var policy = ProtectAssessment.DerivePolicy(snapshot);
+        policy["branch_rulesets"]!.AsArray().Add(new JsonObject
+        {
+            ["name"] = "Deep branch lock",
+            ["enforcement"] = "active",
+            ["include_refs"] = new JsonArray("refs/heads/**"),
+            ["exclude_refs"] = new JsonArray(),
+            ["bypass_actors"] = new JsonArray(),
+            ["rules"] = new JsonArray(new JsonObject { ["type"] = "deletion" }, new JsonObject { ["type"] = "non_fast_forward" }),
+        });
+
+        string DeepStatus() => ProtectRules.Text((ProtectAssessment.Assess(snapshot, policy)["drift_items"] as JsonArray)!.OfType<JsonObject>()
+            .Single(d => ProtectRules.Text(d["name"]) == "Deep branch lock")["status"])!;
+
+        Assert.Equal("missing", DeepStatus());
+
+        inherited["conditions"]!["ref_name"]!["include"] = new JsonArray("refs/heads/**");
+        Assert.Equal("inherited_covered", DeepStatus());
+    }
+
     private static JsonObject BuildRuleset(long id, string name, string target, string[] include, JsonArray rules) => new()
     {
         ["id"] = id,
