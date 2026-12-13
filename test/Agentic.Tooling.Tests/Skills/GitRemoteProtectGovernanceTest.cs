@@ -98,6 +98,18 @@ public sealed class GitRemoteProtectGovernanceTest : Test
         Assert.NotEqual(0, wrong.Code);
         Assert.Empty(f.Writes);
 
+        // Tampering with preview.md invalidates approval with zero remote writes (tested in a separate workspace).
+        var workTamper = Path.Combine(f.Root, "tamper-check");
+        var planTamper = await f.RunAsync("plan", "--output-directory", workTamper);
+        Assert.True(planTamper.Code == 0, planTamper.Stdout);
+        var tamperApprovalId = ProtectRules.Text(planTamper.Json["approval_id"])!;
+        Assert.NotEqual(approvalId, tamperApprovalId); // Workspace-scoped plan binding produces distinct IDs.
+        File.AppendAllText(Path.Combine(workTamper, "preview.md"), "\nTampered line");
+        var tampered = await f.RunAsync("apply", "--plan-file", Path.Combine(workTamper, "plan.json"), "--approval-id", tamperApprovalId);
+        Assert.NotEqual(0, tampered.Code);
+        Assert.Contains("Prepared preview changed after planning", tampered.Stdout, StringComparison.Ordinal);
+        Assert.Empty(f.Writes);
+
         var mutated = f.GitHubState;
         mutated["actions_workflow_permissions"]!["can_approve_pull_request_reviews"] = false;
         f.GitHubState = mutated;
@@ -107,5 +119,49 @@ public sealed class GitRemoteProtectGovernanceTest : Test
         Assert.Contains("Remote repository protection state changed after planning", drifted.Stdout, StringComparison.Ordinal);
         Assert.Empty(f.Writes);
         Assert.True(File.Exists(Path.Combine(work, "approval-invalidated.json")));
+    }
+
+    [Fact]
+    public async Task Plan_ShouldRejectUnavailableRequiredCheckAndUntrustedProviderWithZeroWrites()
+    {
+        using var f = await GitRemoteProtectFixture.CreateAsync(GitRemoteProtectFixture.CreateCompliantXunitStyleState());
+        var work = Path.Combine(f.Root, "bad-policy");
+        Directory.CreateDirectory(work);
+        var policyPath = Path.Combine(work, "policy.json");
+        var badPolicy = new JsonObject
+        {
+            ["schema"] = ProtectRules.PolicySchema,
+            ["branch_rulesets"] = new JsonArray(
+                new JsonObject
+                {
+                    ["name"] = "PR quality gate",
+                    ["enforcement"] = "active",
+                    ["include_refs"] = new JsonArray("~DEFAULT_BRANCH"),
+                    ["exclude_refs"] = new JsonArray(),
+                    ["bypass_actors"] = new JsonArray(),
+                    ["rules"] = new JsonArray(
+                        new JsonObject
+                        {
+                            ["type"] = "required_status_checks",
+                            ["parameters"] = new JsonObject
+                            {
+                                ["strict_required_status_checks_policy"] = false,
+                                ["do_not_enforce_on_create"] = false,
+                                ["required_status_checks"] = new JsonArray(
+                                    new JsonObject { ["context"] = "Missing ghost check", ["integration_id"] = null }),
+                            },
+                        }),
+                }),
+            ["tag_rulesets"] = new JsonArray(),
+            ["environments"] = new JsonArray(),
+            ["actions_workflow_permissions"] = new JsonObject { ["default_workflow_permissions"] = "read", ["can_approve_pull_request_reviews"] = false },
+        };
+        File.WriteAllText(policyPath, badPolicy.ToJsonString());
+
+        var plan = await f.RunAsync("plan", "--policy-file", policyPath, "--output-directory", work);
+        Assert.NotEqual(0, plan.Code);
+        Assert.Contains("untrusted_status_check_provider", plan.Stdout, StringComparison.Ordinal);
+        Assert.Contains("unavailable_required_check", plan.Stdout, StringComparison.Ordinal);
+        Assert.Empty(f.Writes);
     }
 }

@@ -103,6 +103,17 @@ internal static class ProtectFakeHandler
         // GET user
         if (method == "GET" && endpoint == "user")
         {
+            if (Has("slow"))
+            {
+                await File.WriteAllTextAsync(Path.Combine(stateDir, "slow-pid"), Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+                await Task.Delay(TimeSpan.FromMinutes(5));
+            }
+
+            if (Has("no-auth"))
+            {
+                throw new InvalidOperationException("Not logged in; run gh auth login");
+            }
+
             return state["viewer"]!.ToJsonString();
         }
 

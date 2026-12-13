@@ -55,6 +55,10 @@ public sealed class GitRemoteProtectExecutionTest : Test
         var preservedEnvs = (assessmentDoc["preserved_unrelated"]?["environments"] as JsonArray)!.Select(ProtectRules.Text).ToArray();
         Assert.Contains("copilot", preservedEnvs);
         Assert.True(ProtectRules.Flag(assessmentDoc["preserved_unrelated"]?["legacy_branch_protection_present"]));
+        Assert.Equal(0, ProtectRules.Int(assessmentDoc["weakening_count"]));
+        Assert.Equal(1, ProtectRules.Int(assessmentDoc["policy_deviation_count"]));
+        Assert.Contains((assessmentDoc["findings"] as JsonArray)!.OfType<JsonObject>(),
+            finding => ProtectRules.Text(finding["code"]) == "admin_bypass_recovery_policy");
 
         var plan = await f.RunAsync("plan", "--snapshot-file", Path.Combine(work1, "snapshot.json"), "--assessment-file", Path.Combine(work1, "assessment.json"));
         Assert.True(plan.Code == 0, plan.Stdout + plan.Stderr);
@@ -62,6 +66,8 @@ public sealed class GitRemoteProtectExecutionTest : Test
         var preview = File.ReadAllText(Path.Combine(work1, "preview.md"));
         Assert.Contains("copilot", preview, StringComparison.Ordinal);
         Assert.Contains("unrelated-docs-lock", preview, StringComparison.Ordinal);
+        Assert.Contains("## Policy deviations requiring explicit approval", preview, StringComparison.Ordinal);
+        Assert.Contains("admin_bypass_recovery_policy", preview, StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(work1, "recovery.md")));
 
         var approvalId = ProtectRules.Text(plan.Json["approval_id"])!;
@@ -85,7 +91,7 @@ public sealed class GitRemoteProtectExecutionTest : Test
         var liveEnvs = (live["environments"] as JsonArray)!.OfType<JsonObject>().ToArray();
         Assert.Contains(liveEnvs, e => ProtectRules.Text(e["name"]) == "copilot");
         var liveProd = liveEnvs.Single(e => ProtectRules.Text(e["name"]) == "Production");
-        Assert.False(ProtectRules.Flag(liveProd["can_admins_bypass"]));
+        Assert.True(ProtectRules.Flag(liveProd["can_admins_bypass"])); // Codebelt admin bypass recovery convention applied after explicit preview approval.
         Assert.NotNull(live["legacy_branch_protection"]);
 
         var work2 = Path.Combine(f.Root, "drift-run-2");
@@ -93,6 +99,13 @@ public sealed class GitRemoteProtectExecutionTest : Test
         Assert.True(secondAssess.Code == 0, secondAssess.Stdout + secondAssess.Stderr);
         Assert.Equal("compliant", ProtectRules.Text(secondAssess.Json["status"]));
         Assert.Equal(0, ProtectRules.Int(secondAssess.Json["drift_count"]));
+
+        var writesBeforeNoop = f.Writes.Length;
+        var secondPlan = await f.RunAsync("plan", "--snapshot-file", Path.Combine(work2, "snapshot.json"), "--assessment-file", Path.Combine(work2, "assessment.json"));
+        Assert.True(secondPlan.Code == 0 && ProtectRules.Int(secondPlan.Json["mutation_count"]) == 0, secondPlan.Stdout);
+        var secondApply = await f.RunAsync("apply", "--plan-file", Path.Combine(work2, "plan.json"), "--approval-id", ProtectRules.Text(secondPlan.Json["approval_id"])!);
+        Assert.True(secondApply.Code == 0 && ProtectRules.Text(secondApply.Json["result"]) == "already_compliant", secondApply.Stdout);
+        Assert.Equal(writesBeforeNoop, f.Writes.Length);
     }
 
     [Collection(ProcessTimingCollection.Name)]

@@ -153,22 +153,44 @@ public sealed class GitRemoteProtectRulesTest : Test
     }
 
     [Fact]
-    public void Assess_ShouldRejectSilentWeakeningUnlessExplicitlyAllowed()
+    public void Assess_ShouldDistinguishAdminBypassRecoveryDeviationAndSoleReviewerRemediationFromSecurityWeakening()
     {
-        var snapshot = BuildSnapshot(isAdmin: true, collaboratorsCount: 2, stricterExisting: true);
-        var policy = ProtectAssessment.DerivePolicy(snapshot);
+        // Existing repo has can_admins_bypass=false and prevent_self_review=true on a sole-reviewer environment.
+        var soleSnapshot = BuildSnapshot(isAdmin: true, collaboratorsCount: 1, stricterExisting: true);
+        soleSnapshot["environments"]![0]!["prevent_self_review"] = true;
 
-        // Deliberately weaken existing stricter settings.
-        var prod = (policy["environments"] as JsonArray)!.OfType<JsonObject>().Single();
-        prod["can_admins_bypass"] = true; // existing was false!
-        policy["actions_workflow_permissions"]!["default_workflow_permissions"] = "write"; // existing was read!
+        var derived = ProtectAssessment.DerivePolicy(soleSnapshot);
+        var derivedProd = (derived["environments"] as JsonArray)!.OfType<JsonObject>().Single();
+        Assert.True(ProtectRules.Flag(derivedProd["can_admins_bypass"]));
+        Assert.False(ProtectRules.Flag(derivedProd["prevent_self_review"]));
 
-        var blocked = ProtectAssessment.Assess(snapshot, policy, allowWeaken: false);
+        var assessment = ProtectAssessment.Assess(soleSnapshot, derived, allowWeaken: false);
+        Assert.Equal("drift_detected", ProtectRules.Text(assessment["status"]));
+        Assert.True(ProtectRules.Flag(assessment["can_apply"]));
+        Assert.Equal(0, ProtectRules.Int(assessment["weakening_count"]));
+        Assert.Equal(2, ProtectRules.Int(assessment["policy_deviation_count"]));
+        var codes = FindCodes(assessment);
+        Assert.Contains("admin_bypass_recovery_policy", codes);
+        Assert.Contains("sole_reviewer_deadlock_remediation", codes);
+
+        // On a multi-reviewer repository, relaxing prevent_self_review true -> false and broadening workflow perms read -> write ARE security weakenings!
+        var multiSnapshot = BuildSnapshot(isAdmin: true, collaboratorsCount: 2, stricterExisting: true);
+        var multiProd = multiSnapshot["environments"]![0]!.AsObject();
+        multiProd["prevent_self_review"] = true;
+        multiProd["reviewers"] = new JsonArray(
+            new JsonObject { ["type"] = "User", ["id"] = 1001, ["login"] = "user1" },
+            new JsonObject { ["type"] = "User", ["id"] = 1002, ["login"] = "user2" });
+
+        var weakerPolicy = ProtectAssessment.DerivePolicy(multiSnapshot);
+        weakerPolicy["environments"]![0]!["prevent_self_review"] = false;
+        weakerPolicy["actions_workflow_permissions"]!["default_workflow_permissions"] = "write";
+
+        var blocked = ProtectAssessment.Assess(multiSnapshot, weakerPolicy, allowWeaken: false);
         Assert.Equal("blocked", ProtectRules.Text(blocked["status"]));
         Assert.False(ProtectRules.Flag(blocked["can_apply"]));
-        Assert.True(ProtectRules.Int(blocked["weakening_count"]) >= 2);
+        Assert.Equal(2, ProtectRules.Int(blocked["weakening_count"]));
 
-        var allowed = ProtectAssessment.Assess(snapshot, policy, allowWeaken: true);
+        var allowed = ProtectAssessment.Assess(multiSnapshot, weakerPolicy, allowWeaken: true);
         Assert.Equal("drift_detected", ProtectRules.Text(allowed["status"]));
         Assert.True(ProtectRules.Flag(allowed["can_apply"]));
     }
@@ -203,7 +225,7 @@ public sealed class GitRemoteProtectRulesTest : Test
     }
 
     [Fact]
-    public void Rules_ShouldBindApprovalSlotsAndSnapshotKeyDeterministically()
+    public void Rules_ShouldBindApprovalSlotsAndApprovalIdToRepositoryPlanAndSnapshot()
     {
         var snapshotA = BuildSnapshot(isAdmin: true, collaboratorsCount: 1);
         var snapshotB = BuildSnapshot(isAdmin: true, collaboratorsCount: 1);
@@ -214,6 +236,30 @@ public sealed class GitRemoteProtectRulesTest : Test
         const string template = "# Preview\n\nApproval ID: {{APPROVAL_ID}}\n\nBody\n\nTo approve this exact preview, reply: approve {{APPROVAL_ID}}";
         var filled = ProtectRules.SetApprovalSlots(template, ProtectRules.ApprovalPlaceholder, "APR-1234567890AB");
         Assert.Equal(template, ProtectRules.SetApprovalSlots(filled, "APR-1234567890AB", ProtectRules.ApprovalPlaceholder));
+
+        JsonObject MakePlan(string repo, string snapKey, string opSummary) => new()
+        {
+            ["schema"] = ProtectRules.PlanSchema,
+            ["repository"] = repo,
+            ["snapshot_key"] = snapKey,
+            ["snapshot_file"] = "/tmp/a/snapshot.json",
+            ["snapshot_hash"] = "AAA",
+            ["assessment_file"] = "/tmp/a/assessment.json",
+            ["assessment_hash"] = "BBB",
+            ["policy_file"] = "/tmp/a/policy.json",
+            ["policy_hash"] = "CCC",
+            ["preview_file"] = "/tmp/a/preview.md",
+            ["recovery_file"] = "/tmp/a/recovery.md",
+            ["allow_weaken"] = false,
+            ["operations"] = new JsonArray(new JsonObject { ["step"] = 1, ["summary"] = opSummary }),
+            ["review_hash"] = "DDD",
+        };
+
+        var baseId = ProtectRules.GetApprovalId(MakePlan("acme/widget", "SNAP1", "op1"));
+        Assert.Equal(baseId, ProtectRules.GetApprovalId(MakePlan("acme/widget", "SNAP1", "op1")));
+        Assert.NotEqual(baseId, ProtectRules.GetApprovalId(MakePlan("acme/other", "SNAP1", "op1")));
+        Assert.NotEqual(baseId, ProtectRules.GetApprovalId(MakePlan("acme/widget", "SNAP2", "op1")));
+        Assert.NotEqual(baseId, ProtectRules.GetApprovalId(MakePlan("acme/widget", "SNAP1", "op2")));
     }
 
     private static string[] FindCodes(JsonObject assessment) =>

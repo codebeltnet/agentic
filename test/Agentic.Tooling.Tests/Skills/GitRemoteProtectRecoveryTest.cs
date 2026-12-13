@@ -43,15 +43,50 @@ public sealed class GitRemoteProtectRecoveryTest : Test
         Assert.Contains("already invalidated", replay.Stdout, StringComparison.Ordinal);
         Assert.Equal(writesBeforeReplay, f.Writes.Length);
 
+        // Simulate another operator making subsequent remote changes before our retry:
+        // adding a new unrelated environment, a new unrelated ruleset, and tightening workflow permissions!
+        var subsequent = f.GitHubState;
+        (subsequent["environments"] as JsonArray)!.Add(new JsonObject
+        {
+            ["name"] = "staging-audit",
+            ["can_admins_bypass"] = true,
+            ["protection_rules"] = new JsonArray(),
+            ["deployment_branch_policy"] = null,
+        });
+        (subsequent["rulesets"] as JsonArray)!.Add(new JsonObject
+        {
+            ["id"] = 777,
+            ["name"] = "release-freeze",
+            ["target"] = "branch",
+            ["source_type"] = "Repository",
+            ["source"] = GitRemoteProtectFixture.RepoSlug,
+            ["enforcement"] = "active",
+            ["conditions"] = new JsonObject { ["ref_name"] = new JsonObject { ["include"] = new JsonArray("refs/heads/release/*"), ["exclude"] = new JsonArray() } },
+            ["bypass_actors"] = new JsonArray(),
+            ["rules"] = new JsonArray(new JsonObject { ["type"] = "deletion" }),
+        });
+        subsequent["actions_workflow_permissions"] = new JsonObject
+        {
+            ["default_workflow_permissions"] = "read",
+            ["can_approve_pull_request_reviews"] = false,
+        };
+        f.GitHubState = subsequent;
+
         f.Unmark("fail-on-write");
         var work2 = Path.Combine(f.Root, "partial-2-retry");
         var plan2 = await f.RunAsync("plan", "--output-directory", work2);
         Assert.True(plan2.Code == 0, plan2.Stdout + plan2.Stderr);
         var remainingPlanned = ProtectRules.Int(plan2.Json["mutation_count"])!.Value;
-        Assert.Equal(totalPlanned - 2, remainingPlanned);
+        // 2 steps already completed + 1 workflow_permissions step already tightened remotely = 3 skipped!
+        Assert.Equal(totalPlanned - 3, remainingPlanned);
 
         var apply2 = await f.RunAsync("apply", "--plan-file", Path.Combine(work2, "plan.json"), "--approval-id", ProtectRules.Text(plan2.Json["approval_id"])!);
         Assert.True(apply2.Code == 0 && ProtectRules.Flag(apply2.Json["verified"]), apply2.Stdout + apply2.Stderr);
+
+        // Subsequent remote changes must be preserved intact (never silently overwritten or removed).
+        var afterRecovery = f.GitHubState;
+        Assert.Contains((afterRecovery["environments"] as JsonArray)!.OfType<JsonObject>(), e => ProtectRules.Text(e["name"]) == "staging-audit");
+        Assert.Contains((afterRecovery["rulesets"] as JsonArray)!.OfType<JsonObject>(), r => ProtectRules.Text(r["name"]) == "release-freeze");
 
         var verify = await f.RunAsync("verify", "--plan-file", Path.Combine(work2, "plan.json"));
         Assert.True(verify.Code == 0 && ProtectRules.Flag(verify.Json["verified"]), verify.Stdout + verify.Stderr);
