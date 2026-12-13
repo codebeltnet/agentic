@@ -12,6 +12,29 @@ namespace Agentic.Tooling.Tests.Evals;
 public sealed class RunnerOwnedPhaseOneTest(ITestOutputHelper output) : Test(output)
 {
     [Fact]
+    public async Task RunOrderedAsync_ShouldBoundIndependentCallsAndReturnEachResultInManifestOrder()
+    {
+        var target = Math.Min(2, Environment.ProcessorCount);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var active = 0;
+        var calls = new int[6];
+        var results = await RunnerOwnedFanout.RunOrderedAsync(calls.Length, 2, async (index, token) =>
+        {
+            Interlocked.Increment(ref calls[index]);
+            var concurrent = Interlocked.Increment(ref active);
+            Assert.InRange(concurrent, 1, target);
+            if (concurrent == target) ready.TrySetResult();
+            await ready.Task.WaitAsync(TimeSpan.FromSeconds(30), token);
+            Interlocked.Decrement(ref active);
+            return index;
+        }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(Enumerable.Range(0, calls.Length), results);
+        Assert.All(calls, count => Assert.Equal(1, count));
+        Assert.Equal(0, active);
+    }
+
+    [Fact]
     public async Task RunAsync_ShouldPreflightEveryArmBeforeExecutingAndFreezeOnce()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -48,6 +71,12 @@ public sealed class RunnerOwnedPhaseOneTest(ITestOutputHelper output) : Test(out
 
         var kinds = ReadEvents(events);
         Assert.Equal(6, kinds.Count(k => k == "preflight"));
+        var terminals = File.ReadLines(Path.Combine(package.Iteration, "progress", "phase1-progress.jsonl"))
+            .Select(line => JsonNode.Parse(line)!)
+            .Where(item => Text(item["phase"]) == "preflight" && Text(item["state"]) == "completed")
+            .Select(item => Text(item["worker"])).ToArray();
+        Assert.Equal(6, terminals.Length);
+        Assert.Equal(6, terminals.Distinct().Count());
         Assert.Equal(6, kinds.Count(k => k == "execute"));
         Assert.True(kinds.LastIndexOf("preflight") < kinds.IndexOf("execute"), string.Join(",", kinds));
         Assert.True(ExecutionFreeze.Verify(package.Iteration, requireOrchestrationState: true).PhaseOneSuccess);

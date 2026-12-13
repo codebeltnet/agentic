@@ -47,7 +47,8 @@ internal static class EvalFinalizer
             new ManifestBridgeOptions(RequireComplete: true, RequireNativeDelegation: dispatchOwner == "runner", RequireParallelDispatch: true),
             cancellationToken)).ConfigureAwait(false);
         ExecutionFreeze.Verify(iteration, requireOrchestrationState: true);
-        await StepAsync("Grading application", log, () => EvalGrading.ApplyAsync(iteration, gradingPath, cancellationToken)).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        await StepAsync("Grading application", log, () => Task.FromResult(EvalGrading.ApplyBridged(iteration, gradingPath))).ConfigureAwait(false);
         var graded = AssertGrading(records);
         await StepAsync("Report generation", log, async () =>
         {

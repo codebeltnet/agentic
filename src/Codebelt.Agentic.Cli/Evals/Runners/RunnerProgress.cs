@@ -180,6 +180,8 @@ internal sealed record RunnerModelProgressContext(
 /// </summary>
 internal static class RunnerProgress
 {
+    private static readonly Lock LogGate = new();
+
     public const string Sentinel = RunnerActivityStream.SentinelToken;
 
     public static readonly string[] States =
@@ -375,7 +377,12 @@ internal static class RunnerProgress
                 }
 
                 var json = ev.ToJsonString(EvalPaths.CompactJson);
-                File.AppendAllText(logPath, json + Environment.NewLine, EvalPaths.Utf8NoBom);
+                // Concurrent children report through the same parent. A competing append
+                // can otherwise lose a terminal event to a sharing violation on Windows.
+                lock (LogGate)
+                {
+                    File.AppendAllText(logPath, json + Environment.NewLine, EvalPaths.Utf8NoBom);
+                }
             }
             catch
             {
