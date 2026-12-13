@@ -9,7 +9,7 @@ namespace Agentic.Tooling.Validation;
 
 internal sealed class ValidateLocalOptions
 {
-    public int MaxConcurrency { get; init; } = Environment.ProcessorCount;
+    public int MaxConcurrency { get; init; } = ResourceBudget.DefaultConcurrency(Environment.ProcessorCount);
 
     /// <summary>The host's processors and memory that <see cref="ResourceBudget"/> divides between suites.</summary>
     public int Processors { get; init; } = Environment.ProcessorCount;
@@ -123,7 +123,8 @@ internal static class ValidateLocalCommand
         var heartbeat = progress.HeartbeatUntilCancelledAsync(run.DescribeLiveness, heartbeatStop.Token);
         var heartbeatFile = run.RefreshProgressFileAsync(progress.HeartbeatInterval, heartbeatStop.Token);
 
-        var pending = new Queue<SuiteEntry>(matrix);
+        // Start the two long xUnit projects first even when only two slots are available.
+        var pending = new Queue<SuiteEntry>(matrix.OrderByDescending(entry => entry.Suite is "Tooling" or "Docfx"));
         var running = new List<Task<SuiteResult>>();
         try
         {
@@ -450,6 +451,10 @@ internal static class ResourceBudget
     public const int ProcessorsPerSuiteFloor = 4;
 
     public const long MemoryPerSuiteBytes = 2L * 1024 * 1024 * 1024;
+
+    // Let both xUnit projects start when the CI floors permit. They also launch SDK, Git and
+    // browser processes, so budget three CI shares per slot before adding more suites.
+    public static int DefaultConcurrency(int processors) => Math.Max(2, processors / (3 * ProcessorsPerSuiteFloor));
 
     public static (int Concurrency, int ProcessorsPerSuite) For(int processors, long availableMemoryBytes, int maxConcurrency, int suites)
     {

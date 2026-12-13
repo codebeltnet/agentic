@@ -36,7 +36,7 @@ internal static class TemplateRegressionBatch
                 Tooling("scaffold-mtp-app", "validate-scaffold-mtp", "--repository-root", root, "--scope", "App"),
                 CliDriver("git-remote-release", cli),
                 Tooling("agent-smith-ref", "validate-agent-smith-ref", "--repository-root", root),
-                Tooling("agent-smith", "validate-agent-smith", "--repository-root", root),
+                Tooling("agent-smith", "validate-agent-smith", "--repository-root", root, "--built-cli", cli),
                 CliDriver("git-visual-commits", cli),
             };
             var definition = Path.Combine(work.FullName, "items.json");

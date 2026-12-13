@@ -287,8 +287,9 @@ internal static class Program
         var arguments = new ArgumentReader(args);
         var root = arguments.RepositoryRoot();
         var reference = arguments.Optional("--ref");
+        var builtCli = arguments.Optional("--built-cli");
         arguments.EnsureConsumed();
-        return AgentSmithValidation.RunAsync(root, reference, Console.Out, Console.Error, cancellationToken);
+        return AgentSmithValidation.RunAsync(root, reference, Console.Out, Console.Error, cancellationToken, builtCli);
     }
 
     private static Task<int> ValidateAgentSmithRefAsync(string[] args, CancellationToken cancellationToken)
@@ -521,7 +522,7 @@ internal static class Program
         var arguments = new ArgumentReader(args);
         var options = new ValidateLocalOptions
         {
-            MaxConcurrency = Integer(arguments, "--max-concurrency", Environment.ProcessorCount, 1, 128),
+            MaxConcurrency = Integer(arguments, "--max-concurrency", ResourceBudget.DefaultConcurrency(Environment.ProcessorCount), 1, 128),
             TimeoutSeconds = Integer(arguments, "--timeout-seconds", 900, 0, 86400),
             DeadlineSeconds = Integer(arguments, "--deadline-seconds", 0, 0, 86400),
             OutputRoot = arguments.Optional("--output-root"),

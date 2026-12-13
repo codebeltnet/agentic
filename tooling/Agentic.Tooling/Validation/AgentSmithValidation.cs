@@ -18,7 +18,7 @@ internal static partial class AgentSmithValidation
     private const string PassMarker = "Console.Out.WriteLine(\"All Roslyn multi-project artifact repair tests passed.\");";
     private const string EncodingMarker = "Console.OutputEncoding = new UTF8Encoding(false);";
 
-    public static async Task<int> RunAsync(string root, string? gitRef, TextWriter output, TextWriter diagnostics, CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(string root, string? gitRef, TextWriter output, TextWriter diagnostics, CancellationToken cancellationToken, string? builtCli = null)
     {
         var progress = new ProgressWriter(diagnostics, "validate-agent-smith", quiet: false, heartbeats: true, ProgressWriter.DefaultHeartbeatInterval);
         progress.Start(string.IsNullOrWhiteSpace(gitRef) ? "WORKTREE" : gitRef);
@@ -26,7 +26,7 @@ internal static partial class AgentSmithValidation
         var heartbeat = progress.HeartbeatUntilCancelledAsync(() => "running agent-smith checks", heartbeatStop.Token);
         try
         {
-            var checks = await ValidateAsync(new RepoSourceReader(root, gitRef), diagnostics, cancellationToken).ConfigureAwait(false);
+            var checks = await ValidateAsync(new RepoSourceReader(root, gitRef), diagnostics, cancellationToken, builtCli).ConfigureAwait(false);
             var summary = $"All Agent Smith focused checks passed ({checks} content/schema checks plus Roslyn recovery regressions).";
             output.WriteLine(summary);
             progress.Complete(summary);
@@ -143,7 +143,7 @@ internal static partial class AgentSmithValidation
         }
     }
 
-    internal static async Task<int> ValidateAsync(RepoSourceReader source, TextWriter diagnostics, CancellationToken cancellationToken)
+    internal static async Task<int> ValidateAsync(RepoSourceReader source, TextWriter diagnostics, CancellationToken cancellationToken, string? builtCli = null)
     {
         var checks = 0;
         void Require(string name, string content, string needle)
@@ -366,7 +366,9 @@ internal static partial class AgentSmithValidation
             }
 
             // The repair is the tool's repair-roslyn-multiproject-artifacts capability, built from the same source.
-            var repairAssembly = await AgenticCliBuild.BuildAsync(source, workRoot.FullName, diagnostics.WriteLine, cancellationToken).ConfigureAwait(false);
+            var repairAssembly = source.IsWorkingTree && builtCli is not null
+                ? builtCli
+                : await AgenticCliBuild.BuildAsync(source, workRoot.FullName, diagnostics.WriteLine, cancellationToken).ConfigureAwait(false);
             var testsAssembly = await FileBasedAppBuild.BuildAsync(testsPath, diagnostics.WriteLine, TimeSpan.FromMinutes(4), cancellationToken).ConfigureAwait(false);
 
             var runOutput = new StringBuilder();
