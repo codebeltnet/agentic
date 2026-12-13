@@ -250,6 +250,37 @@ internal static class ProtectRules
         return result;
     }
 
+    /// <summary>
+    /// The rule that an update actually writes: existing parameters, overlaid with every parameter the policy states.
+    /// Planning writes it and assessment validates it, so safety checks always see the settings that take effect.
+    /// </summary>
+    public static JsonObject MergeRule(string ruleType, JsonObject desiredRule, JsonObject? existingRule)
+    {
+        if (desiredRule["parameters"] is not JsonObject desiredParams)
+        {
+            // A rule listed without parameters asks only for the rule's presence. Keep the existing parameters, which the
+            // assessment also treats as unchanged, so a PUT never resets them to GitHub defaults unseen.
+            return existingRule?["parameters"] is JsonObject keptParams
+                ? new JsonObject { ["type"] = ruleType, ["parameters"] = keptParams.DeepClone() }
+                : new JsonObject { ["type"] = ruleType };
+        }
+
+        // Preserve any unrelated existing parameters (e.g. GitHub-managed fields like dismissal_restriction or required_reviewers).
+        var mergedParams = existingRule?["parameters"] is JsonObject existingParams
+            ? (JsonObject)existingParams.DeepClone()
+            : new JsonObject();
+        foreach (var (key, value) in desiredParams)
+        {
+            mergedParams[key] = value?.DeepClone();
+        }
+
+        return new JsonObject
+        {
+            ["type"] = ruleType,
+            ["parameters"] = mergedParams,
+        };
+    }
+
     public static JsonArray NormalizeStrings(JsonArray? values) =>
         StringArray((values ?? [])
             .Select(Text)
