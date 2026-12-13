@@ -159,14 +159,12 @@ internal sealed class ProtectCommands(ProtectGitHubClient client, Action<string>
         {
             assessmentPath = await client.EnsureScratchPathAsync(assessmentFile, repoRoot);
             if (!File.Exists(assessmentPath)) throw new InvalidOperationException($"Assessment file '{assessmentPath}' does not exist.");
-            assessment = ReadObject(assessmentPath);
-            // Re-run deterministic assessment to guarantee consistency with snapshot, policy, and allowWeaken.
-            var recomputed = ProtectAssessment.Assess(snapshot, policy, allowWeaken);
-            if (!ProtectRules.SameJson(assessment["status"], recomputed["status"])
-                || ProtectRules.Flag(assessment["allow_weaken"]) != allowWeaken
-                || ProtectRules.Text(assessment["snapshot_key"]) != ProtectRules.Text(snapshot["snapshot_key"]))
+            // Planning always uses the assessment recomputed from this snapshot, policy, and allowWeaken: a supplied
+            // assessment can share the overall status yet carry different drift items. Rewrite the file when it differs.
+            var supplied = ReadObject(assessmentPath);
+            assessment = ProtectAssessment.Assess(snapshot, policy, allowWeaken);
+            if (!ProtectRules.SameJson(supplied, assessment))
             {
-                assessment = recomputed;
                 await File.WriteAllTextAsync(assessmentPath, assessment.ToJsonString(ProtectRules.Indented), ProtectRules.Utf8);
             }
         }
@@ -225,12 +223,17 @@ internal sealed class ProtectCommands(ProtectGitHubClient client, Action<string>
             throw new InvalidOperationException("Approval ID does not match this prepared plan. Use only the exact approval phrase from the existing preview; do not regenerate it.");
         }
 
+        var workspaceDir = Path.GetDirectoryName(planPath)!;
+
+        // Hold the workspace exclusively from the invalidation check through result recording, so two processes
+        // applying the same approval can never both pass preflight and write.
+        using var workspaceLock = AcquireApplyLock(workspaceDir);
+
         if (File.Exists(InvalidationPath(planPath)))
         {
             throw new InvalidOperationException($"Approval {approvalId} is already invalidated. Preserve its artifacts and run a fresh discover/assess/plan in a new scratch workspace.");
         }
 
-        var workspaceDir = Path.GetDirectoryName(planPath)!;
         var state = new ApplyState();
 
         try
@@ -249,6 +252,17 @@ internal sealed class ProtectCommands(ProtectGitHubClient client, Action<string>
             if (ProtectRules.GetSnapshotKey(expectedSnapshot) != ProtectRules.GetSnapshotKey(freshSnapshot))
             {
                 throw new InvalidOperationException("Remote repository protection state changed after planning:\n" + ProtectRules.GetSnapshotDriftSummary(expectedSnapshot, freshSnapshot));
+            }
+
+            // Rerun the safety checks against live state: lockout and availability checks also read workflows,
+            // collaborators, and observed checks, which the snapshot key does not fingerprint.
+            var liveAssessment = ProtectAssessment.Assess(freshSnapshot, policy, allowWeaken);
+            if (!ProtectRules.Flag(liveAssessment["can_apply"]))
+            {
+                var liveBlockers = (liveAssessment["findings"] as JsonArray ?? []).OfType<JsonObject>()
+                    .Where(f => ProtectRules.Text(f["severity"]) == "blocking")
+                    .Select(f => $"- [{ProtectRules.Text(f["code"])}] ({ProtectRules.Text(f["scope"])}): {ProtectRules.Text(f["message"])}");
+                throw new InvalidOperationException("Live safety checks failed before applying changes:\n" + string.Join('\n', liveBlockers));
             }
 
             var operations = (plan["operations"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
@@ -363,6 +377,25 @@ internal sealed class ProtectCommands(ProtectGitHubClient client, Action<string>
                 }
             }
 
+            // Record the completed writes before verification, so a failed or timed-out post-apply discovery still
+            // leaves the recovery details that the failure message points to.
+            var finalResultPath = Path.Combine(workspaceDir, "apply-result.json");
+            var unverifiedResult = new JsonObject
+            {
+                ["schema"] = ProtectRules.ApplyResultSchema,
+                ["status"] = "applied_unverified",
+                ["repository"] = fullName,
+                ["approval_id"] = approvalId,
+                ["applied_count"] = state.Completed.Count,
+                ["pre_apply_backup"] = backupPath,
+                ["recovery_file"] = plan["recovery_file"]?.DeepClone(),
+                ["completed_operations"] = state.Completed.DeepClone(),
+                ["remaining_operations"] = new JsonArray(),
+                ["verified"] = false,
+            };
+            await File.WriteAllTextAsync(finalResultPath, unverifiedResult.ToJsonString(ProtectRules.Indented), ProtectRules.Utf8);
+            state.ApplyResultPath = finalResultPath;
+
             // Post-apply verification: re-discover live remote state and assert compliance + preservation.
             step("verifying applied repository protections on GitHub");
             var (afterSnapshot, _) = await new ProtectDiscovery(client, step).DiscoverAsync(fullName, null, writeArtifacts: false);
@@ -386,7 +419,6 @@ internal sealed class ProtectCommands(ProtectGitHubClient client, Action<string>
                 ["post_drift_count"] = afterAssessment["drift_count"]?.DeepClone(),
                 ["preservation_errors"] = ProtectRules.StringArray(preservationErrors),
             };
-            var finalResultPath = Path.Combine(workspaceDir, "apply-result.json");
             await File.WriteAllTextAsync(finalResultPath, finalResult.ToJsonString(ProtectRules.Indented), ProtectRules.Utf8);
 
             if (!verified)
@@ -691,6 +723,24 @@ internal sealed class ProtectCommands(ProtectGitHubClient client, Action<string>
         ["actions_workflow_permissions"] = snapshot["actions_workflow_permissions"]?.DeepClone(),
         ["access_issues"] = snapshot["access_issues"]?.DeepClone(),
     };
+
+    private static FileStream AcquireApplyLock(string workspaceDir)
+    {
+        try
+        {
+            return new FileStream(
+                Path.Combine(workspaceDir, "apply.lock"),
+                FileMode.OpenOrCreate,
+                FileAccess.ReadWrite,
+                FileShare.None,
+                bufferSize: 1,
+                FileOptions.DeleteOnClose);
+        }
+        catch (IOException exception)
+        {
+            throw new InvalidOperationException("Another apply is already running in this workspace. Wait for it to finish and inspect apply-result.json; no remote writes were performed by this process.", exception);
+        }
+    }
 
     private static string InvalidationPath(string planFile) =>
         Path.Combine(Path.GetDirectoryName(Path.GetFullPath(planFile))!, "approval-invalidated.json");

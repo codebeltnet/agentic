@@ -267,6 +267,10 @@ internal static class ProtectRules
                 ["default_branch"] = Text(repo["default_branch"]),
                 ["visibility"] = Text(repo["visibility"]),
                 ["permissions"] = Canonicalize(repo["permissions"]),
+                // Merge settings feed the merge-method lockout check, so a change after planning must invalidate approval.
+                ["allow_merge_commit"] = OptionalFlag(repo["allow_merge_commit"]),
+                ["allow_squash_merge"] = OptionalFlag(repo["allow_squash_merge"]),
+                ["allow_rebase_merge"] = OptionalFlag(repo["allow_rebase_merge"]),
             };
 
     private static JsonObject NormalizeViewer(JsonObject? viewer) =>
