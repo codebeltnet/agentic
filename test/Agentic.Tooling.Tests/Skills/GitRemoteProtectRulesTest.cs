@@ -573,6 +573,31 @@ public sealed class GitRemoteProtectRulesTest : Test
     }
 
     [Fact]
+    public void Assess_ShouldCheckLockoutsAgainstTheMergedRuleThatAnUpdateWrites()
+    {
+        var snapshot = BuildSnapshot(isAdmin: true, collaboratorsCount: 1);
+        var policy = ProtectAssessment.DerivePolicy(snapshot);
+        var main = (policy["branch_rulesets"] as JsonArray)!.OfType<JsonObject>().Single(r => ProtectRules.Text(r["name"]) == "main");
+        var existingRules = main["rules"]!.DeepClone().AsArray();
+        existingRules.OfType<JsonObject>().Single(r => ProtectRules.Text(r["type"]) == "pull_request")["parameters"]!["required_approving_review_count"] = 1;
+        var existing = BuildRuleset(301, "main", "branch", ["~DEFAULT_BRANCH"], existingRules);
+        existing["bypass_actors"] = new JsonArray(new JsonObject { ["actor_id"] = 5, ["actor_type"] = "RepositoryRole", ["bypass_mode"] = "always" });
+        snapshot["rulesets"] = new JsonArray(existing);
+
+        // The policy drops the bypass and omits the approval count, which an update keeps at 1: the sole maintainer is locked out.
+        main["bypass_actors"] = new JsonArray();
+        var pullRequest = main["rules"]!.AsArray().OfType<JsonObject>().Single(r => ProtectRules.Text(r["type"]) == "pull_request");
+        pullRequest.Remove("parameters");
+        Assert.Contains("sole_reviewer_lockout", FindCodes(ProtectAssessment.Assess(snapshot, policy)));
+
+        pullRequest["parameters"] = new JsonObject { ["dismiss_stale_reviews_on_push"] = true };
+        Assert.Contains("sole_reviewer_lockout", FindCodes(ProtectAssessment.Assess(snapshot, policy)));
+
+        pullRequest["parameters"]!["required_approving_review_count"] = 0;
+        Assert.DoesNotContain("sole_reviewer_lockout", FindCodes(ProtectAssessment.Assess(snapshot, policy)));
+    }
+
+    [Fact]
     public void Assess_ShouldNotTreatSingleStarInheritedRefsAsCoveringDeepRefs()
     {
         var snapshot = BuildSnapshot(isAdmin: true, collaboratorsCount: 2);
