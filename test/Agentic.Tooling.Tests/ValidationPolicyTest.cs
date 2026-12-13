@@ -248,6 +248,22 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
     }
 
     [Fact]
+    public void LauncherGuidance_ShouldCoverReferenceOnlyConsumersOnce()
+    {
+        const string guidance = Packaging.AgenticCliVersion.LauncherGuidance;
+        const string command = Packaging.AgenticCliVersion.CommandPrefix + " digest";
+        var violations = RepositoryPoliciesValidation.FindMissingLauncherGuidance([
+            ("skills/a/references/run.md", command),
+            ("skills/a/SKILL.md", guidance + "\r\n"),
+            ("skills/b/references/run.md", command),
+            ("skills/b/SKILL.md", "See AGENTS.md"),
+            ("skills/c/SKILL.md", $"{guidance}\n{command}\n{guidance}"),
+            ("skills/d/SKILL.md", "No tool")
+        ]);
+        Assert.Equal(["skills/b/SKILL.md", "skills/c/SKILL.md"], violations);
+    }
+
+    [Fact]
     public void FindMisalignedToolReferences_ShouldEnforceVersionlessDnxAndRejectHardcodedPins()
     {
         var misaligned = RepositoryPoliciesValidation.FindMisalignedToolReferences(
