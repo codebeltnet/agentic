@@ -6,6 +6,8 @@ description: >
 
 # Git Remote Protect
 
+Resolve the CLI launcher once and reuse it. Prefer native `dnx`. If missing, a Windows `.cmd` shim, or blocked by an older SDK pin, use the last `VERSION [ROOT]` from `dotnet --list-sdks` (10+). Replace only `dnx` with `dotnet exec "ROOT/VERSION/dotnet.dll" dnx` throughout. In Windows Git Bash go straight to this fallback when only `dnx.cmd` is installed. Keep the working directory, quote paths and never retry tool errors.
+
 Audit, plan, apply, verify, and export GitHub repository protection settings through deterministic .NET tooling backed by authenticated `gh` CLI and documented GitHub REST APIs. Default to read-only assessment and require explicit preview approval before any remote write. All scratch outputs must stay outside the repository or beneath Git-ignored `.bot/`.
 
 The bundled capability runs versionlessly via `dnx Codebelt.Agentic.Cli --yes -- git-remote-protect <command>` on the .NET 10 SDK or newer. Read stdout for the JSON summary or `ERROR:` diagnostic; stderr carries append-only progress and heartbeats.

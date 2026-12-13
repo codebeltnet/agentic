@@ -6,6 +6,8 @@ description: >
 
 # Git Remote Release
 
+Resolve the CLI launcher once and reuse it. Prefer native `dnx`. If missing, a Windows `.cmd` shim, or blocked by an older SDK pin, use the last `VERSION [ROOT]` from `dotnet --list-sdks` (10+). Replace only `dnx` with `dotnet exec "ROOT/VERSION/dotnet.dll" dnx` throughout. In Windows Git Bash go straight to this fallback when only `dnx.cmd` is installed. Keep the working directory, quote paths and never retry tool errors.
+
 ![Git Remote Release](https://raw.githubusercontent.com/codebeltnet/agentic/main/skills/git-remote-release/assets/hero.jpg)
 
 This skill generates polished GitHub release notes from the commits and pull requests between two tags, two branches, or the current branch and the upstream default branch. It produces a human-friendly summary optimized for release notes, not a raw commit log.

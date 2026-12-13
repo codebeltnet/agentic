@@ -6,6 +6,8 @@ description: >
 
 # Agent Smith
 
+Resolve the CLI launcher once and reuse it. Prefer native `dnx`. If missing, a Windows `.cmd` shim, or blocked by an older SDK pin, use the last `VERSION [ROOT]` from `dotnet --list-sdks` (10+). Replace only `dnx` with `dotnet exec "ROOT/VERSION/dotnet.dll" dnx` throughout. In Windows Git Bash go straight to this fallback when only `dnx.cmd` is installed. Keep the working directory, quote paths and never retry tool errors.
+
 ![Agent Smith](https://raw.githubusercontent.com/codebeltnet/agentic/main/skills/agent-smith/assets/hero.jpg)
 
 **Agent Smith - consistency is key.**

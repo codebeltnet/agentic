@@ -6,12 +6,14 @@ description: >
 
 # Git NuGet Trusted Publishing
 
+Resolve the CLI launcher once and reuse it. Prefer native `dnx`. If missing, a Windows `.cmd` shim, or blocked by an older SDK pin, use the last `VERSION [ROOT]` from `dotnet --list-sdks` (10+). Replace only `dnx` with `dotnet exec "ROOT/VERSION/dotnet.dll" dnx` throughout. In Windows Git Bash go straight to this fallback when only `dnx.cmd` is installed. Keep the working directory, quote paths and never retry tool errors.
+
 For adoption or maintenance, discover → assess → make the smallest safe local edit → check again. For registration, diagnosis or validation alone stay read-only. Respect repository instructions, branch protections and authorization. Never trigger a release, tag, test push, credential revocation or remote write by implication.
 
 ## Trace the actual release
 
 1. Inspect status, branch, remote names and sanitized GitHub identities (never echo embedded credentials), contribution rules, release docs and workflow files including .yaml. Resolve forks and the default branch with authorized `gh repo view OWNER/REPO --json nameWithOwner,defaultBranchRef`. Preserve the integration model, including PR-only integration where used.
-2. Run `dnx Codebelt.Agentic.Cli --yes -- nuget-tp .` before and after changes (.NET 10+, use dotnet dnx where appropriate). Stdout is a JSON inventory. Exit 1 requests review, 2 means incomplete scan. If unavailable, continue manually and disclose it. This is triage. No findings never proves compliance.
+2. Run `dnx Codebelt.Agentic.Cli --yes -- nuget-tp .` before and after changes (.NET 10+). Stdout is a JSON inventory. Exit 1 requests review, 2 means incomplete scan. If unavailable, continue manually and disclose it. This is triage. No findings never proves compliance.
 3. Follow every jobs.*.uses, composite, script, matrix, condition, inherited permission and secret mapping through its exact ref. Inspect released manifests and tag commits via GitHub contents and tags APIs when authorized. Inventory stable and preview releases, alternate destinations and retry paths. The checker recognizes common literal push commands, NuGet/login and selected composites. Resolve expressions, aliases, wrappers and dynamic inputs separately. Never run untrusted project code or log credentials.
 4. Match the pack command, project selection and release properties. For each trusted project run `dotnet msbuild PROJECT -p:Configuration=Release -getProperty:IsPackable,PackageId,PackageVersion` using actual overrides. Compare to the nuspec IDs and versions in the approved artifact when available. Resolve discrepancies before proposing scopes. Check public NuGet package owner lists per ID, including co-owners. Authors and prefixes do not establish ownership.
 5. Read [registration and protection](registration.md). Compare evidence per destination, owner and effective workflow. Label facts, inferences and unknowns. Never turn denied access into an assertion of absence.

@@ -6,6 +6,8 @@ description: >
 
 # Git Worktree Merge
 
+Resolve the CLI launcher once and reuse it. Prefer native `dnx`. If missing, a Windows `.cmd` shim, or blocked by an older SDK pin, use the last `VERSION [ROOT]` from `dotnet --list-sdks` (10+). Replace only `dnx` with `dotnet exec "ROOT/VERSION/dotnet.dll" dnx` throughout. In Windows Git Bash go straight to this fallback when only `dnx.cmd` is installed. Keep the working directory, quote paths and never retry tool errors.
+
 Integrate the requested delivery into the current feature branch unless the user names another permitted feature target. Respect repository commit, identity, validation, and PR rules. Protect the default branch and its worktree. Keep delivery local unless the user explicitly authorizes remote operations. Never add AI co-author trailers or rewrite another agent's active branch.
 
 1. **Run capability discovery and resolve the delivery.** Follow the required host probes in [discovery.md](references/discovery.md) on every invocation, including requests already resolved by Git. Inspect the active tool and skill catalogs and runtime context, load matching operational instructions, and call native workspace and session lookups when exposed. Record actual outcomes. An uninvestigated capability blocks a Git-only fallback. Resolve the exact target ref, checkout, protected branches, source refs and worktrees. Accept branch, worktree ID, path, workspace title, and session title. For a bare invocation, proceed with a single evidenced delivery or one unambiguous in-scope group from current task context. Otherwise ask which contributions to include before changing Git state. For `all children` or `all completed agents`, verify the relevant host relationship or completion in the current delivery.
