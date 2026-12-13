@@ -144,9 +144,13 @@ internal static partial class ProtectWorkflowInspector
                 var condition = Scalar(Get(jobMap, "if"));
                 var needs = ReadStringList(Get(jobMap, "needs"));
 
-                var checkContext = !string.IsNullOrWhiteSpace(rawName) && !rawName.Contains("${{", StringComparison.Ordinal)
-                    ? rawName.Trim()
-                    : jobId;
+                // GitHub names the check run after the expanded job name, and appends matrix values for matrix jobs.
+                // When either applies, the emitted name cannot be predicted statically, so no candidate is offered.
+                var nameIsDynamic = rawName.Contains("${{", StringComparison.Ordinal);
+                var hasMatrix = Get(Get(jobMap, "strategy"), "matrix") is not null;
+                var checkContext = nameIsDynamic || hasMatrix
+                    ? string.Empty
+                    : string.IsNullOrWhiteSpace(rawName) ? jobId : rawName.Trim();
 
                 var isDirectJob = runsOn is not null || string.IsNullOrWhiteSpace(uses);
                 var isAggregateGate = isDirectJob && (
@@ -231,6 +235,11 @@ internal static partial class ProtectWorkflowInspector
                 usage.Branches.Add(branch);
             }
         }
+
+        if ((triggers.PushUnboundedBranches || triggers.PushUnboundedTags) && !dispatchOnly && !releaseOnly)
+        {
+            usage.DynamicRefWarning = true;
+        }
     }
 
     private static string? ExtractEnvironmentName(YamlMappingNode job)
@@ -302,6 +311,20 @@ internal static partial class ProtectWorkflowInspector
                 break;
 
             case "push":
+                // Without any branch or tag filter, push runs for every branch and tag. An ignore-only filter allows every
+                // ref of that kind except the ignored ones. Neither can be represented as a finite list of allowed refs.
+                var hasBranchFilter = Get(config, "branches") is not null || Get(config, "branches-ignore") is not null;
+                var hasTagFilter = Get(config, "tags") is not null || Get(config, "tags-ignore") is not null;
+                if ((!hasBranchFilter && !hasTagFilter) || Get(config, "branches-ignore") is not null)
+                {
+                    result.PushUnboundedBranches = true;
+                }
+
+                if ((!hasBranchFilter && !hasTagFilter) || Get(config, "tags-ignore") is not null)
+                {
+                    result.PushUnboundedTags = true;
+                }
+
                 foreach (var tag in ReadStringList(Get(config, "tags")))
                 {
                     if (!tag.StartsWith('!'))
@@ -374,6 +397,10 @@ internal static partial class ProtectWorkflowInspector
         public bool ReleasePublished { get; set; }
 
         public bool WorkflowDispatch { get; set; }
+
+        public bool PushUnboundedBranches { get; set; }
+
+        public bool PushUnboundedTags { get; set; }
 
         public List<string> PositiveTagPatterns { get; } = [];
 

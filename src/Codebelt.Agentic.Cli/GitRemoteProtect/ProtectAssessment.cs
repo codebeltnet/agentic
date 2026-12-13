@@ -73,27 +73,28 @@ internal static class ProtectAssessment
         }
 
         // 3. Separated tag rulesets: immutability (update+deletion, zero bypass) vs creation (admin bypass).
-        var tagPatterns = (workflows["release_tag_patterns"] as JsonArray ?? [])
+        var workflowTagPatterns = (workflows["release_tag_patterns"] as JsonArray ?? [])
             .Select(ProtectRules.Text)
             .Where(t => !string.IsNullOrWhiteSpace(t))
             .Select(t => NormalizeTagRef(t!))
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         var existingTagRulesets = existingRulesets.Where(r => ProtectRules.Text(r["target"]) == "tag").ToArray();
-        if (tagPatterns.Length == 0 && existingTagRulesets.Length > 0)
-        {
-            tagPatterns = ["refs/tags/v*"];
-        }
+        var tagPatterns = workflowTagPatterns.Length == 0 && existingTagRulesets.Length > 0
+            ? ["refs/tags/v*"]
+            : workflowTagPatterns;
 
         if (tagPatterns.Length > 0)
         {
+            // Existing coverage is preserved and every workflow-derived release pattern is added to it, so newly
+            // released tag shapes never stay unprotected behind an older, narrower ruleset.
             var existingImmutable = FindTagRulesetByRole(existingTagRulesets, isCreation: false);
             var existingCreation = FindTagRulesetByRole(existingTagRulesets, isCreation: true);
             var immutableRefs = existingImmutable is not null
-                ? ExtractIncludeRefs(existingImmutable, tagPatterns)
+                ? MergeRefs(ExtractIncludeRefs(existingImmutable, tagPatterns), workflowTagPatterns)
                 : tagPatterns;
             var creationRefs = existingCreation is not null
-                ? ExtractIncludeRefs(existingCreation, tagPatterns)
+                ? MergeRefs(ExtractIncludeRefs(existingCreation, tagPatterns), workflowTagPatterns)
                 : tagPatterns;
 
             tagRulesets.Add(new JsonObject
@@ -186,10 +187,16 @@ internal static class ProtectAssessment
         var matchedEnvironmentNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         // Permission and read-completeness assessment.
+        // A repository ruleset whose details could not be read carries no rules or conditions, so planning against it
+        // could replace protections nobody has seen. Treat it like any other unreadable governance endpoint.
+        var unreadableRepositoryRulesets = existingRulesets
+            .Where(r => ProtectRules.OptionalFlag(r["details_accessible"]) == false)
+            .Select(r => $"ruleset/{ProtectRules.Long(r["id"])} ({ProtectRules.Text(r["name"])}): repository ruleset details unavailable");
         var criticalReadIssues = accessIssues
             .Where(i => i!.StartsWith("rulesets:", StringComparison.Ordinal)
                 || i.StartsWith("environments:", StringComparison.Ordinal)
                 || i.StartsWith("actions/permissions/workflow:", StringComparison.Ordinal))
+            .Concat(unreadableRepositoryRulesets)
             .ToArray();
         if (criticalReadIssues.Length > 0)
         {
@@ -257,9 +264,10 @@ internal static class ProtectAssessment
         // 3. Assess deployment environments.
         var wfEnvMap = (workflows["environments"] as JsonArray ?? []).OfType<JsonObject>()
             .ToDictionary(e => ProtectRules.Text(e["name"]) ?? string.Empty, StringComparer.OrdinalIgnoreCase);
+        var protectedBranches = DefaultBranchIsProtected(snapshot, existingRulesets, inheritedRulesets, defaultBranch) ? new[] { defaultBranch } : [];
         foreach (var desiredEnv in (policy["environments"] as JsonArray ?? []).OfType<JsonObject>())
         {
-            AssessEnvironment(desiredEnv, existingEnvironments, wfEnvMap, pushCapableCount, allowWeaken, matchedEnvironmentNames, driftItems, findings);
+            AssessEnvironment(desiredEnv, existingEnvironments, wfEnvMap, protectedBranches, pushCapableCount, allowWeaken, matchedEnvironmentNames, driftItems, findings);
         }
 
         // 4. Assess GitHub Actions workflow permissions.
@@ -339,7 +347,6 @@ internal static class ProtectAssessment
         var desiredRuleTypes = GetRuleTypes(desired["rules"] as JsonArray);
         var desiredBypass = (desired["bypass_actors"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
         var desiredEnforcement = ProtectRules.Text(desired["enforcement"]) ?? "active";
-        var desiredInclude = ReadStringArray(desired["include_refs"]);
         var desiredExclude = ReadStringArray(desired["exclude_refs"]);
 
         // Validate status checks & trusted providers.
@@ -414,7 +421,7 @@ internal static class ProtectAssessment
         if (existing is null)
         {
             // Check if an active inherited ruleset already fully satisfies this ruleset's rules.
-            var inheritedMatch = FindInheritedCoverage(inheritedRulesets, target, desiredInclude, desiredRuleTypes);
+            var inheritedMatch = FindInheritedCoverage(inheritedRulesets, target, desired);
             driftItems.Add(new JsonObject
             {
                 ["domain"] = target == "branch" ? "branch_ruleset" : "tag_ruleset",
@@ -490,6 +497,7 @@ internal static class ProtectAssessment
         JsonObject desired,
         JsonObject[] existingEnvironments,
         Dictionary<string, JsonObject> wfEnvMap,
+        string[] protectedBranches,
         int pushCapableCount,
         bool allowWeaken,
         HashSet<string> matchedEnvironmentNames,
@@ -497,6 +505,7 @@ internal static class ProtectAssessment
         JsonArray findings)
     {
         var name = ProtectRules.Text(desired["name"]) ?? string.Empty;
+        var existing = existingEnvironments.FirstOrDefault(e => name.Equals(ProtectRules.Text(e["name"]), StringComparison.OrdinalIgnoreCase));
         var scope = $"environment:{name}";
         matchedEnvironmentNames.Add(name);
 
@@ -539,6 +548,20 @@ internal static class ProtectAssessment
         if (wfEnvMap.TryGetValue(name, out var wfEnv))
         {
             var requiredRefs = (wfEnv["required_refs"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
+            if ((useProtected || useCustom) && ProtectRules.Flag(wfEnv["dynamic_ref_warning"]))
+            {
+                // Push triggers without a branch or tag filter deploy from refs no finite pattern list represents.
+                // Introducing a restriction would silently stop those deployments; keeping an existing one is the status quo.
+                var existingRestricted = existing?["deployment_branch_policy"] is JsonObject exPolicy
+                    && (ProtectRules.Flag(exPolicy["protected_branches"]) || ProtectRules.Flag(exPolicy["custom_branch_policies"]));
+                var workflowsText = string.Join(", ", ReadStringArray(wfEnv["workflows"]));
+                AddFinding(findings, "incompatible_deployment_ref", existingRestricted ? "warning" : "blocking", scope,
+                    $"Environment '{name}' is deployed by push triggers without a branch or tag filter ({workflowsText}), so deployments can run from any ref. " +
+                    (existingRestricted
+                        ? "The existing deployment ref restriction already limits them; review it against those workflows."
+                        : "Restricting deployment refs would block them. Add explicit branch/tag filters to the workflows or keep the environment unrestricted."));
+            }
+
             if (useProtected)
             {
                 var requiredTags = requiredRefs.Where(r => ProtectRules.Text(r["type"]) == "tag").Select(r => ProtectRules.Text(r["name"])).ToArray();
@@ -566,7 +589,6 @@ internal static class ProtectAssessment
             }
         }
 
-        var existing = existingEnvironments.FirstOrDefault(e => name.Equals(ProtectRules.Text(e["name"]), StringComparison.OrdinalIgnoreCase));
         if (existing is null)
         {
             driftItems.Add(new JsonObject
@@ -581,7 +603,7 @@ internal static class ProtectAssessment
 
         var changes = new List<string>();
         var weakenings = new List<string>();
-        CompareExistingEnvironment(existing, desired, scope, isSoleReviewer, changes, weakenings, findings);
+        CompareExistingEnvironment(existing, desired, scope, isSoleReviewer, protectedBranches, changes, weakenings, findings);
 
         if (weakenings.Count > 0)
         {
@@ -694,6 +716,11 @@ internal static class ProtectAssessment
         if (!existingInclude.Order(StringComparer.Ordinal).SequenceEqual(desiredInclude.Order(StringComparer.Ordinal)))
         {
             changes.Add($"include_refs: [{string.Join(", ", existingInclude)}] -> [{string.Join(", ", desiredInclude)}]");
+            var lostRefs = existingInclude.Where(e => !RefCovered(e, desiredInclude)).ToArray();
+            if (lostRefs.Length > 0)
+            {
+                weakenings.Add($"include_refs would drop protection for refs ({string.Join(", ", lostRefs)})");
+            }
         }
 
         var existingExclude = ReadStringArray(existing["conditions"]?["ref_name"]?["exclude"]);
@@ -839,6 +866,7 @@ internal static class ProtectAssessment
         JsonObject desired,
         string scope,
         bool isSoleReviewer,
+        string[] protectedBranches,
         List<string> changes,
         List<string> weakenings,
         JsonArray findings)
@@ -938,12 +966,37 @@ internal static class ProtectAssessment
                 changes.Add($"remove deployment ref policy {extra}");
             }
 
-            if (exRestricted && dePolicies.Any(p => p.EndsWith(":*", StringComparison.Ordinal)) && !exPolicies.Any(p => p.EndsWith(":*", StringComparison.Ordinal)))
+            if (exRestricted)
             {
-                weakenings.Add("deployment ref policy would add an unrestricted wildcard '*'");
+                // Compare the refs allowed before and after: a desired pattern is only safe when the existing restriction
+                // already allowed every ref it matches. protected_branches never allows tags, and only branches known to be
+                // protected count as already allowed.
+                var exCustom = exDep is not null && ProtectRules.Flag(exDep["custom_branch_policies"]);
+                var existingPatterns = exCustom ? ReadRefPolicies(existing["custom_branch_policies"] as JsonArray) : [];
+                var widened = ReadRefPolicies(desired["custom_branch_policies"] as JsonArray)
+                    .Where(d => !existingPatterns.Any(e => e.Type == d.Type && RefPatternCovers(e.Name, d.Name))
+                        && !(!exCustom && d.Type == "branch" && protectedBranches.Contains(d.Name, StringComparer.Ordinal)))
+                    .Select(d => $"{d.Type}:{d.Name}")
+                    .ToArray();
+                if (widened.Length > 0)
+                {
+                    weakenings.Add($"deployment ref policy would allow previously blocked refs ({string.Join(", ", widened)})");
+                }
             }
         }
     }
+
+    private static (string Type, string Name)[] ReadRefPolicies(JsonArray? policies) =>
+        [.. (policies ?? []).OfType<JsonObject>()
+            .Select(p => ((ProtectRules.Text(p["type"]) ?? "branch").ToLowerInvariant(), ProtectRules.Text(p["name"]) ?? string.Empty))
+            .Where(p => p.Item2.Length > 0)];
+
+    private static bool DefaultBranchIsProtected(JsonObject snapshot, JsonObject[] rulesets, JsonObject[] inheritedRulesets, string defaultBranch) =>
+        snapshot["legacy_branch_protection"] is JsonObject
+        || rulesets.Concat(inheritedRulesets).Any(r =>
+            ProtectRules.Text(r["target"]) == "branch"
+            && string.Equals(ProtectRules.Text(r["enforcement"]), "active", StringComparison.OrdinalIgnoreCase)
+            && TargetsDefaultBranch(r, defaultBranch));
 
     private static JsonObject BuildInheritedSummary(JsonObject[] inheritedRulesets, JsonObject[] effectiveBranchRules, JsonArray findings)
     {
@@ -1196,6 +1249,23 @@ internal static class ProtectAssessment
         var existingSelfReview = ProtectRules.OptionalFlag(existing?["prevent_self_review"]);
         var soleReviewer = reviewers.Count <= 1 || collaborators.Count(c => ProtectRules.Flag(c["push"]) || ProtectRules.Flag(c["admin"])) <= 1;
 
+        JsonNode? deploymentPolicy = new JsonObject
+        {
+            ["protected_branches"] = false,
+            ["custom_branch_policies"] = true,
+        };
+        var customPolicies = ProtectRules.Array(refs.Values
+            .OrderBy(r => r.Type, StringComparer.Ordinal)
+            .ThenBy(r => r.Name, StringComparer.Ordinal)
+            .Select(r => (JsonNode)new JsonObject { ["name"] = r.Name, ["type"] = r.Type }));
+        if (ProtectRules.Flag(wfEnv?["dynamic_ref_warning"]))
+        {
+            // Workflows deploy from refs no finite pattern list represents: never derive a new ref restriction for them.
+            deploymentPolicy = existing?["deployment_branch_policy"]?.DeepClone();
+            customPolicies = ProtectRules.Array((existing?["custom_branch_policies"] as JsonArray ?? []).OfType<JsonObject>()
+                .Select(p => (JsonNode)new JsonObject { ["name"] = ProtectRules.Text(p["name"]), ["type"] = ProtectRules.Text(p["type"]) ?? "branch" }));
+        }
+
         return new JsonObject
         {
             ["name"] = name,
@@ -1205,15 +1275,8 @@ internal static class ProtectAssessment
             // Codebelt convention preserves explicit, auditable administrator deployment bypass as a recovery mechanism.
             ["can_admins_bypass"] = true,
             ["reviewers"] = reviewers,
-            ["deployment_branch_policy"] = new JsonObject
-            {
-                ["protected_branches"] = false,
-                ["custom_branch_policies"] = true,
-            },
-            ["custom_branch_policies"] = ProtectRules.Array(refs.Values
-                .OrderBy(r => r.Type, StringComparer.Ordinal)
-                .ThenBy(r => r.Name, StringComparer.Ordinal)
-                .Select(r => (JsonNode)new JsonObject { ["name"] = r.Name, ["type"] = r.Type })),
+            ["deployment_branch_policy"] = deploymentPolicy,
+            ["custom_branch_policies"] = customPolicies,
         };
     }
 
@@ -1266,17 +1329,53 @@ internal static class ProtectAssessment
                 : !types.Contains("creation") && (types.Contains("update") || types.Contains("deletion"));
         });
 
-    private static JsonObject? FindInheritedCoverage(JsonObject[] inheritedRulesets, string target, string[] desiredInclude, HashSet<string> desiredRuleTypes) =>
-        inheritedRulesets.FirstOrDefault(r =>
+    /// <summary>
+    /// Returns an inherited ruleset only when its effective protection is at least the desired one: it is active and
+    /// readable, covers every desired ref, excludes nothing the desired ruleset protects, grants no bypass actor the
+    /// desired ruleset withholds, and carries every desired rule with the same desired parameter values.
+    /// </summary>
+    private static JsonObject? FindInheritedCoverage(JsonObject[] inheritedRulesets, string target, JsonObject desired)
+    {
+        var desiredInclude = ReadStringArray(desired["include_refs"]);
+        var desiredExclude = ReadStringArray(desired["exclude_refs"]);
+        var desiredBypass = NormalizeBypassKeys(desired["bypass_actors"] as JsonArray);
+        var desiredRules = (desired["rules"] as JsonArray ?? []).OfType<JsonObject>().Select(ProtectRules.NormalizeRule).ToArray();
+
+        return inheritedRulesets.FirstOrDefault(r =>
         {
             if (!string.Equals(ProtectRules.Text(r["target"]), target, StringComparison.OrdinalIgnoreCase)) return false;
             if (!string.Equals(ProtectRules.Text(r["enforcement"]), "active", StringComparison.OrdinalIgnoreCase)) return false;
-            var rules = GetRuleTypes(r["rules"] as JsonArray);
-            if (!desiredRuleTypes.IsSubsetOf(rules)) return false;
+            if (ProtectRules.OptionalFlag(r["details_accessible"]) == false) return false;
+
             var include = ReadStringArray(r["conditions"]?["ref_name"]?["include"]);
-            return include.Contains("~ALL", StringComparer.Ordinal)
-                || desiredInclude.All(d => include.Contains(d, StringComparer.Ordinal));
+            if (!desiredInclude.All(d => RefCovered(d, include))) return false;
+
+            var exclude = ReadStringArray(r["conditions"]?["ref_name"]?["exclude"]);
+            if (!exclude.All(e => desiredExclude.Contains(e, StringComparer.Ordinal))) return false;
+
+            if (!NormalizeBypassKeys(r["bypass_actors"] as JsonArray).IsSubsetOf(desiredBypass)) return false;
+
+            var inheritedRules = (r["rules"] as JsonArray ?? []).OfType<JsonObject>().Select(ProtectRules.NormalizeRule).ToArray();
+            return desiredRules.All(d => inheritedRules.Any(i => RuleSatisfies(i, d)));
         });
+    }
+
+    private static bool RuleSatisfies(JsonObject inherited, JsonObject desired)
+    {
+        if (ProtectRules.Text(inherited["type"]) != ProtectRules.Text(desired["type"])) return false;
+        if (desired["parameters"] is not JsonObject desiredParams) return true;
+        var inheritedParams = inherited["parameters"] as JsonObject;
+        return desiredParams.All(pair => ProtectRules.SameJson(inheritedParams?[pair.Key], pair.Value));
+    }
+
+    /// <summary>Whether <paramref name="refs"/> already protects every ref matched by <paramref name="candidate"/>.</summary>
+    private static bool RefCovered(string candidate, string[] refs) =>
+        refs.Contains("~ALL", StringComparer.Ordinal)
+        || refs.Contains(candidate, StringComparer.Ordinal)
+        || (!candidate.StartsWith('~') && refs.Any(r => !r.StartsWith('~') && ProtectWorkflowInspector.MatchesBranchPattern(r, candidate)));
+
+    private static string[] MergeRefs(string[] existing, string[] additions) =>
+        [.. existing, .. additions.Where(a => !RefCovered(a, existing)).Distinct(StringComparer.Ordinal)];
 
     private static bool TargetsDefaultBranch(JsonObject ruleset, string defaultBranch)
     {
