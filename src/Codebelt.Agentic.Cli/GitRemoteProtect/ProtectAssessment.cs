@@ -275,6 +275,7 @@ internal static class ProtectAssessment
         var nonPermissionBlockers = blockingFindings.Where(f => ProtectRules.Text(f["code"]) != "insufficient_permissions").ToArray();
         var driftCount = driftItems.OfType<JsonObject>().Count(d => ProtectRules.Text(d["status"]) is not ("compliant" or "inherited_covered"));
         var weakeningCount = findings.OfType<JsonObject>().Count(f => ProtectRules.Text(f["code"]) == "weakening_detected");
+        var policyDeviationCount = findings.OfType<JsonObject>().Count(f => ProtectRules.Text(f["code"]) is "admin_bypass_recovery_policy" or "sole_reviewer_deadlock_remediation");
 
         string overallStatus;
         if (criticalReadIssues.Length > 0)
@@ -308,6 +309,7 @@ internal static class ProtectAssessment
             ["drift_count"] = driftCount,
             ["blocking_count"] = blockingFindings.Length,
             ["weakening_count"] = weakeningCount,
+            ["policy_deviation_count"] = policyDeviationCount,
             ["drift_items"] = driftItems,
             ["findings"] = findings,
             ["inherited_policies"] = inheritedSummary,
@@ -506,19 +508,17 @@ internal static class ProtectAssessment
         var desiredCustomRefs = (desired["custom_branch_policies"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
 
         // Check sole-reviewer lockout risk.
-        if (desiredPreventSelfReview == true && desiredReviewers.Length > 0)
+        var allUsers = desiredReviewers.Length > 0 && desiredReviewers.All(r => string.Equals(ProtectRules.Text(r["type"]), "User", StringComparison.OrdinalIgnoreCase));
+        var distinctUserIds = desiredReviewers
+            .Select(r => ProtectRules.Long(r["id"])?.ToString() ?? ProtectRules.Text(r["login"]) ?? string.Empty)
+            .Where(id => id.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Count();
+        var isSoleReviewer = (allUsers && distinctUserIds <= 1) || (pushCapableCount is > 0 and <= 1 && distinctUserIds <= 1);
+        if (desiredPreventSelfReview == true && desiredReviewers.Length > 0 && isSoleReviewer)
         {
-            var allUsers = desiredReviewers.All(r => string.Equals(ProtectRules.Text(r["type"]), "User", StringComparison.OrdinalIgnoreCase));
-            var distinctUserIds = desiredReviewers
-                .Select(r => ProtectRules.Long(r["id"])?.ToString() ?? ProtectRules.Text(r["login"]) ?? string.Empty)
-                .Where(id => id.Length > 0)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Count();
-            if ((allUsers && distinctUserIds <= 1) || (pushCapableCount is > 0 and <= 1 && distinctUserIds <= 1))
-            {
-                AddFinding(findings, "sole_reviewer_lockout", "blocking", scope,
-                    $"Environment '{name}' enables prevent_self_review with only {distinctUserIds} reviewer(s). A sole maintainer would be locked out from approving their own deployments.");
-            }
+            AddFinding(findings, "sole_reviewer_lockout", "blocking", scope,
+                $"Environment '{name}' enables prevent_self_review with only {distinctUserIds} reviewer(s). A sole maintainer would be locked out from approving their own deployments.");
         }
 
         // Check deployment branch/tag policy lockout & workflow ref compatibility.
@@ -581,7 +581,7 @@ internal static class ProtectAssessment
 
         var changes = new List<string>();
         var weakenings = new List<string>();
-        CompareExistingEnvironment(existing, desired, changes, weakenings);
+        CompareExistingEnvironment(existing, desired, scope, isSoleReviewer, changes, weakenings, findings);
 
         if (weakenings.Count > 0)
         {
@@ -834,7 +834,14 @@ internal static class ProtectAssessment
         }
     }
 
-    private static void CompareExistingEnvironment(JsonObject existing, JsonObject desired, List<string> changes, List<string> weakenings)
+    private static void CompareExistingEnvironment(
+        JsonObject existing,
+        JsonObject desired,
+        string scope,
+        bool isSoleReviewer,
+        List<string> changes,
+        List<string> weakenings,
+        JsonArray findings)
     {
         if (desired["can_admins_bypass"] is not null)
         {
@@ -843,7 +850,13 @@ internal static class ProtectAssessment
             if (exBypass != deBypass)
             {
                 changes.Add($"can_admins_bypass: {exBypass} -> {deBypass}");
-                if (!exBypass && deBypass) weakenings.Add("can_admins_bypass would relax from false to true");
+                if (!exBypass && deBypass)
+                {
+                    // Codebelt convention preserves administrator deployment bypass as an explicit, auditable recovery mechanism.
+                    // Distinguish this intentional policy deviation from ordinary security weakening while still requiring explicit approval.
+                    AddFinding(findings, "admin_bypass_recovery_policy", "warning", scope,
+                        $"Environment '{ProtectRules.Text(existing["name"])}' currently sets can_admins_bypass=false, which deviates from the desired policy (can_admins_bypass=true to preserve explicit, auditable administrator recovery bypass). Distinguished from security weakening; requires explicit preview approval before changing.");
+                }
             }
         }
 
@@ -854,7 +867,18 @@ internal static class ProtectAssessment
             if (exSelf != deSelf)
             {
                 changes.Add($"prevent_self_review: {exSelf} -> {deSelf}");
-                if (exSelf && !deSelf) weakenings.Add("prevent_self_review would relax from true to false");
+                if (exSelf && !deSelf)
+                {
+                    if (isSoleReviewer)
+                    {
+                        AddFinding(findings, "sole_reviewer_deadlock_remediation", "warning", scope,
+                            $"Environment '{ProtectRules.Text(existing["name"])}' currently sets prevent_self_review=true on a sole-reviewer environment; relaxing to false resolves an operational self-approval deadlock and requires explicit preview approval.");
+                    }
+                    else
+                    {
+                        weakenings.Add("prevent_self_review would relax from true to false");
+                    }
+                }
             }
         }
 
@@ -1169,7 +1193,6 @@ internal static class ProtectAssessment
             }
         }
 
-        var existingBypass = ProtectRules.OptionalFlag(existing?["can_admins_bypass"]);
         var existingSelfReview = ProtectRules.OptionalFlag(existing?["prevent_self_review"]);
         var soleReviewer = reviewers.Count <= 1 || collaborators.Count(c => ProtectRules.Flag(c["push"]) || ProtectRules.Flag(c["admin"])) <= 1;
 
@@ -1177,8 +1200,10 @@ internal static class ProtectAssessment
         {
             ["name"] = name,
             ["wait_timer"] = ProtectRules.Int(existing?["wait_timer"]) ?? 0,
-            ["prevent_self_review"] = existingSelfReview ?? !soleReviewer,
-            ["can_admins_bypass"] = existingBypass ?? true,
+            // Preserve sole-reviewer self-approval so preventing it cannot cause operational deadlocks.
+            ["prevent_self_review"] = soleReviewer ? false : (existingSelfReview ?? false),
+            // Codebelt convention preserves explicit, auditable administrator deployment bypass as a recovery mechanism.
+            ["can_admins_bypass"] = true,
             ["reviewers"] = reviewers,
             ["deployment_branch_policy"] = new JsonObject
             {

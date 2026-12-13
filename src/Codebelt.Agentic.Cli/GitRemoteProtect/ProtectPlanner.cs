@@ -487,8 +487,14 @@ internal static class ProtectPlanner
         var ops = (plan["operations"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
         var inherited = (assessment["inherited_policies"]?["rulesets"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
         var preserved = assessment["preserved_unrelated"] as JsonObject;
-        var warnings = (assessment["findings"] as JsonArray ?? []).OfType<JsonObject>()
+        var allWarnings = (assessment["findings"] as JsonArray ?? []).OfType<JsonObject>()
             .Where(f => ProtectRules.Text(f["severity"]) == "warning")
+            .ToArray();
+        var policyDeviations = allWarnings
+            .Where(f => ProtectRules.Text(f["code"]) is "admin_bypass_recovery_policy" or "sole_reviewer_deadlock_remediation")
+            .ToArray();
+        var warnings = allWarnings
+            .Where(f => ProtectRules.Text(f["code"]) is not ("admin_bypass_recovery_policy" or "sole_reviewer_deadlock_remediation"))
             .ToArray();
 
         var lines = new List<string>
@@ -530,6 +536,17 @@ internal static class ProtectPlanner
         lines.Add($"- Unrelated deployment environments preserved: {(unrelatedEnvs.Length > 0 ? string.Join(", ", unrelatedEnvs) : "None")}");
         lines.Add($"- Inherited org/enterprise rulesets respected (never mutated): {(inherited.Length > 0 ? string.Join(", ", inherited.Select(r => $"{ProtectRules.Text(r["name"])} ({ProtectRules.Text(r["source_type"])}:{ProtectRules.Text(r["source"])})")) : "None")}");
         lines.Add($"- Legacy branch protection preserved: {ProtectRules.Flag(preserved?["legacy_branch_protection_present"])}");
+
+        if (policyDeviations.Length > 0)
+        {
+            lines.Add(string.Empty);
+            lines.Add("## Policy deviations requiring explicit approval");
+            lines.Add(string.Empty);
+            foreach (var d in policyDeviations)
+            {
+                lines.Add($"- [{ProtectRules.Text(d["code"])}] ({ProtectRules.Text(d["scope"])}): {ProtectRules.Text(d["message"])}");
+            }
+        }
 
         if (warnings.Length > 0)
         {

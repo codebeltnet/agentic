@@ -85,6 +85,7 @@ internal sealed class ProtectCommands(ProtectGitHubClient client, Action<string>
             ["drift_count"] = assessment["drift_count"]?.DeepClone(),
             ["blocking_count"] = assessment["blocking_count"]?.DeepClone(),
             ["weakening_count"] = assessment["weakening_count"]?.DeepClone(),
+            ["policy_deviation_count"] = assessment["policy_deviation_count"]?.DeepClone(),
             ["inherited_ruleset_count"] = assessment["inherited_policies"]?["count"]?.DeepClone(),
         }.ToJsonString(ProtectRules.Compact);
     }
