@@ -316,7 +316,11 @@ internal static class ProtectPlanner
     {
         if (desiredRule["parameters"] is not JsonObject desiredParams)
         {
-            return new JsonObject { ["type"] = ruleType };
+            // A rule listed without parameters asks only for the rule's presence. Keep the existing parameters, which the
+            // assessment also treats as unchanged, so a PUT never resets them to GitHub defaults unseen.
+            return existingRule?["parameters"] is JsonObject keptParams
+                ? new JsonObject { ["type"] = ruleType, ["parameters"] = keptParams.DeepClone() }
+                : new JsonObject { ["type"] = ruleType };
         }
 
         // Preserve any unrelated existing parameters (e.g. GitHub-managed fields like dismissal_restriction or required_reviewers).
