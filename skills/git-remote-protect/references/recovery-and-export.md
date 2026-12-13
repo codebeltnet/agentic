@@ -25,6 +25,10 @@ GitHub governance mutations span multiple REST endpoints and are not transaction
 4. Resolve the underlying transient or configuration error, then start a **fresh** `discover -> assess -> plan` cycle in a new scratch workspace. Already-applied rulesets, environment settings, and workflow permissions are recognized as compliant and skipped automatically, so the new plan contains only the remaining operations.
 5. Review and approve the new preview's `APR-...` ID, apply the remaining steps, and confirm post-apply verification passes.
 
+When every write succeeds, `apply-result.json` is recorded with `status: "applied_unverified"` and all completed operations before post-apply verification starts. If verification cannot run, that record stays; if verification fails, the status becomes `verification_failed`. Either way the approval is invalidated, and recovery follows the same fresh cycle.
+
+Only one `apply` runs in a workspace at a time. A second one exits before any check or remote write.
+
 ## Rollback caveats
 
 - **Environment `PUT` safety:** Updating an environment via `PUT` preserves existing environment secrets and variables, but replaces protection rules and reviewer lists with the submitted body. Always restore the full payload from `export.json` or `pre-apply-export.json`; never issue an empty `PUT`.
