@@ -350,8 +350,26 @@ internal static class ProtectAssessment
         var desiredEnforcement = ProtectRules.Text(desired["enforcement"]) ?? "active";
         var desiredExclude = ReadStringArray(desired["exclude_refs"]);
 
+        // Match existing repository ruleset by target + name, or fallback for tag/status-check functional match.
+        var existing = MatchExistingRuleset(existingRulesets, target, name, desiredRuleTypes, matchedRulesetIds);
+        if (existing is not null && ProtectRules.Long(existing["id"]) is { } existingId)
+        {
+            matchedRulesetIds.Add(existingId);
+        }
+
+        // Validate the rules an update would actually write: parameters the policy omits keep their existing values, so
+        // an omitted approval count still counts toward lockout checks against the policy's bypass actors.
+        var existingRules = (existing?["rules"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
+        var effectiveRules = desiredRules
+            .Select(r =>
+            {
+                var ruleType = ProtectRules.Text(r["type"]) ?? string.Empty;
+                return ProtectRules.MergeRule(ruleType, r, existingRules.FirstOrDefault(e => ProtectRules.Text(e["type"]) == ruleType));
+            })
+            .ToArray();
+
         // Validate status checks & trusted providers.
-        foreach (var rule in desiredRules.Where(r => ProtectRules.Text(r["type"]) == "required_status_checks"))
+        foreach (var rule in effectiveRules.Where(r => ProtectRules.Text(r["type"]) == "required_status_checks"))
         {
             var checks = (rule["parameters"]?["required_status_checks"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
             foreach (var check in checks)
@@ -376,7 +394,7 @@ internal static class ProtectAssessment
         }
 
         // Validate pull_request rules for lockouts and sole-reviewer restrictions.
-        foreach (var rule in desiredRules.Where(r => ProtectRules.Text(r["type"]) == "pull_request"))
+        foreach (var rule in effectiveRules.Where(r => ProtectRules.Text(r["type"]) == "pull_request"))
         {
             var parameters = rule["parameters"] as JsonObject;
             var requiredApprovals = ProtectRules.Int(parameters?["required_approving_review_count"]) ?? 0;
@@ -410,13 +428,6 @@ internal static class ProtectAssessment
                     }
                 }
             }
-        }
-
-        // Match existing repository ruleset by target + name, or fallback for tag/status-check functional match.
-        var existing = MatchExistingRuleset(existingRulesets, target, name, desiredRuleTypes, matchedRulesetIds);
-        if (existing is not null && ProtectRules.Long(existing["id"]) is { } existingId)
-        {
-            matchedRulesetIds.Add(existingId);
         }
 
         if (existing is null)
