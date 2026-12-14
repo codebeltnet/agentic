@@ -52,6 +52,75 @@ public sealed class GitRemoteProtectRulesTest : Test
     }
 
     [Fact]
+    public void ShrinkingAliases_ShouldRestoreImmutabilityBeforeNarrowingGuard()
+    {
+        var snapshot = BuildSnapshot(true, 2);
+        var immutable = BuildRuleset(401, "Immutable release tags", "tag", ["refs/tags/v*"],
+            new JsonArray(new JsonObject { ["type"] = "update" }, new JsonObject { ["type"] = "deletion" }));
+        immutable["conditions"]!["ref_name"]!["exclude"] = new JsonArray("refs/tags/v1", "refs/tags/v2");
+        var guard = BuildRuleset(402, ProtectAssessment.AliasGuard, "tag", ["refs/tags/v1", "refs/tags/v2"],
+            new JsonArray(new JsonObject { ["type"] = "creation" }, new JsonObject { ["type"] = "update" }, new JsonObject { ["type"] = "deletion" }));
+        guard["bypass_actors"] = new JsonArray(new JsonObject { ["actor_id"] = ProtectRules.RepositoryAdminRoleId, ["actor_type"] = "RepositoryRole", ["bypass_mode"] = "always" });
+        snapshot["rulesets"] = new JsonArray(immutable, guard);
+        snapshot["release_tags"] = new JsonObject { ["aliases"] = new JsonArray("v2"), ["has_exact"] = true };
+
+        var policy = ProtectAssessment.DerivePolicy(snapshot);
+        var assessment = ProtectAssessment.Assess(snapshot, policy, true);
+        var (plan, _, _) = ProtectPlanner.BuildPlan(snapshot, "snapshot.json", "S", policy, "policy.json", "P", assessment, "assessment.json", "A", "preview.md", "recovery.md", true);
+        var tags = plan["operations"]!.AsArray().OfType<JsonObject>().Select(o => o["payload"])
+            .Where(p => ProtectRules.Text(p?["target"]) == "tag").ToArray();
+
+        Assert.Equal(3, tags.Length);
+        Assert.Equal("Immutable release tags", ProtectRules.Text(tags[0]!["name"]));
+        Assert.Equal(["refs/tags/v2"], tags[0]!["conditions"]!["ref_name"]!["exclude"]!.AsArray().Select(ProtectRules.Text).ToArray());
+        Assert.Equal(ProtectAssessment.AliasGuard, ProtectRules.Text(tags[1]!["name"]));
+        Assert.Equal(["refs/tags/v2"], tags[1]!["conditions"]!["ref_name"]!["include"]!.AsArray().Select(ProtectRules.Text).ToArray());
+        Assert.Equal("Release tag creation", ProtectRules.Text(tags[2]!["name"]));
+
+        // Simultaneous add (v3) and remove (v1): widen guard -> update immutability -> narrow guard.
+        snapshot["release_tags"] = new JsonObject { ["aliases"] = new JsonArray("v2", "v3"), ["has_exact"] = true };
+        var bothPolicy = ProtectAssessment.DerivePolicy(snapshot);
+        var bothAssessment = ProtectAssessment.Assess(snapshot, bothPolicy, true);
+        var (bothPlan, _, _) = ProtectPlanner.BuildPlan(snapshot, "snapshot.json", "S", bothPolicy, "policy.json", "P", bothAssessment, "assessment.json", "A", "preview.md", "recovery.md", true);
+        var bothTags = bothPlan["operations"]!.AsArray().OfType<JsonObject>().Select(o => o["payload"])
+            .Where(p => ProtectRules.Text(p?["target"]) == "tag").ToArray();
+
+        Assert.Equal(4, bothTags.Length);
+        Assert.Equal(ProtectAssessment.AliasGuard, ProtectRules.Text(bothTags[0]!["name"]));
+        Assert.Equal(["refs/tags/v1", "refs/tags/v2", "refs/tags/v3"], bothTags[0]!["conditions"]!["ref_name"]!["include"]!.AsArray().Select(ProtectRules.Text).ToArray());
+        Assert.Equal("Immutable release tags", ProtectRules.Text(bothTags[1]!["name"]));
+        Assert.Equal(ProtectAssessment.AliasGuard, ProtectRules.Text(bothTags[2]!["name"]));
+        Assert.Equal(["refs/tags/v2", "refs/tags/v3"], bothTags[2]!["conditions"]!["ref_name"]!["include"]!.AsArray().Select(ProtectRules.Text).ToArray());
+        Assert.Equal("Release tag creation", ProtectRules.Text(bothTags[3]!["name"]));
+    }
+
+    [Fact]
+    public void AliasGuard_ShouldRequireAdminBypassAndCheckInheritedBypassActors()
+    {
+        var snapshot = BuildSnapshot(true, 2);
+        snapshot["release_tags"] = new JsonObject { ["aliases"] = new JsonArray("v1"), ["has_exact"] = true };
+
+        // Inherited ruleset allowing only an Integration still blocks repository administrators.
+        var inheritedIntegrationOnly = BuildRuleset(901, "Org tag lock", "tag", ["refs/tags/v*"],
+            new JsonArray(new JsonObject { ["type"] = "update" }));
+        inheritedIntegrationOnly["bypass_actors"] = new JsonArray(new JsonObject { ["actor_id"] = 999, ["actor_type"] = "Integration", ["bypass_mode"] = "always" });
+        snapshot["inherited_rulesets"] = new JsonArray(inheritedIntegrationOnly);
+
+        var policy = ProtectAssessment.DerivePolicy(snapshot);
+        Assert.Contains("alias_updates_blocked", FindCodes(ProtectAssessment.Assess(snapshot, policy, true)));
+
+        // When the inherited ruleset also grants repository administrators always bypass, alias updates are not blocked.
+        inheritedIntegrationOnly["bypass_actors"]!.AsArray().Add(new JsonObject { ["actor_id"] = ProtectRules.RepositoryAdminRoleId, ["actor_type"] = "RepositoryRole", ["bypass_mode"] = "always" });
+        Assert.DoesNotContain("alias_updates_blocked", FindCodes(ProtectAssessment.Assess(snapshot, policy, true)));
+
+        // Non-admin bypass actor on AliasGuard must be rejected as unsafe_alias_guard.
+        snapshot["inherited_rulesets"] = new JsonArray();
+        var guard = policy["tag_rulesets"]!.AsArray().OfType<JsonObject>().First(r => ProtectRules.Text(r["name"]) == ProtectAssessment.AliasGuard);
+        guard["bypass_actors"] = new JsonArray(new JsonObject { ["actor_id"] = 123, ["actor_type"] = "Team", ["bypass_mode"] = "always" });
+        Assert.Contains("unsafe_alias_guard", FindCodes(ProtectAssessment.Assess(snapshot, policy, true)));
+    }
+
+    [Fact]
     public void ImmutableReleases_ShouldBindOwnerEnforcementAndBlockAmbiguousEvidence()
     {
         var snapshot = BuildSnapshot(true, 2);

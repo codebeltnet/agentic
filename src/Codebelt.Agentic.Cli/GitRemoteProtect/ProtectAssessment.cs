@@ -285,7 +285,7 @@ internal static class ProtectAssessment
                     || ProtectRules.Text(desired["enforcement"]) != "active"
                     || ReadStringArray(desired["exclude_refs"]).Length != 0
                     || !GetRuleTypes(desired["rules"] as JsonArray).SetEquals(["creation", "update", "deletion"])
-                    || (desired["bypass_actors"] as JsonArray ?? []).Count == 0)
+                    || !IsRepositoryAdminBypassOnly(desired["bypass_actors"] as JsonArray))
                 {
                     AddFinding(findings, "unsafe_alias_guard", "blocking", AliasGuard, "Restrict all mutations to authorized actors on observed literal floating aliases only.");
                 }
@@ -308,12 +308,13 @@ internal static class ProtectAssessment
             }
         }
 
-        // Repository exclusions cannot override another active no-bypass ruleset.
+        var guardBypass = NormalizeBypassKeys(guard?["bypass_actors"] as JsonArray);
+        // Repository exclusions cannot override another active ruleset that blocks the intended alias writers.
         foreach (var other in inheritedRulesets.Concat(existingRulesets.Where(r => !matchedRulesetIds.Contains(ProtectRules.Long(r["id"]) ?? -1))))
         {
             if (guarded.Length == 0 || ProtectRules.Text(other["target"]) != "tag"
                 || ProtectRules.Text(other["enforcement"]) != "active"
-                || (other["bypass_actors"] as JsonArray ?? []).Count != 0
+                || (guardBypass.Count > 0 && guardBypass.IsSubsetOf(NormalizeBypassKeys(other["bypass_actors"] as JsonArray)))
                 || !GetRuleTypes(other["rules"] as JsonArray).Overlaps(["creation", "update", "deletion"])) continue;
 
             var included = ReadStringArray(other["conditions"]?["ref_name"]?["include"]);
@@ -1588,6 +1589,15 @@ internal static class ProtectAssessment
 
     private static string[] ReadStringArray(JsonNode? node) =>
         (node as JsonArray ?? []).Select(ProtectRules.Text).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToArray();
+
+    private static bool IsRepositoryAdminBypassOnly(JsonArray? actors)
+    {
+        var items = (actors ?? []).OfType<JsonObject>().ToArray();
+        return items.Length > 0 && items.All(a =>
+            string.Equals(ProtectRules.Text(a["actor_type"]), "RepositoryRole", StringComparison.Ordinal)
+            && ProtectRules.Long(a["actor_id"]) == ProtectRules.RepositoryAdminRoleId
+            && string.Equals(ProtectRules.Text(a["bypass_mode"]), "always", StringComparison.Ordinal));
+    }
 
     private static HashSet<string> NormalizeBypassKeys(JsonArray? actors) =>
         (actors ?? []).OfType<JsonObject>()

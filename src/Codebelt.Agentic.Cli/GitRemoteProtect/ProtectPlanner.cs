@@ -68,11 +68,66 @@ internal static class ProtectPlanner
             AddRulesetOperationIfNeeded(fullName, "branch", desired, existingRulesets, driftItems, operations, ref stepNumber);
         }
 
-        // 2. Tag rulesets (immutable update/deletion FIRST, then creation, so immutability is active before creation rules).
-        var orderedTagRulesets = (policy["tag_rulesets"] as JsonArray ?? [])
-            .OfType<JsonObject>()
-            .OrderByDescending(r => ProtectRules.Text(r["name"]) == ProtectAssessment.AliasGuard)
-            .ThenByDescending(r => (r["rules"] as JsonArray ?? []).OfType<JsonObject>().Any(x => ProtectRules.Text(x["type"]) is "update" or "deletion"))
+        // 2. Tag rulesets:
+        //    - When newly exempting aliases from immutability, install/update AliasGuard BEFORE adding exclusions.
+        //    - When removing existing exclusions (aliases shrank), restore immutable coverage BEFORE narrowing AliasGuard.
+        //    - When both adding and removing exclusions on an existing guard, widen AliasGuard first, update immutability, then narrow AliasGuard.
+        var tagRulesets = (policy["tag_rulesets"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
+        var guardDesired = tagRulesets.FirstOrDefault(r => ProtectRules.Text(r["name"]) == ProtectAssessment.AliasGuard);
+        var guardExisting = FindExistingTagRuleset(guardDesired, existingRulesets, driftItems);
+
+        var hasNewlyExempted = false;
+        var hasRemovedExclusions = false;
+        foreach (var desired in tagRulesets.Where(r => ProtectRules.Text(r["name"]) != ProtectAssessment.AliasGuard
+            && (r["rules"] as JsonArray ?? []).OfType<JsonObject>().Any(x => ProtectRules.Text(x["type"]) is "update" or "deletion")))
+        {
+            var existing = FindExistingTagRuleset(desired, existingRulesets, driftItems);
+            if (existing is null)
+            {
+                if ((desired["exclude_refs"] as JsonArray ?? []).Count > 0)
+                {
+                    hasNewlyExempted = true;
+                }
+                continue;
+            }
+
+            var existingExclude = (existing["conditions"]?["ref_name"]?["exclude"] as JsonArray ?? [])
+                .Select(ProtectRules.Text).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToHashSet(StringComparer.Ordinal);
+            var desiredExclude = (desired["exclude_refs"] as JsonArray ?? [])
+                .Select(ProtectRules.Text).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToHashSet(StringComparer.Ordinal);
+            if (desiredExclude.Except(existingExclude, StringComparer.Ordinal).Any()) hasNewlyExempted = true;
+            if (existingExclude.Except(desiredExclude, StringComparer.Ordinal).Any()) hasRemovedExclusions = true;
+        }
+
+        var didWidenGuard = false;
+        if (hasRemovedExclusions && hasNewlyExempted && guardExisting is not null && guardDesired is not null)
+        {
+            var existingGuardInclude = (guardExisting["conditions"]?["ref_name"]?["include"] as JsonArray ?? [])
+                .Select(ProtectRules.Text).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToArray();
+            var desiredGuardInclude = (guardDesired["include_refs"] as JsonArray ?? [])
+                .Select(ProtectRules.Text).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToArray();
+            var widenedInclude = existingGuardInclude.Concat(desiredGuardInclude).Distinct(StringComparer.Ordinal).ToArray();
+            if (widenedInclude.Length > desiredGuardInclude.Length)
+            {
+                var widenedGuard = (JsonObject)guardDesired.DeepClone();
+                widenedGuard["include_refs"] = ProtectRules.StringArray(widenedInclude);
+                AddRulesetOperationIfNeeded(fullName, "tag", widenedGuard, existingRulesets, driftItems, operations, ref stepNumber);
+                didWidenGuard = true;
+            }
+        }
+
+        var immutableBeforeGuard = hasRemovedExclusions && (!hasNewlyExempted || didWidenGuard);
+        var orderedTagRulesets = tagRulesets
+            .OrderByDescending(r =>
+            {
+                var isGuard = ProtectRules.Text(r["name"]) == ProtectAssessment.AliasGuard;
+                var isImmutable = !isGuard && (r["rules"] as JsonArray ?? []).OfType<JsonObject>().Any(x => ProtectRules.Text(x["type"]) is "update" or "deletion");
+                if (immutableBeforeGuard)
+                {
+                    return isImmutable ? 2 : isGuard ? 1 : 0;
+                }
+                return isGuard ? 2 : isImmutable ? 1 : 0;
+            })
             .ToArray();
         foreach (var desired in orderedTagRulesets)
         {
@@ -233,6 +288,18 @@ internal static class ProtectPlanner
         }
 
         return sb.ToString().Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n') + "\n";
+    }
+
+    private static JsonObject? FindExistingTagRuleset(JsonObject? desired, JsonObject[] existingRulesets, JsonObject[] driftItems)
+    {
+        if (desired is null) return null;
+        var name = ProtectRules.Text(desired["name"]) ?? string.Empty;
+        var drift = driftItems.FirstOrDefault(d => ProtectRules.Text(d["domain"]) == "tag_ruleset"
+            && name.Equals(ProtectRules.Text(d["name"]), StringComparison.OrdinalIgnoreCase));
+        var existingId = ProtectRules.Long(drift?["existing_id"]);
+        return existingId is { } id
+            ? existingRulesets.FirstOrDefault(r => ProtectRules.Long(r["id"]) == id)
+            : null;
     }
 
     private static void AddRulesetOperationIfNeeded(
