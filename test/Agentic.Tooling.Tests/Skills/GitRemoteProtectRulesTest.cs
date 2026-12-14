@@ -1585,6 +1585,128 @@ public sealed class GitRemoteProtectRulesTest : Test
         Assert.Equal(["tag:v*"], (fallbackNuget["custom_branch_policies"] as JsonArray)!.OfType<JsonObject>().Select(r => $"{ProtectRules.Text(r["type"])}:{ProtectRules.Text(r["name"])}").ToArray());
     }
 
+    [Fact]
+    public void WorkflowInspector_ShouldFailClosedOnNestedOrConditionalShellControlFlowInTagGuards()
+    {
+        static string[] RefsForScript(string script, string envVar = "SOURCE_REF", string envExpr = "${{ github.ref }}") =>
+            [.. (ProtectWorkflowInspector.InspectFiles(
+                [(
+                    "prerelease.yml",
+                    $$$"""
+                    on:
+                      push:
+                        tags: ['v*-*']
+                      workflow_dispatch:
+                    jobs:
+                      preflight:
+                        runs-on: ubuntu-26.04
+                        steps:
+                          - env:
+                              {{{envVar}}}: {{{envExpr}}}
+                            run: |
+                    {{{string.Join('\n', script.ReplaceLineEndings("\n").Split('\n').Select(line => "          " + line))}}}
+                      publish_nuget:
+                        needs: [preflight]
+                        runs-on: ubuntu-26.04
+                        environment: nuget-org
+                        steps:
+                          - run: echo publish
+                    """)],
+                "main")["environments"]![0]!["required_refs"] as JsonArray)!
+                .OfType<JsonObject>()
+                .Select(r => $"{ProtectRules.Text(r["type"])}:{ProtectRules.Text(r["name"])}")
+                .Order(StringComparer.Ordinal)];
+
+        // Nested outer `if` allows branch dispatch when ENFORCE != true.
+        Assert.Equal(["branch:main", "tag:v*-*"], RefsForScript("""
+            if [[ "$ENFORCE" == true ]]; then
+              if [[ "$SOURCE_REF" != refs/tags/v*-* ]]; then
+                exit 1
+              fi
+            fi
+            """));
+
+        // `elif` branch only executes when the preceding `if` condition is false.
+        Assert.Equal(["branch:main", "tag:v*-*"], RefsForScript("""
+            if [[ "$ALLOW_BRANCH" == true ]]; then
+              echo "allowing branch"
+            elif [[ "$SOURCE_REF" != refs/tags/v*-* ]]; then
+              exit 1
+            fi
+            """));
+
+        // Nested `if` inside the guard body makes `exit 1` conditional.
+        Assert.Equal(["branch:main", "tag:v*-*"], RefsForScript("""
+            if [[ "$SOURCE_REF" != refs/tags/v*-* ]]; then
+              if [[ "$ENFORCE" == true ]]; then
+                exit 1
+              fi
+            fi
+            """));
+
+        // Guard inside `case`, loop, function, subshell, or `&&` list is not unconditional.
+        Assert.Equal(["branch:main", "tag:v*-*"], RefsForScript("""
+            case "$MODE" in
+              strict)
+                if [[ "$SOURCE_REF" != refs/tags/v*-* ]]; then
+                  exit 1
+                fi
+                ;;
+            esac
+            """));
+        Assert.Equal(["branch:main", "tag:v*-*"], RefsForScript("""
+            for item in $ITEMS; do
+              if [[ "$SOURCE_REF" != refs/tags/v*-* ]]; then
+                exit 1
+              fi
+            done
+            """));
+        Assert.Equal(["branch:main", "tag:v*-*"], RefsForScript("""
+            check_ref() {
+              if [[ "$SOURCE_REF" != refs/tags/v*-* ]]; then
+                exit 1
+              fi
+            }
+            """));
+        Assert.Equal(["branch:main", "tag:v*-*"], RefsForScript("""
+            [[ "$ENFORCE" == true ]] &&
+            if [[ "$SOURCE_REF" != refs/tags/v*-* ]]; then
+              exit 1
+            fi
+            """));
+        Assert.Equal(["branch:main", "tag:v*-*"], RefsForScript("""
+            if [[ "$ALLOW_BRANCH" == true ]]; then
+              exit 0
+            fi
+            if [[ "$SOURCE_REF" != refs/tags/v*-* ]]; then
+              exit 1
+            fi
+            """));
+
+        // PowerShell nested `if` and `try/catch` fail closed, while top-level unconditional PowerShell `if` succeeds.
+        Assert.Equal(["branch:main", "tag:v*-*"], RefsForScript("""
+            if ($env:ENFORCE -eq 'true') {
+              if ($env:SOURCE_REF_TYPE -ne 'tag') {
+                throw "blocked"
+              }
+            }
+            """, "SOURCE_REF_TYPE", "${{ github.ref_type }}"));
+        Assert.Equal(["branch:main", "tag:v*-*"], RefsForScript("""
+            try {
+              if ($env:SOURCE_REF_TYPE -ne 'tag') {
+                throw "blocked"
+              }
+            } catch {
+              Write-Warning $_
+            }
+            """, "SOURCE_REF_TYPE", "${{ github.ref_type }}"));
+        Assert.Equal(["tag:v*-*"], RefsForScript("""
+            if ($env:SOURCE_REF_TYPE -ne 'tag') {
+              throw "blocked"
+            }
+            """, "SOURCE_REF_TYPE", "${{ github.ref_type }}"));
+    }
+
     private static JsonObject BuildRuleset(long id, string name, string target, string[] include, JsonArray rules) => new()
     {
         ["id"] = id,
