@@ -46,6 +46,22 @@ internal static class ProtectPlanner
         var operations = new JsonArray();
         var stepNumber = 1;
 
+        if (driftItems.FirstOrDefault(d => ProtectRules.Text(d["domain"]) == "immutable_releases"
+            && ProtectRules.Text(d["status"]) == "drifted") is { } releaseDrift)
+        {
+            var enable = ProtectRules.Flag(policy["immutable_releases"]);
+            operations.Add(new JsonObject
+            {
+                ["step"] = stepNumber++,
+                ["kind"] = "update_immutable_releases",
+                ["resource"] = "Immutable releases",
+                ["method"] = enable ? "PUT" : "DELETE",
+                ["endpoint"] = $"repos/{fullName}/immutable-releases",
+                ["summary"] = enable ? "Enable immutable releases for future publications" : "Security weakening: disable immutable releases for future publications",
+                ["changes"] = releaseDrift["changes"]?.DeepClone(),
+            });
+        }
+
         // 1. Branch rulesets.
         foreach (var desired in (policy["branch_rulesets"] as JsonArray ?? []).OfType<JsonObject>())
         {
@@ -55,7 +71,8 @@ internal static class ProtectPlanner
         // 2. Tag rulesets (immutable update/deletion FIRST, then creation, so immutability is active before creation rules).
         var orderedTagRulesets = (policy["tag_rulesets"] as JsonArray ?? [])
             .OfType<JsonObject>()
-            .OrderByDescending(r => (r["rules"] as JsonArray ?? []).OfType<JsonObject>().Any(x => ProtectRules.Text(x["type"]) is "update" or "deletion"))
+            .OrderByDescending(r => ProtectRules.Text(r["name"]) == ProtectAssessment.AliasGuard)
+            .ThenByDescending(r => (r["rules"] as JsonArray ?? []).OfType<JsonObject>().Any(x => ProtectRules.Text(x["type"]) is "update" or "deletion"))
             .ToArray();
         foreach (var desired in orderedTagRulesets)
         {
@@ -147,6 +164,9 @@ internal static class ProtectPlanner
         sb.AppendLine("## Captured baseline restore commands");
         sb.AppendLine();
 
+        sb.AppendLine($"Immutable releases before apply: `{snapshot["immutable_releases"]?.ToJsonString() ?? "unknown"}`.");
+        sb.AppendLine($"Alias evidence: `{snapshot["release_tags"]?.ToJsonString() ?? "unknown"}`.");
+        sb.AppendLine("Rediscover and approve any reversal separately. Preserve owner enforcement and published releases. Restore broad protection before removing alias restrictions.");
         var wfPerms = snapshot["actions_workflow_permissions"] as JsonObject;
         if (wfPerms is not null)
         {

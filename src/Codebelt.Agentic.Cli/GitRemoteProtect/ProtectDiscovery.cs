@@ -101,6 +101,8 @@ internal sealed class ProtectDiscovery(ProtectGitHubClient client, Action<string
             }
         }
 
+        var immutableTask = BoundedAsync(() => client.TryGetJsonAsync($"repos/{fullName}/immutable-releases"));
+        var tagsTask = BoundedAsync(() => client.TryGetPagesAsync($"repos/{fullName}/tags?per_page=100"));
         var rulesetsTask = DiscoverRulesetsAsync(fullName, RecordIssue, BoundedAsync);
         var branchRulesTask = BoundedAsync(() => DiscoverEffectiveBranchRulesAsync(fullName, defaultBranch, RecordIssue));
         var legacyTask = BoundedAsync(() => DiscoverLegacyBranchProtectionAsync(fullName, defaultBranch, RecordIssue));
@@ -112,7 +114,7 @@ internal sealed class ProtectDiscovery(ProtectGitHubClient client, Action<string
             ? Task.FromResult(ProtectWorkflowInspector.InspectDirectory(repoRoot, defaultBranch))
             : DiscoverRemoteWorkflowsAsync(fullName, defaultBranch, BoundedAsync);
 
-        await Task.WhenAll(rulesetsTask, branchRulesTask, legacyTask, environmentsTask, actionsTask, collaboratorsTask, observedChecksTask, workflowsTask);
+        await Task.WhenAll(immutableTask, tagsTask, rulesetsTask, branchRulesTask, legacyTask, environmentsTask, actionsTask, collaboratorsTask, observedChecksTask, workflowsTask);
 
         var (repoRulesets, inheritedRulesets) = await rulesetsTask;
         var effectiveDefaultBranchRules = await branchRulesTask;
@@ -122,6 +124,35 @@ internal sealed class ProtectDiscovery(ProtectGitHubClient client, Action<string
         var collaborators = await collaboratorsTask;
         var observedChecks = await observedChecksTask;
         var workflowEvidence = await workflowsTask;
+        var immutable = await immutableTask;
+        var tags = await tagsTask;
+        if (!immutable.Succeeded)
+        {
+            RecordIssue($"immutable-releases: HTTP {immutable.HttpStatus} (state unknown)");
+        }
+
+        if (!tags.Succeeded)
+        {
+            RecordIssue($"tags: HTTP {tags.HttpStatus} (alias inventory unavailable)");
+        }
+
+        var versions = (tags.Value ?? []).Select(t => ProtectRules.Text(t["name"]) ?? string.Empty).ToArray();
+        var aliases = versions.Where(ProtectRules.IsAlias).Order(StringComparer.Ordinal).ToArray();
+        if (aliases.Length > 0)
+        {
+            // A short tag attached to a release (including a draft) is never safe to float.
+            var releases = await client.TryGetPagesAsync($"repos/{fullName}/releases?per_page=100");
+            if (!releases.Succeeded || releases.Value!.Any(r => string.IsNullOrEmpty(ProtectRules.Text(r["tag_name"]))))
+            {
+                RecordIssue("tags: cannot verify whether floating tags are attached to GitHub Releases");
+                aliases = [];
+            }
+            else
+            {
+                aliases = aliases.Except(releases.Value!.Select(r => ProtectRules.Text(r["tag_name"])!), StringComparer.Ordinal).ToArray();
+            }
+        }
+
         foreach (var issue in issues.Order(StringComparer.Ordinal))
         {
             accessIssues.Add(issue);
@@ -132,6 +163,12 @@ internal sealed class ProtectDiscovery(ProtectGitHubClient client, Action<string
             ["schema"] = ProtectRules.SnapshotSchema,
             ["discovered_at_utc"] = DateTimeOffset.UtcNow.ToString("O"),
             ["repository"] = repoSummary,
+            ["immutable_releases"] = immutable.Value as JsonObject,
+            ["release_tags"] = new JsonObject
+            {
+                ["aliases"] = ProtectRules.StringArray(aliases),
+                ["has_exact"] = versions.Any(ProtectRules.IsExactVersion),
+            },
             ["viewer"] = viewer,
             ["collaborators"] = collaborators,
             ["rulesets"] = repoRulesets,

@@ -58,6 +58,12 @@ internal static class ProtectRules
 
     public static bool Flag(JsonNode? node) => node is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
 
+    public static bool IsAlias(string name) =>
+        System.Text.RegularExpressions.Regex.IsMatch(name, @"\Av(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?\z");
+
+    public static bool IsExactVersion(string name) =>
+        System.Text.RegularExpressions.Regex.IsMatch(name, @"\Av[0-9]+\.[0-9]+\.[0-9]+([-+].+)?\z");
+
     public static bool? OptionalFlag(JsonNode? node) => node is JsonValue value && value.TryGetValue<bool>(out var flag) ? flag : null;
 
     public static long? Long(JsonNode? node) =>
@@ -134,6 +140,8 @@ internal static class ProtectRules
             ["legacy_branch_protection"] = Canonicalize(snapshot["legacy_branch_protection"]),
             ["environments"] = NormalizeEnvironments(snapshot["environments"] as JsonArray),
             ["actions_permissions"] = Canonicalize(snapshot["actions_permissions"]),
+            ["immutable_releases"] = Canonicalize(snapshot["immutable_releases"]),
+            ["release_tags"] = Canonicalize(snapshot["release_tags"]),
             ["actions_workflow_permissions"] = Canonicalize(snapshot["actions_workflow_permissions"]),
             ["access_issues"] = NormalizeStrings(snapshot["access_issues"] as JsonArray),
         };
@@ -155,6 +163,8 @@ internal static class ProtectRules
         CompareSection("legacy_branch_protection", Canonicalize(approved["legacy_branch_protection"]), Canonicalize(current["legacy_branch_protection"]));
         CompareSection("environments", NormalizeEnvironments(approved["environments"] as JsonArray), NormalizeEnvironments(current["environments"] as JsonArray));
         CompareSection("actions_permissions", Canonicalize(approved["actions_permissions"]), Canonicalize(current["actions_permissions"]));
+        CompareSection("immutable_releases", Canonicalize(approved["immutable_releases"]), Canonicalize(current["immutable_releases"]));
+        CompareSection("release_tags", Canonicalize(approved["release_tags"]), Canonicalize(current["release_tags"]));
         CompareSection("actions_workflow_permissions", Canonicalize(approved["actions_workflow_permissions"]), Canonicalize(current["actions_workflow_permissions"]));
         CompareSection("access_issues", NormalizeStrings(approved["access_issues"] as JsonArray), NormalizeStrings(current["access_issues"] as JsonArray));
 

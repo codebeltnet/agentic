@@ -80,6 +80,13 @@ internal static class ProtectAssessment
             .Select(t => NormalizeTagRef(t!))
             .Distinct(StringComparer.Ordinal)
             .ToArray();
+        var aliases = ReadStringArray(snapshot["release_tags"]?["aliases"])
+            .Where(ProtectRules.IsAlias).Select(NormalizeTagRef).Distinct(StringComparer.Ordinal).ToArray();
+        if (aliases.Length > 0 || ProtectRules.Flag(snapshot["release_tags"]?["has_exact"]))
+        {
+            workflowTagPatterns = MergeRefs(workflowTagPatterns, ["refs/tags/v*"]);
+        }
+
         var existingTagRulesets = existingRulesets.Where(r => ProtectRules.Text(r["target"]) == "tag").ToArray();
         var tagPatterns = workflowTagPatterns.Length == 0 && existingTagRulesets.Length > 0
             ? ["refs/tags/v*"]
@@ -103,7 +110,7 @@ internal static class ProtectAssessment
                 ["name"] = ProtectRules.Text(existingImmutable?["name"]) ?? "Immutable release tags",
                 ["enforcement"] = "active",
                 ["include_refs"] = ProtectRules.StringArray(immutableRefs),
-                ["exclude_refs"] = new JsonArray(),
+                ["exclude_refs"] = ProtectRules.StringArray(aliases),
                 ["bypass_actors"] = new JsonArray(),
                 ["rules"] = new JsonArray(
                     new JsonObject { ["type"] = "update" },
@@ -127,6 +134,28 @@ internal static class ProtectAssessment
                 ["exclude_refs"] = new JsonArray(),
                 ["bypass_actors"] = creationBypass,
                 ["rules"] = new JsonArray(new JsonObject { ["type"] = "creation" }),
+            });
+        }
+
+        if (aliases.Length > 0)
+        {
+            // Literal names only. A GitHub fnmatch star after a digit would also match patch and prerelease tags.
+            tagRulesets.Insert(0, new JsonObject
+            {
+                ["name"] = AliasGuard,
+                ["enforcement"] = "active",
+                ["include_refs"] = ProtectRules.StringArray(aliases),
+                ["exclude_refs"] = new JsonArray(),
+                ["bypass_actors"] = new JsonArray(new JsonObject
+                {
+                    ["actor_id"] = ProtectRules.RepositoryAdminRoleId,
+                    ["actor_type"] = "RepositoryRole",
+                    ["bypass_mode"] = "always",
+                }),
+                ["rules"] = new JsonArray(
+                    new JsonObject { ["type"] = "creation" },
+                    new JsonObject { ["type"] = "update" },
+                    new JsonObject { ["type"] = "deletion" }),
             });
         }
 
@@ -155,6 +184,7 @@ internal static class ProtectAssessment
         {
             ["schema"] = ProtectRules.PolicySchema,
             ["derived"] = true,
+            ["immutable_releases"] = true,
             ["branch_rulesets"] = branchRulesets,
             ["tag_rulesets"] = tagRulesets,
             ["environments"] = policyEnvironments,
@@ -195,6 +225,8 @@ internal static class ProtectAssessment
             .Select(r => $"ruleset/{ProtectRules.Long(r["id"])} ({ProtectRules.Text(r["name"])}): repository ruleset details unavailable");
         var criticalReadIssues = accessIssues
             .Where(i => i!.StartsWith("rulesets:", StringComparison.Ordinal)
+                || i.StartsWith("tags:", StringComparison.Ordinal)
+                || i.StartsWith("immutable-releases:", StringComparison.Ordinal)
                 || i.StartsWith("environments:", StringComparison.Ordinal)
                 || i.StartsWith("actions/permissions/workflow:", StringComparison.Ordinal))
             .Concat(unreadableRepositoryRulesets)
@@ -245,7 +277,52 @@ internal static class ProtectAssessment
             AssessRuleset(desired, "tag", repo, defaultBranch, existingRulesets, inheritedRulesets,
                 workflowPrCheckNames, observedCheckNames, hasWorkflowFiles, pushCapableCount,
                 allowWeaken, matchedRulesetIds, driftItems, findings);
-            ValidateTagSeparationRules(desired, hasReleaseTagWorkflows, findings);
+            if (ProtectRules.Text(desired["name"]) == AliasGuard)
+            {
+                var known = ReadStringArray(snapshot["release_tags"]?["aliases"]).Where(ProtectRules.IsAlias).Select(NormalizeTagRef);
+                var refs = ReadStringArray(desired["include_refs"]);
+                if (refs.Length == 0 || refs.Except(known, StringComparer.Ordinal).Any()
+                    || ProtectRules.Text(desired["enforcement"]) != "active"
+                    || ReadStringArray(desired["exclude_refs"]).Length != 0
+                    || !GetRuleTypes(desired["rules"] as JsonArray).SetEquals(["creation", "update", "deletion"])
+                    || (desired["bypass_actors"] as JsonArray ?? []).Count == 0)
+                {
+                    AddFinding(findings, "unsafe_alias_guard", "blocking", AliasGuard, "Restrict all mutations to authorized actors on observed literal floating aliases only.");
+                }
+            }
+            else
+            {
+                ValidateTagSeparationRules(desired, hasReleaseTagWorkflows, findings);
+            }
+        }
+
+        var guard = desiredTagRulesets.FirstOrDefault(r => ProtectRules.Text(r["name"]) == AliasGuard);
+        var guarded = ReadStringArray(guard?["include_refs"]);
+        var observed = ReadStringArray(snapshot["release_tags"]?["aliases"]).Where(ProtectRules.IsAlias).Select(NormalizeTagRef);
+        foreach (var desired in desiredTagRulesets.Where(r => GetRuleTypes(r["rules"] as JsonArray).Overlaps(["update", "deletion"])))
+        {
+            var exclusions = ReadStringArray(desired["exclude_refs"]);
+            if (observed.Any(alias => RefCovered(alias, exclusions) && !guarded.Contains(alias, StringComparer.Ordinal)))
+            {
+                AddFinding(findings, "unguarded_alias", "blocking", AliasGuard, "Install the alias restrictions before exempting floating tags from immutability.");
+            }
+        }
+
+        // Repository exclusions cannot override another active no-bypass ruleset.
+        foreach (var other in inheritedRulesets.Concat(existingRulesets.Where(r => !matchedRulesetIds.Contains(ProtectRules.Long(r["id"]) ?? -1))))
+        {
+            if (guarded.Length == 0 || ProtectRules.Text(other["target"]) != "tag"
+                || ProtectRules.Text(other["enforcement"]) != "active"
+                || (other["bypass_actors"] as JsonArray ?? []).Count != 0
+                || !GetRuleTypes(other["rules"] as JsonArray).Overlaps(["creation", "update", "deletion"])) continue;
+
+            var included = ReadStringArray(other["conditions"]?["ref_name"]?["include"]);
+            var excluded = ReadStringArray(other["conditions"]?["ref_name"]?["exclude"]);
+            if (guarded.Any(alias => (included.Contains("~ALL") || RefCovered(alias, included)) && !RefCovered(alias, excluded)))
+            {
+                AddFinding(findings, "alias_updates_blocked", "blocking", AliasGuard,
+                    $"Ruleset '{ProtectRules.Text(other["name"])}' still restricts floating aliases. Resolve with its owner before migration.");
+            }
         }
 
         // Also warn if any unmatched existing tag ruleset combines creation + update/deletion with bypass actors!
@@ -275,6 +352,12 @@ internal static class ProtectAssessment
         if (policy["actions_workflow_permissions"] is JsonObject desiredWorkflowPerms)
         {
             AssessWorkflowPermissions(desiredWorkflowPerms, existingWorkflowPerms, allowWeaken, driftItems, findings);
+        }
+
+        if (policy.ContainsKey("immutable_releases"))
+        {
+            AssessImmutableReleases(snapshot["immutable_releases"] as JsonObject,
+                ProtectRules.OptionalFlag(policy["immutable_releases"]), allowWeaken, driftItems, findings);
         }
 
         // 5. Inventory preserved unrelated configuration.
@@ -476,6 +559,40 @@ internal static class ProtectAssessment
                 : string.Join("; ", changes),
         });
     }
+
+    private static void AssessImmutableReleases(JsonObject? evidence, bool? desired, bool allowWeaken, JsonArray drift, JsonArray findings)
+    {
+        const string domain = "immutable_releases";
+        if (ProtectRules.OptionalFlag(evidence?["enabled"]) is not bool enabled
+            || ProtectRules.OptionalFlag(evidence?["enforced_by_owner"]) is not bool enforced
+            || (enforced && !enabled) || desired is null)
+        {
+            AddFinding(findings, "immutable_releases_unknown", "blocking", domain,
+                "Require explicit enabled and enforced_by_owner evidence and a boolean policy. A masked 404 cannot establish disabled state.");
+            return;
+        }
+
+        var changed = enabled != desired;
+        var weakening = changed && enabled;
+        if (weakening)
+        {
+            AddFinding(findings, "weakening_detected", allowWeaken && !enforced ? "warning" : "blocking", domain,
+                enforced ? "Owner enforcement cannot be overridden." : "Disabling immutable releases weakens protection for future releases.");
+        }
+
+        var detail = $"Immutable releases enabled={enabled}, enforced_by_owner={enforced}, requested={desired}";
+        drift.Add(new JsonObject
+        {
+            ["domain"] = domain,
+            ["name"] = "Immutable releases",
+            ["status"] = !changed ? "compliant" : weakening && (!allowWeaken || enforced) ? "weaker_proposed" : "drifted",
+            ["changes"] = changed ? new JsonArray(detail) : new JsonArray(),
+            ["weakenings"] = weakening ? new JsonArray(detail) : new JsonArray(),
+            ["details"] = detail,
+        });
+    }
+
+    internal const string AliasGuard = "Authorized floating version aliases";
 
     private static void ValidateTagSeparationRules(JsonObject desiredTagRuleset, bool hasReleaseTagWorkflows, JsonArray findings)
     {

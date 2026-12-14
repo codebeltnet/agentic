@@ -720,6 +720,8 @@ internal sealed class ProtectCommands(ProtectGitHubClient client, Action<string>
         ["legacy_branch_protection"] = snapshot["legacy_branch_protection"]?.DeepClone(),
         ["environments"] = snapshot["environments"]?.DeepClone(),
         ["actions_permissions"] = snapshot["actions_permissions"]?.DeepClone(),
+        ["immutable_releases"] = snapshot["immutable_releases"]?.DeepClone(),
+        ["release_tags"] = snapshot["release_tags"]?.DeepClone(),
         ["actions_workflow_permissions"] = snapshot["actions_workflow_permissions"]?.DeepClone(),
         ["access_issues"] = snapshot["access_issues"]?.DeepClone(),
     };
