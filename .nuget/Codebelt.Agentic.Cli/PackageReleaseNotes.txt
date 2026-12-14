@@ -1,3 +1,13 @@
+Version: 0.16.0
+Availability: .NET 10
+
+# New Features
+- ADDED git-remote-protect capability to discover, assess, plan, apply under explicit approval, verify, and export GitHub repository protection settings including branch and tag rulesets, immutable releases, floating version aliases, deployment environments, and Actions permissions
+- ADDED validate-workflows capability to enforce Codebelt caller workflow naming conventions while preserving third-party contracts and documented legacy published camelCase inputs on shared codebeltnet/* actions and reusable workflows
+
+# Bug Fixes
+- FIXED git-remote-protect workflow inspection and policy derivation so tag-guarded workflow_dispatch triggers retain tag-only deployment access for nuget-org, redundant tag patterns such as v*-* are pruned when v* covers them, and unreferenced legacy environments such as Production are preserved untouched
+
 Version: 0.15.0
 Availability: .NET 10
 
