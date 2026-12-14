@@ -7,10 +7,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   publish:
-    name: publish-web-app
-    runs-on: ubuntu-24.04
+    name: Publish web application
+    runs-on: ubuntu-26.04
     steps:
       - name: Checkout
         uses: codebeltnet/git-checkout@v1
@@ -22,23 +26,23 @@ jobs:
         run: dotnet publish {ProjectDirectory}/{ProjectName}.csproj --configuration Release --output artifacts/publish --self-contained false
 
       - name: Upload Publish Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: publish-Release
           path: artifacts/publish
           if-no-files-found: error
           include-hidden-files: true
 
-  docker-build:
-    name: build-web-app-image
+  docker_build:
+    name: Build web application and asset images
     needs: [publish]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Checkout
         uses: codebeltnet/git-checkout@v1
 
       - name: Download Publish Artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: publish-Release
           path: artifacts/publish
@@ -50,14 +54,14 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: {ProjectDirectory}/Dockerfile
+          file: '{ProjectDirectory}/Dockerfile'
           push: false
-          tags: {WebImageName}:ci-${{ github.run_id }}
+          tags: '{WebImageName}:ci-${{ github.run_id }}'
 
       - name: Build Asset Image
         uses: docker/build-push-action@v6
         with:
-          context: ./{ProjectDirectory}
-          file: {ProjectDirectory}/Assets.Dockerfile
+          context: './{ProjectDirectory}'
+          file: '{ProjectDirectory}/Assets.Dockerfile'
           push: false
-          tags: {AssetImageName}:ci-${{ github.run_id }}
+          tags: '{AssetImageName}:ci-${{ github.run_id }}'

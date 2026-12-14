@@ -1,0 +1,57 @@
+name: Shared Verification
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: call-build
+    strategy:
+      matrix:
+        configuration: [Debug, Release]
+    uses: codebeltnet/jobs-dotnet-build/.github/workflows/default.yml@v3
+    with:
+      projects: src/**/*.csproj
+      configuration: ${{ matrix.configuration }}
+      runs-on: ubuntu-26.04
+      upload-build-artifact-name: build-${{ matrix.configuration }}
+
+  test:
+    name: call-test
+    needs: [build]
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [Debug, Release]
+    uses: codebeltnet/jobs-dotnet-test/.github/workflows/default.yml@v3
+    with:
+      runs-on: ubuntu-26.04
+      projects: test/**/*.csproj
+      configuration: ${{ matrix.configuration }}
+      verbosity-level: normal
+      restore: true
+      build: true
+      download-pattern: build-${{ matrix.configuration }}
+
+  verification_quality_gate:
+    if: ${{ always() }}
+    name: Verification quality gate
+    needs: [build, test]
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Evaluate verification results
+        shell: bash
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          if [[ "$BUILD_RESULT" != "success" ]]; then
+            echo "::error::build finished with '$BUILD_RESULT'."
+            exit 1
+          fi
+          if [[ "$TEST_RESULT" != "success" ]]; then
+            echo "::error::test finished with '$TEST_RESULT'."
+            exit 1
+          fi
