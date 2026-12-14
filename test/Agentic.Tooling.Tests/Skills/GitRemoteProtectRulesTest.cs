@@ -1707,6 +1707,74 @@ public sealed class GitRemoteProtectRulesTest : Test
             """, "SOURCE_REF_TYPE", "${{ github.ref_type }}"));
     }
 
+    [Fact]
+    public void WorkflowInspector_ShouldTokenizeBashHereStringsWithoutHanging()
+    {
+        static string[] RefsForScript(string script) =>
+            [.. (ProtectWorkflowInspector.InspectFiles(
+                [(
+                    "prerelease.yml",
+                    $$$"""
+                    on:
+                      push:
+                        tags: ['v*-*']
+                      workflow_dispatch:
+                    jobs:
+                      preflight:
+                        runs-on: ubuntu-26.04
+                        steps:
+                          - env:
+                              SOURCE_REF: ${{ github.ref }}
+                            run: |
+                    {{{string.Join('\n', script.ReplaceLineEndings("\n").Split('\n').Select(line => "          " + line))}}}
+                      publish_nuget:
+                        needs: [preflight]
+                        runs-on: ubuntu-26.04
+                        environment: nuget-org
+                        steps:
+                          - run: echo publish
+                    """)],
+                "main")["environments"]![0]!["required_refs"] as JsonArray)!
+                .OfType<JsonObject>()
+                .Select(r => $"{ProtectRules.Text(r["type"])}:{ProtectRules.Text(r["name"])}")
+                .Order(StringComparer.Ordinal)];
+
+        // Spaced here-string in a script that also calls `exit 1` (like release.yml's draft job).
+        Assert.Equal(["branch:main", "tag:v*-*"], RefsForScript("""
+            if grep -Fxq "$file" <<< "$assets"; then
+              echo "present"
+            else
+              echo "missing" >&2
+              exit 1
+            fi
+            """));
+
+        // Here-strings before and inside an unconditional tag guard still resolve the guard.
+        Assert.Equal(["tag:v*-*"], RefsForScript("""
+            grep -Fxq "$file" <<< "$assets"
+            cat<<<"preflight"
+            if [[ "$SOURCE_REF" != refs/tags/v*-* ]]; then
+              cat <<<"branch not allowed" >&2
+              exit 1
+            fi
+            """));
+
+        // Trailing here-string operator at EOF does not loop or prevent non-guard inspection.
+        Assert.Equal(["branch:main", "tag:v*-*"], RefsForScript("""
+            if false; then
+              exit 1
+            fi
+            cat <<<
+            """));
+
+        // Inspecting this repository's own workflows (including release.yml with `<<<` and `exit 1`) must succeed.
+        var repoEvidence = ProtectWorkflowInspector.InspectDirectory(SkillScript.RepositoryRoot, "main");
+        Assert.Empty((repoEvidence["parse_errors"] as JsonArray)!);
+        Assert.Contains(
+            (repoEvidence["workflows"] as JsonArray)!.OfType<JsonObject>(),
+            w => ProtectRules.Text(w["file"]) == "release.yml");
+    }
+
     private static JsonObject BuildRuleset(long id, string name, string target, string[] include, JsonArray rules) => new()
     {
         ["id"] = id,

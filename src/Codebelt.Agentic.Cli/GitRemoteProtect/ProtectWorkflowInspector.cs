@@ -1734,7 +1734,15 @@ internal static partial class ProtectWorkflowInspector
                 continue;
             }
 
-            if (c == '<' && i + 1 < source.Length && source[i + 1] == '<' && (i + 2 >= source.Length || source[i + 2] != '<'))
+            if (c == '<' && i + 2 < source.Length && source[i + 1] == '<' && source[i + 2] == '<')
+            {
+                tokens.Add(new ScriptToken(ScriptTokenKind.HereString, i, i + 3, "<<<"));
+                i += 3;
+                canStartComment = false;
+                continue;
+            }
+
+            if (c == '<' && i + 1 < source.Length && source[i + 1] == '<')
             {
                 var start = i;
                 if (!TryParseHeredocHeader(source, ref i, out var delimiter, out var stripTabs))
@@ -1943,6 +1951,11 @@ internal static partial class ProtectWorkflowInspector
                 }
 
                 i++;
+            }
+
+            if (i == wordStart)
+            {
+                return null;
             }
 
             tokens.Add(new ScriptToken(ScriptTokenKind.Word, wordStart, i, source[wordStart..i]));
@@ -2178,6 +2191,7 @@ internal static partial class ProtectWorkflowInspector
         Pipe,
         Background,
         Heredoc,
+        HereString,
     }
 
     private enum BlockStopMode
