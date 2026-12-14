@@ -154,6 +154,7 @@ public sealed class GitRemoteProtectGovernanceTest : Test
                 }),
             ["tag_rulesets"] = new JsonArray(),
             ["environments"] = new JsonArray(),
+            ["immutable_releases"] = new JsonObject { ["enabled"] = true, ["enforced_by_owner"] = false },
             ["actions_workflow_permissions"] = new JsonObject { ["default_workflow_permissions"] = "read", ["can_approve_pull_request_reviews"] = false },
         };
         File.WriteAllText(policyPath, badPolicy.ToJsonString());

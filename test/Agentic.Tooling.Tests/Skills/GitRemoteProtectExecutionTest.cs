@@ -16,6 +16,25 @@ public sealed class GitRemoteProtectExecutionTest : Test
     }
 
     [Fact]
+    public async Task ActionRepository_ShouldMigrateOnlyOrdinaryAliasesAndVerifyRerun()
+    {
+        var state = GitRemoteProtectFixture.CreateCompliantXunitStyleState();
+        state["tags"] = new JsonArray(new[] { "v3", "v3.1", "v3.1.0", "v4.0.0-preview.1", "v2" }
+            .Select(t => new JsonObject { ["name"] = t }).ToArray());
+        state["releases"] = new JsonArray(new JsonObject { ["tag_name"] = "v2" });
+        using var f = await GitRemoteProtectFixture.CreateAsync(state);
+        var work = Path.Combine(f.Root, "alias-run");
+        var plan = await f.RunAsync("plan", "--output-directory", work, "--allow-weaken");
+        Assert.True(plan.Code == 0, plan.Stdout + plan.Stderr);
+        var apply = await f.RunAsync("apply", "--plan-file", Path.Combine(work, "plan.json"), "--approval-id", ProtectRules.Text(plan.Json["approval_id"])!);
+        Assert.True(apply.Code == 0 && ProtectRules.Flag(apply.Json["verified"]), apply.Stdout + apply.Stderr);
+        var immutable = f.GitHubState["rulesets"]!.AsArray().OfType<JsonObject>().Single(r => ProtectRules.Text(r["name"]) == "Immutable release tags");
+        Assert.Equal(["refs/tags/v3", "refs/tags/v3.1"], immutable["conditions"]!["ref_name"]!["exclude"]!.AsArray().Select(ProtectRules.Text).ToArray());
+        var rerun = await f.RunAsync("plan", "--output-directory", Path.Combine(f.Root, "rerun"));
+        Assert.True(rerun.Code == 0 && ProtectRules.Int(rerun.Json["mutation_count"]) == 0, rerun.Stdout + rerun.Stderr);
+    }
+
+    [Fact]
     public async Task CompliantRepository_ShouldReportZeroDriftPerformZeroWritesAndPassVerify()
     {
         using var f = await GitRemoteProtectFixture.CreateAsync(GitRemoteProtectFixture.CreateCompliantXunitStyleState());
@@ -43,7 +62,9 @@ public sealed class GitRemoteProtectExecutionTest : Test
     [Fact]
     public async Task DriftedRepository_ShouldRemediateIdempotentlyAndPreserveUnrelatedSettings()
     {
-        using var f = await GitRemoteProtectFixture.CreateAsync(GitRemoteProtectFixture.CreateDriftedCuemonStyleState());
+        var state = GitRemoteProtectFixture.CreateDriftedCuemonStyleState();
+        state["immutable_releases"] = new JsonObject { ["enabled"] = false, ["enforced_by_owner"] = false };
+        using var f = await GitRemoteProtectFixture.CreateAsync(state);
         var work1 = Path.Combine(f.Root, "drift-run-1");
 
         var assess = await f.RunAsync("assess", "--output-directory", work1);
@@ -64,6 +85,7 @@ public sealed class GitRemoteProtectExecutionTest : Test
         Assert.True(plan.Code == 0, plan.Stdout + plan.Stderr);
         Assert.True(ProtectRules.Int(plan.Json["mutation_count"]) >= 6);
         var preview = File.ReadAllText(Path.Combine(work1, "preview.md"));
+        Assert.Contains("/immutable-releases", preview, StringComparison.Ordinal);
         Assert.Contains("copilot", preview, StringComparison.Ordinal);
         Assert.Contains("unrelated-docs-lock", preview, StringComparison.Ordinal);
         Assert.Contains("## Policy deviations requiring explicit approval", preview, StringComparison.Ordinal);

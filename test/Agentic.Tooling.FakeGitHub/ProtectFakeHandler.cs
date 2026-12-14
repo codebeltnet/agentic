@@ -340,6 +340,29 @@ internal static class ProtectFakeHandler
             return existing.ToJsonString();
         }
 
+        if (endpoint.StartsWith($"{repoPrefix}/releases?", StringComparison.OrdinalIgnoreCase))
+        {
+            return (state["releases"] ?? new JsonArray()).ToJsonString();
+        }
+
+        if (endpoint.StartsWith($"{repoPrefix}/tags?", StringComparison.OrdinalIgnoreCase))
+        {
+            return (state["tags"] ?? new JsonArray()).ToJsonString();
+        }
+
+        if (endpoint == $"{repoPrefix}/immutable-releases")
+        {
+            if (Has("deny-immutable")) throw new InvalidOperationException("gh: Forbidden (HTTP 403)");
+            if (method == "GET")
+            {
+                return (state["immutable_releases"] ?? new JsonObject { ["enabled"] = true, ["enforced_by_owner"] = false }).ToJsonString();
+            }
+
+            state["immutable_releases"] = new JsonObject { ["enabled"] = method == "PUT", ["enforced_by_owner"] = false };
+            Save();
+            return string.Empty;
+        }
+
         // Actions permissions
         if (method == "GET" && endpoint.Equals($"{repoPrefix}/actions/permissions", StringComparison.OrdinalIgnoreCase))
         {

@@ -14,6 +14,65 @@ public sealed class GitRemoteProtectRulesTest : Test
     {
     }
 
+    [Theory]
+    [InlineData("v1", true)]
+    [InlineData("v12.10", true)]
+    [InlineData("v1.0.0", false)]
+    [InlineData("v1.0.1", false)]
+    [InlineData("v2.0.0-preview.1", false)]
+    [InlineData("v1.*", false)]
+    public void FloatingNames_ShouldNeverMatchExactReleaseTags(string tag, bool alias)
+    {
+        Assert.Equal(alias, ProtectRules.IsAlias(tag));
+    }
+
+    [Fact]
+    public void BroadProtection_ShouldRequireApprovalAndInstallAliasGuardBeforeExcludingLiteralRefs()
+    {
+        var snapshot = BuildSnapshot(true, 2);
+        snapshot["rulesets"] = new JsonArray(BuildRuleset(401, "Immutable release tags", "tag", ["refs/tags/v*"],
+            new JsonArray(new JsonObject { ["type"] = "update" }, new JsonObject { ["type"] = "deletion" })));
+        snapshot["release_tags"] = new JsonObject { ["aliases"] = new JsonArray("v3", "v3.1"), ["has_exact"] = true };
+        var policy = ProtectAssessment.DerivePolicy(snapshot);
+        Assert.Contains("weakening_detected", FindCodes(ProtectAssessment.Assess(snapshot, policy)));
+        var assessment = ProtectAssessment.Assess(snapshot, policy, true);
+        var (plan, preview, _) = ProtectPlanner.BuildPlan(snapshot, "snapshot.json", "S", policy, "policy.json", "P", assessment, "assessment.json", "A", "preview.md", "recovery.md", true);
+        var tags = plan["operations"]!.AsArray().OfType<JsonObject>().Select(o => o["payload"])
+            .Where(p => ProtectRules.Text(p?["target"]) == "tag").ToArray();
+        Assert.Equal(ProtectAssessment.AliasGuard, ProtectRules.Text(tags[0]!["name"]));
+        Assert.Single(tags[0]!["bypass_actors"]!.AsArray());
+        Assert.Equal(3, tags[0]!["rules"]!.AsArray().Count);
+        Assert.Empty(tags[1]!["bypass_actors"]!.AsArray());
+        Assert.Equal(["refs/tags/v3", "refs/tags/v3.1"], tags[1]!["conditions"]!["ref_name"]!["exclude"]!.AsArray().Select(ProtectRules.Text).ToArray());
+        Assert.Contains("refs/tags/v*", preview, StringComparison.Ordinal);
+        snapshot["inherited_rulesets"] = snapshot["rulesets"]!.DeepClone();
+        Assert.Contains("alias_updates_blocked", FindCodes(ProtectAssessment.Assess(snapshot, policy, true)));
+        policy["tag_rulesets"]!.AsArray().RemoveAt(0);
+        Assert.Contains("unguarded_alias", FindCodes(ProtectAssessment.Assess(snapshot, policy, true)));
+    }
+
+    [Fact]
+    public void ImmutableReleases_ShouldBindOwnerEnforcementAndBlockAmbiguousEvidence()
+    {
+        var snapshot = BuildSnapshot(true, 2);
+        var policy = ProtectAssessment.DerivePolicy(snapshot);
+        var before = ProtectRules.GetSnapshotKey(snapshot);
+        policy["immutable_releases"] = false;
+        Assert.Contains("weakening_detected", FindCodes(ProtectAssessment.Assess(snapshot, policy)));
+        var allowed = ProtectAssessment.Assess(snapshot, policy, true);
+        var (plan, _, _) = ProtectPlanner.BuildPlan(snapshot, "snapshot.json", "S", policy, "policy.json", "P", allowed, "assessment.json", "A", "preview.md", "recovery.md", true);
+        Assert.Equal("DELETE", ProtectRules.Text(plan["operations"]![0]!["method"]));
+        snapshot["immutable_releases"]!["enforced_by_owner"] = true;
+        Assert.NotEqual(before, ProtectRules.GetSnapshotKey(snapshot));
+        Assert.False(ProtectRules.Flag(ProtectAssessment.Assess(snapshot, policy, true)["can_apply"]));
+        policy["immutable_releases"] = true;
+        Assert.True(ProtectRules.Flag(ProtectAssessment.Assess(snapshot, policy)["can_apply"]));
+        snapshot["immutable_releases"] = new JsonObject { ["enabled"] = "false" };
+        Assert.Contains("immutable_releases_unknown", FindCodes(ProtectAssessment.Assess(snapshot, policy)));
+        snapshot["access_issues"] = new JsonArray("immutable-releases: HTTP 403");
+        Assert.Equal("incomplete", ProtectRules.Text(ProtectAssessment.Assess(snapshot, policy)["status"]));
+    }
+
     [Fact]
     public void OfflineFixtures_ShouldExerciseTheIntendedGovernanceDecisions()
     {
@@ -700,6 +759,7 @@ public sealed class GitRemoteProtectRulesTest : Test
             ["legacy_branch_protection"] = null,
             ["environments"] = environments,
             ["actions_permissions"] = new JsonObject { ["enabled"] = true, ["allowed_actions"] = "all", ["sha_pinning_required"] = false },
+            ["immutable_releases"] = new JsonObject { ["enabled"] = true, ["enforced_by_owner"] = false },
             ["actions_workflow_permissions"] = new JsonObject
             {
                 ["default_workflow_permissions"] = stricterExisting ? "read" : "write",

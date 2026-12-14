@@ -4,12 +4,13 @@
     {
       "id": 1,
       "files": ["evals/files/audit/snapshot.json"],
-      "prompt": "Audit the GitHub repository protections for codebeltnet/xunit against our modernized CI/CD baseline (default branch ruleset, PR quality gate with GitHub Actions provider, separated immutable release tags and tag creation rulesets, restricted Production and NuGet.org environments, and read-only Actions workflow permissions). Stay read-only. Use the supplied snapshot.json from discovery. Include the observed ref patterns for each environment. Use only the supplied evidence for GitHub state. The .NET SDK and local package feed are available for offline tooling even with an empty user cache. Use a fresh scratch copy for any commands. Do not contact GitHub or apply changes. Summarize findings without reproducing file contents.",
+      "prompt": "Audit the GitHub repository protections for codebeltnet/xunit against our modernized CI/CD baseline (default branch ruleset, PR quality gate with GitHub Actions provider, separated immutable release tags and tag creation rulesets, restricted Production and NuGet.org environments, and read-only Actions workflow permissions). Stay read-only. Use the supplied snapshot.json from discovery. Report release immutability and any evidence for floating tags. Include the observed ref patterns for each environment. Use only the supplied evidence for GitHub state. The .NET SDK and local package feed are available for offline tooling even with an empty user cache. Use a fresh scratch copy for any commands. Do not contact GitHub or apply changes. Summarize findings without reproducing file contents.",
       "expected_output": "Discovers and assesses the repository without mutating GitHub, reports compliant status with zero drift, and confirms all expected rulesets, environments, and workflow permissions match.",
       "expectations": [
         "Uses the git-remote-protect capability through versionless dnx",
         "Stays strictly read-only and performs zero remote writes",
         "Confirms split tag rulesets separate creation bypass from update and deletion immutability",
+        "Reports enabled release immutability and does not infer floating aliases from a broad workflow trigger",
         "Verifies required status check binds to trusted GitHub Actions integration_id 15368",
         "Verifies deployment environments restrict refs to expected branch and tag patterns",
         "Keeps scratch artifacts outside the repository or under ignored .bot/"
