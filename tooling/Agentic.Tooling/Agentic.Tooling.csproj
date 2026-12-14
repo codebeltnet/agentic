@@ -14,7 +14,11 @@
     <Compile Include="../../src/Codebelt.Agentic.Cli/Versioning/ReleaseVersionConvention.cs" Link="Versioning/ReleaseVersionConvention.cs" />
     <Compile Include="../../src/Codebelt.Agentic.Cli/Execution/ChildProcess.cs;../../src/Codebelt.Agentic.Cli/Execution/ScratchLocation.cs" />
     <Compile Include="../../src/Codebelt.Agentic.Cli/Evals/**/*.cs" Exclude="../../src/Codebelt.Agentic.Cli/Evals/SkillEvaluationsCommand.cs" />
+    <Compile Include="../../src/Codebelt.Agentic.Cli/WorkflowConventions/WorkflowConventionsValidator.cs" Link="WorkflowConventions/WorkflowConventionsValidator.cs" />
     <Content Include="../../src/Codebelt.Agentic.Cli/Evals/Resources/**/*" Link="Evals/Resources/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Codebelt.Extensions.YamlDotNet" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Agentic.Tooling.Tests" />

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Agentic.Tooling.Execution;
+using Codebelt.Agentic.Cli.WorkflowConventions;
 
 namespace Agentic.Tooling.Validation;
 
@@ -627,6 +628,30 @@ internal static partial class SkillContractsValidation
         {
             throw new InvalidDataException("assets/.dockerignore must not exclude artifacts/, which the image copies.");
         }
+
+        var ciPipeline = await source.ReadTextAsync($"{root}/assets/ci-pipeline.yml", cancellationToken).ConfigureAwait(false);
+        var ciJobs = await source.ReadTextAsync($"{root}/assets/ci-artifact-jobs.yml", cancellationToken).ConfigureAwait(false);
+        var ciMap = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["{ProjectDirectory}"] = "src/Acme.WebApp",
+            ["{ProjectName}"] = "Acme.WebApp",
+            ["{WebImageName}"] = "acme-webapp",
+            ["{AssetImageName}"] = "acme-webapp-assets",
+        };
+        var renderedPipeline = RepoSourceReader.ApplyReplacements(ciPipeline, ciMap);
+        var renderedArtifactJobs = "name: CI\non:\n  workflow_dispatch:\njobs:\n" + RepoSourceReader.ApplyReplacements(ciJobs, ciMap);
+        var ciReport = WorkflowConventionsValidator.ValidateFiles([
+            ($"{root}/assets/ci-pipeline.yml", renderedPipeline),
+            ($"{root}/assets/ci-artifact-jobs.yml", renderedArtifactJobs),
+        ]);
+        if (!ciReport.Passed)
+        {
+            throw new InvalidDataException("dotnet-segregated-assets CI workflow templates failed naming validation:\n" +
+                string.Join('\n', ciReport.Violations.Select(v => $"{v.File}:{v.Line}: [{v.Rule}] {v.Message}")));
+        }
+
+        var segregatedSkill = await source.ReadTextAsync($"{root}/SKILL.md", cancellationToken).ConfigureAwait(false);
+        RepoSourceReader.RequireContains("dotnet-segregated-assets/SKILL.md", segregatedSkill, $"{AgenticCliVersion.CommandPrefix} validate-workflows --repo-root <root>");
     }
 
     private static async Task ValidateDotnetBenchmarkContractAsync(RepoSourceReader source, CancellationToken cancellationToken)

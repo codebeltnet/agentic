@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Agentic.Tooling.Execution;
+using Codebelt.Agentic.Cli.WorkflowConventions;
 
 namespace Agentic.Tooling.Validation;
 
@@ -133,6 +134,7 @@ internal static partial class ScaffoldTemplatesValidation
             "resolve-package-versions",
             $"{cli} resolve-package-versions --target-framework <TargetFramework> --template-path \"<skill-root>/assets/shared/Directory.Packages.props\"",
             $"{cli} restore-missing-shared-assets --skill-root \"<skill-root>\"",
+            $"{cli} validate-workflows --repo-root \"<repo-root>\"",
             "current working directory",
             "If the host does not render native form controls, follow the deterministic plain-text fallback defined in `FORMS.md` instead of improvising your own questioning style.",
             "Consistency matters more than creativity during parameter collection.",
@@ -246,8 +248,12 @@ internal static partial class ScaffoldTemplatesValidation
 
             if (variant == "lib")
             {
-                var pipeline = await source.ReadTextAsync($"{skillRoot}/assets/shared/.github/workflows/ci-pipeline.yml", cancellationToken).ConfigureAwait(false);
-                RepoSourceReader.RequireNotContains(skillRoot, pipeline, "--report-trx");
+                var workflows = await source.ListFilesAsync($"{skillRoot}/assets/shared/.github/workflows", cancellationToken).ConfigureAwait(false);
+                foreach (var wf in workflows.Where(f => f.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase)))
+                {
+                    var pipeline = await source.ReadTextAsync($"{skillRoot}/assets/shared/.github/workflows/{wf}", cancellationToken).ConfigureAwait(false);
+                    RepoSourceReader.RequireNotContains($"{skillRoot}/{wf}", pipeline, "--report-trx");
+                }
             }
         }
     }
@@ -601,6 +607,12 @@ internal static partial class ScaffoldTemplatesValidation
                 {
                     throw new InvalidDataException($"{skillRoot} must not emit a Copilot-specific instruction file: {path}");
                 }
+
+                if (path.EndsWith("ci-pipeline.yml", StringComparison.OrdinalIgnoreCase)
+                    || path.EndsWith("Dockerfile.docfx", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException($"{skillRoot} must not ship or restore obsolete asset: {path}");
+                }
             }
 
             var agents = await source.ReadTextAsync($"{skillRoot}/assets/shared/AGENTS.md", cancellationToken).ConfigureAwait(false);
@@ -729,6 +741,9 @@ internal static partial class ScaffoldTemplatesValidation
 
         RepoSourceReader.RequireContains("app shared .gitignore", appIgnore, "!.bot/README.md");
         RepoSourceReader.RequireContains("lib shared .gitignore", libIgnore, "!.bot/README.md");
+        RepoSourceReader.RequireContains("lib shared .gitignore", libIgnore, "!/.docfx/packages/");
+        RepoSourceReader.RequireContains("lib shared .gitignore", libIgnore, "!/.docfx/packages/**");
+        RepoSourceReader.RequireContains("lib shared .gitignore", libIgnore, "/.docfx/wwwroot/");
         RepoSourceReader.RequireContains("app .bot README", appBot, "# .bot Workspace");
         RepoSourceReader.RequireContains("lib .bot README", libBot, "# .bot Workspace");
         RepoSourceReader.RequireContains("app shared copy guidance", appGuide, "manually restore the missing files directly from the repository source tree");
@@ -745,6 +760,7 @@ internal static partial class ScaffoldTemplatesValidation
             "{PROJECT_NAME}",
             "{DOCFX_TARGET_FRAMEWORK}",
             $"{cli} restore-missing-shared-assets --skill-root \"<skill-root>\"",
+            $"{cli} validate-workflows --repo-root \"<repo-root>\"",
             "In PowerShell, prefer .NET file APIs",
             "If the host does not render native form controls, follow the deterministic plain-text fallback defined in `FORMS.md` instead of improvising your own questioning style.",
             "Consistency matters more than creativity during parameter collection.",
@@ -851,13 +867,27 @@ internal static partial class ScaffoldTemplatesValidation
             "skills/dotnet-new-app-slnx/assets/app/worker/Program.minimal.cs",
             "skills/dotnet-new-app-slnx/assets/app/worker/Worker.cs",
             "skills/dotnet-new-app-slnx/assets/app/test.csproj",
+            "skills/dotnet-new-app-slnx/assets/shared/.github/workflows/pr.yml",
+            "skills/dotnet-new-app-slnx/assets/shared/.github/workflows/verify.yml",
         ];
         var map = CreateAppPlaceholderMap("Worker", "net10.0");
+        var renderedWorkflows = new List<(string FileName, string Content)>();
         foreach (var file in files)
         {
             var rendered = RepoSourceReader.ApplyReplacements(await source.ReadTextAsync(file, cancellationToken).ConfigureAwait(false), map);
             var allowed = file.EndsWith("Worker.cs", StringComparison.Ordinal) ? new[] { "{Time}" } : [];
             RepoSourceReader.RequireNoUnexpectedPlaceholders(file, rendered, allowed);
+            if (file.EndsWith(".yml", StringComparison.OrdinalIgnoreCase))
+            {
+                renderedWorkflows.Add((file, rendered));
+            }
+        }
+
+        var workflowReport = WorkflowConventionsValidator.ValidateFiles(renderedWorkflows);
+        if (!workflowReport.Passed)
+        {
+            throw new InvalidDataException("Rendered app workflow templates failed naming validation:\n" +
+                string.Join('\n', workflowReport.Violations.Select(v => $"{v.File}:{v.Line}: [{v.Rule}] {v.Message}")));
         }
     }
 
@@ -1055,7 +1085,15 @@ internal static partial class ScaffoldTemplatesValidation
             "skills/dotnet-new-lib-slnx/assets/shared/AGENTS.md",
             "skills/dotnet-new-lib-slnx/assets/library/.docfx/docfx.json",
             "skills/dotnet-new-lib-slnx/assets/library/.docfx/toc.yml",
+            "skills/dotnet-new-lib-slnx/assets/library/.docfx/BuildDocfxImage.ps1",
+            "skills/dotnet-new-lib-slnx/assets/library/.docfx/PublishDocfxImage.ps1",
             "skills/dotnet-new-lib-slnx/assets/library/benchmark-program.cs",
+            "skills/dotnet-new-lib-slnx/assets/shared/.github/workflows/assurance.yml",
+            "skills/dotnet-new-lib-slnx/assets/shared/.github/workflows/deploy.yml",
+            "skills/dotnet-new-lib-slnx/assets/shared/.github/workflows/pr.yml",
+            "skills/dotnet-new-lib-slnx/assets/shared/.github/workflows/prerelease.yml",
+            "skills/dotnet-new-lib-slnx/assets/shared/.github/workflows/release.yml",
+            "skills/dotnet-new-lib-slnx/assets/shared/.github/workflows/verify.yml",
         ];
         var map = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -1082,12 +1120,39 @@ internal static partial class ScaffoldTemplatesValidation
             ["{SONARCLOUD_KEY}"] = "acme_mylibrary",
         };
 
+        var renderedWorkflows = new List<(string FileName, string Content)>();
         foreach (var file in files)
         {
             var rendered = RepoSourceReader.ApplyReplacements(await source.ReadTextAsync(file, cancellationToken).ConfigureAwait(false), map);
-            var allowed = file == "skills/dotnet-new-lib-slnx/assets/shared/AGENTS.md" ? new[] { "{TOptions}" } : [];
+            string[] allowed = file switch
+            {
+                "skills/dotnet-new-lib-slnx/assets/shared/AGENTS.md" => ["{TOptions}"],
+                "skills/dotnet-new-lib-slnx/assets/library/.docfx/BuildDocfxImage.ps1" => ["{container}"],
+                _ when file.Contains("/.github/workflows/", StringComparison.Ordinal) => ["{0}", "{1}", "{40}", "{commit}"],
+                _ => [],
+            };
             RepoSourceReader.RequireNoUnexpectedPlaceholders(file, rendered, allowed);
+            if (file.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) && file.Contains("/.github/workflows/", StringComparison.Ordinal))
+            {
+                renderedWorkflows.Add((file, rendered));
+            }
         }
+
+        var workflowReport = WorkflowConventionsValidator.ValidateFiles(renderedWorkflows);
+        if (!workflowReport.Passed)
+        {
+            throw new InvalidDataException("Rendered library workflow templates failed naming validation:\n" +
+                string.Join('\n', workflowReport.Violations.Select(v => $"{v.File}:{v.Line}: [{v.Rule}] {v.Message}")));
+        }
+
+        var prWorkflow = renderedWorkflows.Single(w => w.FileName.EndsWith("/pr.yml", StringComparison.Ordinal)).Content;
+        var releaseWorkflow = renderedWorkflows.Single(w => w.FileName.EndsWith("/release.yml", StringComparison.Ordinal)).Content;
+        RepoSourceReader.RequireContains("rendered lib pr.yml", prWorkflow, "codebeltnet/install-dotnet@v3");
+        RepoSourceReader.RequireContains("rendered lib pr.yml", prWorkflow, "codebeltnet/docfx-oci-build@v1");
+        RepoSourceReader.RequireContains("rendered lib release.yml", releaseWorkflow, "codebeltnet/install-dotnet@v3");
+        RepoSourceReader.RequireContains("rendered lib release.yml", releaseWorkflow, "sign-assembly: 'true'");
+        RepoSourceReader.RequireContains("rendered lib release.yml", releaseWorkflow, "skip-sign-assembly: 'false'");
+        RepoSourceReader.RequireContains("rendered lib release.yml", releaseWorkflow, "signing-key-path: 'mylibrary.snk'");
     }
 
     private static Dictionary<string, string> CreateAppPlaceholderMap(string appType, string targetFramework)
