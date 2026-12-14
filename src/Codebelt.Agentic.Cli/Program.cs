@@ -15,6 +15,7 @@ using Codebelt.Agentic.Cli.GitRemoteRelease;
 using Codebelt.Agentic.Cli.GitRepoDigest;
 using Codebelt.Agentic.Cli.GitVisualCommits;
 using Codebelt.Agentic.Cli.GitWorktreeMerge;
+using Codebelt.Agentic.Cli.WorkflowConventions;
 
 if (Path.GetFileName(typeof(EvalRunnerCli).Assembly.Location) == "eval-runner.dll") return await EvalRunnerCli.RunAsync(args);
 
@@ -40,6 +41,7 @@ var capabilities = new SortedDictionary<string, Func<string[], Task<int>>>(Strin
     ["sample-tools"] = SampleToolsCommand.RunAsync,
     ["segregate-assets"] = SegregateAssetsProgram.RunAsync,
     ["validate-commit"] = ValidateCommitCommand.RunAsync,
+    ["validate-workflows"] = ValidateWorkflowsCommand.RunAsync,
     ["worktree-state"] = WorktreeState.RunAsync,
 };
 
