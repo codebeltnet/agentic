@@ -272,6 +272,10 @@ jobs:
                 gh release download "$TAG" --pattern "$file" --output "$RUNNER_TEMP/$file"
                 cmp "$file" "$RUNNER_TEMP/$file"
               else
+                if [[ "$(gh release view "$TAG" --json isDraft --jq '.isDraft')" != true ]]; then
+                  echo "Cannot attach $file to a published release." >&2
+                  exit 1
+                fi
                 gh release upload "$TAG" "$file"
               fi
             done
