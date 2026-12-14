@@ -181,10 +181,7 @@ Exception: if the user selected multiple host types, rewrite the root `README.md
 ### 2. Copy app `Directory.Build.props`
 Copy `assets/app/Directory.Build.props` to the project root, applying placeholder substitution.
 
-### 3. Copy app CI pipeline
-Overwrite the shared CI pipeline with `assets/app/.github/workflows/ci-pipeline.yml`. Apps have a simplified pipeline (build + test only).
-
-### 4. Generate app-specific files
+### 3. Generate app-specific files
 Follow the variant guide (Step 2) for the remaining files. **Do not write these files from scratch** — use the asset templates in `assets/app/` as the source of truth:
 
 - **`.csproj` files** → copy from `assets/app/{type}.csproj` for Console and Worker, or from the selected web variant asset (`assets/app/web.csproj`, `assets/app/web-api.csproj`, `assets/app/web-mvc.csproj`, or `assets/app/webapp.csproj`)
@@ -213,7 +210,7 @@ After generating, verify:
 - [ ] `Directory.Packages.props` contains concrete version numbers with no unresolved `*_VERSION` placeholders
 - [ ] No generated `.csproj` file or `Directory.Build.props` contains ad-hoc inline `Version=` attributes for packages that are supposed to be centrally managed by `Directory.Packages.props`
 - [ ] No generated app or test `.csproj` file introduces `<TargetFramework>`; framework selection stays centralized in the generated root `Directory.Build.props`
-- [ ] `ci-pipeline.yml` has the correct settings (build + test only)
+- [ ] `.github/workflows/pr.yml` and `.github/workflows/verify.yml` keep the app-only verification topology (build, test, and quality gate without NuGet publication or DocFX deployment) and pass `dnx Codebelt.Agentic.Cli --yes -- validate-workflows --repo-root "<repo-root>"` with zero violations
 - [ ] Root governance docs exist: `README.md`, `CHANGELOG.md`, `.github/CODE_OF_CONDUCT.md`, `.github/CONTRIBUTING.md`
 - [ ] Authored Markdown paragraphs and list items have no fixed-width hard wraps
 - [ ] `.editorconfig` is present with file-scoped namespace enforcement

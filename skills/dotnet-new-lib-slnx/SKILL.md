@@ -197,7 +197,7 @@ After generating, verify:
 - [ ] `tuning/{PROJECT_NAME}.Benchmarks/{PROJECT_NAME}.Benchmarks.csproj` references the main source project and relies on central package management
 - [ ] `tooling/{BENCHMARK_RUNNER_PROJECT_NAME}/Program.cs` contains one runtime job per selected executable TFM
 - [ ] `tooling/{BENCHMARK_RUNNER_PROJECT_NAME}/{BENCHMARK_RUNNER_PROJECT_NAME}.csproj` references the default tuning benchmark project and relies on central package management
-- [ ] `ci-pipeline.yml` has the correct SNK and SonarCloud settings
+- [ ] `.github/workflows/` (`pr.yml`, `verify.yml`, `release.yml`, `prerelease.yml`, `deploy.yml`, `assurance.yml`) has the correct SNK, repository, and SonarCloud settings, uses `nuget-org` for tag-only NuGet Trusted Publishing and `codebelt-net` for DocFX promotion, and passes `dnx Codebelt.Agentic.Cli --yes -- validate-workflows --repo-root "<repo-root>"` with zero violations
 - [ ] Root governance docs exist: `README.md`, `CHANGELOG.md`, `LICENSE`, `.github/CODE_OF_CONDUCT.md`, `.github/CONTRIBUTING.md`
 - [ ] Authored Markdown paragraphs and list items have no fixed-width hard wraps
 - [ ] `.docfx/docfx.json` lists all source projects and has correct metadata
