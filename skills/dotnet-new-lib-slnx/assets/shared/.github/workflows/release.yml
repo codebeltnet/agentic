@@ -1,0 +1,409 @@
+name: Release Flow
+on:
+  push:
+    tags:
+      - 'v*'
+      - '!v*-*' # Prerelease tags start prerelease.yml.
+  workflow_dispatch:
+    inputs:
+      tag:
+        type: string
+        description: Existing release tag to recover, e.g. v1.0.0.
+        required: true
+      source-run-id:
+        type: string
+        description: Original tag-push release run anchoring the already-published SHA (and OCI artifact for assets).
+        required: true
+      recovery:
+        type: choice
+        description: Promote persisted assets, complete a failed DocFX stage, or replay assurance.
+        required: true
+        default: assets
+        options:
+          - assets
+          - complete-docfx
+          - assurance
+      draft-release-id:
+        type: string
+        description: For complete-docfx only, the existing draft release ID.
+      run-mac-tests:
+        type: boolean
+        description: Opt in to the same macOS verification matrix as PR (assurance replay only).
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: '{REPO_SLUG}-release-${{ inputs.tag || github.ref_name }}'
+  cancel-in-progress: false
+
+jobs:
+  release_preflight:
+    name: Validate release tag and authoritative main history
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.validate.outputs.version }}
+      tag: ${{ steps.validate.outputs.tag }}
+      commit-sha: ${{ steps.validate.outputs.commit-sha }}
+      source-run-id: ${{ steps.validate.outputs.source-run-id }}
+      complete-build: ${{ steps.validate.outputs.complete-build }}
+    steps:
+      - name: Checkout the triggering SHA
+        uses: codebeltnet/git-checkout@v1
+        with:
+          ref: ${{ github.sha }}
+
+      - id: validate
+        name: Validate authoritative release request
+        shell: bash
+        env:
+          RELEASE_REF: ${{ github.ref }}
+          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          SOURCE_RUN_ID: ${{ inputs.source-run-id }}
+          RECOVERY_MODE: ${{ inputs.recovery || 'assets' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ "$RELEASE_REF" != "refs/heads/main" || ! "$SOURCE_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::Recovery must run from main with an existing numeric source-run-id."
+              exit 1
+            fi
+          elif [[ "$GITHUB_EVENT_NAME" != "push" || "$RELEASE_REF" != "refs/tags/$RELEASE_TAG" ]]; then
+            echo "::error::Release must be triggered by a Git tag; received '$RELEASE_REF'."
+            exit 1
+          fi
+          if [[ "$RELEASE_TAG" != v* ]]; then
+            echo "::error::Release tag '$RELEASE_TAG' must have the v prefix."
+            exit 1
+          fi
+
+          RELEASE_VERSION="${RELEASE_TAG#v}"
+          semver_regex='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [[ ! "$RELEASE_VERSION" =~ $semver_regex ]]; then
+            echo "::error::'$RELEASE_VERSION' is not a supported final SemVer release version (x.y.z)."
+            exit 1
+          fi
+
+          if ! tagged_sha="$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}" 2>/dev/null)"; then
+            echo "::error::Triggering tag '$RELEASE_TAG' is missing or does not resolve to a Git commit."
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            if [[ "$tagged_sha" != "$RELEASE_SHA" || "$(git rev-parse HEAD)" != "$RELEASE_SHA" ]]; then
+              echo "::error::Tag '$RELEASE_TAG' does not match the triggering commit '$RELEASE_SHA'."
+              exit 1
+            fi
+          fi
+          RELEASE_SHA="$tagged_sha"
+
+          if ! git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'; then
+            echo "::error::Failed to fetch origin/main."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$RELEASE_SHA" refs/remotes/origin/main; then
+            echo "::error::Release commit '$RELEASE_SHA' is not contained in origin/main."
+            exit 1
+          fi
+
+          complete_build="false"
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$RECOVERY_MODE" == "complete-docfx" ]]; then
+            complete_build="true"
+          fi
+
+          {
+            echo "version=$RELEASE_VERSION"
+            echo "tag=$RELEASE_TAG"
+            echo "commit-sha=$RELEASE_SHA"
+            echo "source-run-id=${SOURCE_RUN_ID:-$GITHUB_RUN_ID}"
+            echo "complete-build=$complete_build"
+          } >> "$GITHUB_OUTPUT"
+
+  release_build:
+    if: ${{ github.event_name == 'push' }}
+    name: Build authoritative Release products
+    needs: [release_preflight]
+    uses: codebeltnet/jobs-dotnet-build/.github/workflows/default.yml@v3
+    with:
+      ref: ${{ needs.release_preflight.outputs.commit-sha }}
+      projects: src/**/*.csproj
+      configuration: Release
+      strong-name-key-filename: '{SNK_FILE}'
+      runs-on: ubuntu-26.04
+      upload-build-artifact-name: Release-Build-X64
+    secrets:
+      GCP_TOKEN: ${{ secrets.GCP_TOKEN }}
+      GCP_BUCKETNAME: ${{ secrets.GCP_BUCKETNAME }}
+
+  release_pack:
+    if: ${{ github.event_name == 'push' }}
+    name: Pack authoritative Release products
+    needs: [release_preflight, release_build]
+    uses: codebeltnet/jobs-dotnet-pack/.github/workflows/default.yml@v3
+    with:
+      ref: ${{ needs.release_preflight.outputs.commit-sha }}
+      configuration: Release
+      version: ${{ needs.release_preflight.outputs.version }}
+      download-build-artifact-pattern: Release-Build-X64
+      upload-packed-artifact-name: Release-NuGet-Packages
+
+  publish_nuget:
+    if: ${{ github.event_name == 'push' }}
+    name: Publish NuGet v${{ needs.release_preflight.outputs.version }} / nuget-org
+    needs: [release_preflight, release_pack]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    environment: nuget-org
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Confirm the live tag after approval
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.release_preflight.outputs.tag }}
+          RELEASE_SHA: ${{ needs.release_preflight.outputs.commit-sha }}
+        run: |
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$RELEASE_TAG" --jq .sha)" != "$RELEASE_SHA" ]]; then
+            echo "::error::Release tag '$RELEASE_TAG' no longer identifies $RELEASE_SHA. Refusing publication."
+            exit 1
+          fi
+
+      - name: Download the verified Release packages of this run
+        uses: actions/download-artifact@v8
+        with:
+          name: Release-NuGet-Packages
+          digest-mismatch: error
+          path: ${{ runner.temp }}/packages
+
+      - name: Install .NET
+        uses: codebeltnet/install-dotnet@v3
+
+      - name: Validate and publish with NuGet Trusted Publishing
+        uses: codebeltnet/nuget-push@v2
+        with:
+          trusted-publishing-user: ${{ vars.NUGET_USER }}
+          package-directory: ${{ runner.temp }}/packages
+          validate-release: 'true'
+          version: ${{ needs.release_preflight.outputs.version }}
+          expected-commit-sha: ${{ needs.release_preflight.outputs.commit-sha }}
+          expected-package-ids: ${{ needs.release_pack.outputs.package-ids }}
+          verbosity-level: detailed
+
+  draft_github_release:
+    if: ${{ !cancelled() && needs.release_preflight.result == 'success' && ((github.event_name == 'workflow_dispatch' && (inputs.recovery == 'assets' || inputs.recovery == 'complete-docfx')) || (github.event_name == 'push' && needs.publish_nuget.result == 'success')) }}
+    name: Resolve draft GitHub Release for the existing tag
+    needs: [release_preflight, publish_nuget]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      release-id: ${{ steps.draft.outputs.release-id }}
+    steps:
+      - id: draft
+        name: Create or resolve the draft GitHub Release ID
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.release_preflight.outputs.tag }}
+          RELEASE_SHA: ${{ needs.release_preflight.outputs.commit-sha }}
+          DRAFT_RELEASE_ID: ${{ inputs.draft-release-id }}
+        run: |
+          set -euo pipefail
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$RELEASE_TAG" --jq .sha)" != "$RELEASE_SHA" ]]; then
+            echo "::error::Live tag '$RELEASE_TAG' does not identify release SHA '$RELEASE_SHA'."
+            exit 1
+          fi
+          if [[ -n "$DRAFT_RELEASE_ID" ]]; then
+            release_json="$(gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_RELEASE_ID")"
+          else
+            releases="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
+            matches="$(jq -c --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag)]' <<< "$releases")"
+            count="$(jq 'length' <<< "$matches")"
+            if [[ "$count" -eq 1 ]]; then
+              release_json="$(jq -c '.[0]' <<< "$matches")"
+            elif [[ "$count" -eq 0 ]]; then
+              notes="$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+                -f tag_name="$RELEASE_TAG" -f target_commitish="$RELEASE_SHA" --jq '.body')"
+              release_json="$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
+                -f tag_name="$RELEASE_TAG" -f target_commitish="$RELEASE_SHA" \
+                -f name="$RELEASE_TAG" -f body="$notes" \
+                -F draft=true -F prerelease=false -f make_latest=true)"
+            else
+              echo "::error::Multiple GitHub Releases identify '$RELEASE_TAG'."
+              exit 1
+            fi
+          fi
+          if ! jq -e --arg tag "$RELEASE_TAG" '.tag_name == $tag and .draft == true and (.id | type == "number" and . > 0)' <<< "$release_json" >/dev/null; then
+            echo "::error::GitHub Release for '$RELEASE_TAG' must be a draft."
+            exit 1
+          fi
+          echo "release-id=$(jq -r '.id' <<< "$release_json")" >> "$GITHUB_OUTPUT"
+
+  docfx_oci_build:
+    if: ${{ !cancelled() && needs.release_preflight.result == 'success' && ((github.event_name == 'push' && needs.publish_nuget.result == 'success') || (github.event_name == 'workflow_dispatch' && needs.release_preflight.outputs.complete-build == 'true')) }}
+    name: Build multi-platform DocFX OCI artifact
+    needs: [release_preflight, publish_nuget]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the released SHA
+        uses: codebeltnet/git-checkout@v1
+        with:
+          ref: ${{ needs.release_preflight.outputs.commit-sha }}
+
+      - name: Download strong-name key for DocFX metadata compilation
+        uses: codebeltnet/gcp-download-file@v1
+        with:
+          serviceAccountKey: ${{ secrets.GCP_TOKEN }}
+          bucketName: ${{ secrets.GCP_BUCKETNAME }}
+          objectName: '{SNK_FILE}'
+
+      - name: Install .NET
+        uses: codebeltnet/install-dotnet@v3
+
+      - name: Build and verify the multi-platform DocFX OCI artifact
+        uses: codebeltnet/docfx-oci-build@v1
+        with:
+          version: ${{ needs.release_preflight.outputs.version }}
+          revision: ${{ needs.release_preflight.outputs.commit-sha }}
+          output-path: ${{ runner.temp }}/{REPO_SLUG}-docfx-${{ needs.release_preflight.outputs.version }}.oci.tar
+          framework-views: 'true'
+          platforms: linux/amd64,linux/arm64
+          sign-assembly: 'true'
+          skip-sign-assembly: 'false'
+          signing-key-path: '{SNK_FILE}'
+
+      - name: Persist OCI image between release jobs
+        uses: actions/upload-artifact@v7
+        with:
+          name: docfx-oci-${{ needs.release_preflight.outputs.version }}
+          path: |
+            ${{ runner.temp }}/{REPO_SLUG}-docfx-${{ needs.release_preflight.outputs.version }}.oci.tar
+            ${{ runner.temp }}/{REPO_SLUG}-docfx-${{ needs.release_preflight.outputs.version }}.oci.tar.sha256
+          if-no-files-found: error
+          retention-days: 90
+
+  upload_docfx_release_asset:
+    if: ${{ !cancelled() && needs.release_preflight.result == 'success' && needs.draft_github_release.result == 'success' && ((github.event_name == 'push' && needs.docfx_oci_build.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.recovery == 'complete-docfx' && needs.docfx_oci_build.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.recovery == 'assets')) }}
+    name: Attach the built DocFX OCI artifact to its release
+    needs: [release_preflight, draft_github_release, docfx_oci_build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download the already-built OCI artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: docfx-oci-${{ needs.release_preflight.outputs.version }}
+          run-id: ${{ needs.release_preflight.outputs.source-run-id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/docfx-oci
+
+      - name: Revalidate transferred OCI artifact
+        uses: codebeltnet/oci-artifact-verify@v1
+        with:
+          archive-path: ${{ runner.temp }}/docfx-oci/{REPO_SLUG}-docfx-${{ needs.release_preflight.outputs.version }}.oci.tar
+          checksum-path: ${{ runner.temp }}/docfx-oci/{REPO_SLUG}-docfx-${{ needs.release_preflight.outputs.version }}.oci.tar.sha256
+          version: ${{ needs.release_preflight.outputs.version }}
+          revision: ${{ needs.release_preflight.outputs.commit-sha }}
+          platforms: linux/amd64,linux/arm64
+
+      - name: Upload immutable image and checksum assets to the draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.draft_github_release.outputs.release-id }}
+          RELEASE_VERSION: ${{ needs.release_preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          archive_name="{REPO_SLUG}-docfx-$RELEASE_VERSION.oci.tar"
+          checksum_name="$archive_name.sha256"
+          upload_url="https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets"
+          curl --fail --silent --show-error -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Content-Type: application/x-tar" \
+            --data-binary "@$RUNNER_TEMP/docfx-oci/$archive_name" \
+            "$upload_url?name=$archive_name" >/dev/null
+          curl --fail --silent --show-error -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Content-Type: text/plain" \
+            --data-binary "@$RUNNER_TEMP/docfx-oci/$checksum_name" \
+            "$upload_url?name=$checksum_name" >/dev/null
+
+  post_release_verification:
+    if: ${{ !cancelled() && needs.release_preflight.result == 'success' && ((github.event_name == 'push' && needs.publish_nuget.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.recovery == 'assurance')) }}
+    name: Reproduce PR proof on canonical main
+    needs: [release_preflight, publish_nuget]
+    uses: ./.github/workflows/verify.yml
+    with:
+      ref: ${{ needs.release_preflight.outputs.commit-sha }}
+      version: ${{ needs.release_preflight.outputs.version }}
+      canonical-main: true
+      run-mac-tests: ${{ github.event_name == 'workflow_dispatch' && inputs.run-mac-tests }}
+    permissions:
+      contents: read
+      security-events: write
+    secrets:
+      GCP_TOKEN: ${{ secrets.GCP_TOKEN }}
+      GCP_BUCKETNAME: ${{ secrets.GCP_BUCKETNAME }}
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  assurance_evidence:
+    name: Assured ${{ needs.release_preflight.outputs.tag }} at ${{ needs.release_preflight.outputs.commit-sha }}
+    needs: [release_preflight, post_release_verification]
+    if: ${{ !cancelled() && needs.release_preflight.result == 'success' && needs.post_release_verification.result == 'success' }}
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Record verified release identity
+        env:
+          RELEASE_TAG: ${{ needs.release_preflight.outputs.tag }}
+          RELEASE_SHA: ${{ needs.release_preflight.outputs.commit-sha }}
+        run: |
+          echo "Assurance passed for $RELEASE_TAG at $RELEASE_SHA." >> "$GITHUB_STEP_SUMMARY"
+
+  release_summary:
+    if: ${{ always() }}
+    name: Release and post-release status
+    needs:
+      - release_preflight
+      - release_build
+      - release_pack
+      - publish_nuget
+      - draft_github_release
+      - docfx_oci_build
+      - upload_docfx_release_asset
+      - post_release_verification
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Report release and assurance status
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PREFLIGHT_RESULT: ${{ needs.release_preflight.result }}
+          PUBLISH_RESULT: ${{ needs.publish_nuget.result }}
+          UPLOAD_RESULT: ${{ needs.upload_docfx_release_asset.result }}
+          VERIFICATION_RESULT: ${{ needs.post_release_verification.result }}
+        run: |
+          set -euo pipefail
+          if [[ "$PREFLIGHT_RESULT" != "success" ]]; then
+            echo "::error::release_preflight finished with '$PREFLIGHT_RESULT'."
+            exit 1
+          fi
+          if [[ "$EVENT_NAME" == "push" && ( "$PUBLISH_RESULT" != "success" || "$UPLOAD_RESULT" != "success" || "$VERIFICATION_RESULT" != "success" ) ]]; then
+            echo "::error::Release finished incomplete (publish=$PUBLISH_RESULT, upload=$UPLOAD_RESULT, verification=$VERIFICATION_RESULT)."
+            exit 1
+          fi

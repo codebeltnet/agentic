@@ -1,6 +1,6 @@
 # {SOLUTION_NAME}
 
-[![Build Status](https://github.com/{REPO_OWNER}/{REPO_SLUG}/actions/workflows/ci-pipeline.yml/badge.svg?branch=main)](https://github.com/{REPO_OWNER}/{REPO_SLUG}/actions/workflows/ci-pipeline.yml)
+[![Build Status](https://github.com/{REPO_OWNER}/{REPO_SLUG}/actions/workflows/pr.yml/badge.svg?branch=main)](https://github.com/{REPO_OWNER}/{REPO_SLUG}/actions/workflows/pr.yml)
 [![codecov](https://codecov.io/gh/{REPO_OWNER}/{REPO_SLUG}/graph/badge.svg)](https://codecov.io/gh/{REPO_OWNER}/{REPO_SLUG})
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
