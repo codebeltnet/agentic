@@ -12,6 +12,8 @@ Resolve the CLI launcher once and reuse it. Prefer native `dnx`. If missing, a W
 
 This skill generates polished GitHub release notes from the commits and pull requests between two tags, two branches, or the current branch and the upstream default branch. It produces a human-friendly summary optimized for release notes, not a raw commit log.
 
+Use exact tags such as `v1.0.0` or `v2.0.0-preview.1` for versioned publications. Keep `v1` and `v1.0` as ordinary Git aliases managed separately by authorized maintainers or automation. Attach and verify all assets on the draft before publishing an immutable release. This notes workflow never publishes, uploads assets or moves tags.
+
 When explicit tags or a compare URL are provided, the skill works entirely through GitHub's API — no local clone is needed. An initial release with no previous release tag includes all history reachable from the current ref. When no input is provided, the skill detects the current Git working repository and resolves the comparison range from local branch and remote state.
 
 ## Evidence collection gate
