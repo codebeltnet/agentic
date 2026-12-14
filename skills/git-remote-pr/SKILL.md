@@ -6,6 +6,8 @@ description: >
 
 # Git Remote PR
 
+Resolve the CLI launcher once and reuse it. Prefer native `dnx`. If missing, a Windows `.cmd` shim, or blocked by an older SDK pin, use the last `VERSION [ROOT]` from `dotnet --list-sdks` (10+). Replace only `dnx` with `dotnet exec "ROOT/VERSION/dotnet.dll" dnx` throughout. In Windows Git Bash go straight to this fallback when only `dnx.cmd` is installed. Keep the working directory, quote paths and never retry tool errors.
+
 ![Git Remote PR](https://raw.githubusercontent.com/codebeltnet/agentic/main/skills/git-remote-pr/assets/hero.jpg)
 
 Open or maintain one GitHub pull request for the entire committed current branch. Use Git, `gh`, and GitHub APIs. Never use GitHub Copilot, `gh copilot`, browser automation, GitHub's generated PR description, or another model-backed GitHub service. The agent reading this skill writes concise reviewer-oriented prose from collected evidence; bundled scripts collect and verify facts only. The bundled tool needs the .NET 10 SDK or newer on Windows, Linux, and macOS. Read its stdout for the JSON result or the `ERROR:` line; stderr carries progress. The first call builds the tool and takes a few seconds longer.

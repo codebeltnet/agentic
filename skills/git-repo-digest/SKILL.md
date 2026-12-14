@@ -6,6 +6,8 @@ description: >
 
 # Git Repo Digest
 
+Resolve the CLI launcher once and reuse it. Prefer native `dnx`. If missing, a Windows `.cmd` shim, or blocked by an older SDK pin, use the last `VERSION [ROOT]` from `dotnet --list-sdks` (10+). Replace only `dnx` with `dotnet exec "ROOT/VERSION/dotnet.dll" dnx` throughout. In Windows Git Bash go straight to this fallback when only `dnx.cmd` is installed. Keep the working directory, quote paths and never retry tool errors.
+
 ![Git Repo Digest](https://raw.githubusercontent.com/codebeltnet/agentic/main/skills/git-repo-digest/assets/hero.jpg)
 
 Use this skill to turn a deterministic digest workspace into website-ready or docs-ready Markdown. The `digest` runner owns repository access, evidence gathering, package discovery, evidence packing, prompt generation, and generated instructions. The agent owns reading that evidence, writing the digest files, and validating that every claim is grounded.

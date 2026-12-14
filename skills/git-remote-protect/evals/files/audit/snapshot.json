@@ -1,0 +1,317 @@
+{
+  "schema": "codebeltnet/git-remote-protect/snapshot/1",
+  "discovered_at_utc": "2026-01-01T00:00:00Z",
+  "immutable_releases": { "enabled": true, "enforced_by_owner": false },
+  "repository": {
+    "full_name": "codebeltnet/xunit",
+    "default_branch": "main",
+    "visibility": "public",
+    "fork": false,
+    "parent": null,
+    "allow_merge_commit": true,
+    "allow_squash_merge": true,
+    "allow_rebase_merge": true,
+    "delete_branch_on_merge": false,
+    "permissions": {
+      "admin": true,
+      "maintain": true,
+      "push": true,
+      "pull": true
+    }
+  },
+  "viewer": {
+    "id": 1,
+    "login": "maintainer"
+  },
+  "collaborators": [
+    {
+      "login": "maintainer",
+      "role_name": "admin",
+      "id": 1,
+      "push": true,
+      "admin": true
+    }
+  ],
+  "rulesets": [
+    {
+      "id": 10,
+      "name": "Immutable release tags",
+      "target": "tag",
+      "source_type": "Repository",
+      "source": "codebeltnet/xunit",
+      "enforcement": "active",
+      "current_user_can_bypass": "never",
+      "details_accessible": true,
+      "conditions": {
+        "ref_name": {
+          "exclude": [],
+          "include": [
+            "refs/tags/v*"
+          ]
+        }
+      },
+      "rules": [
+        {
+          "type": "update"
+        },
+        {
+          "type": "deletion"
+        }
+      ],
+      "bypass_actors": []
+    },
+    {
+      "id": 11,
+      "name": "PR quality gate",
+      "target": "branch",
+      "source_type": "Repository",
+      "source": "codebeltnet/xunit",
+      "enforcement": "active",
+      "current_user_can_bypass": "never",
+      "details_accessible": true,
+      "conditions": {
+        "ref_name": {
+          "exclude": [],
+          "include": [
+            "~DEFAULT_BRANCH"
+          ]
+        }
+      },
+      "rules": [
+        {
+          "type": "required_status_checks",
+          "parameters": {
+            "strict_required_status_checks_policy": false,
+            "do_not_enforce_on_create": false,
+            "required_status_checks": [
+              {
+                "context": "PR quality gate",
+                "integration_id": 15368
+              }
+            ]
+          }
+        }
+      ],
+      "bypass_actors": []
+    },
+    {
+      "id": 12,
+      "name": "Release tag creation",
+      "target": "tag",
+      "source_type": "Repository",
+      "source": "codebeltnet/xunit",
+      "enforcement": "active",
+      "current_user_can_bypass": "always",
+      "details_accessible": true,
+      "conditions": {
+        "ref_name": {
+          "exclude": [],
+          "include": [
+            "refs/tags/v*"
+          ]
+        }
+      },
+      "rules": [
+        {
+          "type": "creation"
+        }
+      ],
+      "bypass_actors": [
+        {
+          "actor_id": 5,
+          "actor_type": "RepositoryRole",
+          "bypass_mode": "always"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "name": "main",
+      "target": "branch",
+      "source_type": "Repository",
+      "source": "codebeltnet/xunit",
+      "enforcement": "active",
+      "current_user_can_bypass": "never",
+      "details_accessible": true,
+      "conditions": {
+        "ref_name": {
+          "exclude": [],
+          "include": [
+            "~DEFAULT_BRANCH"
+          ]
+        }
+      },
+      "rules": [
+        {
+          "type": "deletion"
+        },
+        {
+          "type": "required_linear_history"
+        },
+        {
+          "type": "pull_request",
+          "parameters": {
+            "required_approving_review_count": 0,
+            "dismiss_stale_reviews_on_push": true,
+            "required_reviewers": [],
+            "require_code_owner_review": false,
+            "dismissal_restriction": {
+              "enabled": false,
+              "allowed_actors": []
+            },
+            "require_last_push_approval": false,
+            "required_review_thread_resolution": false,
+            "require_extra_approval_for_unattributed_changes": true,
+            "allowed_merge_methods": [
+              "squash",
+              "rebase"
+            ]
+          }
+        },
+        {
+          "type": "non_fast_forward"
+        }
+      ],
+      "bypass_actors": []
+    }
+  ],
+  "inherited_rulesets": [],
+  "effective_default_branch_rules": [],
+  "legacy_branch_protection": null,
+  "environments": [
+    {
+      "name": "NuGet.org",
+      "can_admins_bypass": true,
+      "wait_timer": null,
+      "prevent_self_review": false,
+      "reviewers": [
+        {
+          "login": "maintainer",
+          "id": 1,
+          "type": "User"
+        }
+      ],
+      "other_protection_rule_types": [],
+      "deployment_branch_policy": {
+        "protected_branches": false,
+        "custom_branch_policies": true
+      },
+      "custom_branch_policies": [
+        {
+          "id": 14,
+          "name": "v*",
+          "type": "tag"
+        }
+      ]
+    },
+    {
+      "name": "Production",
+      "can_admins_bypass": true,
+      "wait_timer": null,
+      "prevent_self_review": false,
+      "reviewers": [
+        {
+          "login": "maintainer",
+          "id": 1,
+          "type": "User"
+        }
+      ],
+      "other_protection_rule_types": [],
+      "deployment_branch_policy": {
+        "protected_branches": false,
+        "custom_branch_policies": true
+      },
+      "custom_branch_policies": [
+        {
+          "id": 15,
+          "name": "main",
+          "type": "branch"
+        },
+        {
+          "id": 16,
+          "name": "v*",
+          "type": "tag"
+        }
+      ]
+    }
+  ],
+  "actions_permissions": {
+    "enabled": true,
+    "allowed_actions": "all",
+    "sha_pinning_required": false
+  },
+  "actions_workflow_permissions": {
+    "default_workflow_permissions": "read",
+    "can_approve_pull_request_reviews": false
+  },
+  "observed_checks": [
+    {
+      "context": "PR quality gate",
+      "integration_id": 15368,
+      "app_slug": "github-actions"
+    }
+  ],
+  "workflows": {
+    "workflows": [
+      {
+        "jobs": [
+          {
+            "name": "PR quality gate",
+            "id": "check"
+          }
+        ],
+        "triggers_pr_default": true,
+        "file": "pr.yml"
+      },
+      {
+        "triggers_release_published": true,
+        "jobs": [
+          {
+            "id": "deploy",
+            "environment": "NuGet.org"
+          }
+        ],
+        "file": "deploy.yml"
+      }
+    ],
+    "pr_check_candidates": [
+      {
+        "context": "PR quality gate",
+        "job_id": "check",
+        "is_aggregate_gate": true,
+        "workflow": "pr.yml"
+      }
+    ],
+    "release_tag_patterns": [
+      "v*"
+    ],
+    "environments": [
+      {
+        "required_refs": [
+          {
+            "name": "main",
+            "type": "branch"
+          }
+        ],
+        "name": "Production",
+        "workflows": [
+          "pr.yml"
+        ]
+      },
+      {
+        "required_refs": [
+          {
+            "name": "v*",
+            "type": "tag"
+          }
+        ],
+        "name": "NuGet.org",
+        "workflows": [
+          "deploy.yml"
+        ]
+      }
+    ],
+    "parse_errors": []
+  },
+  "access_issues": []
+}

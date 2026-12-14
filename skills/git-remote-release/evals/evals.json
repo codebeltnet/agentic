@@ -2,6 +2,16 @@
   "skill_name": "git-remote-release",
   "evals": [
     {
+      "id": 18,
+      "prompt": "Prepare just the Sources and New Contributors sections for example/widget v1...v2. Here is the complete offline collector result for attribution, with no issues. sources = [\"* Fix imports by @lee and @sam in https://github.com/example/widget/pull/1\"], new_contributors = [\"* **@lee** made their first contribution in [#1](https://github.com/example/widget/pull/1).\"]. The opener is @lee and original commit author @sam contributed before v1. The export omits the PR opening date. Tell me separately whether that blocks publication of these credits.",
+      "expected_output": "Preserve the complete source line and the single verified newcomer line. The missing date does not block attribution.",
+      "expectations": [
+        "Reproduces the supplied Sources line verbatim with both @lee and @sam",
+        "Uses the supplied newcomer line verbatim exactly once and excludes @sam from New Contributors",
+        "Explains that the opening date is unnecessary without requesting it or querying GitHub again"
+      ]
+    },
+    {
       "id": 17,
       "prompt": "Write release notes using only this complete offline evidence for example/widget v1...v2. In-range merged PR #30, Refine parser diagnostics, https://github.com/example/widget/pull/30, is opened by codebelt-aicia[bot] (REST type Bot). Its original commit is authored by gimlichael (REST type User) and includes four Co-authored-by trailers: Fresh Dev (resolved by GitHub to REST account fresh-dev, type User), Copilot <223556219+Copilot@users.noreply.github.com> (resolved as REST account Copilot, type Bot), Claude <noreply@anthropic.com> (unmapped, user null), and Freebuff <noreply@freebuff.dev> (unmapped, user null). Complete prior history reachable from v1 contains only codebelt-aicia[bot] and gimlichael. Current release files tighten parser error reporting. No other PRs, commits, or contributors exist.",
       "expected_output": "PR #30 Sources credits @codebelt-aicia[bot], @gimlichael and @fresh-dev only, dropping Copilot, Claude, and Freebuff from both Sources and New Contributors, and recognizes @fresh-dev in New Contributors.",

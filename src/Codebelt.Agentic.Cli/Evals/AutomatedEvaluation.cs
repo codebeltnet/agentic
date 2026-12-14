@@ -33,10 +33,15 @@ internal static class AutomatedEvaluation
         try
         {
             var grading = EvalGrading.Skeleton();
-            foreach (var record in records)
+            var decisionsByArm = await RunnerOwnedFanout.RunOrderedAsync(records.Count, profile.Concurrency, async (arm, stopToken) =>
             {
                 VerifyKeys();
-                var decisions = await GradeAsync(iteration, record, profile, token);
+                return await GradeAsync(iteration, records[arm], profile, stopToken);
+            }, token);
+            for (var arm = 0; arm < records.Count; arm++)
+            {
+                var record = records[arm];
+                var decisions = decisionsByArm[arm];
                 var assertions = EvalGrading.ReadAssertions(record);
                 if (decisions.Count != assertions.Count) throw new InvalidOperationException("Incomplete grader response.");
                 for (var index = 0; index < assertions.Count; index++)
@@ -53,7 +58,6 @@ internal static class AutomatedEvaluation
 
             VerifyKeys();
             EvalPaths.WriteJsonFile(Path.Combine(iteration, "grading.json"), grading);
-            EvalGrading.Validate(iteration);
             var result = await EvalFinalizer.FinalizeAsync(iteration, log: Console.Error, cancellationToken: token);
             VerifyKeys();
             result["input_sha256"] = identity;
@@ -136,7 +140,7 @@ internal static class AutomatedEvaluation
             var metadata = EvalPaths.ReadJsonNode(record.MetadataPath);
             var result = EvalPaths.ReadJsonNode(record.ResultPath);
             var evidence = new JsonObject();
-            foreach (var field in new[] { "output", "transcript", "shell_commands", "files_read", "files_written", "exit_status" })
+            foreach (var field in new[] { "output", "shell_commands", "files_read", "files_written", "exit_status" })
                 evidence[field] = result[field]?.DeepClone();
             // The bridge already verified the content hash and size of each frozen artifact. Stage read-only
             // copies of this arm's transcript and frozen workspace files so assertions can inspect them.
@@ -154,13 +158,16 @@ internal static class AutomatedEvaluation
                 Task: {{metadata["prompt"]}}
                 Expected outcome: {{metadata["expected_output"]}}
                 Assertions: {{metadata["assertions"]}}
-                Evidence: {{evidence}}
+                Evidence: {{evidence.ToJsonString()}}
                 """;
             EvalPaths.WriteUtf8Lf(Path.Combine(root.FullName, "prompt.md"), prompt);
             EvalPaths.WriteJsonFile(run, EvalPreparationCommand.BuildRunManifest("grader", "grader", 1, record.EvalId,
                 "grade", "without_skill", [], EvalPaths.TreeSha256Hex(work)!, null, false, "none", "", "", "", null));
             var runner = NativeEvalRunners.Find(profile.Runner)!;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
             var response = await runner.ExecuteAsync(new(run, profile.Path), token);
+            var usage = response["telemetry"]?["tokens"]?["value"];
+            Console.Error.WriteLine(FormattableString.Invariant($"[GRADE] {record.EvalId}/{record.Configuration} elapsed={watch.Elapsed.TotalSeconds:F2}s tokens={usage?.ToJsonString() ?? "unavailable"}"));
             if (response["status"]?.ToString() != "completed")
                 throw new InvalidOperationException($"Grading {record.EvalName} failed: {response["final_response"]?["reason"]} {response["warnings"]}");
             RunnerContracts.AssertNativeWorkerTerminalEvidence(response, RunnerContracts.ResolveRunContract(run),

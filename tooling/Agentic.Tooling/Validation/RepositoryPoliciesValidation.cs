@@ -282,6 +282,19 @@ internal static partial class RepositoryPoliciesValidation
         return misaligned;
     }
 
+    public static IEnumerable<string> FindMissingLauncherGuidance(IEnumerable<(string Path, string Content)> documents)
+    {
+        foreach (var skill in documents.Where(d => d.Path.StartsWith("skills/", StringComparison.Ordinal))
+                     .GroupBy(d => d.Path.Split('/')[1]))
+        {
+            if (!skill.Any(d => d.Content.Contains(Packaging.AgenticCliVersion.CommandPrefix, StringComparison.Ordinal))) continue;
+            var path = $"skills/{skill.Key}/SKILL.md";
+            var entry = skill.FirstOrDefault(d => d.Path == path).Content;
+            if (entry is null || entry.Split('\n').Count(line => line.TrimEnd() == Packaging.AgenticCliVersion.LauncherGuidance) != 1)
+                yield return path;
+        }
+    }
+
     public static async Task ValidateAgenticCliReferencesAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
         var documents = new List<(string, string)>();
@@ -292,6 +305,9 @@ internal static partial class RepositoryPoliciesValidation
         }
 
         var misaligned = FindMisalignedToolReferences(documents);
+        var missing = FindMissingLauncherGuidance(documents).ToArray();
+        if (missing.Length > 0)
+            throw new InvalidDataException($"Include AgenticCliVersion.LauncherGuidance exactly once in {string.Join(", ", missing)}");
         if (misaligned.Count > 0)
         {
             throw new InvalidDataException($"Skill tool references must read '{Packaging.AgenticCliVersion.CommandPrefix} <capability>' without hardcoded version pins (C#: \"{Packaging.AgenticCliVersion.PackageId}\"): {string.Join(", ", misaligned)}");

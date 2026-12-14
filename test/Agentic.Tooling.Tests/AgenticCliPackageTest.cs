@@ -31,8 +31,11 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
 
     public enum Launcher
     {
-        /// <summary>The documented <c>dnx</c> command (<c>dnx.cmd</c> on Windows).</summary>
+        /// <summary>The skill launcher, bypassing the Windows batch shim.</summary>
         Dnx,
+
+        /// <summary>The unmodified SDK launcher, including the Windows shim.</summary>
+        Native,
 
         /// <summary><c>dotnet dnx</c> under a <c>global.json</c> that pins the newest installed .NET 10 SDK.</summary>
         Sdk10,
@@ -258,6 +261,13 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         var unmapped = await consumer.DnxAsync(["--version"], mapping: "Other.*");
         var mapped = await consumer.DnxAsync(["--version"], mapping: "Codebelt.*");
         var sdkCommand = await consumer.RunAsync(["dnx", PackageId, "--yes", "--", "--version"], dotnet: true);
+        using var native = new Consumer(tool, Launcher.Native);
+        File.Copy(Path.Combine(consumer.Root, "global.json"), Path.Combine(native.Root, "global.json"));
+        var alternate = OperatingSystem.IsWindows()
+            ? await native.DnxAsync(["--version"], mapping: "Codebelt.*")
+            : await consumer.RunAsync(["exec", tool.SdkDriver, "dnx", PackageId, "--yes", "--", "--version"], mapping: "Codebelt.*", dotnet: true);
+        Assert.Equal(mapped.ExitCode, alternate.ExitCode);
+        Assert.Equal(mapped.Stdout, alternate.Stdout);
 
         // The dnx command of the 10.0.400 SDK and later selects the newest installed SDK; dotnet dnx obeys the pin and,
         // with the 8.0.100 SDK unavailable or without dnx, cannot run at all. That is why skills document dnx.
@@ -281,12 +291,22 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
 
         /// <summary>The installed SDK versions, oldest first, as <c>dotnet --list-sdks</c> orders them.</summary>
         public IReadOnlyList<string> Sdks { get; private set; } = [];
+        public string SdkDriver { get; private set; } = "";
 
         public async ValueTask InitializeAsync()
         {
             var sdks = new List<string>();
             await ChildProcess.RunAsync(new ChildProcessRequest("dotnet", ["--list-sdks"], Feed, Timeout: TimeSpan.FromMinutes(1)),
-                (line, isStderr) => { if (!isStderr && line.Length > 0) lock (sdks) { sdks.Add(line.Split(' ')[0]); } }, onStarted: null, CancellationToken.None);
+                (line, isStderr) =>
+                {
+                    if (isStderr || line.Length == 0) return;
+                    var version = line.Split(' ')[0];
+                    lock (sdks)
+                    {
+                        sdks.Add(version);
+                        SdkDriver = Path.Combine(line[(version.Length + 2)..^1], version, "dotnet.dll");
+                    }
+                }, onStarted: null, CancellationToken.None);
             Sdks = sdks;
 
             // Release validation runs the immutable release artifact; otherwise pack the build this test project already
@@ -398,10 +418,13 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
 
             if (overrides != null) foreach (var entry in overrides) environment[entry.Key] = entry.Value;
 
-            // On Windows the launcher finds dnx as dnx.cmd on PATH and runs it through the command processor, as a shell does.
-            (string FileName, string[] Arguments) command = dotnet || launcher == Launcher.Sdk10
-                ? ("dotnet", dotnet ? arguments : ["dnx", .. arguments])
-                : ("dnx", arguments);
+            // The Windows batch shim can lose the tool's exit code at endlocal.
+            (string FileName, string[] Arguments) command = dotnet ? ("dotnet", arguments) : launcher switch
+            {
+                Launcher.Sdk10 => ("dotnet", ["dnx", .. arguments]),
+                Launcher.Dnx when OperatingSystem.IsWindows() => ("dotnet", ["exec", tool.SdkDriver, "dnx", .. arguments]),
+                _ => ("dnx", arguments)
+            };
             var stdout = new StringBuilder();
             var stderr = new StringBuilder();
             var outcome = await ChildProcess.RunAsync(

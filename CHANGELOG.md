@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.0] - 2026-12-14
+
+This is a minor release that adds the `git-remote-protect` skill and CLI capability for read-only-first GitHub repository protection governance (including immutable releases, floating version aliases, tag-only deployment environment assessment, and token/block shell tag-guard scanning), adds the `validate-workflows` CLI capability to enforce Codebelt caller workflow naming conventions while preserving existing published action and reusable workflow contracts, aligns the caller workflow and DocFX templates in `dotnet-new-lib-slnx`, `dotnet-new-app-slnx`, and `dotnet-segregated-assets`, and hardens release-asset upload guards, eval fanout, and `git-remote-release` newcomer handling.
+
+### Added
+
+- Added the `git-remote-protect` skill (`skills/git-remote-protect`) and CLI capability (`src/Codebelt.Agentic.Cli/GitRemoteProtect`) to discover, assess, plan, apply under exclusive workspace-locked preview approval, verify, and export GitHub repository protection settings including branch and tag rulesets, immutable releases, floating version aliases, deployment environments, and Actions permissions, with administrator deployment bypass classified as a recovery policy deviation, two-pass workflow inspection with token- and block-scanning shell tag guards (including here-string tokenization) that preserve tag-only `nuget-org` access on tag-guarded `workflow_dispatch` triggers without inferring `branch:main` while failing closed on disjunctive, negated, conditional, override, or bypass guards, redundant tag-pattern pruning, and preservation of unreferenced legacy environments,
+- Added the `validate-workflows` CLI capability (`src/Codebelt.Agentic.Cli/WorkflowConventions`) to enforce Codebelt caller workflow naming conventions (`snake_case` jobs, `kebab-case` step IDs, inputs, outputs, repository-owned named arguments, and CI environments, and `UPPER_SNAKE_CASE` environment variables) while preserving third-party contracts and only the documented legacy published `camelCase` inputs on shared `codebeltnet/*` actions and reusable workflows until DLCGEAR, and wired it into the acceptance criteria of `dotnet-new-lib-slnx`, `dotnet-new-app-slnx`, and `dotnet-segregated-assets`,
+- Added shared CLI launcher fallback guidance across `AGENTS.md` and the 16 CLI-invoking `SKILL.md` files (with shim-free SDK driver coverage in `test/Agentic.Tooling.Tests/AgenticCliPackageTest.cs`), deterministic template and skill-contract validation for rendered scaffold workflows (`tooling/Agentic.Tooling/Validation/ScaffoldTemplatesValidation.cs`, `tooling/Agentic.Tooling/Validation/SkillContractsValidation.cs`), and a `Codebelt.Extensions.YamlDotNet` package reference in `tooling/Agentic.Tooling/Agentic.Tooling.csproj`.
+
+### Changed
+
+- Changed `dotnet-new-lib-slnx` shared workflow templates from a single legacy `ci-pipeline.yml` to the separated `pr.yml`, `verify.yml`, `release.yml`, `prerelease.yml`, `deploy.yml`, and `assurance.yml` topology with `ubuntu-26.04`, tag-only `nuget-org` Trusted Publishing, `codebelt-net` DocFX promotion, `codebeltnet/install-dotnet@v3`, `codebeltnet/jobs-nuget-push@v3`, explicit signing inputs for `codebeltnet/docfx-oci-build@v1`, idempotent draft-verified DocFX OCI asset uploads in `release.yml`, unignored `.docfx/packages/` in `.gitignore`, and `codebeltnet/docfx:2` framework-view local build scripts,
+- Changed `dotnet-new-app-slnx` workflow templates to clean app-only `pr.yml` and `verify.yml` verification workflows (build, test, and `PR quality gate` on `ubuntu-26.04`) without library-only NuGet publication or DocFX deployment,
+- Changed `dotnet-segregated-assets` workflow templates (`assets/ci-pipeline.yml`, `assets/ci-artifact-jobs.yml`) and guidance to use the `snake_case` `docker_build` job identifier, `ubuntu-26.04`, and current artifact actions (`actions/upload-artifact@v7`, `actions/download-artifact@v8`),
+- Changed `validate-local` and eval grading/preflight orchestration to bound concurrency and reuse builds (`tooling/Agentic.Tooling`, `src/Codebelt.Agentic.Cli/Evals`), doubled the `validate-windows` job timeout in `.github/workflows/verify.yml` to 10 minutes, guarded release asset retries in `.github/workflows/release.yml` to fail when a release is already published, and updated `skills/git-remote-release` to use complete collector `new_contributors` lists verbatim without redundant identity or history queries alongside exact-tag alias and immutable-release draft asset guidance.
+
 ## [0.15.0] - 2026-12-12
 
 This is a minor release that contains breaking changes: it replaces the per-skill file-based apps and the root `scripts` layout with the `Codebelt.Agentic.Cli` .NET tool run through versionless `dnx`, adopts the Codebelt `src/`, `test/`, and `tooling/` repository layout with MinVer versioning, and adds the `git-nuget-tp` skill, the `skill-evaluations` CLI capability with relocated eval runners, contributor-local package sync, Roslyn member-reduced bound sample validation for `dotnet-docfx-digest`, and owned build-server isolation.
@@ -1047,6 +1064,7 @@ This is a minor release that introduces two complementary git workflow skills, e
 
 - Improved scaffold fidelity with hidden `.bot` asset preservation, explicit UTF-8 and BOM handling, and checks aimed at preventing mojibake or incomplete generated output.
 
+[0.16.0]: https://github.com/codebeltnet/agentic/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/codebeltnet/agentic/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/codebeltnet/agentic/compare/v0.13.3...v0.14.0
 [0.13.3]: https://github.com/codebeltnet/agentic/compare/v0.13.2...v0.13.3

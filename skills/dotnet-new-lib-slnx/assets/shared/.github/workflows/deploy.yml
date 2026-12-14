@@ -1,0 +1,126 @@
+name: Deploy Flow
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        type: string
+        description: Existing published GitHub Release tag to deploy, e.g. v1.0.0.
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: '{REPO_SLUG}-deploy-${{ github.event.release.tag_name || inputs.tag }}'
+  cancel-in-progress: false
+
+jobs:
+  resolve_release:
+    if: ${{ github.event_name != 'release' || !github.event.release.prerelease }}
+    name: Resolve published release and authoritative SHA
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      commit-sha: ${{ steps.resolve.outputs.commit-sha }}
+    steps:
+      - id: resolve
+        name: Validate release identity and resolve the released commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_REF: ${{ github.ref }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "release" ]]; then
+            if ! jq -e --arg tag "$RELEASE_TAG" '.action == "published" and .release.draft == false and .release.tag_name == $tag' "$GITHUB_EVENT_PATH" >/dev/null; then
+              echo "::error::Deployment requires a published, non-draft GitHub Release matching '$RELEASE_TAG'."
+              exit 1
+            fi
+          elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ "$WORKFLOW_REF" != "refs/heads/main" ]]; then
+              echo "::error::Deployment dispatch must target refs/heads/main; received '$WORKFLOW_REF'."
+              exit 1
+            fi
+          else
+            echo "::error::Unsupported deployment event '$GITHUB_EVENT_NAME'."
+            exit 1
+          fi
+
+          RELEASE_VERSION="${RELEASE_TAG#v}"
+          if [[ "$RELEASE_TAG" != v* || "$RELEASE_VERSION" == *-* ]]; then
+            echo "::error::'$RELEASE_TAG' must be a final release tag."
+            exit 1
+          fi
+
+          release_json="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG")"
+          archive_name="{REPO_SLUG}-docfx-$RELEASE_VERSION.oci.tar"
+          checksum_name="$archive_name.sha256"
+          if ! jq -e --arg archive "$archive_name" --arg checksum "$checksum_name" \
+            'any(.assets[]; .name == $archive and .state == "uploaded") and any(.assets[]; .name == $checksum and .state == "uploaded")' <<< "$release_json" >/dev/null; then
+            echo "::error::GitHub Release '$RELEASE_TAG' must contain '$archive_name' and '$checksum_name'."
+            exit 1
+          fi
+
+          object_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$RELEASE_TAG" --jq .sha)"
+          {
+            echo "version=$RELEASE_VERSION"
+            echo "tag=$RELEASE_TAG"
+            echo "commit-sha=$object_sha"
+          } >> "$GITHUB_OUTPUT"
+
+  assurance:
+    needs: [resolve_release]
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/assurance.yml
+    with:
+      tag: ${{ needs.resolve_release.outputs.tag }}
+      commit-sha: ${{ needs.resolve_release.outputs.commit-sha }}
+
+  promote_docfx_image:
+    name: Promote the released DocFX OCI image
+    needs: [resolve_release, assurance]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    environment: codebelt-net
+    permissions:
+      contents: read
+    steps:
+      - name: Download the immutable OCI assets from the GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.resolve_release.outputs.version }}
+          RELEASE_TAG: ${{ needs.resolve_release.outputs.tag }}
+          RELEASE_SHA: ${{ needs.resolve_release.outputs.commit-sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$RELEASE_TAG" --jq .sha)" != "$RELEASE_SHA" ]]; then
+            echo "::error::Release tag moved during approval. Refusing promotion."
+            exit 1
+          fi
+          artifact_directory="$RUNNER_TEMP/docfx-release-asset"
+          mkdir -p "$artifact_directory"
+          archive_name="{REPO_SLUG}-docfx-$RELEASE_VERSION.oci.tar"
+          checksum_name="$archive_name.sha256"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$archive_name" --dir "$artifact_directory"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$checksum_name" --dir "$artifact_directory"
+
+      - id: publish
+        name: Promote the verified OCI artifact and confirm its digest
+        uses: codebeltnet/oci-artifact-publish@v1
+        with:
+          archive-path: ${{ runner.temp }}/docfx-release-asset/{REPO_SLUG}-docfx-${{ needs.resolve_release.outputs.version }}.oci.tar
+          checksum-path: ${{ runner.temp }}/docfx-release-asset/{REPO_SLUG}-docfx-${{ needs.resolve_release.outputs.version }}.oci.tar.sha256
+          version: ${{ needs.resolve_release.outputs.version }}
+          revision: ${{ needs.resolve_release.outputs.commit-sha }}
+          repository: jcr.codebelt.net/{SONARCLOUD_ORG}/{REPO_SLUG}-docfx
+          username: ${{ secrets.JCR_USERNAME }}
+          password: ${{ secrets.JCR_PASSWORD }}

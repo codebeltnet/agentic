@@ -50,7 +50,8 @@ Do not cherry-pick only the files that feel essential. The shared scaffold contr
 - `.github/CODE_OF_CONDUCT.md`
 - `.github/CONTRIBUTING.md`
 - `.github/dependabot.yml`
-- `.github/workflows/ci-pipeline.yml`
+- `.github/workflows/pr.yml`
+- `.github/workflows/verify.yml`
 
 Root `AGENTS.md` is the single generated agent-instruction source. It contains coding standards, test conventions, coverage rules, optional benchmarking guidance, XML documentation conventions, and `.bot/` workspace guidance.
 

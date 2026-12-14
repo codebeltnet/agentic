@@ -170,13 +170,15 @@ internal static class RepositoryValidation
     {
         string AtRoot(string relative) => Path.Combine(root, relative);
         var fixture = $"{WorktreesSkill}/evals/files/coordination/runtime";
-        var host = await BuildAsync(fixture + "/workspace-host.cs").ConfigureAwait(false);
-        var tests = await BuildAsync("test/regression-drivers/worktree-coordination.cs").ConfigureAwait(false);
         var work = Directory.CreateTempSubdirectory("agentic-worktrees-");
         try
         {
             // worktree-state is a capability of the skills' .NET tool; the driver runs it from this build.
-            var cli = await AgenticCliBuild.BuildAsync(root, Path.Combine(work.FullName, "cli"), diagnostics.WriteLine, cancellationToken).ConfigureAwait(false);
+            var builds = await Task.WhenAll(
+                BuildAsync(fixture + "/workspace-host.cs"),
+                BuildAsync("test/regression-drivers/worktree-coordination.cs"),
+                AgenticCliBuild.BuildAsync(root, Path.Combine(work.FullName, "cli"), diagnostics.WriteLine, cancellationToken)).ConfigureAwait(false);
+            var (host, tests, cli) = (builds[0], builds[1], builds[2]);
             await RunVerifiedAsync(new ChildProcessRequest("dotnet", [tests, host, cli], root, Timeout: BuildTimeout),
                 line => line.StartsWith("[COMPLETE]", StringComparison.Ordinal) && line.EndsWith("simulated coordination scenarios passed", StringComparison.Ordinal),
                 diagnostics, cancellationToken).ConfigureAwait(false);

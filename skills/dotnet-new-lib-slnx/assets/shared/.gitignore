@@ -28,7 +28,8 @@ bld/
 # NuGet
 *.nupkg
 *.snupkg
-packages/
+**/[Pp]ackages/*
+!**/[Pp]ackages/build/
 
 # Test results
 [Tt]est[Rr]esult*/
@@ -43,7 +44,13 @@ publish/
 BenchmarkDotNet.Artifacts/
 
 # DocFX
+!/.docfx/packages/
+!/.docfx/packages/**
 _site/
+/.docfx/wwwroot/
+/.docfx/api/**/*.yml
+/.docfx/**/*.manifest
+/.docfx/run-actions/
 
 # OS files
 .DS_Store

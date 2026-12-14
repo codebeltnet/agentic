@@ -1,0 +1,8 @@
+{
+  "approval_id": "APR-16AC324BE508",
+  "writes_started": true,
+  "completed_count": 2,
+  "pre_apply_backup": "pre-apply-export.json",
+  "apply_result": "apply-result.json",
+  "reason": "HTTP 500"
+}

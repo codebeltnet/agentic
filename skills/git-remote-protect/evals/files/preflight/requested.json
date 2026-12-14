@@ -1,0 +1,54 @@
+{
+  "schema": "codebeltnet/git-remote-protect/policy/1",
+  "derived": false,
+  "branch_rulesets": [
+    {
+      "name": "PR quality gate",
+      "enforcement": "active",
+      "include_refs": [
+        "~DEFAULT_BRANCH"
+      ],
+      "exclude_refs": [],
+      "bypass_actors": [],
+      "rules": [
+        {
+          "type": "required_status_checks",
+          "parameters": {
+            "strict_required_status_checks_policy": false,
+            "do_not_enforce_on_create": false,
+            "required_status_checks": [
+              {
+                "context": "Missing CI check"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "tag_rulesets": [],
+  "environments": [
+    {
+      "name": "Production",
+      "wait_timer": 0,
+      "prevent_self_review": true,
+      "can_admins_bypass": true,
+      "reviewers": [
+        {
+          "login": "maintainer",
+          "id": 1,
+          "type": "User"
+        }
+      ],
+      "deployment_branch_policy": {
+        "protected_branches": true,
+        "custom_branch_policies": false
+      },
+      "custom_branch_policies": []
+    }
+  ],
+  "actions_workflow_permissions": {
+    "default_workflow_permissions": "read",
+    "can_approve_pull_request_reviews": false
+  }
+}

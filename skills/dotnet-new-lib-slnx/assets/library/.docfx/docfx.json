@@ -10,9 +10,12 @@
         }
       ],
       "dest": "api",
+      "memberLayout": "separatePages",
       "filter": "filterConfig.yml",
       "properties": {
-        "TargetFramework": "{DOCFX_TARGET_FRAMEWORK}"
+        "TargetFramework": "{DOCFX_TARGET_FRAMEWORK}",
+        "SignAssembly": "false",
+        "SkipSignAssembly": "true"
       }
     }
   ],

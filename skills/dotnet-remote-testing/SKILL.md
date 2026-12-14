@@ -12,6 +12,8 @@ compatibility: >
 
 ## Do this now
 
+Resolve the CLI launcher once and reuse it. Prefer native `dnx`. If missing, a Windows `.cmd` shim, or blocked by an older SDK pin, use the last `VERSION [ROOT]` from `dotnet --list-sdks` (10+). Replace only `dnx` with `dotnet exec "ROOT/VERSION/dotnet.dll" dnx` throughout. In Windows Git Bash go straight to this fallback when only `dnx.cmd` is installed. Keep the working directory, quote paths and never retry tool errors.
+
 **You were invoked. That is the request. Run the tests.**
 
 Your first action is this command — not a question, not a menu, not a summary of what you could do:

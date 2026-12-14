@@ -8,6 +8,24 @@ namespace Agentic.Evals;
 /// <summary>Runs the package's foreground Phase 1 and freezes its runner-produced evidence.</summary>
 internal static class RunnerOwnedFanout
 {
+    // Both phases start independent CLI processes. Respect smaller profiles and bound startup
+    // bursts even when a large execution profile is mostly waiting for provider responses.
+    internal static async Task<T[]> RunOrderedAsync<T>(int count, int concurrency,
+        Func<int, CancellationToken, Task<T>> run, CancellationToken token)
+    {
+        var results = new T[count];
+        var options = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = Math.Min(concurrency, Math.Min(4, Environment.ProcessorCount)),
+            CancellationToken = token,
+        };
+        await Parallel.ForEachAsync(Enumerable.Range(0, count), options, async (index, stop) =>
+        {
+            results[index] = await run(index, stop).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+        return results;
+    }
+
     private const string ProgressLog = "progress/phase1-progress.jsonl";
     private const int GraceSeconds = 30;
 
@@ -100,11 +118,13 @@ internal static class RunnerOwnedFanout
             var records = EvalManifestPaths.GetRunRecords(iteration, manifest);
             progress.Progress($"preflight started for {records.Count} arms");
             var incompatibleCount = 0;
-            foreach (var record in records)
+            var checks = await RunOrderedAsync(records.Count, identity.Profile.Concurrency,
+                (index, stop) => Task.FromResult(InvokePreflight(identity, records[index], progressPath, stop)),
+                cancellationToken).ConfigureAwait(false);
+            for (var index = 0; index < records.Count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var preflight = InvokePreflight(identity, record, progressPath, cancellationToken);
-                var preflightSummary = PreflightSummary.CreateWorkerSummary(record, preflight, identity.Descriptor);
+                var preflightSummary = PreflightSummary.CreateWorkerSummary(records[index], checks[index], identity.Descriptor);
                 preflights.Add(preflightSummary);
                 if (JsonText(preflightSummary["status"]) != "compatible")
                 {

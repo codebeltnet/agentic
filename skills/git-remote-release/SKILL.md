@@ -6,9 +6,13 @@ description: >
 
 # Git Remote Release
 
+Resolve the CLI launcher once and reuse it. Prefer native `dnx`. If missing, a Windows `.cmd` shim, or blocked by an older SDK pin, use the last `VERSION [ROOT]` from `dotnet --list-sdks` (10+). Replace only `dnx` with `dotnet exec "ROOT/VERSION/dotnet.dll" dnx` throughout. In Windows Git Bash go straight to this fallback when only `dnx.cmd` is installed. Keep the working directory, quote paths and never retry tool errors.
+
 ![Git Remote Release](https://raw.githubusercontent.com/codebeltnet/agentic/main/skills/git-remote-release/assets/hero.jpg)
 
 This skill generates polished GitHub release notes from the commits and pull requests between two tags, two branches, or the current branch and the upstream default branch. It produces a human-friendly summary optimized for release notes, not a raw commit log.
+
+Use exact tags such as `v1.0.0` or `v2.0.0-preview.1` for versioned publications. Keep `v1` and `v1.0` as ordinary Git aliases managed separately by authorized maintainers or automation. Attach and verify all assets on the draft before publishing an immutable release. This notes workflow never publishes, uploads assets or moves tags.
 
 When explicit tags or a compare URL are provided, the skill works entirely through GitHub's API — no local clone is needed. An initial release with no previous release tag includes all history reachable from the current ref. When no input is provided, the skill detects the current Git working repository and resolves the comparison range from local branch and remote state.
 
@@ -24,7 +28,7 @@ Use an output directory under the operating system's temporary directory. Do not
 
 Read the resulting `commits`, every `pull_requests[].commits`, and final `files` before writing the summary. Use `sources` verbatim in the Sources section. The opening PR body is context, not the change inventory. Check each meaningful final file change against the summary. Inspect `files_without_patch` through another read-only route when needed; binary files and omitted patches still require consideration. Distinguish repository test/build tooling changes from changes to dependencies shipped to package consumers before claiming a breaking change.
 
-The collector identifies first-time GitHub `User` accounts from verified PR, commit-author, and co-author identities, checking complete prior history for later releases as described in Step 3b. Use its `new_contributors` lines verbatim after Sources. For tag ranges, optionally pass GitHub's saved first-contribution metadata with `--generated-notes <temporary-directory>/generated-notes.json`; it is supporting evidence rather than an exhaustive newcomer list. Newcomer recognition never replaces source inventory, commit expansion, or final-diff inspection. Disclose unavailable identity or history evidence rather than claiming there are no new contributors.
+The collector identifies first-time GitHub `User` accounts from verified PR, commit-author, and co-author identities, checking complete prior history for later releases as described in Step 3b. When collection is complete, use its `new_contributors` lines verbatim after Sources (an empty list means none). Skip duplicate identity and history queries. PR opening dates do not establish first contributions. If evidence is incomplete or missing, resolve the gaps using Step 3b or disclose them. For tag ranges, optionally pass GitHub's saved first-contribution metadata with `--generated-notes <temporary-directory>/generated-notes.json`; it is supporting evidence rather than an exhaustive newcomer list. Newcomer recognition never replaces source inventory, commit expansion, or final-diff inspection. Disclose unavailable identity or history evidence rather than claiming there are no new contributors.
 
 Exit code 1 or `complete: false` means collection is incomplete. Read `issues` and resolve the missing evidence through another read-only route, or explicitly report incomplete sources. The collector deliberately leaves ambiguous rebase/partial integrations and comparison file inventories at the API cap for review. Never silently remove an issue, use an older output after a failed invocation, or treat an unverified commit as a direct source.
 

@@ -31,6 +31,9 @@ internal static class AgenticCliVersion
     /// <summary>The documented versionless invocation prefix: <c>dnx Codebelt.Agentic.Cli --yes --</c>.</summary>
     public const string CommandPrefix = $"dnx {PackageId} --yes --";
 
+    /// <summary>Shared launcher contract embedded in independently installed skills.</summary>
+    public const string LauncherGuidance = """Resolve the CLI launcher once and reuse it. Prefer native `dnx`. If missing, a Windows `.cmd` shim, or blocked by an older SDK pin, use the last `VERSION [ROOT]` from `dotnet --list-sdks` (10+). Replace only `dnx` with `dotnet exec "ROOT/VERSION/dotnet.dll" dnx` throughout. In Windows Git Bash go straight to this fallback when only `dnx.cmd` is installed. Keep the working directory, quote paths and never retry tool errors.""";
+
     /// <summary>Skill documents (Markdown, JSON and C# under <c>skills/</c>) that may invoke the CLI tool.</summary>
     public static bool IsSkillDocument(string relativePath) =>
         relativePath.StartsWith("skills/", StringComparison.Ordinal) &&

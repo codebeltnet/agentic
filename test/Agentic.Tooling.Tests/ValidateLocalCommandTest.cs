@@ -203,6 +203,18 @@ public class ValidateLocalCommandTest : Test
     }
 
     [Theory]
+    [InlineData(2, 1, 2)]
+    [InlineData(8, 2, 4)]
+    [InlineData(16, 2, 8)]
+    [InlineData(24, 2, 12)]
+    [InlineData(36, 3, 12)]
+    [InlineData(60, 5, 12)]
+    public void DefaultBudget_ShouldReserveCapacityForNestedWorkers(int processors, int slots, int share)
+    {
+        Assert.Equal((slots, share), ResourceBudget.For(processors, 64L << 30, ResourceBudget.DefaultConcurrency(processors), 5));
+    }
+
+    [Theory]
     [InlineData(32, 64, 32, 5, 5, 6)]
     [InlineData(8, 64, 32, 5, 2, 4)]
     [InlineData(4, 64, 32, 5, 1, 4)]

@@ -168,7 +168,7 @@ internal static class EvalGrading
     public static async Task<JsonObject> ApplyAsync(string iterationDirectory, string gradingPath = "grading.json", CancellationToken cancellationToken = default)
     {
         var iteration = EvalResultBridge.RequireIteration(iterationDirectory);
-        var freeze = ExecutionFreeze.Verify(iteration, requireOrchestrationState: true);
+        ExecutionFreeze.Verify(iteration, requireOrchestrationState: true);
         var manifest = EvalResultBridge.ReadManifest(iteration);
         var declared = Text(manifest["grading"]);
         if (string.IsNullOrWhiteSpace(declared) || !string.Equals(declared, gradingPath, StringComparison.Ordinal))
@@ -185,6 +185,12 @@ internal static class EvalGrading
             throw new InvalidOperationException($"Canonical result validation before grading application failed: {ex.Message}", ex);
         }
 
+        return ApplyBridged(iteration, gradingPath);
+    }
+
+    // Finalization has already bridged every arm with the stricter dispatch checks.
+    internal static JsonObject ApplyBridged(string iteration, string gradingPath)
+    {
         var validation = Validate(iteration, gradingPath);
         var updates = new List<(ManifestRunRecord Record, JsonObject Before, JsonObject Candidate, bool Changed)>();
         foreach (var record in validation.Records)
@@ -243,7 +249,7 @@ internal static class EvalGrading
             ["canonical_results"] = updates.Count,
             ["graded_assertions"] = validation.GradedAssertions,
             ["changed_results"] = updates.Count(u => u.Changed),
-            ["execution_freeze"] = freeze.Path,
+            ["execution_freeze"] = validation.Freeze.Path,
         };
     }
 

@@ -6,6 +6,8 @@ description: >
 
 # .NET DocFX Digest Steward
 
+Resolve the CLI launcher once and reuse it. Prefer native `dnx`. If missing, a Windows `.cmd` shim, or blocked by an older SDK pin, use the last `VERSION [ROOT]` from `dotnet --list-sdks` (10+). Replace only `dnx` with `dotnet exec "ROOT/VERSION/dotnet.dll" dnx` throughout. In Windows Git Bash go straight to this fallback when only `dnx.cmd` is installed. Keep the working directory, quote paths and never retry tool errors.
+
 ![.NET DocFX Digest](https://raw.githubusercontent.com/codebeltnet/agentic/main/skills/dotnet-docfx-digest/assets/hero.jpg)
 
 Maintain DocFX documentation for the public .NET API exposed by the target checkout. Ground each page in the API a consumer can call, the problem it solves and the result the reader can observe.

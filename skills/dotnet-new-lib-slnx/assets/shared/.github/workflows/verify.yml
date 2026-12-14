@@ -1,0 +1,350 @@
+name: Shared Verification
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        description: Exact source SHA for release assurance; empty retains PR checkout behavior.
+        default: ''
+      version:
+        type: string
+        description: Expected SemVer for release verification; empty uses the build's MinVer version.
+        default: ''
+      prerelease:
+        type: boolean
+        description: Verify signed packages for prerelease publication from a SemVer prerelease tag.
+        default: false
+      analysis-branch:
+        type: string
+        description: Branch that prerelease analysis reports under; resolved from the tagged commit, never the tag.
+        default: ''
+      canonical-main:
+        type: boolean
+        description: Report main health at ref rather than the triggering PR identity.
+        default: false
+      run-mac-tests:
+        type: boolean
+        description: Opt in to the macOS matrix, consistently for PR and assurance replay.
+        default: false
+    outputs:
+      version:
+        description: The MinVer version of the verified packages.
+        value: ${{ jobs.build.outputs.version }}
+      package-ids:
+        description: The NuGet package IDs the verified Release pack is expected to contain.
+        value: ${{ jobs.pack.outputs.package-ids }}
+    secrets:
+      GCP_TOKEN:
+        required: false
+      GCP_BUCKETNAME:
+        required: false
+      SONAR_TOKEN:
+        required: false
+      CODECOV_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  init:
+    name: Initialize verification parameters
+    runs-on: ubuntu-26.04
+    outputs:
+      run-privileged-jobs: ${{ steps.vars.outputs.run-privileged-jobs }}
+      run-mac-tests: ${{ steps.vars.outputs.run-mac-tests }}
+      strong-name-key-filename: ${{ steps.vars.outputs.strong-name-key-filename }}
+      build-switches: ${{ steps.vars.outputs.build-switches }}
+    steps:
+      - id: vars
+        name: Calculate workflow variables
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          ACTOR: ${{ github.actor }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          REPOSITORY: ${{ github.repository }}
+          WORKFLOW_REF: ${{ github.ref }}
+          RUN_MAC_TESTS: ${{ inputs.run-mac-tests }}
+          CANONICAL_MAIN: ${{ inputs.canonical-main }}
+          SOURCE_REF: ${{ inputs.ref }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          ANALYSIS_BRANCH: ${{ inputs.analysis-branch }}
+          WORKFLOW_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$PRERELEASE" == "true" ]]; then
+            if [[ ( "$EVENT_NAME" != "push" && "$EVENT_NAME" != "workflow_dispatch" ) || "$WORKFLOW_REF" != refs/tags/v*-* ||
+                  "$SOURCE_REF" != "$WORKFLOW_SHA" || "$CANONICAL_MAIN" == "true" || -z "$RELEASE_VERSION" ]]; then
+              echo '::error::Prerelease verification requires a prerelease tag run at its tagged SHA and an expected version.'
+              exit 1
+            fi
+            if [[ ! "$ANALYSIS_BRANCH" =~ ^[0-9A-Za-z._/-]+$ ]]; then
+              echo '::error::Prerelease analysis branch names may contain letters, digits, dots, underscores, slashes and hyphens.'
+              exit 1
+            fi
+          fi
+          if [[ "$CANONICAL_MAIN" == "true" ]]; then
+            if [[ ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ || -z "$RELEASE_VERSION" ||
+                  ( "$EVENT_NAME" != "push" && "$EVENT_NAME" != "workflow_dispatch" ) ||
+                  ( "$EVENT_NAME" == "push" && "$WORKFLOW_REF" != refs/tags/v* ) ||
+                  ( "$EVENT_NAME" == "workflow_dispatch" && "$WORKFLOW_REF" != "refs/heads/main" ) ]]; then
+              echo '::error::Canonical main assurance requires a validated release SHA/version and a tag push or main dispatch.'
+              exit 1
+            fi
+          fi
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$RUN_MAC_TESTS" == "true" ]]; then
+            echo "run-mac-tests=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run-mac-tests=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [[ "$EVENT_NAME" == "pull_request" && ( "$HEAD_REPOSITORY" != "$REPOSITORY" || "$ACTOR" == "dependabot[bot]" ) ]]; then
+            echo "run-privileged-jobs=false" >> "$GITHUB_OUTPUT"
+            echo "strong-name-key-filename=" >> "$GITHUB_OUTPUT"
+            echo "build-switches=-p:SkipSignAssembly=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run-privileged-jobs=true" >> "$GITHUB_OUTPUT"
+            echo "strong-name-key-filename={SNK_FILE}" >> "$GITHUB_OUTPUT"
+            echo "build-switches=" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$WORKFLOW_REF" != "refs/heads/main" && "$PRERELEASE" != "true" ]]; then
+            echo "run-privileged-jobs=false" >> "$GITHUB_OUTPUT"
+            echo "strong-name-key-filename=" >> "$GITHUB_OUTPUT"
+            echo "build-switches=-p:SkipSignAssembly=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: call-build
+    needs: [init]
+    strategy:
+      matrix:
+        arch: [X64, ARM64]
+        configuration: [Debug, Release]
+    uses: codebeltnet/jobs-dotnet-build/.github/workflows/default.yml@v3
+    with:
+      ref: ${{ inputs.ref }}
+      projects: src/**/*.csproj
+      configuration: ${{ matrix.configuration }}
+      strong-name-key-filename: ${{ needs.init.outputs.strong-name-key-filename }}
+      build-switches: ${{ needs.init.outputs.build-switches }}
+      runs-on: ${{ matrix.arch == 'ARM64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+      upload-build-artifact-name: build-${{ matrix.configuration }}-${{ matrix.arch }}
+    secrets:
+      GCP_TOKEN: ${{ secrets.GCP_TOKEN }}
+      GCP_BUCKETNAME: ${{ secrets.GCP_BUCKETNAME }}
+
+  pack:
+    name: call-pack
+    needs: [build]
+    uses: codebeltnet/jobs-dotnet-pack/.github/workflows/default.yml@v3
+    with:
+      ref: ${{ inputs.ref }}
+      configuration: Release
+      version: ${{ needs.build.outputs.version }}
+      download-build-artifact-pattern: build-Release-X64
+      upload-packed-artifact-name: Verification-NuGet-Release
+
+  pack_debug:
+    name: call-pack-debug
+    needs: [build]
+    uses: codebeltnet/jobs-dotnet-pack/.github/workflows/default.yml@v3
+    with:
+      ref: ${{ inputs.ref }}
+      configuration: Debug
+      version: ${{ needs.build.outputs.version }}
+      download-build-artifact-pattern: build-Debug-X64
+      upload-packed-artifact-name: Verification-NuGet-Debug
+
+  test_linux:
+    name: call-test-linux
+    needs: [build]
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [X64, ARM64]
+        configuration: [Debug, Release]
+    uses: codebeltnet/jobs-dotnet-test/.github/workflows/default.yml@v3
+    with:
+      ref: ${{ inputs.ref }}
+      runs-on: ${{ matrix.arch == 'ARM64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+      projects: test/**/*.csproj
+      configuration: ${{ matrix.configuration }}
+      verbosity-level: normal
+      build-switches: -p:SkipSignAssembly=true
+      restore: true
+      build: true
+      download-pattern: build-${{ matrix.configuration }}-${{ matrix.arch }}
+
+  test_windows:
+    name: call-test-windows
+    needs: [build]
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [X64, ARM64]
+        configuration: [Debug, Release]
+    uses: codebeltnet/jobs-dotnet-test/.github/workflows/default.yml@v3
+    with:
+      ref: ${{ inputs.ref }}
+      runs-on: ${{ matrix.arch == 'ARM64' && 'windows-11-arm' || 'windows-2025' }}
+      projects: test/**/*.csproj
+      configuration: ${{ matrix.configuration }}
+      verbosity-level: normal
+      build-switches: -p:SkipSignAssembly=true
+      restore: true
+      build: true
+      download-pattern: build-${{ matrix.configuration }}-${{ matrix.arch }}
+
+  test_mac:
+    if: ${{ needs.init.outputs.run-mac-tests == 'true' }}
+    name: call-test-mac
+    needs: [init, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [X64, ARM64]
+        configuration: [Debug, Release]
+    uses: codebeltnet/jobs-dotnet-test/.github/workflows/default.yml@v3
+    with:
+      ref: ${{ inputs.ref }}
+      runs-on: ${{ matrix.arch == 'ARM64' && 'macos-26' || 'macos-26-intel' }}
+      projects: test/**/*.csproj
+      configuration: ${{ matrix.configuration }}
+      verbosity-level: normal
+      build-switches: -p:SkipSignAssembly=true
+      restore: true
+      build: true
+      download-pattern: build-${{ matrix.configuration }}-${{ matrix.arch }}
+
+  test_quality_gate:
+    if: ${{ always() }}
+    name: Test quality gate
+    needs: [init, test_linux, test_windows, test_mac]
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Evaluate test results
+        shell: bash
+        env:
+          RUN_MAC_TESTS: ${{ needs.init.outputs.run-mac-tests }}
+          TEST_LINUX_RESULT: ${{ needs.test_linux.result }}
+          TEST_WINDOWS_RESULT: ${{ needs.test_windows.result }}
+          TEST_MAC_RESULT: ${{ needs.test_mac.result }}
+        run: |
+          set -euo pipefail
+          if [[ "$TEST_LINUX_RESULT" != "success" ]]; then
+            echo "::error::test_linux finished with '$TEST_LINUX_RESULT'."
+            exit 1
+          fi
+          if [[ "$TEST_WINDOWS_RESULT" != "success" ]]; then
+            echo "::error::test_windows finished with '$TEST_WINDOWS_RESULT'."
+            exit 1
+          fi
+          if [[ "$RUN_MAC_TESTS" == "true" && "$TEST_MAC_RESULT" != "success" ]]; then
+            echo "::error::test_mac finished with '$TEST_MAC_RESULT'."
+            exit 1
+          fi
+          if [[ "$RUN_MAC_TESTS" != "true" && "$TEST_MAC_RESULT" != "success" && "$TEST_MAC_RESULT" != "skipped" ]]; then
+            echo "::error::test_mac finished with '$TEST_MAC_RESULT' while disabled."
+            exit 1
+          fi
+
+  sonarcloud:
+    if: ${{ always() && needs.init.outputs.run-privileged-jobs == 'true' && needs.build.result == 'success' && needs.test_quality_gate.result == 'success' }}
+    name: call-sonarcloud
+    needs: [init, build, test_quality_gate]
+    uses: codebeltnet/jobs-sonarcloud/.github/workflows/default.yml@v3
+    with:
+      organization: '{SONARCLOUD_ORG}'
+      projectKey: '{SONARCLOUD_KEY}'
+      version: ${{ inputs.version || needs.build.outputs.version }}
+      ref: ${{ inputs.ref }}
+      configuration: Debug
+      coverage-mode: normalized
+      parameters: >-
+        -d:sonar.exclusions='**/obj/**,**/bin/**'
+        ${{ inputs.canonical-main && format('-d:sonar.branch.name=main -d:sonar.scm.revision={0}', inputs.ref) || '' }}
+        ${{ inputs.prerelease && format('-d:sonar.branch.name={0} -d:sonar.scm.revision={1}', inputs.analysis-branch, inputs.ref) || '' }}
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  codecov:
+    if: ${{ always() && needs.init.outputs.run-privileged-jobs == 'true' && needs.build.result == 'success' && needs.test_quality_gate.result == 'success' }}
+    name: call-codecov
+    needs: [init, build, test_quality_gate]
+    uses: codebeltnet/jobs-codecov/.github/workflows/default.yml@v1
+    with:
+      repository: '{REPO_OWNER}/{REPO_SLUG}'
+      configuration: .github/codecov.yml
+      ref: ${{ inputs.ref }}
+      branch: ${{ inputs.canonical-main && 'main' || inputs.prerelease && inputs.analysis-branch || '' }}
+      commit: ${{ (inputs.canonical-main || inputs.prerelease) && inputs.ref || '' }}
+      fail-on-error: true
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  codeql:
+    if: ${{ always() && needs.init.outputs.run-privileged-jobs == 'true' && needs.build.result == 'success' && needs.test_quality_gate.result == 'success' }}
+    name: call-codeql
+    needs: [init, build, test_quality_gate]
+    uses: codebeltnet/jobs-codeql/.github/workflows/default.yml@v3
+    with:
+      ref: ${{ inputs.ref }}
+      analysis-ref: ${{ inputs.canonical-main && 'refs/heads/main' || inputs.prerelease && format('refs/heads/{0}', inputs.analysis-branch) || '' }}
+      analysis-sha: ${{ (inputs.canonical-main || inputs.prerelease) && inputs.ref || '' }}
+      configuration: Debug
+      timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+
+  verification_quality_gate:
+    if: ${{ always() }}
+    name: Verification quality gate
+    needs: [init, build, pack, pack_debug, test_quality_gate, sonarcloud, codecov, codeql]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Evaluate verification results
+        shell: bash
+        env:
+          RUN_PRIVILEGED_JOBS: ${{ needs.init.outputs.run-privileged-jobs }}
+          INIT_RESULT: ${{ needs.init.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          EXPECTED_VERSION: ${{ inputs.version }}
+          BUILD_VERSION: ${{ needs.build.outputs.version }}
+          PACK_RESULT: ${{ needs.pack.result }}
+          PACK_DEBUG_RESULT: ${{ needs.pack_debug.result }}
+          TEST_RESULT: ${{ needs.test_quality_gate.result }}
+          SONAR_RESULT: ${{ needs.sonarcloud.result }}
+          CODECOV_RESULT: ${{ needs.codecov.result }}
+          CODEQL_RESULT: ${{ needs.codeql.result }}
+        run: |
+          set -euo pipefail
+          for pair in "init:$INIT_RESULT" "build:$BUILD_RESULT" "pack:$PACK_RESULT" "pack_debug:$PACK_DEBUG_RESULT" "test_quality_gate:$TEST_RESULT"; do
+            name="${pair%%:*}"
+            result="${pair#*:}"
+            if [[ "$result" != "success" ]]; then
+              echo "::error::$name finished with '$result'."
+              exit 1
+            fi
+          done
+          if [[ -n "$EXPECTED_VERSION" && "$BUILD_VERSION" != "$EXPECTED_VERSION" ]]; then
+            echo "::error::Verification MinVer '$BUILD_VERSION' does not match released SemVer '$EXPECTED_VERSION'."
+            exit 1
+          fi
+          expected="skipped"
+          if [[ "$RUN_PRIVILEGED_JOBS" == "true" ]]; then
+            expected="success"
+          fi
+          for pair in "sonarcloud:$SONAR_RESULT" "codecov:$CODECOV_RESULT" "codeql:$CODEQL_RESULT"; do
+            name="${pair%%:*}"
+            result="${pair#*:}"
+            if [[ "$result" != "$expected" ]]; then
+              echo "::error::$name finished with '$result' (expected '$expected')."
+              exit 1
+            fi
+          done
