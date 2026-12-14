@@ -32,6 +32,7 @@
     <Using Include="Codebelt.Agentic.Cli.GitRemoteProtect" />
     <Using Include="Codebelt.Agentic.Cli.DotnetCsrun" />
     <Using Include="Codebelt.Agentic.Cli.DotnetNugetUpdate" />
+    <Using Include="Codebelt.Agentic.Cli.WorkflowConventions" />
     <!-- Compile the canonical GitProcess source directly so process-lifecycle regressions are covered on both Windows and Linux. -->
     <Compile Include="../../src/Codebelt.Agentic.Cli/Execution/GitProcess.cs" Link="Skills/GitProcess.cs" />
     <!-- The deterministic dotnet-csrun logic that sample-tools.cs includes, tested in-process rather than one process per case. -->
