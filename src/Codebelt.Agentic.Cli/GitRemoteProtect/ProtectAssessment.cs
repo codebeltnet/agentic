@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 
 namespace Codebelt.Agentic.Cli.GitRemoteProtect;
 
@@ -11,14 +10,6 @@ namespace Codebelt.Agentic.Cli.GitRemoteProtect;
 /// </summary>
 internal static class ProtectAssessment
 {
-    private static readonly HashSet<string> StandardGovernedEnvironments = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Production",
-        "NuGet.org",
-        "Docker Hub",
-        "GitHub Packages",
-    };
-
     public static JsonObject DerivePolicy(JsonObject snapshot)
     {
         var repo = snapshot["repository"] as JsonObject ?? new JsonObject();
@@ -74,17 +65,19 @@ internal static class ProtectAssessment
         }
 
         // 3. Separated tag rulesets: immutability (update+deletion, zero bypass) vs creation (admin bypass).
-        var workflowTagPatterns = (workflows["release_tag_patterns"] as JsonArray ?? [])
-            .Select(ProtectRules.Text)
-            .Where(t => !string.IsNullOrWhiteSpace(t))
-            .Select(t => NormalizeTagRef(t!))
+        var workflowTagPatterns = ProtectRules.PruneRedundantPatterns(
+                (workflows["release_tag_patterns"] as JsonArray ?? [])
+                    .Select(ProtectRules.Text)
+                    .Where(t => !string.IsNullOrWhiteSpace(t))
+                    .Select(t => t!))
+            .Select(NormalizeTagRef)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         var aliases = ReadStringArray(snapshot["release_tags"]?["aliases"])
             .Where(ProtectRules.IsAlias).Select(NormalizeTagRef).Distinct(StringComparer.Ordinal).ToArray();
         if (aliases.Length > 0 || ProtectRules.Flag(snapshot["release_tags"]?["has_exact"]))
         {
-            workflowTagPatterns = MergeRefs(workflowTagPatterns, ["refs/tags/v*"]);
+            workflowTagPatterns = ProtectRules.PruneRedundantPatterns(MergeRefs(workflowTagPatterns, ["refs/tags/v*"]));
         }
 
         var existingTagRulesets = existingRulesets.Where(r => ProtectRules.Text(r["target"]) == "tag").ToArray();
@@ -159,18 +152,11 @@ internal static class ProtectAssessment
             });
         }
 
-        // 4. Deployment environments (only workflow-referenced or standard governed environments; preserve unrelated ones like `copilot`).
+        // 4. Deployment environments (only workflow-referenced environments; unreferenced legacy environments such as
+        //    `Production` and unrelated environments such as `copilot` are preserved untouched).
         var wfEnvironments = (workflows["environments"] as JsonArray ?? []).OfType<JsonObject>()
             .ToDictionary(e => ProtectRules.Text(e["name"]) ?? string.Empty, StringComparer.OrdinalIgnoreCase);
         var governedNames = new HashSet<string>(wfEnvironments.Keys, StringComparer.OrdinalIgnoreCase);
-        foreach (var existing in existingEnvironments)
-        {
-            var name = ProtectRules.Text(existing["name"]) ?? string.Empty;
-            if (StandardGovernedEnvironments.Contains(name))
-            {
-                governedNames.Add(name);
-            }
-        }
 
         var policyEnvironments = new JsonArray();
         foreach (var name in governedNames.Order(StringComparer.OrdinalIgnoreCase))
@@ -1380,20 +1366,29 @@ internal static class ProtectAssessment
 
         if (wfEnv?["required_refs"] is JsonArray reqRefs)
         {
-            foreach (var r in reqRefs.OfType<JsonObject>())
+            var grouped = reqRefs.OfType<JsonObject>()
+                .Select(r => (Type: (ProtectRules.Text(r["type"]) ?? "branch").ToLowerInvariant(), Name: ProtectRules.Text(r["name"]) ?? string.Empty))
+                .Where(r => !string.IsNullOrWhiteSpace(r.Name))
+                .GroupBy(r => r.Type, StringComparer.Ordinal);
+            foreach (var group in grouped)
             {
-                var rType = ProtectRules.Text(r["type"]) ?? "branch";
-                var rName = ProtectRules.Text(r["name"]);
-                if (!string.IsNullOrWhiteSpace(rName))
+                foreach (var rName in ProtectRules.PruneRedundantPatterns(group.Select(g => g.Name)))
                 {
-                    refs[$"{rType}:{rName}"] = (rType, rName);
+                    var alreadyCovered = refs.Values.Any(existingRef =>
+                        string.Equals(existingRef.Type, group.Key, StringComparison.OrdinalIgnoreCase)
+                        && ProtectRules.PatternCovers(existingRef.Name, rName));
+                    if (!alreadyCovered)
+                    {
+                        refs[$"{group.Key}:{rName}"] = (group.Key, rName);
+                    }
                 }
             }
         }
 
         if (refs.Count == 0)
         {
-            if (name.Equals("NuGet.org", StringComparison.OrdinalIgnoreCase))
+            if (name.Equals("NuGet.org", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("nuget-org", StringComparison.OrdinalIgnoreCase))
             {
                 refs["tag:v*"] = ("tag", "v*");
             }
@@ -1532,34 +1527,7 @@ internal static class ProtectAssessment
         || refs.Contains(candidate, StringComparer.Ordinal)
         || (!candidate.StartsWith('~') && refs.Any(r => !r.StartsWith('~') && PatternCovers(r, candidate)));
 
-    /// <summary>
-    /// Whether every ref that <paramref name="candidate"/> matches is also matched by <paramref name="pattern"/>, under the
-    /// fnmatch model used for refs: <c>*</c> never crosses <c>/</c>, <c>**</c> does. When containment cannot be
-    /// established the answer is <see langword="false"/>, so uncertain coverage is never assumed.
-    /// </summary>
-    private static bool PatternCovers(string pattern, string candidate)
-    {
-        if (string.Equals(pattern, candidate, StringComparison.Ordinal)) return true;
-
-        // `?` and character classes in the candidate are not modeled: only an exact match is known to cover them.
-        if (candidate.IndexOfAny(['?', '[']) >= 0) return false;
-
-        if (candidate.Contains("**", StringComparison.Ordinal))
-        {
-            // A deep candidate is covered only by a literal prefix followed by `**` that the candidate starts with.
-            if (!pattern.EndsWith("**", StringComparison.Ordinal)) return false;
-            var prefix = pattern[..^2];
-            return prefix.IndexOfAny(['*', '?', '[']) < 0 && candidate.StartsWith(prefix, StringComparison.Ordinal);
-        }
-
-        // The candidate's single `*` wildcards stand for text without `/`. Matching them as literal characters is sound:
-        // the pattern's literals never match `*`, so each one is consumed by a pattern wildcard that can consume any such
-        // text instead. `?` and `[` in the pattern stay literal, which can only under-report coverage.
-        var regex = "^" + Regex.Escape(pattern)
-            .Replace(@"\*\*", ".*", StringComparison.Ordinal)
-            .Replace(@"\*", "[^/]*", StringComparison.Ordinal) + "$";
-        return Regex.IsMatch(candidate, regex, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-    }
+    private static bool PatternCovers(string pattern, string candidate) => ProtectRules.PatternCovers(pattern, candidate);
 
     private static string[] MergeRefs(string[] existing, string[] additions) =>
         [.. existing, .. additions.Where(a => !RefCovered(a, existing)).Distinct(StringComparer.Ordinal)];

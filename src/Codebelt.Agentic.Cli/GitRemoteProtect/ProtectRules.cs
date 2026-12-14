@@ -64,6 +64,50 @@ internal static class ProtectRules
     public static bool IsExactVersion(string name) =>
         System.Text.RegularExpressions.Regex.IsMatch(name, @"\Av[0-9]+\.[0-9]+\.[0-9]+([-+].+)?\z");
 
+    /// <summary>
+    /// Whether every ref that <paramref name="candidate"/> matches is also matched by <paramref name="pattern"/>, under the
+    /// fnmatch model used for refs: <c>*</c> never crosses <c>/</c>, <c>**</c> does. When containment cannot be
+    /// established the answer is <see langword="false"/>, so uncertain coverage is never assumed.
+    /// </summary>
+    public static bool PatternCovers(string pattern, string candidate)
+    {
+        if (string.Equals(pattern, candidate, StringComparison.Ordinal)) return true;
+
+        // `?` and character classes in the candidate are not modeled: only an exact match is known to cover them.
+        if (candidate.IndexOfAny(['?', '[']) >= 0) return false;
+
+        if (candidate.Contains("**", StringComparison.Ordinal))
+        {
+            // A deep candidate is covered only by a literal prefix followed by `**` that the candidate starts with.
+            if (!pattern.EndsWith("**", StringComparison.Ordinal)) return false;
+            var prefix = pattern[..^2];
+            return prefix.IndexOfAny(['*', '?', '[']) < 0 && candidate.StartsWith(prefix, StringComparison.Ordinal);
+        }
+
+        // The candidate's single `*` wildcards stand for text without `/`. Matching them as literal characters is sound:
+        // the pattern's literals never match `*`, so each one is consumed by a pattern wildcard that can consume any such
+        // text instead. `?` and `[` in the pattern stay literal, which can only under-report coverage.
+        var regex = "^" + System.Text.RegularExpressions.Regex.Escape(pattern)
+            .Replace(@"\*\*", ".*", StringComparison.Ordinal)
+            .Replace(@"\*", "[^/]*", StringComparison.Ordinal) + "$";
+        return System.Text.RegularExpressions.Regex.IsMatch(candidate, regex, System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    }
+
+    /// <summary>
+    /// Removes distinct patterns that are already fully covered by a broader pattern in the same set
+    /// (for example, drops <c>v*-*</c> when <c>v*</c> is also present).
+    /// </summary>
+    public static string[] PruneRedundantPatterns(IEnumerable<string> patterns)
+    {
+        var distinct = patterns
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        return [.. distinct.Where(candidate => !distinct.Any(other =>
+            !string.Equals(other, candidate, StringComparison.Ordinal) && PatternCovers(other, candidate)))];
+    }
+
     public static bool? OptionalFlag(JsonNode? node) => node is JsonValue value && value.TryGetValue<bool>(out var flag) ? flag : null;
 
     public static long? Long(JsonNode? node) =>
