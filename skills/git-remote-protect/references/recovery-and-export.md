@@ -23,7 +23,7 @@ GitHub governance mutations span multiple REST endpoints and are not transaction
 2. The tool writes `approval-invalidated.json` so the partially applied plan cannot be replayed against stale assumptions.
 3. Preserve the failed workspace untouched for auditability.
 4. Resolve the underlying transient or configuration error, then start a **fresh** `discover -> assess -> plan` cycle in a new scratch workspace. Already-applied rulesets, environment settings, and workflow permissions are recognized as compliant and skipped automatically, so the new plan contains only the remaining operations.
-5. Review and approve the new preview's `APR-...` ID, apply the remaining steps, and confirm post-apply verification passes.
+5. Show the new preview and obtain fresh approval under the [approval rules](../SKILL.md#authorization-and-safety-posture). Never carry `yolo` or `auto` over from a failed attempt. Apply the remaining steps and confirm post-apply verification passes.
 
 When every write succeeds, `apply-result.json` is recorded with `status: "applied_unverified"` and all completed operations before post-apply verification starts. If verification cannot run, that record stays; if verification fails, the status becomes `verification_failed`. Either way the approval is invalidated, and recovery follows the same fresh cycle.
 
