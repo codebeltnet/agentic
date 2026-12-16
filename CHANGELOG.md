@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.1] - 2026-12-16
+
+This is a patch release that contains no breaking changes: it adds the `validate-commit summary` CLI capability, which checks every line of a squash summary in one call, and revises `git-visual-squash-summary` to inspect large branch diffs to a checkable completion criterion and validate its output with that capability.
+
+### Added
+
+- Added the `validate-commit summary` CLI capability (`src/Codebelt.Agentic.Cli/GitVisualCommits/ValidateCommitCommand.cs`, `CommitRules.cs`), which validates every squash-summary line passed as a repeatable `--line` argument in one invocation against the shared emoji, separator, and prefix rules, a 72-character limit, and a lowercase start that permits a leading case-sensitive identifier, reports each problem as `Line <n>: ...`, and rejects a value that contains a line break, while leaving the `validate-commit subject` contract unchanged, covered by regression cases in `test/regression-drivers/git-visual-commits-tests.cs` and by a packed-tool test in `test/Agentic.Tooling.Tests/AgenticCliPackageTest.cs` that fails a summary whose only invalid line is the last one through the skill launcher and the .NET 10 SDK launcher.
+
+### Changed
+
+- Changed `git-visual-squash-summary` (`skills/git-visual-squash-summary/SKILL.md`) to end Step 2 only when every `git diff --name-status` path has a coverage-inventory row whose diff was read in full, to read diffs above about 1,500 changed lines in path batches of roughly 400 lines, to count a row as read only when its whole diff was read rather than sampled, to validate the drafted lines with `validate-commit summary` before returning them through the launcher fallback when `dnx` is missing, to keep each rule in one place, and to drop the maintainer-only claim about commit-language reference synchronization, with a new evaluation for large and truncated diffs and deterministic branch-evidence fixtures for that evaluation and the identifier-casing evaluation (`evals/evals.json`, `evals/files/large-branch.md`, `evals/files/identifier-branch.md`), updated contract checks in `tooling/Agentic.Tooling/Validation/SkillContractsValidation.cs`, and an updated `README.md` catalog entry,
+- Changed the measurement rule in `AGENTS.md` to require a before and after record, captured before the first edit, for every optimization, measuring tool-execution changes with `agentic-tooling measure` and other optimizations, such as skill context-load reductions, with the metric they improve.
+
 ## [0.16.0] - 2026-12-14
 
 This is a minor release that adds the `git-remote-protect` skill and CLI capability for read-only-first GitHub repository protection governance (including immutable releases, floating version aliases, tag-only deployment environment assessment, and token/block shell tag-guard scanning), adds the `validate-workflows` CLI capability to enforce Codebelt caller workflow naming conventions while preserving existing published action and reusable workflow contracts, aligns the caller workflow and DocFX templates in `dotnet-new-lib-slnx`, `dotnet-new-app-slnx`, and `dotnet-segregated-assets`, and hardens release-asset upload guards, eval fanout, and `git-remote-release` newcomer handling.
@@ -1064,6 +1077,7 @@ This is a minor release that introduces two complementary git workflow skills, e
 
 - Improved scaffold fidelity with hidden `.bot` asset preservation, explicit UTF-8 and BOM handling, and checks aimed at preventing mojibake or incomplete generated output.
 
+[0.16.1]: https://github.com/codebeltnet/agentic/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/codebeltnet/agentic/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/codebeltnet/agentic/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/codebeltnet/agentic/compare/v0.13.3...v0.14.0
