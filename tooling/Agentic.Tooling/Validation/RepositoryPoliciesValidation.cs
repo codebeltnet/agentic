@@ -151,7 +151,7 @@ internal static partial class RepositoryPoliciesValidation
     {
         var agents = await source.ReadTextAsync("AGENTS.md", cancellationToken).ConfigureAwait(false);
         var contributing = await source.ReadTextAsync("CONTRIBUTING.md", cancellationToken).ConfigureAwait(false);
-        RepoSourceReader.RequireContains("AGENTS.md", agents, "### Local Shell Execution");
+        RepoSourceReader.RequireContains("AGENTS.md", agents, "## Local Shell Execution");
         RepoSourceReader.RequireContains("AGENTS.md", agents, "Agents may use any appropriate local shell.");
         RepoSourceReader.RequireContains("AGENTS.md", agents, "use PowerShell 7+ through `pwsh`; never invoke `powershell` or `powershell.exe`");
         RepoSourceReader.RequireContains("CONTRIBUTING.md", contributing, "dotnet run --project tooling/Agentic.Tooling -c Release -- validate-repository --suite Templates");

@@ -927,10 +927,10 @@ internal static partial class SkillContractsValidation
             "act directly: run the Step 1 commands first and make the finished summary the first thing the user sees.",
             "**Step 2 is done when** every path in `git diff --name-status` has an inventory row",
             "dnx Codebelt.Agentic.Cli --yes -- validate-commit summary --line",
+            "Return only the exact lines accepted by the last successful validation, in order",
             "If a retained line is mainly changelog, community-health, or release-status communication, prefer",
             "Do not append weak glue like \"with\", \"plus\", or \"and\" just to force",
             "fits naturally beneath a PR title or in compact GitHub and terminal views.",
-            "Output the finished grouped summary lines and stop.",
             "`git bot commit`, `git add`, or any other mutating command.",
         })
         {
@@ -939,6 +939,7 @@ internal static partial class SkillContractsValidation
 
         foreach (var forbidden in new[]
         {
+            "check the same rules by hand",
             "2-5 compact lines",
             "Retain only distinct high-signal change groups.",
             "Drop low-signal noise",
