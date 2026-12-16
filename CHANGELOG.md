@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.16.1] - 2026-12-16
 
-This is a patch release that contains no breaking changes: it adds the `validate-commit summary` CLI capability, which checks every line of a squash summary in one call, and revises `git-visual-squash-summary` to inspect large branch diffs to a checkable completion criterion and validate its output with that capability.
+This is a patch release that contains no breaking changes: it adds the `validate-commit summary` CLI capability, which checks every line of a squash summary in one call, revises `git-visual-squash-summary` to inspect large branch diffs to a checkable completion criterion and validate its output with that capability, and updates `git-remote-protect` to support same-request `yolo` or `auto` auto-approval.
 
 ### Added
 
@@ -15,7 +15,8 @@ This is a patch release that contains no breaking changes: it adds the `validate
 ### Changed
 
 - Changed `git-visual-squash-summary` (`skills/git-visual-squash-summary/SKILL.md`) to end Step 2 only when every `git diff --name-status` path has a coverage-inventory row whose diff was read in full, to read diffs above about 1,500 changed lines in path batches of roughly 400 lines, to count a row as read only when its whole diff was read rather than sampled, to validate the drafted lines with `validate-commit summary` before returning them through the launcher fallback when `dnx` is missing, to keep each rule in one place, and to drop the maintainer-only claim about commit-language reference synchronization, with a new evaluation for large and truncated diffs and deterministic branch-evidence fixtures for that evaluation and the identifier-casing evaluation (`evals/evals.json`, `evals/files/large-branch.md`, `evals/files/identifier-branch.md`), updated contract checks in `tooling/Agentic.Tooling/Validation/SkillContractsValidation.cs`, and an updated `README.md` catalog entry,
-- Changed the measurement rule in `AGENTS.md` to require a before and after record, captured before the first edit, for every optimization, measuring tool-execution changes with `agentic-tooling measure` and other optimizations, such as skill context-load reductions, with the metric they improve.
+- Changed the measurement rule in `AGENTS.md` to require a before and after record, captured before the first edit, for every optimization, measuring tool-execution changes with `agentic-tooling measure` and other optimizations, such as skill context-load reductions, with the metric they improve,
+- Changed `git-remote-protect` (`skills/git-remote-protect/SKILL.md`, `references/github-policy-model.md`, `references/recovery-and-export.md`) to support same-request `yolo` or `auto` auto-approval for explicit apply requests after previewing, while keeping bare modifiers, read-only plans, and `--allow-weaken` blocked and expiring auto-approval on plan invalidation or failure, with two new evaluation cases in `skills/git-remote-protect/evals/evals.json`, updated contract checks in `tooling/Agentic.Tooling/Validation/SkillContractsValidation.cs`, and an updated `README.md` catalog entry.
 
 ## [0.16.0] - 2026-12-14
 
