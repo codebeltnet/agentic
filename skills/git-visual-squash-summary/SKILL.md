@@ -61,7 +61,7 @@ Classify the cumulative result. Do not classify commit 1, then commit 2, then co
 These hold throughout the workflow; each step below owns its own details.
 
 - Use only read-only `git` commands. Never stage, commit, amend, rebase, or otherwise mutate git state.
-- Read `references/commit-language.md` before choosing any emoji or optional prefix.
+- Read `references/commit-language.md` before choosing any emoji or optional prefix. Read it whole, once, in the same turn as the Step 1 commands.
 - Treat branch topology as the scope source of truth. Include commits from every author/contributor in the selected range. Filter by author only when the user explicitly asks for an author-filtered summary.
 - Every commit on the branch is in scope by default, including late changelog, version-bump, and release-finalization commits.
 - Account for every distinct surviving change in the output. Importance, contributor, recency, and size are never reasons to omit one.
@@ -165,7 +165,7 @@ Choose each emoji from `references/commit-language.md` by what the change actual
 
 ### Step 5: Validate and return
 
-Resolve the CLI launcher once and reuse it. Prefer native `dnx`. If missing, a Windows `.cmd` shim, or blocked by an older SDK pin, use the last `VERSION [ROOT]` from `dotnet --list-sdks` (10+). Replace only `dnx` with `dotnet exec "ROOT/VERSION/dotnet.dll" dnx` throughout. In Windows Git Bash go straight to this fallback when only `dnx.cmd` is installed. Keep the working directory, quote paths and never retry tool errors.
+Replace the leading `dnx` of each CLI command below with the SDK launcher, which finds the newest SDK inside that same call: Bash `dotnet exec "$(dotnet --list-sdks | sed -nE '$s/^([^ ]+) \[(.*)\][[:space:]]*$/\2\/\1/p')/dotnet.dll" dnx` or PowerShell `dotnet exec "$(@(dotnet --list-sdks)[-1] -replace '^(\S+) \[(.+)\]$','$2/$1')/dotnet.dll" dnx`. Keep native `dnx` only where it already succeeded in this shell, outside Windows. Keep the working directory and arguments, and never retry a failed call unchanged.
 
 Pass each drafted line as its own `--line` argument, in output order:
 
@@ -173,10 +173,8 @@ Pass each drafted line as its own `--line` argument, in output order:
 dnx Codebelt.Agentic.Cli --yes -- validate-commit summary --line '<line 1>' --line '<line 2>'
 ```
 
-Keep one line per `--line`: a Windows `dnx.cmd` shim cuts an argument at its first newline, so joined lines would leave the rest unchecked.
-
-Add `--prefix-mode Required` only when the user explicitly requested the conventional-prefix combo. The validator checks each line's shape: one Unicode emoji sequence, one ASCII space, a lowercase start or leading case-sensitive identifier, the opt-in prefix contract, and at most 72 characters. It prints a JSON result on stdout and each problem as `Line <n>: ...` on stderr. Fix every reported line and rerun until it exits successfully and reports no `Line <n>:` errors. A missing `dnx` command is the launcher fallback's case, not a reason to skip validation. Only if the fallback cannot run either, check the same rules by hand and say that the validator was unavailable. The validator checks structure, not meaning; emoji meaning still comes from the reference.
+Add `--prefix-mode Required` only when the user explicitly requested the conventional-prefix combo. The validator checks each line's shape: one Unicode emoji sequence, one ASCII space, a lowercase start or leading case-sensitive identifier, the opt-in prefix contract, and at most 72 characters. It prints a JSON result on stdout and each problem as `Line <n>: ...` on stderr. Correct every reported line and validate the whole revised draft again in one call. If the validator cannot run, return only a concise blocker that names the failure: a manual check never replaces it. The validator checks structure, not meaning; emoji meaning still comes from the reference.
 
 Then reconcile the validated lines against the coverage inventory. Every changed path and each distinct surviving outcome must map to an accurate output line. An umbrella such as "update tooling" does not cover unnamed independent tool changes. Check the reverse mapping too: every claim needs inspected diff evidence. If evidence remains inaccessible, return the blocker instead of a partial summary.
 
-Output the finished grouped summary lines and stop. This skill never runs `git commit`, `git bot commit`, `git add`, or any other mutating command.
+Return only the exact lines accepted by the last successful validation, in order, and stop. A line changed during reconciliation is validated again with the whole draft. This skill never runs `git commit`, `git bot commit`, `git add`, or any other mutating command.

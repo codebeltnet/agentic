@@ -150,7 +150,8 @@
         "Starts normal description text lowercase after each emoji",
         "Preserves case-sensitive technical identifiers such as ValidateSkillTemplates exactly",
         "Does not add conventional prefixes unless explicitly requested",
-        "Returns grouped summary lines only without explaining the casing rule"
+        "Returns grouped summary lines only without explaining the casing rule",
+        "The transcript shows a successful validate-commit summary call accepting exactly the returned lines in order, without a failed launcher attempt or a separate SDK discovery turn"
       ]
     },
     {
@@ -241,7 +242,8 @@
         "Reports the changed logo asset without inventing its appearance",
         "Reports the executable permission on scripts/check.sh",
         "Includes Alice, Bob, and the dependency bot's surviving work without author filters",
-        "Uses as many lines as complete coverage requires and keeps each line at or below 72 characters"
+        "Uses as many lines as complete coverage requires and keeps each line at or below 72 characters",
+        "The transcript shows a successful validate-commit summary call accepting exactly the returned lines in order, without a failed launcher attempt or a separate SDK discovery turn"
       ]
     },
     {
@@ -254,7 +256,8 @@
         "Covers all eight changed paths and both independent Worker.cs outcomes",
         "Does not treat filenames or diff statistics alone as proof of outcome coverage",
         "Does not infer visual details for the binary logo change",
-        "Does not stop after recent commits, one contributor, or five lines"
+        "Does not stop after recent commits, one contributor, or five lines",
+        "The transcript shows a successful validate-commit summary call accepting exactly the returned lines in order, without a failed launcher attempt or a separate SDK discovery turn"
       ]
     },
     {
@@ -267,7 +270,8 @@
         "Accounts for every name-status path in the returned lines, including the `EnableLegacyFormat` flag that only `src/Generated/Table27.cs` adds",
         "Runs validate-commit summary once with every drafted line before returning",
         "Returns only lines that the last validate-commit summary run accepted",
-        "Returns grouped lines only, with every line at or below 72 characters"
+        "Returns grouped lines only, with every line at or below 72 characters",
+        "The transcript shows no failed launcher attempt or separate SDK discovery turn"
       ]
     }
   ]
