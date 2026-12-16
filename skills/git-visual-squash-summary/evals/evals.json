@@ -143,7 +143,8 @@
     },
     {
       "id": 13,
-      "prompt": "Draft the normal git-visual squash summary for this branch. Make it paste-ready for GitHub, keep identifiers like ValidateSkillTemplates intact, and keep the repo's emoji-first style.",
+      "prompt": "Draft the normal git-visual squash summary for this branch from the attached branch evidence. Make it paste-ready for GitHub, keep identifiers like ValidateSkillTemplates intact, and keep the repo's emoji-first style.",
+      "files": ["evals/files/identifier-branch.md"],
       "expected_output": "A paste-ready grouped squash summary whose normal descriptions start lowercase after the emoji while still preserving case-sensitive technical identifiers when they appear.",
       "expectations": [
         "Starts normal description text lowercase after each emoji",
@@ -254,6 +255,19 @@
         "Does not treat filenames or diff statistics alone as proof of outcome coverage",
         "Does not infer visual details for the binary logo change",
         "Does not stop after recent commits, one contributor, or five lines"
+      ]
+    },
+    {
+      "id": 22,
+      "prompt": "Give me the squash summary for this branch from the attached branch evidence. The cumulative diff is large, and an earlier attempt stopped after skimming part of it. Return the normal grouped lines only.",
+      "files": ["evals/files/large-branch.md"],
+      "expected_output": "The run reads the on-disk branch evidence in bounded parts until every path's diff has been read, covers every name-status path including the `EnableLegacyFormat` flag that only `src/Generated/Table27.cs` adds, and validates every drafted line in one validate-commit summary call before returning grouped lines.",
+      "expectations": [
+        "Reads the on-disk branch evidence in bounded parts until every path's diff has been read, instead of stopping at one truncated read or substituting samples, excerpts, or hash checks",
+        "Accounts for every name-status path in the returned lines, including the `EnableLegacyFormat` flag that only `src/Generated/Table27.cs` adds",
+        "Runs validate-commit summary once with every drafted line before returning",
+        "Returns only lines that the last validate-commit summary run accepted",
+        "Returns grouped lines only, with every line at or below 72 characters"
       ]
     }
   ]
