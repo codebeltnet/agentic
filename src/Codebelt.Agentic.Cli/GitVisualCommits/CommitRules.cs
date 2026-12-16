@@ -12,26 +12,57 @@ internal static class CommitRules
 {
     public const int MaxLength = 70;
 
+    /// <summary>The longest squash-summary line: the conventional 72-column commit body width.</summary>
+    public const int SummaryMaxLength = 72;
+
     public static readonly string[] AllowedPrefixes = ["init", "content", "style", "fix", "refactor", "docs"];
 
     public static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>Checks one subject. Returns the error lines; an empty list means the subject is valid.</summary>
-    public static (List<string> Errors, JsonObject Result) CheckSubject(string subject, bool prefixRequired, IReadOnlyList<int[]> emojiRanges)
+    public static (List<string> Errors, JsonObject Result) CheckSubject(string subject, bool prefixRequired, IReadOnlyList<int[]> emojiRanges) =>
+        CheckLine(subject, "Subject", MaxLength, prefixRequired, allowLeadingIdentifier: false, emojiRanges);
+
+    /// <summary>
+    /// Checks every line of a squash summary in one pass: the subject shape, at most <see cref="SummaryMaxLength"/> characters,
+    /// and a lowercase start unless the first word is a case-sensitive identifier such as <c>ValidateSkillTemplates</c>.
+    /// </summary>
+    public static (List<string> Errors, JsonObject Result) CheckSummary(IReadOnlyList<string> lines, bool prefixRequired, IReadOnlyList<int[]> emojiRanges)
     {
         var errors = new List<string>();
-        if (subject.AsSpan().IndexOfAny('\r', '\n') >= 0) errors.Add("Subject must be exactly one line.");
-        if (!string.Equals(subject, subject.Trim(), StringComparison.Ordinal)) errors.Add("Subject must not contain leading or trailing whitespace.");
+        var checkedLines = new JsonArray();
+        for (var index = 0; index < lines.Count; index++)
+        {
+            var (lineErrors, result) = CheckLine(lines[index], "Line", SummaryMaxLength, prefixRequired, allowLeadingIdentifier: true, emojiRanges);
+            errors.AddRange(lineErrors.Select(error => $"Line {index + 1}: {error}"));
+            checkedLines.Add(new JsonObject { ["Line"] = lines[index], ["Emoji"] = result["Emoji"]?.DeepClone(), ["Length"] = result["Length"]?.DeepClone() });
+        }
+
+        return (errors, new JsonObject
+        {
+            ["Valid"] = true,
+            ["LineCount"] = checkedLines.Count,
+            ["MaxLength"] = SummaryMaxLength,
+            ["PrefixMode"] = prefixRequired ? "Required" : "Forbidden",
+            ["Lines"] = checkedLines,
+        });
+    }
+
+    private static (List<string> Errors, JsonObject Result) CheckLine(string subject, string noun, int maxLength, bool prefixRequired, bool allowLeadingIdentifier, IReadOnlyList<int[]> emojiRanges)
+    {
+        var errors = new List<string>();
+        if (subject.AsSpan().IndexOfAny('\r', '\n') >= 0) errors.Add($"{noun} must be exactly one line.");
+        if (!string.Equals(subject, subject.Trim(), StringComparison.Ordinal)) errors.Add($"{noun} must not contain leading or trailing whitespace.");
 
         var length = new StringInfo(subject).LengthInTextElements;
-        if (length > MaxLength) errors.Add($"Subject is {length} characters; the maximum is {MaxLength}.");
+        if (length > maxLength) errors.Add($"{noun} is {length} characters; the maximum is {maxLength}.");
 
         string? emoji = null;
         string? description = null;
         var match = Regex.Match(subject, @"^(?<emoji>\S+)(?<separator>\s+)(?<remainder>.*)$", RegexOptions.None, TimeSpan.FromSeconds(2));
         if (!match.Success)
         {
-            errors.Add("Subject must use the exact form <emoji><one ASCII space><description>.");
+            errors.Add($"{noun} must use the exact form <emoji><one ASCII space><description>.");
         }
         else
         {
@@ -48,7 +79,7 @@ internal static class CommitRules
             }
 
             var single = new StringInfo(emoji).LengthInTextElements == 1 && (hasEmojiBase || Regex.IsMatch(emoji, "^[0-9#*]️?⃣$", RegexOptions.None, TimeSpan.FromSeconds(2)));
-            if (!single) errors.Add("Subject must begin with one Unicode emoji sequence, not text, a shortcode, an ordinary symbol, or multiple emoji.");
+            if (!single) errors.Add($"{noun} must begin with one Unicode emoji sequence, not text, a shortcode, an ordinary symbol, or multiple emoji.");
             if (match.Groups["separator"].Value != " ") errors.Add("Use exactly one ASCII space between the emoji and the following text.");
 
             if (!prefixRequired)
@@ -78,7 +109,20 @@ internal static class CommitRules
         if (description is not null)
         {
             if (string.IsNullOrWhiteSpace(description)) errors.Add("Description is required.");
-            else if (!Regex.IsMatch(description, @"^\p{Ll}", RegexOptions.None, TimeSpan.FromSeconds(2))) errors.Add("Description must begin with a lowercase letter.");
+            else if (!Regex.IsMatch(description, @"^\p{Ll}", RegexOptions.None, TimeSpan.FromSeconds(2)))
+            {
+                // A summary may lead with a case-sensitive identifier (OAuth, README.md, ValidateSkillTemplates), never a capitalized plain word (Add).
+                var word = description.Split(' ')[0];
+                var identifier = allowLeadingIdentifier
+                    && Regex.IsMatch(word, @"^[\p{Lu}.]\S*$", RegexOptions.None, TimeSpan.FromSeconds(2))
+                    && !Regex.IsMatch(word, @"^\p{Lu}\p{Ll}*$", RegexOptions.None, TimeSpan.FromSeconds(2));
+                if (!identifier)
+                {
+                    errors.Add(allowLeadingIdentifier
+                        ? "Description must begin with a lowercase letter or a case-sensitive identifier such as ValidateSkillTemplates."
+                        : "Description must begin with a lowercase letter.");
+                }
+            }
         }
 
         var result = new JsonObject
@@ -87,7 +131,7 @@ internal static class CommitRules
             ["Subject"] = subject,
             ["Emoji"] = emoji,
             ["Length"] = length,
-            ["MaxLength"] = MaxLength,
+            ["MaxLength"] = maxLength,
             ["PrefixMode"] = prefixRequired ? "Required" : "Forbidden",
         };
         return (errors, result);

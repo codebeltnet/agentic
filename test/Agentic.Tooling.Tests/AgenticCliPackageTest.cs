@@ -107,6 +107,26 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         Assert.Equal(before, HostEnvironmentIntegrityTest.PersistentPath.Read());
     }
 
+    [Theory]
+    [InlineData(Launcher.Dnx)]
+    [InlineData(Launcher.Sdk10)]
+    public async Task Dnx_ShouldFailSquashSummaryValidationWhenOnlyALaterLineIsInvalid(Launcher launcher)
+    {
+        using var consumer = new Consumer(tool, launcher);
+        string[] valid = ["📝 clarify step 2 completion criterion", "🧪 add ValidateSkillTemplates coverage", "💬 update CHANGELOG for v0.16.1"];
+
+        var pass = await consumer.DnxAsync(["validate-commit", "summary", .. valid.SelectMany(line => new[] { "--line", line })]);
+        var fail = await consumer.DnxAsync(["validate-commit", "summary", .. valid[..2].SelectMany(line => new[] { "--line", line }), "--line", "📝 Update docs"]);
+
+        Assert.Equal(0, pass.ExitCode);
+        Assert.Equal(3, JsonNode.Parse(pass.Stdout)!["LineCount"]!.GetValue<int>());
+        Assert.Equal(1, fail.ExitCode);
+        Assert.Equal(string.Empty, fail.Stdout);
+        Assert.Contains("Line 3: Description must begin with a lowercase letter or a case-sensitive identifier", fail.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Line 1:", fail.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Line 2:", fail.Stderr, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Dnx_ShouldRunEveryDocumentedSkillInvocationAndDispatchExactlyTheDocumentedCapabilities()
     {

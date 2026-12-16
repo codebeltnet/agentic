@@ -5,11 +5,12 @@ using Agentic.Tooling.Diagnostics;
 
 namespace Codebelt.Agentic.Cli.GitVisualCommits;
 
-/// <summary>The <c>validate-commit</c> capability: commit subject and Co-authored-by trailer checks for git-visual-commits.</summary>
+/// <summary>The <c>validate-commit</c> capability: commit subject and Co-authored-by trailer checks for git-visual-commits, and squash-summary line checks for git-visual-squash-summary.</summary>
 internal static class ValidateCommitCommand
 {
     private const string Usage = """
         validate-commit subject  --subject <subject> [--prefix-mode Forbidden|Required]
+        validate-commit summary  --line <line> [--line <line>]... [--prefix-mode Forbidden|Required]
         validate-commit trailers --message <message> [--allow-verified-co-authors]
         validate-commit trailers --commit <ref> [--repository-path <path>] [--allow-verified-co-authors]
         Common: [--timeout-seconds <n>] (default 120) [--progress-file <path>] [--heartbeat-seconds <n>] (default 10) [--quiet] [--no-heartbeat]
@@ -37,6 +38,7 @@ internal static class ValidateCommitCommand
             var options = command switch
             {
                 "subject" => CommandArguments.Parse(args[1..], ["subject", "prefixmode", "timeoutseconds", .. CommandArguments.ObservabilityValues], CommandArguments.ObservabilitySwitches),
+                "summary" => CommandArguments.Parse(args[1..], ["line", "prefixmode", "timeoutseconds", .. CommandArguments.ObservabilityValues], CommandArguments.ObservabilitySwitches, repeatable: ["line"]),
                 "trailers" => CommandArguments.Parse(args[1..], ["message", "commit", "repositorypath", "timeoutseconds", .. CommandArguments.ObservabilityValues],
                     ["allowverifiedcoauthors", .. CommandArguments.ObservabilitySwitches]),
                 _ => throw new UsageException($"Unknown command '{command}'."),
@@ -59,18 +61,21 @@ internal static class ValidateCommitCommand
             };
             Console.CancelKeyPress += cancel;
 
-            // A subject check is instantaneous: it reports progress only when a progress file asks for it.
+            // Subject and summary checks are instantaneous: they report progress only when a progress file asks for it.
             if (command == "trailers" || progressPath is not null)
             {
                 var scope = command == "trailers"
                     ? options.Single("commit") is { } commitRef ? $"commit {commitRef}" : "message"
-                    : "subject";
+                    : command;
                 progress = ProgressWriter.Begin($"validate-commit {command}", scope, progressPath, $"validate-commit:{command}", options.HeartbeatInterval, options.Quiet, options.NoHeartbeat);
             }
 
-            var (errors, result) = command == "subject"
-                ? Subject(options)
-                : await TrailersAsync(options, progress, stop.Token);
+            var (errors, result) = command switch
+            {
+                "subject" => Subject(options),
+                "summary" => Summary(options),
+                _ => await TrailersAsync(options, progress, stop.Token),
+            };
             if (errors.Count > 0)
             {
                 foreach (var error in errors) Console.Error.WriteLine(error);
@@ -79,7 +84,12 @@ internal static class ValidateCommitCommand
             }
 
             Console.Out.WriteLine(result.ToJsonString(CommitRules.Json));
-            var summary = command == "trailers" ? $"{result["TrailerCount"]} trailer(s) checked" : "subject valid";
+            var summary = command switch
+            {
+                "trailers" => $"{result["TrailerCount"]} trailer(s) checked",
+                "summary" => $"{result["LineCount"]} summary line(s) valid",
+                _ => "subject valid",
+            };
             progress?.Complete(summary, new { exitCode = 0, summary });
             return 0;
         }
@@ -114,10 +124,24 @@ internal static class ValidateCommitCommand
 
     private static (List<string>, JsonObject) Subject(CommandArguments options)
     {
+        var prefixRequired = PrefixRequired(options);
+        return CommitRules.CheckSubject(options.Single("subject") ?? throw new UsageException("Missing --subject."), prefixRequired, CommitRules.ReadEmojiRanges());
+    }
+
+    private static (List<string>, JsonObject) Summary(CommandArguments options)
+    {
+        var prefixRequired = PrefixRequired(options);
+        // One --line per summary line: a Windows .cmd launcher cuts an argument at its first newline.
+        var lines = options.All("line");
+        if (lines.Count == 0) throw new UsageException("Missing --line.");
+        return CommitRules.CheckSummary(lines, prefixRequired, CommitRules.ReadEmojiRanges());
+    }
+
+    private static bool PrefixRequired(CommandArguments options)
+    {
         var mode = options.Single("prefixmode") ?? "Forbidden";
         if (mode is not ("Forbidden" or "Required")) throw new ArgumentException("--prefix-mode must be Forbidden or Required.");
-        var ranges = CommitRules.ReadEmojiRanges();
-        return CommitRules.CheckSubject(options.Single("subject") ?? throw new UsageException("Missing --subject."), mode == "Required", ranges);
+        return mode == "Required";
     }
 
     private static async Task<(List<string>, JsonObject)> TrailersAsync(CommandArguments options, ProgressWriter? progress, CancellationToken token)
