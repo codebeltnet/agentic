@@ -1329,6 +1329,11 @@ internal static partial class SkillContractsValidation
         {
             "Default read-only",
             "approve APR-...",
+            "Wait for the exact `approve APR-...` reply",
+            "`yolo` or `auto` only on the same explicit request to apply protection changes",
+            "immediately apply only the just-presented plan",
+            "Neither modifier authorizes `--allow-weaken`",
+            "Auto-approval expires with the original plan",
             "Tag immutability separation",
             "Never silently weaken",
             "[github-policy-model.md](references/github-policy-model.md)",
