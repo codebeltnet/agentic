@@ -57,6 +57,8 @@ Subject("subject keeps lowercase start for leading identifiers", "🧪 ValidateS
 
 // Squash-summary lines: the subject shape, 72 characters, and a lowercase start unless the first word is a case-sensitive identifier.
 Summary("valid multi-line summary with identifiers", ["✨ add validate-commit summary capability", "🧪 add ValidateSkillTemplates coverage", "📝 refresh README.md install steps", "🐛 handle OAuth callback failure", "💬 update CHANGELOG for v0.16.1", "⬆️ bump .NET SDK to 10.0.200"], true, "Forbidden", "\"LineCount\": 6", "\"MaxLength\": 72");
+Summary("summary starts with type, filename and platform identifiers", ["🧪 ValidateSkillTemplates covers new contracts", "📝 README.md explains installation", "⬆️ .NET SDK moves to 11"], true);
+Summary("summary prefix before leading identifier", ["📝 docs: README.md explains installation"], true, "Required");
 Summary("summary exact maximum is 72", ["💬 " + new string('a', 70)], true);
 Summary("joined lines in one --line are rejected", ["📝 clarify step 2\n♻️ consolidate scope rules"], false, "Forbidden", "Line 1: Line must be exactly one line.");
 Summary("summary opt-in prefix", ["🐛 fix: handle missing release tag", "📝 docs: clarify step 2"], true, "Required", "\"LineCount\": 2");
