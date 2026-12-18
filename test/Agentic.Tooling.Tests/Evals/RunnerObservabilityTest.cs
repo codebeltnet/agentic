@@ -25,20 +25,20 @@ public sealed class RunnerObservabilityTest(ITestOutputHelper output) : Test(out
     private static JsonObject[] Heartbeats(IEnumerable<JsonObject> events) =>
         [.. events.Where(e => Text(e["state"]) == "running" && Text(e["origin"]) == "parent" && e["detail"] is null)];
 
-    private sealed record Observed(int? ExitCode, RunnerChildProcess Child, JsonObject[] Events, string Console, string Log);
+    private sealed record Observed(int? ExitCode, JsonObject[] Events, string Console, string Log);
 
-    private static Observed Run(TempDirectory scratch, string script, int timeoutSeconds = 30, bool synchronous = false)
+    private static Observed Run(TempDirectory scratch, string script, bool synchronous = false)
     {
         using var console = new StringWriter();
         var log = scratch.File("progress.jsonl");
         var child = RunnerChildProcess.Start(RunnerEnvironment.ResolvePowerShellPath(), ["-NoProfile", "-NonInteractive", "-Command", script],
-            scratch.Path, scratch.File("result.json"), scratch.File("child.stderr"), timeoutSeconds,
+            scratch.Path, scratch.File("result.json"), scratch.File("child.stderr"), timeoutSeconds: 30,
             runner: "fixture", workerId: Worker, evalId: 1, configuration: "with_skill", phase: "model-cli", progressLogPath: log,
             heartbeatSeconds: 0.25, stderrWriter: console);
         if (!synchronous) RunnerChildProcess.WaitAny([child], cancellationToken: TestContext.Current.CancellationToken);
         var exit = child.Complete();
         child.Dispose();
-        return new Observed(exit, child, Events(log), console.ToString(), File.ReadAllText(log));
+        return new Observed(exit, Events(log), console.ToString(), File.ReadAllText(log));
     }
 
     [Fact]
@@ -97,17 +97,30 @@ public sealed class RunnerObservabilityTest(ITestOutputHelper output) : Test(out
         using var scratch = new TempDirectory();
         var clock = System.Diagnostics.Stopwatch.StartNew();
 
-        var hang = Run(scratch, "Start-Sleep -Seconds 60", timeoutSeconds: 1);
+        using var console = new StringWriter();
+        var log = scratch.File("progress.jsonl");
+        using var child = RunnerChildProcess.Start(FakeProcess.Executable, ["--sleep", "60000"],
+            scratch.Path, scratch.File("result.json"), scratch.File("child.stderr"), timeoutSeconds: 1,
+            runner: "fixture", workerId: Worker, phase: "model-cli", progressLogPath: log,
+            heartbeatSeconds: 0.25, stderrWriter: console);
+
+        // Make one heartbeat due now and another on the first watchdog poll, even on a busy runner.
+        child.LastHeartbeatUtc = DateTime.UtcNow.AddSeconds(-child.HeartbeatSeconds);
+        child.HeartbeatTick();
+        child.LastHeartbeatUtc = DateTime.UtcNow.AddSeconds(-child.HeartbeatSeconds);
+        RunnerChildProcess.WaitAny([child], cancellationToken: TestContext.Current.CancellationToken);
+        var exit = child.Complete();
+        var events = Events(log);
 
         Assert.True(clock.Elapsed.TotalSeconds < 15, $"a hang reaches a terminal state promptly ({clock.Elapsed.TotalSeconds:N2} s)");
-        Assert.Null(hang.ExitCode);
-        Assert.True(hang.Child.TimedOut && hang.Child.TerminationObserved);
-        Assert.True(Heartbeats(hang.Events).Length >= 2, "heartbeats continue while a process hangs");
-        var timedOut = Assert.Single(hang.Events, e => Text(e["state"]) == "timed-out");
+        Assert.Null(exit);
+        Assert.True(child.TimedOut && child.TerminationObserved);
+        Assert.True(Heartbeats(events).Length >= 2, "heartbeats continue while a process hangs");
+        var timedOut = Assert.Single(events, e => Text(e["state"]) == "timed-out");
         Assert.True(timedOut["terminationObserved"]!.GetValue<bool>());
         Assert.True(timedOut["elapsedSeconds"]!.GetValue<double>() > 0);
-        Assert.Contains(hang.Events, e => Text(e["state"]) == "terminating");
-        Assert.Contains("timed-out", hang.Console, StringComparison.Ordinal);
+        Assert.Contains(events, e => Text(e["state"]) == "terminating");
+        Assert.Contains("timed-out", console.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
