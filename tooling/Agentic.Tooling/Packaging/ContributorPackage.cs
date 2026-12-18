@@ -491,6 +491,8 @@ internal static class ContributorPackage
             ["DOTNET_NOLOGO"] = "1",
             ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
             ["MSBUILDDISABLENODEREUSE"] = "1",
+            // .NET 11 versionless dnx probes feeds with a 100 ms default timeout when a version is already cached and silently falls back to the cache.
+            ["DNX_FEED_TIMEOUT_MILLISECONDS"] = "30000",
         };
         if (packages is not null)
         {
