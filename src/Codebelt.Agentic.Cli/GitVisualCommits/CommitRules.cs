@@ -112,7 +112,7 @@ internal static class CommitRules
             else if (!Regex.IsMatch(description, @"^\p{Ll}", RegexOptions.None, TimeSpan.FromSeconds(2)))
             {
                 // A summary may lead with a case-sensitive identifier (OAuth, README.md, ValidateSkillTemplates), never a capitalized plain word (Add).
-                var word = description.Split(' ')[0];
+                var word = description.Split(' ')[0].TrimEnd(',', ';', ':', '.', '!', '?');
                 var identifier = allowLeadingIdentifier
                     && Regex.IsMatch(word, @"^[\p{Lu}.]\S*$", RegexOptions.None, TimeSpan.FromSeconds(2))
                     && !Regex.IsMatch(word, @"^\p{Lu}\p{Ll}*$", RegexOptions.None, TimeSpan.FromSeconds(2));

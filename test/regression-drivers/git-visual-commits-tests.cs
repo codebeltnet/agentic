@@ -64,6 +64,7 @@ Summary("joined lines in one --line are rejected", ["📝 clarify step 2\n♻️
 Summary("summary opt-in prefix", ["🐛 fix: handle missing release tag", "📝 docs: clarify step 2"], true, "Required", "\"LineCount\": 2");
 Summary("overlong summary line", ["📝 clarify step 2", "💬 " + new string('a', 71)], false, "Forbidden", "Line 2: Line is 73 characters; the maximum is 72.");
 Summary("capitalized plain word", ["📝 Update docs"], false, "Forbidden", "Line 1: Description must begin with a lowercase letter or a case-sensitive identifier");
+Summary("capitalized plain word with trailing punctuation", ["📝 Update, simplify and document rules"], false, "Forbidden", "Line 1: Description must begin with a lowercase letter or a case-sensitive identifier");
 Summary("bullet instead of emoji", ["📝 clarify step 2", "- add thing"], false, "Forbidden", "Line 2: Line must begin with one Unicode emoji sequence");
 Summary("blank line inside summary", ["📝 clarify step 2", "", "♻️ consolidate scope rules"], false, "Forbidden", "Line 2: Line must use the exact form");
 Summary("unexpected prefix in summary", ["📝 docs: clarify step 2"], false, "Forbidden", "Line 1: A conventional prefix is forbidden");
