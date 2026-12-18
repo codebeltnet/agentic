@@ -349,7 +349,12 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
         var lines = new List<string>();
         var outcome = await ChildProcess.RunAsync(
             new ChildProcessRequest("dotnet", ["dnx", AgenticCliVersion.PackageId, "--yes", "--", "--version"], consumer.Path,
-                new Dictionary<string, string> { ["NUGET_PACKAGES"] = packages, ["DOTNET_NOLOGO"] = "1" }, TimeSpan.FromMinutes(2)),
+                new Dictionary<string, string>
+                {
+                    ["NUGET_PACKAGES"] = packages,
+                    ["DOTNET_NOLOGO"] = "1",
+                    ["DNX_FEED_TIMEOUT_MILLISECONDS"] = "30000",
+                }, TimeSpan.FromMinutes(2)),
             (line, isStderr) => { if (!isStderr) lock (lines) { lines.Add(line); } }, onStarted: null, TestContext.Current.CancellationToken);
         Assert.Equal(0, outcome.ExitCode);
         return lines.First(line => line.Trim().Length > 0).Trim();

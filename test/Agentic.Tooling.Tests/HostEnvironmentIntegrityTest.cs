@@ -8,7 +8,7 @@ using Xunit;
 namespace Agentic.Tooling.Tests;
 
 /// <summary>
-/// Host environment integrity (AGENTS.md): a .NET SDK first run in a fresh <c>DOTNET_CLI_HOME</c> adds its global tool
+/// Host environment integrity (CODING_STANDARDS.md): a .NET SDK first run in a fresh <c>DOTNET_CLI_HOME</c> adds its global tool
 /// directory to the persistent user <c>PATH</c> unless <c>DOTNET_ADD_GLOBAL_TOOLS_TO_PATH</c> is <c>false</c>. Every
 /// Agentic process start forces that value after the environment is cleared, filtered and merged, whatever the parent
 /// supplied. Each case drives a real SDK first run through the real launcher. It first confirms, with a harmless shell,

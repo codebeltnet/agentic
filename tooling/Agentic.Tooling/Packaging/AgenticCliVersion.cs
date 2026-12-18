@@ -31,8 +31,21 @@ internal static class AgenticCliVersion
     /// <summary>The documented versionless invocation prefix: <c>dnx Codebelt.Agentic.Cli --yes --</c>.</summary>
     public const string CommandPrefix = $"dnx {PackageId} --yes --";
 
-    /// <summary>Shared launcher contract embedded in independently installed skills.</summary>
-    public const string LauncherGuidance = """Resolve the CLI launcher once and reuse it. Prefer native `dnx`. If missing, a Windows `.cmd` shim, or blocked by an older SDK pin, use the last `VERSION [ROOT]` from `dotnet --list-sdks` (10+). Replace only `dnx` with `dotnet exec "ROOT/VERSION/dotnet.dll" dnx` throughout. In Windows Git Bash go straight to this fallback when only `dnx.cmd` is installed. Keep the working directory, quote paths and never retry tool errors.""";
+    /// <summary>
+    /// The SDK launcher for Bash, Git Bash included: it runs the <c>dnx</c> command of the newest installed SDK, the last
+    /// one <c>dotnet --list-sdks</c> lists, in the same call, whatever a <c>global.json</c> pins.
+    /// </summary>
+    public const string BashLauncher = """dotnet exec "$(dotnet --list-sdks | sed -nE '$s/^([^ ]+) \[(.*)\][[:space:]]*$/\2\/\1/p')/dotnet.dll" dnx""";
+
+    /// <summary>The PowerShell form of <see cref="BashLauncher"/>.</summary>
+    public const string PowerShellLauncher = """dotnet exec "$(@(dotnet --list-sdks)[-1] -replace '^(\S+) \[(.+)\]$','$2/$1')/dotnet.dll" dnx""";
+
+    /// <summary>
+    /// Shared launcher contract embedded in independently installed skills. The Windows <c>dnx.cmd</c> shim can lose the
+    /// tool's exit code and cut an argument at its first line break, and a missing <c>dnx</c> costs a failed call and a
+    /// discovery turn, so the SDK launcher replaces <c>dnx</c> in the first real call instead.
+    /// </summary>
+    public const string LauncherGuidance = $"""Replace the leading `dnx` of each CLI command below with the SDK launcher, which finds the newest SDK inside that same call: Bash `{BashLauncher}` or PowerShell `{PowerShellLauncher}`. Keep native `dnx` only where it already succeeded in this shell, outside Windows. Keep the working directory and arguments, and never retry a failed call unchanged.""";
 
     /// <summary>Skill documents (Markdown, JSON and C# under <c>skills/</c>) that may invoke the CLI tool.</summary>
     public static bool IsSkillDocument(string relativePath) =>

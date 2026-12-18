@@ -4,6 +4,28 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.1] - 2026-12-18
+
+This is a patch release that adds the `validate-commit summary` CLI capability, which checks every line of a squash summary in one call, revises `git-visual-squash-summary` to inspect large branch diffs to a checkable completion criterion and validate its output with that capability, runs every skill's CLI calls through a launcher that works in one call when `dnx` is missing or unreliable, splits the repository instructions into a compact `AGENTS.md` and task-specific `CODING_STANDARDS.md`, fixes the contributor package job for runner images without `dnx` on `PATH`, and updates `git-remote-protect` to support same-request `yolo` or `auto` auto-approval.
+
+### Added
+
+- Added the `validate-commit summary` CLI capability (`src/Codebelt.Agentic.Cli/GitVisualCommits/ValidateCommitCommand.cs`, `CommitRules.cs`), which validates every squash-summary line passed as a repeatable `--line` argument in one invocation against the shared emoji, separator, and prefix rules, a 72-character limit, and a lowercase start that permits a leading case-sensitive identifier, reports each problem as `Line <n>: ...`, and rejects a value that contains a line break, while leaving the `validate-commit subject` contract unchanged, covered by regression cases in `test/regression-drivers/git-visual-commits-tests.cs` and by a packed-tool test in `test/Agentic.Tooling.Tests/AgenticCliPackageTest.cs` that fails a summary whose only invalid line is the last one through the skill launcher and the .NET 10 SDK launcher,
+- Added `CODING_STANDARDS.md`, which holds the task-specific repository standards for tooling, product lifecycle, validation and evals, skill authoring, scaffolds, input UX, Git workflow details, commit discipline, install sync, reporting and engineering behavior, each opening with when to read it.
+
+### Changed
+
+- Changed `git-visual-squash-summary` (`skills/git-visual-squash-summary/SKILL.md`) to end Step 2 only when every `git diff --name-status` path has a coverage-inventory row whose diff was read in full, to read diffs above about 1,500 changed lines in path batches of roughly 400 lines, to count a row as read only when its whole diff was read rather than sampled, to validate the drafted lines with `validate-commit summary` before returning only the lines its last successful run accepted, or a concise blocker alone when the validator cannot run, to keep each rule in one place, and to drop the maintainer-only claim about commit-language reference synchronization, with a new evaluation for large and truncated diffs and deterministic branch-evidence fixtures for that evaluation and the identifier-casing evaluation (`skills/git-visual-squash-summary/evals/evals.json`), updated contract checks in `tooling/Agentic.Tooling/Validation/SkillContractsValidation.cs`, and an updated `README.md` catalog entry,
+- Changed the measurement rule in `AGENTS.md` to require a before and after record, captured before the first edit, for every optimization, measuring tool-execution changes with `agentic-tooling measure` and other optimizations, such as skill context-load reductions, with the metric they improve,
+- Changed `git-remote-protect` (`skills/git-remote-protect/SKILL.md`, `references/github-policy-model.md`, `references/recovery-and-export.md`) to support same-request `yolo` or `auto` auto-approval for explicit apply requests after previewing, while keeping bare modifiers, read-only plans, and `--allow-weaken` blocked and expiring auto-approval on plan invalidation or failure, with two new evaluation cases in `skills/git-remote-protect/evals/evals.json`, updated contract checks in `tooling/Agentic.Tooling/Validation/SkillContractsValidation.cs`, and an updated `README.md` catalog entry,
+- Changed the CLI launcher paragraph that every skill invoking `Codebelt.Agentic.Cli` carries (`AgenticCliVersion.LauncherGuidance`, in 20 `SKILL.md` files) to use native `dnx` only where it already worked in the shell and otherwise, and always on Windows, to replace `dnx` with a Bash or PowerShell SDK launcher that finds the newest SDK inside the same call, which removes the failed `dnx.cmd` and Git Bash attempts and the separate SDK discovery turns, with packed-tool tests for both launchers under an older `global.json` pin, a path with a space and a non-ASCII character, quoted lines and a rejected later line,
+- Changed `AGENTS.md` into a root of about 14 KB that keeps the safeguards every task needs, including scratch and eval isolation, Git identity, commit, lifecycle, worktree and remote authorization, validation approval gates, measurement, install sync and completion gates, and points each kind of task to its `CODING_STANDARDS.md` section, so that hosts that load about 24 KB of instructions receive all of it.
+
+### Fixed
+
+- Fixed the contributor package job in `.github/workflows/verify.yml`, which failed on runner images whose preinstalled SDKs leave the SDK's `dnx` off `PATH`, by running the installed skills through native `dnx` when it is a real executable and through the SDK launcher otherwise, by setting `DNX_FEED_TIMEOUT_MILLISECONDS` to `30000` for the contributor package's `dnx` calls (`tooling/Agentic.Tooling/Packaging/ContributorPackage.cs`) so the feed probe waits 30 seconds instead of 100 milliseconds, and by checking that `validate-commit summary` rejects a later invalid line with exit code 1,
+- Fixed the release smoke check in `.github/workflows/release.yml` to run the published package through `dotnet dnx`, so the check runs on runner images without the `dnx` command instead of failing before it reaches NuGet.org.
+
 ## [0.16.0] - 2026-12-14
 
 This is a minor release that adds the `git-remote-protect` skill and CLI capability for read-only-first GitHub repository protection governance (including immutable releases, floating version aliases, tag-only deployment environment assessment, and token/block shell tag-guard scanning), adds the `validate-workflows` CLI capability to enforce Codebelt caller workflow naming conventions while preserving existing published action and reusable workflow contracts, aligns the caller workflow and DocFX templates in `dotnet-new-lib-slnx`, `dotnet-new-app-slnx`, and `dotnet-segregated-assets`, and hardens release-asset upload guards, eval fanout, and `git-remote-release` newcomer handling.
@@ -1064,6 +1086,7 @@ This is a minor release that introduces two complementary git workflow skills, e
 
 - Improved scaffold fidelity with hidden `.bot` asset preservation, explicit UTF-8 and BOM handling, and checks aimed at preventing mojibake or incomplete generated output.
 
+[0.16.1]: https://github.com/codebeltnet/agentic/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/codebeltnet/agentic/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/codebeltnet/agentic/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/codebeltnet/agentic/compare/v0.13.3...v0.14.0

@@ -27,6 +27,8 @@ var dotnetRoot = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryNa
 var cases = new List<Case>();
 void Subject(string name, string subject, bool pass, string mode = "Forbidden", params string[] expected) =>
     cases.Add(new(name, ["subject", "--subject", subject, "--prefix-mode", mode], pass, expected));
+void Summary(string name, string[] lines, bool pass, string mode = "Forbidden", params string[] expected) =>
+    cases.Add(new(name, ["summary", .. lines.SelectMany(line => new[] { "--line", line }), "--prefix-mode", mode], pass, expected));
 void Trailer(string name, string message, bool pass, bool allow = false, string resolver = "never", params string[] expected) =>
     cases.Add(new(name, ["trailers", "-Message", message, .. allow ? new[] { "-AllowVerifiedCoAuthors" } : []], pass, expected, resolver));
 
@@ -51,6 +53,22 @@ Subject("invalid conventional prefix", "🐛 feat: handle missing release tag", 
 Subject("two lines", "💬 update changelog\nsecond line", false, "Forbidden", "exactly one line");
 Subject("trailing space", "💬 update changelog ", false, "Forbidden", "leading or trailing whitespace");
 Subject("combo mode without prefix", "🐛 handle missing tag", false, "Required", "Combo mode requires");
+Subject("subject keeps lowercase start for leading identifiers", "🧪 ValidateSkillTemplates coverage", false, "Forbidden", "Description must begin with a lowercase letter.");
+
+// Squash-summary lines: the subject shape, 72 characters, and a lowercase start unless the first word is a case-sensitive identifier.
+Summary("valid multi-line summary with identifiers", ["✨ add validate-commit summary capability", "🧪 add ValidateSkillTemplates coverage", "📝 refresh README.md install steps", "🐛 handle OAuth callback failure", "💬 update CHANGELOG for v0.16.1", "⬆️ bump .NET SDK to 10.0.200"], true, "Forbidden", "\"LineCount\": 6", "\"MaxLength\": 72");
+Summary("summary starts with type, filename and platform identifiers", ["🧪 ValidateSkillTemplates covers new contracts", "📝 README.md explains installation", "⬆️ .NET SDK moves to 11"], true);
+Summary("summary prefix before leading identifier", ["📝 docs: README.md explains installation"], true, "Required");
+Summary("summary exact maximum is 72", ["💬 " + new string('a', 70)], true);
+Summary("joined lines in one --line are rejected", ["📝 clarify step 2\n♻️ consolidate scope rules"], false, "Forbidden", "Line 1: Line must be exactly one line.");
+Summary("summary opt-in prefix", ["🐛 fix: handle missing release tag", "📝 docs: clarify step 2"], true, "Required", "\"LineCount\": 2");
+Summary("overlong summary line", ["📝 clarify step 2", "💬 " + new string('a', 71)], false, "Forbidden", "Line 2: Line is 73 characters; the maximum is 72.");
+Summary("capitalized plain word", ["📝 Update docs"], false, "Forbidden", "Line 1: Description must begin with a lowercase letter or a case-sensitive identifier");
+Summary("capitalized plain word with trailing punctuation", ["📝 Update, simplify and document rules"], false, "Forbidden", "Line 1: Description must begin with a lowercase letter or a case-sensitive identifier");
+Summary("bullet instead of emoji", ["📝 clarify step 2", "- add thing"], false, "Forbidden", "Line 2: Line must begin with one Unicode emoji sequence");
+Summary("blank line inside summary", ["📝 clarify step 2", "", "♻️ consolidate scope rules"], false, "Forbidden", "Line 2: Line must use the exact form");
+Summary("unexpected prefix in summary", ["📝 docs: clarify step 2"], false, "Forbidden", "Line 1: A conventional prefix is forbidden");
+Summary("every failing line is reported", ["📝 Update docs", "♻️ consolidate scope rules", "add thing"], false, "Forbidden", "Line 1:", "Line 3:");
 
 // Trailer cases carried over unchanged from the former PowerShell test-commit-trailers.ps1.
 Trailer("clean message passes offline", "🐛 fix parser edge case\n\nPreserve empty trailing segments.", true);
@@ -79,6 +97,7 @@ Trailer("one bad trailer fails the whole message", "🐛 fix parser\n\nCo-author
 cases.Add(new("unknown command", ["lint"], false, ["Unknown command 'lint'"]));
 cases.Add(new("unknown option", ["subject", "--subject", "💬 update", "--force"], false, ["Unknown option '--force'"]));
 cases.Add(new("missing subject", ["subject"], false, ["Missing --subject"]));
+cases.Add(new("missing summary lines", ["summary"], false, ["Missing --line"]));
 cases.Add(new("bad prefix mode", ["subject", "--subject", "💬 update", "--prefix-mode", "Maybe"], false, ["Forbidden or Required"]));
 cases.Add(new("message and commit together", ["trailers", "--message", "x", "--commit", "HEAD"], false, ["exactly one of --message or --commit"]));
 cases.Add(new("option without value", ["trailers", "--message"], false, ["needs a value"]));
@@ -136,8 +155,10 @@ async Task<string> RunCaseAsync(Case item, int index, CancellationToken token)
     if ((result.Code == 0) != item.Pass) return $"FAIL {item.Name}: expected pass={item.Pass}, exit {result.Code}. stdout: {result.Output.Trim()} stderr: {result.Error.Trim()}";
     if (item.Pass && JsonNode.Parse(result.Output)?["Valid"]?.GetValue<bool>() != true) return $"FAIL {item.Name}: stdout is not a valid result: {result.Output}";
     if (!item.Pass && result.Output.Length > 0) return $"FAIL {item.Name}: a failure wrote to stdout: {result.Output}";
-    var missing = item.Expected.FirstOrDefault(text => !result.Error.Contains(text, StringComparison.OrdinalIgnoreCase));
-    return missing is null ? $"PASS {item.Name}" : $"FAIL {item.Name}: stderr lacks '{missing}': {result.Error.Trim()}";
+    // A passing case states what its JSON result holds; a failing case states what stderr reports.
+    var (stream, text) = item.Pass ? ("stdout", result.Output) : ("stderr", result.Error);
+    var missing = item.Expected.FirstOrDefault(expected => !text.Contains(expected, StringComparison.OrdinalIgnoreCase));
+    return missing is null ? $"PASS {item.Name}" : $"FAIL {item.Name}: {stream} lacks '{missing}': {text.Trim()}";
 }
 
 async Task<string> CommitHeadAsync(CancellationToken token)

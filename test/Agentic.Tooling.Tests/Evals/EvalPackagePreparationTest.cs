@@ -302,13 +302,13 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         Assert.False(Directory.Exists(Path.Combine(eval, "without_skill", "home", "agentic-cli")));
         Assert.False(File.Exists(Path.Combine(eval, "without_skill", "home", ".nuget", "NuGet", "NuGet.Config")));
 
-        // The arm's own isolated home resolves the unpublished package through dnx, as the skill documents it.
+        // Test package resolution inside the isolated arm independently of any PATH shim.
         var platformHome = new Dictionary<string, string>
         {
             ["HOME"] = home, ["USERPROFILE"] = home, ["APPDATA"] = Path.Combine(home, "AppData", "Roaming"), ["DOTNET_CLI_HOME"] = home,
             ["NUGET_PACKAGES"] = temp.File("packages"), ["NUGET_HTTP_CACHE_PATH"] = temp.File("http-cache"), ["DOTNET_NOLOGO"] = "1", ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
         };
-        var run = await SkillScript.RunAsync("dnx", ["Codebelt.Agentic.Cli", "--yes", "--", "--version"], Path.Combine(eval, "with_skill", "repo"), platformHome, ct);
+        var run = await SkillScript.RunAsync("dotnet", ["dnx", "Codebelt.Agentic.Cli", "--yes", "--", "--version"], Path.Combine(eval, "with_skill", "repo"), platformHome, ct);
         Assert.True(run.ExitCode == 0, run.Stderr);
         Assert.Equal(version, run.Stdout.Trim());
     }

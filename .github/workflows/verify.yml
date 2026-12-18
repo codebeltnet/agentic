@@ -181,10 +181,19 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "$($arguments -join ' ') exited $LASTEXITCODE" }
             $output
           }
-          $built = Invoke-Checked @('dnx', 'Codebelt.Agentic.Cli', '--yes', '--', '--version')
+          # Run the CLI as installed skills do: native dnx where it is an executable on PATH, otherwise the documented SDK launcher.
+          # Runner images can hold the SDK without dnx on PATH, and the Windows dnx.cmd shim can lose exit codes.
+          $native = Get-Command dnx -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+          $launcher = @(if ($native -and $native.Source -notmatch '\.(cmd|bat)$') { $native.Source } else { 'dotnet', 'exec', "$(@(dotnet --list-sdks)[-1] -replace '^(\S+) \[(.+)\]$','$2/$1')/dotnet.dll", 'dnx' })
+          Write-Host "Skill launcher: $($launcher -join ' ')"
+          $cli = $launcher + @('Codebelt.Agentic.Cli', '--yes', '--')
+          $built = Invoke-Checked ($cli + '--version')
           if ("$built".Trim() -notmatch "^$([regex]::Escape($version))(\+local\.[0-9a-f]{12})?$") { throw "dnx ran '$built', not the local or official build of $version." }
-          Invoke-Checked @('dnx', 'Codebelt.Agentic.Cli', '--yes', '--', 'validate-commit', 'subject', '--subject', '✨ add a feature') | Out-Null
-          Invoke-Checked @('dnx', 'Codebelt.Agentic.Cli', '--yes', '--', 'validate-commit', 'trailers', '--commit', 'HEAD') | Out-Null
+          Invoke-Checked ($cli + @('validate-commit', 'subject', '--subject', '✨ add a feature')) | Out-Null
+          Invoke-Checked ($cli + @('validate-commit', 'trailers', '--commit', 'HEAD')) | Out-Null
+          Invoke-Checked ($cli + @('validate-commit', 'summary', '--line', '✨ add a feature', '--line', '📝 README.md explains installation')) | Out-Null
+          $rejected = & $cli[0] $cli[1..($cli.Length - 1)] validate-commit summary --line '✨ add a feature' --line '📝 Update docs' 2>&1
+          if ($LASTEXITCODE -ne 1 -or "$rejected" -notmatch 'Line 2: ') { throw "An invalid later summary line must fail through the launcher (exit $LASTEXITCODE): $rejected" }
           # A repository pinned to .NET 10: dotnet dnx follows global.json, and the .NET 10 SDK resolves through the enrolled feed.
           Set-Content global.json '{ "sdk": { "version": "10.0.100", "rollForward": "latestFeature" } }'
           $sdk10 = Invoke-Checked @('dotnet', 'dnx', 'Codebelt.Agentic.Cli', '--yes', '--', '--version')

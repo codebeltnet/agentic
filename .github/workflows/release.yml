@@ -232,10 +232,11 @@ jobs:
           Set-Content (Join-Path $consumer 'nuget.config') '<configuration><packageSources><clear /><add key="nuget.org" value="https://api.nuget.org/v3/index.json" /></packageSources></configuration>'
           $env:NUGET_PACKAGES = Join-Path $env:RUNNER_TEMP 'packages'
           Set-Location $consumer
+          # This isolated directory has no SDK pin. Use the SDK directly even when the dnx shim is absent.
           # NuGet.org validates and indexes a new package before it can be acquired; that usually takes minutes.
           $deadline = (Get-Date).AddMinutes(40)
           while ($true) {
-            $output = dnx "Codebelt.Agentic.Cli@$env:VERSION" --yes -- --version 2>&1
+            $output = dotnet dnx "Codebelt.Agentic.Cli@$env:VERSION" --yes -- --version 2>&1
             if ($LASTEXITCODE -eq 0 -and "$output".Trim() -eq $env:VERSION) { "Codebelt.Agentic.Cli $env:VERSION runs from NuGet.org."; break }
             if ((Get-Date) -gt $deadline) { throw "Codebelt.Agentic.Cli $env:VERSION could not be acquired and run from NuGet.org: $output" }
             "Not yet available ($output); retrying in 30 seconds."

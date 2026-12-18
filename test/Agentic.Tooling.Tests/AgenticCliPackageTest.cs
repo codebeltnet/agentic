@@ -39,6 +39,12 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
 
         /// <summary><c>dotnet dnx</c> under a <c>global.json</c> that pins the newest installed .NET 10 SDK.</summary>
         Sdk10,
+
+        /// <summary>The literal Bash SDK launcher that skills document (Git Bash on Windows).</summary>
+        BashLauncher,
+
+        /// <summary>The literal PowerShell 7 SDK launcher that skills document.</summary>
+        PowerShellLauncher,
     }
 
     [Fact]
@@ -105,6 +111,57 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         Assert.False(Directory.Exists(Path.Combine(consumer.Packages, PackageId.ToLowerInvariant(), PrereleaseVersion)), "versionless dnx ignores prereleases");
         Assert.False(Directory.Exists(Path.Combine(consumer.CliHome, ".dotnet", "tools")), "dnx registers no global tool");
         Assert.Equal(before, HostEnvironmentIntegrityTest.PersistentPath.Read());
+    }
+
+    [Theory]
+    [InlineData(Launcher.Dnx)]
+    [InlineData(Launcher.Sdk10)]
+    [InlineData(Launcher.BashLauncher)]
+    [InlineData(Launcher.PowerShellLauncher)]
+    public async Task Dnx_ShouldFailSquashSummaryValidationWhenOnlyALaterLineIsInvalid(Launcher launcher)
+    {
+        using var consumer = new Consumer(tool, launcher);
+        if (consumer.IsShellLauncher)
+        {
+            // The documented launchers bypass an older SDK pin, as native dnx does.
+            File.WriteAllText(Path.Combine(consumer.Root, "global.json"), """{ "sdk": { "version": "8.0.100", "rollForward": "disable" } }""");
+        }
+
+        string[] valid = ["📝 clarify step 2 completion criterion", "🧪 ValidateSkillTemplates covers the user's \"quoted\" config", "💬 update CHANGELOG for v0.16.1"];
+
+        var pass = await consumer.DnxAsync(["validate-commit", "summary", .. valid.SelectMany(line => new[] { "--line", line })]);
+        var fail = await consumer.DnxAsync(["validate-commit", "summary", .. valid[..2].SelectMany(line => new[] { "--line", line }), "--line", "📝 Update docs"]);
+
+        Assert.True(pass.ExitCode == 0, pass.Stderr);
+        var result = JsonNode.Parse(pass.Stdout)!;
+        Assert.True(result["Valid"]!.GetValue<bool>());
+        Assert.Equal(valid.Length, result["LineCount"]!.GetValue<int>());
+        Assert.Equal(valid, result["Lines"]!.AsArray().Select(line => line!["Line"]!.GetValue<string>()).ToArray());
+        Assert.Equal(1, fail.ExitCode);
+        Assert.Equal(string.Empty, fail.Stdout);
+        Assert.Contains("Line 3: Description must begin with a lowercase letter or a case-sensitive identifier", fail.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Line 1:", fail.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Line 2:", fail.Stderr, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(Launcher.BashLauncher)]
+    [InlineData(Launcher.PowerShellLauncher)]
+    public async Task Dnx_ShouldRunSuccessiveCommitValidationsThroughTheDocumentedLauncher(Launcher launcher)
+    {
+        // git-visual-commits validates a subject before committing and the message trailers after it, each a new call.
+        using var consumer = new Consumer(tool, launcher);
+        const string message = "✨ add a feature\n\nCo-Authored-By: Claude <noreply@anthropic.com>";
+
+        var subject = await consumer.DnxAsync(["validate-commit", "subject", "--subject", ValidSubject]);
+        var trailers = await consumer.DnxAsync(["validate-commit", "trailers", "--message", message]);
+        var clean = await consumer.DnxAsync(["validate-commit", "trailers", "--message", message[..message.IndexOf("\n\n", StringComparison.Ordinal)]]);
+
+        Assert.True(subject.ExitCode == 0, subject.Stderr);
+        Assert.Equal(ValidSubject, JsonNode.Parse(subject.Stdout)!["Subject"]!.GetValue<string>());
+        Assert.Equal(1, trailers.ExitCode);
+        Assert.Contains("- Co-Authored-By: Claude <noreply@anthropic.com>", trailers.Stderr, StringComparison.Ordinal);
+        Assert.True(clean.ExitCode == 0, clean.Stderr);
     }
 
     [Fact]
@@ -261,11 +318,11 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         var unmapped = await consumer.DnxAsync(["--version"], mapping: "Other.*");
         var mapped = await consumer.DnxAsync(["--version"], mapping: "Codebelt.*");
         var sdkCommand = await consumer.RunAsync(["dnx", PackageId, "--yes", "--", "--version"], dotnet: true);
-        using var native = new Consumer(tool, Launcher.Native);
+
+        // Compare with the unmodified launcher where it is installed, and otherwise with the documented SDK launcher.
+        using var native = new Consumer(tool, OperatingSystem.IsWindows() && tool.NativeDnx is not null ? Launcher.Native : Launcher.BashLauncher);
         File.Copy(Path.Combine(consumer.Root, "global.json"), Path.Combine(native.Root, "global.json"));
-        var alternate = OperatingSystem.IsWindows()
-            ? await native.DnxAsync(["--version"], mapping: "Codebelt.*")
-            : await consumer.RunAsync(["exec", tool.SdkDriver, "dnx", PackageId, "--yes", "--", "--version"], mapping: "Codebelt.*", dotnet: true);
+        var alternate = await native.DnxAsync(["--version"], mapping: "Codebelt.*");
         Assert.Equal(mapped.ExitCode, alternate.ExitCode);
         Assert.Equal(mapped.Stdout, alternate.Stdout);
 
@@ -292,6 +349,38 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         /// <summary>The installed SDK versions, oldest first, as <c>dotnet --list-sdks</c> orders them.</summary>
         public IReadOnlyList<string> Sdks { get; private set; } = [];
         public string SdkDriver { get; private set; } = "";
+
+        /// <summary>The unmodified <c>dnx</c> launcher on PATH, or <see langword="null"/> where the SDK installed none on PATH.</summary>
+        public string? NativeDnx { get; } = TryResolve("dnx");
+
+        /// <summary>The shell that runs <see cref="Launcher.BashLauncher"/>: Git Bash on Windows, never the WSL <c>bash.exe</c>.</summary>
+        public string? Bash { get; } = OperatingSystem.IsWindows() ? FindGitBash() : TryResolve("bash");
+
+        public string? PowerShell { get; } = TryResolve("pwsh");
+
+        private static string? TryResolve(string command)
+        {
+            try
+            {
+                return ExecutableResolver.Resolve(command);
+            }
+            catch (FileNotFoundException)
+            {
+                return null;
+            }
+        }
+
+        private static string? FindGitBash()
+        {
+            // Git for Windows keeps bin/bash.exe at its installation root, above cmd/git.exe or <mingw>/bin/git.exe.
+            for (var directory = Path.GetDirectoryName(TryResolve("git")); directory is not null; directory = Path.GetDirectoryName(directory))
+            {
+                var bash = Path.Combine(directory, "bin", "bash.exe");
+                if (File.Exists(bash)) return bash;
+            }
+
+            return null;
+        }
 
         public async ValueTask InitializeAsync()
         {
@@ -359,6 +448,15 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         {
             this.tool = tool;
             this.launcher = launcher;
+            if (IsShellLauncher)
+            {
+                var shell = launcher == Launcher.BashLauncher ? tool.Bash : tool.PowerShell;
+                Assert.SkipWhen(shell is null, $"{launcher} needs {(launcher == Launcher.BashLauncher ? "Bash (Git Bash on Windows)" : "PowerShell 7")}.");
+                // Skills run from consumer repositories whose paths can hold spaces and non-ASCII characters.
+                work = Directory.CreateDirectory(Path.Combine(root.Path, "consumer repo ü")).FullName;
+            }
+
+            if (launcher == Launcher.Native) Assert.SkipWhen(tool.NativeDnx is null, "The SDK installed no dnx launcher on PATH.");
             if (launcher == Launcher.Sdk10)
             {
                 var sdk10 = tool.Sdks.LastOrDefault(sdk => sdk.StartsWith("10.", StringComparison.Ordinal));
@@ -373,7 +471,11 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
             }
         }
 
-        public string Root => root.Path;
+        private readonly string? work;
+
+        public bool IsShellLauncher => launcher is Launcher.BashLauncher or Launcher.PowerShellLauncher;
+
+        public string Root => work ?? root.Path;
 
         public string Packages => Path.Combine(Root, "home", "packages");
 
@@ -418,12 +520,17 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
 
             if (overrides != null) foreach (var entry in overrides) environment[entry.Key] = entry.Value;
 
-            // The Windows batch shim can lose the tool's exit code at endlocal.
+            // The Windows batch shim can lose the tool's exit code at endlocal, and some runner images put no dnx on PATH;
+            // the skill launcher then uses the SDK driver, as skills do. The shell launchers run the documented text verbatim.
             (string FileName, string[] Arguments) command = dotnet ? ("dotnet", arguments) : launcher switch
             {
                 Launcher.Sdk10 => ("dotnet", ["dnx", .. arguments]),
-                Launcher.Dnx when OperatingSystem.IsWindows() => ("dotnet", ["exec", tool.SdkDriver, "dnx", .. arguments]),
-                _ => ("dnx", arguments)
+                Launcher.Native => (tool.NativeDnx!, arguments),
+                Launcher.BashLauncher => (tool.Bash!, ["--noprofile", "--norc", "-c", $"{Packaging.AgenticCliVersion.BashLauncher} \"$@\"", "agentic", .. arguments]),
+                Launcher.PowerShellLauncher => (tool.PowerShell!, ["-NoProfile", "-NonInteractive", "-Command",
+                    $"{Packaging.AgenticCliVersion.PowerShellLauncher} {string.Join(' ', arguments.Select(QuotePowerShell))}; exit $LASTEXITCODE"]),
+                Launcher.Dnx when !OperatingSystem.IsWindows() && tool.NativeDnx is not null => (tool.NativeDnx, arguments),
+                _ => ("dotnet", ["exec", tool.SdkDriver, "dnx", .. arguments])
             };
             var stdout = new StringBuilder();
             var stderr = new StringBuilder();
@@ -440,6 +547,9 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
                 cancellationToken ?? TestContext.Current.CancellationToken).ConfigureAwait(false);
             return new(outcome.ExitCode, stdout.ToString(), stderr.ToString(), outcome.Elapsed, outcome.TimedOut, outcome.Cancelled, outcome.LingeringProcesses);
         }
+
+        // A single-quoted PowerShell literal keeps quotes, line breaks and $ verbatim.
+        private static string QuotePowerShell(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
 
         public void Dispose() => root.Dispose();
     }
