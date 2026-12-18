@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.2] - 2026-12-20
+
+This is a patch release with no breaking changes: it adds undetermined-contributor reporting to release evidence, reads pull requests above GitHub's 250-commit listing limit completely, and moves the `git-remote-release` skill onto the collector's contributor determinations.
+
+### Added
+
+- Added contributor determinations to release evidence, which classify each contributor as returning, new, or undetermined and list the identities GitHub maps to no account, so an unresolvable earlier contribution is disclosed instead of counted as absence (`src/Codebelt.Agentic.Cli/GitRemoteRelease/ContributorDiscovery.cs`).
+
+### Changed
+
+- Changed release evidence history collection to read newest first and stop once every contributor is settled, so one verified prior contribution settles a returning contributor while a first-time contributor still requires the complete prior history (`src/Codebelt.Agentic.Cli/GitRemoteRelease/ReleaseEvidence.cs`),
+- Changed release evidence to match contributors by immutable GitHub account id rather than login, so an account is recognized by its id when GitHub provides one (`src/Codebelt.Agentic.Cli/GitRemoteRelease/ReleaseEvidence.cs`),
+- Changed the `git-remote-release` skill to use the collector's `new_contributors` and `contributor_determinations` when collection is complete, to disclose undetermined contributors beside the release file, and to let an explicit compare URL override the local checkout (`skills/git-remote-release/SKILL.md`).
+
+### Fixed
+
+- Fixed release evidence for pull requests above GitHub's 250-commit listing limit, which previously left the evidence incomplete, by reading them through a comparison with the merge's first parent and checking it against the listing (`src/Codebelt.Agentic.Cli/GitRemoteRelease/ReleaseEvidence.cs`).
+
 ## [0.16.1] - 2026-12-18
 
 This is a patch release that adds the `validate-commit summary` CLI capability, which checks every line of a squash summary in one call, revises `git-visual-squash-summary` to inspect large branch diffs to a checkable completion criterion and validate its output with that capability, runs every skill's CLI calls through a launcher that works in one call when `dnx` is missing or unreliable, splits the repository instructions into a compact `AGENTS.md` and task-specific `CODING_STANDARDS.md`, fixes the contributor package job for runner images without `dnx` on `PATH`, and updates `git-remote-protect` to support same-request `yolo` or `auto` auto-approval.
@@ -1086,6 +1104,7 @@ This is a minor release that introduces two complementary git workflow skills, e
 
 - Improved scaffold fidelity with hidden `.bot` asset preservation, explicit UTF-8 and BOM handling, and checks aimed at preventing mojibake or incomplete generated output.
 
+[0.16.2]: https://github.com/codebeltnet/agentic/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/codebeltnet/agentic/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/codebeltnet/agentic/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/codebeltnet/agentic/compare/v0.14.0...v0.15.0
