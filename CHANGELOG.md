@@ -4,33 +4,62 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.16.2] - 2026-12-19
+## [0.17.0] - 2026-12-19
 
-This is a patch release that adds undetermined-contributor reporting to release evidence, reads pull requests above GitHub's 250-commit listing limit completely, enables the .NET and Sonar analyzers through a shared `.editorconfig`, moves central package versions forward, lets generated library repositories inherit the shared SonarCloud scanner defaults, and corrects the changelog and release-note rules so verified breaking changes are named with their consequences and migration steps.
+This release completes the consolidated `Codebelt.Agentic.Cli` distribution introduced in v0.15.0 by packaging the `docfx` and `docfx-agents` capabilities alongside the rest of the Agentic CLI tools, eliminating the last file-based skill scripts and the need to check out the Agentic source tree solely to run them. Removing those direct script entry points is a breaking change for consumers invoking `docfx.cs` or `agents.cs` directly; invocations fail until they migrate to the packaged CLI capabilities below. This release also completes release-evidence collection for pull requests above GitHub's 250-commit listing limit, adds undetermined-contributor determinations, enables `.NET` and Sonar analyzers through a shared `.editorconfig`, updates central package versions, lets scaffolded library workflows inherit shared SonarCloud scanner defaults, tightens breaking-change highlight rules, and fixes several reliability and diagnostic bugs.
+
+> [!WARNING]
+> **Breaking change for consumers invoking DocFX scripts directly**
+>
+> The file-based DocFX applications previously distributed with `dotnet-docfx-digest` have been removed. Consumers invoking `docfx.cs` or `agents.cs` directly must migrate to the `docfx` and `docfx-agents` capabilities in `Codebelt.Agentic.Cli`.
+>
+> CI workflows that check out the Agentic repository solely to execute these scripts can remove that checkout when migrating to the packaged CLI.
+>
+> | Removed entry point | Packaged CLI replacement |
+> | --- | --- |
+> | `skills/dotnet-docfx-digest/scripts/docfx.cs` | `dnx Codebelt.Agentic.Cli --yes -- docfx <arguments>` |
+> | `skills/dotnet-docfx-digest/scripts/agents.cs` | `dnx Codebelt.Agentic.Cli --yes -- docfx-agents <arguments>` |
+>
+> Where native `dnx` is unavailable or on Windows, replace the leading `dnx` with the SDK launcher (`dotnet exec "$(dotnet --list-sdks | sed -nE '$s/^([^ ]+) \[(.*)\][[:space:]]*$/\2\/\1/p')/dotnet.dll" dnx` in Bash, or `dotnet exec "$(@(dotnet --list-sdks)[-1] -replace '^(\S+) \[(.+)\]$','$2/$1')/dotnet.dll" dnx` in PowerShell). In CI workflows requiring deterministic artifact selection, pin the package version explicitly (for example, `dnx Codebelt.Agentic.Cli@0.17.0 --yes -- docfx <arguments>`).
+>
+> - Consumers pinned to an earlier Agentic source revision continue to consume that revision.
+> - Consumers updating to this distribution must migrate direct `docfx.cs` and `agents.cs` invocations.
+> - Existing CLI capabilities remain available in `Codebelt.Agentic.Cli`.
+> - External DocFX CLI acquisition remains a consumer responsibility where `--verify-docfx-build` is used, because that mode resolves `docfx` from `PATH`.
 
 ### Added
 
-- Added contributor determinations to release evidence, which classify each contributor as returning, new, or undetermined and list the identities GitHub maps to no account, so an unresolvable earlier contribution is disclosed instead of counted as absence (`src/Codebelt.Agentic.Cli/GitRemoteRelease/ContributorDiscovery.cs`),
-- Added a shared `.editorconfig` that sets the repository style baseline, the analyzer severities and the exclusions for rules that conflict with Codebelt conventions (`.editorconfig`),
-- Added `SonarAnalyzer.CSharp` as a private build-time analyzer for source projects, so code quality findings surface during the build (`Directory.Packages.props`, `Directory.Build.props`).
+- Added the `docfx` and `docfx-agents` capabilities to `Codebelt.Agentic.Cli` (`src/Codebelt.Agentic.Cli/DotnetDocfxDigest/DocfxCommand.cs`, `DocfxAgentsCommand.cs`, `Program.cs`), completing the consolidated CLI distribution so DocFX validation, API model discovery, sample compilation, behavioral repair packets, run-action generation, and managed `AGENTS.md` maintenance run independently of the Agentic repository source tree,
+- Added embedded canonical DocFX run-action assets (`assets/dotnet-docfx-digest/BuildRunActions.ps1`, `assets/dotnet-docfx-digest/run-actions.js`) loaded through `DocfxEmbeddedAssets` (`src/Codebelt.Agentic.Cli/DotnetDocfxDigest/DocfxEmbeddedAssets.cs`) and tracked by a scoped `DocfxToolFingerprint` assembly metadata hash (`src/Codebelt.Agentic.Cli/Codebelt.Agentic.Cli.csproj`),
+- Added contributor determinations to release evidence (`src/Codebelt.Agentic.Cli/GitRemoteRelease/ContributorDiscovery.cs`), classifying each contributor as returning, new, or undetermined and listing identities GitHub maps to no account so unresolvable prior contributions are disclosed instead of counted as absence,
+- Added a shared `.editorconfig` setting the repository style baseline, analyzer severities, and exclusions for rules that conflict with Codebelt conventions (`.editorconfig`),
+- Added `SonarAnalyzer.CSharp` `10.38.0.16364` as a private build-time analyzer for source projects so code quality findings surface during the build (`Directory.Packages.props`, `Directory.Build.props`).
 
 ### Changed
 
-- Changed release evidence history collection to read newest first and stop once every contributor is settled, so one verified prior contribution settles a returning contributor while a first-time contributor still requires the complete prior history (`src/Codebelt.Agentic.Cli/GitRemoteRelease/ReleaseEvidence.cs`),
-- Changed release evidence to match contributors by immutable GitHub account id rather than login, so an account is recognized by its id when GitHub provides one (`src/Codebelt.Agentic.Cli/GitRemoteRelease/ReleaseEvidence.cs`),
-- Changed the `git-remote-release` skill to use the collector's `new_contributors` and `contributor_determinations` when collection is complete, to disclose undetermined contributors beside the release file, and to let an explicit compare URL override the local checkout (`skills/git-remote-release/SKILL.md`),
-- Changed the `git-remote-release` skill to label each verified breaking change with the words "breaking change", state what fails and give the migration, and to omit reassurances that nothing breaks (`skills/git-remote-release/SKILL.md`),
-- Changed the `git-keep-a-changelog` skill so concrete release highlights take the version class from the resolver transition and name verified breaking changes with their consequences and migration steps (`skills/git-keep-a-changelog/SKILL.md`),
-- Changed the `dotnet-new-lib-slnx` verification workflow template to pass the analysis branch and commit through the `branch` and `revision` inputs of `jobs-sonarcloud` v3 instead of overriding its scanner parameters, so generated repositories inherit the shared exclusions, including the one that leaves root-level dot directories out of coverage (`skills/dotnet-new-lib-slnx/assets/shared/.github/workflows/verify.yml`),
-- Changed the build to enable the latest .NET analyzers at the Recommended level, enforce code style during the build, and exclude repository-only projects from SonarQube analysis (`Directory.Build.props`),
-- Changed central package versions to current releases, including YamlDotNet 11.0.1, Codebelt.Extensions.Xunit 13.0.1, Microsoft.NET.Test.Sdk 18.13.0, the xunit.v3 packages 4.0.4, xunit.runner.visualstudio 4.0.2, Microsoft.CodeAnalysis.CSharp 5.13.0, System.Reflection.MetadataLoadContext 11.0.1 and Microsoft.Playwright 1.66.1, with System.Management.Automation moving to 7.6.11 for net10 and 7.7.1 for net11 (`Directory.Packages.props`),
-- Changed the CLI build inputs to include `.editorconfig`, so analyzer setting changes rebuild the CLI and the contributor package scan covers that file (`tooling/Agentic.Tooling/Validation/AgenticCliBuild.cs`),
-- Changed private cache metadata parsing to use a two-second regex timeout, which bounds the matching time for malformed metadata (`src/Codebelt.Agentic.Cli/Execution/PrivateCacheDirectory.cs`),
-- Changed the command, git, workflow, eval-runner and shared process modules to resolve the enabled analyzer warnings, adding regular-expression match timeouts and explicit cancellation and disposal, with the commit record stating that command behavior is preserved.
+- Changed `dotnet-docfx-digest` (`skills/dotnet-docfx-digest/SKILL.md`, `references/scripts.md`, and related references), `AGENTS.md`, `CODING_STANDARDS.md`, `README.md`, and `.nuget/Codebelt.Agentic.Cli/README.md` to invoke the packaged `docfx` and `docfx-agents` capabilities through `Codebelt.Agentic.Cli` and record the published capability contract for downstream consumers,
+- Changed release evidence history collection (`src/Codebelt.Agentic.Cli/GitRemoteRelease/ReleaseEvidence.cs`, `CollectReleaseEvidenceCommand.cs`) to read newest first and stop once every contributor is settled, matching accounts by immutable GitHub account id rather than login,
+- Changed `git-remote-release` (`skills/git-remote-release/SKILL.md`) to use the collector's `new_contributors` and `contributor_determinations` when collection is complete, disclose undetermined contributors beside the release file, allow an explicit compare URL to override the local checkout, and require verified breaking changes to state what fails and the migration path without reassuring that nothing breaks,
+- Changed `git-keep-a-changelog` (`skills/git-keep-a-changelog/SKILL.md`) so concrete release highlights take the version class from the resolver transition and name verified breaking changes with their consequences and migration steps,
+- Changed the `dotnet-new-lib-slnx` verification workflow template (`skills/dotnet-new-lib-slnx/assets/shared/.github/workflows/verify.yml`) to pass analysis branch and commit through the `branch` and `revision` inputs of `jobs-sonarcloud` v3 instead of overriding scanner parameters, so generated repositories inherit shared exclusions including root-level dot directories,
+- Changed `Directory.Build.props` to enable the latest .NET analyzers at the `Recommended` level, enforce code style during build, and exclude non-source repository projects from SonarQube analysis,
+- Changed central package versions (`Directory.Packages.props`) to `Codebelt.Extensions.YamlDotNet` `11.0.1`, `Codebelt.Extensions.Xunit` `13.0.1`, `Microsoft.NET.Test.Sdk` `18.13.0`, `xunit.v3` and `xunit.v3.runner.console` `4.0.4`, `xunit.runner.visualstudio` `4.0.2`, `Microsoft.CodeAnalysis.CSharp` `5.13.0`, `System.Reflection.MetadataLoadContext` `11.0.1`, `Microsoft.Playwright` `1.66.1`, and `System.Management.Automation` `7.6.11` (`net10`) / `7.7.1` (`net11`),
+- Changed `AgenticCliBuild` (`tooling/Agentic.Tooling/Validation/AgenticCliBuild.cs`) to track `.editorconfig` and `assets/dotnet-docfx-digest/` as CLI build inputs,
+- Changed `PrivateCacheDirectory` (`src/Codebelt.Agentic.Cli/Execution/PrivateCacheDirectory.cs`) metadata parsing to enforce a two-second regex timeout,
+- Changed command, Git, workflow, eval-runner, and shared process modules to resolve the enabled analyzer warnings with explicit cancellation, disposal, and regular-expression match timeouts,
+- Changed `DocfxPackagePinTest` (`test/Agentic.Tooling.Docfx.Tests/DocfxPackagePinTest.cs`) to verify embedded DocFX assets and `DocfxToolFingerprint` metadata instead of file-based app pins, and extended `AgenticCliPackageTest` (`test/Agentic.Tooling.Tests/AgenticCliPackageTest.cs`) to exercise `docfx` and `docfx-agents` independently of the Agentic source tree.
+
+### Removed
+
+- Removed the file-based DocFX applications `skills/dotnet-docfx-digest/scripts/docfx.cs` and `skills/dotnet-docfx-digest/scripts/agents.cs`, whose functionality now ships in `Codebelt.Agentic.Cli` as `docfx` and `docfx-agents`,
+- Removed the vendored helper copies `ExecutableResolver.cs`, `GitProcess.cs`, `PrivateCacheDirectory.cs`, `ProgressFile.cs`, `ProgressWriter.cs`, and `windows-owned-process.cs` from `skills/dotnet-docfx-digest/scripts/`, along with the relocated `skills/dotnet-docfx-digest/scripts/docfx/` source modules that now compile into `src/Codebelt.Agentic.Cli/DotnetDocfxDigest/`.
 
 ### Fixed
 
-- Fixed release evidence for pull requests above GitHub's 250-commit listing limit, which previously left the evidence incomplete, by reading them through a comparison with the merge's first parent and checking it against the listing (`src/Codebelt.Agentic.Cli/GitRemoteRelease/ReleaseEvidence.cs`).
+- Fixed release evidence for pull requests above GitHub's 250-commit listing limit by reading them through a comparison with the merge's first parent checked against GitHub's listing, and withheld prior-contributor credit from comparisons that fail validation (`src/Codebelt.Agentic.Cli/GitRemoteRelease/ReleaseEvidence.cs`),
+- Fixed `ClaudeEvalRunner` (`src/Codebelt.Agentic.Cli/Evals/Runners/ClaudeRunner.cs`) to persist captured stdout and stderr transcripts before honoring cancellation so cancelled runs do not lose session records,
+- Fixed `ProtectPlanner` (`src/Codebelt.Agentic.Cli/GitRemoteProtect/ProtectPlanner.cs`) to increment the operation step counter consecutively for deployment policy additions and removals,
+- Fixed `AgenticCliBuild.CopyBuildInputs` (`tooling/Agentic.Tooling/Validation/AgenticCliBuild.cs`) to copy root-level analyzer settings such as `.editorconfig` into isolated build fixtures instead of only `Directory.*` files.
 
 ## [0.16.1] - 2026-12-18
 
@@ -1114,7 +1143,7 @@ This is a minor release that introduces two complementary git workflow skills, e
 
 - Improved scaffold fidelity with hidden `.bot` asset preservation, explicit UTF-8 and BOM handling, and checks aimed at preventing mojibake or incomplete generated output.
 
-[0.16.2]: https://github.com/codebeltnet/agentic/compare/v0.16.1...v0.16.2
+[0.17.0]: https://github.com/codebeltnet/agentic/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/codebeltnet/agentic/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/codebeltnet/agentic/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/codebeltnet/agentic/compare/v0.14.0...v0.15.0
