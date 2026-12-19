@@ -63,7 +63,7 @@ Only after this skill has been selected by explicit changelog or release-note in
 - Otherwise, target `## [Unreleased]` unless yolo/auto mode is active; follow Step 2's concrete-version requirement instead.
 - Never silently drop an existing draft bullet; each one is kept, rewritten, or dropped with a reason you report.
 - Always write a release highlight immediately below the target heading.
-- The release highlight states the version class from `version_transition` and, separately, whether the release contains breaking changes.
+- For concrete releases, use `version_transition.class` in the highlight. Assess compatibility independently from verified outcomes.
 - Use the standard Keep a Changelog section order: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
 - Explicitly name removed dependencies under `Removed`, including test/build tooling, even when `Changed` explains their replacement. Read `references/dependency-removals.md` for classification and verification.
 - Classify each package identity independently of its containing manifest: an incoming identifier absent at the base is `Added`, an outgoing direct identifier absent from the final declarations is `Removed`, and only an identity-preserving version change is `Changed`. One manifest can carry all three. A switch between identifiers is not proof of a rename or upgrade; do not collapse it into a generic `Changed` switch.
@@ -83,7 +83,7 @@ These checkpoints cannot be skipped or bypassed, even when the user's opening re
 
 1. Step 3 confirmation gate: if pending worktree changes exist for a concrete release such as `## [1.2.3]`, present the confirmation question before drafting or writing the changelog entry. **Bypassed in yolo/auto mode — all pending changes are included automatically.**
 2. Release isolation: for branch-derived scope, every Step 3b check passes before any history or diff is read.
-3. Release highlight contract: every concrete release entry must include a release highlight paragraph that states its version class and its compatibility impact (Step 5).
+3. Release highlight contract: every concrete release entry must include a release highlight paragraph that names its version class and summarizes verified changes (Step 5).
 4. Bullet punctuation: all bullets must end with `,` except the final bullet in each populated section, which must end with `.` Do not finish the edit until this is consistent.
 5. Factual review: reread the written target entry and verify every factual clause against the before/after evidence, including clauses retained from an existing draft. Section validation alone does not establish that the prose is true.
 6. Scope-size gate: before replacing an existing concrete draft, compare the resolved scope with what the draft covers (Step 2). A much larger scope pauses ordinary mode for one user decision about how to rebuild; unverified draft bullets are verification work, never a trigger. **In yolo/auto mode, take the recommended rebuild without pausing.** Either way, continue to the verified edit and report the kept, rewritten, and dropped bullets.
@@ -127,12 +127,14 @@ Worked reduction examples, including draft rewrites and pre-release refinements,
 
 ## Release Highlight Contract
 
-The highlight is a short human-written release TL;DR: it states the version class and the compatibility impact (Step 5), and summarizes the net effect of the populated sections from the full commit bodies and net diff, not just the subjects. Example shape:
+Summarize the populated sections in one short paragraph using the full commit bodies and net diff (Step 5). In any release class, explicitly identify each verified breaking change, state the concrete failure separately from the remedy (for example, existing calls fail because the method is gone) and give any necessary migration steps supported by the evidence. Omit statements that there are no breaking changes and equivalent backward-compatibility assurances. When nothing breaks, stop after describing what changed. Delete assurances about unchanged APIs, additive-only changes or unnecessary migration, including "no migration required".
+
+Example for initial development
 
 ```md
 ## [0.3.0] - 2026-03-16
 
-This is a minor release that contains breaking changes: it removes the legacy summary command, and adds grouped git visual summaries and validator hardening.
+This minor release adds grouped Git summaries. Removing `legacy-summary` is a breaking change. Scripts calling it will fail until they switch to `summary --grouped`.
 
 ### Added
 ...
@@ -291,7 +293,7 @@ Use history only to explain the surviving outcomes: investigate rationale, termi
 
 Determine two independent properties; read `references/version-classification.md`.
 
-- **Version class** (concrete targets only): the resolver's `version_transition.class`, read from the step to the target version under SemVer 2.0.0. Never infer it from the changes or change the target version. `[Unreleased]` has no transition, so state only the compatibility impact.
+- **Version class** (concrete targets only): the resolver's `version_transition.class`, read from the step to the target version under SemVer 2.0.0. Never infer it from the changes or change the target version. `[Unreleased]` has no transition, so summarize the verified outcomes without a class.
 - **Compatibility impact**: breaking changes, additions, or fixes only, decided from the surviving outcomes, not commit wording.
 - Report an impact outside `allowed_changes`, or a transition `problem`, as an incompatible versioning decision. 0.y.z releases allow breaking changes in any class.
 
@@ -299,7 +301,7 @@ Determine two independent properties; read `references/version-classification.md
 
 Draft the populated sections from the verified outcomes, then write the release highlight to summarize them. Place the highlight before the sections in the file.
 
-Read `references/section-validation.md` and validate every path-entity boundary with `--section` matching its own path classification before writing. Do not require the resolver to list `Added` for a `Changed` file's new-capability sub-outcome; validate the containing file as `Changed` and place the semantic capability under `Added` from symbol-level evidence. Reuse the complete branch baseline on subsequent runs and consolidate each outcome once across all sections.
+Read `references/section-validation.md` and validate every path-entity boundary with `--section` matching its own path classification before writing. Do not require the resolver to list `Added` for a `Changed` file's new-capability sub-outcome; validate the containing file as `Changed` and place the semantic capability under `Added` from symbol-level evidence. Apply the same distinction to removals. A deleted public method belongs under `Removed` even when its file and class survive and the file validates as `Changed`. Reuse the complete branch baseline on subsequent runs and consolidate each outcome once across all sections.
 
 **Coverage proof.** Skipped steps look identical to completed ones in the final prose, so prove coverage before writing. Print this line in the conversation:
 
@@ -334,6 +336,8 @@ Preserve the file's existing structure while editing.
 ### Step 8: Stop after the edit
 
 Reread the target entry from disk, including its highlight and retained text, and tie each factual clause to its supporting evidence, checking identity, versions, scope, behavior, and causal explanations independently. A valid section or successful resolver run does not validate these claims. Correct unsupported wording and repeat this review before handing the file back.
+
+Check the saved highlight against Step 5. For each break, use the words "breaking change" in the paragraph itself, name the consequence and include the evidenced migration. Otherwise remove any sentence reassuring readers that existing APIs still work, are retained or need no migration. Apply the same omission to the handoff. For a stable patch or minor break, the handoff must name the exact required major version (for example, `2.0.0` from `1.4.0`) while retaining the chosen target and class.
 
 In yolo/auto mode, verify that neither a `## [Unreleased]` heading nor an `[Unreleased]:` footer link remains, and that the concrete target, reconciled outcomes, historical releases, and version compare links are intact.
 
