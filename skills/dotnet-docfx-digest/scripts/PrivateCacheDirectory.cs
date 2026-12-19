@@ -19,6 +19,7 @@ internal static class PrivateCacheDirectory
 {
     private static readonly Lazy<string> CachedUserTag = new(ResolveUserTag);
     private static readonly UTF8Encoding Utf8NoBom = new(false);
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
 
     /// <summary>A stable, path-safe identifier for the current OS user so temp caches are never shared across accounts.</summary>
     public static string CurrentUserTag() => CachedUserTag.Value;
@@ -405,7 +406,7 @@ internal static class PrivateCacheDirectory
         string[] statArgs = OperatingSystem.IsMacOS() ? ["-f", "%u %l %p", path] : ["-c", "%u %h %f", "--", path];
         var meta = await RunUnixProbeAsync("stat", statArgs, token).ConfigureAwait(false);
         if (meta is null) return false;
-        var match = Regex.Match(meta, @"\A(\d+) (\d+) ([0-9a-fA-F]+)\z");
+        var match = Regex.Match(meta, @"\A(\d+) (\d+) ([0-9a-fA-F]+)\z", RegexOptions.None, RegexTimeout);
         if (!match.Success) return false;
         var owner = match.Groups[1].Value;
         var links = int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
@@ -438,7 +439,9 @@ internal static class PrivateCacheDirectory
             var startInfo = new ProcessStartInfo
             {
                 FileName = ExecutableResolver.Resolve(exe),
+#pragma warning disable S5443 // Read-only Unix stat/id probe writes no files; uses an existing neutral working directory to avoid holding caller directories open.
                 WorkingDirectory = Path.GetTempPath(),
+#pragma warning restore S5443
                 RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,

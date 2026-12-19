@@ -196,6 +196,7 @@ internal sealed class ProgressWriter(TextWriter writer, string operation, bool q
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            // Cancellation is the expected exit signal for the heartbeat loop.
         }
     }
 
@@ -299,9 +300,15 @@ internal sealed class ProgressWriter(TextWriter writer, string operation, bool q
                 return;
             }
 
-            var final = counts is { } work
-                ? work with { Active = 0, Pending = work.Pending + work.Active }
-                : new ProgressCounts(1, state == "succeeded" ? 1 : 0, state == "failed" ? 1 : 0, 0, 0);
+            ProgressCounts final;
+            if (counts is { } work)
+            {
+                final = work with { Active = 0, Pending = work.Pending + work.Active };
+            }
+            else
+            {
+                final = new ProgressCounts(1, state == "succeeded" ? 1 : 0, state == "failed" ? 1 : 0, 0, 0);
+            }
             // A snapshot that cannot be written reports itself through the file's writeFailed callback and turns stale.
             mirror.Terminal(state, final, detail, outcome ?? new { detail, elapsedSeconds = Math.Round(clock.Elapsed.TotalSeconds, 1) });
         }

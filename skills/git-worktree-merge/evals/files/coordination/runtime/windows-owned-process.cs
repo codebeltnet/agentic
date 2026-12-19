@@ -1,5 +1,6 @@
 #nullable disable
 using System;
+using System.Buffers;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -11,12 +12,14 @@ using System.Text;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
 
-namespace Agentic.Evals
+namespace Agentic.Evals;
+
+// Suspend the initial thread until ownership is established. Inheriting
+// only the three pipe handles prevents sibling arms from keeping pipes open.
+public sealed class WindowsOwnedProcess : IDisposable
 {
-    // Suspend the initial thread until ownership is established. Inheriting
-    // only the three pipe handles prevents sibling arms from keeping pipes open.
-    public sealed class WindowsOwnedProcess : IDisposable
-    {
+    private static readonly SearchValues<char> BatchUnsafeChars = SearchValues.Create("\"%\r\n\0");
+    private static readonly SearchValues<char> BatchQuoteChars = SearchValues.Create(" \t&|<>^(),;=");
         [StructLayout(LayoutKind.Sequential)]
         private struct StartupInfo
         {
@@ -78,17 +81,19 @@ namespace Agentic.Evals
         // child's whole tree had exited, which measurably broke concurrent run-action verification. .NET 10 uses the
         // monitor Process.s_createProcessLock, .NET 11 the reader-writer lock ProcessUtils.s_processStartLock. A runtime
         // that exposes neither is refused rather than started unserialized. WindowsOwnedProcessTest covers both runtimes.
+#pragma warning disable S3011 // Recorded CODING_STANDARDS.md compatibility exception (v0.14.0): serializes with .NET 10/11 Process.Start lock so pipe handles cannot leak into concurrent children; covered by WindowsOwnedProcessTest.
         private static readonly object MonitorStartLock = typeof(Process)
             .GetField("s_createProcessLock", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null);
         private static readonly ReaderWriterLockSlim ExclusiveStartLock = MonitorStartLock is null
             ? Type.GetType("System.Diagnostics.ProcessUtils, System.Diagnostics.Process")?
                 .GetField("s_processStartLock", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null) as ReaderWriterLockSlim
             : null;
+#pragma warning restore S3011
 
         internal static bool SerializesWithProcessStart => MonitorStartLock != null || ExclusiveStartLock != null;
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        private static extern bool CreateProcessW(string application, StringBuilder commandLine, IntPtr processAttributes,
+        private static extern bool CreateProcessW(string application, [In, Out] char[] commandLine, IntPtr processAttributes,
             IntPtr threadAttributes, bool inherit, uint flags, IntPtr environment, string directory,
             ref StartupInfo startup, out ProcessInfo info);
 
@@ -128,12 +133,12 @@ namespace Agentic.Evals
 
         private static string QuoteForBatch(string argument)
         {
-            if (argument.IndexOfAny(new[] { '"', '%', '\r', '\n', '\0' }) >= 0)
+            if (argument.AsSpan().IndexOfAny(BatchUnsafeChars) >= 0)
             {
                 throw new ArgumentException("A batch file argument cannot safely carry a quote, percent sign or line break: " + argument);
             }
 
-            if (argument.Length > 0 && argument.IndexOfAny(new[] { ' ', '\t', '&', '|', '<', '>', '^', '(', ')', ',', ';', '=' }) < 0)
+            if (argument.Length > 0 && argument.AsSpan().IndexOfAny(BatchQuoteChars) < 0)
             {
                 return argument;
             }
@@ -182,7 +187,9 @@ namespace Agentic.Evals
                 pipes[0] = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.None);
                 pipes[1] = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.None);
                 pipes[2] = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.None);
+#pragma warning disable S3869 // Win32 PROC_THREAD_ATTRIBUTE_HANDLE_LIST requires a contiguous raw handle array; pipes stay rooted until finally closes the local copies after CreateProcessW.
                 var clients = pipes.Select(pipe => pipe.ClientSafePipeHandle.DangerousGetHandle()).ToArray();
+#pragma warning restore S3869
                 IntPtr size = IntPtr.Zero;
                 InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
                 list = Marshal.AllocHGlobal(size);
@@ -201,7 +208,7 @@ namespace Agentic.Evals
                     .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
                     .Select(pair => pair.Key + "=" + pair.Value)) + "\0\0");
                 var (application, line) = BuildCommandLine(StartInfo);
-                var commandLine = new StringBuilder(line);
+                var commandLine = (line + '\0').ToCharArray();
                 const uint flags = 0x08000000 | 0x00080000 | 0x00000400 | 0x00000004;
                 ProcessInfo info;
                 var locked = false;
@@ -296,7 +303,14 @@ namespace Agentic.Evals
         public void Dispose()
         {
             job?.Dispose();
-            try { StandardInput?.Dispose(); } catch (IOException) { }
+            try
+            {
+                StandardInput?.Dispose();
+            }
+            catch (IOException)
+            {
+                // Pipe may already be broken if the child process exited before Dispose.
+            }
             StandardOutput?.Dispose();
             StandardError?.Dispose();
             process?.Dispose();
@@ -318,4 +332,3 @@ namespace Agentic.Evals
         public uint ActiveProcesses { get; }
         public TimeSpan TotalCpuTime { get; }
     }
-}
