@@ -24,7 +24,7 @@ internal static class ValidateCommitCommand
         var command = args.Length == 0 ? "help" : args[0];
         if (command is "help" or "--help" or "-h")
         {
-            Console.Error.WriteLine(Usage);
+            await Console.Error.WriteLineAsync(Usage);
             return 0;
         }
 
@@ -64,9 +64,15 @@ internal static class ValidateCommitCommand
             // Subject and summary checks are instantaneous: they report progress only when a progress file asks for it.
             if (command == "trailers" || progressPath is not null)
             {
-                var scope = command == "trailers"
-                    ? options.Single("commit") is { } commitRef ? $"commit {commitRef}" : "message"
-                    : command;
+                string scope;
+                if (command == "trailers")
+                {
+                    scope = options.Single("commit") is { } commitRef ? $"commit {commitRef}" : "message";
+                }
+                else
+                {
+                    scope = command;
+                }
                 progress = ProgressWriter.Begin($"validate-commit {command}", scope, progressPath, $"validate-commit:{command}", options.HeartbeatInterval, options.Quiet, options.NoHeartbeat);
             }
 
@@ -78,12 +84,12 @@ internal static class ValidateCommitCommand
             };
             if (errors.Count > 0)
             {
-                foreach (var error in errors) Console.Error.WriteLine(error);
+                foreach (var error in errors) await Console.Error.WriteLineAsync(error);
                 progress?.Failed($"{errors.Count} validation error(s)", new { exitCode = 1, summary = $"{errors.Count} validation error(s)" });
                 return 1;
             }
 
-            Console.Out.WriteLine(result.ToJsonString(CommitRules.Json));
+            await Console.Out.WriteLineAsync(result.ToJsonString(CommitRules.Json));
             var summary = command switch
             {
                 "trailers" => $"{result["TrailerCount"]} trailer(s) checked",
@@ -97,7 +103,7 @@ internal static class ValidateCommitCommand
         {
             var cancelled = Volatile.Read(ref interrupted);
             var message = cancelled ? "The check was cancelled before it finished." : $"The check timed out after {seconds} seconds.";
-            if (progress is null) Console.Error.WriteLine(message);
+            if (progress is null) await Console.Error.WriteLineAsync(message);
             else if (cancelled) progress.Cancelled(message, new { exitCode = 1, summary = message });
             else progress.Failed(message, new { exitCode = 1, summary = message });
             return 1;
@@ -105,13 +111,13 @@ internal static class ValidateCommitCommand
         catch (UsageException exception)
         {
             progress?.Failed(exception.Message, new { exitCode = 1, summary = exception.Message });
-            Console.Error.WriteLine($"{exception.Message}\n{Usage}");
+            await Console.Error.WriteLineAsync($"{exception.Message}\n{Usage}");
             return 1;
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or FormatException or IOException)
         {
             if (progress is not null) progress.Failed(exception.Message, new { exitCode = 1, summary = exception.Message });
-            else Console.Error.WriteLine(exception.Message);
+            else await Console.Error.WriteLineAsync(exception.Message);
             return 1;
         }
         finally

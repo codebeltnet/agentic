@@ -32,6 +32,7 @@ internal static class DigestScript
     private const int DefaultExampleValidationParallelism = 2;
 
     private static readonly TimeSpan DefaultProcessTimeout = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
     private static readonly ConcurrentDictionary<string, IReadOnlyList<PackedFile>> TrackedFilesCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HttpClient HttpClient = new()
     {
@@ -162,71 +163,88 @@ internal static class DigestScript
 
     private static readonly Regex PublicTypeExpression = new(
         @"(?m)^\s*(?:\[[^\]]+\]\s*)*(?:public|protected\s+internal|internal\s+protected)\s+(?:(?:static|abstract|sealed|partial|readonly|unsafe)\s+)*(?<kind>record\s+class|record\s+struct|class|interface|struct|record|enum)\s+(?<name>[A-Za-z_][A-Za-z0-9_]*(?:<[^>{};]+>)?)\s*(?::\s*(?<base>[^{]+))?",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        RegexTimeout);
 
     private static readonly Regex PublicMemberExpression = new(
         @"(?m)^\s*(?:\[[^\]]+\]\s*)*(?:public|protected(?:\s+internal)?|internal\s+protected)\s+(?<decl>[^\r\n{;]+(?:\([^\r\n;{}]*\))?)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        RegexTimeout);
 
     private static readonly Regex CSharpCodeBlockExpression = new(
         @"(?ms)^```csharp[^\r\n]*\r?\n(?<code>.*?)(?:\r?\n)^```[ \t]*$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        RegexTimeout);
 
     private static readonly Regex ClassDeclarationExpression = new(
         @"(?m)^\s*(?:public\s+)?(?:(?:sealed|abstract|partial)\s+)*class\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*(?<base>[^{\r\n]+))?",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        RegexTimeout);
 
     private static readonly Regex ConstructorParameterExpression = new(
         @"(?m)\b(?<ctor>[A-Za-z_][A-Za-z0-9_]*)\s*\((?<parameters>[^)]*)\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        RegexTimeout);
 
     private static readonly Regex TypedVariableDeclarationExpression = new(
         @"(?m)\b(?<type>[A-Z][A-Za-z0-9_.]*(?:<[^;=()]+>)?)\s+(?<name>_?[A-Za-z_][A-Za-z0-9_]*)\s*(?:=|;)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        RegexTimeout);
 
     private static readonly Regex VarConstructionExpression = new(
         @"(?m)\b(?:using\s+)?var\s+(?<name>_?[A-Za-z_][A-Za-z0-9_]*)\s*=\s*new\s+(?<type>[A-Z][A-Za-z0-9_.]*(?:<[^;=()]+>)?)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        RegexTimeout);
 
     private static readonly Regex MemberAccessExpression = new(
         @"\b(?<receiver>[A-Za-z_][A-Za-z0-9_]*)\.(?<member>[A-Z][A-Za-z0-9_]*)\b",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        RegexTimeout);
 
     private static readonly Regex ToyExampleTermExpression = new(
         @"\b(?<term>" + string.Join("|", ToyExampleTerms.Select(Regex.Escape)) + @")\b",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
+        RegexTimeout);
 
     private static readonly Regex CodebeltTestConstructorExpression = new(
         @"(?ms)\bpublic\s+[A-Za-z_][A-Za-z0-9_]*\s*\([^)]*\bITestOutputHelper\s+(?<output>[A-Za-z_][A-Za-z0-9_]*)[^)]*\)\s*:\s*base\s*\([^)]*\k<output>[^)]*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        RegexTimeout);
 
     private static readonly Regex TestOutputExpression = new(
         @"\bTestOutput\.(?:Write|WriteLine|WriteLines)\s*\(",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        RegexTimeout);
 
     private static readonly Regex XunitTestMethodExpression = new(
         @"(?ms)^\s*\[(?:Fact|Theory)(?:\([^\]]*\))?\]\s*(?:\r?\n\s*\[[^\]]+\]\s*)*(?:public\s+)?(?:async\s+)?[A-Za-z_][A-Za-z0-9_<>,\.\s?]*\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\(",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        RegexTimeout);
 
     private static readonly Regex PascalCaseIdentifierExpression = new(
         @"^[A-Z][A-Za-z0-9]*$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        RegexTimeout);
 
     private static readonly Regex FenceLineInsideCodeExpression = new(
         @"(?m)^```",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        RegexTimeout);
 
     private static readonly Regex MarkdownHeadingInsideCodeExpression = new(
         @"(?m)^##\s+",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        RegexTimeout);
 
     private static readonly Regex FileScopedNamespaceExpression = new(
         @"(?m)^\s*namespace\s+[A-Za-z_][A-Za-z0-9_.]*\s*;",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        RegexTimeout);
 
     private static readonly Regex BlockScopedNamespaceExpression = new(
         @"(?m)^\s*namespace\s+[A-Za-z_][A-Za-z0-9_.]*\s*(?:\r?\n\s*)?\{",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        RegexTimeout);
 
     public static async Task<int> RunAsync(string[] args)
     {
@@ -347,13 +365,13 @@ internal static class DigestScript
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
             reporter?.Cancelled("cancelled before it finished", new { succeeded = false, summary = "cancelled before it finished" });
-            Console.Error.WriteLine("Error: Operation cancelled before completion.");
+            await Console.Error.WriteLineAsync("Error: Operation cancelled before completion.");
             return 1;
         }
         catch (Exception ex)
         {
             reporter?.Failed(ex.Message, new { succeeded = false, summary = ex.Message });
-            Console.Error.WriteLine("Error: " + ex.Message);
+            await Console.Error.WriteLineAsync("Error: " + ex.Message);
             return 1;
         }
         finally
@@ -653,21 +671,25 @@ internal static class DigestScript
     private static bool? TryParseBoolean(string value) =>
         bool.TryParse(value, out var parsed) ? parsed : null;
 
+    private static readonly JsonSerializerOptions ManifestJsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true
+    };
+
     private static string ElementValue(IReadOnlyList<XDocument> documents, string localName) =>
         documents
             .SelectMany(document => document.Descendants())
             .Where(element => element.Name.LocalName == localName)
             .Select(element => element.Value.Trim())
-            .Where(value => !string.IsNullOrWhiteSpace(value))
-            .LastOrDefault() ?? string.Empty;
+            .LastOrDefault(value => !string.IsNullOrWhiteSpace(value)) ?? string.Empty;
 
     private static string ProjectElementValue(XDocument document, string localName) =>
         document
             .Descendants()
             .Where(element => element.Name.LocalName == localName)
             .Select(element => element.Value.Trim())
-            .Where(value => !string.IsNullOrWhiteSpace(value))
-            .LastOrDefault() ?? string.Empty;
+            .LastOrDefault(value => !string.IsNullOrWhiteSpace(value)) ?? string.Empty;
 
     private static IReadOnlyList<string> ReadTargetFrameworkMonikers(IReadOnlyList<XDocument> documents)
     {
@@ -691,22 +713,22 @@ internal static class DigestScript
     private static string ToFriendlyTargetFramework(string moniker)
     {
         var normalized = moniker.Trim();
-        if (Regex.IsMatch(normalized, @"^net\d+\.\d+$", RegexOptions.CultureInvariant))
+        if (Regex.IsMatch(normalized, @"^net\d+\.\d+$", RegexOptions.CultureInvariant, RegexTimeout))
         {
             return ".NET " + normalized[3..];
         }
 
-        if (Regex.IsMatch(normalized, @"^netstandard\d+\.\d+$", RegexOptions.CultureInvariant))
+        if (Regex.IsMatch(normalized, @"^netstandard\d+\.\d+$", RegexOptions.CultureInvariant, RegexTimeout))
         {
             return ".NET Standard " + normalized["netstandard".Length..];
         }
 
-        if (Regex.IsMatch(normalized, @"^netcoreapp\d+\.\d+$", RegexOptions.CultureInvariant))
+        if (Regex.IsMatch(normalized, @"^netcoreapp\d+\.\d+$", RegexOptions.CultureInvariant, RegexTimeout))
         {
             return ".NET Core " + normalized["netcoreapp".Length..];
         }
 
-        if (Regex.IsMatch(normalized, @"^net\d+$", RegexOptions.CultureInvariant) && normalized.Length >= 5)
+        if (Regex.IsMatch(normalized, @"^net\d+$", RegexOptions.CultureInvariant, RegexTimeout) && normalized.Length >= 5)
         {
             return ".NET Framework " + normalized[3] + "." + normalized[4..];
         }
@@ -799,11 +821,19 @@ internal static class DigestScript
             ? []
             : trackedFiles.Where(file => IsTestEvidenceFile(file.RelativePath, package)).ToList();
 
-        var testNote = string.IsNullOrWhiteSpace(package.TestPath)
-            ? $"No owned test path was discovered for {package.Name}."
-            : testFiles.Count == 0
-                ? $"Owned test path {package.TestPath} contained no tracked test source files."
-                : null;
+        string? testNote;
+        if (string.IsNullOrWhiteSpace(package.TestPath))
+        {
+            testNote = $"No owned test path was discovered for {package.Name}.";
+        }
+        else if (testFiles.Count == 0)
+        {
+            testNote = $"Owned test path {package.TestPath} contained no tracked test source files.";
+        }
+        else
+        {
+            testNote = null;
+        }
 
         var testArtifacts = await WriteEvidenceArtifactsAsync(
             workspace,
@@ -828,11 +858,19 @@ internal static class DigestScript
             trackedFiles.Where(file => IsReadmeEvidenceFile(file.RelativePath, package)).ToList());
 
         var externalUsageFiles = await FindExternalUsageFilesAsync(repositoryDirectory, package, packages, externalRepositories, ct);
-        var externalUsageNote = externalRepositories.Count == 0
-            ? "No external usage repositories were provided."
-            : externalUsageFiles.Count == 0
-                ? $"External usage repositories were cloned, but no reference-plus-code usage matches were found for {package.Name}."
-                : null;
+        string? externalUsageNote;
+        if (externalRepositories.Count == 0)
+        {
+            externalUsageNote = "No external usage repositories were provided.";
+        }
+        else if (externalUsageFiles.Count == 0)
+        {
+            externalUsageNote = $"External usage repositories were cloned, but no reference-plus-code usage matches were found for {package.Name}.";
+        }
+        else
+        {
+            externalUsageNote = null;
+        }
 
         var externalUsageArtifacts = await WriteEvidenceArtifactsAsync(
             workspace,
@@ -965,7 +1003,7 @@ internal static class DigestScript
         sb.AppendLine("Chunk count: " + chunkPaths.Count.ToString(CultureInfo.InvariantCulture));
         sb.AppendLine("Evidence bytes: " + Encoding.UTF8.GetByteCount(evidenceXml).ToString(CultureInfo.InvariantCulture));
         sb.AppendLine();
-        sb.AppendLine($"This index is not source evidence. Read `{descriptor.FileName}` directly when possible. If the full evidence file is capped, unavailable, or unsafe to read in one pass, read every `{descriptor.ChunkDirectoryName}/*.xml` file in numeric order.");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"This index is not source evidence. Read `{descriptor.FileName}` directly when possible. If the full evidence file is capped, unavailable, or unsafe to read in one pass, read every `{descriptor.ChunkDirectoryName}/*.xml` file in numeric order.");
         sb.AppendLine();
         sb.AppendLine("## Read Order");
         sb.AppendLine();
@@ -983,7 +1021,7 @@ internal static class DigestScript
             for (var i = 0; i < chunks.Count; i++)
             {
                 var contents = BuildChunkContents(chunks[i]);
-                sb.AppendLine($"| {i + 1} | `{chunkPaths[i]}` | {Encoding.UTF8.GetByteCount(chunks[i])} | {EscapeMarkdownTableCell(contents)} |");
+                sb.AppendLine(CultureInfo.InvariantCulture, $"| {i + 1} | `{chunkPaths[i]}` | {Encoding.UTF8.GetByteCount(chunks[i])} | {EscapeMarkdownTableCell(contents)} |");
             }
 
             sb.AppendLine();
@@ -1106,13 +1144,13 @@ internal static class DigestScript
                 ? "(none discovered)"
                 : string.Join("<br>", apiType.Members.Take(MaxApiSummaryMembersPerType).Select(EscapeMarkdownTableCell));
 
-            sb.AppendLine($"| `{EscapeMarkdownTableCell(apiType.Name)}` | {EscapeMarkdownTableCell(apiType.Kind)} | {EscapeMarkdownTableCell(apiType.BaseTypes)} | {members} | `{EscapeMarkdownTableCell(apiType.SourcePath)}` |");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"| `{EscapeMarkdownTableCell(apiType.Name)}` | {EscapeMarkdownTableCell(apiType.Kind)} | {EscapeMarkdownTableCell(apiType.BaseTypes)} | {members} | `{EscapeMarkdownTableCell(apiType.SourcePath)}` |");
         }
 
         if (discoveredApiTypes.Count > apiTypes.Count)
         {
             sb.AppendLine();
-            sb.AppendLine($"Only the first {apiTypes.Count} of {discoveredApiTypes.Count} API candidates are shown. Read source.xml or the complete ordered source chunks for the full surface.");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Only the first {apiTypes.Count} of {discoveredApiTypes.Count} API candidates are shown. Read source.xml or the complete ordered source chunks for the full surface.");
         }
 
         return sb.ToString();
@@ -1226,7 +1264,8 @@ internal static class DigestScript
     {
         var expression = new Regex(
             @"(?m)^\s*(?:\[[^\]]+\]\s*)*(?:(?:public|internal|protected\s+internal|internal\s+protected|protected|private)\s+)?(?<modifiers>(?:(?:static|sealed|abstract|partial|readonly|unsafe|file)\s+)*)(?<kind>record\s+class|record\s+struct|class|interface|struct|record)\s+(?<name>[A-Za-z_][A-Za-z0-9_]*(?:<[^>{};]+>)?)",
-            RegexOptions.Multiline | RegexOptions.CultureInvariant);
+            RegexOptions.Multiline | RegexOptions.CultureInvariant,
+            RegexTimeout);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var file in files)
@@ -1282,7 +1321,7 @@ internal static class DigestScript
 
     private static IEnumerable<EngineeringSignal> FindSignals(IEnumerable<SignalFile> files, string pattern, string kind, Func<string, string, bool>? shouldInclude = null)
     {
-        var expression = new Regex(pattern, RegexOptions.Multiline | RegexOptions.CultureInvariant);
+        var expression = new Regex(pattern, RegexOptions.Multiline | RegexOptions.CultureInvariant, RegexTimeout);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var file in files)
@@ -1321,7 +1360,7 @@ internal static class DigestScript
 
         foreach (var signal in signals)
         {
-            sb.AppendLine($"- `{signal.Value}` in `{signal.SourcePath}`");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"- `{signal.Value}` in `{signal.SourcePath}`");
         }
 
         sb.AppendLine();
@@ -1487,7 +1526,7 @@ internal static class DigestScript
         {
             var candidatePath = string.IsNullOrWhiteSpace(projectDirectory)
                 ? buildFileName
-                : projectDirectory.TrimEnd('/') + "/" + buildFileName;
+                : $"{projectDirectory.TrimEnd('/')}/{buildFileName}";
 
             if (filesByPath.TryGetValue(candidatePath, out var buildFile))
             {
@@ -1584,7 +1623,7 @@ internal static class DigestScript
                 }
 
                 var content = File.ReadAllText(sourceFile, Encoding.UTF8);
-                foreach (Match match in Regex.Matches(content, @"\bnamespace\s+([A-Za-z_][A-Za-z0-9_.]*)", RegexOptions.CultureInvariant))
+                foreach (Match match in Regex.Matches(content, @"\bnamespace\s+([A-Za-z_][A-Za-z0-9_.]*)", RegexOptions.CultureInvariant, RegexTimeout))
                 {
                     AddExternalUsageSearchTerm(terms, match.Groups[1].Value, isStrong: true);
                 }
@@ -1646,7 +1685,8 @@ internal static class DigestScript
             return packageNames.Any(packageName => Regex.IsMatch(
                 content,
                 @"<PackageReference\s+[^>]*(?:Include|Update)\s*=\s*[""']" + Regex.Escape(packageName) + @"[""']",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+                RegexTimeout));
         }
     }
 
@@ -1660,7 +1700,7 @@ internal static class DigestScript
             path = path[..^4];
         }
 
-        path = Regex.Replace(path, "/+", "/", RegexOptions.CultureInvariant).Trim('/').ToLowerInvariant();
+        path = Regex.Replace(path, "/+", "/", RegexOptions.CultureInvariant, RegexTimeout).Trim('/').ToLowerInvariant();
         if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(path))
         {
             throw new InvalidOperationException($"Could not normalize repository URL '{repoUrl}'.");
@@ -1718,7 +1758,7 @@ internal static class DigestScript
 
     private static bool IsTestEvidenceFile(string relativePath, PackageInfo package) =>
         !string.IsNullOrWhiteSpace(package.TestPath)
-        && IsUnderPath(relativePath, package.TestPath!)
+        && IsUnderPath(relativePath, package.TestPath)
         && relativePath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
         && !IsReadmeFile(relativePath)
         && !IsProjectMetadataFile(relativePath);
@@ -1737,7 +1777,7 @@ internal static class DigestScript
         }
 
         return IsUnderPath(relativePath, package.SourcePath)
-            || (!string.IsNullOrWhiteSpace(package.TestPath) && IsUnderPath(relativePath, package.TestPath!));
+            || (!string.IsNullOrWhiteSpace(package.TestPath) && IsUnderPath(relativePath, package.TestPath));
     }
 
     private static bool IsReadmeEvidenceFile(string relativePath, PackageInfo package)
@@ -1752,7 +1792,7 @@ internal static class DigestScript
             || (relativePath.StartsWith(".nuget/", StringComparison.OrdinalIgnoreCase) && string.Equals(fileName, "README.md", StringComparison.OrdinalIgnoreCase))
             || (relativePath.StartsWith("docs/", StringComparison.OrdinalIgnoreCase) && fileName.StartsWith("README", StringComparison.OrdinalIgnoreCase))
             || (IsUnderPath(relativePath, package.SourcePath) && fileName.StartsWith("README", StringComparison.OrdinalIgnoreCase))
-            || (!string.IsNullOrWhiteSpace(package.TestPath) && IsUnderPath(relativePath, package.TestPath!) && fileName.StartsWith("README", StringComparison.OrdinalIgnoreCase));
+            || (!string.IsNullOrWhiteSpace(package.TestPath) && IsUnderPath(relativePath, package.TestPath) && fileName.StartsWith("README", StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool IsUnderPath(string relativePath, string root)
@@ -1785,9 +1825,11 @@ internal static class DigestScript
     private static bool ShouldSkipLowSignalFile(string relativePath) =>
         string.Equals(Path.GetFileName(relativePath), "GlobalSuppressions.cs", StringComparison.OrdinalIgnoreCase);
 
+    private static readonly char[] DirectorySeparators = [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar];
+
     private static bool IsUnderDirectoryName(string path, string directoryName)
     {
-        var segments = Path.GetFullPath(path).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var segments = Path.GetFullPath(path).Split(DirectorySeparators);
         return segments.Any(segment => string.Equals(segment, directoryName, StringComparison.OrdinalIgnoreCase));
     }
 
@@ -1801,7 +1843,7 @@ internal static class DigestScript
 
     private static IEnumerable<string> ExtractHeadings(string markdown)
     {
-        foreach (Match match in Regex.Matches(markdown, @"^##\s+(.+)$", RegexOptions.Multiline | RegexOptions.CultureInvariant))
+        foreach (Match match in Regex.Matches(markdown, @"^##\s+(.+)$", RegexOptions.Multiline | RegexOptions.CultureInvariant, RegexTimeout))
         {
             yield return match.Groups[1].Value.Trim();
         }
@@ -1857,7 +1899,7 @@ internal static class DigestScript
     private static IEnumerable<string> ExtractPackedFilePaths(string context)
     {
         var paths = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (Match match in Regex.Matches(context, @"<file\s+path=""([^""]+)""", RegexOptions.CultureInvariant))
+        foreach (Match match in Regex.Matches(context, @"<file\s+path=""([^""]+)""", RegexOptions.CultureInvariant, RegexTimeout))
         {
             paths.Add(match.Groups[1].Value);
         }
@@ -1869,7 +1911,7 @@ internal static class DigestScript
         Regex.Replace(value, "[^A-Za-z0-9]", string.Empty, RegexOptions.CultureInvariant).ToLowerInvariant();
 
     private static string NormalizeDeclaration(string value) =>
-        Regex.Replace(value.ReplaceLineEndings(" "), @"\s+", " ", RegexOptions.CultureInvariant).Trim().TrimEnd('{', ';').Trim();
+        Regex.Replace(value.ReplaceLineEndings(" "), @"\s+", " ", RegexOptions.CultureInvariant, RegexTimeout).Trim().TrimEnd('{', ';').Trim();
 
     private static string GetSimpleTypeName(string name)
     {
@@ -1898,10 +1940,10 @@ internal static class DigestScript
         sb.Append("]]>");
     }
 
-    private static async Task RunProcessAsync(string executable, IReadOnlyList<string> arguments, string workingDirectory, TimeSpan timeout = default, CancellationToken ct = default, IReadOnlyDictionary<string, string>? environment = null) =>
-        _ = await RunProcessCaptureAsync(executable, arguments, workingDirectory, timeout, ct, environment);
+    private static async Task RunProcessAsync(string executable, IReadOnlyList<string> arguments, string workingDirectory, TimeSpan timeout = default, IReadOnlyDictionary<string, string>? environment = null, CancellationToken ct = default) =>
+        _ = await RunProcessCaptureAsync(executable, arguments, workingDirectory, timeout, environment, ct);
 
-    private static async Task<string> RunProcessCaptureAsync(string executable, IReadOnlyList<string> arguments, string workingDirectory, TimeSpan timeout = default, CancellationToken ct = default, IReadOnlyDictionary<string, string>? environment = null)
+    private static async Task<string> RunProcessCaptureAsync(string executable, IReadOnlyList<string> arguments, string workingDirectory, TimeSpan timeout = default, IReadOnlyDictionary<string, string>? environment = null, CancellationToken ct = default)
     {
         timeout = timeout == default ? DefaultProcessTimeout : timeout;
         var startInfo = new ProcessStartInfo
@@ -2026,11 +2068,7 @@ internal static class DigestScript
             overview = overviewTarget
         };
 
-        var json = JsonSerializer.Serialize(manifest, new JsonSerializerOptions
-        {
-            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-            WriteIndented = true
-        });
+        var json = JsonSerializer.Serialize(manifest, ManifestJsonOptions);
 
         await WriteUtf8Async(manifestPath, json + Environment.NewLine);
     }
@@ -2120,7 +2158,7 @@ internal static class DigestScript
 
         ## Shared Editorial Rules
 
-        {{BuildSharedEditorialRules()}}
+        {{SharedEditorialRules}}
 
         ## Suggested Order
 
@@ -2153,7 +2191,7 @@ internal static class DigestScript
         - Rerun `--validate-results` after the final result-file edit. A previous validation pass is stale after any `result/*.md` change.
         """;
 
-    private static string BuildSharedEditorialRules() =>
+    private const string SharedEditorialRules =
         """
         You are a senior .NET library documentation editor writing for professional .NET engineers.
 
@@ -2329,9 +2367,9 @@ internal static class DigestScript
                          .Where(value => !string.IsNullOrWhiteSpace(value))
                          .Select(value => Path.GetFullPath(Path.Combine(projectDirectory, value!))))
             {
-                if (referenceCounts.ContainsKey(referencedProject))
+                if (referenceCounts.TryGetValue(referencedProject, out var count))
                 {
-                    referenceCounts[referencedProject]++;
+                    referenceCounts[referencedProject] = count + 1;
                 }
             }
         }
@@ -2502,7 +2540,7 @@ internal static class DigestScript
         var inSection = false;
         foreach (var line in markdown.ReplaceLineEndings("\n").Split('\n'))
         {
-            var headingMatch = Regex.Match(line, @"^\s{0,3}(?<level>#{1,6})\s+(?<text>.+?)\s*#*\s*$", RegexOptions.CultureInvariant);
+            var headingMatch = Regex.Match(line, @"^\s{0,3}(?<level>#{1,6})\s+(?<text>.+?)\s*#*\s*$", RegexOptions.CultureInvariant, RegexTimeout);
             if (headingMatch.Success)
             {
                 var text = headingMatch.Groups["text"].Value.Trim();
@@ -2554,7 +2592,7 @@ internal static class DigestScript
         }
 
         var prefix = line[..packageIndex];
-        var matches = Regex.Matches(prefix, @"[\p{So}\p{Sk}][\uFE0F\u20E3]?", RegexOptions.CultureInvariant);
+        var matches = Regex.Matches(prefix, @"[\p{So}\p{Sk}][\uFE0F\u20E3]?", RegexOptions.CultureInvariant, RegexTimeout);
         return matches.Count == 0 ? string.Empty : matches[^1].Value;
     }
 
@@ -2781,7 +2819,7 @@ internal static class DigestScript
         var markdown = File.ReadAllText(readmePath, Utf8NoBom);
         foreach (var line in ExtractMarkdownSection(markdown, "Documentation"))
         {
-            foreach (Match match in Regex.Matches(line, @"https?://[^\s\)>'""]+", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase))
+            foreach (Match match in Regex.Matches(line, @"https?://[^\s\)>'""]+", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, RegexTimeout))
             {
                 yield return match.Value.TrimEnd('.', ',', ';', ':');
             }
@@ -2791,7 +2829,7 @@ internal static class DigestScript
         {
             foreach (var line in ExtractDocumentationBlockLines(markdown))
             {
-                foreach (Match match in Regex.Matches(line, @"https?://[^\s\)>'""]+", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase))
+                foreach (Match match in Regex.Matches(line, @"https?://[^\s\)>'""]+", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, RegexTimeout))
                 {
                     yield return match.Value.TrimEnd('.', ',', ';', ':');
                 }
@@ -2816,7 +2854,7 @@ internal static class DigestScript
                 continue;
             }
 
-            if (line.StartsWith("#", StringComparison.Ordinal))
+            if (line.StartsWith('#'))
             {
                 inDocumentationBlock = false;
                 continue;
@@ -2898,7 +2936,7 @@ internal static class DigestScript
                 }
             }
 
-            foreach (Match match in Regex.Matches(text, @"(?<path>[A-Za-z0-9_.\-/]*" + Regex.Escape(packageName) + @"[A-Za-z0-9_.\-/]*\.html)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase))
+            foreach (Match match in Regex.Matches(text, @"(?<path>[A-Za-z0-9_.\-/]*" + Regex.Escape(packageName) + @"[A-Za-z0-9_.\-/]*\.html)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, RegexTimeout))
             {
                 var path = ToRepositoryPath(match.Groups["path"].Value);
                 if (path.Length > 0 && !path.StartsWith("http", StringComparison.OrdinalIgnoreCase))
@@ -2935,7 +2973,7 @@ internal static class DigestScript
                      .OrderBy(path => Path.GetRelativePath(sourceDirectory, path), StringComparer.OrdinalIgnoreCase))
         {
             var text = File.ReadAllText(file, Utf8NoBom);
-            foreach (Match match in Regex.Matches(text, @"^\s*namespace\s+(?<name>[A-Za-z_][A-Za-z0-9_.]*)\s*[;{]", RegexOptions.CultureInvariant | RegexOptions.Multiline))
+            foreach (Match match in Regex.Matches(text, @"^\s*namespace\s+(?<name>[A-Za-z_][A-Za-z0-9_.]*)\s*[;{]", RegexOptions.CultureInvariant | RegexOptions.Multiline, RegexTimeout))
             {
                 var namespaceName = match.Groups["name"].Value.Trim();
                 if (namespaceName.Length > 0)
@@ -3131,8 +3169,8 @@ internal static class DigestScript
             AppendYamlScalar(builder, "packageId", hints.PackageId);
         }
 
-        builder.AppendLine(FormattableString.Invariant($"packageCount: {hints.PackageCount}"));
-        builder.AppendLine(FormattableString.Invariant($"libraryCount: {hints.LibraryCount}"));
+        builder.AppendLine(string.Create(CultureInfo.InvariantCulture, $"packageCount: {hints.PackageCount}"));
+        builder.AppendLine(string.Create(CultureInfo.InvariantCulture, $"libraryCount: {hints.LibraryCount}"));
         AppendYamlList(builder, "targetFrameworks", hints.TargetFrameworks);
         AppendYamlList(builder, "targetFrameworkMonikers", hints.TargetFrameworkMonikers);
         AppendYamlScalar(builder, "license", hints.License);
@@ -3146,13 +3184,13 @@ internal static class DigestScript
     }
 
     private static void AppendYamlScalar(StringBuilder builder, string key, string value) =>
-        builder.AppendLine($"{key}: {ToYamlSingleQuoted(value)}");
+        builder.AppendLine(CultureInfo.InvariantCulture, $"{key}: {ToYamlSingleQuoted(value)}");
 
     private static void AppendYamlList(StringBuilder builder, string key, IReadOnlyList<string> values)
     {
         if (values.Count == 0)
         {
-            builder.AppendLine($"{key}: []");
+            builder.AppendLine(CultureInfo.InvariantCulture, $"{key}: []");
             return;
         }
 
@@ -3250,7 +3288,7 @@ internal static class DigestScript
 
         {{BuildFrontmatterContract(frontmatterHints)}}
 
-        {{BuildSharedEditorialRules()}}
+        {{SharedEditorialRules}}
 
         ## Grounding contract for this page
 
@@ -3412,7 +3450,7 @@ internal static class DigestScript
 
         {{BuildFrontmatterContract(frontmatterHints)}}
 
-        {{BuildSharedEditorialRules()}}
+        {{SharedEditorialRules}}
 
         ## Grounding contract for this page
 
@@ -3664,12 +3702,12 @@ internal static class DigestScript
                 ],
                 exampleDirectory,
                 TimeSpan.FromMinutes(3),
-                ct,
                 new Dictionary<string, string>
                 {
                     ["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1",
                     ["MSBUILDDISABLENODEREUSE"] = "1",
-                });
+                },
+                ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -3745,7 +3783,7 @@ internal static class DigestScript
 
     private static string ResolveResultPackageId(string resultFile, string markdown)
     {
-        var frontmatterMatch = Regex.Match(markdown, @"(?m)^packageId:\s*['""]?(?<packageId>[^'""\r\n]+)['""]?\s*$", RegexOptions.CultureInvariant);
+        var frontmatterMatch = Regex.Match(markdown, @"(?m)^packageId:\s*['""]?(?<packageId>[^'""\r\n]+)['""]?\s*$", RegexOptions.CultureInvariant, RegexTimeout);
         if (frontmatterMatch.Success)
         {
             return frontmatterMatch.Groups["packageId"].Value.Trim();
@@ -4010,12 +4048,6 @@ internal static class DigestScript
             var message = $"Basic usage example directly writes to and reads from package-owned `{simpleTypeName}` via `{variableName}` ({string.Join(", ", writeMembers.Concat(readMembers).Distinct(StringComparer.OrdinalIgnoreCase))}). Prefer an indirect scenario where a producer, service, handler, pipeline, or lifecycle hook creates the observable result.";
             diagnostics.Add(new ResultValidationDiagnostic(resultFile, "error", message));
         }
-    }
-
-    private static string ExtractMarkdownSectionText(string markdown, string heading)
-    {
-        var sections = ExtractMarkdownSections(markdown, heading);
-        return sections.Count == 0 ? string.Empty : sections[0];
     }
 
     private static IReadOnlyList<string> ExtractMarkdownSections(string markdown, string heading)
@@ -4298,19 +4330,19 @@ internal static class DigestScript
 
     private static string ExtractMemberName(string declaration)
     {
-        var constructorMatch = Regex.Match(declaration, @"^(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\(", RegexOptions.CultureInvariant);
+        var constructorMatch = Regex.Match(declaration, @"^(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\(", RegexOptions.CultureInvariant, RegexTimeout);
         if (constructorMatch.Success)
         {
             return constructorMatch.Groups["name"].Value;
         }
 
-        var methodMatch = Regex.Match(declaration, @"\b(?<name>[A-Za-z_][A-Za-z0-9_]*)(?:<[^>]+>)?\s*\(", RegexOptions.CultureInvariant);
+        var methodMatch = Regex.Match(declaration, @"\b(?<name>[A-Za-z_][A-Za-z0-9_]*)(?:<[^>]+>)?\s*\(", RegexOptions.CultureInvariant, RegexTimeout);
         if (methodMatch.Success)
         {
             return methodMatch.Groups["name"].Value;
         }
 
-        var propertyMatch = Regex.Match(declaration, @"\b(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*$", RegexOptions.CultureInvariant);
+        var propertyMatch = Regex.Match(declaration, @"\b(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*$", RegexOptions.CultureInvariant, RegexTimeout);
         return propertyMatch.Success ? propertyMatch.Groups["name"].Value : string.Empty;
     }
 

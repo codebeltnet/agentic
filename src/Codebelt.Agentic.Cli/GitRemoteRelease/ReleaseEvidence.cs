@@ -5,9 +5,11 @@ using System.Text.RegularExpressions;
 namespace Codebelt.Agentic.Cli.GitRemoteRelease;
 
 /// <summary>A GitHub read that failed, for example a non-zero gh exit or an HTTP error.</summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("SonarAnalyzer.CSharp", "S3871:Exception types should be \"public\"", Justification = "Internal CLI domain exception handled within the executable assembly; not part of a public API.")]
 internal sealed class GitHubReadException(string message) : Exception(message);
 
 /// <summary>Data that does not have the expected shape or content.</summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("SonarAnalyzer.CSharp", "S3871:Exception types should be \"public\"", Justification = "Internal CLI domain exception handled within the executable assembly; not part of a public API.")]
 internal sealed class EvidenceException(string message) : Exception(message);
 
 /// <summary>Reads one REST endpoint and returns every page.</summary>
@@ -172,8 +174,9 @@ internal sealed class Evidence(string repository, string? previous, string curre
 /// <summary>Release evidence collection and release-note source verification. Process and network access happen only through the delegates.</summary>
 internal static class ReleaseEvidence
 {
-    private static readonly Regex SupportedAlertStart = new(@"^> \[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\z", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
-    private static readonly Regex AnyAlertMarker = new(@"^> \[!([A-Z]+)\]", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+    private static readonly Regex SupportedAlertStart = new(@"^> \[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\z", RegexOptions.CultureInvariant, RegexTimeout);
+    private static readonly Regex AnyAlertMarker = new(@"^> \[!([A-Z]+)\]", RegexOptions.CultureInvariant, RegexTimeout);
 
     /// <summary>Called before each read, with the work that is about to happen. Used for progress output.</summary>
     public static Action<string>? Step { get; set; }
@@ -311,7 +314,7 @@ internal static class ReleaseEvidence
             && Str(Field(Field(Field(pr, "base"), "repo"), "full_name")).Equals(repository, StringComparison.OrdinalIgnoreCase)
             && shas.Contains(Text(Field(pr, "merge_commit_sha")) ?? "\0");
         string Listing(int number) => $"{root}/pulls/{number}/commits?per_page=100";
-        bool ExceedsListing(JsonNode? pr) => Int(Field(pr, "commits")) > ListedCommitLimit;
+        static bool ExceedsListing(JsonNode? pr) => Int(Field(pr, "commits")) > ListedCommitLimit;
         // What a pull request contributed is what its head reaches and the base branch did not when it was merged. The first parent
         // of the merge commit reaches exactly that base: it is the base for a merge or squash, and a rebased copy on top of it for a
         // rebase. The base recorded in the pull request can be older, when the branch has moved on.
@@ -354,11 +357,23 @@ internal static class ReleaseEvidence
             var parents = compared.SelectMany(commit => Items(Field(commit, "parents"))).Select(parent => Str(Field(parent, "sha"))).ToHashSet(StringComparer.Ordinal);
             var head = Str(Field(Field(pr, "head"), "sha"));
             parents.Add(head);
-            var problem = answer.Any(page => Int(Field(page, "total_commits")) != expected) ? "reports another number of commits"
-                : compared.Count == 0 || Str(Field(compared[^1], "sha")) != head ? "does not end at the pull request's head"
-                : !members.IsSubsetOf(parents) ? "contains commits that the pull request's head does not descend from"
-                : listed.Count < ListedCommitLimit || !listed.All(commit => members.Contains(Str(Field(commit, "sha")))) ? "does not contain the commits GitHub lists for the pull request"
-                : null;
+            string? problem = null;
+            if (answer.Any(page => Int(Field(page, "total_commits")) != expected))
+            {
+                problem = "reports another number of commits";
+            }
+            else if (compared.Count == 0 || Str(Field(compared[^1], "sha")) != head)
+            {
+                problem = "does not end at the pull request's head";
+            }
+            else if (!members.IsSubsetOf(parents))
+            {
+                problem = "contains commits that the pull request's head does not descend from";
+            }
+            else if (listed.Count < ListedCommitLimit || !listed.All(commit => members.Contains(Str(Field(commit, "sha")))))
+            {
+                problem = "does not contain the commits GitHub lists for the pull request";
+            }
             if (problem is not null) issues.Add($"PR #{number}: the comparison that replaces GitHub's {ListedCommitLimit}-commit listing {problem}");
             return compared;
         }
@@ -399,8 +414,11 @@ internal static class ReleaseEvidence
                     details[number] = content.Metadata;
                     if (content.Commits is not null) listings[number] = content.Commits;
                 }
-                gitHub.Prefetch(wanted.Where(number => !listings.ContainsKey(number)).SelectMany(number =>
-                    !contents.TryGetValue(number, out var content) ? [PullRead(number)] : BelongsToRange([content.Metadata.DeepClone()]) ? ContentReads(number, content.Metadata) : []));
+                gitHub.Prefetch(wanted.Where(number => !listings.ContainsKey(number)).SelectMany(IEnumerable<Ahead> (number) =>
+                {
+                    if (!contents.TryGetValue(number, out var content)) return [PullRead(number)];
+                    return BelongsToRange([content.Metadata.DeepClone()]) ? ContentReads(number, content.Metadata) : [];
+                }));
             }
             var expanded = new List<(int Number, JsonObject Metadata, List<JsonObject> Commits, List<JsonNode?> Files)>();
             foreach (var position in window)
@@ -418,12 +436,13 @@ internal static class ReleaseEvidence
                 var pendingFetchFailed = false;
                 foreach (var number in associated.Order())
                 {
-                    if (!details.ContainsKey(number))
+                    if (!details.TryGetValue(number, out var pr))
                     {
                         var detail = await Read($"{root}/pulls/{number}");
-                        details[number] = detail is null || detail.Count == 0 ? null : AsCommit(detail[0]);
+                        pr = detail is null || detail.Count == 0 ? null : AsCommit(detail[0]);
+                        details[number] = pr;
                     }
-                    if (details[number] is not { } pr)
+                    if (pr is null)
                     {
                         pendingFetchFailed = true;
                         continue;
@@ -571,7 +590,7 @@ internal static class ReleaseEvidence
             {
                 if (line.StartsWith("## ", StringComparison.Ordinal) || line.StartsWith("**Full Changelog**:", StringComparison.Ordinal)) break;
                 if (line.Trim().Length == 0) continue;
-                var match = Regex.Match(line, @"^[*-] @([\w\[\]-]+) made their first contribution in (https://github\.com/[^\s]+/pull/\d+)\s*\z");
+                var match = Regex.Match(line, @"^[*-] @([\w\[\]-]+) made their first contribution in (https://github\.com/[^\s]+/pull/\d+)\s*\z", RegexOptions.None, RegexTimeout);
                 if (!match.Success) throw new EvidenceException("Unrecognized first-contribution entry: " + line);
                 var login = match.Groups[1].Value;
                 var url = match.Groups[2].Value;
@@ -811,12 +830,12 @@ internal static class ReleaseEvidence
 
         foreach (var bullet in bullets)
         {
-            if (Regex.IsMatch(bullet, @"^- \*\*[^*]+\*\*\s*[:—-]"))
+            if (Regex.IsMatch(bullet, @"^- \*\*[^*]+\*\*\s*[:—-]", RegexOptions.None, RegexTimeout))
             {
                 errors.Add("Release-highlight bullets must continue naturally after the bold lead-in, not with label punctuation");
                 break;
             }
-            var match = Regex.Match(bullet, @"^- \*\*[^*]+\*\*\s+(.+)$");
+            var match = Regex.Match(bullet, @"^- \*\*[^*]+\*\*\s+(.+)$", RegexOptions.None, RegexTimeout);
             if (!match.Success)
             {
                 errors.Add("Release-highlight bullets must use a bold lead-in followed by natural sentence prose");
@@ -838,13 +857,19 @@ internal static class ReleaseEvidence
     {
         var lines = new List<string>();
         var start = 0;
-        for (var index = 0; index < text.Length; index++)
+        var index = 0;
+        while (index < text.Length)
         {
             var character = text[index];
-            if (character is not ('\n' or '\r' or '\v' or '\f' or '\x1c' or '\x1d' or '\x1e' or '\x85' or '\u2028' or '\u2029')) continue;
+            if (character is not ('\n' or '\r' or '\v' or '\f' or '\x1c' or '\x1d' or '\x1e' or '\x85' or '\u2028' or '\u2029'))
+            {
+                index++;
+                continue;
+            }
             lines.Add(text[start..index]);
             if (character == '\r' && index + 1 < text.Length && text[index + 1] == '\n') index++;
             start = index + 1;
+            index++;
         }
         if (start < text.Length) lines.Add(text[start..]);
         return lines;
@@ -868,9 +893,11 @@ internal static class ReleaseEvidence
     private static JsonObject AsCommit(JsonNode? node) => node?.DeepClone() as JsonObject ?? throw new EvidenceException("expected an object");
 
     /// <summary>A member that must be present (its value may be null), like Python's <c>value[key]</c>.</summary>
-    private static JsonNode? Field(JsonNode? node, string key) => node is JsonObject item
-        ? item.TryGetPropertyValue(key, out var value) ? value : throw new EvidenceException($"missing '{key}'")
-        : throw new EvidenceException($"expected an object holding '{key}'");
+    private static JsonNode? Field(JsonNode? node, string key)
+    {
+        if (node is not JsonObject item) throw new EvidenceException($"expected an object holding '{key}'");
+        return item.TryGetPropertyValue(key, out var value) ? value : throw new EvidenceException($"missing '{key}'");
+    }
 
     private static string Str(JsonNode? node) => TextOnly(node) ?? throw new EvidenceException("expected text");
 

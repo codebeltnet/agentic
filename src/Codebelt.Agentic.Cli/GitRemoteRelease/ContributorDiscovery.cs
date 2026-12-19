@@ -64,7 +64,14 @@ internal sealed record Determination(Account Account, Contribution? Prior, bool 
     public const string New = "new";
     public const string Undetermined = "undetermined";
 
-    public string Status => Prior is not null ? Returning : HistoryIsExhaustive && Unresolved.Count == 0 ? New : Undetermined;
+    public string Status
+    {
+        get
+        {
+            if (Prior is not null) return Returning;
+            return HistoryIsExhaustive && Unresolved.Count == 0 ? New : Undetermined;
+        }
+    }
 
     public JsonObject ToJson()
     {

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -33,7 +34,7 @@ internal static class PullRequestApp
         var command = args.Length == 0 ? "help" : args[0];
         if (command is "help" or "--help" or "-h")
         {
-            Console.Error.WriteLine(Usage);
+            await Console.Error.WriteLineAsync(Usage);
             return 0;
         }
 
@@ -77,11 +78,11 @@ internal static class PullRequestApp
             var result = command switch
             {
                 "prepare" => await commands.PrepareAsync(options.Single("outputdirectory"), options.Single("repository"), options.Single("base")),
-                "themes" => commands.Themes(options.Required("evidencefile")),
+                "themes" => PullRequestCommands.Themes(options.Required("evidencefile")),
                 "plan" => await commands.PlanAsync(options.Required("evidencefile"), options.Required("bodyfile"), options.Required("title"), options.Has("draft")),
                 _ => await commands.ExecuteAsync(options.Required("planfile"), options.Single("approvalid"), Describe),
             };
-            Console.Out.WriteLine(result);
+            await Console.Out.WriteLineAsync(result);
             progress.Complete($"{command} finished", new { exitCode = 0, summary = $"{command} finished" });
             return 0;
         }
@@ -99,8 +100,12 @@ internal static class PullRequestApp
             Console.CancelKeyPress -= cancel;
         }
 
-        string Describe(Exception exception) => exception is not OperationCanceledException ? exception.Message
-            : Volatile.Read(ref interrupted) ? "The operation was cancelled." : FormattableString.Invariant($"The operation timed out after {timeout.TotalSeconds:0} seconds.");
+        string Describe(Exception exception)
+        {
+            if (exception is not OperationCanceledException) return exception.Message;
+            if (Volatile.Read(ref interrupted)) return "The operation was cancelled.";
+            return string.Create(CultureInfo.InvariantCulture, $"The operation timed out after {timeout.TotalSeconds:0} seconds.");
+        }
     }
 
     private static IEnumerable<(string Label, string Path)> ReservedPaths(string command, CommandArguments values)
@@ -193,7 +198,9 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         }.ToJsonString(PullRequestRules.Compact);
     }
 
-    public string Themes(string evidenceFile)
+    private static readonly string[] ComparedPrFields = ["number", "title", "body", "draft", "assignees"];
+
+    public static string Themes(string evidenceFile)
     {
         var evidence = ReadObject(evidenceFile);
         return new JsonObject
@@ -231,7 +238,19 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         var assignee = Text(evidence["assignee"]);
         var titleChange = existing is null || Text(existing["title"]) != title;
         var bodyChange = existing is null || Text(existing["body"]) != body;
-        var metadata = existing is null ? "CREATE" : titleChange || bodyChange ? "UPDATE" : "NONE";
+        string metadata;
+        if (existing is null)
+        {
+            metadata = "CREATE";
+        }
+        else if (titleChange || bodyChange)
+        {
+            metadata = "UPDATE";
+        }
+        else
+        {
+            metadata = "NONE";
+        }
         var assignmentWrite = existing is null || !PullRequestRules.Names(existing["assignees"]).Contains(assignee, StringComparer.OrdinalIgnoreCase);
         var plan = new JsonObject
         {
@@ -306,7 +325,19 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
                 + "\nExecution left evidence.json, body.md, plan.json, and preview.md unchanged.\nIf this change is intentional, ask me to refresh the PR preview.";
             var marker = new JsonObject { ["approval_id"] = approvalId, ["reason"] = reason };
             await File.WriteAllTextAsync(InvalidationPath(planFile), marker.ToJsonString(PullRequestRules.Indented), PullRequestRules.Utf8);
-            var partial = state.Url is not null ? $"PR URL: {state.Url}. " : state.Pushed ? "Branch push succeeded. " : string.Empty;
+            string partial;
+            if (state.Url is not null)
+            {
+                partial = $"PR URL: {state.Url}. ";
+            }
+            else if (state.Pushed)
+            {
+                partial = "Branch push succeeded. ";
+            }
+            else
+            {
+                partial = string.Empty;
+            }
             throw new InvalidOperationException(partial + message, exception);
         }
     }
@@ -447,7 +478,7 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         var before = fresh["existing_pr"] as JsonObject;
         var current = after["existing_pr"] as JsonObject;
         if (before is null != current is null
-            || (before is not null && (new[] { "number", "title", "body", "draft", "assignees" }.Any(name => !PullRequestRules.SameJson(before[name], current![name])) || Text(current!["head_sha"]) != Text(fresh["head_sha"]))))
+            || (before is not null && (ComparedPrFields.Any(name => !PullRequestRules.SameJson(before[name], current![name])) || Text(current!["head_sha"]) != Text(fresh["head_sha"]))))
         {
             throw new InvalidOperationException("PR state changed after push. Stop before metadata writes.");
         }

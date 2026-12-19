@@ -52,7 +52,7 @@ internal static partial class WorkflowConventionsValidator
             ["passed"] = Passed,
             ["file_count"] = CheckedFiles.Count,
             ["violation_count"] = Violations.Count,
-            ["files"] = new JsonArray([.. CheckedFiles.Select(f => (JsonNode)JsonValue.Create(f)!)]),
+            ["files"] = new JsonArray([.. CheckedFiles.Select(f => (JsonNode)JsonValue.Create(f))]),
             ["violations"] = new JsonArray([.. Violations.Select(v => (JsonNode)new JsonObject
             {
                 ["file"] = v.File,

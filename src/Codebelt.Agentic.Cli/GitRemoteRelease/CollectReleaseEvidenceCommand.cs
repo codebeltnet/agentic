@@ -29,7 +29,7 @@ internal static class CollectReleaseEvidenceCommand
         var relaxed = new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
         if (args is [] or ["help" or "--help" or "-h"])
         {
-            Console.Error.WriteLine(usage);
+            await Console.Error.WriteLineAsync(usage);
             return args.Length == 0 ? 2 : 0;
         }
 
@@ -38,15 +38,15 @@ internal static class CollectReleaseEvidenceCommand
             if (args.Length != 3) return UsageError("verify needs exactly an evidence file and a draft file.");
             try
             {
-                var evidence = JsonNode.Parse(File.ReadAllText(args[1], Encoding.UTF8)) ?? throw new EvidenceException("The evidence file is empty.");
-                var errors = ReleaseEvidence.Verify(evidence, File.ReadAllText(args[2], Encoding.UTF8));
-                Console.Out.WriteLine(errors.Count > 0 ? string.Join('\n', errors) : "Release source verification passed");
-                if (ContributorDiscovery.Disclosure(ContributorDiscovery.UndeterminedLogins(evidence)) is { } disclosure) Console.Error.WriteLine("Note: " + disclosure);
+                var evidence = JsonNode.Parse(await File.ReadAllTextAsync(args[1], Encoding.UTF8)) ?? throw new EvidenceException("The evidence file is empty.");
+                var errors = ReleaseEvidence.Verify(evidence, await File.ReadAllTextAsync(args[2], Encoding.UTF8));
+                await Console.Out.WriteLineAsync(errors.Count > 0 ? string.Join('\n', errors) : "Release source verification passed");
+                if (ContributorDiscovery.Disclosure(ContributorDiscovery.UndeterminedLogins(evidence)) is { } disclosure) await Console.Error.WriteLineAsync("Note: " + disclosure);
                 return errors.Count > 0 ? 1 : 0;
             }
             catch (Exception error) when (ReleaseEvidence.IsDataError(error) || error is UnauthorizedAccessException)
             {
-                Console.Error.WriteLine(error.Message);
+                await Console.Error.WriteLineAsync(error.Message);
                 return 1;
             }
         }
@@ -96,12 +96,12 @@ internal static class CollectReleaseEvidenceCommand
         using var progress = ProgressWriter.Begin("git-remote-release", $"collect {range}", progressPath, "git-remote-release:collect",
             options.HeartbeatInterval, options.Quiet, options.NoHeartbeat);
         ReleaseEvidence.Step = progress.Progress;
-        var gitHub = new GitHubCli(stop.Token, TimeSpan.FromSeconds(callTimeout), maxParallel);
+        var gitHub = new GitHubCli(TimeSpan.FromSeconds(callTimeout), maxParallel, stop.Token);
         await using var reads = new ReadAhead(gitHub.PagesAsync, maxParallel, stop.Token);
         try
         {
             JsonNode? generatedNotes = null;
-            if (options.Single("generatednotes") is { } notesPath) generatedNotes = JsonNode.Parse(File.ReadAllText(notesPath, Encoding.UTF8));
+            if (options.Single("generatednotes") is { } notesPath) generatedNotes = JsonNode.Parse(await File.ReadAllTextAsync(notesPath, Encoding.UTF8, stop.Token));
             var source = new GitHubSource(reads.ReadAsync, gitHub.AuthorsAsync, gitHub.PullRequestsAsync, gitHub.PullRequestContentsAsync, maxParallel > 1 ? reads.Prefetch : null);
             var evidence = await ReleaseEvidence.CollectAsync(repository, previous, current, source, generatedNotes);
             WriteAtomically(output, evidence.ToJson().ToJsonString(relaxed));
@@ -114,7 +114,7 @@ internal static class CollectReleaseEvidenceCommand
             // Withheld newcomer claims do not make the sources incomplete, but the release author has to disclose them.
             var undetermined = evidence.Determinations?.Where(item => item.Status == Determination.Undetermined).Select(item => item.Account.Login).ToArray() ?? [];
             if (undetermined.Length > 0) summary["undetermined_contributors"] = new JsonArray([.. undetermined.Select(login => (JsonNode)("@" + login))]);
-            Console.Out.WriteLine(summary.ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            await Console.Out.WriteLineAsync(summary.ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
             var outcome = evidence.Complete
                     ? $"{evidence.Sources.Count} sources from {evidence.Commits.Count} commits | evidence={Path.GetFullPath(output)}"
                     : $"evidence is incomplete ({evidence.Issues.Count} issues): {string.Join("; ", evidence.Issues.Take(3))} | evidence={Path.GetFullPath(output)}";
@@ -133,7 +133,7 @@ internal static class CollectReleaseEvidenceCommand
             return 1;
         }
 
-        int UsageError(string message)
+        static int UsageError(string message)
         {
             Console.Error.WriteLine(message);
             Console.Error.WriteLine(usage);
@@ -152,7 +152,7 @@ internal static class CollectReleaseEvidenceCommand
 }
 
 /// <summary>Runs <c>gh api</c> read-only. Each call has its own time limit and is stopped as a process tree when it runs out.</summary>
-internal sealed class GitHubCli(CancellationToken token, TimeSpan callTimeout, int maxParallel)
+internal sealed class GitHubCli(TimeSpan callTimeout, int maxParallel, CancellationToken token)
 {
     private const int CommitsPerQuery = 50;
     private const int PullRequestsPerQuery = 25;

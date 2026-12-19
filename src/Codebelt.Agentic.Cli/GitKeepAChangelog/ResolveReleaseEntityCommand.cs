@@ -31,7 +31,7 @@ internal static class ResolveReleaseEntityCommand
         Console.OutputEncoding = new UTF8Encoding(false);
         if (args is [] or ["help" or "--help" or "-h"])
         {
-            Console.Error.WriteLine(usage);
+            await Console.Error.WriteLineAsync(usage);
             return args.Length == 0 ? 1 : 0;
         }
 
@@ -156,7 +156,7 @@ internal static class ResolveReleaseEntityCommand
                     ["classification"] = outcome.Classification,
                     ["allowed_sections"] = Names(outcome.Allowed),
                 };
-                Console.Out.WriteLine(single.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+                await Console.Out.WriteLineAsync(single.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
                 Finished(progress, 0, $"{outcome.Classification} ({outcome.Entry.Path})", entries.Count, 0);
                 return 0;
             }
@@ -193,7 +193,7 @@ internal static class ResolveReleaseEntityCommand
                     return (JsonNode)item;
                 })]),
             };
-            Console.Out.WriteLine(result.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            await Console.Out.WriteLineAsync(result.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
             var tally = string.Join(", ", classifications.Select(name => $"{counts[name]} {name}"));
             if (rejected.Length == 0)
             {
@@ -228,20 +228,20 @@ internal static class ResolveReleaseEntityCommand
         {
             var cancelled = Volatile.Read(ref interrupted);
             var message = cancelled ? "The entity check was cancelled before it finished." : $"The entity check timed out after {seconds} seconds.";
-            if (progress is null) Console.Error.WriteLine(message);
+            if (progress is null) await Console.Error.WriteLineAsync(message);
             else if (cancelled) progress.Cancelled(message, new { exitCode = 1, summary = message });
             else progress.Failed(message, new { exitCode = 1, summary = message });
             return 1;
         }
         catch (UsageException exception)
         {
-            Console.Error.WriteLine($"{exception.Message}\n{usage}");
+            await Console.Error.WriteLineAsync($"{exception.Message}\n{usage}");
             return 1;
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or FormatException or IOException)
         {
             if (progress is not null) progress.Failed(exception.Message, new { exitCode = 1, summary = exception.Message });
-            else Console.Error.WriteLine(exception.Message);
+            else await Console.Error.WriteLineAsync(exception.Message);
             return 1;
         }
         finally

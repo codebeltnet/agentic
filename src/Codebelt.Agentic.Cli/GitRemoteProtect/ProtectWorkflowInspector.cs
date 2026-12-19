@@ -171,9 +171,19 @@ internal static partial class ProtectWorkflowInspector
             // GitHub names the check run after the expanded job name, and appends matrix values for matrix jobs.
             // When either applies, the emitted name cannot be predicted statically, so no candidate is offered.
             var nameIsDynamic = job.RawName.Contains("${{", StringComparison.Ordinal);
-            var checkContext = nameIsDynamic || job.HasMatrix
-                ? string.Empty
-                : string.IsNullOrWhiteSpace(job.RawName) ? job.Id : job.RawName.Trim();
+            string checkContext;
+            if (nameIsDynamic || job.HasMatrix)
+            {
+                checkContext = string.Empty;
+            }
+            else if (string.IsNullOrWhiteSpace(job.RawName))
+            {
+                checkContext = job.Id;
+            }
+            else
+            {
+                checkContext = job.RawName.Trim();
+            }
 
             var isAggregateGate = job.IsDirectJob && (
                 (job.Needs.Length > 0 && job.Condition.Contains("always()", StringComparison.OrdinalIgnoreCase))
@@ -603,11 +613,12 @@ internal static partial class ProtectWorkflowInspector
         var sb = new StringBuilder(line.Length);
         var inSingle = false;
         var inDouble = false;
-        for (var i = 0; i < line.Length; i++)
+        var i = 0;
+        while (i < line.Length)
         {
             var ch = line[i];
-            if (ch == '\'' && !inDouble) { inSingle = !inSingle; sb.Append(ch); continue; }
-            if (ch == '"' && !inSingle) { inDouble = !inDouble; sb.Append(ch); continue; }
+            if (ch == '\'' && !inDouble) { inSingle = !inSingle; sb.Append(ch); i++; continue; }
+            if (ch == '"' && !inSingle) { inDouble = !inDouble; sb.Append(ch); i++; continue; }
             if (!inSingle && !inDouble && ch == '(')
             {
                 var depth = 1;
@@ -635,12 +646,13 @@ internal static partial class ProtectWorkflowInspector
                 if (!mentionsRef)
                 {
                     sb.Append(' ');
-                    i = end - 1;
+                    i = end;
                     continue;
                 }
             }
 
             sb.Append(ch);
+            i++;
         }
 
         return sb.ToString();
@@ -1411,10 +1423,24 @@ internal static partial class ProtectWorkflowInspector
                 }
             }
 
-            if (tok.Kind == ScriptTokenKind.ParenOpen) parenDepth++;
-            else if (tok.Kind == ScriptTokenKind.ParenClose) { if (parenDepth == 0) return false; parenDepth--; }
-            else if (tok.Kind == ScriptTokenKind.DoubleBracketOpen) bracketDepth++;
-            else if (tok.Kind == ScriptTokenKind.DoubleBracketClose) { if (bracketDepth == 0) return false; bracketDepth--; }
+            if (tok.Kind == ScriptTokenKind.ParenOpen)
+            {
+                parenDepth++;
+            }
+            else if (tok.Kind == ScriptTokenKind.ParenClose)
+            {
+                if (parenDepth == 0) return false;
+                parenDepth--;
+            }
+            else if (tok.Kind == ScriptTokenKind.DoubleBracketOpen)
+            {
+                bracketDepth++;
+            }
+            else if (tok.Kind == ScriptTokenKind.DoubleBracketClose)
+            {
+                if (bracketDepth == 0) return false;
+                bracketDepth--;
+            }
             idx++;
         }
 
@@ -1514,10 +1540,24 @@ internal static partial class ProtectWorkflowInspector
                 }
             }
 
-            if (tok.Kind == ScriptTokenKind.DoubleBracketOpen) bracketDepth++;
-            else if (tok.Kind == ScriptTokenKind.DoubleBracketClose) { if (bracketDepth == 0) return false; bracketDepth--; }
-            else if (tok.Kind == ScriptTokenKind.ParenOpen) parenDepth++;
-            else if (tok.Kind == ScriptTokenKind.ParenClose) { if (parenDepth == 0) return false; parenDepth--; }
+            if (tok.Kind == ScriptTokenKind.DoubleBracketOpen)
+            {
+                bracketDepth++;
+            }
+            else if (tok.Kind == ScriptTokenKind.DoubleBracketClose)
+            {
+                if (bracketDepth == 0) return false;
+                bracketDepth--;
+            }
+            else if (tok.Kind == ScriptTokenKind.ParenOpen)
+            {
+                parenDepth++;
+            }
+            else if (tok.Kind == ScriptTokenKind.ParenClose)
+            {
+                if (parenDepth == 0) return false;
+                parenDepth--;
+            }
 
             idx++;
         }
@@ -1549,12 +1589,10 @@ internal static partial class ProtectWorkflowInspector
                     outcome.SawNonFailingExit = true;
                 }
             }
-            else if (first.Text.Equals("throw", StringComparison.OrdinalIgnoreCase))
+            else if (first.Text.Equals("throw", StringComparison.OrdinalIgnoreCase)
+                && trackFailingExit && !inConditionalChain && !followedByChain && !outcome.SawNonFailingExit)
             {
-                if (trackFailingExit && !inConditionalChain && !followedByChain && !outcome.SawNonFailingExit)
-                {
-                    outcome.SawFailingExit = true;
-                }
+                outcome.SawFailingExit = true;
             }
         }
 

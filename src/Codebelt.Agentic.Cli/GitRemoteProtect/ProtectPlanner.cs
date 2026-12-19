@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 
@@ -124,9 +125,11 @@ internal static class ProtectPlanner
                 var isImmutable = !isGuard && (r["rules"] as JsonArray ?? []).OfType<JsonObject>().Any(x => ProtectRules.Text(x["type"]) is "update" or "deletion");
                 if (immutableBeforeGuard)
                 {
-                    return isImmutable ? 2 : isGuard ? 1 : 0;
+                    if (isImmutable) return 2;
+                    return isGuard ? 1 : 0;
                 }
-                return isGuard ? 2 : isImmutable ? 1 : 0;
+                if (isGuard) return 2;
+                return isImmutable ? 1 : 0;
             })
             .ToArray();
         foreach (var desired in orderedTagRulesets)
@@ -148,7 +151,7 @@ internal static class ProtectPlanner
             {
                 operations.Add(new JsonObject
                 {
-                    ["step"] = stepNumber++,
+                    ["step"] = stepNumber,
                     ["kind"] = "update_actions_workflow_permissions",
                     ["resource"] = "GitHub Actions workflow permissions",
                     ["method"] = "PUT",
@@ -182,7 +185,7 @@ internal static class ProtectPlanner
             ["operations"] = operations,
         };
 
-        var previewTemplate = RenderPreview(snapshot, assessment, plan);
+        var previewTemplate = RenderPreview(assessment, plan);
         plan["review_hash"] = ProtectRules.Hash(ProtectRules.Utf8.GetBytes(previewTemplate));
         var approvalId = ProtectRules.GetApprovalId(plan);
         plan["approval_id"] = approvalId;
@@ -199,12 +202,12 @@ internal static class ProtectPlanner
         var repo = snapshot["repository"] as JsonObject ?? new JsonObject();
         var fullName = ProtectRules.Text(repo["full_name"]) ?? "<owner/repo>";
         var sb = new StringBuilder();
-        sb.AppendLine($"# Protection recovery guidance for {fullName}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"# Protection recovery guidance for {fullName}");
         sb.AppendLine();
-        sb.AppendLine($"Snapshot key: `{ProtectRules.Text(snapshot["snapshot_key"]) ?? ProtectRules.GetSnapshotKey(snapshot)}`");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Snapshot key: `{ProtectRules.Text(snapshot["snapshot_key"]) ?? ProtectRules.GetSnapshotKey(snapshot)}`");
         if (!string.IsNullOrWhiteSpace(exportFile))
         {
-            sb.AppendLine($"Exported backup: `{exportFile}`");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Exported backup: `{exportFile}`");
         }
 
         sb.AppendLine();
@@ -219,8 +222,8 @@ internal static class ProtectPlanner
         sb.AppendLine("## Captured baseline restore commands");
         sb.AppendLine();
 
-        sb.AppendLine($"Immutable releases before apply: `{snapshot["immutable_releases"]?.ToJsonString() ?? "unknown"}`.");
-        sb.AppendLine($"Alias evidence: `{snapshot["release_tags"]?.ToJsonString() ?? "unknown"}`.");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Immutable releases before apply: `{snapshot["immutable_releases"]?.ToJsonString() ?? "unknown"}`.");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Alias evidence: `{snapshot["release_tags"]?.ToJsonString() ?? "unknown"}`.");
         sb.AppendLine("Rediscover and approve any reversal separately. Preserve owner enforcement and published releases. Restore broad protection before removing alias restrictions.");
         var wfPerms = snapshot["actions_workflow_permissions"] as JsonObject;
         if (wfPerms is not null)
@@ -230,7 +233,7 @@ internal static class ProtectPlanner
             sb.AppendLine("### GitHub Actions workflow permissions");
             sb.AppendLine();
             sb.AppendLine("```bash");
-            sb.AppendLine($"gh api --method PUT repos/{fullName}/actions/permissions/workflow -f default_workflow_permissions={defaultPerm} -F can_approve_pull_request_reviews={canApprove}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"gh api --method PUT repos/{fullName}/actions/permissions/workflow -f default_workflow_permissions={defaultPerm} -F can_approve_pull_request_reviews={canApprove}");
             sb.AppendLine("```");
             sb.AppendLine();
         }
@@ -246,7 +249,7 @@ internal static class ProtectPlanner
         {
             foreach (var rs in rulesets)
             {
-                sb.AppendLine($"- Ruleset `{ProtectRules.Text(rs["name"])}` (ID `{ProtectRules.Long(rs["id"])}`, target `{ProtectRules.Text(rs["target"])}`): restore via `PUT repos/{fullName}/rulesets/{ProtectRules.Long(rs["id"])}` using the exported ruleset payload.");
+                sb.AppendLine(CultureInfo.InvariantCulture, $"- Ruleset `{ProtectRules.Text(rs["name"])}` (ID `{ProtectRules.Long(rs["id"])}`, target `{ProtectRules.Text(rs["target"])}`): restore via `PUT repos/{fullName}/rulesets/{ProtectRules.Long(rs["id"])}` using the exported ruleset payload.");
             }
         }
 
@@ -264,7 +267,7 @@ internal static class ProtectPlanner
             {
                 var envName = ProtectRules.Text(env["name"]) ?? string.Empty;
                 var encoded = Uri.EscapeDataString(envName);
-                sb.AppendLine($"- Environment `{envName}`: restore full protection payload via `PUT repos/{fullName}/environments/{encoded}` and reconcile custom policies under `repos/{fullName}/environments/{encoded}/deployment-branch-policies`.");
+                sb.AppendLine(CultureInfo.InvariantCulture, $"- Environment `{envName}`: restore full protection payload via `PUT repos/{fullName}/environments/{encoded}` and reconcile custom policies under `repos/{fullName}/environments/{encoded}/deployment-branch-policies`.");
             }
         }
 
@@ -272,7 +275,7 @@ internal static class ProtectPlanner
         {
             var ops = (plan["operations"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
             sb.AppendLine();
-            sb.AppendLine($"## Planned mutations covered by this transaction ({ops.Length})");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"## Planned mutations covered by this transaction ({ops.Length})");
             sb.AppendLine();
             if (ops.Length == 0)
             {
@@ -282,7 +285,7 @@ internal static class ProtectPlanner
             {
                 foreach (var op in ops)
                 {
-                    sb.AppendLine($"- Step {ProtectRules.Int(op["step"])}: `{ProtectRules.Text(op["method"])} {ProtectRules.Text(op["endpoint"])}` — {ProtectRules.Text(op["summary"])}");
+                    sb.AppendLine(CultureInfo.InvariantCulture, $"- Step {ProtectRules.Int(op["step"])}: `{ProtectRules.Text(op["method"])} {ProtectRules.Text(op["endpoint"])}` — {ProtectRules.Text(op["summary"])}");
                 }
             }
         }
@@ -478,7 +481,7 @@ internal static class ProtectPlanner
                 {
                     operations.Add(new JsonObject
                     {
-                        ["step"] = stepNumber++,
+                        ["step"] = stepNumber,
                         ["kind"] = "add_environment_branch_policy",
                         ["resource"] = $"environment '{name}' {pType} ref '{pName}'",
                         ["method"] = "POST",
@@ -504,7 +507,7 @@ internal static class ProtectPlanner
                 {
                     operations.Add(new JsonObject
                     {
-                        ["step"] = stepNumber++,
+                        ["step"] = stepNumber,
                         ["kind"] = "delete_environment_branch_policy",
                         ["resource"] = $"environment '{name}' {pType} ref '{pName}' (ID {policyId})",
                         ["method"] = "DELETE",
@@ -548,7 +551,7 @@ internal static class ProtectPlanner
         return false;
     }
 
-    private static string RenderPreview(JsonObject snapshot, JsonObject assessment, JsonObject plan)
+    private static string RenderPreview(JsonObject assessment, JsonObject plan)
     {
         var fullName = ProtectRules.Text(plan["repository"]) ?? string.Empty;
         var ops = (plan["operations"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
@@ -574,7 +577,7 @@ internal static class ProtectPlanner
             $"- Snapshot key: `{ProtectRules.Text(plan["snapshot_key"])}`",
             $"- Assessment status: {ProtectRules.Text(assessment["status"])}",
             $"- Allow weakening: {ProtectRules.Flag(plan["allow_weaken"])}",
-            $"- Planned mutations: {(ops.Count() > 0 ? ops.Length.ToString() : "None; repository already complies")}",
+            $"- Planned mutations: {(ops.Length > 0 ? ops.Length.ToString(CultureInfo.InvariantCulture) : "None; repository already complies")}",
             $"- Recovery guide: `{ProtectRules.Text(plan["recovery_file"])}`",
             string.Empty,
             "## Planned remote writes",
