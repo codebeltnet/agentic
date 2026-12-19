@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.16.2] - 2026-12-19
 
-This is a patch release that adds undetermined-contributor reporting to release evidence, reads pull requests above GitHub's 250-commit listing limit completely, enables the .NET and Sonar analyzers through a shared `.editorconfig`, moves central package versions forward, and corrects the changelog and release-note rules so verified breaking changes are named with their consequences and migration steps.
+This is a patch release that adds undetermined-contributor reporting to release evidence, reads pull requests above GitHub's 250-commit listing limit completely, enables the .NET and Sonar analyzers through a shared `.editorconfig`, moves central package versions forward, lets generated library repositories inherit the shared SonarCloud scanner defaults, and corrects the changelog and release-note rules so verified breaking changes are named with their consequences and migration steps.
 
 ### Added
 
@@ -21,6 +21,7 @@ This is a patch release that adds undetermined-contributor reporting to release 
 - Changed the `git-remote-release` skill to use the collector's `new_contributors` and `contributor_determinations` when collection is complete, to disclose undetermined contributors beside the release file, and to let an explicit compare URL override the local checkout (`skills/git-remote-release/SKILL.md`),
 - Changed the `git-remote-release` skill to label each verified breaking change with the words "breaking change", state what fails and give the migration, and to omit reassurances that nothing breaks (`skills/git-remote-release/SKILL.md`),
 - Changed the `git-keep-a-changelog` skill so concrete release highlights take the version class from the resolver transition and name verified breaking changes with their consequences and migration steps (`skills/git-keep-a-changelog/SKILL.md`),
+- Changed the `dotnet-new-lib-slnx` verification workflow template to pass the analysis branch and commit through the `branch` and `revision` inputs of `jobs-sonarcloud` v3 instead of overriding its scanner parameters, so generated repositories inherit the shared exclusions, including the one that leaves root-level dot directories out of coverage (`skills/dotnet-new-lib-slnx/assets/shared/.github/workflows/verify.yml`),
 - Changed the build to enable the latest .NET analyzers at the Recommended level, enforce code style during the build, and exclude repository-only projects from SonarQube analysis (`Directory.Build.props`),
 - Changed central package versions to current releases, including YamlDotNet 11.0.1, Codebelt.Extensions.Xunit 13.0.1, Microsoft.NET.Test.Sdk 18.13.0, the xunit.v3 packages 4.0.4, xunit.runner.visualstudio 4.0.2, Microsoft.CodeAnalysis.CSharp 5.13.0, System.Reflection.MetadataLoadContext 11.0.1 and Microsoft.Playwright 1.66.1, with System.Management.Automation moving to 7.6.11 for net10 and 7.7.1 for net11 (`Directory.Packages.props`),
 - Changed the CLI build inputs to include `.editorconfig`, so analyzer setting changes rebuild the CLI and the contributor package scan covers that file (`tooling/Agentic.Tooling/Validation/AgenticCliBuild.cs`),
