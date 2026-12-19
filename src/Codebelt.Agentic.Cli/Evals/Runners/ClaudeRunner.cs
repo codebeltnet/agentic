@@ -638,6 +638,15 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
         return long.TryParse(PackageIntegrity.JsonText(node), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
     }
 
+    internal static async Task SaveTranscriptAsync(string evidenceDirectory, string stdout, string stderr, CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(evidenceDirectory);
+        // Session cleanup removes the other copy, so persist both streams before observing cancellation.
+        await File.WriteAllTextAsync(Path.Combine(evidenceDirectory, "claude-events.jsonl"), stdout, EvalPaths.Utf8NoBom, CancellationToken.None).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(evidenceDirectory, "claude-stderr.txt"), stderr, EvalPaths.Utf8NoBom, CancellationToken.None).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
     private static async Task<JsonObject> ExecuteAsync(ResolvedRunContract run, ResolvedExecutionProfile profile, CancellationToken cancellationToken)
     {
         var preflight = await PreflightAsync(run, profile, execution: true, cancellationToken).ConfigureAwait(false);
@@ -719,11 +728,8 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
 
             var turnsCompleted = turnRecords.Count == turnTexts.Count * 2 && !process.TimedOut && process.ExitCode == 0;
 
-            var evidenceDirectory = Path.Combine(run.RunRoot, "evidence");
-            Directory.CreateDirectory(evidenceDirectory);
             var allStdout = string.Join("\n", stdoutParts.Where(p => !string.IsNullOrEmpty(p))) + "\n";
-            await File.WriteAllTextAsync(Path.Combine(evidenceDirectory, "claude-events.jsonl"), allStdout, EvalPaths.Utf8NoBom, cancellationToken).ConfigureAwait(false);
-            await File.WriteAllTextAsync(Path.Combine(evidenceDirectory, "claude-stderr.txt"), string.Join("\n", stderrParts), EvalPaths.Utf8NoBom, cancellationToken).ConfigureAwait(false);
+            await SaveTranscriptAsync(Path.Combine(run.RunRoot, "evidence"), allStdout, string.Join("\n", stderrParts), cancellationToken).ConfigureAwait(false);
             const string transcriptPath = "evidence/claude-events.jsonl";
             var transcriptArtifact = RunnerContracts.CreateArtifactReference(run, transcriptPath, "run", "application/x-ndjson");
             var artifacts = new List<JsonObject> { transcriptArtifact, RunnerContracts.CreateArtifactReference(run, "evidence/claude-stderr.txt", "run", "text/plain; charset=utf-8") };
