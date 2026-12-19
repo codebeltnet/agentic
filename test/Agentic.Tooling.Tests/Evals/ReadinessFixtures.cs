@@ -31,6 +31,8 @@ internal static class ReadinessFixtures
         contract["evalId"] = evalId;
         contract["skillExposure"] = "entrypoint";
         var probes = (JsonArray)declared["probes"]!.DeepClone();
+        // These tests verify the probe outcomes, not their speed: starting pwsh can exceed the default deadline on a busy CI runner.
+        foreach (var probe in probes.OfType<JsonObject>().Where(probe => probe["timeoutMs"] is null)) probe["timeoutMs"] = 30000;
         var requirements = new JsonObject
         {
             ["executables"] = declared["executables"]!.DeepClone(),
