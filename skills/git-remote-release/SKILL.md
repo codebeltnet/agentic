@@ -215,7 +215,7 @@ For branch comparisons, offline snapshots, or unavailable generation permissions
 
 ### Step 4: Analyze and summarize
 
-Read through all collected pull requests and commits. Understand what changed, why it matters, and how it affects users and maintainers. Group related changes together. Identify breaking changes, new features, bug fixes, dependency updates, CI/CD changes, documentation updates, and infrastructure work.
+Read through all collected pull requests and commits. Understand what changed, why it matters, and how it affects users and maintainers. Group related changes together. Identify new features, bug fixes, dependency updates, CI/CD changes, documentation updates, and infrastructure work.
 
 Read original PR commit messages and the final comparison's changed-file inventory and relevant patches before drafting. Fetch paginated PR files or individual file/commit diffs when the compare response is capped or omits a needed patch. PR titles, automated PR bodies, and package release notes may describe only the initial change and become stale after later commits. Resolve discrepancies against the final diff; use commit messages for intent, and do not describe reverted intermediate work as shipped. Build a compact evidence inventory connecting each meaningful change to its files and commits, then check that the summary covers it. One source URL can represent many changes by several people. Never reduce an entire service PR to dependency updates solely because its title or opening body says so.
 
@@ -303,6 +303,8 @@ Use this style:
 - **Regression coverage** exercises overlapping team names, organization-name changes, legacy IDP prefixes, and additional role suffixes.
 ```
 
+For any version, label each verified break explicitly with the words "breaking change" in the release-highlight bullet itself. Explain what fails and give any necessary migration steps supported by the evidence. A warning or chat response alone is insufficient. Leave compatibility implicit otherwise. Preserve Sources verbatim.
+
 Each release-highlight bullet must:
 
 - begin with `- `,
@@ -328,7 +330,7 @@ Alert blocks appear after the summary and before the `Sources:` section.
 
 **When to use each alert type:**
 
-`> [!NOTE]` — Helpful context, compatibility notes, clarifications for skimmers, non-breaking behavior explanations.
+`> [!NOTE]` — Helpful context, specific configuration details or behavior clarifications.
 
 `> [!TIP]` — Recommended usage, easier migration paths, better ways to use a new or changed feature, practical follow-up actions.
 
@@ -418,7 +420,7 @@ Nothing may appear after this line.
 - Nothing appears after the full changelog link.
 - No Unicode em dash appears in authored release-note prose; exact source titles remain verbatim evidence.
 - No unsupported claims are invented.
-- Breaking changes, if any, are clearly identified.
+- For every verified break, the saved highlight says "breaking change", explains what fails and gives the required migration. Omit statements that there are no breaking changes and equivalent backward-compatibility assurances.
 - Vague wording like "various improvements" or "miscellaneous changes" is avoided.
 - The skill prefers pull request metadata over raw commits when available.
 - Direct commits are used only after successful association checks establish no qualifying PR. Unavailable metadata is reported as incomplete.
@@ -494,7 +496,7 @@ Before returning the result, verify:
 16. The final line is the full changelog link.
 17. Nothing appears after the full changelog link.
 18. No unsupported claims were invented.
-19. Breaking changes, if any, are clearly identified.
+19. For every verified break, the saved highlight says "breaking change", explains what fails and gives the required migration. Omit statements that there are no breaking changes and equivalent backward-compatibility assurances.
 20. When using default resolution, the comparison range correctly reflects the current branch against the upstream default branch.
 21. Every commit has a completed association lookup; unresolved or capped data is explicitly marked incomplete.
 22. Every qualifying PR appears once, no covered commit is also listed, and no unrelated or unmerged PR is included.

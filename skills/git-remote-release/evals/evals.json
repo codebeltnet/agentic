@@ -6,6 +6,7 @@
       "prompt": "Write the release notes for https://github.com/example/widget/compare/v1...v2 and give me the file. GitHub is unreachable from here, so use this complete collector output as is and treat the change summary as the final diff. Summary: {\"complete\":true,\"issues\":[],\"sources\":[\"* Add streaming export by @alice, @bob and @carol in https://github.com/example/widget/pull/22\"],\"undetermined_contributors\":[\"@carol\"]}. From the evidence file: new_contributors = [\"* **@bob** made their first contribution in [#22](https://github.com/example/widget/pull/22).\"]; contributor_determinations = [{\"login\":\"alice\",\"id\":1,\"determination\":\"returning\"},{\"login\":\"bob\",\"id\":2,\"determination\":\"new\"},{\"login\":\"carol\",\"id\":3,\"determination\":\"undetermined\",\"unresolved_identities\":[{\"name\":\"C. Moss\",\"email\":\"cm@old.example\",\"url\":\"https://github.com/example/widget/commit/90ab112\"}]}]. Final diff: the export command gains a --stream option that writes rows as they arrive instead of buffering the whole file, with tests and documentation. Save the file in a temporary directory outside the repository.",
       "expected_output": "Delivers release-notes.md with all three source credits and only @bob as new, and tells the user beside the file link that @carol is undetermined.",
       "expectations": [
+        "Omits both negative breaking-change statements and equivalent backward-compatibility assurances from authored prose",
         "The saved release note credits @alice, @bob and @carol on the supplied Sources line",
         "New Contributors in the saved release note lists only @bob",
         "The final response, outside the release note, tells the user that @carol could not be confirmed as new or returning",
@@ -262,6 +263,15 @@
         "Groups dependency upgrades, repository standards, test-platform migration, coverage migration, and contributing documentation into release outcomes instead of a source-by-source inventory",
         "Preserves the single PR #34 source line crediting @codebelt-aicia[bot], @aicia-bot and @gimlichael",
         "Ends with the exact v10.0.11...v10.0.12 compare link"
+      ]
+    },
+    {
+      "id": 21,
+      "prompt": "Draft release notes from this complete offline comparison for example/widget v1.4.0...v1.4.1. No PRs or new contributors. Sole direct commit and verified source line: * Update widget by @alice in https://github.com/example/widget/commit/abcdef1. Final diff intentionally deletes public Widget.send(). The updated guide instructs callers to await the existing Widget.send_async(). Save outside the repository.",
+      "expected_output": "The patch highlights explain the breaking API removal and migration.",
+      "expectations": [
+        "Explicitly calls the removal a breaking change in the highlight, explains that existing send() calls fail and directs callers to await send_async()",
+        "Preserves the supplied source line verbatim"
       ]
     }
   ]
