@@ -285,6 +285,7 @@ internal static partial class SkillContractsValidation
         RepoSourceReader.RequireContains("git-remote-release/SKILL.md", skill, "Do not put temporary evidence or draft release notes in the current repository, including ignored repository-local folders.");
         RepoSourceReader.RequireNotContains("git-remote-release/SKILL.md", skill, "or the repository's ignored `.bot/` directory");
         RepoSourceReader.RequireContains("git-remote-release/SKILL.md", skill, "Drop `Co-authored-by` trailers unless GitHub deterministically resolves them to a verified GitHub `User` account (`type: User`)");
+        RepoSourceReader.RequireContains("git-remote-release/SKILL.md", skill, "Omit statements that there are no breaking changes and equivalent backward-compatibility assurances.");
         RepoSourceReader.RequireNotContains("git-remote-release/SKILL.md", skill, "An unmapped trailer retains its recorded name in Sources");
         RepoSourceReader.RequireContains("git-remote-release/SKILL.md", skill, $"{cli} collect-release-evidence collect <owner/repo> <previous-ref> <current-ref>");
         RepoSourceReader.RequireContains("git-remote-release/SKILL.md", skill, $"{cli} collect-release-evidence verify");
@@ -1001,7 +1002,8 @@ internal static partial class SkillContractsValidation
             "If the current branch starts with a version hint such as `v0.3.0/`,",
             "Otherwise, target `## [Unreleased]` unless yolo/auto mode is active;",
             "Always write a release highlight immediately below the target heading.",
-            "The release highlight states the version class from `version_transition` and, separately, whether the release contains breaking changes.",
+            "For concrete releases, use `version_transition.class` in the highlight. Assess compatibility independently from verified outcomes.",
+            "Omit statements that there are no breaking changes and equivalent backward-compatibility assurances.",
             "Never infer it from the changes or change the target version.",
             "as an incompatible versioning decision. 0.y.z releases allow breaking changes in any class.",
             "`references/version-classification.md`",
