@@ -401,12 +401,11 @@ internal static class EvalManifestPaths
                     errors.Add($"{record.EvalName}/{record.Configuration} canonical execution_result_sha256 does not match the current manifest execution result.");
                 }
 
-                if (string.Equals(rawStatus, "incompatible", StringComparison.Ordinal) && requireComplete)
+                if (string.Equals(rawStatus, "incompatible", StringComparison.Ordinal)
+                    && requireComplete
+                    && grading.Any(g => g is JsonObject obj && obj["passed"] is not null))
                 {
-                    if (grading.Any(g => g is JsonObject obj && obj["passed"] is not null))
-                    {
-                        errors.Add($"{record.EvalName}/{record.Configuration} has grading for an incompatible execution; diagnostic arms must not contribute grading evidence.");
-                    }
+                    errors.Add($"{record.EvalName}/{record.Configuration} has grading for an incompatible execution; diagnostic arms must not contribute grading evidence.");
                 }
 
                 if (string.Equals(canonicalStatus, rawStatus, StringComparison.Ordinal)

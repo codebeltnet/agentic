@@ -37,6 +37,8 @@ internal static partial class HarnessModelsCommand
 {
     public const string Schema = "codebeltnet/agentic/harness-models/1";
 
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+
     private static readonly string[] SupportedRunnerIds = ["claude", "codex", "opencode"];
 
     private static readonly JsonSerializerOptions OutputJsonOptions = new()
@@ -107,8 +109,8 @@ internal static partial class HarnessModelsCommand
 
         if (runner == "claude" && !string.IsNullOrWhiteSpace(options.RequireModel))
         {
-            var pattern = ReadClaudeSelectorPattern(options.RepositoryRoot);
-            if (!Regex.IsMatch(options.RequireModel, pattern, RegexOptions.CultureInvariant))
+            var pattern = ReadClaudeSelectorPattern();
+            if (!Regex.IsMatch(options.RequireModel, pattern, RegexOptions.CultureInvariant, RegexTimeout))
             {
                 throw new InvalidOperationException(
                     $"Claude Code model '{options.RequireModel}' is not a full Claude model id. Aliases resolve to a moving target and cannot satisfy the exact model lock; choose a full id such as: {string.Join(", ", models.Select(m => m.Id))}");
@@ -259,7 +261,7 @@ internal static partial class HarnessModelsCommand
         }
 
         var referencePath = Path.Combine(EvalPreparationCommand.Resources, "eval-runners", "claude", "reference.json");
-        using var doc = JsonDocument.Parse(File.ReadAllText(referencePath, new UTF8Encoding(false)));
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(referencePath, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false));
         return ParseCatalogJson(doc.RootElement, "claude", "Claude reference profile (Claude Code has no model-free listing command)");
     }
 
@@ -412,12 +414,19 @@ internal static partial class HarnessModelsCommand
         {
             if (Directory.Exists(work))
             {
-                try { Directory.Delete(work, recursive: true); } catch { }
+                try
+                {
+                    Directory.Delete(work, recursive: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Best-effort cleanup of the temporary model-discovery working directory.
+                }
             }
         }
     }
 
-    private static string ReadClaudeSelectorPattern(string repositoryRoot)
+    private static string ReadClaudeSelectorPattern()
     {
         var referencePath = Path.Combine(EvalPreparationCommand.Resources, "eval-runners", "claude", "reference.json");
         using var doc = JsonDocument.Parse(File.ReadAllText(referencePath, new UTF8Encoding(false)));

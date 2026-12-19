@@ -6,6 +6,7 @@ namespace Agentic.Evals;
 internal sealed record RunnerInvocation(string RunPath, string ProfilePath, string? Scenario = null);
 
 /// <summary>A runner command that ends with a specific exit status and diagnostic instead of a JSON document.</summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("SonarAnalyzer.CSharp", "S3871:Exception types should be \"public\"", Justification = "Internal CLI control-flow exception handled within the executable assembly; not part of a public API.")]
 internal sealed class RunnerExitException(int exitCode, string message) : Exception(message)
 {
     public int ExitCode { get; } = exitCode;

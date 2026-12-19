@@ -326,7 +326,7 @@ internal static class EvalGrading
         if (json.GetValueKind() == JsonValueKind.Number)
         {
             if (json.TryGetValue<long>(out value)) return true;
-            if (json.TryGetValue<double>(out var number) && Math.Floor(number) == number && Math.Abs(number) < long.MaxValue)
+            if (json.TryGetValue<double>(out var number) && double.IsInteger(number) && Math.Abs(number) < long.MaxValue)
             {
                 value = (long)number;
                 return true;

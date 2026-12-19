@@ -88,7 +88,7 @@ internal static class SkillEvaluationsCommand
         }
         catch (Exception error)
         {
-            Console.Error.WriteLine(error.Message);
+            await Console.Error.WriteLineAsync(error.Message);
             return error is ArgumentException ? 2 : 1;
         }
         finally { Console.CancelKeyPress -= cancel; }

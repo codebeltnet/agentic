@@ -318,6 +318,7 @@ internal sealed partial class CodexEvalRunner : NativeEvalRunner
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
+            // Non-path or malformed strings fall back to lexical normalization of the original text.
         }
 
         value = value.Replace('\\', '/');
@@ -488,7 +489,9 @@ internal sealed partial class CodexEvalRunner : NativeEvalRunner
         {
             var pathKey = J.Str(ambient["path_key"]);
             var matches = verificationAmbient.Where(e => J.Str(e["path_key"]) == pathKey).ToList();
-            var state = matches.Count == 0 ? "absent" : matches.Any(Enabled) ? "enabled" : "disabled";
+            string state;
+            if (matches.Count == 0) state = "absent";
+            else state = matches.Any(Enabled) ? "enabled" : "disabled";
             ambientState.Add(new JsonObject
             {
                 ["name"] = ambient["name"]?.DeepClone(),
@@ -514,7 +517,9 @@ internal sealed partial class CodexEvalRunner : NativeEvalRunner
         if (verificationAmbient.Any(e => J.Str(e["name"]) == candidate && Enabled(e))) failures.Add("native_candidate_skill_still_enabled");
 
         var candidateMatches = verificationAmbient.Where(e => J.Str(e["name"]) == candidate).ToList();
-        var candidateState = candidateMatches.Count == 0 ? "absent" : candidateMatches.Any(Enabled) ? "enabled" : "disabled";
+        string candidateState;
+        if (candidateMatches.Count == 0) candidateState = "absent";
+        else candidateState = candidateMatches.Any(Enabled) ? "enabled" : "disabled";
 
         bool? promptSuppressed = string.IsNullOrWhiteSpace(promptInputJson) ? null : PromptInputSuppressesNativeSkills(promptInputJson, discoveredAmbient);
         if (promptSuppressed == false) failures.Add("native_skill_catalog_prompt_input_unverified");
@@ -598,11 +603,9 @@ internal sealed partial class CodexEvalRunner : NativeEvalRunner
         {
             if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-        }
-        catch (UnauthorizedAccessException)
-        {
+            // Best-effort cleanup of temporary Codex auth-scope or projection directories.
         }
     }
 
@@ -621,13 +624,14 @@ internal static class J
 {
     public static string Str(JsonNode? node) => PackageIntegrity.JsonText(node);
 
-    public static bool Bool(JsonNode? node, bool fallback) =>
-        node is JsonValue value
-            ? value.TryGetValue<bool>(out var b) ? b
-            : value.TryGetValue<string>(out var s) && bool.TryParse(s, out var parsed) ? parsed
-            : value.TryGetValue<long>(out var n) ? n != 0
-            : fallback
-            : fallback;
+    public static bool Bool(JsonNode? node, bool fallback)
+    {
+        if (node is not JsonValue value) return fallback;
+        if (value.TryGetValue<bool>(out var b)) return b;
+        if (value.TryGetValue<string>(out var s) && bool.TryParse(s, out var parsed)) return parsed;
+        if (value.TryGetValue<long>(out var n)) return n != 0;
+        return fallback;
+    }
 
     /// <summary>The elements of an array, or the node itself as a one-element list, as PowerShell's <c>@(...)</c> would.</summary>
     /// <summary>Deep-cloned elements as a new array.</summary>
@@ -640,11 +644,12 @@ internal static class J
         _ => [node],
     };
 
-    public static long? Long(JsonNode? node) =>
-        node is JsonValue value
-            ? value.TryGetValue<long>(out var n) ? n
-            : value.TryGetValue<double>(out var d) ? (long)d
-            : value.TryGetValue<string>(out var s) && long.TryParse(s, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed) ? parsed
-            : null
-            : null;
+    public static long? Long(JsonNode? node)
+    {
+        if (node is not JsonValue value) return null;
+        if (value.TryGetValue<long>(out var n)) return n;
+        if (value.TryGetValue<double>(out var d)) return (long)d;
+        if (value.TryGetValue<string>(out var s) && long.TryParse(s, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed)) return parsed;
+        return null;
+    }
 }

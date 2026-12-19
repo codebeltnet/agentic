@@ -46,7 +46,7 @@ internal sealed partial class OpenCodeEvalRunner
     {
         var part = evt?["part"];
         var values = new List<string>();
-        string First(JsonNode? source, params string[] names) => names.Select(name => J.Str(source?[name])).FirstOrDefault(v => v.Length > 0) ?? string.Empty;
+        static string First(JsonNode? source, params string[] names) => names.Select(name => J.Str(source?[name])).FirstOrDefault(v => v.Length > 0) ?? string.Empty;
         foreach (var source in new[] { evt, part })
         {
             var provider = First(source, "providerID", "providerId", "provider_id");
@@ -165,7 +165,18 @@ internal sealed partial class OpenCodeEvalRunner
                     tools.Add(part?["tool"] is not null ? J.Str(part["tool"]) : J.Str(evt["tool"]));
                     break;
                 case "error":
-                    failure = evt["message"] is not null ? J.Str(evt["message"]) : part?["message"] is not null ? J.Str(part["message"]) : "OpenCode emitted an error.";
+                    if (evt["message"] is not null)
+                    {
+                        failure = J.Str(evt["message"]);
+                    }
+                    else if (part?["message"] is not null)
+                    {
+                        failure = J.Str(part["message"]);
+                    }
+                    else
+                    {
+                        failure = "OpenCode emitted an error.";
+                    }
                     break;
                 case "session.completed" or "run.completed" or "done":
                     terminal = true;
@@ -370,6 +381,7 @@ internal sealed partial class OpenCodeEvalRunner
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                // Best-effort cleanup of the temporary OpenCode preflight cache file.
             }
         }
     }
@@ -503,7 +515,11 @@ internal sealed partial class OpenCodeEvalRunner
         ["cost"] = usage["cost"] is { } cost ? RunnerContracts.CreateAvailableMetric(cost) : RunnerContracts.CreateUnavailableMetric("opencode_did_not_expose_cost"),
     };
 
-    private static string SandboxEvidence(Execution execution) => !execution.HardFilesystem ? "unavailable" : OperatingSystem.IsLinux() ? "bwrap" : "sandbox-exec";
+    private static string SandboxEvidence(Execution execution)
+    {
+        if (!execution.HardFilesystem) return "unavailable";
+        return OperatingSystem.IsLinux() ? "bwrap" : "sandbox-exec";
+    }
 
     private static async Task<(JsonObject Result, DateTime Finished)> ExecuteSingleAsync(Execution execution, JsonObject descriptor, JsonObject preflight, string preflightSource,
         HomeIsolation home, JsonObject policy, SkillRoots skills, string sessionId, CancellationToken cancellationToken)
@@ -668,6 +684,7 @@ internal sealed partial class OpenCodeEvalRunner
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                // Best-effort canary scan skips locked or unreadable files in the workspace tree.
             }
         }
 
@@ -794,6 +811,20 @@ internal sealed partial class OpenCodeEvalRunner
             foreach (var observed in events.ObservedModels.Where(m => !observedModels.Contains(m))) observedModels.Add(observed);
             foreach (var (name, value) in events.Usage) usage[name] = Add(usage[name], value!);
 
+            string modelSource;
+            if (exportArtifact is not null)
+            {
+                modelSource = "session_export";
+            }
+            else if (events.ObservedModels.Count > 0)
+            {
+                modelSource = "structured_event";
+            }
+            else
+            {
+                modelSource = "cli_argument";
+            }
+
             var nativeTurn = new JsonObject
             {
                 ["turn"] = turnNumber,
@@ -801,7 +832,7 @@ internal sealed partial class OpenCodeEvalRunner
                 ["arguments"] = RunnerContracts.ToStringArray(arguments),
                 ["requested_model"] = model,
                 ["observed_models"] = RunnerContracts.ToStringArray(events.ObservedModels),
-                ["model_source"] = exportArtifact is not null ? "session_export" : events.ObservedModels.Count > 0 ? "structured_event" : "cli_argument",
+                ["model_source"] = modelSource,
                 ["session_ids_observed"] = RunnerContracts.ToStringArray(events.SessionIds),
                 ["session_id"] = observedSession,
                 ["target_session_id"] = targetSessionId,
@@ -877,7 +908,7 @@ internal sealed partial class OpenCodeEvalRunner
 
         var firstStarted = firstProcess?.StartedUtc ?? started;
         var finished = lastProcess?.FinishedUtc ?? DateTime.UtcNow;
-        string Combined(List<string> parts)
+        static string Combined(List<string> parts)
         {
             var text = string.Concat(parts);
             return text.Length > 0 && !text.EndsWith('\n') ? text + Environment.NewLine : text;
@@ -1002,9 +1033,13 @@ internal sealed partial class OpenCodeEvalRunner
             warnings.Add("Hard filesystem confinement was unavailable; the completed arm is reported as pragmatic isolation.");
         }
 
-        var failure = failures.Count == 0 ? null : RunnerContracts.CreateExecutionFailure(
-            string.IsNullOrWhiteSpace(failureCode) ? "native_interaction_incompatible" : failureCode,
-            string.IsNullOrWhiteSpace(failureMessage) ? "OpenCode scripted interaction failed closed." : failureMessage);
+        JsonObject? failure = null;
+        if (failures.Count > 0)
+        {
+            var resolvedFailureCode = string.IsNullOrWhiteSpace(failureCode) ? "native_interaction_incompatible" : failureCode;
+            var resolvedFailureMessage = string.IsNullOrWhiteSpace(failureMessage) ? "OpenCode scripted interaction failed closed." : failureMessage;
+            failure = RunnerContracts.CreateExecutionFailure(resolvedFailureCode, resolvedFailureMessage);
+        }
         var completed = status == "completed";
         var result = RunnerContracts.CreateExecutionResult(descriptor, logical.Profile, logical.Run, status, completed ? finalText : null, completed ? null : "native_interaction_incompatible",
             firstStarted, finished, duration, completed ? 0 : null, failure, capturedSessionId, GetCapabilityMap(logical.Run, execution.HardFilesystem, continuation), mechanisms,

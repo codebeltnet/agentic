@@ -130,7 +130,12 @@ internal sealed partial class CodexEvalRunner
             }
 
             environment ??= RunnerEnvironment.CreateRunnerEnvironment(run, additional: new Dictionary<string, string> { ["CODEX_HOME"] = authHome.Path });
-            var appProgress = progress is null ? null : progress with { Phase = string.IsNullOrWhiteSpace(progress.Phase) ? "codex-app-server" : progress.Phase };
+            RunnerModelProgressContext? appProgress = null;
+            if (progress is not null)
+            {
+                var phase = string.IsNullOrWhiteSpace(progress.Phase) ? "codex-app-server" : progress.Phase;
+                appProgress = progress with { Phase = phase };
+            }
             channel = new AppServerChannel(command, appServerArguments, run.WorkingDirectoryPath, environment, probe: false, appProgress, cancellationToken);
             startedUtc = channel.Started;
             channel.Deadline = readinessOnly ? channel.Started.AddSeconds(timeoutSeconds) : channel.Started.AddSeconds(85);
@@ -262,7 +267,7 @@ internal sealed partial class CodexEvalRunner
                             Normalize(new JsonObject { ["type"] = "thread.started", ["thread_id"] = parameters?["thread"]?["id"]?.DeepClone() });
                             break;
                         case "model/rerouted":
-                            channel.OnModelRerouted!(message);
+                            channel.OnModelRerouted(message);
                             break;
                         case "item/completed":
                         {
@@ -413,7 +418,7 @@ internal sealed partial class CodexEvalRunner
                 if (closed.CleanupError is not null)
                 {
                     result.ProcessCleanupError = $"Codex app-server process cleanup failed: {closed.CleanupError}";
-                    Console.Error.WriteLine(result.ProcessCleanupError);
+                    await Console.Error.WriteLineAsync(result.ProcessCleanupError).ConfigureAwait(false);
                 }
 
                 channel.Dispose();
@@ -431,10 +436,22 @@ internal sealed partial class CodexEvalRunner
             result.StartedUtc = startedUtc;
             result.FinishedUtc = DateTime.UtcNow;
             result.DurationSeconds = Math.Round((result.FinishedUtc - startedUtc).TotalSeconds, 3);
-            result.ExitCode = result.TimedOut ? null
-                : turnCompleted && result.TransportFailure is null ? 0
-                : actualExitCode is { } code && code != 0 ? code
-                : 1;
+            if (result.TimedOut)
+            {
+                result.ExitCode = null;
+            }
+            else if (turnCompleted && result.TransportFailure is null)
+            {
+                result.ExitCode = 0;
+            }
+            else if (actualExitCode is { } code && code != 0)
+            {
+                result.ExitCode = code;
+            }
+            else
+            {
+                result.ExitCode = 1;
+            }
             if (result.TurnStartRequests.Count > 0)
             {
                 result.PromptInputSha256 = EvalPaths.Sha256Hex(Utf8NoBom.GetBytes(J.Str(result.TurnStartRequests[0]["params"]?["input"]?[0]?["text"])));

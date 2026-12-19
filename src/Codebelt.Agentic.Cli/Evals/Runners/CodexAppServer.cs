@@ -106,6 +106,7 @@ internal sealed partial class CodexEvalRunner
             }
             catch (InvalidOperationException)
             {
+                // Process may have exited before its PID could be observed.
             }
 
             _writer = _process.StandardInput;
@@ -166,7 +167,7 @@ internal sealed partial class CodexEvalRunner
             {
                 var remaining = Deadline - DateTime.UtcNow;
                 if (remaining <= TimeSpan.Zero) throw CreateTimeout();
-                var wait = _progress is null ? remaining : remaining < slice ? remaining : slice;
+                var wait = _progress is null || remaining < slice ? remaining : slice;
                 if (wait < TimeSpan.FromMilliseconds(1)) wait = TimeSpan.FromMilliseconds(1);
                 if (await Task.WhenAny(readTask, Task.Delay(wait, _cancellationToken)).ConfigureAwait(false) == readTask) break;
                 _cancellationToken.ThrowIfCancellationRequested();
@@ -243,11 +244,9 @@ internal sealed partial class CodexEvalRunner
             {
                 _writer?.Close();
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException)
             {
-            }
-            catch (ObjectDisposedException)
-            {
+                // Stdin pipe may already be closed or broken when the app-server exits early.
             }
 
             if (ProcessStarted)
@@ -271,7 +270,7 @@ internal sealed partial class CodexEvalRunner
                 // Drain only within the shared finite cleanup grace.
                 try
                 {
-                    stderr = _stderrTask.Wait(5000) ? _stderrTask.Result : stderrGraceMessage;
+                    stderr = _stderrTask.Wait(5000, CancellationToken.None) ? _stderrTask.Result : stderrGraceMessage;
                 }
                 catch (AggregateException ex)
                 {
@@ -610,7 +609,7 @@ internal sealed partial class CodexEvalRunner
             throw new InvalidOperationException($"Refusing to remove Codex projection outside the temporary directory: '{root}'.");
         }
 
-        for (var attempt = 0; ; attempt++)
+        for (var attempt = 0; attempt < 4; attempt++)
         {
             try
             {
@@ -634,6 +633,8 @@ internal sealed partial class CodexEvalRunner
                 return $"Codex projection cleanup failed after four attempts. Retained '{root}'. Check for open handles or access restrictions before removing it. {ex.Message}";
             }
         }
+
+        return null;
     }
 
     private const string ProjectionPrefix = "agentic-codex-projection-";

@@ -208,7 +208,7 @@ internal sealed class FixtureRunner : NativeEvalRunner
 
         var eventsPath = Path.Combine(run.RunRoot, "evidence", "fixture-events.jsonl");
         Directory.CreateDirectory(Path.GetDirectoryName(eventsPath)!);
-        File.WriteAllText(eventsPath, string.Join("\n", CreateTransportEvents(turns, sessionId, finished)) + "\n", EvalPaths.Utf8NoBom);
+        await File.WriteAllTextAsync(eventsPath, string.Join("\n", CreateTransportEvents(turns, sessionId, finished)) + "\n", EvalPaths.Utf8NoBom, cancellationToken).ConfigureAwait(false);
         var eventsArtifact = RunnerContracts.CreateArtifactReference(run, "evidence/fixture-events.jsonl", "run", "application/x-ndjson; charset=utf-8");
 
         var evidence = new JsonObject

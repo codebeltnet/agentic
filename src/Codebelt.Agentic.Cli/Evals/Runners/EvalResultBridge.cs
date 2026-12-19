@@ -454,9 +454,15 @@ internal static partial class EvalResultBridge
 
     private static JsonNode? CapabilityBoolean(JsonNode? node)
     {
-        var text = node is JsonValue value && value.GetValueKind() is JsonValueKind.True or JsonValueKind.False
-            ? (value.GetValue<bool>() ? "true" : "false")
-            : Text(node);
+        string text;
+        if (node is JsonValue value && value.GetValueKind() is JsonValueKind.True or JsonValueKind.False)
+        {
+            text = value.GetValue<bool>() ? "true" : "false";
+        }
+        else
+        {
+            text = Text(node);
+        }
         return text switch
         {
             "supported" or "verified" or "true" => JsonValue.Create(true),
