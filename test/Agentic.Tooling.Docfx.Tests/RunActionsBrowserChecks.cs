@@ -332,18 +332,37 @@ internal static partial class RunActionsBrowserChecks
     {
         var action = example.Actions[index];
         var block = await example.Sample.BoundingBoxAsync().ConfigureAwait(false);
+        // Capture the one-second feedback in the browser. Under load it can reset between two locator calls.
+        var measure = example.ClipboardCheckmark is null ? "() => null" : CheckmarkAppearance;
+        await action.Button.EvaluateAsync($$"""
+            button => {
+              delete window.copyFeedback;
+              const observer = new MutationObserver(async () => {
+                const check = button.querySelector('.bi-check-lg');
+                if (!check) return;
+                observer.disconnect();
+                const { width, height } = check.getBoundingClientRect();
+                const visible = width > 0 && height > 0 && getComputedStyle(check).visibility === 'visible';
+                const icons = button.querySelectorAll('svg').length;
+                const appearance = await ({{measure}})(check);
+                window.copyFeedback = { visible, icons, appearance };
+              });
+              observer.observe(button, { childList: true, subtree: true });
+            }
+            """).ConfigureAwait(false);
         await example.Page.RunAndWaitForResponseAsync(() => activate(action.Button), response => response.Url == action.Asset && response.Ok).ConfigureAwait(false);
         await example.Status.Filter(new() { HasText = action.Label + " script copied." }).WaitForAsync().ConfigureAwait(false);
-        var check = action.Button.Locator(".bi-check-lg");
-        await check.WaitForAsync().ConfigureAwait(false);
+        await example.Page.WaitForFunctionAsync("() => !!window.copyFeedback").ConfigureAwait(false);
+        var feedback = await example.Page.EvaluateAsync<JsonElement>("() => window.copyFeedback").ConfigureAwait(false);
+        Assert.True(feedback.GetProperty("visible").GetBoolean());
+        Assert.Equal(0, feedback.GetProperty("icons").GetInt32());
         if (example.ClipboardCheckmark is not null)
         {
-            var appearance = await check.EvaluateAsync<string>(CheckmarkAppearance).ConfigureAwait(false);
+            var appearance = feedback.GetProperty("appearance").GetString();
             Assert.Equal(example.ClipboardCheckmark, appearance);
             log(action.Label + " checkmark matches DocFX clipboard: " + appearance);
         }
 
-        Assert.Equal(0, await action.Button.Locator("svg").CountAsync());
         await CheckClipboardAsync(example.Page, action.Script).ConfigureAwait(false);
         AssertSameBox(block, await example.Sample.BoundingBoxAsync(), "Copy feedback must not move or resize the code block.");
         await action.Button.Locator("svg").WaitForAsync().ConfigureAwait(false);

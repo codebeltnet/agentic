@@ -38,6 +38,8 @@ internal static class SegregateAssetsProgram
     internal const string CuemonPackageId = "Cuemon.AspNetCore.Razor.TagHelpers";
     internal const string NuGetServiceIndex = "https://api.nuget.org/v3/index.json";
 
+    internal static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+
     internal static readonly JsonSerializerOptions JsonOut = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -54,7 +56,7 @@ internal static class SegregateAssetsProgram
         }
         catch (ArgumentException ex)
         {
-            Console.Error.WriteLine($"{ToolName}: {ex.Message}");
+            await Console.Error.WriteLineAsync($"{ToolName}: {ex.Message}");
             Options.PrintUsage(Console.Error);
             return (int)ExitCode.InvalidArguments;
         }
@@ -95,7 +97,7 @@ internal static class SegregateAssetsProgram
         catch (ArgumentException ex)
         {
             reporter?.Failed(ex.Message, new { succeeded = false, summary = ex.Message });
-            Console.Error.WriteLine($"{ToolName}: {ex.Message}");
+            await Console.Error.WriteLineAsync($"{ToolName}: {ex.Message}");
             return (int)ExitCode.InvalidArguments;
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
@@ -226,10 +228,19 @@ internal sealed class Options
     }
 
     /// <summary>The checked <c>--progress-file</c>: never the project, nor an existing file in the repository or publish output.</summary>
-    public string? ProgressTarget() => arguments?.ProgressTarget(
-        new ProgressGuardPath("--project", Project is null ? null : Path.IsPathRooted(Project) ? Project : Path.Combine(RepoRoot, Project)),
-        new ProgressGuardPath("--repo-root", RepoRoot, ProgressGuard.ExistingFiles),
-        new ProgressGuardPath("--publish-dir", PublishDir, ProgressGuard.ExistingFiles));
+    public string? ProgressTarget()
+    {
+        string? projectPath = null;
+        if (Project is not null)
+        {
+            projectPath = Path.IsPathRooted(Project) ? Project : Path.Combine(RepoRoot, Project);
+        }
+
+        return arguments?.ProgressTarget(
+            new ProgressGuardPath("--project", projectPath),
+            new ProgressGuardPath("--repo-root", RepoRoot, ProgressGuard.ExistingFiles),
+            new ProgressGuardPath("--publish-dir", PublishDir, ProgressGuard.ExistingFiles));
+    }
 
     public static void PrintUsage(TextWriter w)
     {
@@ -392,7 +403,7 @@ internal sealed record InspectionResult(
     AssetAbstractionInspection AssetAbstractions,
     string Recommendation)
 {
-    public bool Ok => true;
+    public bool Ok { get; } = true;
 }
 
 internal sealed record ResolvedNuGetPackage(
@@ -401,6 +412,7 @@ internal sealed record ResolvedNuGetPackage(
     string Policy,
     string Source);
 
+[System.Diagnostics.CodeAnalysis.SuppressMessage("SonarAnalyzer.CSharp", "S3871:Exception types should be \"public\"", Justification = "Internal CLI domain exception handled within the executable assembly; not part of a public API.")]
 internal sealed class NuGetResolutionException(string message, Exception? innerException = null)
     : Exception(message, innerException);
 
@@ -434,8 +446,7 @@ internal static class NuGetVersionResolver
             using var serviceIndex = await GetJsonAsync(client, resolvedServiceIndex, cancellationToken);
             var packageBaseAddress = FindPackageBaseAddress(serviceIndex.RootElement);
             var packageIndexUri = new Uri(
-                packageBaseAddress.ToString().TrimEnd('/') + "/" +
-                Uri.EscapeDataString(packageId.ToLowerInvariant()) + "/index.json");
+                $"{packageBaseAddress.ToString().TrimEnd('/')}/{Uri.EscapeDataString(packageId.ToLowerInvariant())}/index.json");
 
             using var packageIndex = await GetJsonAsync(client, packageIndexUri, cancellationToken);
             var version = SelectLatestStable(packageId, packageIndex.RootElement);
@@ -559,7 +570,7 @@ internal static class NuGetVersionResolver
 
 internal static class ProjectScanner
 {
-    private static readonly Regex SdkAttr = new("<Project[^>]*\\bSdk\\s*=\\s*\"(?<sdk>[^\"]+)\"", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex SdkAttr = new("<Project[^>]*\\bSdk\\s*=\\s*\"(?<sdk>[^\"]+)\"", RegexOptions.IgnoreCase | RegexOptions.Compiled, SegregateAssetsProgram.RegexTimeout);
 
     public static string? ReadSdk(string csprojText)
     {
@@ -675,7 +686,7 @@ internal static class StaticWebAssetRiskDetector
                 Add("RAZOR_CLASS_LIBRARY_ASSETS", $"Referenced project '{ProjectScanner.Rel(repoRoot, refProj)}' contributes wwwroot static web assets (published under _content/).");
         }
 
-        if (Regex.IsMatch(csproj, "<StaticWebAssetsEnabled>\\s*false\\s*</StaticWebAssetsEnabled>", RegexOptions.IgnoreCase))
+        if (Regex.IsMatch(csproj, "<StaticWebAssetsEnabled>\\s*false\\s*</StaticWebAssetsEnabled>", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout))
             Add("STATIC_WEB_ASSETS_CONFIGURATION", "Static Web Assets configuration requires explicit generated-asset review before segregation.");
 
         if (HasFrontendBuildPipeline(dir))
@@ -689,7 +700,7 @@ internal static class StaticWebAssetRiskDetector
         var packageJson = Path.Combine(dir, "package.json");
         if (!File.Exists(packageJson)) return false;
         var text = SafeRead(packageJson);
-        var hasBuildScript = Regex.IsMatch(text, "\"scripts\"\\s*:\\s*\\{[^}]*\"(build|bundle|dist)\"", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        var hasBuildScript = Regex.IsMatch(text, "\"scripts\"\\s*:\\s*\\{[^}]*\"(build|bundle|dist)\"", RegexOptions.IgnoreCase | RegexOptions.Singleline, SegregateAssetsProgram.RegexTimeout);
         var hasBundler = Regex.IsMatch(text, "webpack|vite|rollup|esbuild|parcel|gulp|@angular|react-scripts", RegexOptions.IgnoreCase);
         return hasBuildScript || hasBundler;
     }
@@ -698,7 +709,7 @@ internal static class StaticWebAssetRiskDetector
     {
         var dir = Path.GetDirectoryName(projectPath)!;
         var refs = new List<string>();
-        foreach (Match m in Regex.Matches(csprojText, "<ProjectReference[^>]*Include\\s*=\\s*\"(?<inc>[^\"]+)\"", RegexOptions.IgnoreCase))
+        foreach (Match m in Regex.Matches(csprojText, "<ProjectReference[^>]*Include\\s*=\\s*\"(?<inc>[^\"]+)\"", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout))
         {
             var inc = m.Groups["inc"].Value.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
             var full = Path.GetFullPath(Path.Combine(dir, inc));
@@ -788,7 +799,7 @@ internal static class AssetImageCiDetector
             .ToList();
         var buildsContainerImages = workflows.Any(text =>
             text.Contains("docker/build-push-action", StringComparison.OrdinalIgnoreCase) ||
-            Regex.IsMatch(text, "\\bdocker\\s+build\\b", RegexOptions.IgnoreCase));
+            Regex.IsMatch(text, "\\bdocker\\s+build\\b", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout));
         var buildsAssetImage = workflows.Any(text =>
             text.Contains(SegregateAssetsProgram.DerivedDockerfileName, StringComparison.OrdinalIgnoreCase));
         if (!buildsContainerImages || buildsAssetImage) return Array.Empty<RiskSignal>();
@@ -820,13 +831,13 @@ internal static class AssetAbstractionDetector
             .Any(p => ContainsCuemonPackageReference(SafeRead(p)) ||
                       EnumerateAncestorBuildFiles(Path.GetDirectoryName(p)!, repoRoot)
                           .Any(f => ContainsCuemonPackageReference(SafeRead(f))));
-        var namespaceUsing = Regex.IsMatch(all, @"\busing\s+(?:global\s+)?Cuemon\.AspNetCore\.Razor\.TagHelpers\b", RegexOptions.IgnoreCase);
+        var namespaceUsing = Regex.IsMatch(all, @"\busing\s+(?:global\s+)?Cuemon\.AspNetCore\.Razor\.TagHelpers\b", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout);
         var appOptions = Regex.IsMatch(all, @"\bAppTagHelperOptions\b", RegexOptions.IgnoreCase);
         var cdnOptions = Regex.IsMatch(all, @"\bCdnTagHelperOptions\b", RegexOptions.IgnoreCase);
         var viewImportsRegistration = files
             .Where(f => string.Equals(Path.GetFileName(f), "_ViewImports.cshtml", StringComparison.OrdinalIgnoreCase))
             .Select(SafeRead)
-            .Any(t => Regex.IsMatch(t, @"@(?:addTagHelper|using)\b[^\r\n]*Cuemon\.AspNetCore\.Razor\.TagHelpers", RegexOptions.IgnoreCase));
+            .Any(t => Regex.IsMatch(t, @"@(?:addTagHelper|using)\b[^\r\n]*Cuemon\.AspNetCore\.Razor\.TagHelpers", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout));
 
         var cuemon = new CuemonDetection(
             packageReference,
@@ -841,21 +852,21 @@ internal static class AssetAbstractionDetector
             Regex.IsMatch(markup, @"<cdn-link\b", RegexOptions.IgnoreCase),
             Regex.IsMatch(markup, @"<cdn-script\b", RegexOptions.IgnoreCase),
             Regex.IsMatch(markup, @"<cdn-img\b", RegexOptions.IgnoreCase),
-            Regex.IsMatch(markup, @"\b(?:app|cdn)-(?:href|src)\s*=", RegexOptions.IgnoreCase),
+            Regex.IsMatch(markup, @"\b(?:app|cdn)-(?:href|src)\s*=", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout),
             Regex.IsMatch(markup, @"\basp-append-version\b", RegexOptions.IgnoreCase),
-            Regex.IsMatch(all, @"\b(?:ICacheBusting|Add(?:Assembly|Dynamic)?CacheBusting)\b", RegexOptions.IgnoreCase));
+            Regex.IsMatch(all, @"\b(?:ICacheBusting|Add(?:Assembly|Dynamic)?CacheBusting)\b", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout));
 
         var custom = new CustomAssetDetection(
-            Regex.IsMatch(all, @"\b(?:AppAssetOptions|SegregatedAssetsOptions|AssetOptions|AssetsOptions)\b|\b(?:class|record)\s+\w*(?:Asset|Assets)Options\b", RegexOptions.IgnoreCase),
-            Regex.IsMatch(all, @"\b(?:AppAssets|AssetOptions|Assets|\w*(?:Asset|Assets|Options))\s*(?:\.\s*Value)?\s*\.\s*Get(?:Asset)?Url\s*\(", RegexOptions.IgnoreCase),
-            Regex.IsMatch(code, @"\b(?:Configure|Add(?:Singleton|Scoped|Transient)|TryAdd(?:Singleton|Scoped|Transient))\s*<\s*[^>]*(?:AppAsset|SegregatedAssets|Asset)Options\b", RegexOptions.IgnoreCase),
-            Regex.IsMatch(markup, @"@inject\s+[^\r\n]*(?:AppAssets|AppAssetOptions|AssetOptions|Assets)\b", RegexOptions.IgnoreCase));
+            Regex.IsMatch(all, @"\b(?:AppAssetOptions|SegregatedAssetsOptions|AssetOptions|AssetsOptions)\b|\b(?:class|record)\s+\w*(?:Asset|Assets)Options\b", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout),
+            Regex.IsMatch(all, @"\b(?:AppAssets|AssetOptions|Assets|\w*(?:Asset|Assets|Options))\s*(?:\.\s*Value)?\s*\.\s*Get(?:Asset)?Url\s*\(", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout),
+            Regex.IsMatch(code, @"\b(?:Configure|Add(?:Singleton|Scoped|Transient)|TryAdd(?:Singleton|Scoped|Transient))\s*<\s*[^>]*(?:AppAsset|SegregatedAssets|Asset)Options\b", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout),
+            Regex.IsMatch(markup, @"@inject\s+[^\r\n]*(?:AppAssets|AppAssetOptions|AssetOptions|Assets)\b", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout));
 
         return new AssetAbstractionInspection(cuemon, custom);
     }
 
     private static bool ContainsCuemonPackageReference(string text) =>
-        Regex.IsMatch(text, $@"<PackageReference\b[^>]*\b(?:Include|Update)\s*=\s*['""]{Regex.Escape(SegregateAssetsProgram.CuemonPackageId)}['""]", RegexOptions.IgnoreCase);
+        Regex.IsMatch(text, $@"<PackageReference\b[^>]*\b(?:Include|Update)\s*=\s*['""]{Regex.Escape(SegregateAssetsProgram.CuemonPackageId)}['""]", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout);
 
     private static IEnumerable<string> EnumerateAncestorBuildFiles(string directory, string repoRoot)
     {
@@ -918,8 +929,9 @@ internal static class IdempotencyDetector
         var publishExclusion = Regex.IsMatch(
             csproj,
             "<Content\\b[^>]*Update\\s*=\\s*\"wwwroot[\\\\/][*][*][^\"]*\"[^>]*CopyToPublishDirectory\\s*=\\s*\"Never\"",
-            RegexOptions.IgnoreCase)
-            || Regex.IsMatch(csproj, "CopyToPublishDirectory\\s*=\\s*\"Never\"[^>]*Update\\s*=\\s*\"wwwroot", RegexOptions.IgnoreCase);
+            RegexOptions.IgnoreCase,
+            SegregateAssetsProgram.RegexTimeout)
+            || Regex.IsMatch(csproj, "CopyToPublishDirectory\\s*=\\s*\"Never\"[^>]*Update\\s*=\\s*\"wwwroot", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout);
 
         var projectLaunchSettings = Path.Combine(dir, "Properties", "launchSettings.json");
         var composeLaunchSettings = Path.Combine(repoRoot, "launchSettings.json");
@@ -935,7 +947,7 @@ internal static class IdempotencyDetector
 
         var derivedDockerfile = EnumerateDockerfiles(repoRoot)
             .Select(SafeRead)
-            .Any(t => Regex.IsMatch(t, "^\\s*FROM\\s+codebeltnet/web-cdn-origin", RegexOptions.IgnoreCase | RegexOptions.Multiline));
+            .Any(t => Regex.IsMatch(t, "^\\s*FROM\\s+codebeltnet/web-cdn-origin", RegexOptions.IgnoreCase | RegexOptions.Multiline, SegregateAssetsProgram.RegexTimeout));
 
         var cuemonAppOptions = (abstractions ?? AssetAbstractionDetector.Detect(projectPath, repoRoot)).Cuemon.OptionsDetected;
 
@@ -967,18 +979,6 @@ internal static class IdempotencyDetector
                 name.EndsWith(".Dockerfile", StringComparison.OrdinalIgnoreCase))
                 yield return f;
         }
-    }
-
-    private static List<string> SafeFiles(string dir, string pattern)
-    {
-        try
-        {
-            var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
-            return Directory.EnumerateFiles(dir, pattern, options)
-                .Where(f => { var n = f.Replace('\\', '/'); return !n.Contains("/bin/") && !n.Contains("/obj/"); })
-                .ToList();
-        }
-        catch { return new List<string>(); }
     }
 
     private static string SafeRead(string file)
@@ -1104,10 +1104,10 @@ internal static class LaunchProfileValidator
             }
             var envBlob = string.Join("\n", envValues.Select(p => $"{p.Key}={p.Value}"));
 
-            var hasExplicitHttpLocalOrigin = Regex.IsMatch(envBlob, "http://localhost:\\d+", RegexOptions.IgnoreCase);
+            var hasExplicitHttpLocalOrigin = Regex.IsMatch(envBlob, "http://localhost:\\d+", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout);
             var hasHostOnlyLocalOrigin = envValues.Any(p =>
                 p.Key.EndsWith("__BaseUrl", StringComparison.OrdinalIgnoreCase) &&
-                Regex.IsMatch(p.Value, "^localhost:\\d+/?$", RegexOptions.IgnoreCase));
+                Regex.IsMatch(p.Value, "^localhost:\\d+/?$", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout));
             var hasHttpScheme = envValues.Any(p =>
                 p.Key.EndsWith("__Scheme", StringComparison.OrdinalIgnoreCase) &&
                 p.Value.Equals("Http", StringComparison.OrdinalIgnoreCase));
@@ -1133,7 +1133,7 @@ internal static class UnsafeOriginDetector
     {
         if (string.IsNullOrEmpty(text)) return false;
         if (Regex.IsMatch(text, "https://localhost", RegexOptions.IgnoreCase)) return true;
-        var schemeless = Regex.Replace(text, "https?://", "", RegexOptions.IgnoreCase);
+        var schemeless = Regex.Replace(text, "https?://", "\u0001", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout);
         return Regex.IsMatch(schemeless, "//localhost", RegexOptions.IgnoreCase);
     }
 }
@@ -1219,7 +1219,8 @@ internal static class ComposeFileSelector
         Regex.IsMatch(
             composeText.Replace('\\', '/'),
             $"(?<![A-Za-z0-9_.-]){Regex.Escape(relativeDirectory)}(?![A-Za-z0-9_.-])",
-            RegexOptions.IgnoreCase);
+            RegexOptions.IgnoreCase,
+            SegregateAssetsProgram.RegexTimeout);
 
     private static string RelativeDirectory(string repoRoot, string directory)
     {
@@ -1253,7 +1254,7 @@ internal static class ComposeValidator
         if (!usesOrigin) findings.Add($"Compose does not reference {SegregateAssetsProgram.OriginImage} or {SegregateAssetsProgram.DerivedDockerfileName}.");
 
         var readOnlyMount = Regex.IsMatch(composeText, ":/cdnroot:ro\\b", RegexOptions.IgnoreCase) ||
-                            Regex.IsMatch(composeText, "target:\\s*/cdnroot[\\s\\S]{0,120}read_only:\\s*true", RegexOptions.IgnoreCase);
+                            Regex.IsMatch(composeText, "target:\\s*/cdnroot[\\s\\S]{0,120}read_only:\\s*true", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout);
         var hasAssetContent = usesDerivedAssetImage || readOnlyMount;
         if (!hasAssetContent) findings.Add($"Compose should build {SegregateAssetsProgram.DerivedDockerfileName} or mount content into /cdnroot read-only.");
 
@@ -1264,29 +1265,30 @@ internal static class ComposeValidator
         var hasVisualStudioProjectOptOut = assetService is not null && Regex.IsMatch(
             assetService,
             "(?m)^\\s+com\\.microsoft\\.visual-studio\\.project-name:\\s*(?:\"\"|'')\\s*$",
-            RegexOptions.IgnoreCase);
+            RegexOptions.IgnoreCase,
+            SegregateAssetsProgram.RegexTimeout);
         if (!hasVisualStudioProjectOptOut)
             findings.Add("The asset service must set com.microsoft.visual-studio.project-name: \"\" so Visual Studio does not inject the web project's debugger bootstrap into it.");
 
-        var hasExplicitHttpLocalOrigin = Regex.IsMatch(composeText, "http://localhost:\\d+", RegexOptions.IgnoreCase);
-        var hasHostOnlyLocalOrigin = Regex.IsMatch(composeText, "__BaseUrl\\s*:\\s*[\\\"']?localhost:\\d+/?[\\\"']?", RegexOptions.IgnoreCase);
-        var hasHttpScheme = Regex.IsMatch(composeText, "__Scheme\\s*:\\s*[\\\"']?Http[\\\"']?", RegexOptions.IgnoreCase);
+        var hasExplicitHttpLocalOrigin = Regex.IsMatch(composeText, "http://localhost:\\d+", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout);
+        var hasHostOnlyLocalOrigin = Regex.IsMatch(composeText, "__BaseUrl\\s*:\\s*[\\\"']?localhost:\\d+/?[\\\"']?", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout);
+        var hasHttpScheme = Regex.IsMatch(composeText, "__Scheme\\s*:\\s*[\\\"']?Http[\\\"']?", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout);
         var hasHttpLocalOrigin = hasExplicitHttpLocalOrigin || (hasHostOnlyLocalOrigin && hasHttpScheme);
         if (!hasHttpLocalOrigin) findings.Add("Compose should configure App asset URLs for an HTTP localhost origin.");
 
         var hasUnsafeProtocol = UnsafeOriginDetector.Detect(composeText);
         if (hasUnsafeProtocol) findings.Add("Compose uses a protocol-relative or HTTPS localhost asset origin that is unsafe for the HTTP-only local origin.");
 
-        var readOnlyRootFs = Regex.IsMatch(composeText, "read_only:\\s*true", RegexOptions.IgnoreCase);
+        var readOnlyRootFs = Regex.IsMatch(composeText, "read_only:\\s*true", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout);
         if (!readOnlyRootFs) findings.Add("Prefer a read-only root filesystem (read_only: true) where practical.");
 
-        var nonPrivileged = !Regex.IsMatch(composeText, "privileged:\\s*true", RegexOptions.IgnoreCase);
+        var nonPrivileged = !Regex.IsMatch(composeText, "privileged:\\s*true", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout);
         if (!nonPrivileged) findings.Add("Do not run the origin in privileged mode.");
 
         var noDockerSocket = !composeText.Contains("docker.sock", StringComparison.OrdinalIgnoreCase);
         if (!noDockerSocket) findings.Add("Do not mount the Docker socket into the origin container.");
 
-        var noObsoleteVersionKey = !Regex.IsMatch(composeText, "(?m)^version:\\s*[\\\"']?\\d", RegexOptions.IgnoreCase);
+        var noObsoleteVersionKey = !Regex.IsMatch(composeText, "(?m)^version:\\s*[\\\"']?\\d", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout);
         if (!noObsoleteVersionKey) findings.Add("Remove the obsolete top-level Compose 'version:' key; current Docker Compose ignores it and warns about it.");
 
         return new Result(usesOrigin, hasAssetContent, usesLocalDevelopmentImage, hasVisualStudioProjectOptOut, hasHttpLocalOrigin, hasUnsafeProtocol, readOnlyRootFs, nonPrivileged, noDockerSocket, noObsoleteVersionKey, findings);
@@ -1303,12 +1305,12 @@ internal static class ComposeValidator
         {
             if (!insideServices)
             {
-                insideServices = Regex.IsMatch(line, "^services:\\s*$", RegexOptions.IgnoreCase);
+                insideServices = Regex.IsMatch(line, "^services:\\s*$", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout);
                 continue;
             }
 
             if (line.Length > 0 && !char.IsWhiteSpace(line[0])) break;
-            if (Regex.IsMatch(line, "^  [A-Za-z0-9_.-]+:\\s*$"))
+            if (Regex.IsMatch(line, "^  [A-Za-z0-9_.-]+:\\s*$", RegexOptions.None, SegregateAssetsProgram.RegexTimeout))
             {
                 if (current is not null) services.Add(current.ToString());
                 current = new StringBuilder().AppendLine(line);
@@ -1400,7 +1402,8 @@ internal static class ArtifactFirstValidator
         var artifactsReachable = !dockerIgnoreExists || !Regex.IsMatch(
             SafeRead(dockerIgnorePath),
             "(?m)^\\s*(\\*\\*[\\\\/])?artifacts([\\\\/][^\\r\\n]*)?\\s*$",
-            RegexOptions.IgnoreCase);
+            RegexOptions.IgnoreCase,
+            SegregateAssetsProgram.RegexTimeout);
         if (!artifactsReachable)
             findings.Add(".dockerignore excludes artifacts/, but Dockerfile and LocalDevelopment.Dockerfile copy artifacts/publish/ from the build context.");
 
@@ -1413,12 +1416,12 @@ internal static class ArtifactFirstValidator
             .Select(SafeRead)
             .Any(text => text.Contains("$(LocalPublishDirectory)", StringComparison.OrdinalIgnoreCase) &&
                          text.Contains("<Target", StringComparison.OrdinalIgnoreCase) &&
-                         Regex.IsMatch(text, "'\\$\\(CI\\)'\\s*!=\\s*'true'", RegexOptions.IgnoreCase) &&
-                         Regex.IsMatch(text, "'\\$\\(DesignTimeBuild\\)'\\s*!=\\s*'true'", RegexOptions.IgnoreCase));
+                         Regex.IsMatch(text, "'\\$\\(CI\\)'\\s*!=\\s*'true'", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout) &&
+                         Regex.IsMatch(text, "'\\$\\(DesignTimeBuild\\)'\\s*!=\\s*'true'", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout));
         if (!hasGuardedPublishTarget)
             findings.Add("No MSBuild target publishes to $(LocalPublishDirectory) behind non-CI and non-design-time guards. See assets/LocalPublishTarget.targets.");
 
-        var ciPublishesArtifact = !applicationImageInPlay || CiPublishesArtifact(repoRoot);
+        var ciPublishesArtifact = !applicationImageInPlay || HasCiArtifactPublisher(repoRoot);
         if (!ciPublishesArtifact)
             findings.Add("No GitHub Actions workflow publishes the application to artifacts/publish. An artifact-first Dockerfile has no producer in a clean hosted checkout. Extend an existing workflow with assets/ci-artifact-jobs.yml, or create one from assets/ci-pipeline.yml when the repository has none.");
 
@@ -1441,22 +1444,22 @@ internal static class ArtifactFirstValidator
     {
         if (string.IsNullOrWhiteSpace(text)) yield break;
 
-        if (Regex.IsMatch(text, "(?im)^\\s*FROM\\s+\\S*dotnet/sdk"))
+        if (Regex.IsMatch(text, "(?im)^\\s*FROM\\s+\\S*dotnet/sdk", RegexOptions.None, SegregateAssetsProgram.RegexTimeout))
             yield return $"{name} declares a .NET SDK stage. Application Dockerfiles in this topology package artifacts/publish/ and never compile source.";
 
-        if (Regex.IsMatch(text, "(?im)^\\s*RUN\\b.*\\bdotnet\\s+(restore|build|publish)\\b"))
+        if (Regex.IsMatch(text, "(?im)^\\s*RUN\\b.*\\bdotnet\\s+(restore|build|publish)\\b", RegexOptions.None, SegregateAssetsProgram.RegexTimeout))
             yield return $"{name} runs dotnet restore/build/publish. The artifact is produced by the guarded local target or CI, not inside the image.";
 
-        if (Regex.IsMatch(text, "(?im)^\\s*RUN\\b.*\\b(adduser|addgroup|useradd|groupadd)\\b"))
+        if (Regex.IsMatch(text, "(?im)^\\s*RUN\\b.*\\b(adduser|addgroup|useradd|groupadd)\\b", RegexOptions.None, SegregateAssetsProgram.RegexTimeout))
             yield return $"{name} creates a runtime user with RUN. The dhi.io base images already run as UID 65532, and the shell-less production base cannot execute RUN.";
 
-        if (Regex.IsMatch(text, "(?im)^\\s*FROM\\s+mcr\\.microsoft\\.com/dotnet/(aspnetcore|runtime)"))
+        if (Regex.IsMatch(text, "(?im)^\\s*FROM\\s+mcr\\.microsoft\\.com/dotnet/(aspnetcore|runtime)", RegexOptions.None, SegregateAssetsProgram.RegexTimeout))
             yield return $"{name} uses an mcr.microsoft.com runtime. This topology targets the shell-less dhi.io/aspnetcore Alpine runtime and its matching -dev variant.";
 
-        if (Regex.IsMatch(text, "(?im)^\\s*USER\\s+root\\b"))
+        if (Regex.IsMatch(text, "(?im)^\\s*USER\\s+root\\b", RegexOptions.None, SegregateAssetsProgram.RegexTimeout))
             yield return $"{name} escalates to root. Keep the non-root 65532 runtime user.";
 
-        if (!Regex.IsMatch(text, "(?im)^\\s*COPY\\b.*artifacts/publish/"))
+        if (!Regex.IsMatch(text, "(?im)^\\s*COPY\\b.*artifacts/publish/", RegexOptions.None, SegregateAssetsProgram.RegexTimeout))
             yield return $"{name} does not copy artifacts/publish/. Package the already-published artifact instead of rebuilding it.";
     }
 
@@ -1497,13 +1500,13 @@ internal static class ArtifactFirstValidator
 
     // GitHub Actions is the assumed and only supported delivery surface for these skills, so a
     // missing producer for the artifact-first image is a failure rather than a portability question.
-    private static bool CiPublishesArtifact(string repoRoot)
+    private static bool HasCiArtifactPublisher(string repoRoot)
     {
         var workflowRoot = Path.Combine(repoRoot, ".github", "workflows");
         return Directory.Exists(workflowRoot) &&
             Directory.EnumerateFiles(workflowRoot, "*.y*ml", SearchOption.TopDirectoryOnly)
                 .Select(SafeRead)
-                .Any(text => Regex.IsMatch(text, "dotnet\\s+publish[^\\r\\n]*artifacts[\\\\/]publish", RegexOptions.IgnoreCase));
+                .Any(text => Regex.IsMatch(text, "dotnet\\s+publish[^\\r\\n]*artifacts[\\\\/]publish", RegexOptions.IgnoreCase, SegregateAssetsProgram.RegexTimeout));
     }
 
     private static IEnumerable<string> EnumerateBuildFiles(string repoRoot, string projectDir)
@@ -1755,7 +1758,7 @@ internal static class Commands
                 var projectLaunchSettings = Path.Combine(Path.GetDirectoryName(projectPath)!, "Properties", "launchSettings.json");
                 var launchSettings = File.Exists(rootLaunchSettings) ? rootLaunchSettings : projectLaunchSettings;
                 if (File.Exists(launchSettings))
-                    launch = LaunchProfileValidator.Validate(File.ReadAllText(launchSettings), segregatedProfileName);
+                    launch = LaunchProfileValidator.Validate(await File.ReadAllTextAsync(launchSettings, cancellationToken), segregatedProfileName);
 
                 var selection = ComposeFileSelector.Select(
                     options.RepoRoot,
@@ -1764,7 +1767,7 @@ internal static class Commands
                 composeFile = selection.ComposeFile;
                 if (composeFile is not null)
                 {
-                    var composeText = File.ReadAllText(composeFile);
+                    var composeText = await File.ReadAllTextAsync(composeFile, cancellationToken);
                     compose = ComposeValidator.Validate(composeText);
                     artifactFirst = ArtifactFirstValidator.Validate(options.RepoRoot, projectPath, composeText);
                 }
@@ -1810,7 +1813,7 @@ internal static class Commands
                 composeSelection,
                 artifactFirst,
             };
-            SegregateAssetsProgram.Emit(options, payload, () => RenderVerify(selected, publishDir!, leak, sourceReproducible, assetImageValidatedInCi, launch, compose, composeFile, composeSelection, artifactFirst, ok));
+            SegregateAssetsProgram.Emit(options, payload, () => RenderVerify(selected, publishDir, leak, sourceReproducible, assetImageValidatedInCi, launch, compose, composeFile, composeSelection, artifactFirst, ok));
             return ok ? (int)ExitCode.Success : (int)ExitCode.VerificationFailed;
         }
         finally
@@ -1847,7 +1850,7 @@ internal static class Commands
         ResolvedNuGetPackage? resolvedCuemonPackage = null)
     {
         var e = inspection.ExistingSegregation;
-        string StatusFor(bool present) => present ? "already-present" : "create";
+        static string StatusFor(bool present) => present ? "already-present" : "create";
         var projectPath = inspection.SelectedProject is null
             ? null
             : Path.GetFullPath(Path.Combine(inspection.RepoRoot, inspection.SelectedProject));
@@ -1882,20 +1885,28 @@ internal static class Commands
                 };
         }
 
-        var abstractionStatus = inspection.AssetAbstractions.CompetingAbstractions
-            ? "migrate-and-remove"
-            : inspection.AssetAbstractions.CuemonPresent
-                ? "reuse-cuemon"
-                : inspection.AssetAbstractions.Custom.Present
-                    ? "reuse-existing"
-                    : "introduce-only-if-needed";
-        var abstractionDetail = inspection.AssetAbstractions.CompetingAbstractions
-            ? "Cuemon App/CDN TagHelpers and a custom asset abstraction coexist. Migrate each Razor reference by ownership to app-link/app-script/app-img or cdn-link/cdn-script/cdn-img, remove redundant injections and registrations, and delete the custom abstraction only after no consumers remain. Configure AppTagHelperOptions.BaseUrlMode as TagHelperBaseUrlMode.Automatic and keep CdnTagHelperOptions explicitly Configured."
-            : inspection.AssetAbstractions.CuemonPresent
-                ? "Reuse the referenced Cuemon App/CDN TagHelpers, AppTagHelperOptions, and CdnTagHelperOptions. Use the current public custom-element syntax and BaseUrlMode API; do not invent an attribute or GetUrl abstraction."
-                : inspection.AssetAbstractions.Custom.Present
-                    ? "Reuse the existing non-Cuemon asset abstraction. Do not add Cuemon solely for this migration."
-                    : "No suitable asset abstraction detected. Introduce only the smallest app-owned configuration mechanism required by the existing application.";
+        string abstractionStatus;
+        string abstractionDetail;
+        if (inspection.AssetAbstractions.CompetingAbstractions)
+        {
+            abstractionStatus = "migrate-and-remove";
+            abstractionDetail = "Cuemon App/CDN TagHelpers and a custom asset abstraction coexist. Migrate each Razor reference by ownership to app-link/app-script/app-img or cdn-link/cdn-script/cdn-img, remove redundant injections and registrations, and delete the custom abstraction only after no consumers remain. Configure AppTagHelperOptions.BaseUrlMode as TagHelperBaseUrlMode.Automatic and keep CdnTagHelperOptions explicitly Configured.";
+        }
+        else if (inspection.AssetAbstractions.CuemonPresent)
+        {
+            abstractionStatus = "reuse-cuemon";
+            abstractionDetail = "Reuse the referenced Cuemon App/CDN TagHelpers, AppTagHelperOptions, and CdnTagHelperOptions. Use the current public custom-element syntax and BaseUrlMode API; do not invent an attribute or GetUrl abstraction.";
+        }
+        else if (inspection.AssetAbstractions.Custom.Present)
+        {
+            abstractionStatus = "reuse-existing";
+            abstractionDetail = "Reuse the existing non-Cuemon asset abstraction. Do not add Cuemon solely for this migration.";
+        }
+        else
+        {
+            abstractionStatus = "introduce-only-if-needed";
+            abstractionDetail = "No suitable asset abstraction detected. Introduce only the smallest app-owned configuration mechanism required by the existing application.";
+        }
 
         var plan = new List<object>();
         if (resolvedCuemonPackage is not null)
@@ -1933,34 +1944,34 @@ internal static class Commands
     private static string RenderInspection(InspectionResult r)
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"Inspection: {r.RepoRoot}");
-        sb.AppendLine($"Classification: {r.Classification}");
-        sb.AppendLine($"Selected project: {r.SelectedProject ?? "(none)"}");
-        sb.AppendLine($"Cuemon present: {r.CuemonPresent}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Inspection: {r.RepoRoot}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Classification: {r.Classification}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Selected project: {r.SelectedProject ?? "(none)"}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Cuemon present: {r.CuemonPresent}");
         var cuemon = r.AssetAbstractions.Cuemon;
-        sb.AppendLine($"Cuemon evidence: available={cuemon.Available} package={cuemon.PackageReference} project={cuemon.ProjectReference} using={cuemon.NamespaceUsing} app-options={cuemon.AppOptions} cdn-options={cuemon.CdnOptions} view-imports={cuemon.ViewImportsRegistration}");
-        sb.AppendLine($"Cuemon markup: app-link={cuemon.AppLinkMarkup} app-script={cuemon.AppScriptMarkup} app-img={cuemon.AppImageMarkup} cdn-link={cuemon.CdnLinkMarkup} cdn-script={cuemon.CdnScriptMarkup} cdn-img={cuemon.CdnImageMarkup}");
-        sb.AppendLine($"Custom asset abstraction: present={r.AssetAbstractions.Custom.Present} competing={r.AssetAbstractions.CompetingAbstractions} legacy-attribute-syntax={cuemon.LegacyAttributeSyntax} asp-append-version={cuemon.MicrosoftAppendVersion} ICacheBusting={cuemon.CuemonCacheBusting}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Cuemon evidence: available={cuemon.Available} package={cuemon.PackageReference} project={cuemon.ProjectReference} using={cuemon.NamespaceUsing} app-options={cuemon.AppOptions} cdn-options={cuemon.CdnOptions} view-imports={cuemon.ViewImportsRegistration}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Cuemon markup: app-link={cuemon.AppLinkMarkup} app-script={cuemon.AppScriptMarkup} app-img={cuemon.AppImageMarkup} cdn-link={cuemon.CdnLinkMarkup} cdn-script={cuemon.CdnScriptMarkup} cdn-img={cuemon.CdnImageMarkup}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Custom asset abstraction: present={r.AssetAbstractions.Custom.Present} competing={r.AssetAbstractions.CompetingAbstractions} legacy-attribute-syntax={cuemon.LegacyAttributeSyntax} asp-append-version={cuemon.MicrosoftAppendVersion} ICacheBusting={cuemon.CuemonCacheBusting}");
         sb.AppendLine();
-        sb.AppendLine($"Web projects ({r.WebProjects.Count}):");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Web projects ({r.WebProjects.Count}):");
         foreach (var p in r.WebProjects)
-            sb.AppendLine($"  - {p.RelativePath} [sdk={p.Sdk}] wwwroot={p.HasWwwroot}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"  - {p.RelativePath} [sdk={p.Sdk}] wwwroot={p.HasWwwroot}");
         if (r.RiskSignals.Count > 0)
         {
             sb.AppendLine();
             sb.AppendLine("Risk signals (do NOT blindly exclude or package):");
-            foreach (var s in r.RiskSignals) sb.AppendLine($"  ! {s.Code}: {s.Detail}");
+            foreach (var s in r.RiskSignals) sb.AppendLine(CultureInfo.InvariantCulture, $"  ! {s.Code}: {s.Detail}");
         }
         var e = r.ExistingSegregation;
         sb.AppendLine();
         sb.AppendLine("Existing segregation:");
-        sb.AppendLine($"  publish-exclusion={e.PublishExclusion} launch-profile={e.SegregatedLaunchProfile} compose={e.ComposeService} dockerfile={e.DerivedDockerfile} cuemon={e.CuemonAppOptions}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"  publish-exclusion={e.PublishExclusion} launch-profile={e.SegregatedLaunchProfile} compose={e.ComposeService} dockerfile={e.DerivedDockerfile} cuemon={e.CuemonAppOptions}");
         if (cuemon.Evidence.Count > 0)
-            sb.AppendLine($"  Cuemon signals: {string.Join(", ", cuemon.Evidence)}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"  Cuemon signals: {string.Join(", ", cuemon.Evidence)}");
         if (r.AssetAbstractions.Custom.Evidence.Count > 0)
-            sb.AppendLine($"  custom signals: {string.Join(", ", r.AssetAbstractions.Custom.Evidence)}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"  custom signals: {string.Join(", ", r.AssetAbstractions.Custom.Evidence)}");
         sb.AppendLine();
-        sb.AppendLine($"Recommendation: {r.Recommendation}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Recommendation: {r.Recommendation}");
         return sb.ToString().TrimEnd();
     }
 
@@ -1971,10 +1982,10 @@ internal static class Commands
         ResolvedNuGetPackage? resolvedCuemonPackage)
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"Plan for {r.SelectedProject ?? "(unresolved)"} [{r.Classification}]");
-        sb.AppendLine($"App origin port: {o.AppPort}" + (o.CdnEquivalent ? $"  CDN origin port: {o.CdnPort}" : "  (no CDN equivalent)"));
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Plan for {r.SelectedProject ?? "(unresolved)"} [{r.Classification}]");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"App origin port: {o.AppPort}{(o.CdnEquivalent ? $"  CDN origin port: {o.CdnPort}" : "  (no CDN equivalent)")}");
         if (resolvedCuemonPackage is not null)
-            sb.AppendLine($"NuGet: {resolvedCuemonPackage.PackageId} {resolvedCuemonPackage.Version} ({resolvedCuemonPackage.Policy})");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"NuGet: {resolvedCuemonPackage.PackageId} {resolvedCuemonPackage.Version} ({resolvedCuemonPackage.Policy})");
         sb.AppendLine();
         foreach (var d in decisions)
         {
@@ -1983,7 +1994,7 @@ internal static class Commands
             var step = doc.RootElement.GetProperty("step").GetString();
             var status = doc.RootElement.GetProperty("status").GetString();
             var detail = doc.RootElement.GetProperty("detail").GetString();
-            sb.AppendLine($"  [{status}] {step}: {detail}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"  [{status}] {step}: {detail}");
         }
         return sb.ToString().TrimEnd();
     }
@@ -1993,12 +2004,12 @@ internal static class Commands
         ArtifactFirstValidator.Result? artifactFirst, bool ok)
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"Verify: {project}");
-        sb.AppendLine($"Publish inspected: {publishDir}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Verify: {project}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Publish inspected: {publishDir}");
         sb.AppendLine(leak.Passed
             ? "PASS  application-owned wwwroot is ABSENT from the publish artifact."
             : "FAIL  application-owned wwwroot LEAKED into the publish artifact:");
-        foreach (var f in leak.LeakedAppAssets) sb.AppendLine($"    leaked: {f}");
+        foreach (var f in leak.LeakedAppAssets) sb.AppendLine(CultureInfo.InvariantCulture, $"    leaked: {f}");
         sb.AppendLine(sourceReproducible
             ? "PASS  asset-image source is reproducible from Git-tracked input."
             : "FAIL  asset-image source is ignored or wholly untracked; a clean checkout cannot reproduce it.");
@@ -2006,29 +2017,29 @@ internal static class Commands
             ? "PASS  repository CI does not omit Assets.Dockerfile from its container-image build surface."
             : "FAIL  repository CI builds container images but does not build or validate Assets.Dockerfile.");
         if (leak.PreservedSharedAssets.Count > 0)
-            sb.AppendLine($"  preserved shared/framework assets: {leak.PreservedSharedAssets.Count} (e.g. {leak.PreservedSharedAssets[0]})");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"  preserved shared/framework assets: {leak.PreservedSharedAssets.Count} (e.g. {leak.PreservedSharedAssets[0]})");
         if (launch is not null)
         {
             sb.AppendLine();
-            sb.AppendLine($"Local launch profile: exists={launch.ProfileExists} dockerCompose={launch.IsDockerCompose} http={launch.IsHttp} httpLocalOrigin={launch.HasHttpLocalOrigin} unsafeProtocol={launch.HasUnsafeProtocol}");
-            foreach (var f in launch.Findings) sb.AppendLine($"    - {f}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Local launch profile: exists={launch.ProfileExists} dockerCompose={launch.IsDockerCompose} http={launch.IsHttp} httpLocalOrigin={launch.HasHttpLocalOrigin} unsafeProtocol={launch.HasUnsafeProtocol}");
+            foreach (var f in launch.Findings) sb.AppendLine(CultureInfo.InvariantCulture, $"    - {f}");
         }
         if (composeSelection is not null)
         {
             sb.AppendLine();
-            sb.AppendLine($"Local origin compose: none for this project.");
-            sb.AppendLine($"    - {composeSelection}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Local origin compose: none for this project.");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"    - {composeSelection}");
         }
         if (compose is not null)
         {
-            if (composeFile is not null) sb.AppendLine($"Local origin compose file: {composeFile}");
-            sb.AppendLine($"Local origin compose: originImage={compose.UsesOriginImage} assetContent={compose.HasAssetContent} localDevelopmentImage={compose.UsesLocalDevelopmentImage} vsProjectOptOut={compose.HasVisualStudioProjectOptOut} httpLocalOrigin={compose.HasHttpLocalOrigin} unsafeProtocol={compose.HasUnsafeProtocol} roRootFs={compose.ReadOnlyRootFs} nonPrivileged={compose.NonPrivileged} noDockerSocket={compose.NoDockerSocket} noVersionKey={compose.NoObsoleteVersionKey}");
-            foreach (var f in compose.Findings) sb.AppendLine($"    - {f}");
+            if (composeFile is not null) sb.AppendLine(CultureInfo.InvariantCulture, $"Local origin compose file: {composeFile}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Local origin compose: originImage={compose.UsesOriginImage} assetContent={compose.HasAssetContent} localDevelopmentImage={compose.UsesLocalDevelopmentImage} vsProjectOptOut={compose.HasVisualStudioProjectOptOut} httpLocalOrigin={compose.HasHttpLocalOrigin} unsafeProtocol={compose.HasUnsafeProtocol} roRootFs={compose.ReadOnlyRootFs} nonPrivileged={compose.NonPrivileged} noDockerSocket={compose.NoDockerSocket} noVersionKey={compose.NoObsoleteVersionKey}");
+            foreach (var f in compose.Findings) sb.AppendLine(CultureInfo.InvariantCulture, $"    - {f}");
         }
         if (artifactFirst is not null)
         {
-            sb.AppendLine($"Artifact-first topology: colocated={artifactFirst.DockerfilesColocated} noRootDockerfile={artifactFirst.NoRootDockerfile} noSourceCompilation={artifactFirst.NoSourceCompilation} dockerIgnore={artifactFirst.HasDockerIgnore} artifactsReachable={artifactFirst.ArtifactsReachable} localPublishDirectory={artifactFirst.HasLocalPublishDirectory} guardedPublishTarget={artifactFirst.HasGuardedPublishTarget} ciPublishesArtifact={artifactFirst.CiPublishesArtifact} vsComposeComplete={artifactFirst.VisualStudioComposeComplete}");
-            foreach (var f in artifactFirst.Findings) sb.AppendLine($"    - {f}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Artifact-first topology: colocated={artifactFirst.DockerfilesColocated} noRootDockerfile={artifactFirst.NoRootDockerfile} noSourceCompilation={artifactFirst.NoSourceCompilation} dockerIgnore={artifactFirst.HasDockerIgnore} artifactsReachable={artifactFirst.ArtifactsReachable} localPublishDirectory={artifactFirst.HasLocalPublishDirectory} guardedPublishTarget={artifactFirst.HasGuardedPublishTarget} ciPublishesArtifact={artifactFirst.CiPublishesArtifact} vsComposeComplete={artifactFirst.VisualStudioComposeComplete}");
+            foreach (var f in artifactFirst.Findings) sb.AppendLine(CultureInfo.InvariantCulture, $"    - {f}");
         }
         sb.AppendLine();
         sb.AppendLine(ok ? "RESULT: PASS" : "RESULT: FAIL");
@@ -2105,7 +2116,7 @@ internal static class SelfTest
         }
         else
         {
-            foreach (var f in _failures) Console.Error.WriteLine($"FAIL: {f}");
+            foreach (var f in _failures) await Console.Error.WriteLineAsync($"FAIL: {f}");
             Console.WriteLine($"{SegregateAssetsProgram.ToolName} self-test: {_passed}/{total} passed.");
         }
         return _failures.Count == 0 ? (int)ExitCode.Success : (int)ExitCode.SelfTestFailed;
@@ -2120,8 +2131,10 @@ internal static class SelfTest
 
     private static async Task TestNuGetVersionResolverSelectsLatestStable(string root)
     {
+#pragma warning disable S1075 // Synthetic test-only URIs intercepted by StaticJsonHandler; no network I/O occurs.
         var serviceIndexUri = new Uri("https://unit.test/v3/index.json");
         var packageIndexUri = "https://unit.test/v3-flatcontainer/cuemon.aspnetcore.razor.taghelpers/index.json";
+#pragma warning restore S1075
         using var client = new HttpClient(new StaticJsonHandler(new Dictionary<string, string>
         {
             [serviceIndexUri.AbsoluteUri] = """
@@ -2156,7 +2169,7 @@ internal static class SelfTest
 
         var dir = NewProject(root, "nuget-plan", webApp: true, wwwroot: true,
             extraCsproj: $"<ItemGroup><PackageReference Include=\"{SegregateAssetsProgram.CuemonPackageId}\" /></ItemGroup>");
-        File.WriteAllText(Path.Combine(dir, "Directory.Packages.props"), $"""
+        await File.WriteAllTextAsync(Path.Combine(dir, "Directory.Packages.props"), $"""
         <Project>
           <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
           <ItemGroup><PackageVersion Include="{SegregateAssetsProgram.CuemonPackageId}" Version="6.1.0" /></ItemGroup>
@@ -2278,8 +2291,8 @@ internal static class SelfTest
     {
         var appDir = NewProject(root, "rcl-app", webApp: true, wwwroot: true);
         var libDir = NewProject(root, "rcl-lib", webApp: false, wwwroot: true, sdk: "Microsoft.NET.Sdk.Razor");
-        var appCsproj = Directory.GetFiles(appDir, "*.csproj").First();
-        var libCsproj = Directory.GetFiles(libDir, "*.csproj").First();
+        var appCsproj = Directory.GetFiles(appDir, "*.csproj")[0];
+        var libCsproj = Directory.GetFiles(libDir, "*.csproj")[0];
         var rel = Path.GetRelativePath(appDir, libCsproj);
         File.WriteAllText(appCsproj, $"""
         <Project Sdk="Microsoft.NET.Sdk.Web">
@@ -2295,7 +2308,7 @@ internal static class SelfTest
     {
         var dir = NewProject(root, "scopedcss", webApp: true, wwwroot: true);
         File.WriteAllText(Path.Combine(dir, "Index.cshtml.css"), "h1{color:red}");
-        var csproj = Directory.GetFiles(dir, "*.csproj").First();
+        var csproj = Directory.GetFiles(dir, "*.csproj")[0];
         var risks = StaticWebAssetRiskDetector.Detect(csproj, root);
         Assert("scoped-css: SCOPED_CSS detected", risks.Any(s => s.Code == "SCOPED_CSS"));
     }
@@ -2305,7 +2318,7 @@ internal static class SelfTest
         var dir = NewProject(root, "frontend", webApp: true, wwwroot: true);
         File.WriteAllText(Path.Combine(dir, "package.json"),
             "{ \"scripts\": { \"build\": \"vite build\" }, \"devDependencies\": { \"vite\": \"^5.0.0\" } }");
-        var csproj = Directory.GetFiles(dir, "*.csproj").First();
+        var csproj = Directory.GetFiles(dir, "*.csproj")[0];
         var risks = StaticWebAssetRiskDetector.Detect(csproj, root);
         Assert("frontend: FRONTEND_BUILD_PIPELINE detected", risks.Any(s => s.Code == "FRONTEND_BUILD_PIPELINE"));
     }
@@ -2345,7 +2358,7 @@ internal static class SelfTest
     private static void TestIdempotencyDetection(string root)
     {
         var dir = NewProject(root, "idem", webApp: true, wwwroot: true);
-        var csproj = Directory.GetFiles(dir, "*.csproj").First();
+        var csproj = Directory.GetFiles(dir, "*.csproj")[0];
         File.WriteAllText(csproj, """
         <Project Sdk="Microsoft.NET.Sdk.Web">
           <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
@@ -2371,7 +2384,7 @@ internal static class SelfTest
     private static void TestAlreadySegregatedClassification(string root)
     {
         var dir = NewProject(root, "done", webApp: true, wwwroot: true);
-        var csproj = Directory.GetFiles(dir, "*.csproj").First();
+        var csproj = Directory.GetFiles(dir, "*.csproj")[0];
         File.WriteAllText(csproj, """
         <Project Sdk="Microsoft.NET.Sdk.Web">
           <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
@@ -2387,7 +2400,7 @@ internal static class SelfTest
     private static void TestAlreadySegregatedRiskIsRisky(string root)
     {
         var dir = NewProject(root, "done-risky", webApp: true, wwwroot: true);
-        var csproj = Directory.GetFiles(dir, "*.csproj").First();
+        var csproj = Directory.GetFiles(dir, "*.csproj")[0];
         File.WriteAllText(csproj, """
         <Project Sdk="Microsoft.NET.Sdk.Web">
           <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
@@ -2733,6 +2746,9 @@ internal static class SelfTest
 
     private static void TestComposeFileSelectorAcceptsUnambiguousLayouts(string root)
     {
+        string[] nestedProjects = ["src/Web/Web.csproj"];
+        string[] flatProjects = ["Web.csproj"];
+        string[] opaqueProjects = ["app/Web.csproj"];
         // Single project nested under src/: the canonical template names its directory.
         var nested = Path.Combine(root, "compose-single-nested");
         var web = Path.Combine(nested, "src", "Web");
@@ -2741,7 +2757,7 @@ internal static class SelfTest
         File.WriteAllText(Path.Combine(nested, SegregateAssetsProgram.ComposeFileName),
             "services:\n  web-app:\n    build:\n      dockerfile: src/Web/LocalDevelopment.Dockerfile\n  app-assets:\n    build:\n      context: ./src/Web\n      dockerfile: Assets.Dockerfile\n");
         Assert("compose-select: nested single project resolves",
-            ComposeFileSelector.Select(nested, Path.Combine(web, "Web.csproj"), new[] { "src/Web/Web.csproj" }).ComposeFile is not null);
+            ComposeFileSelector.Select(nested, Path.Combine(web, "Web.csproj"), nestedProjects).ComposeFile is not null);
 
         // Project at the repository root: Compose paths are root-relative, so there is nothing to
         // correlate against and the sole candidate is still correct.
@@ -2751,7 +2767,7 @@ internal static class SelfTest
         File.WriteAllText(Path.Combine(flat, SegregateAssetsProgram.ComposeFileName),
             "services:\n  app-assets:\n    build:\n      dockerfile: Assets.Dockerfile\n");
         Assert("compose-select: root-level project resolves",
-            ComposeFileSelector.Select(flat, Path.Combine(flat, "Web.csproj"), new[] { "Web.csproj" }).ComposeFile is not null);
+            ComposeFileSelector.Select(flat, Path.Combine(flat, "Web.csproj"), flatProjects).ComposeFile is not null);
 
         // Regression: a root-level project must not adopt an asset-origin Compose file that lives in
         // another subtree just because nothing else in the repository competes with it.
@@ -2761,9 +2777,9 @@ internal static class SelfTest
         File.WriteAllText(Path.Combine(offRoot, "docs", SegregateAssetsProgram.ComposeFileName),
             "services:\n  docs-assets:\n    build:\n      dockerfile: Assets.Dockerfile\n");
         Assert("compose-select: root project does not adopt a docs/ topology",
-            ComposeFileSelector.Select(offRoot, Path.Combine(offRoot, "Web.csproj"), new[] { "Web.csproj" }).ComposeFile is null);
+            ComposeFileSelector.Select(offRoot, Path.Combine(offRoot, "Web.csproj"), flatProjects).ComposeFile is null);
         Assert("compose-select: off-root topology is reported, not silently absent",
-            ComposeFileSelector.Select(offRoot, Path.Combine(offRoot, "Web.csproj"), new[] { "Web.csproj" }).BelongsToAnotherProject);
+            ComposeFileSelector.Select(offRoot, Path.Combine(offRoot, "Web.csproj"), flatProjects).BelongsToAnotherProject);
 
         // The same guard applies to a nested project: a lone candidate outside the sanctioned
         // locations is not its topology either.
@@ -2775,7 +2791,7 @@ internal static class SelfTest
         File.WriteAllText(Path.Combine(offRootNested, "samples", "compose.yml"),
             "services:\n  sample-assets:\n    image: codebeltnet/web-cdn-origin:2.0.0\n");
         Assert("compose-select: nested project does not adopt a samples/ topology",
-            ComposeFileSelector.Select(offRootNested, Path.Combine(nestedWeb, "Web.csproj"), new[] { "src/Web/Web.csproj" }).ComposeFile is null);
+            ComposeFileSelector.Select(offRootNested, Path.Combine(nestedWeb, "Web.csproj"), nestedProjects).ComposeFile is null);
 
         // A Compose file in the project's own directory is correlated even when the project is the
         // repository root and no path segment can identify it.
@@ -2786,7 +2802,7 @@ internal static class SelfTest
             "services:\n  app-assets:\n    build:\n      dockerfile: Assets.Dockerfile\n");
         File.WriteAllText(Path.Combine(ownDirectory, SegregateAssetsProgram.ComposeFileName),
             "services:\n  app-assets:\n    build:\n      dockerfile: Assets.Dockerfile\n");
-        var preferred = ComposeFileSelector.Select(ownDirectory, Path.Combine(ownDirectory, "Web.csproj"), new[] { "Web.csproj" });
+        var preferred = ComposeFileSelector.Select(ownDirectory, Path.Combine(ownDirectory, "Web.csproj"), flatProjects);
         Assert("compose-select: canonical compose.assets.yml wins over a sibling override",
             preferred.ComposeFile is not null && Path.GetFileName(preferred.ComposeFile).Equals(SegregateAssetsProgram.ComposeFileName, StringComparison.OrdinalIgnoreCase));
 
@@ -2799,7 +2815,7 @@ internal static class SelfTest
         File.WriteAllText(Path.Combine(opaque, SegregateAssetsProgram.ComposeFileName),
             "services:\n  app-assets:\n    image: codebeltnet/web-cdn-origin:2.0.0\n    volumes:\n      - /elsewhere:/cdnroot:ro\n");
         Assert("compose-select: sole unattributed candidate is used",
-            ComposeFileSelector.Select(opaque, Path.Combine(opaqueWeb, "Web.csproj"), new[] { "app/Web.csproj" }).ComposeFile is not null);
+            ComposeFileSelector.Select(opaque, Path.Combine(opaqueWeb, "Web.csproj"), opaqueProjects).ComposeFile is not null);
 
         // Regression: in a multi-project repo, a root-level file naming none of the web projects is
         // opaque, not "obviously ours" — it must not be silently attributed to whichever project asks.
@@ -2852,7 +2868,14 @@ internal static class SelfTest
             Assert("leak: detected as failed", !r.Passed);
             Assert("leak: two app assets leaked", r.LeakedAppAssets.Count == 2);
         }
-        finally { try { Directory.Delete(probe, true); } catch { } }
+        finally
+        {
+            try { Directory.Delete(probe, true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Best-effort cleanup of the temporary self-test probe directory; leaving it in OS temp does not affect test results.
+            }
+        }
     }
 
     private static void TestPublishLeakCleanWithPreservedSharedAssets()
@@ -2870,7 +2893,14 @@ internal static class SelfTest
             Assert("clean: passed (app asset absent)", r.Passed);
             Assert("clean: shared asset preserved", r.PreservedSharedAssets.Any(p => p.Contains("_content/Lib/shared.css")));
         }
-        finally { try { Directory.Delete(probe, true); } catch { } }
+        finally
+        {
+            try { Directory.Delete(probe, true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Best-effort cleanup of the temporary self-test probe directory; leaving it in OS temp does not affect test results.
+            }
+        }
     }
 
     // --- helpers ---

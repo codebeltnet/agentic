@@ -212,6 +212,7 @@ internal sealed partial class OpenCodeEvalRunner
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                // Best-effort rollback cleanup of the partially created projection directory before rethrowing.
             }
 
             throw;

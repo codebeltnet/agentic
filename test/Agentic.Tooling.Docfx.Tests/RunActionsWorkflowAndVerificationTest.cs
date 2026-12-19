@@ -556,7 +556,7 @@ public sealed class RunActionsHostHarnessTest(ITestOutputHelper output) : Test(o
         var truncatedNative = WritePair("truncated", truncated);
         var truncatedDocker = WritePairDocker("truncated", truncated);
         var fullDelayNative = WritePair("full-delay", fullDelay);
-        var buildRunActionsAsset = Path.Combine(RepositoryPaths.Root, "skills", "dotnet-docfx-digest", "assets", "BuildRunActions.ps1").Replace("'", "''", StringComparison.Ordinal);
+        var buildRunActionsAsset = Path.Combine(RepositoryPaths.DocfxAssets, "BuildRunActions.ps1").Replace("'", "''", StringComparison.Ordinal);
         var escapedWork = work.Path.Replace("'", "''", StringComparison.Ordinal);
         var escapedPwsh = DocfxEnvironment.PwshPath.Replace("'", "''", StringComparison.Ordinal);
         var escapedFakeProcess = FakeProcess.Executable.Replace("'", "''", StringComparison.Ordinal);

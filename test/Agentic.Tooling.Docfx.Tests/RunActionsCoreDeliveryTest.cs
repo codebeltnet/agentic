@@ -510,7 +510,7 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
         Assert.Equal("Unverified", nativeOnlyEntry["docker"]!.GetValue<string>());
 
         // Toolbar refresh preserves evidence and scripts
-        var toolbarSource = Path.Combine(RepositoryPaths.Root, "skills", "dotnet-docfx-digest", "assets", "run-actions.js");
+        var toolbarSource = Path.Combine(RepositoryPaths.DocfxAssets, "run-actions.js");
         var toolbarModule = workDir.Combine("template", "public", "run-actions.js");
         var toolbarHash = RunActionsTestSupport.Sha256FileUpper(toolbarSource);
         await File.WriteAllTextAsync(toolbarModule, "// Stale toolbar from a previous skill revision.", new UTF8Encoding(false), ct);
@@ -934,7 +934,7 @@ public sealed class RunActionsBuildImageAndTemplatesTest(ITestOutputHelper outpu
     public async Task BuildRunActions_ShouldEnforceCaseSensitiveLowercaseTransportNamesAsync()
     {
         var ct = TestContext.Current.CancellationToken;
-        var scriptPath = Path.Combine(RepositoryPaths.Root, "skills", "dotnet-docfx-digest", "assets", "BuildRunActions.ps1");
+        var scriptPath = Path.Combine(RepositoryPaths.DocfxAssets, "BuildRunActions.ps1");
         using var root = new TempDirectory();
 
         static JsonObject CreateManifest(string id, string framework, params JsonNode?[] transports) => new()

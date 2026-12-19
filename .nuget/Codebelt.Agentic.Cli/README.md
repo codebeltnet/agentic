@@ -25,6 +25,7 @@ The tool targets .NET 10 and rolls forward to newer major runtimes, so it also r
 | `collect-release-evidence` | git-remote-release: release evidence collection and verification |
 | `worktree-state` | git-worktree-merge: worktree discovery and readiness |
 | `digest` | git-repo-digest: repository digest workspaces |
+| `docfx`, `docfx-agents` | dotnet-docfx-digest: DocFX API model discovery, sample compilation, build verification, behavioral repair packets, run-action generation, and managed `AGENTS.md` maintenance |
 | `nuget-update` | dotnet-nuget-update: dependency audit and safe updates |
 | `resolve-package-versions` | dotnet-new-app-slnx: scaffold package versions |
 | `restore-missing-shared-assets` | dotnet-new-app-slnx and dotnet-new-lib-slnx: shared scaffold assets |

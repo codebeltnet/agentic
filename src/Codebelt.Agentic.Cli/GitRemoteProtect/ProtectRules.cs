@@ -58,11 +58,13 @@ internal static class ProtectRules
 
     public static bool Flag(JsonNode? node) => node is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
 
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+
     public static bool IsAlias(string name) =>
-        System.Text.RegularExpressions.Regex.IsMatch(name, @"\Av(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?\z");
+        System.Text.RegularExpressions.Regex.IsMatch(name, @"\Av(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?\z", System.Text.RegularExpressions.RegexOptions.None, RegexTimeout);
 
     public static bool IsExactVersion(string name) =>
-        System.Text.RegularExpressions.Regex.IsMatch(name, @"\Av[0-9]+\.[0-9]+\.[0-9]+([-+].+)?\z");
+        System.Text.RegularExpressions.Regex.IsMatch(name, @"\Av[0-9]+\.[0-9]+\.[0-9]+([-+].+)?\z", System.Text.RegularExpressions.RegexOptions.None, RegexTimeout);
 
     /// <summary>
     /// Whether every ref that <paramref name="candidate"/> matches is also matched by <paramref name="pattern"/>, under the
@@ -110,15 +112,21 @@ internal static class ProtectRules
 
     public static bool? OptionalFlag(JsonNode? node) => node is JsonValue value && value.TryGetValue<bool>(out var flag) ? flag : null;
 
-    public static long? Long(JsonNode? node) =>
-        node is JsonValue value
-            ? value.TryGetValue<long>(out var l) ? l : value.TryGetValue<int>(out var i) ? i : null
-            : null;
+    public static long? Long(JsonNode? node)
+    {
+        if (node is not JsonValue value) return null;
+        if (value.TryGetValue<long>(out var l)) return l;
+        if (value.TryGetValue<int>(out var i)) return i;
+        return null;
+    }
 
-    public static int? Int(JsonNode? node) =>
-        node is JsonValue value
-            ? value.TryGetValue<int>(out var i) ? i : value.TryGetValue<long>(out var l) && l is >= int.MinValue and <= int.MaxValue ? (int)l : null
-            : null;
+    public static int? Int(JsonNode? node)
+    {
+        if (node is not JsonValue value) return null;
+        if (value.TryGetValue<int>(out var i)) return i;
+        if (value.TryGetValue<long>(out var l) && l is >= int.MinValue and <= int.MaxValue) return (int)l;
+        return null;
+    }
 
     public static bool SameJson(JsonNode? left, JsonNode? right) => Canonical(left) == Canonical(right);
 
@@ -142,7 +150,7 @@ internal static class ProtectRules
 
     public static JsonArray Array(IEnumerable<JsonNode?> items) => new([.. items]);
 
-    public static JsonArray StringArray(IEnumerable<string> items) => new([.. items.Select(s => (JsonNode)JsonValue.Create(s)!)]);
+    public static JsonArray StringArray(IEnumerable<string> items) => new([.. items.Select(s => (JsonNode)JsonValue.Create(s))]);
 
     /// <summary>Only the generated third line and the final line are approval slots. Body content is never modified.</summary>
     public static string SetApprovalSlots(string preview, string expectedId, string replacementId)

@@ -4,10 +4,18 @@ using Xunit;
 
 namespace Agentic.Tooling.Docfx.Tests;
 
+/// <summary>Keep process deadlines independent of concurrent compiler, browser and SDK launches.</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class ProcessTimingCollection
+{
+    public const string Name = "Process timing";
+}
+
 /// <summary>
 /// Real child-process lifecycle integration tests that do not capture <see cref="Console.Error"/>:
 /// inherited stream drain deadlines, quiet timeouts, and <see cref="DocfxProcessRunner.RunMsBuild"/>.
 /// </summary>
+[Collection(ProcessTimingCollection.Name)]
 public sealed class ProcessExecutionIntegrationTest(ITestOutputHelper output) : Test(output)
 {
     [Theory]

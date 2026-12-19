@@ -31,8 +31,9 @@ internal static class ProbeEnvironment
             {
                 set.Add(TrimPath(Path.GetFullPath(folder)));
             }
-            catch
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
             {
+                // Skip invalid or inaccessible system directory environment values.
             }
         }
 
@@ -68,8 +69,9 @@ internal static class ProbeEnvironment
             {
                 Directory.Delete(probe, recursive: true);
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                // Best-effort cleanup of the temporary writability probe directory.
             }
 
             return true;
@@ -98,11 +100,14 @@ internal static class ProbeEnvironment
 
         try
         {
+#pragma warning disable S5443 // Fallback temp root only; callers create unique Guid-named subdirectories and ProbeEnvironment validates writability and non-symlink status.
             var frameworkTemp = Path.GetTempPath();
+#pragma warning restore S5443
             if (!string.IsNullOrWhiteSpace(frameworkTemp)) candidates.Add(frameworkTemp);
         }
-        catch
+        catch (System.Security.SecurityException)
         {
+            // Fall back to explicit TEMP/TMP/LOCALAPPDATA candidates if the framework temp path is inaccessible.
         }
 
         foreach (var candidate in candidates)

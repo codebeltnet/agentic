@@ -52,10 +52,19 @@
     <DebugType>embedded</DebugType>
     <PackageReleaseNotesFile>$(MSBuildThisFileDirectory).nuget/$(MSBuildProjectName)/PackageReleaseNotes.txt</PackageReleaseNotesFile>
     <MinVerTagPrefix>v</MinVerTagPrefix>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <AnalysisMode>Recommended</AnalysisMode>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(IsRepositoryProject)' == 'true' AND '$(IsSourceProject)' != 'true'">
+    <SonarQubeExclude>true</SonarQubeExclude>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(IsSourceProject)' == 'true'">
     <PackageReference Include="MinVer" PrivateAssets="all" />
+    <PackageReference Include="SonarAnalyzer.CSharp" PrivateAssets="all" />
     <None Include="$(MSBuildThisFileDirectory).nuget/icon.png" Pack="true" Visible="false" PackagePath="icon.png" />
     <None Include="$(MSBuildThisFileDirectory).nuget/$(MSBuildProjectName)/README.md" Pack="true" Visible="false" PackagePath="\" />
   </ItemGroup>

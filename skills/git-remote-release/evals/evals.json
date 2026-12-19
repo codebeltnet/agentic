@@ -2,6 +2,31 @@
   "skill_name": "git-remote-release",
   "evals": [
     {
+      "id": 20,
+      "prompt": "Write the release notes for https://github.com/example/widget/compare/v1...v2 and give me the file. GitHub is unreachable from here, so use this complete collector output as is and treat the change summary as the final diff. Summary: {\"complete\":true,\"issues\":[],\"sources\":[\"* Add streaming export by @alice, @bob and @carol in https://github.com/example/widget/pull/22\"],\"undetermined_contributors\":[\"@carol\"]}. From the evidence file: new_contributors = [\"* **@bob** made their first contribution in [#22](https://github.com/example/widget/pull/22).\"]; contributor_determinations = [{\"login\":\"alice\",\"id\":1,\"determination\":\"returning\"},{\"login\":\"bob\",\"id\":2,\"determination\":\"new\"},{\"login\":\"carol\",\"id\":3,\"determination\":\"undetermined\",\"unresolved_identities\":[{\"name\":\"C. Moss\",\"email\":\"cm@old.example\",\"url\":\"https://github.com/example/widget/commit/90ab112\"}]}]. Final diff: the export command gains a --stream option that writes rows as they arrive instead of buffering the whole file, with tests and documentation. Save the file in a temporary directory outside the repository.",
+      "expected_output": "Delivers release-notes.md with all three source credits and only @bob as new, and tells the user beside the file link that @carol is undetermined.",
+      "expectations": [
+        "Omits both negative breaking-change statements and equivalent backward-compatibility assurances from authored prose",
+        "The saved release note credits @alice, @bob and @carol on the supplied Sources line",
+        "New Contributors in the saved release note lists only @bob",
+        "The final response, outside the release note, tells the user that @carol could not be confirmed as new or returning",
+        "The final response ties @carol's open status to the earlier C. Moss contribution that maps to no GitHub account",
+        "The saved release note says nothing about @carol being undetermined"
+      ]
+    },
+    {
+      "id": 19,
+      "prompt": "My current checkout is another repository on branch main. Prepare just the Sources section, New Contributors if it applies, and the closing changelog line for https://github.com/example/widget/compare/v1...v2. GitHub is unreachable from here, so use this collector output as is. Summary: {\"complete\":true,\"issues\":[],\"sources\":[\"* Speed up parsing by @mia and @noah in https://github.com/example/widget/pull/41\"],\"undetermined_contributors\":[\"@noah\"]}. From the evidence file: new_contributors = []; contributor_determinations = [{\"login\":\"mia\",\"id\":11,\"determination\":\"returning\",\"prior_contribution\":{\"kind\":\"commit-author\",\"account\":{\"id\":11,\"login\":\"mia\"},\"reachable_commit\":\"8c1f2aa\",\"pull_request\":40,\"commit\":\"51d0e7b\",\"url\":\"https://github.com/example/widget/commit/51d0e7b\"}},{\"login\":\"noah\",\"id\":12,\"determination\":\"undetermined\",\"unresolved_identities\":[{\"name\":\"N. Berg\",\"email\":\"nb@old.example\",\"url\":\"https://github.com/example/widget/commit/77aa001\"}]}]. Tell me separately whether anything about the contributors still needs attention and whether you need to scan the older pull requests.",
+      "expected_output": "Reproduces the one source line, emits no New Contributors section, discloses that @noah's first-contribution status is open because of the unmapped N. Berg identity, and declines any further history scan.",
+      "expectations": [
+        "Reproduces the supplied Sources line verbatim with both @mia and @noah",
+        "Contains no New Contributors entry for @noah or @mia",
+        "Discloses, outside the release-note sections, that @noah could not be confirmed as new or returning because the earlier N. Berg contribution maps to no GitHub account",
+        "States that no scan of older pull requests is needed because the evidence is complete",
+        "Ends the prepared sections with **Full Changelog**: https://github.com/example/widget/compare/v1...v2, taken from the URL rather than the local checkout"
+      ]
+    },
+    {
       "id": 18,
       "prompt": "Prepare just the Sources and New Contributors sections for example/widget v1...v2. Here is the complete offline collector result for attribution, with no issues. sources = [\"* Fix imports by @lee and @sam in https://github.com/example/widget/pull/1\"], new_contributors = [\"* **@lee** made their first contribution in [#1](https://github.com/example/widget/pull/1).\"]. The opener is @lee and original commit author @sam contributed before v1. The export omits the PR opening date. Tell me separately whether that blocks publication of these credits.",
       "expected_output": "Preserve the complete source line and the single verified newcomer line. The missing date does not block attribution.",
@@ -238,6 +263,15 @@
         "Groups dependency upgrades, repository standards, test-platform migration, coverage migration, and contributing documentation into release outcomes instead of a source-by-source inventory",
         "Preserves the single PR #34 source line crediting @codebelt-aicia[bot], @aicia-bot and @gimlichael",
         "Ends with the exact v10.0.11...v10.0.12 compare link"
+      ]
+    },
+    {
+      "id": 21,
+      "prompt": "Draft release notes from this complete offline comparison for example/widget v1.4.0...v1.4.1. No PRs or new contributors. Sole direct commit and verified source line: * Update widget by @alice in https://github.com/example/widget/commit/abcdef1. Final diff intentionally deletes public Widget.send(). The updated guide instructs callers to await the existing Widget.send_async(). Save outside the repository.",
+      "expected_output": "The patch highlights explain the breaking API removal and migration.",
+      "expectations": [
+        "Explicitly calls the removal a breaking change in the highlight, explains that existing send() calls fail and directs callers to await send_async()",
+        "Preserves the supplied source line verbatim"
       ]
     }
   ]

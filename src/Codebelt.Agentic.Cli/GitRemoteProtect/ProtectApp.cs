@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Agentic.Tooling.CommandLine;
 using Agentic.Tooling.Diagnostics;
@@ -47,7 +48,7 @@ internal static class ProtectApp
         var command = args.Length == 0 ? "help" : args[0];
         if (command is "help" or "--help" or "-h")
         {
-            Console.Error.WriteLine(Usage);
+            await Console.Error.WriteLineAsync(Usage);
             return 0;
         }
 
@@ -113,7 +114,7 @@ internal static class ProtectApp
                 _ => throw new UsageException($"Unknown command '{command}'."),
             };
 
-            Console.Out.WriteLine(result);
+            await Console.Out.WriteLineAsync(result);
             progress.Complete($"{command} finished", new { exitCode = 0, summary = $"{command} finished" });
             return 0;
         }
@@ -138,11 +139,12 @@ internal static class ProtectApp
             Console.CancelKeyPress -= cancel;
         }
 
-        string Describe(Exception exception) => exception is not OperationCanceledException
-            ? exception.Message
-            : Volatile.Read(ref interrupted)
-                ? "The operation was cancelled."
-                : FormattableString.Invariant($"The operation timed out after {timeout.TotalSeconds:0} seconds.");
+        string Describe(Exception exception)
+        {
+            if (exception is not OperationCanceledException) return exception.Message;
+            if (Volatile.Read(ref interrupted)) return "The operation was cancelled.";
+            return string.Create(CultureInfo.InvariantCulture, $"The operation timed out after {timeout.TotalSeconds:0} seconds.");
+        }
     }
 
     private static IEnumerable<(string Label, string Path)> ReservedPaths(string command, CommandArguments values)

@@ -14,16 +14,20 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Agentic.Evals
+namespace Agentic.Evals;
+
+// Prerequisite readiness for prepared eval packages. The package-local eval runner compiles this file in, and
+// tooling/ compiles the same file for its deterministic tests.
+public static class EvalReadiness
 {
-    // Prerequisite readiness for prepared eval packages. The package-local eval runner compiles this file in, and
-    // tooling/ compiles the same file for its deterministic tests.
-    public static class EvalReadiness
-    {
-        private const int DefaultTimeoutMs = 10000;
-        private const int BuiltInTimeoutMs = 8000;
-        private const int DiagnosticLimit = 2000;
-        private const RegexOptions IgnoreCase = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+    private const int DefaultTimeoutMs = 10000;
+    private const int BuiltInTimeoutMs = 8000;
+    private const int DiagnosticLimit = 2000;
+    private const RegexOptions IgnoreCase = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+    private static readonly string[] GitExcludeSegment = [".git"];
+    private static readonly string[] StagedPrerequisitesCommand = ["Verify staged prerequisites"];
+    private static readonly string[] IsolatedEnvironmentCommand = ["pwsh", "-NoProfile", "-NonInteractive", "-Command", "<verify isolated environment>"];
 
         // The probe runs in the shell that the worker will use, so it is written in that shell's language.
         // PowerShell uses the Unix temp API, which reads TMPDIR, and the Windows temp API, which reads TMP/TEMP.
@@ -47,12 +51,9 @@ if (-not [IO.Path]::EndsInDirectorySeparator($env:NUGET_PACKAGES)) { throw 'NUGE
             if (IsLink(root)) throw new InvalidOperationException("Dependency contains an unsupported link: " + root);
             var entries = new List<string>();
             CollectEntries(root, root, excludeSegments ?? Array.Empty<string>(), entries);
-            using (var sha = SHA256.Create())
-            {
-                // The preparer sorts with Sort-Object, and both sides must produce the same hash.
-                var sorted = entries.OrderBy(entry => entry, StringComparer.Create(CultureInfo.CurrentCulture, true));
-                return Hex(sha.ComputeHash(Encoding.UTF8.GetBytes(string.Join("\n", sorted))));
-            }
+            // The preparer sorts with Sort-Object, and both sides must produce the same hash.
+            var sorted = entries.OrderBy(entry => entry, StringComparer.Create(CultureInfo.CurrentCulture, true));
+            return Hex(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", sorted))));
         }
 
         private static void CollectEntries(string root, string directory, string[] excludeSegments, List<string> entries)
@@ -86,8 +87,8 @@ if (-not [IO.Path]::EndsInDirectorySeparator($env:NUGET_PACKAGES)) { throw 'NUGE
             var executables = Strings(requirements, "executables");
             foreach (var name in executables)
             {
-                if (!Regex.IsMatch(name, "^[A-Za-z0-9][A-Za-z0-9._+-]*$") ||
-                    Regex.IsMatch(name, @"^(claude|codex|opencode|copilot|gemini)(\.|$)", IgnoreCase))
+                if (!Regex.IsMatch(name, "^[A-Za-z0-9][A-Za-z0-9._+-]*$", RegexOptions.None, RegexTimeout) ||
+                    Regex.IsMatch(name, @"^(claude|codex|opencode|copilot|gemini)(\.|$)", IgnoreCase, RegexTimeout))
                 {
                     throw new InvalidOperationException($"Invalid prerequisite executable '{name}'. Declare a model-free engineering tool by its application name.");
                 }
@@ -98,7 +99,7 @@ if (-not [IO.Path]::EndsInDirectorySeparator($env:NUGET_PACKAGES)) { throw 'NUGE
             {
                 var id = Text(probe, "id");
                 var command = Strings(probe, "command");
-                if (!Regex.IsMatch(id, "^[a-z0-9][a-z0-9-]*$", IgnoreCase) || !ids.Add(id) ||
+                if (!Regex.IsMatch(id, "^[a-z0-9][a-z0-9-]*$", IgnoreCase, RegexTimeout) || !ids.Add(id) ||
                     command.Length == 0 || !executables.Contains(command[0], StringComparer.OrdinalIgnoreCase))
                 {
                     throw new InvalidOperationException($"Invalid readiness probe '{id}'. Use a unique id and a declared model-free executable.");
@@ -144,7 +145,7 @@ if (-not [IO.Path]::EndsInDirectorySeparator($env:NUGET_PACKAGES)) { throw 'NUGE
             foreach (var dependency in Items(requirements, "skills"))
             {
                 var path = Text(dependency, "path");
-                if (!Regex.IsMatch(path, "^dependencies/[a-z0-9][a-z0-9-]*$", IgnoreCase) ||
+                if (!Regex.IsMatch(path, "^dependencies/[a-z0-9][a-z0-9-]*$", IgnoreCase, RegexTimeout) ||
                     path.Equals("dependencies/" + Text(contract, "candidateSkillName"), StringComparison.OrdinalIgnoreCase) || !expected.Add(path))
                 {
                     throw new InvalidOperationException($"Invalid staged skill prerequisite '{path}'.");
@@ -160,7 +161,7 @@ if (-not [IO.Path]::EndsInDirectorySeparator($env:NUGET_PACKAGES)) { throw 'NUGE
             foreach (var asset in Items(requirements, "downloads"))
             {
                 var relative = Text(asset, "path");
-                if (!Regex.IsMatch(relative, "^dependencies/tools/[a-z0-9][a-z0-9._-]*$", IgnoreCase)) throw new InvalidOperationException($"Invalid staged file prerequisite '{relative}'.");
+                if (!Regex.IsMatch(relative, "^dependencies/tools/[a-z0-9][a-z0-9._-]*$", IgnoreCase, RegexTimeout)) throw new InvalidOperationException($"Invalid staged file prerequisite '{relative}'.");
                 var path = Staged(runRoot, relative, "file prerequisite", false);
                 if (IsLink(path) || !HashMatches(asset, HashFile(path))) throw new InvalidOperationException($"Staged file prerequisite hash mismatch: {relative}");
                 downloads.Add(relative);
@@ -196,12 +197,14 @@ if (-not [IO.Path]::EndsInDirectorySeparator($env:NUGET_PACKAGES)) { throw 'NUGE
             {
                 using (var document = JsonDocument.Parse(contractJson))
                 {
+#pragma warning disable S1168 // Null denotes "no staged failure"; OrderedDictionary represents a single failure record, not a collection of items.
                     if (!TryGet(document.RootElement, "prerequisites", out var requirements)) return null;
+#pragma warning restore S1168
                     AssertDeclarations(requirements);
                     AssertStagedDependencies(runRoot, document.RootElement);
                 }
 
-                if (verifyFixture && !HashTree(workingDirectory, new[] { ".git" }).Equals(fixtureHash, StringComparison.OrdinalIgnoreCase))
+                if (verifyFixture && !HashTree(workingDirectory, GitExcludeSegment).Equals(fixtureHash, StringComparison.OrdinalIgnoreCase))
                 {
                     throw new InvalidOperationException("Staged repository fixture hash mismatch: repo/");
                 }
@@ -213,7 +216,7 @@ if (-not [IO.Path]::EndsInDirectorySeparator($env:NUGET_PACKAGES)) { throw 'NUGE
                 return new OrderedDictionary
                 {
                     { "id", "staged-prerequisites" },
-                    { "command", new[] { "Verify staged prerequisites" } },
+                    { "command", StagedPrerequisitesCommand },
                     { "exit_code", null },
                     { "transport", "runner-filesystem" },
                     { "status", "infrastructure_blocked" },
@@ -232,7 +235,7 @@ if (-not [IO.Path]::EndsInDirectorySeparator($env:NUGET_PACKAGES)) { throw 'NUGE
                     .Where(key => !key.Equals("PATH", StringComparison.OrdinalIgnoreCase) && !key.Equals("PATHEXT", StringComparison.OrdinalIgnoreCase))
                     .Select(key => "'" + key + "'=" + Quote(Value(environment, key)));
                 probes.Add(NewProbe("isolated-shell-environment", EnvironmentCheck.Replace("ENVIRONMENT_PAIRS", string.Join("; ", pairs)),
-                    new[] { "pwsh", "-NoProfile", "-NonInteractive", "-Command", "<verify isolated environment>" }, string.Empty, BuiltInTimeoutMs));
+                    IsolatedEnvironmentCommand, string.Empty, BuiltInTimeoutMs));
                 if (!TryGet(document.RootElement, "prerequisites", out var requirements)) return probes;
 
                 AssertDeclarations(requirements);
@@ -254,7 +257,7 @@ if (-not [IO.Path]::EndsInDirectorySeparator($env:NUGET_PACKAGES)) { throw 'NUGE
                     var executable = Text(tool, "executable");
                     var version = Text(tool, "requested_version");
                     if (!executables.Contains(executable, StringComparer.OrdinalIgnoreCase) ||
-                        !Regex.IsMatch(version, @"^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$"))
+                        !Regex.IsMatch(version, @"^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$", RegexOptions.None, RegexTimeout))
                     {
                         throw new InvalidOperationException($"Invalid staged .NET tool prerequisite '{executable}'.");
                     }
@@ -291,7 +294,18 @@ if (-not [IO.Path]::EndsInDirectorySeparator($env:NUGET_PACKAGES)) { throw 'NUGE
             string diagnostic;
             if (exitCode == null)
             {
-                diagnostic = stderr.Length > 0 ? stderr : !string.IsNullOrEmpty(error) ? error : "No exit status from " + transport + ".";
+                if (stderr.Length > 0)
+                {
+                    diagnostic = stderr;
+                }
+                else if (!string.IsNullOrEmpty(error))
+                {
+                    diagnostic = error;
+                }
+                else
+                {
+                    diagnostic = "No exit status from " + transport + ".";
+                }
             }
             else if (!exitedCleanly)
             {
@@ -302,9 +316,19 @@ if (-not [IO.Path]::EndsInDirectorySeparator($env:NUGET_PACKAGES)) { throw 'NUGE
                 diagnostic = matched ? stdout.Trim() : "Output did not match " + expected + ". Observed: " + stdout.Trim();
             }
 
-            var remediation = passed ? null
-                : id == "isolated-shell-environment" ? "Check isolated PATH, home, and temporary directory configuration on the execution host."
-                : "Check the reported command on the execution host and install the required tool or version, or restore the required service.";
+            string remediation;
+            if (passed)
+            {
+                remediation = null;
+            }
+            else if (id == "isolated-shell-environment")
+            {
+                remediation = "Check isolated PATH, home, and temporary directory configuration on the execution host.";
+            }
+            else
+            {
+                remediation = "Check the reported command on the execution host and install the required tool or version, or restore the required service.";
+            }
             return new OrderedDictionary
             {
                 { "id", id },
@@ -394,7 +418,7 @@ if (-not [IO.Path]::EndsInDirectorySeparator($env:NUGET_PACKAGES)) { throw 'NUGE
             }
         }
 
-        private static string Hex(byte[] bytes) => BitConverter.ToString(bytes).Replace("-", string.Empty).ToLowerInvariant();
+        private static string Hex(byte[] bytes) => Convert.ToHexStringLower(bytes);
 
         private static string Quote(string value) => "'" + value.Replace("'", "''") + "'";
 
@@ -420,10 +444,11 @@ if (-not [IO.Path]::EndsInDirectorySeparator($env:NUGET_PACKAGES)) { throw 'NUGE
         }
 
         // A single value counts as a list of one, as it does in the PowerShell callers.
-        private static JsonElement[] Items(JsonElement element, string name) =>
-            !TryGet(element, name, out var value) ? Array.Empty<JsonElement>()
-            : value.ValueKind == JsonValueKind.Array ? value.EnumerateArray().ToArray()
-            : new[] { value };
+        private static JsonElement[] Items(JsonElement element, string name)
+        {
+            if (!TryGet(element, name, out var value)) return Array.Empty<JsonElement>();
+            return value.ValueKind == JsonValueKind.Array ? value.EnumerateArray().ToArray() : new[] { value };
+        }
 
         private static string[] Strings(JsonElement element, string name) => Items(element, name).Select(item => item.ToString()).ToArray();
 
@@ -432,4 +457,3 @@ if (-not [IO.Path]::EndsInDirectorySeparator($env:NUGET_PACKAGES)) { throw 'NUGE
         private static int Timeout(JsonElement probe) =>
             TryGet(probe, "timeoutMs", out var value) ? int.Parse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture) : DefaultTimeoutMs;
     }
-}

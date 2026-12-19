@@ -46,4 +46,4 @@
 
 #:include ../../src/Codebelt.Agentic.Cli/Evals/Runners/EvalRunnerCli.cs
 
-return await EvalRunnerCli.RunAsync(args);
+return await Agentic.Evals.EvalRunnerCli.RunAsync(args);

@@ -2,7 +2,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Codebelt.Extensions.Xunit;
 using Xunit;
-using static DocfxScopeReporting;
+using static Codebelt.Agentic.Cli.DotnetDocfxDigest.DocfxScopeReporting;
 
 namespace Agentic.Tooling.Docfx.Tests;
 
@@ -59,13 +59,13 @@ public sealed class ScopeReportingTest(ITestOutputHelper output) : Test(output)
 
         Assert.Contains("\"SampleCompilation\":\"dry-run\",\"BehavioralReview\":\"none\"", json);
         Assert.Contains("\"SkippedProjects\":[{\"Project\":\"src/Core/Demo.Core.csproj\",\"Reason\":\"dirty-related-paths\",\"ConflictingPaths\":[\"src/Core/Core.cs\"]},{\"Project\":\"src/Empty/Demo.Empty.csproj\",\"Reason\":\"not-selected\",\"ConflictingPaths\":[]}]", json);
-        Assert.Contains("\"ReproduceCommand\":\"docfx.cs --repo-root <root> --dry-run --seed 5\"", json);
+        Assert.Contains("\"ReproduceCommand\":\"dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root <root> --dry-run --seed 5\"", json);
         Assert.Contains("\"SelectedUids\":null,\"SelectedExamples\":null", json);
     }
 
     [Theory]
-    [InlineData(new[] { "Demo.Extra", "Demo.Empty" }, "docfx.cs --repo-root <root> --dry-run --project src/Empty/Demo.Empty.csproj --project src/Extra/Demo.Extra.csproj")]
-    [InlineData(new string[0], "docfx.cs --repo-root <root> --dry-run")]
+    [InlineData(new[] { "Demo.Extra", "Demo.Empty" }, "dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root <root> --dry-run --project src/Empty/Demo.Empty.csproj --project src/Extra/Demo.Extra.csproj")]
+    [InlineData(new string[0], "dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root <root> --dry-run")]
     public void BuildScopeReport_ShouldReproduceAnUnseededDryRunByItsProjects(string[] selected, string command)
     {
         var git = EveryKindOfChange();
@@ -143,7 +143,7 @@ public sealed class ScopeReportingTest(ITestOutputHelper output) : Test(output)
         Assert.Equal(Normalize(ExpectedManifest), Normalize(File.ReadAllText(manifestFull)));
         Assert.Equal(Normalize(ExpectedReviewTemplate), Normalize(File.ReadAllText(reviewFull))); // every selected packet's review pages
         Assert.Equal((".bot/scope/manifest.json", ".bot/scope/manifest.review.json"), (report.ProjectManifestPath, report.ReviewReportPath));
-        Assert.Equal($"docfx.cs --repo-root <root> --resume-project-manifest \"{Path.GetFullPath(manifestFull)}\" --review-report \"{Path.GetFullPath(reviewFull)}\" --build-api-model --validate-samples --verify-docfx-build --json",
+        Assert.Equal($"dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root <root> --resume-project-manifest \"{Path.GetFullPath(manifestFull)}\" --review-report \"{Path.GetFullPath(reviewFull)}\" --build-api-model --validate-samples --verify-docfx-build --json",
             scope.ResumeCommand);
     }
 

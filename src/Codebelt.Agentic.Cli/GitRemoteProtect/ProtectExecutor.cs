@@ -400,7 +400,7 @@ internal sealed class ProtectCommands(ProtectGitHubClient client, Action<string>
             step("verifying applied repository protections on GitHub");
             var (afterSnapshot, _) = await new ProtectDiscovery(client, step).DiscoverAsync(fullName, null, writeArtifacts: false);
             var afterAssessment = ProtectAssessment.Assess(afterSnapshot, policy, allowWeaken);
-            var preservationErrors = CheckPreservedUnrelated(expectedSnapshot, afterSnapshot, plan);
+            var preservationErrors = CheckPreservedUnrelated(afterSnapshot, plan);
             var verified = ProtectRules.Text(afterAssessment["status"]) == "compliant" && preservationErrors.Count == 0;
 
             var finalResult = new JsonObject
@@ -500,7 +500,7 @@ internal sealed class ProtectCommands(ProtectGitHubClient client, Action<string>
 
         var assessment = ProtectAssessment.Assess(freshSnapshot, policy, allowWeaken);
         var preservationErrors = priorSnapshot is not null && plan is not null
-            ? CheckPreservedUnrelated(priorSnapshot, freshSnapshot, plan)
+            ? CheckPreservedUnrelated(freshSnapshot, plan)
             : [];
 
         var status = ProtectRules.Text(assessment["status"]) ?? "unknown";
@@ -567,20 +567,35 @@ internal sealed class ProtectCommands(ProtectGitHubClient client, Action<string>
             var resolvedSnapshot = await client.EnsureScratchPathAsync(snapshotFile, repoRoot);
             if (!File.Exists(resolvedSnapshot)) throw new InvalidOperationException($"Snapshot file '{resolvedSnapshot}' does not exist.");
             snapshot = ReadObject(resolvedSnapshot);
-            workspaceDir = !string.IsNullOrWhiteSpace(outputDirectory)
-                ? await client.EnsureScratchPathAsync(outputDirectory, repoRoot)
-                : !string.IsNullOrWhiteSpace(outputFile)
-                    ? Path.GetDirectoryName(await client.EnsureScratchPathAsync(outputFile, repoRoot))!
-                    : Path.GetDirectoryName(resolvedSnapshot)!;
+            if (!string.IsNullOrWhiteSpace(outputDirectory))
+            {
+                workspaceDir = await client.EnsureScratchPathAsync(outputDirectory, repoRoot);
+            }
+            else if (!string.IsNullOrWhiteSpace(outputFile))
+            {
+                workspaceDir = Path.GetDirectoryName(await client.EnsureScratchPathAsync(outputFile, repoRoot))!;
+            }
+            else
+            {
+                workspaceDir = Path.GetDirectoryName(resolvedSnapshot)!;
+            }
             Directory.CreateDirectory(workspaceDir);
         }
         else
         {
-            var targetDir = !string.IsNullOrWhiteSpace(outputDirectory)
-                ? outputDirectory
-                : !string.IsNullOrWhiteSpace(outputFile)
-                    ? Path.GetDirectoryName(Path.GetFullPath(outputFile, client.WorkingDirectory))
-                    : null;
+            string? targetDir;
+            if (!string.IsNullOrWhiteSpace(outputDirectory))
+            {
+                targetDir = outputDirectory;
+            }
+            else if (!string.IsNullOrWhiteSpace(outputFile))
+            {
+                targetDir = Path.GetDirectoryName(Path.GetFullPath(outputFile, client.WorkingDirectory));
+            }
+            else
+            {
+                targetDir = null;
+            }
             var (discovered, dir) = await new ProtectDiscovery(client, step).DiscoverAsync(repository, targetDir, writeArtifacts: true);
             snapshot = discovered;
             workspaceDir = dir!;
@@ -667,7 +682,7 @@ internal sealed class ProtectCommands(ProtectGitHubClient client, Action<string>
         return (snapshot, ReadObject(policyFile));
     }
 
-    private static List<string> CheckPreservedUnrelated(JsonObject beforeSnapshot, JsonObject afterSnapshot, JsonObject plan)
+    private static List<string> CheckPreservedUnrelated(JsonObject afterSnapshot, JsonObject plan)
     {
         var errors = new List<string>();
         var assessmentFile = ProtectRules.Text(plan["assessment_file"]);

@@ -33,7 +33,7 @@ internal static class ReleaseScopeApp
     {
         if (args is ["help" or "--help" or "-h"])
         {
-            Console.Error.WriteLine("resolve-release-scope [--repository <path>] [--base-ref <ref>] [--head-ref <ref>] [--target-version <version>] [--continue-release] [--publication-evidence <path>] [--check-publication] [--progress-file <path>] [--heartbeat-seconds <n>] [--quiet] [--no-heartbeat]");
+            await Console.Error.WriteLineAsync("resolve-release-scope [--repository <path>] [--base-ref <ref>] [--head-ref <ref>] [--target-version <version>] [--continue-release] [--publication-evidence <path>] [--check-publication] [--progress-file <path>] [--heartbeat-seconds <n>] [--quiet] [--no-heartbeat]");
             return 0;
         }
 
@@ -53,7 +53,7 @@ internal static class ReleaseScopeApp
         }
         catch (ArgumentException exception)
         {
-            Console.Error.WriteLine(exception.Message);
+            await Console.Error.WriteLineAsync(exception.Message);
             return 1;
         }
 
@@ -73,7 +73,7 @@ internal static class ReleaseScopeApp
         {
             var resolver = new ScopeResolver(options, progress, cancellation.Token);
             var (scope, exitCode) = await resolver.ResolveAsync();
-            Console.Out.WriteLine(JsonSerializer.Serialize(scope, OutputJsonOptions));
+            await Console.Out.WriteLineAsync(JsonSerializer.Serialize(scope, OutputJsonOptions));
             var summary = $"{scope.ScopeStatus} | {scope.DecisionReason}";
             progress.Finish(exitCode == 0, summary, new { exitCode, summary });
             return exitCode;
@@ -451,7 +451,9 @@ internal static class ReleaseScopeApp
                     continue;
                 }
 
-                var commit = fields[1] == "commit" ? fields[2] : fields[3] == "commit" ? fields[4] : null;
+                string? commit = null;
+                if (fields[1] == "commit") commit = fields[2];
+                else if (fields[3] == "commit") commit = fields[4];
                 if (!string.IsNullOrEmpty(commit))
                 {
                     tags.Add(new ReleaseTag(fields[0], version, commit));
@@ -625,11 +627,11 @@ internal static class ReleaseScopeApp
             else if (result.ExitCode != 0)
             {
                 var detail = result.Error;
-                failure = RateLimitRegex.IsMatch(detail) ? "rate limit: GitHub refused the lookup"
-                    : result.ExitCode == 4 || AuthErrorRegex.IsMatch(detail) ? "authentication failed: gh is not signed in"
-                    : ForbiddenRegex.IsMatch(detail) ? "authorization failed: GitHub denied the lookup"
-                    : NotFoundRegex.IsMatch(detail) ? "ambiguous not-found: the repository is missing or not visible to this account"
-                    : "network or provider error: the GitHub lookup failed";
+                if (RateLimitRegex.IsMatch(detail)) failure = "rate limit: GitHub refused the lookup";
+                else if (result.ExitCode == 4 || AuthErrorRegex.IsMatch(detail)) failure = "authentication failed: gh is not signed in";
+                else if (ForbiddenRegex.IsMatch(detail)) failure = "authorization failed: GitHub denied the lookup";
+                else if (NotFoundRegex.IsMatch(detail)) failure = "ambiguous not-found: the repository is missing or not visible to this account";
+                else failure = "network or provider error: the GitHub lookup failed";
             }
 
             var releases = new List<GitHubRelease>();
@@ -658,11 +660,11 @@ internal static class ReleaseScopeApp
             {
                 gitHubListing ??= await GetGitHubReleaseListingAsync();
                 var matching = gitHubListing.Releases.Where(r => r.Version.Equals(version)).ToArray();
-                var (status, source) = gitHubListing.Failure is not null
-                    ? ("unknown", gitHubListing.Failure)
-                    : matching.Any(r => !r.Draft) ? ("published", "non-draft GitHub Release")
-                    : matching.Length > 0 ? ("prepared", "draft GitHub Release")
-                    : ("unpublished", "complete GitHub Release listing without this version");
+                string status, source;
+                if (gitHubListing.Failure is not null) (status, source) = ("unknown", gitHubListing.Failure);
+                else if (matching.Any(r => !r.Draft)) (status, source) = ("published", "non-draft GitHub Release");
+                else if (matching.Length > 0) (status, source) = ("prepared", "draft GitHub Release");
+                else (status, source) = ("unpublished", "complete GitHub Release listing without this version");
                 records.Add(new EvidenceRecord(version.ToString(), "github-release", status, "observed", source));
             }
 
@@ -979,18 +981,18 @@ internal static class ReleaseScopeApp
                 return new ProcessResult(null, string.Empty, string.Empty, TimedOut: false, DrainFailed: true);
             }
         }
-    }
 
-    private static bool TryParseReleaseVersion(string? text, out SemVer version)
-    {
-        version = null!;
-        if (string.IsNullOrEmpty(text))
+        private static bool TryParseReleaseVersion(string? text, out SemVer version)
         {
-            return false;
-        }
+            version = null!;
+            if (string.IsNullOrEmpty(text))
+            {
+                return false;
+            }
 
-        var match = ReleaseVersionRegex.Match(text);
-        return match.Success && SemVer.TryParse(match.Groups[1].Value, out version);
+            var match = ReleaseVersionRegex.Match(text);
+            return match.Success && SemVer.TryParse(match.Groups[1].Value, out version);
+        }
     }
 
     private sealed class SemVer : IComparable<SemVer>, IEquatable<SemVer>
@@ -1115,8 +1117,8 @@ internal static class ReleaseScopeApp
         public override bool Equals(object? obj) => obj is SemVer other && Equals(other);
         public override int GetHashCode() => HashCode.Combine(Major, Minor, Patch, PreRelease);
         public override string ToString() => PreRelease is null
-            ? FormattableString.Invariant($"{Major}.{Minor}.{Patch}")
-            : FormattableString.Invariant($"{Major}.{Minor}.{Patch}-{PreRelease}");
+            ? string.Create(CultureInfo.InvariantCulture, $"{Major}.{Minor}.{Patch}")
+            : string.Create(CultureInfo.InvariantCulture, $"{Major}.{Minor}.{Patch}-{PreRelease}");
     }
 
     private sealed record GitResult(int ExitCode, string[] Lines);

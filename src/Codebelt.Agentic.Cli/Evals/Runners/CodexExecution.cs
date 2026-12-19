@@ -44,7 +44,7 @@ internal sealed partial class CodexEvalRunner
     private static async Task<string> GetHarnessVersionAsync(CancellationToken cancellationToken)
     {
         var command = RunnerEnvironment.ResolveExternalCommand("codex");
-        return command is null ? "unavailable" : await RunnerEnvironment.GetExternalCommandVersionAsync(command, cancellationToken).ConfigureAwait(false);
+        return command is null ? "unavailable" : await RunnerEnvironment.GetExternalCommandVersionAsync(command, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     private static string? GetSandboxName(string platform) => platform switch
@@ -200,9 +200,21 @@ internal sealed partial class CodexEvalRunner
             capabilities[name] = nativeWorkerAvailable ? "conditional" : "unsupported";
         }
 
-        capabilities["scripted_multi_turn_same_session"] = inputs.Run.Interaction is null ? "conditional"
-            : authKind != "subscription_file" || !nativeWorkerAvailable ? "unsupported"
-            : "supported";
+        string multiTurnCapability;
+        if (inputs.Run.Interaction is null)
+        {
+            multiTurnCapability = "conditional";
+        }
+        else if (authKind != "subscription_file" || !nativeWorkerAvailable)
+        {
+            multiTurnCapability = "unsupported";
+        }
+        else
+        {
+            multiTurnCapability = "supported";
+        }
+
+        capabilities["scripted_multi_turn_same_session"] = multiTurnCapability;
         return capabilities;
     }
 
@@ -237,6 +249,8 @@ internal sealed partial class CodexEvalRunner
         return RunnerEnvironment.GetLinuxSandboxArguments(inputs.Run, command, inside);
     }
 
+    private static readonly string[] CommandExecProbeCommand = ["command/exec"];
+
     /// <summary>Runs the declared readiness probes; returns null when the run declares no prerequisites.</summary>
     private static async Task<List<JsonObject>?> InvokeReadinessAsync(Inputs inputs, ResolvedExternalCommand command, AuthSource auth, ResolvedExternalCommand? sandbox, CancellationToken cancellationToken)
     {
@@ -250,7 +264,7 @@ internal sealed partial class CodexEvalRunner
             var probe = await InvokeAppServerAsync(command, inputs, auth, null, null, null, false, EvalSchemas.ReadinessTimeoutSeconds, null, readinessOnly: true, cancellationToken).ConfigureAwait(false);
             if (probe.ProcessCleanupError is not null) throw new ProcessCleanupException(probe.ProcessCleanupError);
             if (probe.Readiness.Count > 0) return probe.Readiness;
-            var observation = EvalReadiness.Observe(new System.Collections.Specialized.OrderedDictionary { { "id", "native-command-transport" }, { "command", new[] { "command/exec" } } },
+            var observation = EvalReadiness.Observe(new System.Collections.Specialized.OrderedDictionary { { "id", "native-command-transport" }, { "command", CommandExecProbeCommand } },
                 null!, string.Empty, probe.TransportFailure ?? string.Empty, string.Empty, "codex-command-exec");
             return [RunnerEnvironment.OrderedDictionaryToJsonObject(observation)];
         }
@@ -296,7 +310,7 @@ internal sealed partial class CodexEvalRunner
             try
             {
                 var runEnvironment = RunnerEnvironment.CreateRunnerEnvironment(run);
-                version = await RunnerEnvironment.GetExternalCommandVersionAsync(command, cancellationToken, run.WorkingDirectoryPath, runEnvironment).ConfigureAwait(false);
+                version = await RunnerEnvironment.GetExternalCommandVersionAsync(command, run.WorkingDirectoryPath, runEnvironment, cancellationToken).ConfigureAwait(false);
                 if (version == "unavailable")
                 {
                     reasons.Add("The Codex CLI did not expose an exact observable version through --version.");
@@ -513,7 +527,7 @@ internal sealed partial class CodexEvalRunner
                 }
                 else
                 {
-                    Console.Error.WriteLine($"Retained projection '{projection.Root}' because process exit was not observed.");
+                    await Console.Error.WriteLineAsync($"Retained projection '{projection.Root}' because process exit was not observed.").ConfigureAwait(false);
                 }
             }
         }
@@ -603,7 +617,7 @@ internal sealed partial class CodexEvalRunner
         var transport = new ProjectedTransport();
         var evidenceSynced = false;
         var readinessBlocked = false;
-        if (Environment.GetEnvironmentVariable("AGENTIC_RUNNER_PROGRESS") == "1") Console.Error.WriteLine($"Codex execution projection: '{projection.Root}'.");
+        if (Environment.GetEnvironmentVariable("AGENTIC_RUNNER_PROGRESS") == "1") await Console.Error.WriteLineAsync($"Codex execution projection: '{projection.Root}'.").ConfigureAwait(false);
         try
         {
             var readiness = await InvokeReadinessAsync(executionInputs, command, auth, hardFilesystem ? sandbox : null, cancellationToken).ConfigureAwait(false);
@@ -683,10 +697,10 @@ internal sealed partial class CodexEvalRunner
 
             if (File.Exists(physicalLastResponsePath))
             {
-                transport.ProjectedFinalResponse = File.ReadAllText(physicalLastResponsePath, Utf8NoBom);
+                transport.ProjectedFinalResponse = await File.ReadAllTextAsync(physicalLastResponsePath, Utf8NoBom, cancellationToken).ConfigureAwait(false);
                 var logicalLastResponsePath = System.IO.Path.Combine(inputs.Run.RunRoot, LastResponsePath.Replace('/', System.IO.Path.DirectorySeparatorChar));
                 Directory.CreateDirectory(System.IO.Path.GetDirectoryName(logicalLastResponsePath)!);
-                File.WriteAllText(logicalLastResponsePath, transport.ProjectedFinalResponse, Utf8NoBom);
+                await File.WriteAllTextAsync(logicalLastResponsePath, transport.ProjectedFinalResponse, Utf8NoBom, cancellationToken).ConfigureAwait(false);
             }
 
             transport.CaptureArtifacts.Add(WriteCapture(inputs.Run, "evidence/codex-events.jsonl", process.Stdout));
@@ -724,7 +738,7 @@ internal sealed partial class CodexEvalRunner
                 transport.ProjectionCleanup["diagnostic"] = $"Retained Codex projection '{projection.Root}'. Inspect the runner error and recover evidence before removing it.";
             }
 
-            if (J.Str(transport.ProjectionCleanup["diagnostic"]) is { Length: > 0 } message) Console.Error.WriteLine(message);
+            if (J.Str(transport.ProjectionCleanup["diagnostic"]) is { Length: > 0 } message) await Console.Error.WriteLineAsync(message).ConfigureAwait(false);
         }
     }
 

@@ -129,7 +129,14 @@ internal sealed class RunnerChildProcess : IDisposable
         var progressEnabled = !string.IsNullOrWhiteSpace(runner) || !string.IsNullOrWhiteSpace(workerId);
         var effectiveHeartbeat = heartbeatSeconds > 0 ? heartbeatSeconds : RunnerProgress.GetHeartbeatIntervalSeconds();
         int? pid = null;
-        try { pid = process.Id; } catch { }
+        try
+        {
+            pid = process.Id;
+        }
+        catch (InvalidOperationException)
+        {
+            // Process may have exited before its PID could be observed.
+        }
         var effectiveTimeout = Math.Max(1, timeoutSeconds);
 
         var child = new RunnerChildProcess
@@ -327,7 +334,14 @@ internal sealed class RunnerChildProcess : IDisposable
                         break;
                     }
 
-                    try { HeartbeatTick(); } catch { }
+                    try
+                    {
+                        HeartbeatTick();
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException or InvalidOperationException)
+                    {
+                        // Heartbeat logging is best-effort and must not abort waiting for the child process.
+                    }
                 }
             }
         }
@@ -395,8 +409,23 @@ internal sealed class RunnerChildProcess : IDisposable
             CleanupFailures.Add("Runner child output drain failed or exceeded its 5-second grace period.");
         }
 
-        try { StdoutActivity.FinalizeActivity(); } catch { }
-        try { StderrActivity.FinalizeActivity(); } catch { }
+        try
+        {
+            StdoutActivity.FinalizeActivity();
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+            // Activity finalization is best-effort during shutdown after output streams have drained.
+        }
+
+        try
+        {
+            StderrActivity.FinalizeActivity();
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+            // Activity finalization is best-effort during shutdown after output streams have drained.
+        }
         try { _ = DrainRelay(); } catch (Exception ex) { CleanupFailures.Add($"Output relay failed: {ex.Message}"); }
 
         foreach (var stream in new Stream[] { StdoutStream, StderrStream })
@@ -438,7 +467,14 @@ internal sealed class RunnerChildProcess : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             foreach (var child in running)
             {
-                try { child.HeartbeatTick(); } catch { }
+                try
+                {
+                    child.HeartbeatTick();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException or InvalidOperationException)
+                {
+                    // Heartbeat logging is best-effort and must not interrupt the fan-out wait loop.
+                }
             }
 
             DateTime? earliestDeadline = null;
@@ -478,6 +514,13 @@ internal sealed class RunnerChildProcess : IDisposable
 
     public void Dispose()
     {
-        try { Complete("disposed"); } catch { }
+        try
+        {
+            Complete("disposed");
+        }
+        catch (Exception)
+        {
+            // Dispose must not throw if best-effort child process completion fails.
+        }
     }
 }

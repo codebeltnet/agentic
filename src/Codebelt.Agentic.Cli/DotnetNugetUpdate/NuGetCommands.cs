@@ -324,8 +324,19 @@ internal static class Commands
         foreach (var file in propsFiles)
         {
             var name = Path.GetFileName(file);
-            var scope = name.Equals("Directory.Build.props", StringComparison.OrdinalIgnoreCase) ? "Directory.Build.props"
-                : Path.GetExtension(file).Equals(".props", StringComparison.OrdinalIgnoreCase) ? "Props" : "Targets";
+            string scope;
+            if (name.Equals("Directory.Build.props", StringComparison.OrdinalIgnoreCase))
+            {
+                scope = "Directory.Build.props";
+            }
+            else if (Path.GetExtension(file).Equals(".props", StringComparison.OrdinalIgnoreCase))
+            {
+                scope = "Props";
+            }
+            else
+            {
+                scope = "Targets";
+            }
             var map = PropertyMap(root, file, Path.GetDirectoryName(file)!, new Dictionary<string, string>(IgnoreCase), new HashSet<string>(IgnoreCase));
             foreach (var (property, condition, raw, _) in FrameworkProperties(file))
             {
@@ -504,8 +515,15 @@ internal static class Commands
         return [.. items.Select((item, index) =>
         {
             if (item is not JsonObject update) throw new ArgumentException($"Update {index + 1} is not a JSON object.");
-            string? Field(string name) => update.FirstOrDefault(pair => pair.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Value is { } value
-                ? value.GetValueKind() == System.Text.Json.JsonValueKind.String ? value.GetValue<string>() : value.ToJsonString() : null;
+            string? Field(string name)
+            {
+                if (update.FirstOrDefault(pair => pair.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Value is not { } value)
+                {
+                    return null;
+                }
+
+                return value.GetValueKind() == System.Text.Json.JsonValueKind.String ? value.GetValue<string>() : value.ToJsonString();
+            }
             string Required(string name) => Field(name) is { Length: > 0 } value ? value : throw new ArgumentException($"Update {index + 1} has no '{name}'.");
             // The new version is written into MSBuild XML as text, so only a literal NuGet version is accepted: a range,
             // a property reference or markup would change what the file means, not just which version it names.
@@ -542,7 +560,7 @@ internal static class Commands
             ["to"] = update.To,
         });
 
-        bool Targets(Declaration declaration, Update update) =>
+        static bool Targets(Declaration declaration, Update update) =>
             IgnoreCase.Equals(declaration.Id, update.Id) && IgnoreCase.Equals(declaration.Condition ?? "", update.Condition ?? "")
             && (string.IsNullOrWhiteSpace(update.SourceFile) || IgnoreCase.Equals(declaration.SourceFile, update.SourceFile))
             && (string.IsNullOrWhiteSpace(update.Element) || IgnoreCase.Equals(declaration.Element, update.Element));
@@ -627,7 +645,8 @@ internal static class Commands
         var conditionAttribute = new Regex(@"Condition\s*=\s*(['""])(.*?)\1", RegexOptions.None, TimeSpan.FromSeconds(2));
         string? groupCondition = null;
 
-        for (var index = 0; index < lines.Length; index++)
+        var index = 0;
+        while (index < lines.Length)
         {
             var line = lines[index];
             if (Regex.IsMatch(line, @"<ItemGroup\b", ci, TimeSpan.FromSeconds(2)))
@@ -642,7 +661,11 @@ internal static class Commands
                 }
             }
             if (Regex.IsMatch(line, @"</ItemGroup\s*>", ci, TimeSpan.FromSeconds(2))) groupCondition = null;
-            if (!open.IsMatch(line)) continue;
+            if (!open.IsMatch(line))
+            {
+                index++;
+                continue;
+            }
 
             var blockStart = index;
             var (tagText, end) = Tag(index);
@@ -668,7 +691,7 @@ internal static class Commands
                     }
                     if (!closed)
                     {
-                        index = blockEnd;
+                        index = blockEnd + 1;
                         continue;
                     }
                 }
@@ -677,19 +700,19 @@ internal static class Commands
             var blockText = string.Join('\n', block);
             if (!Regex.IsMatch(blockText, @"Include\s*=\s*(['""])" + Regex.Escape(id) + @"\1", RegexOptions.None, TimeSpan.FromSeconds(2)))
             {
-                index = blockEnd;
+                index = blockEnd + 1;
                 continue;
             }
             var own = conditionAttribute.Match(tagText) is { Success: true } found ? Decode(found.Groups[2].Value) : null;
             var effective = !string.IsNullOrEmpty(own) ? own : Decode(groupCondition);
             if (!IgnoreCase.Equals(condition ?? "", effective ?? ""))
             {
-                index = blockEnd;
+                index = blockEnd + 1;
                 continue;
             }
             if (ReplaceVersion(blockText, from, to) is not { } updated)
             {
-                index = blockEnd;
+                index = blockEnd + 1;
                 continue;
             }
             return string.Join('\n', [.. lines[..blockStart], .. Regex.Split(updated, "\r\n|\n|\r", RegexOptions.None, TimeSpan.FromSeconds(2)), .. lines[(blockEnd + 1)..]]);
@@ -735,14 +758,20 @@ internal static class Commands
         var ready = auto.Where(row => string.IsNullOrWhiteSpace(row.Declaration.Note)).ToList();
         var updates = ready.Select(row => new Update(row.Declaration.Id, row.Declaration.Condition, row.Declaration.Current!, row.Candidate!, row.Declaration.SourceFile, null)).ToList();
 
-        JsonObject apply = updates.Count > 0
-            ? Apply(audit.RepoRoot, updates, dryRun)
-            : new JsonObject
+        JsonObject apply;
+        if (updates.Count > 0)
+        {
+            apply = Apply(audit.RepoRoot, updates, dryRun);
+        }
+        else
+        {
+            apply = new JsonObject
             {
                 ["skipped"] = true,
                 ["reason"] = noteHeld.Count > 0 ? "no note-bearing auto candidates were applied automatically" : "no safe updates were found",
                 ["results"] = new JsonArray(),
             };
+        }
         var outcomes = apply["results"]!.AsArray().Select(result => (string?)result!["outcome"]).ToList();
         var applied = outcomes.Count(outcome => outcome == "applied");
         var failed = outcomes.Count(outcome => outcome is not ("applied" or "dry-run"));

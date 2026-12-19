@@ -14,7 +14,9 @@ namespace Codebelt.Agentic.Cli.DotnetTest;
 
 internal static class PackageResolution
 {
+#pragma warning disable S1075 // Canonical public NuGet.org v3 service index default; overridable via --source.
     public const string DefaultServiceIndexUrl = "https://api.nuget.org/v3/index.json";
+#pragma warning restore S1075
     private static readonly Regex XunitPackageRegex = new(@"^xunit(\.|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
     private static readonly Regex StableVersionRegex = new(@"^\d+(?:\.\d+){1,3}$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
     private static readonly Regex TfmRegex = new(@"^net(?:standard)?\d+(?:\.\d+)+$|^net\d{2,3}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
@@ -145,9 +147,15 @@ internal static class PackageResolution
         try
         {
             onPhase?.Invoke("verifying combined package compatibility via dotnet restore");
-            var dotnetExe = string.IsNullOrWhiteSpace(restoreExecutable)
-                ? ExecutableResolver.Resolve(OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet")
-                : restoreExecutable;
+            string dotnetExe;
+            if (string.IsNullOrWhiteSpace(restoreExecutable))
+            {
+                dotnetExe = ExecutableResolver.Resolve(OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+            }
+            else
+            {
+                dotnetExe = restoreExecutable;
+            }
             var resolution = await ResolvePackageSetAsync(fetched, 0, [], targetFrameworks, workspace, dotnetExe, timeout, token);
             if (!resolution.Compatible)
             {

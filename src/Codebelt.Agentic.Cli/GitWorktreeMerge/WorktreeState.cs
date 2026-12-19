@@ -24,7 +24,7 @@ internal static class WorktreeState
     {
         if (arguments is [] or ["help" or "--help" or "-h", ..])
         {
-            Console.Error.WriteLine(Usage);
+            await Console.Error.WriteLineAsync(Usage);
             return 0;
         }
 
@@ -46,7 +46,7 @@ internal static class WorktreeState
         var command = args.FirstOrDefault() ?? "help";
         if (command == "help")
         {
-            Console.Error.WriteLine(Usage);
+            await Console.Error.WriteLineAsync(Usage);
             return 0;
         }
 
@@ -281,12 +281,13 @@ internal static class WorktreeState
         if (head != tree.Tip || fullBranch != tree.Branch) return new(false, [], [], false, false);
 
         var entries = new List<string>();
-        for (var index = 0; index < status.Length; index++)
+        var index = 0;
+        while (index < status.Length)
         {
-            var record = status[index];
+            var record = status[index++];
             if (record[0] == '#') continue;
             entries.Add(record);
-            if (record[0] == '2') entries.Add(status[++index]); // Porcelain v2 emits the rename origin as a second field.
+            if (record[0] == '2') entries.Add(status[index++]); // Porcelain v2 emits the rename origin as a second field.
         }
 
         var indexEntries = (await Git.RunAsync(tree.Path, token, ["ls-files", "-v", "--stage", "--sparse", "-z"])).Output
@@ -348,8 +349,12 @@ internal static class WorktreeState
             return new Worktree(Path.GetFullPath(fields[0][9..]), Field("HEAD"), Field("branch"), index == 0,
                 fields.Contains("bare"), Field("locked"), Field("prunable"));
 
-            string? Field(string name) => fields.FirstOrDefault(field => field == name || field.StartsWith(name + " ", StringComparison.Ordinal))
-                is { } match ? match.Length == name.Length ? "" : match[(name.Length + 1)..] : null;
+            string? Field(string name)
+            {
+                var match = fields.FirstOrDefault(field => field == name || field.StartsWith(name + " ", StringComparison.Ordinal));
+                if (match is null) return null;
+                return match.Length == name.Length ? "" : match[(name.Length + 1)..];
+            }
         }).ToArray();
 
     private static bool IsOid(string? value) => value is { Length: 40 or 64 } && value.All(Uri.IsHexDigit) && value.Any(character => character != '0');

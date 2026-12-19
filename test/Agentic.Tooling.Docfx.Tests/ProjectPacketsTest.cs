@@ -1,8 +1,8 @@
 using Codebelt.Extensions.Xunit;
 using Xunit;
-using static DocfxProjectPackets;
-using static DocfxScopeResolver;
-using static DocfxValidationWorkspaces;
+using static Codebelt.Agentic.Cli.DotnetDocfxDigest.DocfxProjectPackets;
+using static Codebelt.Agentic.Cli.DotnetDocfxDigest.DocfxScopeResolver;
+using static Codebelt.Agentic.Cli.DotnetDocfxDigest.DocfxValidationWorkspaces;
 
 namespace Agentic.Tooling.Docfx.Tests;
 

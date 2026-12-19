@@ -2,7 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Codebelt.Extensions.Xunit;
 using Xunit;
-using static DocfxBehavioralEvidence;
+using static Codebelt.Agentic.Cli.DotnetDocfxDigest.DocfxBehavioralEvidence;
 
 namespace Agentic.Tooling.Docfx.Tests;
 

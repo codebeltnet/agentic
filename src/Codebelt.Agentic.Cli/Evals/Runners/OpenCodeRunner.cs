@@ -13,6 +13,8 @@ namespace Agentic.Evals;
 /// </summary>
 internal sealed partial class OpenCodeEvalRunner : NativeEvalRunner
 {
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+    private static readonly string[] ForbiddenCliFlags = ["--pure", "--continue", "--session"];
     private const string Mechanism = "Runner-owned OpenCode CLI session (opencode run --format json): the runner starts one fresh foreground process, captures its exact non-empty session identity from structured JSON events, and uses only installed-help-proven explicit --session <session-id> continuation for scripted turns";
     private const string HarnessName = "OpenCode CLI";
     private const string ProgressPhase = "opencode-cli";
@@ -24,7 +26,7 @@ internal sealed partial class OpenCodeEvalRunner : NativeEvalRunner
         var descriptor = CreateDescriptor();
         RunnerContracts.AssertRunnerDescriptor(descriptor);
         var command = ResolveCommand();
-        var version = command is null ? "unavailable" : await RunnerEnvironment.GetExternalCommandVersionAsync(command, cancellationToken).ConfigureAwait(false);
+        var version = command is null ? "unavailable" : await RunnerEnvironment.GetExternalCommandVersionAsync(command, cancellationToken: cancellationToken).ConfigureAwait(false);
         descriptor["harness"] = new JsonObject { ["name"] = HarnessName, ["version"] = version };
         return descriptor;
     }
@@ -148,15 +150,18 @@ internal sealed partial class OpenCodeEvalRunner : NativeEvalRunner
         }
         catch (IOException)
         {
+            // Fall back to the originally resolved command if the Windows shim cannot be read.
         }
 
         return command;
     }
 
-    private static ResolvedExternalCommand? ResolveSandbox() =>
-        OperatingSystem.IsLinux() ? RunnerEnvironment.ResolveExternalCommand("bwrap")
-        : OperatingSystem.IsMacOS() ? RunnerEnvironment.ResolveExternalCommand("sandbox-exec")
-        : null;
+    private static ResolvedExternalCommand? ResolveSandbox()
+    {
+        if (OperatingSystem.IsLinux()) return RunnerEnvironment.ResolveExternalCommand("bwrap");
+        if (OperatingSystem.IsMacOS()) return RunnerEnvironment.ResolveExternalCommand("sandbox-exec");
+        return null;
+    }
 
     private static Task<RunnerProcessResult> InvokeCliAsync(
         ResolvedExternalCommand command, IReadOnlyList<string> arguments, ResolvedRunContract run, IReadOnlyDictionary<string, string> environment,
@@ -306,7 +311,7 @@ internal sealed partial class OpenCodeEvalRunner : NativeEvalRunner
                 {
                     foreach (var name in new[] { "data", "cache", "config", "state", "db" })
                     {
-                        var nativePath = Regex.Match(paths.Stdout, $@"(?im)^\s*{name}\s*:?[ \t]+(?<path>[^\r\n]+)");
+                        var nativePath = Regex.Match(paths.Stdout, $@"(?im)^\s*{name}\s*:?[ \t]+(?<path>[^\r\n]+)", RegexOptions.None, RegexTimeout);
                         if (!nativePath.Success || !Inside(run.HomeDirectoryPath, nativePath.Groups["path"].Value.Trim()))
                         {
                             throw new InvalidOperationException($"OpenCode v2 did not report an isolated '{name}' path.");
@@ -527,10 +532,23 @@ internal sealed partial class OpenCodeEvalRunner : NativeEvalRunner
         var valid = run.CandidateSkillExposed
             ? errors.Count == 0 && candidates.Count == 1 && ambient.Count == 0 && candidateHash == preparedHash
             : errors.Count == 0 && skills.Count == 0;
-        var reason = valid ? null
-            : errors.Count > 0 ? string.Join(' ', errors)
-            : run.CandidateSkillExposed ? "physical OpenCode skill roots do not contain exactly the prepared candidate and no ambient skills."
-            : "without_skill physical OpenCode skill roots are not empty.";
+        string? reason;
+        if (valid)
+        {
+            reason = null;
+        }
+        else if (errors.Count > 0)
+        {
+            reason = string.Join(' ', errors);
+        }
+        else if (run.CandidateSkillExposed)
+        {
+            reason = "physical OpenCode skill roots do not contain exactly the prepared candidate and no ambient skills.";
+        }
+        else
+        {
+            reason = "without_skill physical OpenCode skill roots are not empty.";
+        }
         return new SkillRoots(valid, run.CandidateSkillExposed, candidatePath, candidates.Count, candidateHash, preparedHash, ambient, skills, errors, reason);
     }
 
@@ -744,7 +762,17 @@ internal sealed partial class OpenCodeEvalRunner : NativeEvalRunner
         var capabilities = (JsonObject)CreateDescriptor()["capabilities"]!.DeepClone();
         capabilities["filesystem_confinement"] = hardFilesystem ? "supported" : "unsupported";
         capabilities["candidate_skill_exposure"] = run.CandidateSkillExposed ? "supported" : "excluded";
-        capabilities["scripted_multi_turn_same_session"] = run.Interaction is null ? "conditional" : continuation is { Available: true } ? "supported" : "unsupported";
+        string multiTurnCapability;
+        if (run.Interaction is null)
+        {
+            multiTurnCapability = "conditional";
+        }
+        else
+        {
+            multiTurnCapability = continuation is { Available: true } ? "supported" : "unsupported";
+        }
+
+        capabilities["scripted_multi_turn_same_session"] = multiTurnCapability;
         return capabilities;
     }
 
@@ -775,7 +803,7 @@ internal sealed partial class OpenCodeEvalRunner : NativeEvalRunner
         JsonObject? debugConfig = null;
         var v2 = false;
         var continuation = Continuation.NotProbed;
-        JsonObject Check(string name, string status, string detail) => RunnerContracts.CreatePreflightCheck(name, status, detail);
+        static JsonObject Check(string name, string status, string detail) => RunnerContracts.CreatePreflightCheck(name, status, detail);
         try
         {
             GetProjectionPlan(inputs);
@@ -818,7 +846,7 @@ internal sealed partial class OpenCodeEvalRunner : NativeEvalRunner
             try
             {
                 var clock = Stopwatch.StartNew();
-                version = await RunnerEnvironment.GetExternalCommandVersionAsync(command, cancellationToken, run.WorkingDirectoryPath, RunnerEnvironment.CreateRunnerEnvironment(run)).ConfigureAwait(false);
+                version = await RunnerEnvironment.GetExternalCommandVersionAsync(command, run.WorkingDirectoryPath, RunnerEnvironment.CreateRunnerEnvironment(run), cancellationToken).ConfigureAwait(false);
                 Probe("version_probe_duration_seconds", Math.Round(clock.Elapsed.TotalSeconds, 3));
                 if (version == "unavailable")
                 {
@@ -893,7 +921,7 @@ internal sealed partial class OpenCodeEvalRunner : NativeEvalRunner
                     }
 
                     var constructed = CreateCliArguments(inputs, OperatingSystem.IsLinux() && sandbox is not null, v2);
-                    foreach (var forbidden in new[] { "--pure", "--continue", "--session" }.Where(constructed.Contains))
+                    foreach (var forbidden in ForbiddenCliFlags.Where(constructed.Contains))
                     {
                         reasons.Add($"The constructed OpenCode invocation must not use session or project-suppression option '{forbidden}'.");
                     }
@@ -951,7 +979,7 @@ internal sealed partial class OpenCodeEvalRunner : NativeEvalRunner
                 if (run.Interaction is not null && !checks.Any(c => J.Str(c["name"]) == "scripted_multi_turn_same_session"))
                 {
                     continuation = continuation with { Reason = "OpenCode capability inspection failed before exact-session continuation could be proven." };
-                    checks.Add(Check("scripted_multi_turn_same_session", "failed", continuation.Reason!));
+                    checks.Add(Check("scripted_multi_turn_same_session", "failed", continuation.Reason));
                 }
             }
         }
@@ -1036,6 +1064,18 @@ internal sealed partial class OpenCodeEvalRunner : NativeEvalRunner
         var preflightTiming = new JsonObject { ["total_duration_seconds"] = Math.Round((DateTime.UtcNow - started).TotalSeconds, 3), ["probe_count"] = probes };
         foreach (var (name, value) in timing.ToList()) preflightTiming[name] = value?.DeepClone();
         document["timing"] = preflightTiming;
+        string permissionLayer;
+        if (debugConfig is null)
+        {
+            permissionLayer = "unavailable";
+        }
+        else
+        {
+            permissionLayer = J.Bool(debugConfig["available"], false) && J.Bool(debugConfig["permission_match"], false)
+                ? "supported_and_verified"
+                : "unavailable_or_unverified";
+        }
+
         document["protocol_observations"] = new JsonObject
         {
             ["effective_home"] = new JsonObject
@@ -1062,8 +1102,7 @@ internal sealed partial class OpenCodeEvalRunner : NativeEvalRunner
                 ["permission_skill"] = policy?["configured_permission_skill"]?.DeepClone(),
                 ["expected_permission_skill"] = policy?["expected_permission_skill"]?.DeepClone() ?? GetSkillPermissionPolicy(run),
                 ["permission_match"] = policy is not null && J.Bool(policy["permission_match"], false),
-                ["permission_layer"] = debugConfig is null ? "unavailable"
-                    : J.Bool(debugConfig["available"], false) && J.Bool(debugConfig["permission_match"], false) ? "supported_and_verified" : "unavailable_or_unverified",
+                ["permission_layer"] = permissionLayer,
                 ["external_skill_scans_disabled"] = policy is not null && J.Bool(policy["external_skill_scans_disabled"], false),
                 ["claude_code_skill_scans_disabled"] = policy is not null && J.Bool(policy["claude_code_skill_scans_disabled"], false),
                 ["mechanism"] = policy is null ? "isolated physical home/config boundary" : J.Str(policy["mechanism"]),

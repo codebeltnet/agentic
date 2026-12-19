@@ -10,6 +10,8 @@ namespace Codebelt.Agentic.Cli.GitVisualCommits;
 /// <summary>Commit subject and Co-authored-by trailer rules. No process or network access happens here.</summary>
 internal static class CommitRules
 {
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+
     public const int MaxLength = 70;
 
     /// <summary>The longest squash-summary line: the conventional 72-column commit body width.</summary>
@@ -170,7 +172,7 @@ internal static class CommitRules
             var line = items[index];
             var step = $"verifying Co-authored-by trailer {index + 1}/{items.Count}";
             progress?.Invoke(items.Count, completed, failed, 1, step);
-            var match = Regex.Match(line, @"^Co-authored-by:\s*(?<name>.+?)\s*<(?<email>[^<>\s]+@[^<>\s]+)>\s*$", RegexOptions.IgnoreCase);
+            var match = Regex.Match(line, @"^Co-authored-by:\s*(?<name>.+?)\s*<(?<email>[^<>\s]+@[^<>\s]+)>\s*$", RegexOptions.IgnoreCase, RegexTimeout);
             if (!match.Success)
             {
                 errors.Add($"Malformed Co-authored-by trailer '{line}'; remove this trailer.");

@@ -83,12 +83,14 @@ internal sealed class CommandArguments
         var found = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var flags = new HashSet<string>(StringComparer.Ordinal);
         var loose = new List<string>();
-        for (var index = 0; index < arguments.Count; index++)
+        var index = 0;
+        while (index < arguments.Count)
         {
             var argument = arguments[index];
             if (!argument.StartsWith('-') || argument.Length == 1)
             {
                 loose.Add(positional ? argument : throw new UsageException($"Unexpected positional argument '{argument}'."));
+                index++;
                 continue;
             }
 
@@ -99,6 +101,7 @@ internal sealed class CommandArguments
             if (switchSet.Contains(name) && equals < 0)
             {
                 flags.Add(name);
+                index++;
             }
             else if (valueSet.Contains(name))
             {
@@ -116,7 +119,16 @@ internal sealed class CommandArguments
                     throw new UsageException($"--{name} was given more than once.");
                 }
 
-                list.Add(equals > 0 ? argument[(equals + 1)..] : arguments[++index]);
+                if (equals > 0)
+                {
+                    list.Add(argument[(equals + 1)..]);
+                    index++;
+                }
+                else
+                {
+                    list.Add(arguments[index + 1]);
+                    index += 2;
+                }
             }
             else
             {

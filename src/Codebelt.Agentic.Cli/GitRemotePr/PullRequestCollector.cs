@@ -8,6 +8,8 @@ namespace Codebelt.Agentic.Cli.GitRemotePr;
 /// <summary>Runs Git and the GitHub CLI without prompts. Only stdout is data; stderr is used in failures.</summary>
 internal sealed class Tools(string directory, CancellationToken token)
 {
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+
     public async Task<string> GitAsync(params string[] arguments)
     {
         var result = await TryAsync("git", ["-c", "core.fsmonitor=false", .. arguments]);
@@ -40,7 +42,7 @@ internal sealed class Tools(string directory, CancellationToken token)
     {
         var text = await GitAsync("ls-remote", "--heads", remote, $"refs/heads/{branch}");
         if (string.IsNullOrWhiteSpace(text)) return null;
-        var match = Regex.Match(text, @"^([0-9a-f]{40,64})\s+refs/heads/");
+        var match = Regex.Match(text, @"^([0-9a-f]{40,64})\s+refs/heads/", RegexOptions.None, RegexTimeout);
         return match.Success ? match.Groups[1].Value : throw new InvalidOperationException($"Cannot parse remote head for {remote}/{branch}.");
     }
 
@@ -227,7 +229,15 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
         var merge = settings.GetValueOrDefault($"branch.{branch}.merge", string.Empty);
         if (remote.Length == 0 && merge.Length == 0)
         {
-            var publish = remotes.ContainsKey("origin") ? "origin" : remotes.Count == 1 ? remotes.Keys.Single() : null;
+            string? publish = null;
+            if (remotes.ContainsKey("origin"))
+            {
+                publish = "origin";
+            }
+            else if (remotes.Count == 1)
+            {
+                publish = remotes.Keys.Single();
+            }
             return publish is null
                 ? throw new InvalidOperationException("No unambiguous GitHub publication remote. Configure a GitHub origin or explicit branch tracking before retrying.")
                 : (publish, branch, true, remotes);
@@ -267,7 +277,19 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
             throw new InvalidOperationException($"Fork parent for {headRepository} is ambiguous. Supply the canonical base repository with -Repository owner/repo.");
         }
 
-        var requested = !string.IsNullOrEmpty(repository) ? repository : fork ? parent! : headRepository;
+        string requested;
+        if (!string.IsNullOrEmpty(repository))
+        {
+            requested = repository;
+        }
+        else if (fork)
+        {
+            requested = parent!;
+        }
+        else
+        {
+            requested = headRepository;
+        }
         var meta = requested.Equals(headRepository, StringComparison.OrdinalIgnoreCase) ? head : await tools.GetAsync($"repos/{requested}");
         var resolved = Text(meta["full_name"]) ?? throw new InvalidOperationException($"Cannot resolve GitHub base repository {requested}.");
         if (IsFalse(meta["permissions"]?["pull"])) throw new InvalidOperationException($"Authenticated account {viewer} cannot read {requested} or create a PR against it.");

@@ -26,6 +26,7 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
 {
     private const string Mechanism = "Runner-owned Claude Code headless session (claude -p --output-format stream-json): the runner starts one fresh foreground process with a runner-assigned --session-id and verifies the session, model, and working directory from the structured init/assistant/result events";
     private const string ProjectionPrefix = "agentic-claude-projection-";
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
 
     // Optional documented credentials are passed through only when the harness itself was started with them; the
     // default is the harness's own login.
@@ -140,7 +141,7 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
     private static async Task<string> GetHarnessVersionAsync(CancellationToken cancellationToken)
     {
         var command = RunnerEnvironment.ResolveExternalCommand("claude");
-        return command is null ? "unavailable" : await RunnerEnvironment.GetExternalCommandVersionAsync(command, cancellationToken).ConfigureAwait(false);
+        return command is null ? "unavailable" : await RunnerEnvironment.GetExternalCommandVersionAsync(command, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     private static JsonObject ReadReference()
@@ -200,7 +201,7 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
     {
         var skillsRoot = Path.Combine(configDirectory, "skills");
         return Directory.Exists(skillsRoot)
-            ? Directory.EnumerateDirectories(skillsRoot).Select(d => Path.GetFileName(d)!).ToList()
+            ? Directory.EnumerateDirectories(skillsRoot).Select(d => Path.GetFileName(d)).ToList()
             : [];
     }
 
@@ -286,7 +287,7 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
         if (!ToolProfiles.Contains(profile.ToolProfile, StringComparer.Ordinal)) reasons.Add($"tool_profile '{profile.ToolProfile}' is not supported by claude.");
 
         var selectorPattern = PackageIntegrity.JsonText(reference["model_selector_pattern"]);
-        if (!Regex.IsMatch(profile.Model, selectorPattern, RegexOptions.CultureInvariant))
+        if (!Regex.IsMatch(profile.Model, selectorPattern, RegexOptions.CultureInvariant, RegexTimeout))
         {
             reasons.Add($"Claude Code model '{profile.Model}' is not a full Claude model id. Aliases such as 'opus' resolve to a moving target and cannot satisfy the exact model lock; pass a full id such as '{PackageIntegrity.JsonText(reference["model"])}'.");
         }
@@ -532,10 +533,17 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
 
     private static List<string> GetNameList(JsonNode? value) =>
         (value as JsonArray ?? [])
-            .Where(n => n is not null)
-            .Select(n => n is JsonValue ? PackageIntegrity.JsonText(n) : PackageIntegrity.JsonText(n!["name"]) is { Length: > 0 } name ? name : PackageIntegrity.JsonText(n!["path"]))
+            .OfType<JsonNode>()
+            .Select(ExtractName)
             .Where(n => !string.IsNullOrWhiteSpace(n))
             .ToList();
+
+    private static string ExtractName(JsonNode node)
+    {
+        if (node is JsonValue) return PackageIntegrity.JsonText(node);
+        var name = PackageIntegrity.JsonText(node["name"]);
+        return name.Length > 0 ? name : PackageIntegrity.JsonText(node["path"]);
+    }
 
     internal sealed class EventStream
     {
@@ -623,10 +631,21 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
         };
     }
 
-    private static long ReadLong(JsonNode? node) =>
-        node is JsonValue value && value.TryGetValue<long>(out var number) ? number
-        : node is JsonValue d && d.TryGetValue<double>(out var real) ? (long)real
-        : long.TryParse(PackageIntegrity.JsonText(node), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
+    private static long ReadLong(JsonNode? node)
+    {
+        if (node is JsonValue value && value.TryGetValue<long>(out var number)) return number;
+        if (node is JsonValue d && d.TryGetValue<double>(out var real)) return (long)real;
+        return long.TryParse(PackageIntegrity.JsonText(node), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
+    }
+
+    internal static async Task SaveTranscriptAsync(string evidenceDirectory, string stdout, string stderr, CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(evidenceDirectory);
+        // Session cleanup removes the other copy, so persist both streams before observing cancellation.
+        await File.WriteAllTextAsync(Path.Combine(evidenceDirectory, "claude-events.jsonl"), stdout, EvalPaths.Utf8NoBom, CancellationToken.None).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(evidenceDirectory, "claude-stderr.txt"), stderr, EvalPaths.Utf8NoBom, CancellationToken.None).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+    }
 
     private static async Task<JsonObject> ExecuteAsync(ResolvedRunContract run, ResolvedExecutionProfile profile, CancellationToken cancellationToken)
     {
@@ -709,11 +728,8 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
 
             var turnsCompleted = turnRecords.Count == turnTexts.Count * 2 && !process.TimedOut && process.ExitCode == 0;
 
-            var evidenceDirectory = Path.Combine(run.RunRoot, "evidence");
-            Directory.CreateDirectory(evidenceDirectory);
             var allStdout = string.Join("\n", stdoutParts.Where(p => !string.IsNullOrEmpty(p))) + "\n";
-            File.WriteAllText(Path.Combine(evidenceDirectory, "claude-events.jsonl"), allStdout, EvalPaths.Utf8NoBom);
-            File.WriteAllText(Path.Combine(evidenceDirectory, "claude-stderr.txt"), string.Join("\n", stderrParts), EvalPaths.Utf8NoBom);
+            await SaveTranscriptAsync(Path.Combine(run.RunRoot, "evidence"), allStdout, string.Join("\n", stderrParts), cancellationToken).ConfigureAwait(false);
             const string transcriptPath = "evidence/claude-events.jsonl";
             var transcriptArtifact = RunnerContracts.CreateArtifactReference(run, transcriptPath, "run", "application/x-ndjson");
             var artifacts = new List<JsonObject> { transcriptArtifact, RunnerContracts.CreateArtifactReference(run, "evidence/claude-stderr.txt", "run", "text/plain; charset=utf-8") };
@@ -949,11 +965,9 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
         {
             if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-        }
-        catch (UnauthorizedAccessException)
-        {
+            // Best-effort cleanup of temporary Claude projection or scratch directories.
         }
     }
 

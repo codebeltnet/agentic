@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -16,6 +17,7 @@ namespace Agentic.Tooling.Evals;
 internal static partial class EvalPrerequisites
 {
     private static readonly TimeSpan DownloadTimeout = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
 
     /// <summary>Downloads <paramref name="url"/> to <paramref name="destination"/> within one deadline covering the headers and the body.</summary>
     internal static async Task DownloadAsync(HttpClient http, string url, string destination, TimeSpan timeout, CancellationToken cancellationToken)
@@ -180,7 +182,7 @@ internal static partial class EvalPrerequisites
                 {
                     var probe = await TryRunPreparationCommandAsync(
                         installed, ["--version"], workingDir, homeDir, TimeSpan.FromSeconds(15), cancellationToken).ConfigureAwait(false);
-                    supported = probe.ExitCode == 0 && Regex.IsMatch(probe.Stdout, "^" + Regex.Escape(version) + @"(?:\+|\s|$)", RegexOptions.CultureInvariant);
+                    supported = probe.ExitCode == 0 && Regex.IsMatch(probe.Stdout, "^" + Regex.Escape(version) + @"(?:\+|\s|$)", RegexOptions.CultureInvariant, RegexTimeout);
                 }
 
                 if (supported)
@@ -233,7 +235,7 @@ internal static partial class EvalPrerequisites
                         throw new InvalidOperationException("Restore prerequisite package IDs and versions must be exact.");
                     }
 
-                    references.Append($"<PackageReference Include='{id}' Version='[{version}]'/>");
+                    references.Append(CultureInfo.InvariantCulture, $"<PackageReference Include='{id}' Version='[{version}]'/>");
                 }
             }
 
@@ -346,7 +348,7 @@ internal static partial class EvalPrerequisites
         var result = await TryRunPreparationCommandAsync(command, arguments, workingDir, homeDir, timeout, cancellationToken).ConfigureAwait(false);
         if (result.ExitCode != 0)
         {
-            var exit = result.ExitCode?.ToString() ?? "timeout or launch failure";
+            var exit = result.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? "timeout or launch failure";
             throw new InvalidOperationException(
                 $"Infrastructure blocked: {executable} {string.Join(' ', arguments)} (exit {exit}). {result.Stderr.Trim()} Verify the tool and any declared public source on the preparation host.");
         }
