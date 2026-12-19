@@ -349,7 +349,7 @@ internal static class ReleaseEvidence
         foreach (var commit in commits) evidence.Associations[Str(Field(commit, "sha"))] = null;
         // GitHub lists only the newest commits of a large pull request. The comparison supplies all of them, and the listing, which
         // is GitHub's own statement of membership, and the ancestry of the head have to agree with it: a matching count proves little.
-        async Task<List<JsonObject>> ComparedCommits(int number, JsonObject pr, int expected, List<JsonObject> listed)
+        async Task<(List<JsonObject> Commits, bool Valid)> ComparedCommits(int number, JsonObject pr, int expected, List<JsonObject> listed)
         {
             var answer = await Read(Comparison(pr)) ?? [];
             var compared = answer.SelectMany(page => Items(Field(page, "commits"))).Select(AsCommit).ToList();
@@ -375,7 +375,7 @@ internal static class ReleaseEvidence
                 problem = "does not contain the commits GitHub lists for the pull request";
             }
             if (problem is not null) issues.Add($"PR #{number}: the comparison that replaces GitHub's {ListedCommitLimit}-commit listing {problem}");
-            return compared;
+            return (compared, problem is null);
         }
 
         async Task<Dictionary<string, List<int>>> HistoricalAssociations(string[] window)
@@ -462,14 +462,17 @@ internal static class ReleaseEvidence
                     Step?.Invoke($"pull request #{number}");
                     var listed = listings.GetValueOrDefault(number) ?? [.. Flatten(await Read(Listing(number)) ?? []).Select(AsCommit)];
                     var expected = Int(Field(pr, "commits"));
-                    var original = ExceedsListing(pr) ? await ComparedCommits(number, pr, expected, listed) : listed;
+                    var (original, valid) = ExceedsListing(pr) ? await ComparedCommits(number, pr, expected, listed) : (listed, true);
                     JsonArray filePages = historyOnly ? [] : await Read($"{root}/pulls/{number}/files?per_page=100") ?? [];
                     var files = Flatten(filePages).Select(file => file?.DeepClone()).ToList();
-                    covered.UnionWith(original.Select(commit => Str(Field(commit, "sha"))).Where(shas.Contains));
                     if (original.Count != expected || original.Select(commit => Str(Field(commit, "sha"))).Distinct(StringComparer.Ordinal).Count() != original.Count)
                     {
                         issues.Add($"PR #{number}: expected {expected} commits, collected {original.Count}");
+                        valid = false;
                     }
+                    // Rejected history cannot establish a prior contribution or cover other commits.
+                    if (historyOnly && !valid) continue;
+                    covered.UnionWith(original.Select(commit => Str(Field(commit, "sha"))).Where(shas.Contains));
                     if (!historyOnly && (files.Count != Int(Field(pr, "changed_files")) || files.Select(file => Str(Field(file, "filename"))).Distinct(StringComparer.Ordinal).Count() != files.Count))
                     {
                         issues.Add($"PR #{number}: changed-file count mismatch");

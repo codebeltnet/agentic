@@ -899,7 +899,8 @@ Case("a comparison that is not provably the pull request fails closed", async to
         var s = new Scenario();
         if (historical)
         {
-            s.CurrentCommits(UserCommit("a", "alice", id: 5));
+            // A rejected inventory must not settle the only current contributor and hide its own errors.
+            s.CurrentCommits(UserCommit("a", "human", id: 1));
             s.PriorPulls(commits);
         }
         else
@@ -909,6 +910,7 @@ Case("a comparison that is not provably the pull request fails closed", async to
         apply(s, Scenario.ComparisonOf(historical ? "base" : "squash", commits), historical ? s.Routes["/pulls/1"]![0]!.AsObject() : s.Pr);
         var e = await CollectAsync(s, "v1", "v2", token: inner);
         Must(!Complete(e) && Newcomers(e).Count == 0, $"{name}, historical={historical}: accepted");
+        if (historical) Must(Status(e, "human") != "returning", $"{name}: credited a rejected comparison");
         Must(Issues(e).Any(found => found.Contains(issue)), $"{name}, historical={historical}: {e["issues"]}");
         if (name == "inaccessible ref") await MustRejectAsync(e, Draft(e), inner);
     });
