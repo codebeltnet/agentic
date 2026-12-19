@@ -40,7 +40,7 @@ internal static class ValidateWorkflowsCommand
                 ["reporoot", "path", .. CommandArguments.ObservabilityValues],
                 ["json", .. CommandArguments.ObservabilitySwitches],
                 repeatable: ["path"]);
-            progressPath = options.ProgressTarget([]);
+            progressPath = options.ProgressTarget();
         }
         catch (ArgumentException exception)
         {

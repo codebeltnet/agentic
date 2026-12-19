@@ -20,7 +20,7 @@ Neither one decides the other. A minor release can contain breaking changes, and
 | `allowed_changes` | The impacts the transition permits under SemVer 2.0.0: `breaking`, `additions`, `fixes`. |
 | `problem` | A transition SemVer 2.0.0 does not allow for a stable release: minor and patch not reset after a major increment, patch not reset after a minor increment, or a target lower than a stable release already in the history of `HEAD`. |
 
-Write the class exactly as the transition gives it. Never derive it from the changes, never relabel it to match the changes, and never change the target version: the version is the maintainer's decision. Publication state has no effect on the class; it decides the scope (see `release-lifecycle.md`). Without a concrete target (`[Unreleased]`) there is no transition, so state only the compatibility impact.
+Write the class exactly as the transition gives it. Never derive it from the changes, never relabel it to match the changes, and never change the target version: the version is the maintainer's decision. Publication state has no effect on the class; it decides the scope (see `release-lifecycle.md`). Without a concrete target (`[Unreleased]`) there is no transition, so summarize the verified outcomes without a class.
 
 `allowed_changes` follows SemVer 2.0.0:
 
@@ -44,21 +44,21 @@ Documentation, build, test, and maintenance changes with no effect on consumers 
 
 ## Highlight wording
 
-State the class, then the impact, in one paragraph:
+State the class and describe what changed. If nothing breaks, leave compatibility implicit even for a major release.
 
 ```md
 This is a minor release that contains breaking changes: it removes the legacy export command, and existing scripts must move to `export --format`. It also adds Parquet export.
 ```
 
 ```md
-This is a patch release with fixes only: it corrects the retry delay and the empty-payload handling.
+This patch release corrects the retry delay and handles empty payloads.
 ```
 
 ```md
 This is the initial release of Relay, a TCP forwarder that ships as a non-root container image.
 ```
 
-Name the breaking changes in the highlight; do not hide them behind the class. Add the migration advisory only when the evidence supports it (see the Release Highlight Contract in `SKILL.md`).
+For any class, including intentional stable patch and minor breaks, keep the breaking change, its consequences and required migration in the highlight even when SemVer flags the version. Add the migration advisory only when the evidence supports it (see the Release Highlight Contract in `SKILL.md`).
 
 ## Incompatible versioning decisions
 

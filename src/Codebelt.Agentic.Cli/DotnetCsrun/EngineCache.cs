@@ -12,9 +12,12 @@ namespace Codebelt.Agentic.Cli.DotnetCsrun;
 // repository tests call it in-process.
 internal static class EngineCache
 {
+#pragma warning disable S1075 // Canonical public GitHub Releases API default; overridable via --release-api-url.
     public const string OfficialReleaseApiUrl = "https://api.github.com/repos/codebeltnet/csrun/releases/latest";
+#pragma warning restore S1075
 
     private const int MaxRedirects = 5;
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
 
     private static readonly HashSet<string> AllowedGitHubDownloadHosts = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -239,7 +242,7 @@ internal static class EngineCache
                     .ToList();
                 if (matchingAssets.Count != 1
                     || !matchingAssets[0].TryGetProperty("digest", out var digestProp)
-                    || !Regex.IsMatch(digestProp.GetString() ?? string.Empty, @"^sha256:[0-9a-f]{64}$"))
+                    || !Regex.IsMatch(digestProp.GetString() ?? string.Empty, @"^sha256:[0-9a-f]{64}$", RegexOptions.None, RegexTimeout))
                 {
                     throw new InvalidOperationException($"csrun release {tagName} must publish one csrun.ps1 asset with a SHA-256 digest.");
                 }
@@ -290,7 +293,7 @@ internal static class EngineCache
                     System.Diagnostics.Debug.WriteLine(ex.Message);
                 }
             }
-            lockStream.Dispose();
+            await lockStream.DisposeAsync();
         }
     }
 
@@ -396,7 +399,7 @@ internal static class EngineCache
 
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(metaPath));
+            using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(metaPath, token));
             var root = doc.RootElement;
             if (!root.TryGetProperty("sha256", out var shaProp)
                 || !root.TryGetProperty("fetchedUtc", out var fetchedProp)

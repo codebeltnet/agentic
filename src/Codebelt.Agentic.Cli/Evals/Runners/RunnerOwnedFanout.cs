@@ -144,7 +144,7 @@ internal static class RunnerOwnedFanout
             using (var file = new FileStream(statePath, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
             using (var writer = new StreamWriter(file, EvalPaths.Utf8NoBom))
             {
-                writer.Write(state.ToJsonString(EvalPaths.PrettyJson) + "\n");
+                await writer.WriteAsync(state.ToJsonString(EvalPaths.PrettyJson) + "\n").ConfigureAwait(false);
             }
 
             var pending = new Queue<ManifestRunRecord>(records);
@@ -193,7 +193,7 @@ internal static class RunnerOwnedFanout
 
                 if (!File.Exists(terminal.StdoutPath) || new FileInfo(terminal.StdoutPath).Length == 0)
                 {
-                    var stderr = File.Exists(terminal.StderrPath) ? File.ReadAllText(terminal.StderrPath, EvalPaths.Utf8NoBom).Trim() : string.Empty;
+                    var stderr = File.Exists(terminal.StderrPath) ? (await File.ReadAllTextAsync(terminal.StderrPath, EvalPaths.Utf8NoBom, cancellationToken).ConfigureAwait(false)).Trim() : string.Empty;
                     throw new InvalidOperationException($"{terminal.WorkerId} runner exited with status {exitCode} without writing its manifest-declared execution result. {stderr}");
                 }
 
@@ -379,9 +379,14 @@ internal static class RunnerOwnedFanout
 
     private static void DeleteScratchFile(string path)
     {
-        try { File.Delete(path); }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort cleanup of a completed worker's scratch stderr file.
+        }
     }
 
     /// <summary>

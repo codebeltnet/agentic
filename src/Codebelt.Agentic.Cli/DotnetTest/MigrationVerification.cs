@@ -10,6 +10,7 @@ namespace Codebelt.Agentic.Cli.DotnetTest;
 internal static class MigrationVerification
 {
     private static readonly UTF8Encoding Utf8NoBom = new(false);
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
 
     public static async Task<VerifyOutput> VerifyAsync(
         string repoRoot,
@@ -59,7 +60,7 @@ internal static class MigrationVerification
         {
             var decl = declNode!.AsObject();
             var baseTypes = decl["baseTypes"]?.GetValue<string>() ?? string.Empty;
-            if (Regex.IsMatch(baseTypes, @"\bWebApplicationFactory\s*<"))
+            if (Regex.IsMatch(baseTypes, @"\bWebApplicationFactory\s*<", RegexOptions.None, RegexTimeout))
             {
                 var typeName = decl["type"]?.GetValue<string>() ?? string.Empty;
                 var declPath = decl["path"]?.GetValue<string>() ?? string.Empty;
@@ -211,19 +212,19 @@ internal static class MigrationVerification
 
         var sb = new StringBuilder();
         sb.AppendLine("================ DOTNET-TEST MIGRATION VERDICT ================");
-        sb.AppendLine($"project  : {projectRel}");
-        sb.AppendLine($"role     : {role}");
-        sb.AppendLine($"expected : {expectation}");
-        if (anchorId is not null) sb.AppendLine($"anchor   : {anchorId} {anchorVersion} (xunit major {anchorMajor})");
-        sb.AppendLine($"result   : {result} ({violations.Count} violation(s), {warnings.Count} warning(s))");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"project  : {projectRel}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"role     : {role}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"expected : {expectation}");
+        if (anchorId is not null) sb.AppendLine(CultureInfo.InvariantCulture, $"anchor   : {anchorId} {anchorVersion} (xunit major {anchorMajor})");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"result   : {result} ({violations.Count} violation(s), {warnings.Count} warning(s))");
         if (violations.Count > 0)
         {
             sb.AppendLine();
             sb.AppendLine("VIOLATIONS");
             for (var i = 0; i < violations.Count; i++)
             {
-                sb.AppendLine($"  {i + 1}. [{violations[i].Code}] {violations[i].Message}");
-                sb.AppendLine($"     evidence: {violations[i].Evidence}");
+                sb.AppendLine(CultureInfo.InvariantCulture, $"  {i + 1}. [{violations[i].Code}] {violations[i].Message}");
+                sb.AppendLine(CultureInfo.InvariantCulture, $"     evidence: {violations[i].Evidence}");
             }
         }
         if (warnings.Count > 0)
@@ -232,8 +233,8 @@ internal static class MigrationVerification
             sb.AppendLine("WARNINGS");
             for (var i = 0; i < warnings.Count; i++)
             {
-                sb.AppendLine($"  {i + 1}. [{warnings[i].Code}] {warnings[i].Message}");
-                sb.AppendLine($"     evidence: {warnings[i].Evidence}");
+                sb.AppendLine(CultureInfo.InvariantCulture, $"  {i + 1}. [{warnings[i].Code}] {warnings[i].Message}");
+                sb.AppendLine(CultureInfo.InvariantCulture, $"     evidence: {warnings[i].Evidence}");
             }
         }
         sb.AppendLine("===============================================================");

@@ -9,6 +9,8 @@ namespace Codebelt.Agentic.Cli.DotnetCsrun;
 /// <summary>The <c>sample-tools</c> capability of dotnet-csrun.</summary>
 internal static class SampleToolsCommand
 {
+    private static readonly string[] ProgressGuardOptionNames = ["path", "manifestfile", "blockfile", "expectedfile", "replacementfile", "enginepath"];
+
     public static async Task<int> RunAsync(string[] args)
     {
         // Command line for the dotnet-csrun artifact helpers in SampleArtifacts.cs (canonical identity, execution-pair generation,
@@ -42,7 +44,7 @@ internal static class SampleToolsCommand
         Console.OutputEncoding = new UTF8Encoding(false);
         if (args is [] or ["help" or "--help" or "-h"])
         {
-            Console.Error.WriteLine(usage);
+            await Console.Error.WriteLineAsync(usage);
             return args.Length == 0 ? 2 : 0;
         }
 
@@ -56,7 +58,7 @@ internal static class SampleToolsCommand
         }
         catch (ArgumentException exception)
         {
-            Console.Error.WriteLine($"{exception.Message}\n{usage}");
+            await Console.Error.WriteLineAsync($"{exception.Message}\n{usage}");
             return 2;
         }
 
@@ -72,7 +74,7 @@ internal static class SampleToolsCommand
         {
             // The snapshot must not replace one of the command's files, nor anything in the engine cache.
             var progressPath = options.ProgressTarget([
-                .. new[] { "path", "manifestfile", "blockfile", "expectedfile", "replacementfile", "enginepath" }.Select(name => new ProgressGuardPath($"--{name}", Single(name))),
+                .. ProgressGuardOptionNames.Select(name => new ProgressGuardPath($"--{name}", Single(name))),
                 new ProgressGuardPath("--cache-directory", Single("cachedirectory"), ProgressGuard.Tree)]);
             reporter = ProgressWriter.Begin($"sample-tools {command}", $"in {Directory.GetCurrentDirectory()}", progressPath, $"dotnet-csrun:sample-tools:{command}",
                 options.HeartbeatInterval, options.Quiet, options.NoHeartbeat);
@@ -83,7 +85,7 @@ internal static class SampleToolsCommand
                 {
                     var manifestJson = ReadTextOption("manifestjson", "manifestfile", "manifest");
                     var identity = SampleArtifacts.ComputeIdentity(manifestJson);
-                    Console.Out.WriteLine(JsonSerializer.Serialize(identity, jsonPrettyOptions));
+                    await Console.Out.WriteLineAsync(JsonSerializer.Serialize(identity, jsonPrettyOptions));
                     reporter.Finish(true, $"manifestSha256={identity.ManifestSha256[..12]}");
                     return 0;
                 }
@@ -93,7 +95,7 @@ internal static class SampleToolsCommand
                     var image = Single("image");
                     if (string.IsNullOrWhiteSpace(image)) throw new UsageException("--image is required.");
                     var pair = SampleArtifacts.BuildExecutionPair(manifestJson, image, Single("enginepath"));
-                    Console.Out.WriteLine(JsonSerializer.Serialize(pair, jsonPrettyOptions));
+                    await Console.Out.WriteLineAsync(JsonSerializer.Serialize(pair, jsonPrettyOptions));
                     reporter.Finish(true, $"generated native and docker wrappers for {image}");
                     return 0;
                 }
@@ -101,7 +103,7 @@ internal static class SampleToolsCommand
                 {
                     var block = ReadTextOption("block", "blockfile", "block");
                     var extracted = SampleArtifacts.ExtractWrapperManifest(block);
-                    Console.Out.Write(extracted);
+                    await Console.Out.WriteAsync(extracted);
                     reporter.Finish(true, $"extracted manifest ({extracted.Length} chars)");
                     return 0;
                 }
@@ -126,7 +128,7 @@ internal static class SampleToolsCommand
                     var releaseApiUrl = Single("releaseapiurl") ?? EngineCache.OfficialReleaseApiUrl;
                     var timeout = TimeSpan.FromSeconds(Number("timeoutseconds", 30, 1, 300));
                     var resolved = await EngineCache.ResolveAsync(cacheDir, maxAge, forceRefresh, releaseApiUrl, timeout, reporter.Progress, reporter.Warning, stop.Token);
-                    Console.Out.WriteLine(JsonSerializer.Serialize(resolved, jsonPrettyOptions));
+                    await Console.Out.WriteLineAsync(JsonSerializer.Serialize(resolved, jsonPrettyOptions));
                     reporter.Finish(true, $"source={resolved.Source} tag={resolved.Tag}");
                     return 0;
                 }
@@ -135,7 +137,7 @@ internal static class SampleToolsCommand
         catch (UsageException exception)
         {
             reporter?.Finish(false, exception.Message);
-            Console.Error.WriteLine($"{exception.Message}\n{usage}");
+            await Console.Error.WriteLineAsync($"{exception.Message}\n{usage}");
             return 2;
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
@@ -146,7 +148,7 @@ internal static class SampleToolsCommand
         catch (Exception exception)
         {
             reporter?.Finish(false, exception.Message);
-            Console.Error.WriteLine(exception.Message);
+            await Console.Error.WriteLineAsync(exception.Message);
             return 1;
         }
         finally

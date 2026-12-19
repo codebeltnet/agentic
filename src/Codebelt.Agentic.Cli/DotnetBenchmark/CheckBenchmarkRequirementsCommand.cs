@@ -13,6 +13,8 @@ namespace Codebelt.Agentic.Cli.DotnetBenchmark;
 /// <summary>The <c>check-benchmark-requirements</c> capability of dotnet-benchmark.</summary>
 internal static class CheckBenchmarkRequirementsCommand
 {
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+
     public static async Task<int> RunAsync(string[] args)
     {
         // Detects the current state of a repository's BenchmarkDotNet harness for the dotnet-benchmark skill.
@@ -31,7 +33,7 @@ internal static class CheckBenchmarkRequirementsCommand
         Console.OutputEncoding = new UTF8Encoding(false);
         if (args is ["help" or "--help" or "-h"])
         {
-            Console.Error.WriteLine(usage);
+            await Console.Error.WriteLineAsync(usage);
             return 0;
         }
 
@@ -42,7 +44,7 @@ internal static class CheckBenchmarkRequirementsCommand
         }
         catch (ArgumentException exception)
         {
-            Console.Error.WriteLine($"{exception.Message}\n{usage}");
+            await Console.Error.WriteLineAsync($"{exception.Message}\n{usage}");
             return 2;
         }
 
@@ -86,7 +88,19 @@ internal static class CheckBenchmarkRequirementsCommand
             var rootFiles = Directory.EnumerateFiles(repoRoot).Select(f => new FileInfo(f)).ToList();
             var slnx = rootFiles.Where(f => string.Equals(f.Extension, ".slnx", StringComparison.OrdinalIgnoreCase)).Select(f => f.Name).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
             var sln = rootFiles.Where(f => string.Equals(f.Extension, ".sln", StringComparison.OrdinalIgnoreCase)).Select(f => f.Name).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
-            var solutionFormat = slnx.Count > 0 ? "slnx" : sln.Count > 0 ? "sln" : "none";
+            string solutionFormat;
+            if (slnx.Count > 0)
+            {
+                solutionFormat = "slnx";
+            }
+            else if (sln.Count > 0)
+            {
+                solutionFormat = "sln";
+            }
+            else
+            {
+                solutionFormat = "none";
+            }
             var solutionFiles = slnx.Concat(sln).ToList();
 
             // --- Central Package Management ---
@@ -95,10 +109,10 @@ internal static class CheckBenchmarkRequirementsCommand
             var declaredPackages = new List<string>();
             if (cpm)
             {
-                var packagesText = File.ReadAllText(packagesProps);
+                var packagesText = await File.ReadAllTextAsync(packagesProps, stop.Token);
                 foreach (var id in new[] { "BenchmarkDotNet", "BenchmarkDotNet.Diagnostics.Windows", "Codebelt.Extensions.BenchmarkDotNet.Console" })
                 {
-                    if (Regex.IsMatch(packagesText, Regex.Escape($"Include=\"{id}\""), RegexOptions.IgnoreCase))
+                    if (Regex.IsMatch(packagesText, Regex.Escape($"Include=\"{id}\""), RegexOptions.IgnoreCase, RegexTimeout))
                     {
                         declaredPackages.Add(id);
                     }
@@ -110,7 +124,7 @@ internal static class CheckBenchmarkRequirementsCommand
             var centralizesBenchmarkConventions = false;
             if (File.Exists(buildProps))
             {
-                var buildText = File.ReadAllText(buildProps);
+                var buildText = await File.ReadAllTextAsync(buildProps, stop.Token);
                 centralizesBenchmarkConventions = Regex.IsMatch(buildText, "IsBenchmarkProject") && Regex.IsMatch(buildText, "IsToolingProject");
             }
 
@@ -138,12 +152,12 @@ internal static class CheckBenchmarkRequirementsCommand
                 {
                     var runnerDir = Path.GetDirectoryName(runnerCsproj)!;
                     var programFile = Directory.EnumerateFiles(runnerDir, "Program.cs", SearchOption.TopDirectoryOnly).FirstOrDefault();
-                    var programText = programFile is not null ? File.ReadAllText(programFile) : string.Empty;
-                    var configuredRuntimes = Regex.Matches(programText, @"(?:ClrRuntime|CoreRuntime)\.[A-Za-z0-9_]+")
+                    var programText = programFile is not null ? await File.ReadAllTextAsync(programFile, stop.Token) : string.Empty;
+                    var configuredRuntimes = Regex.Matches(programText, @"(?:ClrRuntime|CoreRuntime)\.[A-Za-z0-9_]+", RegexOptions.None, RegexTimeout)
                         .Select(m => m.Value)
                         .Distinct(StringComparer.Ordinal)
                         .ToList();
-                    skipBenchmarksWithReports = Regex.IsMatch(programText, @"SkipBenchmarksWithReports\s*=\s*true");
+                    skipBenchmarksWithReports = Regex.IsMatch(programText, @"SkipBenchmarksWithReports\s*=\s*true", RegexOptions.None, RegexTimeout);
                     var usesSlimJob = Regex.IsMatch(programText, @"BenchmarkWorkspaceOptions\.Slim");
                     var runtimesArray = new JsonArray();
                     foreach (var rt in configuredRuntimes) runtimesArray.Add(rt);
@@ -225,14 +239,14 @@ internal static class CheckBenchmarkRequirementsCommand
                 ["harnessReady"] = harnessReady,
             };
 
-            Console.Out.WriteLine(result.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            await Console.Out.WriteLineAsync(result.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
             reporter.Finish(true, $"solution={solutionFormat}, benchmarkProjects={benchmarkProjects.Count}, harnessReady={harnessReady}");
             return 0;
         }
         catch (UsageException exception)
         {
             reporter?.Finish(false, exception.Message);
-            Console.Error.WriteLine($"{exception.Message}\n{usage}");
+            await Console.Error.WriteLineAsync($"{exception.Message}\n{usage}");
             return 2;
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
@@ -243,7 +257,7 @@ internal static class CheckBenchmarkRequirementsCommand
         catch (Exception exception)
         {
             reporter?.Finish(false, exception.Message);
-            Console.Error.WriteLine(exception.Message);
+            await Console.Error.WriteLineAsync(exception.Message);
             return 1;
         }
         finally

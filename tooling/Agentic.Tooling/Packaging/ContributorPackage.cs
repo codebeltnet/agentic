@@ -292,7 +292,7 @@ internal static class ContributorPackage
     public static string Fingerprint(string repositoryRoot)
     {
         var project = Path.GetDirectoryName(AgenticCliVersion.Project)!;
-        var files = Directory.EnumerateFiles(Path.Combine(repositoryRoot, "src"), "*", SearchOption.AllDirectories)
+        var files = Validation.AgenticCliBuild.SourceFiles(repositoryRoot)
             .Concat(Directory.EnumerateFiles(repositoryRoot, "Directory.*", SearchOption.TopDirectoryOnly))
             .Concat(Directory.Exists(Path.Combine(repositoryRoot, ".nuget")) ? Directory.EnumerateFiles(Path.Combine(repositoryRoot, ".nuget"), "*", SearchOption.AllDirectories) : [])
             .Select(file => (Relative: Path.GetRelativePath(repositoryRoot, file).Replace('\\', '/'), File: file))

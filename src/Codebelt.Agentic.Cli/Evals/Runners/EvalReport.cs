@@ -63,7 +63,7 @@ internal static partial class EvalReport
 
         foreach (var warning in validation.Warnings)
         {
-            log.WriteLine($"[WARN] {warning}");
+            await log.WriteLineAsync($"[WARN] {warning}").ConfigureAwait(false);
         }
 
         if (!validation.Complete)
@@ -128,7 +128,7 @@ internal static partial class EvalReport
         EvalPaths.WriteJsonFile(workspaceBenchmark, benchmark);
 
         var workspaceMarkdown = Path.Combine(workspace, "benchmark.md");
-        var markdown = File.ReadAllText(workspaceMarkdown, EvalPaths.Utf8NoBom)
+        var markdown = (await File.ReadAllTextAsync(workspaceMarkdown, EvalPaths.Utf8NoBom, cancellationToken).ConfigureAwait(false))
             .Replace("3 runs each per configuration", "1 run each per configuration", StringComparison.Ordinal)
             .Replace("<model-name>", Text(metadata["executor_model"]), StringComparison.Ordinal);
         markdown = TokensRow().Replace(markdown, tokenRow.Replace("$", "$$", StringComparison.Ordinal));
@@ -252,7 +252,7 @@ internal static partial class EvalReport
 
         foreach (var line in (result.Stdout + result.Stderr).Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
-            log.WriteLine(line.TrimEnd('\r'));
+            await log.WriteLineAsync(line.TrimEnd('\r')).ConfigureAwait(false);
         }
     }
 

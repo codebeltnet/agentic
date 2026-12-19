@@ -77,8 +77,23 @@ internal sealed class OwnedProcessHandle : IDisposable
             return;
         }
 
-        try { _unix!.Kill(entireProcessTree: true); } catch { }
-        try { if (!_unix!.HasExited) _ = _unix.WaitForExit(graceMilliseconds); } catch { }
+        try
+        {
+            _unix!.Kill(entireProcessTree: true);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException or AggregateException)
+        {
+            // Best-effort termination: the process or members of its tree may have already exited.
+        }
+
+        try
+        {
+            if (!_unix!.HasExited) _ = _unix.WaitForExit(graceMilliseconds);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // Best-effort wait: the process may already be gone or disposed after termination.
+        }
     }
 
     public void Dispose()
@@ -95,6 +110,7 @@ internal sealed class OwnedProcessHandle : IDisposable
 /// </summary>
 internal static partial class RunnerEnvironment
 {
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
     /// <summary>
     /// Host environment integrity (AGENTS.md): a .NET SDK first run adds its global tool directory to the persistent
     /// user <c>PATH</c> unless this variable is <c>false</c>, and every fresh <c>DOTNET_CLI_HOME</c> is a first run.
@@ -115,8 +131,12 @@ internal static partial class RunnerEnvironment
         "NUGET_HTTP_CACHE_PATH", "GIT_CONFIG_GLOBAL", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG",
     ];
 
-    public static string GetPlatformName() =>
-        OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux";
+    public static string GetPlatformName()
+    {
+        if (OperatingSystem.IsWindows()) return "windows";
+        if (OperatingSystem.IsMacOS()) return "macos";
+        return "linux";
+    }
 
     public static string GetSandboxVisiblePath(string path, string runRoot, bool linuxSandbox)
     {
@@ -152,8 +172,8 @@ internal static partial class RunnerEnvironment
     /// writable temp, and returns the observed version or <c>unavailable</c>.
     /// </summary>
     /// <remarks>A caller that supplies <paramref name="workingDirectory"/> and <paramref name="environment"/> runs the probe there instead.</remarks>
-    public static async Task<string> GetExternalCommandVersionAsync(ResolvedExternalCommand command, CancellationToken cancellationToken = default,
-        string? workingDirectory = null, IReadOnlyDictionary<string, string>? environment = null)
+    public static async Task<string> GetExternalCommandVersionAsync(ResolvedExternalCommand command,
+        string? workingDirectory = null, IReadOnlyDictionary<string, string>? environment = null, CancellationToken cancellationToken = default)
     {
         environment ??= ProbeEnvironment.CreateProbeEnvironment();
         string? probeDirectory = null;
@@ -182,11 +202,9 @@ internal static partial class RunnerEnvironment
             {
                 if (probeDirectory is not null) Directory.Delete(probeDirectory, recursive: true);
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-            }
-            catch (UnauthorizedAccessException)
-            {
+                // Best-effort cleanup of the temporary version-probe directory.
             }
         }
     }
@@ -478,7 +496,9 @@ internal static partial class RunnerEnvironment
             }
         }
 
+#pragma warning disable S5443 // Bubblewrap --tmpfs /tmp mounts an isolated per-sandbox tmpfs, not the host /tmp directory.
         args.AddRange(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--bind", run.RunRoot, "/run"]);
+#pragma warning restore S5443
         var commandDirectory = Path.GetDirectoryName(commandInfo.Source);
         if (!string.IsNullOrWhiteSpace(commandDirectory)
             && !commandInfo.Source.StartsWith("/usr/", StringComparison.Ordinal)
@@ -627,7 +647,7 @@ internal static partial class RunnerEnvironment
         var stdoutDrainCompleted = false;
         var stderrDrainCompleted = false;
         int? processPid = null;
-        var lastHeartbeatUtc = start;
+        DateTime lastHeartbeatUtc;
 
         using var stdoutMemory = new MemoryStream();
         using var stderrMemory = new MemoryStream();
@@ -684,7 +704,14 @@ internal static partial class RunnerEnvironment
             }
 
             started = true;
-            try { processPid = process.Id; } catch { }
+            try
+            {
+                processPid = process.Id;
+            }
+            catch (InvalidOperationException)
+            {
+                // Process may have exited before its PID could be observed.
+            }
             EmitProgress("running", "model process launched");
             lastHeartbeatUtc = DateTime.UtcNow;
 
@@ -717,7 +744,14 @@ internal static partial class RunnerEnvironment
                 }
             }
 
-            try { process.StandardInput.Close(); } catch { }
+            try
+            {
+                process.StandardInput.Close();
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+            {
+                // Stdin pipe may already be closed or broken if the child process exited early.
+            }
 
             if (!timedOut)
             {
@@ -771,8 +805,23 @@ internal static partial class RunnerEnvironment
             stdoutDrainCompleted = await WaitBoundedAsync(stdoutTask, (int)Math.Clamp((drainDeadline - DateTime.UtcNow).TotalMilliseconds, 1, 5000)).ConfigureAwait(false);
             stderrDrainCompleted = await WaitBoundedAsync(stderrTask, (int)Math.Clamp((drainDeadline - DateTime.UtcNow).TotalMilliseconds, 1, 5000)).ConfigureAwait(false);
 
-            try { stdoutActivity.FinalizeActivity(); } catch { }
-            try { stderrActivity.FinalizeActivity(); } catch { }
+            try
+            {
+                stdoutActivity.FinalizeActivity();
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+            {
+                // Activity finalization is best-effort after output streams have drained.
+            }
+
+            try
+            {
+                stderrActivity.FinalizeActivity();
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+            {
+                // Activity finalization is best-effort after output streams have drained.
+            }
 
             var stdout = EvalPaths.Utf8NoBom.GetString(stdoutMemory.ToArray());
             var stderr = EvalPaths.Utf8NoBom.GetString(stderrMemory.ToArray());
@@ -803,7 +852,14 @@ internal static partial class RunnerEnvironment
         {
             if (started)
             {
-                try { process.StopOwned(5000); } catch { }
+                try
+                {
+                    process.StopOwned(5000);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException or NotSupportedException or AggregateException)
+                {
+                    // Best-effort process cleanup before rethrowing the original execution failure.
+                }
             }
 
             throw;
@@ -873,7 +929,7 @@ internal static partial class RunnerEnvironment
         foreach (var file in Directory.EnumerateFiles(refsDir, "*", SearchOption.AllDirectories))
         {
             var relative = Path.GetRelativePath(skillRoot, file).Replace('\\', '/');
-            var pathPattern = new Regex(@"(?i)(?:^|[/\s'""])" + Regex.Escape(relative) + @"(?=$|[\s'"";|)])", RegexOptions.CultureInvariant);
+            var pathPattern = new Regex(@"(?i)(?:^|[/\s'""])" + Regex.Escape(relative) + @"(?=$|[\s'"";|)])", RegexOptions.CultureInvariant, RegexTimeout);
             foreach (var cmd in commandList)
             {
                 var exitCode = cmd["exit_code"] is JsonValue ev && ev.TryGetValue<int>(out var ec) ? ec : -1;
@@ -1077,8 +1133,15 @@ internal static partial class RunnerEnvironment
         var bounded = Math.Clamp(timeoutMilliseconds, 1, 5000);
         try
         {
-            var completed = await Task.WhenAny(task, Task.Delay(bounded)).ConfigureAwait(false);
-            return completed == task;
+            using var delayCts = new CancellationTokenSource();
+            var completed = await Task.WhenAny(task, Task.Delay(bounded, delayCts.Token)).ConfigureAwait(false);
+            if (completed == task)
+            {
+                await delayCts.CancelAsync().ConfigureAwait(false);
+                return true;
+            }
+
+            return false;
         }
         catch
         {

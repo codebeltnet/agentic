@@ -10,10 +10,20 @@ internal static class AgenticCliBuild
 {
     public const string Project = Packaging.AgenticCliVersion.Project;
 
-    /// <summary>The tracked files a build of the tool needs: the distributable sources and the root build settings.</summary>
+    // Output templates are embedded at build time and are not distributed with the skill.
+    private const string DocfxAssets = "assets/dotnet-docfx-digest/";
+
+    internal static IEnumerable<string> SourceFiles(string root)
+    {
+        var assets = Path.Combine(root, DocfxAssets);
+        return Directory.EnumerateFiles(Path.Combine(root, "src"), "*", SearchOption.AllDirectories)
+            .Concat(Directory.Exists(assets) ? Directory.EnumerateFiles(assets) : []);
+    }
+
+    /// <summary>The tracked files a build of the tool needs: the distributable sources and the root build and analyzer settings.</summary>
     public static bool IsBuildInput(string path) =>
-        path.StartsWith("src/", StringComparison.Ordinal) ||
-        path is "Directory.Build.props" or "Directory.Build.targets" or "Directory.Packages.props";
+        path.StartsWith("src/", StringComparison.Ordinal) || path.StartsWith(DocfxAssets, StringComparison.Ordinal) ||
+        path is ".editorconfig" or "Directory.Build.props" or "Directory.Build.targets" or "Directory.Packages.props";
 
     /// <summary>
     /// Builds the tool of <paramref name="source"/> under <paramref name="work"/> and returns its <c>agentic.dll</c>. A
@@ -48,8 +58,8 @@ internal static class AgenticCliBuild
     /// <summary>Copies the working tree's build inputs, without build output, from <paramref name="root"/> to <paramref name="destination"/>.</summary>
     public static void CopyBuildInputs(string root, string destination)
     {
-        var files = Directory.EnumerateFiles(Path.Combine(root, "src"), "*", SearchOption.AllDirectories)
-            .Concat(Directory.EnumerateFiles(root, "Directory.*", SearchOption.TopDirectoryOnly));
+        var files = SourceFiles(root)
+            .Concat(Directory.EnumerateFiles(root));
         foreach (var file in files)
         {
             var relative = Path.GetRelativePath(root, file).Replace('\\', '/');

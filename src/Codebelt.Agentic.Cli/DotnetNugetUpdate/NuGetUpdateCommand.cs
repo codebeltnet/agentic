@@ -40,7 +40,7 @@ internal static class NuGetUpdateCommand
         Console.OutputEncoding = new UTF8Encoding(false);
         if (args is [] or ["help" or "--help" or "-h"])
         {
-            Console.Error.WriteLine(usage);
+            await Console.Error.WriteLineAsync(usage);
             return args.Length == 0 ? 2 : 0;
         }
 
@@ -54,7 +54,7 @@ internal static class NuGetUpdateCommand
         }
         catch (ArgumentException exception)
         {
-            Console.Error.WriteLine($"{exception.Message}\n{usage}");
+            await Console.Error.WriteLineAsync($"{exception.Message}\n{usage}");
             return 2;
         }
 
@@ -69,20 +69,28 @@ internal static class NuGetUpdateCommand
         ProgressWriter? reporter = null;
         try
         {
-            var scope = command is "resolve" or "compare" ? string.Join(' ', positional.Concat(options.All("id")).Concat(options.All("a")).Concat(options.All("b")))
-                : Single("reporoot") ?? positional.FirstOrDefault() ?? ".";
+            string scope;
+            if (command is "resolve" or "compare")
+            {
+                scope = string.Join(' ', positional.Concat(options.All("id")).Concat(options.All("a")).Concat(options.All("b")));
+            }
+            else
+            {
+                var firstPositional = positional.Count > 0 ? positional[0] : null;
+                scope = Single("reporoot") ?? firstPositional ?? ".";
+            }
             var progressPath = ProgressTarget();
             reporter = ProgressWriter.Begin($"nuget-update {command}", scope, progressPath, $"dotnet-nuget-update:{command}", options.HeartbeatInterval, options.Quiet, options.NoHeartbeat);
 
             var result = await RunAsync(reporter, stop.Token);
-            Console.Out.WriteLine(result.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            await Console.Out.WriteLineAsync(result.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
             reporter.Complete(Summary(result));
             return 0;
         }
         catch (ArgumentException exception) when (reporter is null || exception is UsageException)
         {
             reporter?.Failed(exception.Message);
-            Console.Error.WriteLine($"{exception.Message}\n{usage}");
+            await Console.Error.WriteLineAsync($"{exception.Message}\n{usage}");
             return 2;
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
@@ -141,13 +149,18 @@ internal static class NuGetUpdateCommand
                 case "compare":
                 {
                     var a = Single("a") ?? (positional.Count > 0 ? positional[0] : null);
-                    var b = Single("b") ?? (positional.Count > 1 ? positional[1] : positional.Count == 1 && Single("a") is not null ? positional[0] : null);
+                    var b = Single("b");
+                    if (b is null)
+                    {
+                        if (positional.Count > 1) b = positional[1];
+                        else if (positional.Count == 1 && Single("a") is not null) b = positional[0];
+                    }
                     if (a is null || b is null) throw new UsageException("compare needs two versions.");
                     return Commands.Compare(a, b);
                 }
                 default:
                 {
-                    var root = Single("reporoot") ?? positional.FirstOrDefault();
+                    var root = Single("reporoot") ?? (positional.Count > 0 ? positional[0] : null);
                     return Commands.Sources(root is null ? null : Repository.ResolveRoot(root));
                 }
             }
@@ -176,7 +189,12 @@ internal static class NuGetUpdateCommand
         // project or package file inside the repository would later be read as one.
         string? ProgressTarget()
         {
-            var rawRoot = command is "resolve" or "compare" ? null : Single("reporoot") ?? positional.FirstOrDefault();
+            string? rawRoot = null;
+            if (command is not ("resolve" or "compare"))
+            {
+                var firstPositional = positional.Count > 0 ? positional[0] : null;
+                rawRoot = Single("reporoot") ?? firstPositional;
+            }
             var localFeeds = options.All("source")
                 .SelectMany(source => source.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 .Where(part => !part.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !part.StartsWith("https://", StringComparison.OrdinalIgnoreCase));

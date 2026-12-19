@@ -74,7 +74,7 @@ internal static class Program
 
     public static async Task<int> Main(string[] args)
     {
-        if (Path.GetFileName(typeof(EvalRunnerCli).Assembly.Location) == "eval-runner.dll") return await EvalRunnerCli.RunAsync(args);
+        if (Path.GetFileName(typeof(Agentic.Evals.EvalRunnerCli).Assembly.Location) == "eval-runner.dll") return await Agentic.Evals.EvalRunnerCli.RunAsync(args);
         using var cancellation = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) =>
         {

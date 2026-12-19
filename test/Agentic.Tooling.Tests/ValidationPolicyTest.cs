@@ -7,6 +7,40 @@ namespace Agentic.Tooling.Tests;
 
 public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output)
 {
+    [Fact]
+    public void CopyBuildInputs_ShouldPreserveRootAnalyzerSettingsInHistoricalFixtures()
+    {
+        using var source = new TempDirectory();
+        using var fixture = new TempDirectory();
+        Directory.CreateDirectory(source.File("src"));
+        File.WriteAllText(source.File(".editorconfig"), "root = true");
+        File.WriteAllText(source.File("README.md"), "Unrelated");
+
+        AgenticCliBuild.CopyBuildInputs(source.Path, fixture.Path);
+
+        Assert.True(File.Exists(fixture.File(".editorconfig")));
+        Assert.Equal("root = true", File.ReadAllText(fixture.File(".editorconfig")));
+        Assert.False(File.Exists(fixture.File("README.md")));
+    }
+
+    [Theory]
+    [InlineData("BuildRunActions.ps1")]
+    [InlineData("run-actions.js")]
+    public void EmbeddedOutputAssets_ShouldBeStagedAndInvalidateContributorPackage(string fileName)
+    {
+        using var source = new TempDirectory();
+        using var fixture = new TempDirectory();
+        Directory.CreateDirectory(source.File("src"));
+        Directory.CreateDirectory(source.File("assets/dotnet-docfx-digest"));
+        var relative = $"assets/dotnet-docfx-digest/{fileName}";
+        File.WriteAllText(source.File(relative), "original");
+        AgenticCliBuild.CopyBuildInputs(source.Path, fixture.Path);
+        Assert.Equal("original", File.ReadAllText(fixture.File(relative)));
+        var original = Packaging.ContributorPackage.Fingerprint(source.Path);
+        File.WriteAllText(source.File(relative), "changed");
+        Assert.NotEqual(original, Packaging.ContributorPackage.Fingerprint(source.Path));
+    }
+
     [Theory]
     [InlineData("evals/files/document.md", true)]
     [InlineData("evals/files/missing.md", false)]

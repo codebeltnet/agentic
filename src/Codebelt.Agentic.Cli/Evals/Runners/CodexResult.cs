@@ -32,7 +32,15 @@ internal sealed partial class CodexEvalRunner
         var sandboxName = GetSandboxName(platform);
         var sandbox = sandboxName is null ? null : RunnerEnvironment.ResolveExternalCommand(sandboxName);
         var hardFilesystem = auth.Kind == "environment" && sandbox is not null && platform is "linux" or "macos";
-        var visiblePlatform = hardFilesystem ? platform : platform == "linux" ? "unknown" : platform;
+        string visiblePlatform;
+        if (hardFilesystem)
+        {
+            visiblePlatform = platform;
+        }
+        else
+        {
+            visiblePlatform = platform == "linux" ? "unknown" : platform;
+        }
         var supportsProviderModelFallback = J.Bool(preflight["protocol_observations"]?["allow_provider_model_fallback"], false);
         var transport = await InvokeProjectedTransportAsync(command, inputs, auth, platform, sandbox, hardFilesystem, visiblePlatform, supportsProviderModelFallback, cancellationToken).ConfigureAwait(false);
         var runtimeReadiness = transport.Readiness ?? [];
@@ -129,7 +137,7 @@ internal sealed partial class CodexEvalRunner
         if (File.Exists(logicalLastResponse))
         {
             artifacts.Add(RunnerContracts.CreateArtifactReference(run, LastResponsePath, "run", "text/plain; charset=utf-8"));
-            if (string.IsNullOrWhiteSpace(finalText)) finalText = File.ReadAllText(logicalLastResponse, Utf8NoBom);
+            if (string.IsNullOrWhiteSpace(finalText)) finalText = await File.ReadAllTextAsync(logicalLastResponse, Utf8NoBom, cancellationToken).ConfigureAwait(false);
         }
 
         var terminalCaptureComplete = subscription ? process.TurnCompleted : parsed.Events.Any(e => J.Str(e["type"]) == "turn.completed");
@@ -208,10 +216,23 @@ internal sealed partial class CodexEvalRunner
         {
             status = "failed";
             reason = "codex_failure";
-            var failureMessage = turnFailure
-                ?? (!string.IsNullOrEmpty(process.TransportFailure) ? process.TransportFailure
-                : !string.IsNullOrWhiteSpace(process.Stderr) ? process.Stderr.Trim()
-                : $"Codex exited with status {process.ExitCode}.");
+            string failureMessage;
+            if (turnFailure is not null)
+            {
+                failureMessage = turnFailure;
+            }
+            else if (!string.IsNullOrEmpty(process.TransportFailure))
+            {
+                failureMessage = process.TransportFailure;
+            }
+            else if (!string.IsNullOrWhiteSpace(process.Stderr))
+            {
+                failureMessage = process.Stderr.Trim();
+            }
+            else
+            {
+                failureMessage = $"Codex exited with status {process.ExitCode}.";
+            }
             failure = RunnerContracts.CreateExecutionFailure("codex_failure", failureMessage);
         }
         else if (string.IsNullOrWhiteSpace(finalText))
@@ -280,7 +301,15 @@ internal sealed partial class CodexEvalRunner
 
         mechanisms.Add(hardFilesystem ? $"external {sandbox!.Source} filesystem sandbox" : "pragmatic process/environment isolation without hard filesystem confinement");
         if (!hardFilesystem) warnings.Add("Hard filesystem confinement was unavailable; the completed arm is reported as pragmatic isolation.");
-        var sandboxEvidence = !hardFilesystem ? "unavailable" : platform == "linux" ? "bwrap" : "sandbox-exec";
+        string sandboxEvidence;
+        if (!hardFilesystem)
+        {
+            sandboxEvidence = "unavailable";
+        }
+        else
+        {
+            sandboxEvidence = platform == "linux" ? "bwrap" : "sandbox-exec";
+        }
         var evidence = new JsonObject
         {
             ["thread_id"] = threadId,
@@ -372,9 +401,19 @@ internal sealed partial class CodexEvalRunner
                 status = "incompatible";
                 var isBehavioral = behavioralFailureNames.Count > 0;
                 reason = isBehavioral ? "codex_operational_permission_incompatible" : "codex_native_evidence_incompatible";
-                var baseFailureMessage = failure is not null ? J.Str(failure["message"])
-                    : !string.IsNullOrWhiteSpace(process.TransportFailure) ? process.TransportFailure
-                    : "Codex app-server terminal evidence was not accepted.";
+                string baseFailureMessage;
+                if (failure is not null)
+                {
+                    baseFailureMessage = J.Str(failure["message"]);
+                }
+                else if (!string.IsNullOrWhiteSpace(process.TransportFailure))
+                {
+                    baseFailureMessage = process.TransportFailure;
+                }
+                else
+                {
+                    baseFailureMessage = "Codex app-server terminal evidence was not accepted.";
+                }
                 var nativeSkillFailureCode = nativeSkillIsolationFailures.FirstOrDefault(name => name != "ambient_candidate_skill_exclusion_unverified");
                 var failureCode = isBehavioral ? "harness_operational_permission_incompatible" : nativeSkillFailureCode ?? "native_evidence_incompatible";
                 failure = RunnerContracts.CreateExecutionFailure(failureCode, $"Codex app-server evidence failed closed: {string.Join(", ", nativeEvidenceFailures)}. Transport detail: {baseFailureMessage}");

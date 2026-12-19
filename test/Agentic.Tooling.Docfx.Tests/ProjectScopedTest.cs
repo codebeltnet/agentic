@@ -751,7 +751,7 @@ public sealed class ProjectScopedOverwriteWriterAndCliContractTest(ITestOutputHe
 
         var normal = await BuiltDocfxApp.RunAsync(
             DocfxEnvironment.DotnetPath,
-            [docfxDll, "--repo-root", dir.Path, "--json"],
+            [docfxDll, "docfx", "--repo-root", dir.Path, "--json"],
             dir.Path,
             ct);
         var trimmedOut = normal.StdOut.TrimStart();
@@ -762,7 +762,7 @@ public sealed class ProjectScopedOverwriteWriterAndCliContractTest(ITestOutputHe
 
         var quiet = await BuiltDocfxApp.RunAsync(
             DocfxEnvironment.DotnetPath,
-            [docfxDll, "--repo-root", dir.Path, "--json", "--quiet"],
+            [docfxDll, "docfx", "--repo-root", dir.Path, "--json", "--quiet"],
             dir.Path,
             ct);
         Assert.DoesNotContain("[ ] project", quiet.StdErr, StringComparison.Ordinal);

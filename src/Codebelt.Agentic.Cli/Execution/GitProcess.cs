@@ -5,7 +5,9 @@ using System.Text;
 using Agentic.Evals;
 using Agentic.Tooling.Execution;
 
+#pragma warning disable S3903 // Vendored helper shared with file-based skill scripts (e.g. dotnet-docfx-digest) that reference Git from the global namespace.
 internal static class Git
+#pragma warning restore S3903
 {
     private static readonly Lazy<string> Executable = new(() => ExecutableResolver.Resolve(OperatingSystem.IsWindows() ? "git.exe" : "git"));
     /// <summary>The <c>setsid</c> that starts a Unix root in its own session, or null where it is absent, such as macOS.</summary>
@@ -13,6 +15,7 @@ internal static class Git
     private static readonly UTF8Encoding Utf8 = new(false, true);
     internal const int SigKill = 9;
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1068:CancellationToken parameters must come last", Justification = "Shared vendored signature keeps CancellationToken ahead of trailing optional arguments.")]
     public static async Task<Result> RunAsync(string directory, CancellationToken token, string[] arguments,
         bool allowOne = false, string? input = null, bool probe = false, IReadOnlyDictionary<string, string>? environment = null)
     {
@@ -75,7 +78,7 @@ internal static class Git
             using var process = new WindowsOwnedProcess { StartInfo = startInfo };
             process.Start();
             var result = await CaptureAsync(process.StandardInput, process.StandardOutput, process.StandardError,
-                process.WaitForExitAsync, () => process.ExitCode, () => process.StopOwnedProcesses(5000), input, token, effectiveDrainTimeout);
+                process.WaitForExitAsync, () => process.ExitCode, () => process.StopOwnedProcesses(5000), input, effectiveDrainTimeout, token);
             var teardown = Stopwatch.StartNew();
             while (process.QueryAccounting().ActiveProcesses > 0)
             {
@@ -100,9 +103,11 @@ internal static class Git
             }
             catch (InvalidOperationException)
             {
+                // Root process already exited before Kill; process group signal below still reaps descendants.
             }
             catch (Win32Exception)
             {
+                // Root process already exited or permission denied on exited PID; process group signal below still runs.
             }
 
             if (isolatedProcessGroup)
@@ -112,7 +117,7 @@ internal static class Git
         }
 
         var unixResult = await CaptureAsync(root.StandardInput, root.StandardOutput, root.StandardError,
-            root.WaitForExitAsync, () => root.ExitCode, StopUnix, input, token, effectiveDrainTimeout);
+            root.WaitForExitAsync, () => root.ExitCode, StopUnix, input, effectiveDrainTimeout, token);
         if (isolatedProcessGroup)
         {
             try
@@ -183,8 +188,8 @@ internal static class Git
     internal static extern int PosixKill(int pid, int sig);
 
     private static async Task<Result> CaptureAsync(StreamWriter stdin, StreamReader stdout, StreamReader stderr,
-        Func<CancellationToken, Task> wait, Func<int> exitCode, Action stop, string? input, CancellationToken token,
-        TimeSpan drainTimeout)
+        Func<CancellationToken, Task> wait, Func<int> exitCode, Action stop, string? input,
+        TimeSpan drainTimeout, CancellationToken token)
     {
         // Job Object pipes use synchronous handles. Dedicated pumps keep Git output and the heartbeat independent.
         var readOutput = Pump(stdout.ReadToEnd);

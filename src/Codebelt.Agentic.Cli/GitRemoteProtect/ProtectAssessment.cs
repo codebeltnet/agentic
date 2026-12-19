@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 
 namespace Codebelt.Agentic.Cli.GitRemoteProtect;
@@ -417,8 +418,6 @@ internal static class ProtectAssessment
         var desiredRules = (desired["rules"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
         var desiredRuleTypes = GetRuleTypes(desired["rules"] as JsonArray);
         var desiredBypass = (desired["bypass_actors"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
-        var desiredEnforcement = ProtectRules.Text(desired["enforcement"]) ?? "active";
-        var desiredExclude = ReadStringArray(desired["exclude_refs"]);
 
         // Match existing repository ruleset by target + name, or fallback for tag/status-check functional match.
         var existing = MatchExistingRuleset(existingRulesets, target, name, desiredRuleTypes, matchedRulesetIds);
@@ -528,9 +527,19 @@ internal static class ProtectAssessment
                 (allowWeaken ? " Allowed because --allow-weaken was explicitly specified." : " Preserve stricter settings or pass --allow-weaken only with explicit authorization."));
         }
 
-        var status = weakenings.Count > 0 && !allowWeaken
-            ? "weaker_proposed"
-            : changes.Count > 0 ? "drifted" : "compliant";
+        string status;
+        if (weakenings.Count > 0 && !allowWeaken)
+        {
+            status = "weaker_proposed";
+        }
+        else if (changes.Count > 0)
+        {
+            status = "drifted";
+        }
+        else
+        {
+            status = "compliant";
+        }
 
         driftItems.Add(new JsonObject
         {
@@ -567,12 +576,26 @@ internal static class ProtectAssessment
                 enforced ? "Owner enforcement cannot be overridden." : "Disabling immutable releases weakens protection for future releases.");
         }
 
+        string status;
+        if (!changed)
+        {
+            status = "compliant";
+        }
+        else if (weakening && (!allowWeaken || enforced))
+        {
+            status = "weaker_proposed";
+        }
+        else
+        {
+            status = "drifted";
+        }
+
         var detail = $"Immutable releases enabled={enabled}, enforced_by_owner={enforced}, requested={desired}";
         drift.Add(new JsonObject
         {
             ["domain"] = domain,
             ["name"] = "Immutable releases",
-            ["status"] = !changed ? "compliant" : weakening && (!allowWeaken || enforced) ? "weaker_proposed" : "drifted",
+            ["status"] = status,
             ["changes"] = changed ? new JsonArray(detail) : new JsonArray(),
             ["weakenings"] = weakening ? new JsonArray(detail) : new JsonArray(),
             ["details"] = detail,
@@ -627,15 +650,13 @@ internal static class ProtectAssessment
 
         var desiredReviewers = (desired["reviewers"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
         var desiredPreventSelfReview = ProtectRules.OptionalFlag(desired["prevent_self_review"]);
-        var desiredCanAdminsBypass = ProtectRules.OptionalFlag(desired["can_admins_bypass"]);
-        var desiredWaitTimer = ProtectRules.Int(desired["wait_timer"]);
         var desiredDepPolicy = desired["deployment_branch_policy"] as JsonObject;
         var desiredCustomRefs = (desired["custom_branch_policies"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
 
         // Check sole-reviewer lockout risk.
         var allUsers = desiredReviewers.Length > 0 && desiredReviewers.All(r => string.Equals(ProtectRules.Text(r["type"]), "User", StringComparison.OrdinalIgnoreCase));
         var distinctUserIds = desiredReviewers
-            .Select(r => ProtectRules.Long(r["id"])?.ToString() ?? ProtectRules.Text(r["login"]) ?? string.Empty)
+            .Select(r => ProtectRules.Long(r["id"])?.ToString(CultureInfo.InvariantCulture) ?? ProtectRules.Text(r["login"]) ?? string.Empty)
             .Where(id => id.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Count();
@@ -728,9 +749,19 @@ internal static class ProtectAssessment
                 (allowWeaken ? " Allowed because --allow-weaken was explicitly specified." : " Preserve stricter settings or pass --allow-weaken only with explicit authorization."));
         }
 
-        var status = weakenings.Count > 0 && !allowWeaken
-            ? "weaker_proposed"
-            : changes.Count > 0 ? "drifted" : "compliant";
+        string status;
+        if (weakenings.Count > 0 && !allowWeaken)
+        {
+            status = "weaker_proposed";
+        }
+        else if (changes.Count > 0)
+        {
+            status = "drifted";
+        }
+        else
+        {
+            status = "compliant";
+        }
 
         driftItems.Add(new JsonObject
         {
@@ -797,9 +828,19 @@ internal static class ProtectAssessment
                 (allowWeaken ? " Allowed because --allow-weaken was explicitly specified." : " Preserve least-privilege settings or pass --allow-weaken explicitly."));
         }
 
-        var status = weakenings.Count > 0 && !allowWeaken
-            ? "weaker_proposed"
-            : changes.Count > 0 ? "drifted" : "compliant";
+        string status;
+        if (weakenings.Count > 0 && !allowWeaken)
+        {
+            status = "weaker_proposed";
+        }
+        else if (changes.Count > 0)
+        {
+            status = "drifted";
+        }
+        else
+        {
+            status = "compliant";
+        }
 
         driftItems.Add(new JsonObject
         {
@@ -968,7 +1009,7 @@ internal static class ProtectAssessment
             }
             else if (match.IntegrationId != de.IntegrationId)
             {
-                changes.Add($"required check '{de.Context}' integration_id: {match.IntegrationId?.ToString() ?? "any"} -> {de.IntegrationId?.ToString() ?? "any"}");
+                changes.Add($"required check '{de.Context}' integration_id: {match.IntegrationId?.ToString(CultureInfo.InvariantCulture) ?? "any"} -> {de.IntegrationId?.ToString(CultureInfo.InvariantCulture) ?? "any"}");
                 if (match.IntegrationId is > 0 && de.IntegrationId is null or <= 0)
                 {
                     weakenings.Add($"required check '{de.Context}' would lose its trusted provider binding");
@@ -1424,7 +1465,7 @@ internal static class ProtectAssessment
             ["name"] = name,
             ["wait_timer"] = ProtectRules.Int(existing?["wait_timer"]) ?? 0,
             // Preserve sole-reviewer self-approval so preventing it cannot cause operational deadlocks.
-            ["prevent_self_review"] = soleReviewer ? false : (existingSelfReview ?? false),
+            ["prevent_self_review"] = !soleReviewer && (existingSelfReview ?? false),
             // Codebelt convention preserves explicit, auditable administrator deployment bypass as a recovery mechanism.
             ["can_admins_bypass"] = true,
             ["reviewers"] = reviewers,

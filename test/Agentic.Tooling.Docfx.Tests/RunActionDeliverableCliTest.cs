@@ -28,7 +28,7 @@ internal static class RunActionDeliverableSupport
         var assembly = await BuiltDocfxApp.DocfxAsync();
         var result = await BuiltDocfxApp.RunAsync(
             "dotnet",
-            [assembly, "--repo-root", repo, .. args, "--json", "--quiet"],
+            [assembly, "docfx", "--repo-root", repo, .. args, "--json", "--quiet"],
             repo,
             TestContext.Current.CancellationToken);
         return (JsonNode.Parse(result.StdOut) ?? throw new InvalidOperationException(result.StdErr)).AsObject();
@@ -41,11 +41,9 @@ internal static class RunActionDeliverableSupport
     public static async Task<CliRunResult> GenerateCliAsync(string repo, params string[] args)
     {
         var assembly = await BuiltDocfxApp.DocfxAsync().ConfigureAwait(false);
-        // The pinned package is not published while it is under test, so the tool this test project built stands in for it.
-        var agenticCli = await BuiltDocfxApp.SampleToolsAsync().ConfigureAwait(false);
         return await BuiltDocfxApp.RunAsync(
             DocfxEnvironment.DotnetPath,
-            [assembly, "--generate-run-actions", "--repo-root", repo, "--agentic-cli", agenticCli, .. args],
+            [assembly, "docfx", "--generate-run-actions", "--repo-root", repo, .. args],
             repo,
             TestContext.Current.CancellationToken).ConfigureAwait(false);
     }
@@ -533,7 +531,7 @@ public sealed class AgentsCliTest(ITestOutputHelper output) : Test(output)
         const string after = "\r\n\r\n## More rules\r\n\r\nrun-actions.settings.json is ours.\r\n";
         File.WriteAllText(path, before + "<!-- dotnet-docfx-digest:start -->\r\nOld managed text.\r\n<!-- dotnet-docfx-digest:end -->" + after);
 
-        var refreshed = await BuiltDocfxApp.RunAsync("dotnet", [agents, "--repo-root", repo], repo, TestContext.Current.CancellationToken);
+        var refreshed = await BuiltDocfxApp.RunAsync("dotnet", [agents, "docfx-agents", "--repo-root", repo], repo, TestContext.Current.CancellationToken);
         Assert.True(refreshed.ExitCode == 0, "the managed block is refreshed: " + refreshed.StdErr + refreshed.StdOut);
         var text = File.ReadAllText(path);
         Assert.StartsWith(before, text, StringComparison.Ordinal);
@@ -545,7 +543,7 @@ public sealed class AgentsCliTest(ITestOutputHelper output) : Test(output)
             Assert.Contains(name, managed, StringComparison.Ordinal);
         }
 
-        var check = await BuiltDocfxApp.RunAsync("dotnet", [agents, "--repo-root", repo, "--check"], repo, TestContext.Current.CancellationToken);
+        var check = await BuiltDocfxApp.RunAsync("dotnet", [agents, "docfx-agents", "--repo-root", repo, "--check"], repo, TestContext.Current.CancellationToken);
         Assert.Equal(0, check.ExitCode);
     }
 
@@ -556,7 +554,7 @@ public sealed class AgentsCliTest(ITestOutputHelper output) : Test(output)
         Directory.CreateDirectory(repo);
         var agents = await BuiltDocfxApp.AgentsAsync();
 
-        var created = await BuiltDocfxApp.RunAsync("dotnet", [agents, "--repo-root", repo], repo, TestContext.Current.CancellationToken);
+        var created = await BuiltDocfxApp.RunAsync("dotnet", [agents, "docfx-agents", "--repo-root", repo], repo, TestContext.Current.CancellationToken);
         Assert.True(created.ExitCode == 0, "agents.cs failed: " + created.StdErr + created.StdOut);
 
         var text = File.ReadAllText(Path.Combine(repo, "AGENTS.md"));

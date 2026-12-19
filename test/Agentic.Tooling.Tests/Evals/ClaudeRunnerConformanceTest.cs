@@ -18,6 +18,17 @@ public sealed class ClaudeRunnerConformanceTest(RunnerToolsFixture tools, ITestO
     private static readonly string ReferenceModel = PackageIntegrity.JsonText(Reference["model"]);
     private static readonly string ReferenceEffort = PackageIntegrity.JsonText(Reference["reasoning_effort"]);
 
+    [Fact]
+    public async Task SaveTranscriptAsync_ShouldPreserveBothStreamsBeforeHonoringCancellation()
+    {
+        using var root = new TempDirectory();
+        const string events = "{\"type\":\"result\"}\n";
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            ClaudeEvalRunner.SaveTranscriptAsync(root.Path, events, "diagnostic", new CancellationToken(canceled: true)));
+        Assert.Equal(events, File.ReadAllText(Path.Combine(root.Path, "claude-events.jsonl")));
+        Assert.Equal("diagnostic", File.ReadAllText(Path.Combine(root.Path, "claude-stderr.txt")));
+    }
+
     private static JsonObject ScriptedInteraction() => new()
     {
         ["schema"] = EvalSchemas.Interaction,

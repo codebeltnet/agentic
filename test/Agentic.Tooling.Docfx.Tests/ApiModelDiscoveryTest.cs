@@ -4,7 +4,7 @@ using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using Codebelt.Extensions.Xunit;
 using Xunit;
-using static DocfxApiModelDiscovery;
+using static Codebelt.Agentic.Cli.DotnetDocfxDigest.DocfxApiModelDiscovery;
 
 namespace Agentic.Tooling.Docfx.Tests;
 

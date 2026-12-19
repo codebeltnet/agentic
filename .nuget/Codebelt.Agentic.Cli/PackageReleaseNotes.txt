@@ -1,3 +1,27 @@
+Version: 0.17.0
+Availability: .NET 10
+
+# ALM
+- ADDED SonarAnalyzer.CSharp 10.38.0.16364 as a private build-time analyzer with shared .editorconfig rules and Recommended .NET analyzers enabled for source projects
+- CHANGED Codebelt.Extensions.YamlDotNet to 11.0.1, Microsoft.CodeAnalysis.CSharp to 5.13.0, System.Reflection.MetadataLoadContext to 11.0.1, and System.Management.Automation to 7.6.11 (net10) and 7.7.1 (net11)
+
+# Breaking Changes
+- REMOVED file-based DocFX scripts skills/dotnet-docfx-digest/scripts/docfx.cs and skills/dotnet-docfx-digest/scripts/agents.cs; migrate direct invocations to dnx Codebelt.Agentic.Cli --yes -- docfx and dnx Codebelt.Agentic.Cli --yes -- docfx-agents (or pin Codebelt.Agentic.Cli@0.17.0 in CI where deterministic artifact selection is required)
+
+# New Features
+- ADDED docfx capability providing DocFX API model discovery, sample compilation, build verification, behavioral repair packets, and run-action generation with embedded canonical run-action assets and scoped DocfxToolFingerprint metadata
+- ADDED docfx-agents capability maintaining the marker-bounded dotnet-docfx-digest block in repository AGENTS.md files
+- ADDED contributor determinations in collect-release-evidence classifying contributors as returning, new, or undetermined and listing identities GitHub maps to no account
+
+# Improvements
+- CHANGED collect-release-evidence to read history newest first, stop once every contributor is settled, and match contributors by immutable GitHub account id rather than login
+- CHANGED PrivateCacheDirectory metadata parsing and analyzer-clean command, Git, workflow, and eval-runner modules to enforce regular-expression match timeouts and explicit cancellation and disposal
+
+# Bug Fixes
+- FIXED collect-release-evidence for pull requests exceeding GitHub's 250-commit listing limit by reading them through a validated comparison and withholding prior-contributor credit from rejected comparisons
+- FIXED ClaudeEvalRunner to persist captured stdout and stderr transcripts before honoring cancellation
+- FIXED ProtectPlanner to increment operation step numbers consecutively for deployment policy additions and removals
+
 Version: 0.16.1
 Availability: .NET 10
 

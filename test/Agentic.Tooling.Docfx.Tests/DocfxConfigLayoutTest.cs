@@ -1,6 +1,6 @@
 using Codebelt.Extensions.Xunit;
 using Xunit;
-using static DocfxConfigLayout;
+using static Codebelt.Agentic.Cli.DotnetDocfxDigest.DocfxConfigLayout;
 
 namespace Agentic.Tooling.Docfx.Tests;
 

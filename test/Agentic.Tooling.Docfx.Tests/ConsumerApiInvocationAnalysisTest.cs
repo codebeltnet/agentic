@@ -2,8 +2,8 @@ using Codebelt.Extensions.Xunit;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Xunit;
-using static DocfxConsumerApiDiscovery;
-using static DocfxConsumerApiInvocationAnalyzer;
+using static Codebelt.Agentic.Cli.DotnetDocfxDigest.DocfxConsumerApiDiscovery;
+using static Codebelt.Agentic.Cli.DotnetDocfxDigest.DocfxConsumerApiInvocationAnalyzer;
 
 namespace Agentic.Tooling.Docfx.Tests;
 

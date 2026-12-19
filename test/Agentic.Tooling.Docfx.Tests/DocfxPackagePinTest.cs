@@ -1,61 +1,32 @@
-using System.Text.RegularExpressions;
-using System.Xml.Linq;
-using Agentic.Tooling.Validation;
-using Xunit;
+using System.Reflection;
 using Codebelt.Extensions.Xunit;
+using Xunit;
 
 namespace Agentic.Tooling.Docfx.Tests;
 
-/// <summary>The tests compile the skill sources against the same packages that docfx.cs pins for consumers.</summary>
-public sealed partial class DocfxPackagePinTest(ITestOutputHelper output) : Test(output)
+/// <summary>Verifies the packaged DocFX assets and scoped tool fingerprint embedded in <c>Codebelt.Agentic.Cli</c>.</summary>
+public sealed class DocfxPackagePinTest(ITestOutputHelper output) : Test(output)
 {
     [Fact]
-    public void PackageVersions_ShouldMatchTheFileBasedAppPins()
+    public void EmbeddedAssets_ShouldMatchCanonicalSourceFiles()
     {
-        var pins = File.ReadLines(Path.Combine(RepositoryPaths.DocfxScripts, "docfx.cs"))
-            .Select(line => PackageDirective().Match(line))
-            .Where(match => match.Success)
-            .ToDictionary(match => match.Groups["id"].Value, match => match.Groups["version"].Value, StringComparer.OrdinalIgnoreCase);
-        var central = XDocument.Load(Path.Combine(RepositoryPaths.Root, "Directory.Packages.props"))
-            .Descendants("PackageVersion")
-            .ToDictionary(e => (string)e.Attribute("Include")!, e => (string)e.Attribute("Version")!, StringComparer.OrdinalIgnoreCase);
-
-        Assert.NotEmpty(pins);
-        foreach (var (id, version) in pins)
+        foreach (var fileName in new[] { "BuildRunActions.ps1", "run-actions.js" })
         {
-            Assert.True(central.TryGetValue(id, out var centralVersion), $"{id} is pinned by docfx.cs but missing from Directory.Packages.props.");
-            Assert.Equal(version, centralVersion);
+            var expected = File.ReadAllText(Path.Combine(RepositoryPaths.DocfxAssets, fileName));
+            var actual = DocfxEmbeddedAssets.Read(fileName);
+            Assert.Equal(expected.ReplaceLineEndings("\n"), actual.ReplaceLineEndings("\n"));
         }
     }
 
     [Fact]
-    public void EntryPoint_ShouldIncludeEveryModuleThatTheTestsCompile()
+    public void ToolFingerprint_ShouldBePopulatedFromScopedBuildMetadata()
     {
-        var included = File.ReadLines(Path.Combine(RepositoryPaths.DocfxScripts, "docfx.cs"))
-            .Where(line => line.StartsWith("#:include ", StringComparison.Ordinal))
-            .Select(line => line["#:include ".Length..].Trim())
-            .Order(StringComparer.Ordinal)
-            .ToArray();
-        var includedModules = included
-            .Where(path => path.StartsWith("docfx/", StringComparison.Ordinal))
-            .ToArray();
-        var vendoredHelpers = included
-            .Where(path => !path.StartsWith("docfx/", StringComparison.Ordinal))
-            .ToArray();
-        var modules = Directory.GetFiles(Path.Combine(RepositoryPaths.DocfxScripts, "docfx"), "*.cs")
-            .Select(path => "docfx/" + Path.GetFileName(path))
-            .Order(StringComparer.Ordinal)
-            .ToArray();
+        var metadata = typeof(DocfxEmbeddedAssets).Assembly
+            .GetCustomAttributes<AssemblyMetadataAttribute>()
+            .SingleOrDefault(attribute => string.Equals(attribute.Key, "DocfxToolFingerprint", StringComparison.Ordinal));
 
-        Assert.Equal(modules, includedModules);
-        foreach (var helper in vendoredHelpers)
-        {
-            // Anything outside docfx/ is a shared helper, vendored from its canonical source and checked for drift.
-            Assert.True(VendoredSourceValidation.Canonical.ContainsKey(helper), $"{helper} is included but is not a registered vendored helper.");
-            Assert.True(File.Exists(Path.Combine(RepositoryPaths.DocfxScripts, helper)), $"Missing vendored helper {helper}.");
-        }
+        Assert.NotNull(metadata);
+        Assert.False(string.IsNullOrWhiteSpace(metadata.Value));
+        Assert.Equal(metadata.Value, DocfxEmbeddedAssets.ToolFingerprint);
     }
-
-    [GeneratedRegex(@"^#:package\s+(?<id>[^@\s]+)@(?<version>\S+)\s*$")]
-    private static partial Regex PackageDirective();
 }

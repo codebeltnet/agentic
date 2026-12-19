@@ -334,6 +334,96 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         Assert.NotEqual(0, sdkCommand.ExitCode);
     }
 
+    [Theory]
+    [InlineData(Launcher.Dnx)]
+    [InlineData(Launcher.Sdk10)]
+    public async Task Docfx_ShouldRunIndependentlyOfAgenticSourceThroughThePackedTool(Launcher launcher)
+    {
+        using var consumer = new Consumer(tool, launcher);
+        var repo = Directory.CreateDirectory(Path.Combine(consumer.Root, "target-repo")).FullName;
+        Directory.CreateDirectory(Path.Combine(repo, "src", "Demo"));
+        Directory.CreateDirectory(Path.Combine(repo, ".docfx", "api", "namespaces"));
+        Directory.CreateDirectory(Path.Combine(repo, ".docfx", "api", "types"));
+        File.WriteAllText(Path.Combine(repo, "src", "Demo", "Demo.csproj"),
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+              </PropertyGroup>
+            </Project>
+            """);
+        File.WriteAllText(Path.Combine(repo, "src", "Demo", "Greeter.cs"),
+            """
+            namespace Demo;
+
+            public sealed class Greeter
+            {
+                public string Greet(string name) => $"Hello, {name}!";
+            }
+            """);
+        File.WriteAllText(Path.Combine(repo, ".docfx", "docfx.json"),
+            """
+            {
+              "metadata": [{ "src": [{ "files": ["src/Demo/Demo.csproj"], "src": ".." }], "dest": "api" }],
+              "build": {
+                "content": [{ "files": ["api/**.yml", "api/index.md"], "exclude": ["api/namespaces/**", "api/types/**"] }],
+                "overwrite": [{ "files": ["api/namespaces/**/*.md", "api/types/**/*.md"] }],
+                "dest": "_site"
+              }
+            }
+            """);
+        File.WriteAllText(Path.Combine(repo, ".docfx", "api", "namespaces", "Demo.md"),
+            """
+            ---
+            uid: Demo
+            summary: *content
+            ---
+            The `Demo` namespace provides greeting formatters for console and service applications. Start with `Greeter` when you need deterministic caller-specific greeting strings for user-facing output.
+
+            Availability: .NET 10.
+            """);
+        File.WriteAllText(Path.Combine(repo, ".docfx", "api", "types", "Demo.Greeter.md"),
+            """
+            ---
+            uid: Demo.Greeter
+            example: *content
+            ---
+            Create a greeter and format a greeting for a caller name.
+
+            ```csharp
+            using System;
+            using Demo;
+
+            var greeter = new Greeter();
+            Console.WriteLine(greeter.Greet("World"));
+            ```
+            """);
+
+        // Run from consumer.Root (not repo) to verify working-directory independence and complete isolation from Agentic source.
+        var agentsMissing = await consumer.DnxAsync(["docfx-agents", "--repo-root", repo, "--check", "--json"]);
+        Assert.Equal(1, agentsMissing.ExitCode);
+        Assert.Equal("would-create", JsonNode.Parse(agentsMissing.Stdout)!["status"]!.GetValue<string>());
+
+        var agentsCreated = await consumer.DnxAsync(["docfx-agents", "--repo-root", repo, "--json"]);
+        Assert.True(agentsCreated.ExitCode == 0, agentsCreated.Stderr + agentsCreated.Stdout);
+        Assert.Equal("created", JsonNode.Parse(agentsCreated.Stdout)!["status"]!.GetValue<string>());
+        Assert.Contains("dnx Codebelt.Agentic.Cli --yes -- docfx", File.ReadAllText(Path.Combine(repo, "AGENTS.md")), StringComparison.Ordinal);
+
+        var validated = await consumer.DnxAsync(["docfx", "--repo-root", repo, "--operation", "validate", "--json", "--quiet"]);
+        Assert.True(validated.ExitCode == 0, validated.Stderr + validated.Stdout);
+        var summary = JsonNode.Parse(validated.Stdout)!["summary"]!;
+        Assert.Equal(0, summary["errors"]!.GetValue<int>());
+
+        var plan = await consumer.DnxAsync(["docfx", "--generate-run-actions", "--repo-root", repo, "--run-action-plan", "--json", "--quiet"]);
+        Assert.True(plan.ExitCode == 0, plan.Stderr + plan.Stdout);
+        var planJson = JsonNode.Parse(plan.Stdout)!;
+        Assert.Equal(2, planJson["schemaVersion"]!.GetValue<int>());
+
+        // Deliberate failure path: missing repo root exits non-zero deterministically.
+        var missingRepo = await consumer.DnxAsync(["docfx", "--repo-root", Path.Combine(consumer.Root, "does-not-exist"), "--json", "--quiet"]);
+        Assert.NotEqual(0, missingRepo.ExitCode);
+    }
+
     [GeneratedRegex(@"(?<!dotnet )dnx Codebelt\.Agentic\.Cli --yes -- [a-z][a-z-]*", RegexOptions.CultureInvariant)]
     private static partial Regex DocumentedInvocation();
 

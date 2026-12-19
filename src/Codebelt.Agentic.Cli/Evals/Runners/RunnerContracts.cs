@@ -184,7 +184,15 @@ internal static partial class RunnerContracts
         var fsValue = capabilities?["filesystem_confinement"]?.GetValue<string>() ?? "unavailable";
         var hardFs = fsValue == "supported";
         var mandatoryProven = unproven.Count == 0;
-        var level = !mandatoryProven ? "unsupported" : hardFs ? "strict" : "pragmatic";
+        string level;
+        if (!mandatoryProven)
+        {
+            level = "unsupported";
+        }
+        else
+        {
+            level = hardFs ? "strict" : "pragmatic";
+        }
         return new IsolationCapabilityAssessment(mandatoryProven, hardFs, level, unproven, RequiredIsolationControls);
     }
 
@@ -243,7 +251,19 @@ internal static partial class RunnerContracts
             }
         }
 
-        var status = unsupported.Count > 0 ? "unsupported" : conditional.Count > 0 ? "conditional" : "supported";
+        string status;
+        if (unsupported.Count > 0)
+        {
+            status = "unsupported";
+        }
+        else if (conditional.Count > 0)
+        {
+            status = "conditional";
+        }
+        else
+        {
+            status = "supported";
+        }
         return new DelegationCapabilityAssessment(
             status == "supported",
             status,
@@ -377,11 +397,8 @@ internal static partial class RunnerContracts
         }
 
         var workerSessionId = delegation["worker_session_id"]?.GetValue<string>() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(workerSessionId))
-        {
-            failures.Add("worker_session_id");
-        }
-        else if (!string.IsNullOrWhiteSpace(expectedWorkerSessionId) && !string.Equals(workerSessionId, expectedWorkerSessionId, StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(workerSessionId)
+            || (!string.IsNullOrWhiteSpace(expectedWorkerSessionId) && !string.Equals(workerSessionId, expectedWorkerSessionId, StringComparison.Ordinal)))
         {
             failures.Add("worker_session_id");
         }
@@ -919,7 +936,8 @@ internal static partial class RunnerContracts
             }
         }
 
-        foreach (var name in new[] { "single_turn", "scripted_multi_turn_same_session" }.Concat(RequiredIsolationControls).Concat(["filesystem_confinement"]))
+        string[] coreCapabilities = ["single_turn", "scripted_multi_turn_same_session"];
+        foreach (var name in coreCapabilities.Concat(RequiredIsolationControls).Concat(["filesystem_confinement"]))
         {
             if (!capabilities.ContainsKey(name))
             {
@@ -1238,6 +1256,23 @@ internal static partial class RunnerContracts
             ["cost"] = CreateUnavailableMetric("harness_did_not_expose_cost"),
         };
 
+        JsonObject finalResponseNode;
+        if (hasResponse)
+        {
+            finalResponseNode = new JsonObject { ["status"] = "available", ["text"] = effectiveFinalResponse };
+        }
+        else
+        {
+            var unavailableReason = string.IsNullOrWhiteSpace(effectiveFinalResponseReason)
+                ? "harness_did_not_return_a_final_response"
+                : effectiveFinalResponseReason;
+            finalResponseNode = new JsonObject
+            {
+                ["status"] = "unavailable",
+                ["reason"] = unavailableReason,
+            };
+        }
+
         return new JsonObject
         {
             ["schema"] = EvalSchemas.ExecutionResult,
@@ -1256,13 +1291,7 @@ internal static partial class RunnerContracts
                 ["eval_name"] = run.EvalName,
                 ["configuration"] = run.Mode,
             },
-            ["final_response"] = hasResponse
-                ? new JsonObject { ["status"] = "available", ["text"] = effectiveFinalResponse }
-                : new JsonObject
-                {
-                    ["status"] = "unavailable",
-                    ["reason"] = string.IsNullOrWhiteSpace(effectiveFinalResponseReason) ? "harness_did_not_return_a_final_response" : effectiveFinalResponseReason,
-                },
+            ["final_response"] = finalResponseNode,
             ["runner"] = new JsonObject
             {
                 ["name"] = descriptor["name"]?.GetValue<string>() ?? string.Empty,
@@ -1665,8 +1694,9 @@ internal static partial class RunnerContracts
                 return new string(buffer, 0, (int)written);
             }
         }
-        catch
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or System.Runtime.InteropServices.ExternalException)
         {
+            // Best-effort Windows 8.3 short-path expansion; fall back to the original path if kernel32 lookup fails.
         }
 
         return path;

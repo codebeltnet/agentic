@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Serialization;
 
 namespace Agentic.Changelog;
@@ -16,7 +17,12 @@ internal readonly record struct ReleaseCore(int Major, int Minor, int Patch) : I
         return comparison == 0 ? Patch.CompareTo(other.Patch) : comparison;
     }
 
-    public override string ToString() => FormattableString.Invariant($"{Major}.{Minor}.{Patch}");
+    public static bool operator <(ReleaseCore left, ReleaseCore right) => left.CompareTo(right) < 0;
+    public static bool operator <=(ReleaseCore left, ReleaseCore right) => left.CompareTo(right) <= 0;
+    public static bool operator >(ReleaseCore left, ReleaseCore right) => left.CompareTo(right) > 0;
+    public static bool operator >=(ReleaseCore left, ReleaseCore right) => left.CompareTo(right) >= 0;
+
+    public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Major}.{Minor}.{Patch}");
 }
 
 /// <summary>
@@ -57,10 +63,33 @@ internal static class VersionTransitionRules
             return new VersionTransition(null, null, targetVersion, "initial", initialDevelopment, [Breaking, Additions, Fixes], problem);
         }
 
-        var transitionClass = target.Major != from.Major ? "major" : target.Minor != from.Minor ? "minor" : "patch";
-        string[] allowed = initialDevelopment || transitionClass == "major"
-            ? [Breaking, Additions, Fixes]
-            : transitionClass == "minor" ? [Additions, Fixes] : [Fixes];
+        string transitionClass;
+        if (target.Major != from.Major)
+        {
+            transitionClass = "major";
+        }
+        else if (target.Minor != from.Minor)
+        {
+            transitionClass = "minor";
+        }
+        else
+        {
+            transitionClass = "patch";
+        }
+
+        string[] allowed;
+        if (initialDevelopment || transitionClass == "major")
+        {
+            allowed = [Breaking, Additions, Fixes];
+        }
+        else if (transitionClass == "minor")
+        {
+            allowed = [Additions, Fixes];
+        }
+        else
+        {
+            allowed = [Fixes];
+        }
 
         if (problem is null && !initialDevelopment && transitionClass == "major" && (target.Minor != 0 || target.Patch != 0))
         {

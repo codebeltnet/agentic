@@ -1,8 +1,7 @@
 using System.Text.Json.Nodes;
-using Agentic.Evals;
 using Agentic.Tooling.Diagnostics;
 
-
+namespace Agentic.Evals;
 
 internal static class EvalRunnerCli
 {
@@ -34,7 +33,7 @@ internal static class EvalRunnerCli
         {
             if (args.Length == 0 || args[0] is "--help" or "-h")
             {
-                Console.Out.WriteLine(Usage);
+                await Console.Out.WriteLineAsync(Usage).ConfigureAwait(false);
                 return 0;
             }
 
@@ -348,15 +347,18 @@ internal static class EvalRunnerCli
     private static Dictionary<string, string?> ReadOptions(string[] args, string[] valued, string[] flags)
     {
         var options = new Dictionary<string, string?>(StringComparer.Ordinal);
-        for (var i = 0; i < args.Length; i++)
+        var i = 0;
+        while (i < args.Length)
         {
             if (valued.Contains(args[i], StringComparer.Ordinal) && i + 1 < args.Length)
             {
-                options[args[i]] = args[++i];
+                options[args[i]] = args[i + 1];
+                i += 2;
             }
             else if (flags.Contains(args[i], StringComparer.Ordinal))
             {
                 options[args[i]] = null;
+                i++;
             }
             else
             {
@@ -384,18 +386,22 @@ internal static class EvalRunnerCli
         string? runPath = null;
         string? profilePath = null;
         string? scenario = null;
-        for (var i = 2; i < args.Length; i++)
+        var i = 2;
+        while (i < args.Length)
         {
             switch (args[i])
             {
                 case "--run" or "-Run" when i + 1 < args.Length:
-                    runPath = args[++i];
+                    runPath = args[i + 1];
+                    i += 2;
                     break;
                 case "--profile" or "-Profile" when i + 1 < args.Length:
-                    profilePath = args[++i];
+                    profilePath = args[i + 1];
+                    i += 2;
                     break;
                 case "--scenario" or "-Scenario" when i + 1 < args.Length:
-                    scenario = args[++i];
+                    scenario = args[i + 1];
+                    i += 2;
                     break;
                 default:
                     return FailProtocol($"Unrecognized runner argument '{args[i]}'.");
@@ -440,7 +446,7 @@ internal static class EvalRunnerCli
         }
         catch (RunnerExitException ex)
         {
-            Console.Error.WriteLine(ex.Message);
+            await Console.Error.WriteLineAsync(ex.Message).ConfigureAwait(false);
             return ex.ExitCode;
         }
         finally

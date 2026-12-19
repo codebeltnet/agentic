@@ -1,6 +1,6 @@
 using Codebelt.Extensions.Xunit;
 using Xunit;
-using static DocfxScopeResolver;
+using static Codebelt.Agentic.Cli.DotnetDocfxDigest.DocfxScopeResolver;
 
 namespace Agentic.Tooling.Docfx.Tests;
 

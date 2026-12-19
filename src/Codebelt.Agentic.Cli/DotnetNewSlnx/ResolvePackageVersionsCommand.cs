@@ -32,7 +32,7 @@ internal static class ResolvePackageVersionsCommand
         Console.OutputEncoding = new UTF8Encoding(false);
         if (args is ["help" or "--help" or "-h"])
         {
-            Console.Error.WriteLine(usage);
+            await Console.Error.WriteLineAsync(usage);
             return 0;
         }
 
@@ -43,7 +43,7 @@ internal static class ResolvePackageVersionsCommand
         }
         catch (ArgumentException exception)
         {
-            Console.Error.WriteLine($"{exception.Message}\n{usage}");
+            await Console.Error.WriteLineAsync($"{exception.Message}\n{usage}");
             return 2;
         }
 
@@ -150,14 +150,14 @@ internal static class ResolvePackageVersionsCommand
             }
 
             reporter.Warning("Inspect package assets and dependency ranges, then restore and build the combined scaffold for the selected framework before accepting a candidate.");
-            Console.Out.WriteLine(output.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            await Console.Out.WriteLineAsync(output.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
             reporter.Finish(true, $"resolved {resolved.Length} package placeholder(s) for {targetFramework}");
             return 0;
         }
         catch (UsageException exception)
         {
             reporter?.Finish(false, exception.Message);
-            Console.Error.WriteLine($"{exception.Message}\n{usage}");
+            await Console.Error.WriteLineAsync($"{exception.Message}\n{usage}");
             return 2;
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)

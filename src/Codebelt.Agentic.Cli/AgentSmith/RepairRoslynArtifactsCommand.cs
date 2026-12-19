@@ -12,6 +12,8 @@ namespace Codebelt.Agentic.Cli.AgentSmith;
 /// <summary>The <c>repair-roslyn-multiproject-artifacts</c> capability of agent-smith.</summary>
 internal static class RepairRoslynArtifactsCommand
 {
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+
     public static int Run(string[] args)
     {
         // Detects and safely repairs proven whole-document namespace-conversion Roslyn multi-project merge artifacts.
@@ -90,9 +92,9 @@ internal static class RepairRoslynArtifactsCommand
                 var file = sourceFiles[i];
                 var source = ReadUtf8File(file);
                 var matches = artifactPattern.Matches(source.Text);
-                var markerCount = markerRegex.Matches(source.Text).Count;
-                var endCount = endRegex.Matches(source.Text).Count;
-                var legacyCommentCount = anyUnmergedRegex.Matches(source.Text).Count - markerCount;
+                var markerCount = markerRegex.Count(source.Text);
+                var endCount = endRegex.Count(source.Text);
+                var legacyCommentCount = anyUnmergedRegex.Count(source.Text) - markerCount;
 
                 if (markerCount == 0 && endCount == 0 && legacyCommentCount == 0)
                 {
@@ -308,7 +310,7 @@ internal static class RepairRoslynArtifactsCommand
                 }
                 foreach (var file in Directory.EnumerateFiles(full, "*.cs", SearchOption.AllDirectories))
                 {
-                    if (!Regex.IsMatch(file, @"[\\/](?:bin|obj)[\\/]"))
+                    if (!Regex.IsMatch(file, @"[\\/](?:bin|obj)[\\/]", RegexOptions.None, RegexTimeout))
                     {
                         files.Add(Path.GetFullPath(file));
                     }

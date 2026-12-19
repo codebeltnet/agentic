@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -83,16 +84,16 @@ internal static class EvalFinalizer
 
     private static async Task StepAsync<T>(string description, TextWriter log, Func<Task<T>> step)
     {
-        log.WriteLine($"[START] {description}");
+        await log.WriteLineAsync($"[START] {description}").ConfigureAwait(false);
         var watch = Stopwatch.StartNew();
         try
         {
             await step().ConfigureAwait(false);
-            log.WriteLine(FormattableString.Invariant($"[COMPLETE] {description} took={watch.Elapsed.TotalSeconds:N1}s"));
+            await log.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"[COMPLETE] {description} took={watch.Elapsed.TotalSeconds:N1}s")).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            log.WriteLine(FormattableString.Invariant($"[FAILED] {description} took={watch.Elapsed.TotalSeconds:N1}s"));
+            await log.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"[FAILED] {description} took={watch.Elapsed.TotalSeconds:N1}s")).ConfigureAwait(false);
             throw new InvalidOperationException($"{description} failed: {ex.Message}", ex);
         }
     }

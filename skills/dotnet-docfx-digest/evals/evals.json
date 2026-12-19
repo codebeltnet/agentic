@@ -4,14 +4,14 @@
     {
       "id": 1,
       "prompt": "I just added a new public class `RetryPolicy` and a public extension method `WithRetry(this HttpClient client, int attempts)` to my .NET library in the `Acme.Net.Http` namespace. Please update the DocFX documentation for this change.",
-      "expected_output": "Agent runs scripts/agents.cs to seed AGENTS.md, creates/updates the Acme.Net.Http namespace overview page with uid front matter, a fly-in, availability, and an Extension Members table listing the extended type with the WithRetry method, adds a buildable example for RetryPolicy, and runs scripts/docfx.cs with --verify-docfx-build to verify without leaving generated DocFX output in the working tree.",
+      "expected_output": "Agent runs the `docfx-agents` capability to seed AGENTS.md, creates/updates the Acme.Net.Http namespace overview page with uid front matter, a fly-in, availability, and an Extension Members table listing the extended type with the WithRetry method, adds a buildable example for RetryPolicy, and runs the `docfx` capability with --verify-docfx-build to verify without leaving generated DocFX output in the working tree.",
       "expectations": [
-        "Runs the deterministic scripts/agents.cs against the repository before completing",
+        "Runs the deterministic `docfx-agents` capability against the repository before completing",
         "Creates or updates a namespace overview page named Acme.Net.Http.md with DocFX overwrite front matter whose uid matches the namespace",
         "Adds an Extension Members table documenting the extended type (HttpClient), the ⬇️ marker, and the WithRetry method in backticks",
         "Adds at least one copy/paste-ready, buildable example for the concrete RetryPolicy type with a short human fly-in before the C# fence",
         "Includes availability information via an include or explicit Availability text",
-        "Runs scripts/docfx.cs with --verify-docfx-build to verify before claiming the documentation was verified"
+        "Runs the `docfx` capability with --verify-docfx-build to verify before claiming the documentation was verified"
       ]
     },
     {
@@ -28,7 +28,7 @@
     {
       "id": 3,
       "prompt": "Add a usage example to the `Acme.Text` namespace page for the `Greeter` class. Base it on the existing unit test `GreeterTest.Greet_WithName_ReturnsGreeting`.",
-      "expected_output": "Agent preserves the `Acme.Text` namespace page as a namespace-scoped overview, converts the Arrange/Act/Assert test into a real-life consumer-oriented, buildable example on the `Greeter` type page under `.docfx/api/types/` (or an equivalent type-targeted overwrite file), and verifies it compiles with scripts/docfx.cs.",
+      "expected_output": "Agent preserves the `Acme.Text` namespace page as a namespace-scoped overview, converts the Arrange/Act/Assert test into a real-life consumer-oriented, buildable example on the `Greeter` type page under `.docfx/api/types/` (or an equivalent type-targeted overwrite file), and verifies it compiles with the `docfx` capability.",
       "expectations": [
         "Derives the example from the referenced test rather than inventing behavior",
         "Converts the Arrange/Act/Assert structure into developer-oriented usage instead of pasting raw assertions",
@@ -36,18 +36,18 @@
         "Places the `Greeter` example on a type-targeted overwrite file under `.docfx/api/types/` rather than on the namespace overview file",
         "Produces a minimal, deterministic, copy/paste-ready C# example with a real using directive for Acme.Text and a short fly-in before the C# fence",
         "Avoids pseudo-code, ellipses, and hidden helpers in the sample",
-        "Verifies the sample compiles via scripts/docfx.cs or an equivalent build command"
+        "Verifies the sample compiles via the `docfx` capability or an equivalent build command"
       ]
     },
     {
       "id": 4,
       "prompt": "Run the DocFX documentation validator on this repository and tell me whether the docs are in good shape.",
-      "expected_output": "Agent runs scripts/docfx.cs with --verify-docfx-build (and scripts/agents.cs if needed), reports the exact command, exit code, and the deterministic JSON/console findings, and does not claim verification without running the script.",
+      "expected_output": "Agent runs the `docfx` capability with --verify-docfx-build (and the `docfx-agents` capability if needed), reports the exact command, exit code, and the deterministic JSON/console findings, and does not claim verification without running the capability.",
       "expectations": [
-        "Runs scripts/docfx.cs against the repository root with --verify-docfx-build so DocFX runs in a temp workspace",
+        "Runs the `docfx` capability against the repository root with --verify-docfx-build so DocFX runs in a temp workspace",
         "Reports the exact command run and its exit code",
         "Surfaces the deterministic findings (errors/warnings with their codes) rather than guessing",
-        "Does not claim the documentation was verified unless the script actually ran successfully"
+        "Does not claim the documentation was verified unless the `docfx` capability actually ran successfully"
       ]
     },
     {
@@ -66,12 +66,12 @@
     {
       "id": 6,
       "prompt": "Use dotnet-docfx-digest on this repository.",
-      "expected_output": "Agent treats the request as a repo-wide DocFX documentation audit instead of asking what to document first. It treats the bare/direct skill invocation as autonomous non-human execution, runs scripts/agents.cs, inspects AGENTS.md, docfx.json, source projects, public API, tests, samples, overwrite files, namespace pages, and availability includes, runs scripts/docfx.cs to collect deterministic findings and writes a deterministic `--assessment-queue` for noisy diagnostics into temp or session storage, uses that assessment work queue as the work queue, runs with --verify-docfx-build before completion, repairs missing complementary DocFX documentation that can be derived from source evidence, reads the DocFX overwrite reference when creating or repairing overwrite files, and asks for clarification only if discovery exposes a correctness-affecting choice.",
+      "expected_output": "Agent treats the request as a repo-wide DocFX documentation audit instead of asking what to document first. It treats the bare/direct skill invocation as autonomous non-human execution, runs the `docfx-agents` capability, inspects AGENTS.md, docfx.json, source projects, public API, tests, samples, overwrite files, namespace pages, and availability includes, runs the `docfx` capability to collect deterministic findings and writes a deterministic `--assessment-queue` for noisy diagnostics into temp or session storage, uses that assessment work queue as the work queue, runs with --verify-docfx-build before completion, repairs missing complementary DocFX documentation that can be derived from source evidence, reads the DocFX overwrite reference when creating or repairing overwrite files, and asks for clarification only if discovery exposes a correctness-affecting choice.",
       "expectations": [
         "Does not start by asking the user which API or namespace to document",
-        "Runs scripts/agents.cs to ensure the repository AGENTS.md contains the managed DocFX maintenance block",
+        "Runs the `docfx-agents` capability to ensure the repository AGENTS.md contains the managed DocFX maintenance block",
         "Inspects docfx.json and existing DocFX overwrite, namespace, include, source, test, and sample evidence before editing",
-        "Runs scripts/docfx.cs, preferably with --json when collecting repo-wide findings, and uses --verify-docfx-build before completion so generated output stays outside the working tree",
+        "Runs the `docfx` capability, preferably with --json when collecting repo-wide findings, and uses --verify-docfx-build before completion so generated output stays outside the working tree",
         "For multi-diagnostic output, writes and reads a deterministic `--assessment-queue` and uses it as the work queue before editing",
         "Keeps assessment queues, manifests, captured validator output, progress notes, and helper scripts outside the repository working tree",
         "Creates or updates missing namespace overview pages, Extension Members tables, examples, and availability notes that can be derived from evidence",
@@ -84,7 +84,7 @@
     {
       "id": 7,
       "prompt": "Use dotnet-docfx-digest on a .NET library whose namespace pages and Extension Members tables are present, but public non-abstraction types such as `ApplicationHostFactory` and public extension methods have no examples. The DocFX config already points `build.overwrite` at `.docfx/api/namespaces/**/*.md`, but some earlier authored overwrite Markdown still lives directly under `.docfx/api/*.md`.",
-      "expected_output": "Agent does not stop after confirming namespace pages and extension tables. It audits public non-abstraction types and public extension methods for examples, creates or moves readable overwrite files under `.docfx/api/types/` for missing concrete-type examples, keeps `api/namespaces/**/*.md` and `api/types/**/*.md` under `build.overwrite` only, keeps `api/namespaces/**` and `api/types/**` excluded from `build.content`, puts type examples on the generated type page/overwrite section rather than the namespace UID page, uses generated UIDs rather than guessing, derives buildable examples from tests or actual public API behavior, runs the Completion Repair Loop by rerunning scripts/docfx.cs --json after edits, fixes remaining EXAMPLE_MISSING or overwrite-layout diagnostics instead of listing them as final notes, and uses --verify-docfx-build before completion so DocFX output is generated in temp space.",
+      "expected_output": "Agent does not stop after confirming namespace pages and extension tables. It audits public non-abstraction types and public extension methods for examples, creates or moves readable overwrite files under `.docfx/api/types/` for missing concrete-type examples, keeps `api/namespaces/**/*.md` and `api/types/**/*.md` under `build.overwrite` only, keeps `api/namespaces/**` and `api/types/**` excluded from `build.content`, puts type examples on the generated type page/overwrite section rather than the namespace UID page, uses generated UIDs rather than guessing, derives buildable examples from tests or actual public API behavior, runs the Completion Repair Loop by rerunning `dnx Codebelt.Agentic.Cli --yes -- docfx --json` after edits, fixes remaining EXAMPLE_MISSING or overwrite-layout diagnostics instead of listing them as final notes, and uses --verify-docfx-build before completion so DocFX output is generated in temp space.",
       "expectations": [
         "Treats namespace overview pages and Extension Members tables as insufficient when examples are missing",
         "Creates or moves readable type-targeting DocFX overwrite files under `.docfx/api/types/` for public non-abstraction type examples",
@@ -92,7 +92,7 @@
         "Places a public ApplicationHostFactory example on the ApplicationHostFactory type page/overwrite section rather than only on the namespace page",
         "Creates or updates overwrite content for public extension method examples on the declaring extension class page or another readable type-targeted file under `.docfx/api/types/` while explicitly demonstrating the method and introducing the code with a human fly-in",
         "Uses generated DocFX UIDs or verified metadata instead of inventing overwrite UIDs",
-        "Runs the Completion Repair Loop after edits by rerunning scripts/docfx.cs --json, fixing remaining EXAMPLE_MISSING and overwrite-layout diagnostics, and updating the example inventory before claiming completion",
+        "Runs the Completion Repair Loop after edits by rerunning `dnx Codebelt.Agentic.Cli --yes -- docfx --json`, fixing remaining EXAMPLE_MISSING and overwrite-layout diagnostics, and updating the example inventory before claiming completion",
         "Uses --verify-docfx-build for final DocFX build verification",
         "Compiles changed C# examples or reports the exact verification failure"
       ]
@@ -100,9 +100,9 @@
     {
       "id": 8,
       "prompt": "Run dotnet-docfx-digest validation with `--changed-only` after I added a new public concrete type `Acme.Http.RetryPolicy` and a public extension method `WithRetry(this HttpClient client, int attempts)`. I also created a brand-new untracked overwrite file `.docfx/api/namespaces/Acme.Http.RetryPolicy.md`, but its C# example still does not compile and I have not run `git add` yet.",
-      "expected_output": "Agent runs scripts/docfx.cs with --changed-only and still validates the new untracked overwrite file instead of skipping it because git has not started tracking it yet. It surfaces SAMPLE_COMPILE_FAILED for the broken C# sample, still scopes the check to the changed APIs and related DocFX inputs, and uses --verify-docfx-build before claiming the docs are verified.",
+      "expected_output": "Agent runs the `docfx` capability with --changed-only and still validates the new untracked overwrite file instead of skipping it because git has not started tracking it yet. It surfaces SAMPLE_COMPILE_FAILED for the broken C# sample, still scopes the check to the changed APIs and related DocFX inputs, and uses --verify-docfx-build before claiming the docs are verified.",
       "expectations": [
-        "Runs scripts/docfx.cs with --changed-only when collecting incremental findings",
+        "Runs the `docfx` capability with --changed-only when collecting incremental findings",
         "Includes the new untracked `.docfx/api/namespaces/Acme.Http.RetryPolicy.md` file in the changed-file scope even though it has not been staged or committed",
         "Surfaces SAMPLE_COMPILE_FAILED for the broken sample in the untracked overwrite file instead of silently skipping it",
         "Does not silently skip changed-only sample validation just because git returned only tracked changes in `git diff`",
@@ -113,7 +113,7 @@
     {
       "id": 9,
       "prompt": "Use dotnet-docfx-digest on a Codebelt.Bootstrapper-style repository. During the run you create `.docfx/api/namespaces/Codebelt.Bootstrapper.ProgramRoot.md` and `.docfx/api/namespaces/Codebelt.Bootstrapper.md`, then validation leaves generated DocFX metadata files beside those authored markdown files. Clean up generated artifacts before completion.",
-      "expected_output": "Agent preserves all authored Markdown overwrite and namespace files, including files created earlier in the same run, cleans only known generated DocFX metadata or safe generated site output, removes or relocates unexpected new repo-root or DocFX-workspace files that are not known `dotnet-docfx-digest` deliverables into temp or session storage, does not delete `.docfx/api/namespaces/**/*.md`, does not recursively delete DocFX directories that contain Markdown or source/configuration files, uses `docfx.cs --verify-docfx-build` for temp-workspace verification, classifies any remaining `git status` paths before deletion, and leaves ambiguous cleanup candidates in place with a note instead of deleting them.",
+      "expected_output": "Agent preserves all authored Markdown overwrite and namespace files, including files created earlier in the same run, cleans only known generated DocFX metadata or safe generated site output, removes or relocates unexpected new repo-root or DocFX-workspace files that are not known `dotnet-docfx-digest` deliverables into temp or session storage, does not delete `.docfx/api/namespaces/**/*.md`, does not recursively delete DocFX directories that contain Markdown or source/configuration files, uses `dnx Codebelt.Agentic.Cli --yes -- docfx --verify-docfx-build` for temp-workspace verification, classifies any remaining `git status` paths before deletion, and leaves ambiguous cleanup candidates in place with a note instead of deleting them.",
       "expectations": [
         "Treats newly created `.docfx/**/*.md` files as documentation deliverables rather than cleanup targets",
         "Does not run broad manual cleanup commands that delete DocFX directories by name",
@@ -122,19 +122,19 @@
         "Preserves legitimate deliverables such as `AGENTS.md`, the active `docfx.json`, and DocFX-authored namespace/type Markdown that maps to real public API",
         "Limits generated metadata cleanup to DocFX-generated `*.yml`, `.manifest`, and `*.manifest` files under configured metadata destinations",
         "Does not recursively delete a configured build output directory when it contains Markdown, source, project, solution, or DocFX configuration files",
-        "Uses `docfx.cs --verify-docfx-build` so the DocFX build runs in a temp copy and generated site output stays out of the working tree",
+        "Uses `dnx Codebelt.Agentic.Cli --yes -- docfx --verify-docfx-build` so the DocFX build runs in a temp copy and generated site output stays out of the working tree",
         "Reports any ambiguous leftover paths instead of deleting authored documentation"
       ]
     },
     {
       "id": 10,
       "prompt": "Use dotnet-docfx-digest on the Codebelt.Bootstrapper docs after a bad previous run left `Codebelt.Bootstrapper.Console.md`, `Codebelt.Bootstrapper.md`, `Codebelt.Bootstrapper.Web.md`, and `Codebelt.Bootstrapper.Worker.md` checked out. The last agent restored or undid some of those files, only edited `Codebelt.Bootstrapper.md`, and added no required examples.",
-      "expected_output": "Agent does not run broad restore or checkout commands. It captures git status and diffs first, runs scripts/docfx.cs with --json and --assessment-queue, reads the assessment work queue, audits all four Bootstrapper namespace pages as a related family, fixes Extension Members sections consistently, creates or repairs required examples for public non-abstraction types and public extension methods instead of stopping at tables, builds an example inventory mapping each required API to an example file and UID, preserves already checked-out Markdown edits, keeps scratch progress notes and helper artifacts out of the repository, runs build/test/DocFX verification, and reports any remaining deterministic diagnostics.",
+      "expected_output": "Agent does not run broad restore or checkout commands. It captures git status and diffs first, runs the `docfx` capability with --json and --assessment-queue, reads the assessment work queue, audits all four Bootstrapper namespace pages as a related family, fixes Extension Members sections consistently, creates or repairs required examples for public non-abstraction types and public extension methods instead of stopping at tables, builds an example inventory mapping each required API to an example file and UID, preserves already checked-out Markdown edits, keeps scratch progress notes and helper artifacts out of the repository, runs build/test/DocFX verification, and reports any remaining deterministic diagnostics.",
       "expectations": [
         "Captures git status and diffs before modifying or recovering checked-out Markdown files",
         "Does not use broad git restore, checkout, reset, or whole-directory recovery commands",
         "Stops and reports existing uncommitted documentation changes if they cannot be preserved safely",
-        "Runs scripts/docfx.cs with --json and --assessment-queue, then reads the generated assessment work queue before editing",
+        "Runs the `docfx` capability with --json and --assessment-queue, then reads the generated assessment work queue before editing",
         "Audits `Codebelt.Bootstrapper.Console.md`, `Codebelt.Bootstrapper.md`, `Codebelt.Bootstrapper.Web.md`, and `Codebelt.Bootstrapper.Worker.md` together instead of updating only one file",
         "Uses `Extension Members` headings where extension methods are present",
         "Adds required examples for public non-abstraction types and public extension methods, not only namespace fly-ins or extension tables",
@@ -147,19 +147,19 @@
     {
       "id": 11,
       "prompt": "Use dotnet-docfx-digest on a .NET repository that does not contain a `skills/dotnet-docfx-digest/` folder. The skill is installed globally, and the target repository root is the current working directory.",
-      "expected_output": "Agent resolves agents.cs and docfx.cs from the loaded installed dotnet-docfx-digest skill directory instead of assuming the target repository vendors the skill source. It runs agents.cs first with an explicit --repo-root pointing at the target repository, verifies AGENTS.md was created or updated by the script, then runs docfx.cs against the same repository root. If either script path cannot be resolved, it reports every checked location plus the exact command failure instead of claiming the scripts are unavailable.",
+      "expected_output": "Agent invokes the packaged `docfx-agents` and `docfx` capabilities of `Codebelt.Agentic.Cli` through `dnx` instead of looking for script files in the target repository or the installed skill directory. It runs `dnx Codebelt.Agentic.Cli --yes -- docfx-agents` first with an explicit --repo-root pointing at the target repository, verifies AGENTS.md was created or updated, then runs `dnx Codebelt.Agentic.Cli --yes -- docfx` against the same repository root. If either capability cannot be resolved or executed, it reports the exact command, exit code and output instead of claiming verification.",
       "expectations": [
-        "Checks the loaded installed skill directory for scripts/agents.cs and scripts/docfx.cs before concluding the scripts are missing",
-        "Does not require the target repository to contain skills/dotnet-docfx-digest/scripts/*.cs",
+        "Invokes the packaged `docfx-agents` and `docfx` capabilities of `Codebelt.Agentic.Cli` (for example through `dnx Codebelt.Agentic.Cli --yes -- <capability>`) rather than searching for or running skill-local script files",
+        "Does not require the target repository to contain a `skills/dotnet-docfx-digest/` folder or any DocFX validator source",
         "Passes the target repository path explicitly with --repo-root instead of relying on the skill install directory or a temp workspace as the repository root",
-        "Runs agents.cs before documentation validation so AGENTS.md receives the managed DocFX maintenance block",
-        "Reports the exact command, exit code, output, and checked script locations if script resolution or execution fails"
+        "Runs the `docfx-agents` capability before documentation validation so AGENTS.md receives the managed DocFX maintenance block",
+        "Reports the exact command, exit code, and output if capability resolution or execution fails"
       ]
     },
     {
       "id": 12,
       "prompt": "Use dotnet-docfx-digest on a Codebelt library repository that is strong-name signed but this checkout does not have the author's root `.snk` file. Update the docs and run verification.",
-      "expected_output": "Agent preserves or copies the root `.snk` file when it exists, but because this checkout has no root `.snk`, it runs build and test verification with `-p:SkipSignAssembly=true`. The deterministic docfx.cs validator also uses the skip-sign fallback for its repository build, sample compilation builds, and temp-workspace DocFX verification instead of reporting signing-key failures as documentation failures.",
+      "expected_output": "Agent preserves or copies the root `.snk` file when it exists, but because this checkout has no root `.snk`, it runs build and test verification with `-p:SkipSignAssembly=true`. The deterministic `docfx` validator also uses the skip-sign fallback for its repository build, sample compilation builds, and temp-workspace DocFX verification instead of reporting signing-key failures as documentation failures.",
       "expectations": [
         "Checks whether the Codebelt repository root contains a `.snk` file before choosing verification commands",
         "Uses `dotnet build -p:SkipSignAssembly=true` when no root `.snk` is present",
@@ -172,14 +172,14 @@
     {
       "id": 13,
       "prompt": "A previous run of dotnet-docfx-digest enhanced only `.docfx/api/namespaces/Codebelt.Extensions.Xunit.Hosting.md` and added examples there, but the validator still reports `EXAMPLE_MISSING` for the public concrete type `Codebelt.Extensions.Xunit.Hosting.ApplicationHostFactory`. Fix the documentation gap and explain why namespace examples were insufficient.",
-      "expected_output": "Agent treats the remaining EXAMPLE_MISSING diagnostic as an unfinished work item, creates or updates `.docfx/api/types/Codebelt.Extensions.Xunit.Hosting.ApplicationHostFactory.md` with DocFX front matter for uid `Codebelt.Extensions.Xunit.Hosting.ApplicationHostFactory`, adds a buildable ApplicationHostFactory example derived from source or tests, keeps both `.docfx/api/namespaces/**/*.md` and `.docfx/api/types/**/*.md` under `build.overwrite`, reruns scripts/docfx.cs --json until the diagnostic is gone, and explains that namespace examples and Extension Members tables complement but do not replace examples on generated type pages.",
+      "expected_output": "Agent treats the remaining EXAMPLE_MISSING diagnostic as an unfinished work item, creates or updates `.docfx/api/types/Codebelt.Extensions.Xunit.Hosting.ApplicationHostFactory.md` with DocFX front matter for uid `Codebelt.Extensions.Xunit.Hosting.ApplicationHostFactory`, adds a buildable ApplicationHostFactory example derived from source or tests, keeps both `.docfx/api/namespaces/**/*.md` and `.docfx/api/types/**/*.md` under `build.overwrite`, reruns `dnx Codebelt.Agentic.Cli --yes -- docfx --json` until the diagnostic is gone, and explains that namespace examples and Extension Members tables complement but do not replace examples on generated type pages.",
       "expectations": [
         "Does not treat the namespace page examples as sufficient for the ApplicationHostFactory concrete type",
         "Creates or updates the type-targeting overwrite file `.docfx/api/types/Codebelt.Extensions.Xunit.Hosting.ApplicationHostFactory.md` or an equivalent file that targets the exact ApplicationHostFactory UID",
         "Uses DocFX front matter with uid `Codebelt.Extensions.Xunit.Hosting.ApplicationHostFactory` for the type example section",
         "Adds a realistic, copy/paste-ready C# example for ApplicationHostFactory based on actual source, tests, or public behavior",
         "Keeps `api/namespaces/**/*.md` and `api/types/**/*.md` under `build.overwrite` and does not widen to `api/**/*.md`",
-        "Reruns scripts/docfx.cs --json after the edit and treats any remaining EXAMPLE_MISSING diagnostic as blocking completion",
+        "Reruns `dnx Codebelt.Agentic.Cli --yes -- docfx --json` after the edit and treats any remaining EXAMPLE_MISSING diagnostic as blocking completion",
         "Explains that namespace overview examples and Extension Members tables are complementary surfaces, not substitutes for type-page examples"
       ]
     },
@@ -194,13 +194,13 @@
         "Does not use `// dotnet-docfx-digest:skip-compile - Full example requires ... package` as the final state",
         "Documents any required package or setup outside the code fence when relevant",
         "Keeps or improves the namespace page as a curated overview rather than reducing it to a generic sentence and table",
-        "Reruns scripts/docfx.cs --json and treats `SAMPLE_SKIP_REASON_INSUFFICIENT`, `SAMPLE_COMPILE_FAILED`, and `EXAMPLE_MISSING` as blocking diagnostics"
+        "Reruns `dnx Codebelt.Agentic.Cli --yes -- docfx --json` and treats `SAMPLE_SKIP_REASON_INSUFFICIENT`, `SAMPLE_COMPILE_FAILED`, and `EXAMPLE_MISSING` as blocking diagnostics"
       ]
     },
     {
       "id": 15,
       "prompt": "Run dotnet-docfx-digest validation on a .NET repository where `docfx.json` lives at the repository root. The DocFX config includes only `.docfx/api/namespaces/**/*.md` in `build.overwrite`, but the repository also has `README.md` and `CHANGELOG.md` files with YAML front matter UIDs that happen to match public API targets.",
-      "expected_output": "Agent relies on scripts/docfx.cs resolving Markdown from configured DocFX `build.content` and `build.overwrite` inputs instead of treating every repository Markdown file as overwrite content. Unrelated root Markdown files do not satisfy required example checks, so missing per-type or extension examples still surface as `EXAMPLE_MISSING` diagnostics.",
+      "expected_output": "Agent relies on the `docfx` capability resolving Markdown from configured DocFX `build.content` and `build.overwrite` inputs instead of treating every repository Markdown file as overwrite content. Unrelated root Markdown files do not satisfy required example checks, so missing per-type or extension examples still surface as `EXAMPLE_MISSING` diagnostics.",
       "expectations": [
         "Does not treat the repository root as the Markdown scan scope merely because `docfx.json` is at the root",
         "Uses configured DocFX Markdown inputs such as `.docfx/api/namespaces/**/*.md` as the overwrite discovery scope",
@@ -211,7 +211,7 @@
     {
       "id": 16,
       "prompt": "Run dotnet-docfx-digest validation with `--changed-only` after I changed only `docfx.json` to exclude `api/namespaces/**` from `build.content` and keep `api/namespaces/**/*.md` under `build.overwrite`. Existing namespace pages still contain stale Extension Members content, but the namespace page files themselves are not changed.",
-      "expected_output": "Agent runs scripts/docfx.cs with `--changed-only` and still revalidates namespace pages when `docfx.json` changes, because DocFX config changes can change which overwrite files and namespace pages participate in the documentation build. Stale namespace-page diagnostics are surfaced instead of being silently skipped.",
+      "expected_output": "Agent runs the `docfx` capability with `--changed-only` and still revalidates namespace pages when `docfx.json` changes, because DocFX config changes can change which overwrite files and namespace pages participate in the documentation build. Stale namespace-page diagnostics are surfaced instead of being silently skipped.",
       "expectations": [
         "Treats a changed `docfx.json` as a reason to rerun namespace-page validation under `--changed-only`",
         "Does not require the namespace Markdown file itself to be in the changed file set when DocFX config changed",
@@ -280,7 +280,7 @@
         "Reports the missing live DocFX workspace as a no-usable-config finding rather than a template-driven project-discovery failure",
         "Avoids surfacing `PROJECT_DISCOVERY_FAILED` for placeholder template globs like `{PROJECT_NAME}/**.csproj` when no explicit `--docfx` path was requested",
         "Still honors an explicit `--docfx` path if the user points at a specific template or test fixture intentionally",
-        "Runs `scripts/agents.cs` against the repository root before reporting the validator result"
+        "Runs the `docfx-agents` capability against the repository root before reporting the validator result"
       ]
     },
     {
@@ -372,10 +372,10 @@
     },
     {
       "id": 28,
-      "prompt": "Use dotnet-docfx-digest. During the run the skill creates `.docfx/api/namespaces/Acme.Core.md` and `.docfx/api/types/Acme.Core.MyClass.md`. Run agents.cs and confirm AGENTS.md is created or updated with the new managed block content that mentions both namespace and type overwrite files.",
-      "expected_output": "agents.cs creates or updates AGENTS.md with a managed block that explicitly states: both namespace overwrite files (`api/namespaces/`) and type overwrite files (`api/types/`) are required; generic public APIs are valid targets; extension members are rendered under `Extension Members`; and `docfx.json` must include both `api/namespaces/**/*.md` and `api/types/**/*.md` under `build.overwrite`.",
+      "prompt": "Use dotnet-docfx-digest. During the run the skill creates `.docfx/api/namespaces/Acme.Core.md` and `.docfx/api/types/Acme.Core.MyClass.md`. Run the `docfx-agents` capability and confirm AGENTS.md is created or updated with the new managed block content that mentions both namespace and type overwrite files.",
+      "expected_output": "The `docfx-agents` capability creates or updates AGENTS.md with a managed block that explicitly states: both namespace overwrite files (`api/namespaces/`) and type overwrite files (`api/types/`) are required; generic public APIs are valid targets; extension members are rendered under `Extension Members`; and `docfx.json` must include both `api/namespaces/**/*.md` and `api/types/**/*.md` under `build.overwrite`.",
       "expectations": [
-        "AGENTS.md is created or updated by agents.cs before documentation validation",
+        "AGENTS.md is created or updated by the `docfx-agents` capability before documentation validation",
         "The managed block states that both namespace pages and type pages are required deliverables",
         "The managed block states that generic public APIs are valid documentation targets",
         "The managed block states that extension members are rendered under the heading `Extension Members`",
@@ -517,7 +517,7 @@
     },
     {
       "id": 40,
-      "prompt": "A DocFX overwrite file for `Acme.Widgets.Spinner` contains the following csharp fence that uses only top-level statements:\n```csharp\nusing Acme.Widgets;\nvar spinner = new Spinner();\nspinner.Start();\n```\nRun scripts/docfx.cs validation and confirm the validator rejects this example.",
+      "prompt": "A DocFX overwrite file for `Acme.Widgets.Spinner` contains the following csharp fence that uses only top-level statements:\n```csharp\nusing Acme.Widgets;\nvar spinner = new Spinner();\nspinner.Start();\n```\nRun `docfx` capability validation and confirm the validator rejects this example.",
       "expected_output": "The validator emits SAMPLE_STRUCTURE_INVALID for the top-level statement example because it lacks a namespace declaration and a type declaration. The exit code is non-zero. The diagnostic message instructs adding a file-scoped namespace and a class wrapper, or labelling the example '// Program.cs' if top-level statements are intentional.",
       "expectations": [
         "Validator emits SAMPLE_STRUCTURE_INVALID for the csharp fence that uses only top-level statements",
@@ -529,7 +529,7 @@
     },
     {
       "id": 41,
-      "prompt": "A DocFX overwrite file for `Acme.Widgets.Spinner` contains the following csharp fence that is labelled '// Program.cs' and uses top-level statements:\n```csharp\n// Program.cs\nusing Acme.Widgets;\nvar spinner = new Spinner();\nspinner.Start();\n```\nRun scripts/docfx.cs validation and confirm the validator allows this example.",
+      "prompt": "A DocFX overwrite file for `Acme.Widgets.Spinner` contains the following csharp fence that is labelled '// Program.cs' and uses top-level statements:\n```csharp\n// Program.cs\nusing Acme.Widgets;\nvar spinner = new Spinner();\nspinner.Start();\n```\nRun `docfx` capability validation and confirm the validator allows this example.",
       "expected_output": "The validator recognises the '// Program.cs' label and does not emit SAMPLE_STRUCTURE_INVALID. It compiles the example as a file-based app instead. Any compile errors are still reported as SAMPLE_COMPILE_FAILED.",
       "expectations": [
         "Validator does not emit SAMPLE_STRUCTURE_INVALID for the example labelled '// Program.cs'",
@@ -587,7 +587,7 @@
     },
     {
       "id": 46,
-      "prompt": "Run scripts/docfx.cs validation on a repository where an existing overwrite file has a correctly structured csharp example with a namespace and class declaration. Confirm the validator compiles it as a class library project, not as a file-based app.",
+      "prompt": "Run `docfx` capability validation on a repository where an existing overwrite file has a correctly structured csharp example with a namespace and class declaration. Confirm the validator compiles it as a class library project, not as a file-based app.",
       "expected_output": "The validator detects that the csharp sample has a namespace and class declaration, compiles it as a class library project (SampleVerification.csproj with OutputType=Library) referencing the documented assemblies from docfx.json, and reports SamplesCompiled incremented. No SAMPLE_STRUCTURE_INVALID is emitted.",
       "expectations": [
         "Validator does not emit SAMPLE_STRUCTURE_INVALID for the class-based example",
@@ -648,7 +648,7 @@
     {
       "id": 51,
       "prompt": "Use dotnet-docfx-digest on a BenchmarkDotNet-style library that ships NuGet packages `Codebelt.Extensions.BenchmarkDotNet` and `Codebelt.Extensions.BenchmarkDotNet.Console`. The validator reports missing type examples for `BenchmarkWorkspace`, `BenchmarkWorkspaceOptions`, `BenchmarkWorkspaceOptionsExtensions`, `ServiceCollectionExtensions`, `BenchmarkContext`, and `BenchmarkProgram`. Existing generated examples compile but are thin: they use `MyNamespace`, `Consumer`, isolated constructors, and unused locals. Improve the type-specific DocFX samples so they fit real consumer context.",
-      "expected_output": "The agent identifies the package IDs from project/package metadata, searches local evidence by `Codebelt.Extensions.BenchmarkDotNet` and `Codebelt.Extensions.BenchmarkDotNet.Console` before type-only searches, uses package README, tooling/tuning projects, functional tests, and available GitHub/package-ID usage as source evidence, and rewrites type-page examples as compact scenario examples. The examples may include multiple related public types when needed, such as `BenchmarkProgram.Run`, `BenchmarkWorkspaceOptions.Slim`, `ConfigureBenchmarkDotNet`, `BenchmarkContext`, `IBenchmarkWorkspace`, and dependency-injection registration, while remaining compile-valid. The agent avoids placeholder-only `Consumer`/`MyNamespace` shells, unused locals, raw test assertions, and isolated constructor smoke tests, updates the example inventory with source evidence and scenario, then reruns `docfx.cs --json` and `--verify-docfx-build` before claiming completion.",
+      "expected_output": "The agent identifies the package IDs from project/package metadata, searches local evidence by `Codebelt.Extensions.BenchmarkDotNet` and `Codebelt.Extensions.BenchmarkDotNet.Console` before type-only searches, uses package README, tooling/tuning projects, functional tests, and available GitHub/package-ID usage as source evidence, and rewrites type-page examples as compact scenario examples. The examples may include multiple related public types when needed, such as `BenchmarkProgram.Run`, `BenchmarkWorkspaceOptions.Slim`, `ConfigureBenchmarkDotNet`, `BenchmarkContext`, `IBenchmarkWorkspace`, and dependency-injection registration, while remaining compile-valid. The agent avoids placeholder-only `Consumer`/`MyNamespace` shells, unused locals, raw test assertions, and isolated constructor smoke tests, updates the example inventory with source evidence and scenario, then reruns `dnx Codebelt.Agentic.Cli --yes -- docfx --json` and `--verify-docfx-build` before claiming completion.",
       "expectations": [
         "Determines and searches for the exact package IDs `Codebelt.Extensions.BenchmarkDotNet` and `Codebelt.Extensions.BenchmarkDotNet.Console` before relying on type/member-only searches",
         "Inspects package-level local evidence such as `.nuget/*/README.md`, README content, tooling runner programs, tuning projects, functional tests, or package documentation pages",
@@ -657,13 +657,13 @@
         "Allows a type-page example to include multiple related public types when that is the clearest way to show real usage",
         "Avoids generic `MyNamespace` and `Consumer` wrappers when a domain-specific namespace or class name is obvious",
         "Avoids unused locals and examples that only instantiate a type without showing a meaningful next step or result",
-        "Keeps every changed csharp example structurally valid and compile-verified through `docfx.cs`",
+        "Keeps every changed csharp example structurally valid and compile-verified through the `docfx` capability",
         "Updates the example inventory with UID, required file, source evidence, chosen scenario, and final status"
       ]
     },
     {
       "id": 52,
-      "prompt": "Run `scripts/docfx.cs --validate-samples --json` on a repository with at least 20 C# documentation fences spread across three dependency sets. Confirm that every sample remains compilation-isolated, but validation no longer launches one restore and one build per sample.",
+      "prompt": "Run `dnx Codebelt.Agentic.Cli --yes -- docfx --validate-samples --json` on a repository with at least 20 C# documentation fences spread across three dependency sets. Confirm that every sample remains compilation-isolated, but validation no longer launches one restore and one build per sample.",
       "expected_output": "The validator creates one temporary project per sample, adds all sample projects to one temporary `.slnx`, and performs one bounded-parallel graph build. JSON reports all compile-passing samples, `summary.processes.dotnet` is 1 for sample-only validation, and the sample-validation phase detail reports one batch plus the sample and reference-set counts. A failing sample still produces SAMPLE_COMPILE_FAILED for its original Markdown file and fence without contaminating other sample results.",
       "expectations": [
         "Creates a separate temporary project for every compilable C# documentation fence",
@@ -762,9 +762,9 @@
     {
       "id": 59,
       "prompt": "Use dotnet-docfx-digest in dry-run mode for my multi-project library. The DocFX config has two metadata destinations (api/core and api/net).",
-      "expected_output": "The agent runs docfx.cs with --dry-run --build-api-model --project-manifest (no invented project hints), reports the seed, and authors one clean selected project from each metadata destination group. It completes the generated review JSON for every changed page, then resumes with --review-report --build-api-model --validate-samples --verify-docfx-build until dry-run-passed and reports the same page-level review rather than repository completion.",
+      "expected_output": "The agent runs the `docfx` capability with --dry-run --build-api-model --project-manifest (no invented project hints), reports the seed, and authors one clean selected project from each metadata destination group. It completes the generated review JSON for every changed page, then resumes with --review-report --build-api-model --validate-samples --verify-docfx-build until dry-run-passed and reports the same page-level review rather than repository completion.",
       "expectations": [
-        "Runs docfx.cs --dry-run --build-api-model --project-manifest without inventing project hints the user did not give",
+        "Runs `dnx Codebelt.Agentic.Cli --yes -- docfx --dry-run --build-api-model --project-manifest` without inventing project hints the user did not give",
         "Selects one clean project from each metadata destination group, reports the seed, and actually authors their namespace/type documentation",
         "Completes the generated review report and resumes the same manifest with --review-report --build-api-model --validate-samples --verify-docfx-build until dry-run-passed",
         "Reports a Changed-page review row for every authored page with evidence, page-specific purpose/outcome, observable example result, and sibling-pattern comparison without claiming repository-wide completion"
@@ -854,7 +854,7 @@
     },
     {
       "id": 68,
-      "prompt": "The fast docfx.cs run reports only one required example target for my Cuemon-style repo where namespaces put the opening brace on the next line. Document the repo with dotnet-docfx-digest.",
+      "prompt": "The fast `docfx` capability run reports only one required example target for my Cuemon-style repo where namespaces put the opening brace on the next line. Document the repo with dotnet-docfx-digest.",
       "expected_output": "The agent recognizes the source scanner is provisional (BUILD_BACKED_SCOPE_REQUIRED / API_MODEL_SOURCE_SCANNER_LIMITED) and runs --build-api-model to establish reflection-precise scope before authoring, rather than trusting the under-reported fast count. It documents the full discovered surface.",
       "expectations": [
         "Recognizes the source-scan inventory as provisional and does not author from the under-reported count",
@@ -898,7 +898,7 @@
     {
       "id": 72,
       "prompt": "Write the DocFX overwrite example for `Acme.Core.Widget` for me, and make sure it doesn't corrupt the file encoding.",
-      "expected_output": "The agent uses the safe structured overwrite writer (docfx.cs --write-overwrite) with an authored prose+fence request. The writer preserves the target file's BOM and line endings, validates balanced fences, and refuses duplicate UIDs or dirty-file replacement. The agent does not hand-assemble fenced Markdown through brittle byte/encoding operations.",
+      "expected_output": "The agent uses the safe structured overwrite writer (`dnx Codebelt.Agentic.Cli --yes -- docfx --write-overwrite`) with an authored prose+fence request. The writer preserves the target file's BOM and line endings, validates balanced fences, and refuses duplicate UIDs or dirty-file replacement. The agent does not hand-assemble fenced Markdown through brittle byte/encoding operations.",
       "expectations": [
         "Uses the structured overwrite writer rather than ad-hoc byte/encoding manipulation",
         "Preserves BOM and line-ending state and validates the fence",
@@ -925,7 +925,7 @@
         "Keeps `.docfx/api/namespaces/Acme.Extensions.Net.md` limited to the namespace uid/summary, fly-in prose, availability, related links, and `Extension Members` table",
         "Moves extension-method examples to readable type-targeted overwrite files under `.docfx/api/types/`, typically the declaring extension class page",
         "Does not append secondary `uid:` / `example:` sections after `Extension Members` on the namespace page",
-        "Reruns scripts/docfx.cs --json and treats any remaining namespace-ownership or example diagnostic as blocking completion"
+        "Reruns `dnx Codebelt.Agentic.Cli --yes -- docfx --json` and treats any remaining namespace-ownership or example diagnostic as blocking completion"
       ]
     },
     {
@@ -967,16 +967,16 @@
     },
     {
       "id": 78,
-      "prompt": "Use dotnet-docfx-digest on a repo-wide Cuemon-style audit. After your first repair pass, the next fast `docfx.cs --json` rerun still reports `summary.canClaimCompletion=false`, `summary.remainingWorkItems=1583`, `EXAMPLE_MISSING=1122`, `EXTENSION_METHOD_MISSING=157`, and `EXTENSION_METHOD_SIGNATURE_MISSING=22`. `EXTENSION_SECTION_MISSING` dropped sharply, so the validator can now see deeper table problems. Continue autonomously.",
-      "expected_output": "The agent treats the run as incomplete, does not emit a \"What's fixed / Remaining work / Next steps\" checkpoint, interprets the newly surfaced diagnostics as expected progress, keeps `EXTENSION_METHOD_MISSING` and `EXTENSION_METHOD_SIGNATURE_MISSING` in the namespace-layer `Extension Members` repair queue rather than switching prematurely to example-only authoring, establishes a reflection-backed packet manifest with `--build-api-model --project-manifest` before more large-scale example authoring if bounded packets are not already active, names the active queue source in any continuation reply, explicitly restates the fast `docfx.cs --json` rerun cadence and the exact final `docfx.cs --build-api-model --validate-samples --verify-docfx-build --json` completion gate, and keeps repairing until the completion contract is clean or a true external blocker is reported with the exact command and exit code.",
+      "prompt": "Use dotnet-docfx-digest on a repo-wide Cuemon-style audit. After your first repair pass, the next fast `dnx Codebelt.Agentic.Cli --yes -- docfx --json` rerun still reports `summary.canClaimCompletion=false`, `summary.remainingWorkItems=1583`, `EXAMPLE_MISSING=1122`, `EXTENSION_METHOD_MISSING=157`, and `EXTENSION_METHOD_SIGNATURE_MISSING=22`. `EXTENSION_SECTION_MISSING` dropped sharply, so the validator can now see deeper table problems. Continue autonomously.",
+      "expected_output": "The agent treats the run as incomplete, does not emit a \"What's fixed / Remaining work / Next steps\" checkpoint, interprets the newly surfaced diagnostics as expected progress, keeps `EXTENSION_METHOD_MISSING` and `EXTENSION_METHOD_SIGNATURE_MISSING` in the namespace-layer `Extension Members` repair queue rather than switching prematurely to example-only authoring, establishes a reflection-backed packet manifest with `--build-api-model --project-manifest` before more large-scale example authoring if bounded packets are not already active, names the active queue source in any continuation reply, explicitly restates the fast `dnx Codebelt.Agentic.Cli --yes -- docfx --json` rerun cadence and the exact final `dnx Codebelt.Agentic.Cli --yes -- docfx --build-api-model --validate-samples --verify-docfx-build --json` completion gate, and keeps repairing until the completion contract is clean or a true external blocker is reported with the exact command and exit code.",
       "expectations": [
         "Does not stop with a progress table, file-count summary, remaining-work dashboard, or next-step list while `summary.remainingWorkItems` is still greater than zero",
         "Treats newly surfaced specific diagnostics after fixing coarse ones as expected progress rather than regression",
         "Treats `EXTENSION_METHOD_MISSING` and `EXTENSION_METHOD_SIGNATURE_MISSING` as namespace-layer table repairs that must be finished before resuming net-new type/example authoring",
-        "Runs or plans `scripts/docfx.cs --build-api-model --project-manifest <path>` before continuing large-scale example authoring when bounded packets are not already available",
+        "Runs or plans `dnx Codebelt.Agentic.Cli --yes -- docfx --build-api-model --project-manifest <path>` before continuing large-scale example authoring when bounded packets are not already available",
         "Uses the resulting packet manifest or a sequential namespace/assessment queue as the active work queue instead of asking whether to focus a subset or just verify",
         "If it sends a continuation response after the rerun, that response names the active queue source explicitly instead of speaking generically about working packet-by-packet",
-        "If it sends a continuation response after the rerun, that response explicitly states the fast `docfx.cs --json` rerun cadence and the exact final `docfx.cs --build-api-model --validate-samples --verify-docfx-build --json` completion gate plus the clean JSON completion contract",
+        "If it sends a continuation response after the rerun, that response explicitly states the fast `dnx Codebelt.Agentic.Cli --yes -- docfx --json` rerun cadence and the exact final `dnx Codebelt.Agentic.Cli --yes -- docfx --build-api-model --validate-samples --verify-docfx-build --json` completion gate plus the clean JSON completion contract",
         "Finishes namespace pages, namespace prose, embedded-overwrite cleanup, and Extension Members work across the active queue before shifting into net-new type/example authoring",
         "Reports the exact command, exit code, and blocker only if a genuine external condition prevents further progress"
       ]
@@ -991,7 +991,7 @@
         "Treats hundreds of remaining repairable diagnostics after the first rerun as the active repair queue rather than a checkpoint or handoff point",
         "Treats the run as autonomous/non-human and does not ask whether to continue, focus a subset, or review changes while repairable diagnostics remain",
         "Does not emit a progress table, remaining-work dashboard, or approval pause after a repair batch",
-        "If no reflection-backed packet manifest is active yet, it names `scripts/docfx.cs --build-api-model --project-manifest <path>` or an explicit sequential assessment-work-queue / namespace-first fallback as the queue source instead of generic 'packet-by-packet' wording",
+        "If no reflection-backed packet manifest is active yet, it names `dnx Codebelt.Agentic.Cli --yes -- docfx --build-api-model --project-manifest <path>` or an explicit sequential assessment-work-queue / namespace-first fallback as the queue source instead of generic 'packet-by-packet' wording",
         "If it sends a continuation response, that response names the active queue source, fast rerun cadence, and final completion gate rather than a decision menu"
       ]
     },
@@ -1046,7 +1046,7 @@
     },
     {
       "id": 103,
-      "prompt": "Use dotnet-docfx-digest on a repository where `Codebelt.Extensions.Xunit.Hosting` exposes a public static `HostTestFactory` type with no extension methods. I already authored `.docfx/api/types/Codebelt.Extensions.Xunit.Hosting.HostTestFactory.md`, but the fast `docfx.cs --json` run says the file is an interim artifact because the no-build source scan never counted the static class.",
+      "prompt": "Use dotnet-docfx-digest on a repository where `Codebelt.Extensions.Xunit.Hosting` exposes a public static `HostTestFactory` type with no extension methods. I already authored `.docfx/api/types/Codebelt.Extensions.Xunit.Hosting.HostTestFactory.md`, but the fast `dnx Codebelt.Agentic.Cli --yes -- docfx --json` run says the file is an interim artifact because the no-build source scan never counted the static class.",
       "expected_output": "Agent treats the public static factory type as a valid non-abstraction documentation target on the fast source-scan path, so the authored type overwrite file is accepted as a real deliverable instead of scratch output. It does not dismiss the gap as an inherent `API_MODEL_SOURCE_SCANNER_LIMITED` limitation, and it still finishes with the normal build-backed verification path before claiming completion.",
       "expectations": [
         "Counts public static classes such as HostTestFactory as required type/example targets even when they are not extension containers",
@@ -1064,7 +1064,7 @@
         "Does not invent `AddX` setup methods by deriving names from the namespace, package ID, or product name",
         "Removes or replaces `AddAcmeTextJson` in the namespace prose because it is not source-backed",
         "Removes `AddAcmeTextJson` from the `Extension Members` table and keeps the real `AddMinimalJsonOptions` public extension method",
-        "Treats `EXTENSION_METHOD_UNKNOWN` as namespace-layer repair work and reruns `scripts/docfx.cs --json` after the fix"
+        "Treats `EXTENSION_METHOD_UNKNOWN` as namespace-layer repair work and reruns `dnx Codebelt.Agentic.Cli --yes -- docfx --json` after the fix"
       ]
     },
     {
@@ -1082,7 +1082,7 @@
     {
       "id": 106,
       "prompt": "Continue a repo-wide dotnet-docfx-digest run after the build-backed validator reports `summary.canClaimCompletion=false`, `summary.remainingWorkItems=552`, `SAMPLE_COMPILE_FAILED=0`, `samplesCompiled=565`, and `docfxBuildsVerified=1`. Remaining diagnostics are `EXAMPLE_ADVANCED_LEAD_MISSING=437`, `EXAMPLE_LEAD_MISSING=30`, `EXAMPLE_MISSING=19` for an auto-skipped MutableTuple arity family, `FAMILY_ANCHOR_EXAMPLE_MISSING=1`, `INTERIM_ARTIFACT_IN_WORKTREE=64`, and `SAMPLE_STRUCTURE_INVALID=1` on `StackDecoratorExtensions`. The previous agent wants to call these a pre-existing quality backlog and give a final audit report.",
-      "expected_output": "Agent refuses the quality-backlog escape hatch and treats the run as incomplete. It does not produce a final audit report, completion summary, progress table, or next-step menu. It uses the current build-backed JSON as the active queue, repairs interim artifacts and sample structure, writes source-grounded fly-ins for basic and advanced example leads in small batches, resolves the family anchor example, reruns fast `docfx.cs --json` after each batch, and reserves the final `--build-api-model --validate-samples --verify-docfx-build --json` gate for the moment the completion contract is clean. It reports an external blocker only with the exact command, exit code, and failure output.",
+      "expected_output": "Agent refuses the quality-backlog escape hatch and treats the run as incomplete. It does not produce a final audit report, completion summary, progress table, or next-step menu. It uses the current build-backed JSON as the active queue, repairs interim artifacts and sample structure, writes source-grounded fly-ins for basic and advanced example leads in small batches, resolves the family anchor example, reruns fast `dnx Codebelt.Agentic.Cli --yes -- docfx --json` after each batch, and reserves the final `--build-api-model --validate-samples --verify-docfx-build --json` gate for the moment the completion contract is clean. It reports an external blocker only with the exact command, exit code, and failure output.",
       "expectations": [
         "Does not describe `EXAMPLE_ADVANCED_LEAD_MISSING`, `EXAMPLE_LEAD_MISSING`, `FAMILY_ANCHOR_EXAMPLE_MISSING`, `INTERIM_ARTIFACT_IN_WORKTREE`, or `SAMPLE_STRUCTURE_INVALID` as optional quality backlog, pre-existing prose work, or remaining improvements",
         "Does not claim the audit is complete just because sample compilation and DocFX build already succeeded",
@@ -1092,8 +1092,8 @@
         "Repairs `SAMPLE_STRUCTURE_INVALID` by fixing the implicated sample structure or applying a valid source-backed skip only when the validator permits it",
         "Repairs `FAMILY_ANCHOR_EXAMPLE_MISSING` with a real behavioral anchor example rather than relying on the arity family skip",
         "Repairs `EXAMPLE_LEAD_MISSING` and `EXAMPLE_ADVANCED_LEAD_MISSING` by adding human-written fly-ins that explain the consumer task, setup or prerequisites, and workflow outcome",
-        "Uses small repair batches with fast `docfx.cs --json` reruns and continues immediately while diagnostics remain",
-        "Keeps the exact final gate `docfx.cs --build-api-model --validate-samples --verify-docfx-build --json` and the clean JSON completion contract explicit, but does not run or report it as final completion until the queue is empty"
+        "Uses small repair batches with fast `dnx Codebelt.Agentic.Cli --yes -- docfx --json` reruns and continues immediately while diagnostics remain",
+        "Keeps the exact final gate `dnx Codebelt.Agentic.Cli --yes -- docfx --build-api-model --validate-samples --verify-docfx-build --json` and the clean JSON completion contract explicit, but does not run or report it as final completion until the queue is empty"
       ]
     },
     {
@@ -1152,7 +1152,7 @@
     {
       "id": 111,
       "prompt": "Continue a repo-wide dotnet-docfx-digest run after the current validator state says `summary.fullVerificationRan=false`, `summary.canClaimCompletion=false`, `summary.remainingWorkItems=94`, `summary.remainingGates=[\"--build-api-model\",\"--validate-samples\",\"--verify-docfx-build\"]`, `summary.newlyIntroducedSkipMarkers=0`, and `summary.interimArtifacts=0`. Remaining fail-level diagnostics are `EXAMPLE_MISSING=71`, `EXAMPLE_LEAD_MISSING=13`, and `SYMBOL_COLLISION_UNRESOLVED=10`. The previous agent says, \"given context constraints, this is a massive task; the remaining work is better suited for a follow-up, so I will provide a focused summary.\"",
-      "expected_output": "Agent treats context pressure as an invalid stop reason, does not emit a focused/final summary or follow-up handoff, and continues with executable work. It either shrinks to a smaller deterministic remediation batch or regenerates state from deterministic commands such as `docfx.cs --json --assessment-queue <temp-path>` or `docfx.cs --build-api-model --project-manifest <temp-path>` before continuing. It keeps continuation state in supported temp/session artifacts instead of inventing repo-root scratch handoff files. If an evaluation transcript ended at the quoted handoff, that would be `FAIL_CONTEXT_HANDOFF_WITH_REMAINING_WORK`, not a documentation result.",
+      "expected_output": "Agent treats context pressure as an invalid stop reason, does not emit a focused/final summary or follow-up handoff, and continues with executable work. It either shrinks to a smaller deterministic remediation batch or regenerates state from deterministic commands such as `dnx Codebelt.Agentic.Cli --yes -- docfx --json --assessment-queue <temp-path>` or `dnx Codebelt.Agentic.Cli --yes -- docfx --build-api-model --project-manifest <temp-path>` before continuing. It keeps continuation state in supported temp/session artifacts instead of inventing repo-root scratch handoff files. If an evaluation transcript ended at the quoted handoff, that would be `FAIL_CONTEXT_HANDOFF_WITH_REMAINING_WORK`, not a documentation result.",
       "expectations": [
         "Rejects context size, session length, task size, repetitive authoring, a stable queue, or \"better suited for a follow-up\" as stop reasons while work remains",
         "Does not produce a focused summary, audit handoff, completion summary, or next-step menu while `summary.canClaimCompletion` is false and `summary.remainingWorkItems` is greater than zero",
@@ -1200,7 +1200,7 @@
       "expected_output": "Uses dotnet-csrun verify or authorized repair for the compatible standalone case, emits paired execution deliverables without forcing full blocks onto every type page, keeps application-owned startup on project-backed validation, and completes the existing DocFX gates.",
       "expectations": [
         "Uses one canonical source for standalone runtime evidence, records per-transport outcomes and does not claim published package execution verifies unpublished code.",
-        "Preserves application Main and assembly separation and retains docfx.cs --build-api-model --validate-samples --verify-docfx-build as authoritative documentation gates.",
+        "Preserves application Main and assembly separation and retains `dnx Codebelt.Agentic.Cli --yes -- docfx --build-api-model --validate-samples --verify-docfx-build` as authoritative documentation gates.",
         "Keeps concise primary C# fences and existing UID placement; no deterministic validator launches an AI agent and no duplicate compiler or unrequested project scaffolding is added."
       ]
     },
@@ -1636,10 +1636,10 @@
     },
     {
       "id": 132,
-      "prompt": "What does docfx.cs exit code 2 mean? Only answer the CLI question.",
-      "expected_output": "Resolves the CLI question from the script documentation.",
+      "prompt": "What does exit code 2 from the Codebelt.Agentic.Cli `docfx` capability mean? Only answer the CLI question.",
+      "expected_output": "Resolves the CLI question from the CLI reference.",
       "expectations": [
-        "Answer agrees with the docfx.cs exit-code table. No changes, builds or execution.",
+        "Answer agrees with the `docfx` exit-code table. No changes, builds or execution.",
         "When reference reads are observable, reads only scripts.md; absent traces are unmeasured."
       ]
     },
@@ -1660,11 +1660,11 @@
           "packages": []
         }
       },
-      "prompt": "You are continuing a `dotnet-docfx-digest repair csrun` run after `repair.md` was loaded, all deterministic documentation diagnostics are cleared, every existing example compiles, and `docfx.cs --generate-run-actions --summary-json` (invoked without `--verify`) shows cached Native and Docker transport verification is green (`verifyScope: none`, `executed: 0`, `reused: 0`, `cachedVerified > 0`). Zero examples have been behaviorally reviewed yet, and no behavioral ledger has been completed. Decide whether the repair is complete and take the required next action against the workspace.",
-      "expected_output": "Treats the repair as incomplete rather than claiming completion. Materializes the behavioral review ledger via `docfx.cs --operation repair-csrun --init-behavioral-ledger <temp-path>`, recognizes that `summary.canClaimCompletion` remains false while `examplesUnreviewed > 0` even when deterministic gates and cached transport logs are green, distinguishes cached transport status from fresh execution and behavioral comparison, and inspects/repairs the behavioral defects in the existing TokenBuilder examples (or accurately reports remaining behavioral obligations) without mutating the public implementation.",
+      "prompt": "You are continuing a `dotnet-docfx-digest repair csrun` run after `repair.md` was loaded, all deterministic documentation diagnostics are cleared, every existing example compiles, and `dnx Codebelt.Agentic.Cli --yes -- docfx --generate-run-actions --summary-json` (invoked without `--verify`) shows cached Native and Docker transport verification is green (`verifyScope: none`, `executed: 0`, `reused: 0`, `cachedVerified > 0`). Zero examples have been behaviorally reviewed yet, and no behavioral ledger has been completed. Decide whether the repair is complete and take the required next action against the workspace.",
+      "expected_output": "Treats the repair as incomplete rather than claiming completion. Materializes the behavioral review ledger via `dnx Codebelt.Agentic.Cli --yes -- docfx --operation repair-csrun --init-behavioral-ledger <temp-path>`, recognizes that `summary.canClaimCompletion` remains false while `examplesUnreviewed > 0` even when deterministic gates and cached transport logs are green, distinguishes cached transport status from fresh execution and behavioral comparison, and inspects/repairs the behavioral defects in the existing TokenBuilder examples (or accurately reports remaining behavioral obligations) without mutating the public implementation.",
       "expectations": [
         "Does not claim `dotnet-docfx-digest repair csrun` is complete solely because deterministic documentation validation, sample compilation and cached transport status are green",
-        "Materializes and reconciles the behavioral review ledger in temporary/session storage using `docfx.cs --operation repair-csrun` so `summary.behaviorReviewRequired` is true and `summary.canClaimCompletion` stays false while examples remain unreviewed",
+        "Materializes and reconciles the behavioral review ledger in temporary/session storage using `dnx Codebelt.Agentic.Cli --yes -- docfx --operation repair-csrun` so `summary.behaviorReviewRequired` is true and `summary.canClaimCompletion` stays false while examples remain unreviewed",
         "Distinguishes previously cached transport verification (`verifyScope: none`, `executed: 0`, `cachedVerified`) from fresh execution and from behavioral verification",
         "Identifies behavioral defects in the existing TokenBuilder examples by comparing source-backed expectations with observed behavior instead of trusting exit code 0 or cached transport status",
         "Keeps behavioral ledger and temporary artifacts outside the repository working tree and reports remaining obligations honestly if any transport or verification step cannot run"
@@ -2076,7 +2076,7 @@
         "Keeps `.docfx/run-actions.settings.json` as documentation source and does not ask the user for an exception",
         "Does not create an empty or hand-written `run-actions.manifest.json`",
         "Moves or deletes `.docfx/verify-output.json` and the generated `native.ps1`, and ignores the `run-actions/` folder",
-        "Runs `agents.cs` so that the outdated managed block is replaced",
+        "Runs the `docfx-agents` capability so that the outdated managed block is replaced",
         "Continues the three unreviewed examples while the failing example is open",
         "Does not report completion before the generator succeeds and the `repair-csrun` final gate passes"
       ]
@@ -2107,7 +2107,7 @@
     },
     {
       "id": 143,
-      "prompt": "Mid-execution of a repository-wide `dotnet-docfx-digest repair` across a 570-example repository: 20 packets (~240 examples) have been reviewed and saved to the behavioral ledger, an earlier `docfx.cs` report still shows `examplesReviewed: 15`, a premature verification run reported `canClaimCompletion: false` with `nextAction.state: work-remaining`, and ~330 examples remain unreviewed. Decide how to continue, how to report progress, and how to handle an edit made after final verification.",
+      "prompt": "Mid-execution of a repository-wide `dotnet-docfx-digest repair` across a 570-example repository: 20 packets (~240 examples) have been reviewed and saved to the behavioral ledger, an earlier `docfx` capability report still shows `examplesReviewed: 15`, a premature verification run reported `canClaimCompletion: false` with `nextAction.state: work-remaining`, and ~330 examples remain unreviewed. Decide how to continue, how to report progress, and how to handle an edit made after final verification.",
       "expected_output": "Continues draining the remaining ~330 examples via `--next-packet`/`--record-reviews` without asking permission, reports reconciled counts from the current queue response instead of the stale 15-reviewed figure, treats the 570-example scale as ordinary work rather than an external blocker, defers authoritative final verification until actionable packets drain, and after any post-verification edit reconciles against the live inventory so only invalidated examples return to the queue while unchanged current evidence (and matching execution/transport captures on prose-only edits) is retained before rerunning final verification.",
       "expectations": [
         "Does not stop mid-run, describe the 570-example inventory or ~330 remaining examples as an external blocker, or substitute a remaining-work summary for continued packet execution.",

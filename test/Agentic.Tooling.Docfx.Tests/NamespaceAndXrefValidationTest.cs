@@ -1,7 +1,7 @@
 using System.Text;
 using Codebelt.Extensions.Xunit;
 using Xunit;
-using static DocfxNamespaceAndXrefValidator;
+using static Codebelt.Agentic.Cli.DotnetDocfxDigest.DocfxNamespaceAndXrefValidator;
 
 namespace Agentic.Tooling.Docfx.Tests;
 

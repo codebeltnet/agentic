@@ -11,6 +11,7 @@ internal static class TestInspection
 {
     private static readonly Version ManagedFixtureFloor = new(11, 1, 0);
     private static readonly UTF8Encoding Utf8NoBom = new(false);
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
 
     public static async Task<InspectionOutput> InspectAsync(
         string repoRoot,
@@ -40,14 +41,14 @@ internal static class TestInspection
         {
             projects = Directory.EnumerateFiles(repoRootPath, "*.csproj", SearchOption.AllDirectories)
                 .Where(p => !Regex.IsMatch(p, @"[\\/](bin|obj)[\\/]"))
-                .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
                 .Where(p =>
                 {
                     var text = File.ReadAllText(p, Utf8NoBom);
                     var baseName = Path.GetFileNameWithoutExtension(p);
-                    return Regex.IsMatch(baseName, @"(Tests?|FunctionalTests)$")
-                        || Regex.IsMatch(text, @"<IsTestProject>\s*true\s*</IsTestProject>|PackageReference[^>]+Include=""(?:xunit|xunit\.v3)""");
+                    return Regex.IsMatch(baseName, @"(Tests?|FunctionalTests)$", RegexOptions.None, RegexTimeout)
+                        || Regex.IsMatch(text, @"<IsTestProject>\s*true\s*</IsTestProject>|PackageReference[^>]+Include=""(?:xunit|xunit\.v3)""", RegexOptions.None, RegexTimeout);
                 })
+                .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
         else
@@ -164,12 +165,22 @@ internal static class TestInspection
                 centralVersions.TryGetValue(node.Id, out var central);
                 var version = !string.IsNullOrWhiteSpace(node.Version) ? node.Version : central?.Version;
                 var referenceOwner = ToRelative(repoRootPath, owner);
-                var versionOwner = !string.IsNullOrWhiteSpace(node.Version)
-                    ? ToRelative(repoRootPath, owner)
-                    : central is not null ? ToRelative(repoRootPath, central.Owner) : null;
-                var ownership = !string.IsNullOrWhiteSpace(node.Version)
-                    ? "project-or-import"
-                    : central is not null ? "central" : "unresolved-or-transitive";
+                string? versionOwner = null;
+                string ownership;
+                if (!string.IsNullOrWhiteSpace(node.Version))
+                {
+                    versionOwner = ToRelative(repoRootPath, owner);
+                    ownership = "project-or-import";
+                }
+                else if (central is not null)
+                {
+                    versionOwner = ToRelative(repoRootPath, central.Owner);
+                    ownership = "central";
+                }
+                else
+                {
+                    ownership = "unresolved-or-transitive";
+                }
                 packageRefs.Add(new PackageOwnershipEntry(node.Id, version, referenceOwner, versionOwner, ownership));
             }
         }
@@ -197,17 +208,17 @@ internal static class TestInspection
 
         foreach (var record in sourceRecords)
         {
-            foreach (Match fieldMatch in Regex.Matches(record.Text, @"\bIHostTest\s+(?<name>_[A-Za-z_][A-Za-z0-9_]*)\s*(?:[;=])"))
+            foreach (Match fieldMatch in Regex.Matches(record.Text, @"\bIHostTest\s+(?<name>_[A-Za-z_][A-Za-z0-9_]*)\s*(?:[;=])", RegexOptions.None, RegexTimeout))
             {
                 var fieldName = fieldMatch.Groups["name"].Value;
                 var escaped = Regex.Escape(fieldName);
                 hostTestOwnerships.Add(new HostTestOwnership(
                     record.Path,
                     fieldName,
-                    Regex.IsMatch(record.Text, $@"{escaped}\s*\.\s*Dispose\s*\("),
-                    Regex.IsMatch(record.Text, $@"{escaped}\s*\.\s*DisposeAsync\s*\("),
-                    Regex.IsMatch(record.Text, @"\bOnDisposeManagedResources\s*\("),
-                    Regex.IsMatch(record.Text, @"\bOnDisposeManagedResourcesAsync\s*\(")));
+                    Regex.IsMatch(record.Text, $@"{escaped}\s*\.\s*Dispose\s*\(", RegexOptions.None, RegexTimeout),
+                    Regex.IsMatch(record.Text, $@"{escaped}\s*\.\s*DisposeAsync\s*\(", RegexOptions.None, RegexTimeout),
+                    Regex.IsMatch(record.Text, @"\bOnDisposeManagedResources\s*\(", RegexOptions.None, RegexTimeout),
+                    Regex.IsMatch(record.Text, @"\bOnDisposeManagedResourcesAsync\s*\(", RegexOptions.None, RegexTimeout)));
             }
 
             for (var index = 0; index < record.Lines.Length; index++)
@@ -216,34 +227,34 @@ internal static class TestInspection
                 var lineNumber = index + 1;
                 var trimmed = line.Trim();
 
-                if (Regex.IsMatch(line, @"\bWebApplicationFactory(?:\s*<|\b)"))
+                if (Regex.IsMatch(line, @"\bWebApplicationFactory(?:\s*<|\b)", RegexOptions.None, RegexTimeout))
                     webUsages.Add(new(record.Path, lineNumber, trimmed));
-                if (Regex.IsMatch(line, @"\bWebApplicationTestFactory\s*\.\s*Create\s*<"))
+                if (Regex.IsMatch(line, @"\bWebApplicationTestFactory\s*\.\s*Create\s*<", RegexOptions.None, RegexTimeout))
                     focusedWebUsages.Add(new(record.Path, lineNumber, trimmed));
-                if (Regex.IsMatch(line, @":\s*WebApplicationTest\s*<"))
+                if (Regex.IsMatch(line, @":\s*WebApplicationTest\s*<", RegexOptions.None, RegexTimeout))
                     sharedWebUsages.Add(new(record.Path, lineNumber, trimmed));
-                if (Regex.IsMatch(line, @"\bApplicationTestFactory\s*\.\s*Create\s*<"))
+                if (Regex.IsMatch(line, @"\bApplicationTestFactory\s*\.\s*Create\s*<", RegexOptions.None, RegexTimeout))
                     focusedAppUsages.Add(new(record.Path, lineNumber, trimmed));
-                if (Regex.IsMatch(line, @":\s*ApplicationTest\s*<"))
+                if (Regex.IsMatch(line, @":\s*ApplicationTest\s*<", RegexOptions.None, RegexTimeout))
                     sharedAppUsages.Add(new(record.Path, lineNumber, trimmed));
-                if (Regex.IsMatch(line, @"(?<!Blocking)ManagedWebApplicationFixture\s*<"))
+                if (Regex.IsMatch(line, @"(?<!Blocking)ManagedWebApplicationFixture\s*<", RegexOptions.None, RegexTimeout))
                     managedWebFixtureUsages.Add(new(record.Path, lineNumber, trimmed));
-                if (Regex.IsMatch(line, @"\bBlockingManagedWebApplicationFixture\s*<"))
+                if (Regex.IsMatch(line, @"\bBlockingManagedWebApplicationFixture\s*<", RegexOptions.None, RegexTimeout))
                     blockingWebFixtureUsages.Add(new(record.Path, lineNumber, trimmed));
-                if (Regex.IsMatch(line, @"(?<!Blocking)ManagedApplicationFixture\s*<"))
+                if (Regex.IsMatch(line, @"(?<!Blocking)ManagedApplicationFixture\s*<", RegexOptions.None, RegexTimeout))
                     managedAppFixtureUsages.Add(new(record.Path, lineNumber, trimmed));
-                if (Regex.IsMatch(line, @"\bBlockingManagedApplicationFixture\s*<"))
+                if (Regex.IsMatch(line, @"\bBlockingManagedApplicationFixture\s*<", RegexOptions.None, RegexTimeout))
                     blockingAppFixtureUsages.Add(new(record.Path, lineNumber, trimmed));
-                if (Regex.IsMatch(line, @"\bWebApplication\s*\.\s*CreateBuilder\s*\(")
-                    || Regex.IsMatch(line, @"\bWebHost\s*\.\s*CreateDefaultBuilder\s*\(")
-                    || Regex.IsMatch(line, @"\bHost\s*\.\s*Create(?:DefaultBuilder|ApplicationBuilder)\s*\(")
-                    || Regex.IsMatch(line, @"\bnew\s+(?:WebHostBuilder|HostBuilder|TestServer)\s*\(")
-                    || Regex.IsMatch(line, @"\bUseTestServer\s*\("))
+                if (Regex.IsMatch(line, @"\bWebApplication\s*\.\s*CreateBuilder\s*\(", RegexOptions.None, RegexTimeout)
+                    || Regex.IsMatch(line, @"\bWebHost\s*\.\s*CreateDefaultBuilder\s*\(", RegexOptions.None, RegexTimeout)
+                    || Regex.IsMatch(line, @"\bHost\s*\.\s*Create(?:DefaultBuilder|ApplicationBuilder)\s*\(", RegexOptions.None, RegexTimeout)
+                    || Regex.IsMatch(line, @"\bnew\s+(?:WebHostBuilder|HostBuilder|TestServer)\s*\(", RegexOptions.None, RegexTimeout)
+                    || Regex.IsMatch(line, @"\bUseTestServer\s*\(", RegexOptions.None, RegexTimeout))
                 {
                     directWebHostConstructions.Add(new(record.Path, lineNumber, trimmed));
                 }
 
-                var classMatch = Regex.Match(line, @"\bclass\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)[^:\r\n]*:\s*(?<base>[^\{]+)");
+                var classMatch = Regex.Match(line, @"\bclass\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)[^:\r\n]*:\s*(?<base>[^\{]+)", RegexOptions.None, RegexTimeout);
                 if (classMatch.Success)
                 {
                     inheritance.Add(new(record.Path, lineNumber, classMatch.Groups["name"].Value, classMatch.Groups["base"].Value.Trim()));
@@ -262,7 +273,7 @@ internal static class TestInspection
                 GenericHost: TestGenericHostEntryPoint(prSource),
                 WebHost: TestWebEntryPoint(prText, prSource),
                 HostPattern: GetHostPattern(prSource),
-                Executable: Regex.IsMatch(prText, @"<OutputType>\s*Exe\s*</OutputType>|Microsoft\.NET\.Sdk\.(?:Worker|Web)"));
+                Executable: Regex.IsMatch(prText, @"<OutputType>\s*Exe\s*</OutputType>|Microsoft\.NET\.Sdk\.(?:Worker|Web)", RegexOptions.None, RegexTimeout));
         }).OrderBy(r => r.Path, StringComparer.OrdinalIgnoreCase).ToList();
 
         var isWeb = webUsages.Count > 0
@@ -278,21 +289,38 @@ internal static class TestInspection
             || referencedHosts.Any(h => h.Executable)
             || Regex.IsMatch(combinedSource, @"\b(IHostedService|BackgroundService)\b", RegexOptions.None, TimeSpan.FromSeconds(2)));
 
-        var role = isWeb ? "ASP.NET Core functional test"
-            : isApplication ? "Console or worker functional test"
-            : "Ordinary unit test";
+        string role;
+        if (isWeb) role = "ASP.NET Core functional test";
+        else if (isApplication) role = "Console or worker functional test";
+        else role = "Ordinary unit test";
 
-        var xunitGeneration = packageIds.Contains("xunit.v3") || Regex.IsMatch(combinedSource, @"\bXunit\.v3\b", RegexOptions.None, TimeSpan.FromSeconds(2))
-            ? "v3"
-            : packageIds.Contains("xunit") || packageIds.Contains("xunit.core") || Regex.IsMatch(combinedSource, @"\bXunit\.Abstractions\b", RegexOptions.None, TimeSpan.FromSeconds(2))
-                ? "v2"
-                : "unknown";
+        string xunitGeneration;
+        if (packageIds.Contains("xunit.v3") || Regex.IsMatch(combinedSource, @"\bXunit\.v3\b", RegexOptions.None, TimeSpan.FromSeconds(2)))
+        {
+            xunitGeneration = "v3";
+        }
+        else if (packageIds.Contains("xunit") || packageIds.Contains("xunit.core") || Regex.IsMatch(combinedSource, @"\bXunit\.Abstractions\b", RegexOptions.None, TimeSpan.FromSeconds(2)))
+        {
+            xunitGeneration = "v2";
+        }
+        else
+        {
+            xunitGeneration = "unknown";
+        }
 
-        var frameworks = !string.IsNullOrWhiteSpace(properties.TargetFrameworks)
-            ? properties.TargetFrameworks.Split(';', StringSplitOptions.RemoveEmptyEntries)
-            : !string.IsNullOrWhiteSpace(properties.TargetFramework)
-                ? [properties.TargetFramework]
-                : Array.Empty<string>();
+        string[] frameworks;
+        if (!string.IsNullOrWhiteSpace(properties.TargetFrameworks))
+        {
+            frameworks = properties.TargetFrameworks.Split(';', StringSplitOptions.RemoveEmptyEntries);
+        }
+        else if (!string.IsNullOrWhiteSpace(properties.TargetFramework))
+        {
+            frameworks = [properties.TargetFramework];
+        }
+        else
+        {
+            frameworks = Array.Empty<string>();
+        }
 
         var blockers = new List<string>();
         if (role == "Console or worker functional test" && referencedHosts.Count > 0 && !referencedHosts.Any(h => h.GenericHost))
@@ -349,7 +377,7 @@ internal static class TestInspection
         var recommendations = new List<string>();
         foreach (var package in packages)
         {
-            if (!Regex.IsMatch(package.Id, @"^Codebelt\.Extensions\.Xunit(\.App|\.Hosting(\.AspNetCore)?)?$", RegexOptions.IgnoreCase)) continue;
+            if (!Regex.IsMatch(package.Id, @"^Codebelt\.Extensions\.Xunit(\.App|\.Hosting(\.AspNetCore)?)?$", RegexOptions.IgnoreCase, RegexTimeout)) continue;
             var normalized = (package.Version ?? string.Empty).Split('-', 2)[0];
             if (!Version.TryParse(normalized, out var parsedVersion)) continue;
             if (parsedVersion < ManagedFixtureFloor)
@@ -503,8 +531,9 @@ internal static class TestInspection
                 if (string.IsNullOrWhiteSpace(id)) continue;
                 var versionElem = elem.Elements().FirstOrDefault(e => e.Name.LocalName == "Version");
                 var versionAttr = elem.Attribute("Version")?.Value;
-                var version = versionElem is not null ? versionElem.Value
-                    : !string.IsNullOrWhiteSpace(versionAttr) ? versionAttr : null;
+                string? version;
+                if (versionElem is not null) version = versionElem.Value;
+                else version = !string.IsNullOrWhiteSpace(versionAttr) ? versionAttr : null;
                 list.Add(new PackageNode(id, version, path));
             }
             return list;

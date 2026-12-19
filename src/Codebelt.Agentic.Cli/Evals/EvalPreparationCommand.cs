@@ -57,7 +57,7 @@ internal static partial class EvalPreparationCommand
     private const string SkillCreatorToolRelativePath = "tools/skill-creator";
     private const string EvalRunnerToolRelativePath = "tools/eval-runners";
     private const string EvalRunnerCliDirectory = "cli";
-    private const string EvalRunnerCliRelativePath = EvalRunnerToolRelativePath + "/" + EvalRunnerCliDirectory + "/eval-runner.dll";
+    private const string EvalRunnerCliRelativePath = $"{EvalRunnerToolRelativePath}/{EvalRunnerCliDirectory}/eval-runner.dll";
     internal static readonly string Resources = Path.Combine(AppContext.BaseDirectory, "Evals", "Resources");
 
     private const string EvalRunnerRuntimeConfig = """
@@ -275,10 +275,10 @@ internal static partial class EvalPreparationCommand
         sb.AppendLine();
         sb.AppendLine("START NOW. You are the external Eval Orchestrator for this authorized package. Continue through grading and finalization without additional approvals. Do not execute an eval prompt in your own context. The repository preparation and validation flow remain model-free.");
         sb.AppendLine();
-        sb.AppendLine($"Package: {iterationDirectory}");
-        sb.AppendLine($"Profile: {profilePath}");
-        sb.AppendLine($"Selected runner: {selection.Runner}");
-        sb.AppendLine($"Selected model: {selection.Model}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Package: {iterationDirectory}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Profile: {profilePath}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Selected runner: {selection.Runner}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Selected model: {selection.Model}");
         sb.AppendLine("Run the commands below from any shell. Use .NET 10 or newer and Python 3 for reporting. The package tools are prebuilt. Each command prints one JSON document on stdout and reports progress on stderr.");
         sb.AppendLine();
         sb.AppendLine("## Phase 1 — blind execution");
@@ -292,26 +292,26 @@ internal static partial class EvalPreparationCommand
         sb.AppendLine("A caller-side shell timeout is not permission to invoke Phase 1 again. The `fanout` command must be started exactly once for this iteration. If execution is interrupted and no valid `execution-freeze.json` exists, the package is incomplete and requires a fresh iteration.");
         sb.AppendLine();
         sb.AppendLine("Read the selected runner descriptor and its `delegation.dispatch_owner`. For runner-owned behavioral transport, invoke:");
-        sb.AppendLine($"{cli} fanout --iteration \"{iterationDirectory}\"");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"{cli} fanout --iteration \"{iterationDirectory}\"");
         sb.AppendLine("It performs every preflight before any execute process, preserves exact manifest paths, owns concurrency/backpressure, timeout/watchdog handling, terminal registration, orchestration evidence, and immutable `execution-freeze.json` before Phase 2. Consume its terminal JSON summary. If Phase 1 reports incompatible or fails, stop: the evaluation is incomplete and must fail closed. The evaluation is incomplete and a fresh package/code fix is required. Never patch package-local runner code, delete orchestration state, delete execution results, delete or replace `execution-freeze.json`, rerun Phase 1, or manually broaden a capability check. Do not create outer workers, execute an arm yourself, write orchestration state, or edit raw result/evidence files. If dispatch ownership is orchestrator-owned, use only the descriptor-declared native worker transport, the exact manifest paths, and then run the shared freeze boundary; do not synthesize or repair transport evidence. Only persisted runner-produced evidence at the manifest-declared paths may proceed.");
         sb.AppendLine("Workers receive only their isolated run directory. Keep the paired arm, metadata, expected output, assertions, grading, reports, and orchestration files out of Phase 1. Preserve runner-owned terminal results and all referenced raw transcript/event artifacts exactly as written.");
         sb.AppendLine();
         sb.AppendLine("## Phase 2 — grading and finalization");
         sb.AppendLine();
         sb.AppendLine("Only after Phase 1 returns a successful terminal JSON summary, invoke the deterministic manifest bridge to validate the freeze and populate the canonical result paths before grading:");
-        sb.AppendLine($"{cli} bridge --iteration \"{iterationDirectory}\" --require-complete --require-parallel-dispatch");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"{cli} bridge --iteration \"{iterationDirectory}\" --require-complete --require-parallel-dispatch");
         sb.AppendLine("Only if that bridge succeeds, reveal the grading key in `eval-metadata.json` to the Grader. The Grader may author exactly one package-root `grading.json` with schema `codebeltnet/agentic/eval-grading/1`; each entry contains only `eval_id`, `eval_name`, `configuration`, `assertion_index`, `assertion`, `passed`, and `evidence`. It must not edit raw execution results, canonical non-grading fields, hashes, paths, telemetry, or orchestration state.");
         sb.AppendLine("To display the authoritative top-level grading skeleton, run:");
-        sb.AppendLine($"{cli} grading skeleton");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"{cli} grading skeleton");
         sb.AppendLine("Write `grading.json`, then validate it before finalization:");
-        sb.AppendLine($"{cli} grading validate --iteration \"{iterationDirectory}\" --grading \"grading.json\"");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"{cli} grading validate --iteration \"{iterationDirectory}\" --grading \"grading.json\"");
         sb.AppendLine("Grading validation is retryable; finalization is not. If validation fails, correct `grading.json` and rerun the validation command as many times as required. Do not invoke `grading apply` separately; the finalizer applies grading deterministically after revalidating it. Invoke finalization exactly once, and only after grading validation succeeds:");
-        sb.AppendLine($"{cli} finalize --iteration \"{iterationDirectory}\"");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"{cli} finalize --iteration \"{iterationDirectory}\"");
         sb.AppendLine("The finalizer revalidates the manifest, profile, terminal orchestration/concurrency evidence, immutable freeze, raw artifacts, bridge, canonical results, and grading; it then generates and verifies all required reports. Return its machine-readable JSON summary and artifact paths with the verified paired comparison. A non-zero exit, missing artifact, integrity error, or report error means the evaluation is incomplete. Never repair, re-freeze, re-bridge a changed raw result, or report prose success.");
         sb.AppendLine();
         sb.AppendLine("The four required package-root artifacts are `report.html`, `skill-creator-report.html`, `benchmark.json`, and `benchmark.md`. Same-session scripted evals, when present in a run, are handled by the selected runner only if its descriptor/preflight proves `scripted_multi_turn_same_session`; otherwise preflight fails before execution. The paired configurations receive identical scripted user turns.");
         sb.AppendLine();
-        sb.AppendLine($"This package contains {manifestEvals.Count} eval case(s), each with paired `with_skill` and `without_skill` runs.");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"This package contains {manifestEvals.Count} eval case(s), each with paired `with_skill` and `without_skill` runs.");
         return sb.ToString();
     }
 
@@ -488,16 +488,26 @@ internal static partial class EvalPreparationCommand
             ["file_count"] = runnerToolsIntegrity.FileCount,
         };
 
+        string? reasoningEffort;
+        if (!string.IsNullOrWhiteSpace(options.ReasoningEffort))
+        {
+            reasoningEffort = options.ReasoningEffort;
+        }
+        else if (!string.IsNullOrWhiteSpace(selection.DefaultReasoningEffort))
+        {
+            reasoningEffort = selection.DefaultReasoningEffort;
+        }
+        else
+        {
+            reasoningEffort = null;
+        }
+
         var profile = new JsonObject
         {
             ["schema"] = EvalSchemas.ExecutionProfile,
             ["runner"] = selection.Runner,
             ["model"] = selection.Model,
-            ["reasoning_effort"] = !string.IsNullOrWhiteSpace(options.ReasoningEffort)
-                ? options.ReasoningEffort
-                : !string.IsNullOrWhiteSpace(selection.DefaultReasoningEffort)
-                    ? selection.DefaultReasoningEffort
-                    : null,
+            ["reasoning_effort"] = reasoningEffort,
             ["configuration_profile"] = options.ConfigurationProfile,
             ["tool_profile"] = options.ToolProfile,
             ["timeout_seconds"] = options.TimeoutSeconds,
@@ -505,7 +515,7 @@ internal static partial class EvalPreparationCommand
         };
         EvalPaths.WriteJsonFile(Path.Combine(iterationDirectory, "execution-profile.json"), profile);
 
-        var skillText = File.ReadAllText(skillMarkdownPath, EvalPaths.Utf8NoBom);
+        var skillText = await File.ReadAllTextAsync(skillMarkdownPath, EvalPaths.Utf8NoBom, cancellationToken).ConfigureAwait(false);
         var bodyMatch = FrontmatterBodyPattern().Match(skillText);
         var skillBody = bodyMatch.Success ? bodyMatch.Groups["body"].Value : skillText;
         var candidateSkillName = GetCandidateSkillName(skillDirectory, skill, skillText);
@@ -552,11 +562,19 @@ internal static partial class EvalPreparationCommand
 
                     var bytes = new FileInfo(sourcePath).Length;
                     var isBinary = EvalPaths.IsBinaryFile(sourcePath);
-                    var skipReason = isBinary
-                        ? "not text"
-                        : bytes > MaxFixtureInlineBytes
-                            ? $"over the {MaxFixtureInlineBytes}-byte inline cap"
-                            : null;
+                    string? skipReason;
+                    if (isBinary)
+                    {
+                        skipReason = "not text";
+                    }
+                    else if (bytes > MaxFixtureInlineBytes)
+                    {
+                        skipReason = $"over the {MaxFixtureInlineBytes}-byte inline cap";
+                    }
+                    else
+                    {
+                        skipReason = null;
+                    }
                     fixtures.Add(new PreparedFixture(
                         evalPath,
                         repoRel,
@@ -564,7 +582,7 @@ internal static partial class EvalPreparationCommand
                         skipReason is null,
                         skipReason,
                         GetFenceLanguage(sourcePath),
-                        skipReason is null ? File.ReadAllText(sourcePath, EvalPaths.Utf8NoBom) : string.Empty));
+                        skipReason is null ? await File.ReadAllTextAsync(sourcePath, EvalPaths.Utf8NoBom, cancellationToken).ConfigureAwait(false) : string.Empty));
                 }
             }
 
@@ -1082,7 +1100,7 @@ internal static partial class EvalPreparationCommand
 
         var sb = new StringBuilder();
         var comparisonKind = errors.Count > 0 ? "Diagnostic comparison (incomplete)" : "Eval comparison";
-        sb.AppendLine($"# {comparisonKind}: {manifest["skill_name"]?.GetValue<string>()} (iteration {EvalPaths.ReadInt(manifest["iteration"])})");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"# {comparisonKind}: {manifest["skill_name"]?.GetValue<string>()} (iteration {EvalPaths.ReadInt(manifest["iteration"])})");
         sb.AppendLine();
         sb.AppendLine("This repository-side comparison validates recorded grading and never invokes a model. Grading may have been performed by the delegated evaluator before this report was generated.");
         if (errors.Count > 0)
@@ -1099,7 +1117,7 @@ internal static partial class EvalPreparationCommand
             var withGraded = row.WithSkill is not null ? $"{row.WithSkill.Passed}/{row.WithSkill.Graded} of {row.WithSkill.Total}" : "not run";
             var withoutModel = row.WithoutSkill?.Model ?? "-";
             var withoutGraded = row.WithoutSkill is not null ? $"{row.WithoutSkill.Passed}/{row.WithoutSkill.Graded} of {row.WithoutSkill.Total}" : "not run";
-            sb.AppendLine($"| {row.EvalName} | {row.Assertions} | {withModel} | {withGraded} | {withoutModel} | {withoutGraded} |");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"| {row.EvalName} | {row.Assertions} | {withModel} | {withGraded} | {withoutModel} | {withoutGraded} |");
         }
 
         sb.AppendLine();
@@ -1112,7 +1130,7 @@ internal static partial class EvalPreparationCommand
             foreach (var (config, arm) in new[] { ("with_skill", row.WithSkill), ("without_skill", row.WithoutSkill) })
             {
                 var transcript = arm is not null && arm.TranscriptRecorded ? "recorded" : "-";
-                sb.AppendLine($"| {row.EvalName} | {config} | {arm?.Duration ?? "-"} | {arm?.TotalTokens ?? "-"} | {arm?.ToolCalls ?? "-"} | {transcript} |");
+                sb.AppendLine(CultureInfo.InvariantCulture, $"| {row.EvalName} | {config} | {arm?.Duration ?? "-"} | {arm?.TotalTokens ?? "-"} | {arm?.ToolCalls ?? "-"} | {transcript} |");
             }
         }
 
@@ -1127,8 +1145,13 @@ internal static partial class EvalPreparationCommand
         {
             foreach (var (config, arm) in new[] { ("with_skill", row.WithSkill), ("without_skill", row.WithoutSkill) })
             {
-                var evidence = arm is null ? "-" : arm.ProcessEvidence ? "yes" : "none";
-                sb.AppendLine($"| {row.EvalName} | {config} | {arm?.IsolationReport ?? "-"} | {evidence} |");
+                var evidence = arm?.ProcessEvidence switch
+                {
+                    true => "yes",
+                    false => "none",
+                    null => "-",
+                };
+                sb.AppendLine(CultureInfo.InvariantCulture, $"| {row.EvalName} | {config} | {arm?.IsolationReport ?? "-"} | {evidence} |");
             }
         }
 
@@ -1139,7 +1162,7 @@ internal static partial class EvalPreparationCommand
             sb.AppendLine();
             foreach (var warning in warnings)
             {
-                sb.AppendLine($"- {warning}");
+                sb.AppendLine(CultureInfo.InvariantCulture, $"- {warning}");
             }
         }
 
@@ -1293,10 +1316,16 @@ internal static partial class EvalPreparationCommand
         _ => runner,
     };
 
-    private static EffectiveConcurrency ResolveEffectiveConcurrency(string runner, int requested, bool explicitFlag) =>
-        runner == "opencode" && !explicitFlag
-            ? new EffectiveConcurrency(2, "OpenCode safe default", false)
-            : new EffectiveConcurrency(requested, explicitFlag ? "explicit --concurrency" : "default", explicitFlag);
+    private static EffectiveConcurrency ResolveEffectiveConcurrency(string runner, int requested, bool explicitFlag)
+    {
+        if (runner == "opencode" && !explicitFlag)
+        {
+            return new EffectiveConcurrency(2, "OpenCode safe default", false);
+        }
+
+        var source = explicitFlag ? "explicit --concurrency" : "default";
+        return new EffectiveConcurrency(requested, source, explicitFlag);
+    }
 
     private static string GetEvalName(JsonObject evalEntry)
     {
@@ -1422,18 +1451,18 @@ internal static partial class EvalPreparationCommand
         var sb = new StringBuilder();
         sb.AppendLine(WithSkillPreamble);
         sb.AppendLine();
-        sb.AppendLine($"## Skill: {skillName}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"## Skill: {skillName}");
         sb.AppendLine();
         sb.AppendLine(skillBody.Trim());
         sb.AppendLine();
-        sb.AppendLine($"The staged skill root is `../{relativeSkillRoot}/` relative to the working directory. Resolve the skill's relative paths from that root. Follow its instructions about when to read supporting files.");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"The staged skill root is `../{relativeSkillRoot}/` relative to the working directory. Resolve the skill's relative paths from that root. Follow its instructions about when to read supporting files.");
         sb.AppendLine();
 
         foreach (var item in inlined)
         {
             var text = File.ReadAllText(item.FullPath, EvalPaths.Utf8NoBom).TrimEnd();
             var fence = GetFence(text);
-            sb.AppendLine($"## Skill resource: {item.RelativePath}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"## Skill resource: {item.RelativePath}");
             sb.AppendLine();
             sb.AppendLine(fence + "markdown");
             sb.AppendLine(text);
@@ -1456,7 +1485,7 @@ internal static partial class EvalPreparationCommand
 
             foreach (var fixture in fixtures)
             {
-                sb.AppendLine($"## `{fixture.RepoRelative}`");
+                sb.AppendLine(CultureInfo.InvariantCulture, $"## `{fixture.RepoRelative}`");
                 sb.AppendLine();
                 if (fixture.Inlined)
                 {
@@ -1468,7 +1497,7 @@ internal static partial class EvalPreparationCommand
                 }
                 else
                 {
-                    sb.AppendLine($"Present in your working directory at `{fixture.RepoRelative}` ({fixture.Bytes} bytes, {fixture.SkipReason}); read it there.");
+                    sb.AppendLine(CultureInfo.InvariantCulture, $"Present in your working directory at `{fixture.RepoRelative}` ({fixture.Bytes} bytes, {fixture.SkipReason}); read it there.");
                 }
 
                 sb.AppendLine();
@@ -2023,17 +2052,17 @@ internal static partial class EvalPreparationCommand
         var toolsDir = Path.Combine(iterationDirectory, EvalRunnerToolRelativePath.Replace('/', Path.DirectorySeparatorChar));
         var cli = $"`dotnet \"{Path.Combine(toolsDir, EvalRunnerCliDirectory, "eval-runner.dll")}\"`";
         var sb = new StringBuilder();
-        sb.AppendLine($"# Eval package: {skillName} (iteration {iterationNumber})");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"# Eval package: {skillName} (iteration {iterationNumber})");
         sb.AppendLine();
         sb.AppendLine("Prepared by the skill evaluation tool. Nothing in this package was executed. `execution-profile.json` selects the resolved Eval Runner, runner-native model, and limits; the external Eval Orchestrator follows the selected descriptor's `delegation.dispatch_owner`, using either orchestrator-owned native workers or runner-owned native transports, then grades and generates the report.");
         sb.AppendLine();
-        sb.AppendLine($"Execution selection: runner={selection.Runner}; model={selection.Model}; timeout_seconds={timeoutSeconds}; concurrency={effectiveConcurrency.Value}; concurrency_source={effectiveConcurrency.Source}.");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Execution selection: runner={selection.Runner}; model={selection.Model}; timeout_seconds={timeoutSeconds}; concurrency={effectiveConcurrency.Value}; concurrency_source={effectiveConcurrency.Source}.");
         sb.AppendLine();
         sb.AppendLine("## What is here");
         sb.AppendLine();
         foreach (var entry in manifestEvals)
         {
-            sb.AppendLine($"- `{entry["eval_name"]?.GetValue<string>()}/` - eval {EvalPaths.ReadInt(entry["eval_id"])}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"- `{entry["eval_name"]?.GetValue<string>()}/` - eval {EvalPaths.ReadInt(entry["eval_id"])}");
         }
 
         sb.AppendLine();
@@ -2068,11 +2097,11 @@ internal static partial class EvalPreparationCommand
             executionAllowanceSeconds, executionBatches, requestedConcurrency, maxScriptedUserTurns,
             timeoutSeconds, runnerGraceSeconds, runnerGraceSeconds));
         sb.AppendLine();
-        sb.AppendLine($"1. Read `execution-profile.json` and the selected runner descriptor. If `runner` or `model` is missing or unsupported, fail clearly instead of guessing. For `delegation.dispatch_owner=runner`, invoke {cli} `fanout --iteration` exactly once with the caller shell/tool timeout set to at least the package-computed Phase 1 allowance. It performs all preflight, native dispatch, concurrency, terminal registration, timeout handling, and raw-evidence freezing. For `delegation.dispatch_owner=orchestrator`, use only the descriptor-declared native worker mechanism, then invoke {cli} `freeze --iteration` after every arm is terminal.");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"1. Read `execution-profile.json` and the selected runner descriptor. If `runner` or `model` is missing or unsupported, fail clearly instead of guessing. For `delegation.dispatch_owner=runner`, invoke {cli} `fanout --iteration` exactly once with the caller shell/tool timeout set to at least the package-computed Phase 1 allowance. It performs all preflight, native dispatch, concurrency, terminal registration, timeout handling, and raw-evidence freezing. For `delegation.dispatch_owner=orchestrator`, use only the descriptor-declared native worker mechanism, then invoke {cli} `freeze --iteration` after every arm is terminal.");
         sb.AppendLine("2. A caller/tool timeout or interrupted conversation does not authorize rerunning Phase 1. Do not execute an arm in the parent context, create a second worker for a runner-owned arm, expose grading material during execution, or author/repair raw evidence. If Phase 1 reports incompatible or Phase 1/freezing fails, stop: the evaluation is incomplete and a fresh package/code fix is required. Never patch package-local runner code, delete orchestration state, delete execution results, delete or replace `execution-freeze.json`, rerun Phase 1, or manually broaden a capability check.");
-        sb.AppendLine($"3. After the freeze succeeds, invoke {cli} `bridge --iteration` with `--require-complete --require-parallel-dispatch` and add `--require-native-delegation` when the selected descriptor has `dispatch_owner=runner`. Only after that deterministic bridge succeeds, give the grading key to the Grader. The Grader writes only the package-root `grading.json` grading-only artifact. It must not modify execution results, canonical non-grading fields, hashes, paths, telemetry, or orchestration state.");
-        sb.AppendLine($"4. To display the authoritative grading skeleton, invoke {cli} `grading skeleton`. After writing `grading.json`, invoke {cli} `grading validate --iteration \"{iterationDirectory}\" --grading grading.json` before finalization. Grading validation is retryable; finalization is not. Correct and rerun validation until it succeeds.");
-        sb.AppendLine($"5. Invoke {cli} `finalize --iteration` exactly once, only after grading validation succeeds. It applies grading through the deterministic grading boundary, validates the frozen evidence, idempotent bridge, complete grading, and report outputs. Return its machine-readable summary with the verified paired comparison.");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"3. After the freeze succeeds, invoke {cli} `bridge --iteration` with `--require-complete --require-parallel-dispatch` and add `--require-native-delegation` when the selected descriptor has `dispatch_owner=runner`. Only after that deterministic bridge succeeds, give the grading key to the Grader. The Grader writes only the package-root `grading.json` grading-only artifact. It must not modify execution results, canonical non-grading fields, hashes, paths, telemetry, or orchestration state.");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"4. To display the authoritative grading skeleton, invoke {cli} `grading skeleton`. After writing `grading.json`, invoke {cli} `grading validate --iteration \"{iterationDirectory}\" --grading grading.json` before finalization. Grading validation is retryable; finalization is not. Correct and rerun validation until it succeeds.");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"5. Invoke {cli} `finalize --iteration` exactly once, only after grading validation succeeds. It applies grading through the deterministic grading boundary, validates the frozen evidence, idempotent bridge, complete grading, and report outputs. Return its machine-readable summary with the verified paired comparison.");
         sb.AppendLine();
         sb.AppendLine("`RUN-THIS.prompt.md` is the external Eval Orchestrator handoff. It never executes an eval arm in its own model context. Same-session scripted interactions are allowed only when the selected runner proves that capability; paired runs receive identical deterministic turns. The package is complete only when the finalizer exits successfully.");
         sb.AppendLine();
@@ -2122,8 +2151,9 @@ internal static partial class EvalPreparationCommand
                 var count = (doc["interaction"]?["turns"] as JsonArray)?.Count ?? 0;
                 if (count > max) max = count;
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
             {
+                // Best-effort scan of eval metadata to size scripted-turn hints; malformed or unreadable entries fall back to the default turn count.
             }
         }
 
@@ -2218,7 +2248,15 @@ internal static partial class EvalPreparationCommand
         return string.Join(" ", flags.Select(f =>
         {
             var node = isolation[f.Field];
-            var mark = node is null ? "?" : node.GetValue<bool>() ? "Y" : "N";
+            string mark;
+            if (node is null)
+            {
+                mark = "?";
+            }
+            else
+            {
+                mark = node.GetValue<bool>() ? "Y" : "N";
+            }
             return $"{f.Key}={mark}";
         }));
     }

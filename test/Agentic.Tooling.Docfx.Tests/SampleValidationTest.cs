@@ -1,6 +1,6 @@
 using Codebelt.Extensions.Xunit;
 using Xunit;
-using static DocfxSampleValidation;
+using static Codebelt.Agentic.Cli.DotnetDocfxDigest.DocfxSampleValidation;
 
 namespace Agentic.Tooling.Docfx.Tests;
 
