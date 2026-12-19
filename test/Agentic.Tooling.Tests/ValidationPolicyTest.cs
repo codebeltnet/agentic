@@ -7,6 +7,22 @@ namespace Agentic.Tooling.Tests;
 
 public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output)
 {
+    [Fact]
+    public void CopyBuildInputs_ShouldPreserveRootAnalyzerSettingsInHistoricalFixtures()
+    {
+        using var source = new TempDirectory();
+        using var fixture = new TempDirectory();
+        Directory.CreateDirectory(source.File("src"));
+        File.WriteAllText(source.File(".editorconfig"), "root = true");
+        File.WriteAllText(source.File("README.md"), "Unrelated");
+
+        AgenticCliBuild.CopyBuildInputs(source.Path, fixture.Path);
+
+        Assert.True(File.Exists(fixture.File(".editorconfig")));
+        Assert.Equal("root = true", File.ReadAllText(fixture.File(".editorconfig")));
+        Assert.False(File.Exists(fixture.File("README.md")));
+    }
+
     [Theory]
     [InlineData("evals/files/document.md", true)]
     [InlineData("evals/files/missing.md", false)]

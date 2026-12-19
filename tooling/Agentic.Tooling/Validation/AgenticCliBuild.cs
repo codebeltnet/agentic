@@ -49,7 +49,7 @@ internal static class AgenticCliBuild
     public static void CopyBuildInputs(string root, string destination)
     {
         var files = Directory.EnumerateFiles(Path.Combine(root, "src"), "*", SearchOption.AllDirectories)
-            .Concat(Directory.EnumerateFiles(root, "Directory.*", SearchOption.TopDirectoryOnly));
+            .Concat(Directory.EnumerateFiles(root));
         foreach (var file in files)
         {
             var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
