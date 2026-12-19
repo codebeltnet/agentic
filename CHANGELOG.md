@@ -4,19 +4,28 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.16.2] - 2026-12-20
+## [0.16.2] - 2026-12-19
 
-This is a patch release with no breaking changes: it adds undetermined-contributor reporting to release evidence, reads pull requests above GitHub's 250-commit listing limit completely, and moves the `git-remote-release` skill onto the collector's contributor determinations.
+This is a patch release that adds undetermined-contributor reporting to release evidence, reads pull requests above GitHub's 250-commit listing limit completely, enables the .NET and Sonar analyzers through a shared `.editorconfig`, moves central package versions forward, and corrects the changelog and release-note rules so verified breaking changes are named with their consequences and migration steps.
 
 ### Added
 
-- Added contributor determinations to release evidence, which classify each contributor as returning, new, or undetermined and list the identities GitHub maps to no account, so an unresolvable earlier contribution is disclosed instead of counted as absence (`src/Codebelt.Agentic.Cli/GitRemoteRelease/ContributorDiscovery.cs`).
+- Added contributor determinations to release evidence, which classify each contributor as returning, new, or undetermined and list the identities GitHub maps to no account, so an unresolvable earlier contribution is disclosed instead of counted as absence (`src/Codebelt.Agentic.Cli/GitRemoteRelease/ContributorDiscovery.cs`),
+- Added a shared `.editorconfig` that sets the repository style baseline, the analyzer severities and the exclusions for rules that conflict with Codebelt conventions (`.editorconfig`),
+- Added `SonarAnalyzer.CSharp` as a private build-time analyzer for source projects, so code quality findings surface during the build (`Directory.Packages.props`, `Directory.Build.props`).
 
 ### Changed
 
 - Changed release evidence history collection to read newest first and stop once every contributor is settled, so one verified prior contribution settles a returning contributor while a first-time contributor still requires the complete prior history (`src/Codebelt.Agentic.Cli/GitRemoteRelease/ReleaseEvidence.cs`),
 - Changed release evidence to match contributors by immutable GitHub account id rather than login, so an account is recognized by its id when GitHub provides one (`src/Codebelt.Agentic.Cli/GitRemoteRelease/ReleaseEvidence.cs`),
-- Changed the `git-remote-release` skill to use the collector's `new_contributors` and `contributor_determinations` when collection is complete, to disclose undetermined contributors beside the release file, and to let an explicit compare URL override the local checkout (`skills/git-remote-release/SKILL.md`).
+- Changed the `git-remote-release` skill to use the collector's `new_contributors` and `contributor_determinations` when collection is complete, to disclose undetermined contributors beside the release file, and to let an explicit compare URL override the local checkout (`skills/git-remote-release/SKILL.md`),
+- Changed the `git-remote-release` skill to label each verified breaking change with the words "breaking change", state what fails and give the migration, and to omit reassurances that nothing breaks (`skills/git-remote-release/SKILL.md`),
+- Changed the `git-keep-a-changelog` skill so concrete release highlights take the version class from the resolver transition and name verified breaking changes with their consequences and migration steps (`skills/git-keep-a-changelog/SKILL.md`),
+- Changed the build to enable the latest .NET analyzers at the Recommended level, enforce code style during the build, and exclude repository-only projects from SonarQube analysis (`Directory.Build.props`),
+- Changed central package versions to current releases, including YamlDotNet 11.0.1, Codebelt.Extensions.Xunit 13.0.1, Microsoft.NET.Test.Sdk 18.13.0, the xunit.v3 packages 4.0.4, xunit.runner.visualstudio 4.0.2, Microsoft.CodeAnalysis.CSharp 5.13.0, System.Reflection.MetadataLoadContext 11.0.1 and Microsoft.Playwright 1.66.1, with System.Management.Automation moving to 7.6.11 for net10 and 7.7.1 for net11 (`Directory.Packages.props`),
+- Changed the CLI build inputs to include `.editorconfig`, so analyzer setting changes rebuild the CLI and the contributor package scan covers that file (`tooling/Agentic.Tooling/Validation/AgenticCliBuild.cs`),
+- Changed private cache metadata parsing to use a two-second regex timeout, which bounds the matching time for malformed metadata (`src/Codebelt.Agentic.Cli/Execution/PrivateCacheDirectory.cs`),
+- Changed the command, git, workflow, eval-runner and shared process modules to resolve the enabled analyzer warnings, adding regular-expression match timeouts and explicit cancellation and disposal, with the commit record stating that command behavior is preserved.
 
 ### Fixed
 
