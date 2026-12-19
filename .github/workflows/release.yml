@@ -170,7 +170,7 @@ jobs:
       cancel-in-progress: false
     runs-on: ubuntu-26.04
     timeout-minutes: 10
-    environment: NuGet.org
+    environment: nuget-org
     permissions:
       contents: read
       id-token: write

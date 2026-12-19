@@ -125,7 +125,7 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         Assert.Contains("AGENTIC_CLI_PACKAGE_SOURCE", package, StringComparison.Ordinal);
         var publish = Job("publish", release);
         Assert.Contains("needs: [preflight, validate, package]", publish, StringComparison.Ordinal);
-        Assert.Contains("environment: NuGet.org", publish, StringComparison.Ordinal);
+        Assert.Contains("environment: nuget-org", publish, StringComparison.Ordinal);
         Assert.Contains("id-token: write", publish, StringComparison.Ordinal);
         Assert.Matches(@"(?s)sha256sum --check.*NuGet/login@.*NUGET_USER.*dotnet nuget push.*--skip-duplicate", publish);
         Assert.DoesNotContain("dotnet build", publish, StringComparison.Ordinal);
