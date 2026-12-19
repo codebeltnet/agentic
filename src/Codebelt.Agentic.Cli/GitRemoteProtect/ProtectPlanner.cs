@@ -481,7 +481,7 @@ internal static class ProtectPlanner
                 {
                     operations.Add(new JsonObject
                     {
-                        ["step"] = stepNumber,
+                        ["step"] = stepNumber++,
                         ["kind"] = "add_environment_branch_policy",
                         ["resource"] = $"environment '{name}' {pType} ref '{pName}'",
                         ["method"] = "POST",
@@ -507,7 +507,7 @@ internal static class ProtectPlanner
                 {
                     operations.Add(new JsonObject
                     {
-                        ["step"] = stepNumber,
+                        ["step"] = stepNumber++,
                         ["kind"] = "delete_environment_branch_policy",
                         ["resource"] = $"environment '{name}' {pType} ref '{pName}' (ID {policyId})",
                         ["method"] = "DELETE",

@@ -436,6 +436,22 @@ public sealed class GitRemoteProtectRulesTest : Test
     }
 
     [Fact]
+    public void BuildPlan_ShouldNumberDeploymentPolicyAdditionsAndRemovalsConsecutively()
+    {
+        var snapshot = BuildSnapshot(true, 2, stricterExisting: true);
+        var policy = ProtectAssessment.DerivePolicy(snapshot);
+        snapshot["environments"]![0]!["custom_branch_policies"] = new JsonArray(
+            new JsonObject { ["id"] = 1, ["name"] = "release", ["type"] = "branch" },
+            new JsonObject { ["id"] = 2, ["name"] = "stable*", ["type"] = "tag" });
+        var assessment = ProtectAssessment.Assess(snapshot, policy, true);
+        var (plan, _, _) = ProtectPlanner.BuildPlan(snapshot, "snapshot.json", "S", policy, "policy.json", "P", assessment, "assessment.json", "A", "preview.md", "recovery.md", true);
+        var operations = plan["operations"]!.AsArray();
+        Assert.Contains(operations, op => ProtectRules.Text(op!["kind"]) == "add_environment_branch_policy");
+        Assert.Equal(2, operations.Count(op => ProtectRules.Text(op!["kind"]) == "delete_environment_branch_policy"));
+        Assert.Equal(Enumerable.Range(1, operations.Count), operations.Select(op => op!["step"]!.GetValue<int>()));
+    }
+
+    [Fact]
     public void Assess_ShouldTreatAnyNewlyAllowedDeploymentRefAsWeakening()
     {
         var snapshot = BuildSnapshot(isAdmin: true, collaboratorsCount: 2, stricterExisting: true);
