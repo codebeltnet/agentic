@@ -1,0 +1,73 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# Default: prefer spaces for data/markup
+indent_style = space
+indent_size = 2
+tab_width = 2
+
+[*.{cs,vb}]
+indent_style = space
+indent_size = 4
+
+# Codebelt shared style exclusions
+# IDE0008: Use explicit type
+dotnet_diagnostic.IDE0008.severity = none
+# IDE0011: Add braces
+dotnet_diagnostic.IDE0011.severity = none
+# IDE0022: Use expression body for methods
+dotnet_diagnostic.IDE0022.severity = none
+# IDE0028: Use collection initializers or expressions
+dotnet_diagnostic.IDE0028.severity = none
+# IDE0032: Use auto-property
+dotnet_diagnostic.IDE0032.severity = none
+# IDE0036: Order modifiers (excluded due to inconsistency with other analyzers)
+dotnet_diagnostic.IDE0036.severity = none
+# IDE0046: Use conditional expression for return
+dotnet_diagnostic.IDE0046.severity = none
+# IDE0047: Parentheses preferences
+dotnet_diagnostic.IDE0047.severity = none
+# IDE0057: Use range operator
+dotnet_diagnostic.IDE0057.severity = none
+# IDE0063: Use simple 'using' statement
+dotnet_diagnostic.IDE0063.severity = none
+# IDE0066: Convert switch statement to expression
+dotnet_diagnostic.IDE0066.severity = none
+# IDE0071: Simplify interpolation
+dotnet_diagnostic.IDE0071.severity = none
+# IDE0078: Use pattern matching
+dotnet_diagnostic.IDE0078.severity = none
+# IDE0290: Use primary constructor
+dotnet_diagnostic.IDE0290.severity = none
+# IDE0300: Use collection expression for array
+dotnet_diagnostic.IDE0300.severity = none
+# IDE0301: Use collection expression for empty
+dotnet_diagnostic.IDE0301.severity = none
+# IDE0305: Use collection expression for fluent
+dotnet_diagnostic.IDE0305.severity = none
+
+# Codebelt shared quality/Sonar exclusions (non-legacy)
+# S3267: Loops should be simplified with "LINQ" expressions
+dotnet_diagnostic.S3267.severity = none
+# CA1859: Use concrete types when possible for improved performance (conflicts with Framework Design Guidelines)
+dotnet_diagnostic.CA1859.severity = none
+# CA1716: Identifiers should not match keywords
+dotnet_diagnostic.CA1716.severity = none
+# CA1720: Identifiers should not contain type names
+dotnet_diagnostic.CA1720.severity = none
+
+[*.xml]
+indent_style = space
+indent_size = 2
+
+# File-scoped namespaces and explicit Program.Main are required for repository C# projects
+# (file-based apps under skills/ and test/regression-drivers/ intentionally use top-level statements).
+[{src,tooling}/**/*.cs]
+csharp_style_namespace_declarations = file_scoped:error
+dotnet_diagnostic.IDE0161.severity = error
+csharp_style_prefer_top_level_statements = false:error
