@@ -284,7 +284,8 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
         var root = SkillScript.RepositoryRoot;
         var files = Directory.EnumerateFiles(Path.Combine(root, "src"), "*", SearchOption.AllDirectories)
             .Concat(Directory.EnumerateFiles(Path.Combine(root, ".nuget"), "*", SearchOption.AllDirectories))
-            .Concat(Directory.EnumerateFiles(root, "Directory.*", SearchOption.TopDirectoryOnly));
+            .Concat(Directory.EnumerateFiles(root, "Directory.*", SearchOption.TopDirectoryOnly))
+            .Append(Path.Combine(root, ".editorconfig"));
         foreach (var file in files)
         {
             var relative = Path.GetRelativePath(root, file);
