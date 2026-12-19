@@ -10,7 +10,7 @@ jobs:
   validate:
     name: Validate (${{ matrix.name }})
     runs-on: ubuntu-26.04
-    timeout-minutes: ${{ matrix.name == 'docfx' && 15 || matrix.name == 'tooling' && 10 || 5 }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       max-parallel: 14

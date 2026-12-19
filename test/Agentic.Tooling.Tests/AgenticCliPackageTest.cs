@@ -272,12 +272,15 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         // shared cache stays usable for the next run.
         var succeeded = consumer.SdkMajor >= 11 ? runs : runs.Where(run => run.ExitCode == 0).ToArray();
         TestOutput.WriteLine($"SDK {consumer.SdkMajor}: {runs.Length - succeeded.Length} of {runs.Length} concurrent cold runs failed");
-        // With the larger runner payload SDK 10 also observes a partially extracted directory. Accept only
-        // these specific cold-cache diagnostics, and require both files and a working command after the race.
+        // With the larger runner payload SDK 10 also observes a partially extracted directory, or looks for this package's
+        // .nupkg in the cache before another run has put it there. Accept only these specific cold-cache diagnostics, and
+        // require both files and a working command after the race.
+        var cachedPackage = Path.Combine(consumer.Packages, PackageId.ToLowerInvariant(), tool.Version, $"{PackageId.ToLowerInvariant()}.{tool.Version}.nupkg");
         foreach (var run in runs.Except(succeeded))
         {
             Assert.Equal(10, consumer.SdkMajor);
             Assert.True(run.Stderr.Contains("being used by another process", StringComparison.Ordinal)
+                || run.Stderr.Trim() == $"Unhandled exception: Could not find a part of the path '{cachedPackage}'."
                 || run.Stderr.Trim() is "Unhandled exception: Settings file 'DotnetToolSettings.xml' was not found in the package."
                     or "Unhandled exception: Entry point file 'agentic.dll' for command 'agentic' was not found in the package.", run.Stderr);
         }
