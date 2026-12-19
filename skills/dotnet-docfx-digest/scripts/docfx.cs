@@ -5,9 +5,9 @@
 #:property Nullable=enable
 #:property LangVersion=latest
 #:property PublishAot=false
-#:package System.Reflection.MetadataLoadContext@9.0.0
-#:package Microsoft.CodeAnalysis.CSharp@5.0.0
-#:package System.Management.Automation@7.6.10
+#:package System.Reflection.MetadataLoadContext@11.0.1
+#:package Microsoft.CodeAnalysis.CSharp@5.13.0
+#:package System.Management.Automation@7.6.11
 #:include ExecutableResolver.cs
 #:include GitProcess.cs
 #:include PrivateCacheDirectory.cs
