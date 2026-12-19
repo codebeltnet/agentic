@@ -186,7 +186,8 @@ internal sealed class ProgressFile(string path, string operation, TimeSpan heart
         lock (gate)
         {
             var clock = Stopwatch.StartNew();
-            for (var attempt = 0; ; attempt++)
+            var attempt = 0;
+            while (true)
             {
                 try
                 {
@@ -205,6 +206,7 @@ internal sealed class ProgressFile(string path, string operation, TimeSpan heart
                     }
 
                     Thread.Sleep(Math.Min(50, 5 << Math.Min(attempt, 4)));
+                    attempt++;
                 }
             }
         }
@@ -218,6 +220,7 @@ internal sealed class ProgressFile(string path, string operation, TimeSpan heart
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            // Best-effort cleanup of the temporary snapshot file; leaving an orphan behind does not affect the retained snapshot.
         }
     }
 

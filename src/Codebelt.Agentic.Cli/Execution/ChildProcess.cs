@@ -183,6 +183,7 @@ internal static class ChildProcess
         }
         catch (IOException)
         {
+            // Child exited or closed stdin before consuming all input; its exit status carries the outcome.
         }
         finally
         {
@@ -192,6 +193,7 @@ internal static class ChildProcess
             }
             catch (IOException)
             {
+                // Ignore broken-pipe errors when closing stdin after the child has already closed its end.
             }
         }
     }
@@ -235,9 +237,11 @@ internal static class ChildProcess
     private static async Task<bool> DrainAsync(Task stdoutPump, Task stderrPump)
     {
         var pumps = Task.WhenAll(stdoutPump, stderrPump);
-        var finished = await Task.WhenAny(pumps, Task.Delay(DrainGrace)).ConfigureAwait(false);
+        using var delayCts = new CancellationTokenSource();
+        var finished = await Task.WhenAny(pumps, Task.Delay(DrainGrace, delayCts.Token)).ConfigureAwait(false);
         if (finished == pumps)
         {
+            await delayCts.CancelAsync().ConfigureAwait(false);
             await pumps.ConfigureAwait(false);
             return true;
         }
