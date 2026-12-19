@@ -104,7 +104,11 @@ After changing a skill (`SKILL.md`, `FORMS.md`), `AGENTS.md` or `CODING_STANDARD
 
 ## Completion gates
 
-Treat follow-up work that guidance, an active skill or a conversation summary marks as pending, critical or blocking as the task's completion checklist. Before any completion message or claim that verification succeeded, reread the active skill and the summary's pending items, then run each required script, validator or maintenance step, or report its exact command, exit code and blocker. Editing files does not complete a script-backed workflow. For `dotnet-docfx-digest`, `scripts/agents.cs` and `scripts/docfx.cs --build-api-model --validate-samples --verify-docfx-build` block completion when required. After editing a repo-managed skill, the install sync runs last. Never report completion before a terminal result exists and has been checked.
+Treat follow-up work that guidance, an active skill or a conversation summary marks as pending, critical or blocking as the task's completion checklist. Before any completion message or claim that verification succeeded, reread the active skill and the summary's pending items, then run each required script, validator or maintenance step, or report its exact command, exit code and blocker. Editing files does not complete a script-backed workflow. For `dotnet-docfx-digest`, `dnx Codebelt.Agentic.Cli --yes -- docfx-agents` and `dnx Codebelt.Agentic.Cli --yes -- docfx --build-api-model --validate-samples --verify-docfx-build` block completion when required. After editing a repo-managed skill, the install sync runs last. Never report completion before a terminal result exists and has been checked.
+
+## Published Capability Contract
+
+Downstream consumers must use the published `Codebelt.Agentic.Cli` capability contract. Any requirement to retrieve and execute internal source files from another repository constitutes an architectural exception that must be explicitly surfaced, justified and approved before adoption.
 
 ## Markdown Prose Formatting
 

@@ -49,7 +49,7 @@ Do **not** include a manual `## Example`, `### Example`, `## Examples`, or `### 
 
 > The validator distinguishes two example forms by the front matter, not by headings in the body. Do not rely on a body heading to make the validator happy.
 >
-> **Form A — front matter `example: *content`, `example: [*content]`, or `example:\n- *content`.** This is the recommended form for type pages and extension-class pages. The body must contain complementary explanatory prose directly before at least one fenced `csharp` (or `cs`) block. Do **not** add a `## Example`, `### Example`, `## Examples`, or `### Examples` heading; DocFX renders the `Examples` section header automatically, and `docfx.cs` rejects a manual `Example`/`Examples` heading inside an `example:`-mapped section with `EXAMPLE_REDUNDANT_HEADING`.
+> **Form A — front matter `example: *content`, `example: [*content]`, or `example:\n- *content`.** This is the recommended form for type pages and extension-class pages. The body must contain complementary explanatory prose directly before at least one fenced `csharp` (or `cs`) block. Do **not** add a `## Example`, `### Example`, `## Examples`, or `### Examples` heading; DocFX renders the `Examples` section header automatically, and `docfx` rejects a manual `Example`/`Examples` heading inside an `example:`-mapped section with `EXAMPLE_REDUNDANT_HEADING`.
 >
 > **Form B — front matter `summary: *content`.** The body must contain a `## Example` or `### Example` heading followed by a fenced `csharp` (or `cs`) block. This form is only for the rare case where the example is embedded inside conceptual content.
 >
@@ -63,11 +63,11 @@ Namespace overview files are a deliberate exception to "multiple sections can wo
 
 ## Safe structured overwrite writer
 
-For repeatable overwrite creation, prefer `docfx.cs --write-overwrite <request.json>` over hand-assembling fenced Markdown with ad-hoc scripts. The request is JSON with `file`, `uid`, `mapping` (`example`, `summary`, or `remarks`), optional `prose`, and optional `fence`. The writer validates the YAML and balanced fences, refuses duplicate UIDs in the same file (`OVERWRITE_UID_DUPLICATE`), refuses unbalanced fences (`OVERWRITE_FENCE_UNBALANCED`), refuses to replace a file that already had uncommitted changes (`OVERWRITE_DIRTY_REFUSED`), preserves the target file's existing BOM and line endings, and prints a change preview. It writes only structured content you already authored — it never generates prose, selects members, or synthesizes examples. Normal surgical edits may still use your editor; the writer exists for repeatable, encoding-safe overwrite creation.
+For repeatable overwrite creation, prefer `dnx Codebelt.Agentic.Cli --yes -- docfx --write-overwrite <request.json>` over hand-assembling fenced Markdown with ad-hoc scripts. The request is JSON with `file`, `uid`, `mapping` (`example`, `summary`, or `remarks`), optional `prose`, and optional `fence`. The writer validates the YAML and balanced fences, refuses duplicate UIDs in the same file (`OVERWRITE_UID_DUPLICATE`), refuses unbalanced fences (`OVERWRITE_FENCE_UNBALANCED`), refuses to replace a file that already had uncommitted changes (`OVERWRITE_DIRTY_REFUSED`), preserves the target file's existing BOM and line endings, and prints a change preview. It writes only structured content you already authored — it never generates prose, selects members, or synthesizes examples. Normal surgical edits may still use your editor; the writer exists for repeatable, encoding-safe overwrite creation.
 
 ## Generic-arity family skips (auto-detected)
 
-A generic-arity type series — public types whose UIDs share one base name and differ only by the trailing arity suffix (for example MutableTuple from arity 1 through 20, or TesterFunc from arity 2 through 18) — may replace redundant per-type examples with one anchor example plus deep namespace guidance. `docfx.cs` auto-detects these families from the public API surface; no file is written into the repository to declare or persist them.
+A generic-arity type series — public types whose UIDs share one base name and differ only by the trailing arity suffix (for example MutableTuple from arity 1 through 20, or TesterFunc from arity 2 through 18) — may replace redundant per-type examples with one anchor example plus deep namespace guidance. `docfx` auto-detects these families from the public API surface; no file is written into the repository to declare or persist them.
 
 The lowest-arity type is the anchor and must carry a real, behavioral example (`FAMILY_ANCHOR_EXAMPLE_MISSING` otherwise). The namespace page must name the anchor and explain how consumers choose among the arity siblings (`FAMILY_NAMESPACE_GUIDANCE_MISSING` otherwise). Covered siblings are removed from standalone-example obligations but still need accurate purpose-first prose that relates them to the anchor. Only arity-detectable series are auto-skipped; overload, inherited-specialization, or type-parameter series that do not differ by arity are not skipped and each member keeps its own example obligation.
 
@@ -82,7 +82,7 @@ If a public non-abstraction type lacks an example, create a matching type-UID ov
 
 ## Practical Rules
 
-- Run `agents.cs` before finishing so root `AGENTS.md` receives persistent DocFX maintenance guidance.
+- Run `dnx Codebelt.Agentic.Cli --yes -- docfx-agents` before finishing so root `AGENTS.md` receives persistent DocFX maintenance guidance.
 - Use overwrite files to complement generated API metadata, not to hide incorrect XML documentation.
 - Correct bad XML comments at source when the generated summary is wrong.
 - Use namespace overview pages only for namespace fly-ins and extension-member tables; keep type/member overwrite mappings out of them.
@@ -94,7 +94,7 @@ If a public non-abstraction type lacks an example, create a matching type-UID ov
 - Add examples through overwrite sections when XML comments or generated metadata do not already provide developer-friendly examples.
 - Preserve existing hand-written overwrite sections unless they are stale or contradictory.
 - Prefer additive edits, but remove or revise contradictions.
-- Re-run `docfx.cs` after edits so missing namespace pages, extension tables, availability, and sample compilation are checked deterministically.
+- Re-run `dnx Codebelt.Agentic.Cli --yes -- docfx` after edits so missing namespace pages, extension tables, availability, and sample compilation are checked deterministically.
 
 ## Section rendering order
 

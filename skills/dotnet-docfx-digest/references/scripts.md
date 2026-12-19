@@ -1,25 +1,23 @@
-# dotnet-docfx-digest script reference
+# dotnet-docfx-digest CLI reference
 
-Two deterministic .NET 10 file-based apps back the skill so repository guidance and documentation rules are enforced by code instead of AI memory. Each script is a single `.cs` file with no `.csproj` and runs directly:
+Two deterministic capabilities of `Codebelt.Agentic.Cli` (`docfx` and `docfx-agents`) back the skill so repository guidance and documentation rules are enforced by code instead of AI memory. Both run on demand through `dnx` without installing anything:
 
 ```bash
-dotnet run --file <script>.cs -- <arguments>
-dotnet build <script>.cs
+dnx Codebelt.Agentic.Cli --yes -- docfx <arguments>
+dnx Codebelt.Agentic.Cli --yes -- docfx-agents <arguments>
 ```
 
-Both scripts declare `#:property TargetFramework=net10.0` and `#:property PublishAot=false`, return deterministic exit codes, and emit machine-readable JSON with `--json`.
+Both capabilities target .NET 10 with `RollForward=Major`, return deterministic exit codes, and emit machine-readable JSON with `--json`. Pass the target repository with `--repo-root "<repo-root>"`.
 
-When invoking the scripts from an installed skill, resolve the script path from the loaded `dotnet-docfx-digest` skill directory and pass the target repository separately with `--repo-root "<repo-root>"`. Do not assume the target repository contains `skills/dotnet-docfx-digest/scripts/*.cs`. If the loaded skill directory cannot be resolved, a repo-managed source checkout may use the repo-relative `skills/dotnet-docfx-digest/scripts/*.cs` path after confirming it exists.
-
-## agents.cs
+## docfx-agents
 
 Ensures the repository root `AGENTS.md` contains a marker-bounded DocFX documentation-maintenance block. It is idempotent, so repeated runs never duplicate the block. Content outside the markers is preserved, the host file's line endings are respected, and new files are written as UTF-8 without a BOM.
 
 ```bash
-dotnet run --file "agents.cs" -- --repo-root "."            # write (default)
-dotnet run --file "agents.cs" -- --repo-root "." --check    # CI enforcement
-dotnet run --file agents.cs -- --repo-root . --dry-run  # preview
-dotnet run --file agents.cs -- --repo-root . --json     # machine-readable
+dnx Codebelt.Agentic.Cli --yes -- docfx-agents --repo-root "."            # write (default)
+dnx Codebelt.Agentic.Cli --yes -- docfx-agents --repo-root "." --check    # CI enforcement
+dnx Codebelt.Agentic.Cli --yes -- docfx-agents --repo-root . --dry-run    # preview
+dnx Codebelt.Agentic.Cli --yes -- docfx-agents --repo-root . --json       # machine-readable
 ```
 
 Markers:
@@ -42,7 +40,7 @@ Exit codes:
 | 4 | `AGENTS.md` contains a corrupt managed block |
 | 5 | Write failed |
 
-## docfx.cs
+## docfx
 
 Validates the deterministic documentation requirements against the repository. By default it runs a **fast, no-build path**: it validates Markdown, prose, DocFX API-overwrite layout, encoding, namespace overview pages, extension-member tables, availability, and required per-type/extension-method examples **without compiling the product**. The default path never invokes `dotnet`, `msbuild`, `docfx`, or `gh`. A process guard enforces this: any attempt to launch one of those tools outside an explicitly enabled mode throws immediately, and every run ends with a `[processes] dotnet=… msbuild=… docfx=… gh=…` summary (mirrored in JSON under `summary.processes`) plus per-phase timings under `summary.phases`.
 
@@ -64,17 +62,17 @@ API builds, sample graph builds, and DocFX verification emit append-only progres
 For Codebelt strong-name signed repositories, build and sample paths use the root `.snk` when present and automatically pass `-p:SkipSignAssembly=true` when no root `.snk` exists, so missing local signing keys do not masquerade as documentation failures.
 
 ```bash
-dotnet run --file docfx.cs -- --repo-root .                                  # fast, no-build (default)
-dotnet run --file docfx.cs -- --repo-root . --json
-dotnet run --file docfx.cs -- --repo-root . --json --quiet
-dotnet run --file docfx.cs -- --repo-root . --validate-samples              # compile C# samples (dotnet)
-dotnet run --file docfx.cs -- --repo-root . --build-api-model               # reflection-backed API discovery (dotnet)
-dotnet run --file docfx.cs -- --repo-root . --changed-only
-dotnet run --file docfx.cs -- --repo-root . --verify-docfx-build            # DocFX build verification (docfx)
-dotnet run --file docfx.cs -- --repo-root . --json --assessment-queue <temp-path>
-dotnet run --file docfx.cs -- --repo-root . --json --assessment-queue <temp-path> --search-examples
-dotnet run --file docfx.cs -- --repo-root . --validate-samples --sample-reference-mode package
-dotnet run --file docfx.cs -- --repo-root . --build-api-model --configuration Debug --framework net10.0
+dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root .                                  # fast, no-build (default)
+dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root . --json
+dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root . --json --quiet
+dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root . --validate-samples              # compile C# samples (dotnet)
+dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root . --build-api-model               # reflection-backed API discovery (dotnet)
+dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root . --changed-only
+dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root . --verify-docfx-build            # DocFX build verification (docfx)
+dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root . --json --assessment-queue <temp-path>
+dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root . --json --assessment-queue <temp-path> --search-examples
+dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root . --validate-samples --sample-reference-mode package
+dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root . --build-api-model --configuration Debug --framework net10.0
 ```
 
 Resolve `<temp-path>` outside the repository working tree (for example, `$env:TEMP\docfx-assessment-queue.md` on Windows or `/tmp/docfx-assessment-queue.md` on Unix).
@@ -89,20 +87,20 @@ Project-scoped and UID-scoped authoring arguments: `--uid <uid-or-uid#ordinal>` 
 
 Operation-aware behavioral review arguments: `--operation <validate|audit|repair|repair-csrun>` (default `validate` preserves ordinary deterministic semantics and must never be used as an alternative completion path for `audit`, `repair`, or `repair-csrun`; `audit`, `repair`, and `repair-csrun` activate behavioral review accounting), `--init-behavioral-ledger <path>` (materializes or refreshes a schema-version-1 JSON ledger in temporary/session storage from the authoritative in-scope example inventory with `scopeKind`, `selectedUids`, `sourceSha256`, `claimSha256`, `dependencySha256`, `recipeSha256`, `executionTopology`, `applicableTransports`, `changedPriority`, and—when deterministic source discovery finds related public consumer APIs—`consumerApiCandidates` and `consumerApiCandidatesSha256`, preserving still-current entries), and `--behavioral-ledger <path>` (reconciles the ledger independently against the current in-scope inventory using consistent scope identities, requiring candidate suitability assessment via an adopted consumer API invocation or substantive rationale in `authoritativeEvidence`/`findings` whenever `consumerApiCandidates` exist, without deterministically deciding semantic suitability). When behavioral review is active, `summary` reports `operation`, `selectedUids` (when UID-scoped), `behaviorReviewRequired`, `deterministicGatesPassed`, `examplesInScope`, `examplesReviewed`, `examplesBehaviorVerified`, `examplesSourceReviewedOnly`, `examplesUnreviewed`, `behavioralFindingsRemaining`, `behavioralEvidenceMissing`, and `behavioralEvidenceStale`, and blocks `summary.canClaimCompletion` via `BEHAVIORAL_LEDGER_MISSING`, `BEHAVIORAL_LEDGER_INVALID`, `BEHAVIORAL_LEDGER_SCOPE_MISMATCH`, `BEHAVIORAL_LEDGER_DUPLICATE`, `BEHAVIORAL_LEDGER_ORPHANED`, `BEHAVIORAL_REVIEW_INCOMPLETE`, `BEHAVIORAL_EVIDENCE_MISSING`, `BEHAVIORAL_EVIDENCE_STALE`, `BEHAVIORAL_TRANSPORT_ONLY_REJECTED`, `BEHAVIORAL_EXECUTION_REQUIRED`, `BEHAVIORAL_FINDING_UNRESOLVED`, `BEHAVIORAL_EVIDENCE_UNAVAILABLE`, and `BEHAVIORAL_TRANSPORT_UNVERIFIED` until every applicable obligation is satisfied.
 
-Deterministic consumer API discovery and indirect target usage: for in-scope public non-static, non-enum types, `docfx.cs` resolves the documented type in authoritative C# source, inspects owning, dependency, and reverse-dependent library projects (including companion packages outside DocFX metadata inputs without expanding repair scope) using Roslyn symbol identity, and exposes compact `consumerApiCandidates` (method identity, owning package, source location, relationship scope/kind, indirect-usage eligibility, and concrete evidence) in JSON output, behavioral ledgers, and assessment queues. `EXAMPLE_TARGET_NOT_USED` recognizes reachable, non-unused invocations of verified direct consumer APIs whose implementation constructs, registers, configures, returns, or delegates to the documented type—without requiring artificial lexical type references and without weakening rejection of arbitrary method names, unrelated same-name methods, related-only helpers, metadata-only lookups, unused calls, or prose/comment mentions.
+Deterministic consumer API discovery and indirect target usage: for in-scope public non-static, non-enum types, `docfx` resolves the documented type in authoritative C# source, inspects owning, dependency, and reverse-dependent library projects (including companion packages outside DocFX metadata inputs without expanding repair scope) using Roslyn symbol identity, and exposes compact `consumerApiCandidates` (method identity, owning package, source location, relationship scope/kind, indirect-usage eligibility, and concrete evidence) in JSON output, behavioral ledgers, and assessment queues. `EXAMPLE_TARGET_NOT_USED` recognizes reachable, non-unused invocations of verified direct consumer APIs whose implementation constructs, registers, configures, returns, or delegates to the documented type—without requiring artificial lexical type references and without weakening rejection of arbitrary method names, unrelated same-name methods, related-only helpers, metadata-only lookups, unused calls, or prose/comment mentions.
 
 Multi-TFM discovery reporting: unrestricted `--build-api-model` discovers every evaluated target framework of each documented project (from `obj/project.assets.json`, build outputs, `.csproj`, and `Directory.Build.props`) and isolates `MetadataLoadContext` per target framework with matching runtime and reference packs (`Microsoft.AspNetCore.App.Ref`, `Microsoft.NETCore.App.Ref`, `NETStandard.Library.Ref`, etc.) before consolidating the public API model. `summary` reports `frameworkScope` (`all-target-frameworks`, `explicit-framework`, or `docfx-default-framework`), `requestedFramework`, `discoveredFrameworks`, and `omittedFrameworks`; an explicit `--framework` that omits other evaluated target frameworks adds `unrestricted-multi-tfm` to `remainingGates`, reports `framework-scoped-passed`/`framework-scoped-failed`, and keeps `summary.canClaimCompletion` false.
 
 ```bash
-dotnet run --file docfx.cs -- --repo-root . --dry-run --build-api-model --project-manifest <temp-manifest>
+dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root . --dry-run --build-api-model --project-manifest <temp-manifest>
                                                                             # select one clean project per dest group
-dotnet run --file docfx.cs -- --repo-root . --dry-run --seed 1234 --build-api-model --project-manifest <temp-manifest>
+dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root . --dry-run --seed 1234 --build-api-model --project-manifest <temp-manifest>
                                                                             # reproduce and persist selection
-dotnet run --file docfx.cs -- --repo-root . --project Cuemon.Core            # scoped run (no random selection)
-dotnet run --file docfx.cs -- --repo-root . --dry-run --project Cuemon.Core --project src/Cuemon.Net/Cuemon.Net.csproj --build-api-model --project-manifest <temp-manifest>
-dotnet run --file docfx.cs -- --repo-root . --resume-project-manifest <temp-manifest> --review-report <temp-review> --build-api-model --validate-samples --verify-docfx-build --json
-dotnet run --file docfx.cs -- --repo-root . --build-api-model --project-manifest <temp-manifest>
-dotnet run --file docfx.cs -- --repo-root . --write-overwrite <temp-request>
+dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root . --project Cuemon.Core            # scoped run (no random selection)
+dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root . --dry-run --project Cuemon.Core --project src/Cuemon.Net/Cuemon.Net.csproj --build-api-model --project-manifest <temp-manifest>
+dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root . --resume-project-manifest <temp-manifest> --review-report <temp-review> --build-api-model --validate-samples --verify-docfx-build --json
+dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root . --build-api-model --project-manifest <temp-manifest>
+dnx Codebelt.Agentic.Cli --yes -- docfx --repo-root . --write-overwrite <temp-request>
 ```
 
 The scanner correctly handles block namespaces whose opening brace is on the next line; when it cannot pair a declaration with its brace it warns `API_MODEL_SOURCE_SCANNER_INCOMPLETE`. Project discovery groups projects by their DocFX metadata destination (`metadata[].dest`, default `api`): a group is a sampling unit, and distinct destinations are never collapsed into one ownership-free list. A run is `full`, `scoped` (explicit `--project` hints), or `dry-run` (seeded one-per-group selection). When the API model is `source-scan` and authoring scope is requested, `summary.scopeState` is `provisional` and `BUILD_BACKED_SCOPE_REQUIRED` fires; DocFX YAML or `--build-api-model` make scope `authoritative`. A `dry-run`/`scoped` run never sets `summary.canClaimCompletion`; `*-passed` requires zero diagnostics and all three final gates (`--build-api-model`, `--validate-samples`, `--verify-docfx-build`), otherwise it is `*-failed`. Dirty related paths (staged, unstaged, renamed, deleted, untracked) mark a packet dirty so initial dry-run selection skips it (`DRY_RUN_GROUP_UNSELECTED` when a group has no clean candidate). A resumed manifest reuses only the initial dirty baseline, allowing newly authored files to be verified while continuing to protect pre-existing work; invalid manifests fail closed.
@@ -199,24 +197,24 @@ C# 14 extension-block types are collapsed back to their authored outer static cl
 ## Run-action command reference
 
 
-The run-action generator is the `--generate-run-actions` mode of `docfx.cs`. Every flag after it belongs to that mode:
+The run-action generator is the `--generate-run-actions` mode of `docfx`. Every flag after it belongs to that mode:
 
 ```powershell
-dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --run-action-plan ['--uid=<uid-or-uid#ordinal>' ...] --json
-dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --explain <uid-or-uid#ordinal>
-dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --check-recipes ['--uid=<uid-or-uid#ordinal>' ...] --json
-dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --resolve-dependencies <uid-or-uid#ordinal>
-dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --validate-run-action <uid-or-uid#ordinal>
-dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --apply-run-action <uid-or-uid#ordinal>
-dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . '--uid=<uid-or-uid#ordinal>' ['--uid=<uid-or-uid#ordinal>' ...] --verify Native --engine-path <csrun.ps1> --summary-json
-dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --verify Native --engine-path <csrun.ps1> --summary-json
-dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --verify Docker --engine-path <csrun.ps1> --summary-json
-dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --verify Both --max-parallel 4 --max-docker-parallel 2 --engine-path <csrun.ps1> --summary-json
-dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --verify-changed --engine-path <csrun.ps1> --summary-json
-dotnet run --file scripts/docfx.cs -- --generate-run-actions --repo-root . --verify Native --id <uid-or-uid#ordinal> --engine-path <csrun.ps1> --quiet
+dnx Codebelt.Agentic.Cli --yes -- docfx --generate-run-actions --repo-root . --run-action-plan ['--uid=<uid-or-uid#ordinal>' ...] --json
+dnx Codebelt.Agentic.Cli --yes -- docfx --generate-run-actions --repo-root . --explain <uid-or-uid#ordinal>
+dnx Codebelt.Agentic.Cli --yes -- docfx --generate-run-actions --repo-root . --check-recipes ['--uid=<uid-or-uid#ordinal>' ...] --json
+dnx Codebelt.Agentic.Cli --yes -- docfx --generate-run-actions --repo-root . --resolve-dependencies <uid-or-uid#ordinal>
+dnx Codebelt.Agentic.Cli --yes -- docfx --generate-run-actions --repo-root . --validate-run-action <uid-or-uid#ordinal>
+dnx Codebelt.Agentic.Cli --yes -- docfx --generate-run-actions --repo-root . --apply-run-action <uid-or-uid#ordinal>
+dnx Codebelt.Agentic.Cli --yes -- docfx --generate-run-actions --repo-root . '--uid=<uid-or-uid#ordinal>' ['--uid=<uid-or-uid#ordinal>' ...] --verify Native --engine-path <csrun.ps1> --summary-json
+dnx Codebelt.Agentic.Cli --yes -- docfx --generate-run-actions --repo-root . --verify Native --engine-path <csrun.ps1> --summary-json
+dnx Codebelt.Agentic.Cli --yes -- docfx --generate-run-actions --repo-root . --verify Docker --engine-path <csrun.ps1> --summary-json
+dnx Codebelt.Agentic.Cli --yes -- docfx --generate-run-actions --repo-root . --verify Both --max-parallel 4 --max-docker-parallel 2 --engine-path <csrun.ps1> --summary-json
+dnx Codebelt.Agentic.Cli --yes -- docfx --generate-run-actions --repo-root . --verify-changed --engine-path <csrun.ps1> --summary-json
+dnx Codebelt.Agentic.Cli --yes -- docfx --generate-run-actions --repo-root . --verify Native --id <uid-or-uid#ordinal> --engine-path <csrun.ps1> --quiet
 ```
 
-Generation and verification run dotnet-csrun's `sample-tools` through `dnx Codebelt.Agentic.Cli --yes -- sample-tools`; the first run acquires the package from NuGet. `--agentic-cli <agentic.dll>` runs a locally built tool instead, for maintainers testing an unpublished version.
+Generation and verification invoke dotnet-csrun's `sample-tools` capability directly through the running `Codebelt.Agentic.Cli` assembly. `--agentic-cli <agentic.dll>` overrides that path when maintainers test a separate build.
 
 ### 1. Deterministic classification (`--run-action-plan --json` and `--explain <uid>`)
 
