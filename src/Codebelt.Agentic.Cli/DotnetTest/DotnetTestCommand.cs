@@ -51,7 +51,7 @@ internal static class DotnetTestCommand
         Console.OutputEncoding = new UTF8Encoding(false);
         if (args is [] or ["help" or "--help" or "-h"])
         {
-            Console.Error.WriteLine(usage);
+            await Console.Error.WriteLineAsync(usage);
             return args.Length == 0 ? 2 : 0;
         }
 
@@ -65,7 +65,7 @@ internal static class DotnetTestCommand
         }
         catch (ArgumentException exception)
         {
-            Console.Error.WriteLine($"{exception.Message}\n{usage}");
+            await Console.Error.WriteLineAsync($"{exception.Message}\n{usage}");
             return 2;
         }
 
@@ -104,7 +104,7 @@ internal static class DotnetTestCommand
                     var maxParallel = Number("maxparallel", 4, 1, 8);
                     var output = await TestInspection.InspectAsync(
                         repoRoot, projectPath, expectedWeb, expectedApp, maxParallel, timeout, Items, stop.Token);
-                    Console.Out.WriteLine(output.Report.ToJsonString(jsonOptions));
+                    await Console.Out.WriteLineAsync(output.Report.ToJsonString(jsonOptions));
                     if (output.PostconditionFailed)
                     {
                         reporter.Finish(false, $"inspected {output.Report["projectCount"]} project(s); postcondition blockers found");
@@ -143,7 +143,7 @@ internal static class DotnetTestCommand
                         reporter.Progress,
                         Items,
                         stop.Token);
-                    Console.Out.WriteLine(result.ToJsonString(jsonOptions));
+                    await Console.Out.WriteLineAsync(result.ToJsonString(jsonOptions));
                     reporter.Finish(true, $"resolved {result["packages"]!.AsArray().Count} package(s) (cacheHit={result["cache"]!["hit"]})");
                     return 0;
                 }
@@ -161,10 +161,10 @@ internal static class DotnetTestCommand
 
                     var verified = await MigrationVerification.VerifyAsync(
                         repoRoot, projectPath, expectedWeb, expectedApp, timeout, reporter.Progress, stop.Token);
-                    Console.Out.WriteLine(verified.VerdictText);
+                    await Console.Out.WriteLineAsync(verified.VerdictText);
                     if (options.Has("json"))
                     {
-                        Console.Out.WriteLine(verified.Payload.ToJsonString(jsonOptions));
+                        await Console.Out.WriteLineAsync(verified.Payload.ToJsonString(jsonOptions));
                     }
                     reporter.Finish(!verified.Failed, $"result={verified.Payload["result"]}");
                     return verified.Failed ? 1 : 0;
@@ -174,7 +174,7 @@ internal static class DotnetTestCommand
         catch (UsageException exception)
         {
             reporter?.Finish(false, exception.Message);
-            Console.Error.WriteLine($"{exception.Message}\n{usage}");
+            await Console.Error.WriteLineAsync($"{exception.Message}\n{usage}");
             return 2;
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
@@ -185,7 +185,7 @@ internal static class DotnetTestCommand
         catch (Exception exception)
         {
             reporter?.Finish(false, exception.Message);
-            Console.Error.WriteLine(exception.Message);
+            await Console.Error.WriteLineAsync(exception.Message);
             return 1;
         }
         finally

@@ -17,48 +17,56 @@ using Codebelt.Agentic.Cli.GitVisualCommits;
 using Codebelt.Agentic.Cli.GitWorktreeMerge;
 using Codebelt.Agentic.Cli.WorkflowConventions;
 
-if (Path.GetFileName(typeof(EvalRunnerCli).Assembly.Location) == "eval-runner.dll") return await EvalRunnerCli.RunAsync(args);
+namespace Codebelt.Agentic.Cli;
 
-// agentic <capability> [arguments]: each capability keeps the command line, stdout result, stderr progress and exit codes
-// of the skill script it replaces. Skills run it as: dnx Codebelt.Agentic.Cli --yes -- <capability> ...
-var capabilities = new SortedDictionary<string, Func<string[], Task<int>>>(StringComparer.Ordinal)
+internal static class Program
 {
-    ["check-benchmark-requirements"] = CheckBenchmarkRequirementsCommand.RunAsync,
-    ["collect-release-evidence"] = CollectReleaseEvidenceCommand.RunAsync,
-    ["digest"] = DigestScript.RunAsync,
-    ["dotnet-test"] = DotnetTestCommand.RunAsync,
-    ["git-remote-pr"] = PullRequestApp.RunAsync,
-    ["git-remote-protect"] = ProtectApp.RunAsync,
-    ["nuget-tp"] = arguments => Task.FromResult(PublishingAudit.Run(arguments)),
-    ["nuget-update"] = NuGetUpdateCommand.RunAsync,
-    ["remote-test"] = RemoteTestProgram.RunAsync,
-    ["repair-roslyn-multiproject-artifacts"] = arguments => Task.FromResult(RepairRoslynArtifactsCommand.Run(arguments)),
-    ["resolve-package-versions"] = ResolvePackageVersionsCommand.RunAsync,
-    ["resolve-release-entity"] = ResolveReleaseEntityCommand.RunAsync,
-    ["resolve-release-scope"] = ReleaseScopeApp.RunAsync,
-    ["restore-missing-shared-assets"] = RestoreMissingSharedAssetsCommand.RunAsync,
-    ["skill-evaluations"] = Agentic.Tooling.Evals.SkillEvaluationsCommand.RunAsync,
-    ["sample-tools"] = SampleToolsCommand.RunAsync,
-    ["segregate-assets"] = SegregateAssetsProgram.RunAsync,
-    ["validate-commit"] = ValidateCommitCommand.RunAsync,
-    ["validate-workflows"] = ValidateWorkflowsCommand.RunAsync,
-    ["worktree-state"] = WorktreeState.RunAsync,
-};
+    private static async Task<int> Main(string[] args)
+    {
+        if (Path.GetFileName(typeof(global::Agentic.Evals.EvalRunnerCli).Assembly.Location) == "eval-runner.dll") return await global::Agentic.Evals.EvalRunnerCli.RunAsync(args);
 
-if (args is [var name, ..] && capabilities.TryGetValue(name, out var run))
-{
-    return await run(args[1..]);
+        // agentic <capability> [arguments]: each capability keeps the command line, stdout result, stderr progress and exit codes
+        // of the skill script it replaces. Skills run it as: dnx Codebelt.Agentic.Cli --yes -- <capability> ...
+        var capabilities = new SortedDictionary<string, Func<string[], Task<int>>>(StringComparer.Ordinal)
+        {
+            ["check-benchmark-requirements"] = CheckBenchmarkRequirementsCommand.RunAsync,
+            ["collect-release-evidence"] = CollectReleaseEvidenceCommand.RunAsync,
+            ["digest"] = DigestScript.RunAsync,
+            ["dotnet-test"] = DotnetTestCommand.RunAsync,
+            ["git-remote-pr"] = PullRequestApp.RunAsync,
+            ["git-remote-protect"] = ProtectApp.RunAsync,
+            ["nuget-tp"] = arguments => Task.FromResult(PublishingAudit.Run(arguments)),
+            ["nuget-update"] = NuGetUpdateCommand.RunAsync,
+            ["remote-test"] = RemoteTestProgram.RunAsync,
+            ["repair-roslyn-multiproject-artifacts"] = arguments => Task.FromResult(RepairRoslynArtifactsCommand.Run(arguments)),
+            ["resolve-package-versions"] = ResolvePackageVersionsCommand.RunAsync,
+            ["resolve-release-entity"] = ResolveReleaseEntityCommand.RunAsync,
+            ["resolve-release-scope"] = ReleaseScopeApp.RunAsync,
+            ["restore-missing-shared-assets"] = RestoreMissingSharedAssetsCommand.RunAsync,
+            ["skill-evaluations"] = global::Agentic.Tooling.Evals.SkillEvaluationsCommand.RunAsync,
+            ["sample-tools"] = SampleToolsCommand.RunAsync,
+            ["segregate-assets"] = SegregateAssetsProgram.RunAsync,
+            ["validate-commit"] = ValidateCommitCommand.RunAsync,
+            ["validate-workflows"] = ValidateWorkflowsCommand.RunAsync,
+            ["worktree-state"] = WorktreeState.RunAsync,
+        };
+
+        if (args is [var name, ..] && capabilities.TryGetValue(name, out var run))
+        {
+            return await run(args[1..]);
+        }
+
+        if (args is ["--version"])
+        {
+            await Console.Out.WriteLineAsync(typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion);
+            return 0;
+        }
+
+        await Console.Error.WriteLineAsync($"""
+            usage: agentic <capability> [arguments]
+                   agentic --version
+            capabilities: {string.Join(", ", capabilities.Keys)}
+            """);
+        return args is [] or ["help" or "--help" or "-h"] ? 0 : 2;
+    }
 }
-
-if (args is ["--version"])
-{
-    Console.Out.WriteLine(typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion);
-    return 0;
-}
-
-Console.Error.WriteLine($"""
-    usage: agentic <capability> [arguments]
-           agentic --version
-    capabilities: {string.Join(", ", capabilities.Keys)}
-    """);
-return args is [] or ["help" or "--help" or "-h"] ? 0 : 2;

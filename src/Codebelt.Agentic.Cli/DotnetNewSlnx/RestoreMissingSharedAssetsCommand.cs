@@ -28,7 +28,7 @@ internal static class RestoreMissingSharedAssetsCommand
         Console.OutputEncoding = new UTF8Encoding(false);
         if (args is ["help" or "--help" or "-h"])
         {
-            Console.Error.WriteLine(usage);
+            await Console.Error.WriteLineAsync(usage);
             return 0;
         }
 
@@ -39,7 +39,7 @@ internal static class RestoreMissingSharedAssetsCommand
         }
         catch (ArgumentException exception)
         {
-            Console.Error.WriteLine($"{exception.Message}\n{usage}");
+            await Console.Error.WriteLineAsync($"{exception.Message}\n{usage}");
             return 2;
         }
 
@@ -68,7 +68,7 @@ internal static class RestoreMissingSharedAssetsCommand
             if (!File.Exists(manifestPath))
             {
                 var message = $"Manifest not found at: {manifestPath}";
-                Console.Error.WriteLine(message);
+                await Console.Error.WriteLineAsync(message);
                 reporter.Finish(false, message);
                 return 1;
             }
@@ -97,27 +97,27 @@ internal static class RestoreMissingSharedAssetsCommand
 
             if (missing.Count == 0)
             {
-                Console.Out.WriteLine("✅ All shared assets present — nothing to restore.");
+                await Console.Out.WriteLineAsync("✅ All shared assets present — nothing to restore.");
                 reporter.Finish(true, "all shared assets present");
                 return 0;
             }
 
-            Console.Out.WriteLine($"⚠️  Missing shared assets ({missing.Count}):");
+            await Console.Out.WriteLineAsync($"⚠️  Missing shared assets ({missing.Count}):");
             foreach (var file in missing)
             {
-                Console.Out.WriteLine($"   - {file}");
+                await Console.Out.WriteLineAsync($"   - {file}");
             }
 
             if (dryRun)
             {
-                Console.Out.WriteLine();
-                Console.Out.WriteLine("[DryRun] No files downloaded.");
+                await Console.Out.WriteLineAsync();
+                await Console.Out.WriteLineAsync("[DryRun] No files downloaded.");
                 reporter.Finish(true, $"dry run listed {missing.Count} missing asset(s)");
                 return 0;
             }
 
-            Console.Out.WriteLine();
-            Console.Out.WriteLine($"Restoring from upstream: {repoUrl} (branch: {branch})");
+            await Console.Out.WriteLineAsync();
+            await Console.Out.WriteLineAsync($"Restoring from upstream: {repoUrl} (branch: {branch})");
 
             using var handler = new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All };
             using var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
@@ -186,28 +186,28 @@ internal static class RestoreMissingSharedAssetsCommand
             {
                 if (outcome.Ok)
                 {
-                    Console.Out.WriteLine($"  ↓ {outcome.File} ✓");
+                    await Console.Out.WriteLineAsync($"  ↓ {outcome.File} ✓");
                     restored.Add(outcome.File);
                 }
                 else
                 {
-                    Console.Out.WriteLine($"  ↓ {outcome.File} ✗ ({outcome.Error})");
+                    await Console.Out.WriteLineAsync($"  ↓ {outcome.File} ✗ ({outcome.Error})");
                     failed.Add(outcome.File);
                 }
             }
 
             if (restored.Count > 0)
             {
-                Console.Out.WriteLine();
-                Console.Out.WriteLine($"✅ Restored {restored.Count} file(s).");
+                await Console.Out.WriteLineAsync();
+                await Console.Out.WriteLineAsync($"✅ Restored {restored.Count} file(s).");
             }
 
             if (failed.Count > 0)
             {
-                Console.Out.WriteLine($"❌ Failed to restore {failed.Count} file(s):");
+                await Console.Out.WriteLineAsync($"❌ Failed to restore {failed.Count} file(s):");
                 foreach (var file in failed)
                 {
-                    Console.Out.WriteLine($"   - {file}");
+                    await Console.Out.WriteLineAsync($"   - {file}");
                 }
                 reporter.Finish(false, $"restored {restored.Count}, failed {failed.Count}");
                 return 1;
@@ -219,7 +219,7 @@ internal static class RestoreMissingSharedAssetsCommand
         catch (UsageException exception)
         {
             reporter?.Finish(false, exception.Message);
-            Console.Error.WriteLine($"{exception.Message}\n{usage}");
+            await Console.Error.WriteLineAsync($"{exception.Message}\n{usage}");
             return 2;
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)

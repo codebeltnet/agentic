@@ -10,7 +10,8 @@ namespace Codebelt.Agentic.Cli.DotnetNugetUpdate;
 /// <summary>A literal NuGet version split into its parts. Build metadata is dropped.</summary>
 internal sealed record NuGetVersion(long Major, long Minor, long Patch, long[] Rest, string? Pre, string Raw)
 {
-    private static readonly Regex Literal = new(@"^\d+(\.\d+){0,3}(-[0-9A-Za-z\-.]+)?(\+[0-9A-Za-z\-.]+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+    private static readonly Regex Literal = new(@"^\d+(\.\d+){0,3}(-[0-9A-Za-z\-.]+)?(\+[0-9A-Za-z\-.]+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout);
 
     public bool IsPrerelease => !string.IsNullOrEmpty(Pre);
 
@@ -33,7 +34,7 @@ internal sealed record NuGetVersion(long Major, long Minor, long Patch, long[] R
             (core, pre) = (parts[0], parts[1]);
         }
 
-        var numbers = core.Split('.').Select(part => Regex.Match(part, @"^\d*").Value).Select(digits => digits.Length == 0 ? 0 : long.Parse(digits, CultureInfo.InvariantCulture)).ToList();
+        var numbers = core.Split('.').Select(part => Regex.Match(part, @"^\d*", RegexOptions.None, RegexTimeout).Value).Select(digits => digits.Length == 0 ? 0 : long.Parse(digits, CultureInfo.InvariantCulture)).ToList();
         while (numbers.Count < 3) numbers.Add(0);
         return new NuGetVersion(numbers[0], numbers[1], numbers[2], [.. numbers.Skip(3)], pre, version);
     }
@@ -295,6 +296,8 @@ internal sealed class Declaration
 /// <summary>Finding the files and declarations a repository holds.</summary>
 internal static class Repository
 {
+    private static readonly char[] DirectorySeparators = [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar];
+
     /// <summary>The absolute path of an existing repository folder, without a trailing separator.</summary>
     public static string ResolveRoot(string path)
     {
@@ -317,7 +320,7 @@ internal static class Repository
             AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint,
         };
         return [.. Directory.EnumerateFiles(root, pattern, options)
-            .Where(file => !Path.GetRelativePath(root, file).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[..^1]
+            .Where(file => !Path.GetRelativePath(root, file).Split(DirectorySeparators)[..^1]
                 .Any(segment => segment.Equals("bin", StringComparison.OrdinalIgnoreCase) || segment.Equals("obj", StringComparison.OrdinalIgnoreCase)))
             .Order(StringComparer.InvariantCultureIgnoreCase)];
     }
@@ -344,6 +347,7 @@ internal static class Repository
         }
         catch (XmlException)
         {
+            // Malformed Directory.Packages.props cannot be parsed; fall back to treating central management as enabled because the file exists.
         }
         return true;
     }
@@ -395,6 +399,7 @@ internal sealed record FeedResult(string Id, bool Found, string Source, string? 
 internal sealed class PackageFeeds(int limit, TimeSpan timeout, Action<int, int, int, int>? progress = null)
 {
     public const string DefaultSource = "https://api.nuget.org/v3-flatcontainer";
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
 
     private static readonly HttpClient Http = new(new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All, PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
     {
@@ -416,11 +421,11 @@ internal sealed class PackageFeeds(int limit, TimeSpan timeout, Action<int, int,
         var feeds = new List<Feed>();
         foreach (var entry in entries)
         {
-            var isHttp = Regex.IsMatch(entry, "^https?://", RegexOptions.IgnoreCase);
+            var isHttp = Regex.IsMatch(entry, "^https?://", RegexOptions.IgnoreCase, RegexTimeout);
             var lookup = entry;
             var effective = entry;
             string? error = null;
-            if (isHttp && Regex.IsMatch(entry, @"index\.json\s*$", RegexOptions.IgnoreCase))
+            if (isHttp && Regex.IsMatch(entry, @"index\.json\s*$", RegexOptions.IgnoreCase, RegexTimeout))
             {
                 try
                 {
@@ -511,7 +516,7 @@ internal sealed class PackageFeeds(int limit, TimeSpan timeout, Action<int, int,
     {
         using var document = JsonDocument.Parse(await GetAsync(serviceIndex.Trim(), token));
         var resources = document.RootElement.TryGetProperty("resources", out var list) && list.ValueKind == JsonValueKind.Array ? list.EnumerateArray().ToList() : [];
-        string? Type(JsonElement resource) => resource.TryGetProperty("@type", out var type) && type.ValueKind == JsonValueKind.String ? type.GetString() : null;
+        static string? Type(JsonElement resource) => resource.TryGetProperty("@type", out var type) && type.ValueKind == JsonValueKind.String ? type.GetString() : null;
         var flat = resources.Where(resource => string.Equals(Type(resource), "PackageBaseAddress/3.0.0", StringComparison.OrdinalIgnoreCase)).ToList();
         if (flat.Count == 0) flat = [.. resources.Where(resource => Type(resource)?.StartsWith("PackageBaseAddress", StringComparison.OrdinalIgnoreCase) == true)];
         if (flat.Count == 0) throw new InvalidDataException($"Service index '{serviceIndex.Trim()}' does not expose a PackageBaseAddress resource.");
@@ -538,13 +543,13 @@ internal sealed class PackageFeeds(int limit, TimeSpan timeout, Action<int, int,
 
     private async Task<string> GetAsync(string url, CancellationToken token)
     {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
-        limit.CancelAfter(timeout);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeoutCts.CancelAfter(timeout);
         try
         {
-            using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseContentRead, limit.Token);
+            using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseContentRead, timeoutCts.Token);
             response.EnsureSuccessStatusCode();
-            return await response.Content.ReadAsStringAsync(limit.Token);
+            return await response.Content.ReadAsStringAsync(timeoutCts.Token);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {

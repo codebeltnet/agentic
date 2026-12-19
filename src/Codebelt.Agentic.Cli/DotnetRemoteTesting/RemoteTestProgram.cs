@@ -30,16 +30,22 @@ internal static class RemoteTestProgram
     internal const string ToolName = "dotnet-remote-testing";
     internal const string SdkRepository = "mcr.microsoft.com/dotnet/sdk";
     internal const string SdkRepositoryPath = "dotnet/sdk";
+#pragma warning disable S1075 // Canonical Microsoft .NET release metadata index; overridable/cacheable via --offline.
     internal const string ReleasesIndexUrl =
         "https://raw.githubusercontent.com/dotnet/core/refs/heads/main/release-notes/releases-index.json";
+#pragma warning restore S1075
 
     // Microsoft's SDK images carry exactly one runtime, so a repository that multi-targets several .NET
     // majors cannot execute its lower target frameworks there — it builds, then fails for want of a
     // runtime. The Codebelt test runner ships several SDKs in one image (tags such as "8-9-10-11"), so
     // one container covers every target framework in a single run.
     internal const string MultiSdkRepository = "codebeltnet/ubuntu-testrunner";
+#pragma warning disable S1075 // Canonical Docker Hub tag listing endpoint for the Codebelt multi-SDK test runner.
     internal const string MultiSdkTagsUrl =
         "https://hub.docker.com/v2/repositories/codebeltnet/ubuntu-testrunner/tags?page_size=100";
+#pragma warning restore S1075
+
+    internal static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
 
     internal static readonly JsonSerializerOptions JsonOut = new()
     {
@@ -57,7 +63,7 @@ internal static class RemoteTestProgram
         }
         catch (OptionException ex)
         {
-            Console.Error.WriteLine($"{ToolName}: {ex.Message}");
+            await Console.Error.WriteLineAsync($"{ToolName}: {ex.Message}");
             Options.PrintUsage(Console.Error);
             return (int)ExitCode.InvalidArguments;
         }
@@ -80,7 +86,7 @@ internal static class RemoteTestProgram
         }
         catch (OptionException ex)
         {
-            Console.Error.WriteLine($"{ToolName}: {ex.Message}");
+            await Console.Error.WriteLineAsync($"{ToolName}: {ex.Message}");
             return (int)ExitCode.InvalidArguments;
         }
 
@@ -171,6 +177,7 @@ internal enum ExitCode
 
 internal enum Command { None, List, Plan, Run, SelfTest }
 
+[System.Diagnostics.CodeAnalysis.SuppressMessage("SonarAnalyzer.CSharp", "S3871:Exception types should be \"public\"", Justification = "Internal CLI option-parsing exception handled within the executable assembly; not part of a public API.")]
 internal sealed class OptionException(string message) : Exception(message);
 
 internal sealed class Options
@@ -297,11 +304,17 @@ internal sealed class Options
     {
         try
         {
+            string? projectPath = null;
+            if (Project is not null)
+            {
+                projectPath = Path.IsPathRooted(Project) ? Project : Path.Combine(RepoRoot, Project);
+            }
+
             return arguments.ProgressTarget(
                 new ProgressGuardPath("--config-path", ConfigPath),
                 new ProgressGuardPath("--releases-index-file", ReleasesIndexFile),
                 new ProgressGuardPath("--multi-sdk-tags-file", MultiSdkTagsFile),
-                new ProgressGuardPath("--project", Project is null ? null : Path.IsPathRooted(Project) ? Project : Path.Combine(RepoRoot, Project)),
+                new ProgressGuardPath("--project", projectPath),
                 new ProgressGuardPath("the runner cache directory", CacheDirectory, ProgressGuard.Tree),
                 new ProgressGuardPath("--repo-root", RepoRoot, ProgressGuard.ExistingFiles));
         }
@@ -399,7 +412,7 @@ internal sealed record EnvironmentDefinition
 
     // A configured environment is deliberate repository intent, so its dockerImage is exempt from the
     // Microsoft-only image restriction that governs auto-generated environments.
-    public bool IsConfigured => true;
+    public bool IsConfigured { get; } = true;
 }
 
 internal sealed record ConfigDiagnostic(string Code, string Message, string? EnvironmentName = null);
@@ -414,12 +427,12 @@ internal sealed record TestEnvironmentsConfig
     public bool VersionSupported => Version == "1";
 
     // Docker environments that are structurally valid enough to use.
-    public IReadOnlyList<EnvironmentDefinition> SupportedDockerEnvironments =>
+    public IReadOnlyList<EnvironmentDefinition> GetSupportedDockerEnvironments() =>
         [.. Environments.Where(e => e.Type == EnvironmentType.Docker
             && !string.IsNullOrWhiteSpace(e.Name)
             && (!string.IsNullOrWhiteSpace(e.DockerImage) ^ !string.IsNullOrWhiteSpace(e.DockerFile)))];
 
-    public IReadOnlyList<EnvironmentDefinition> UnsupportedEnvironments =>
+    public IReadOnlyList<EnvironmentDefinition> GetUnsupportedEnvironments() =>
         [.. Environments.Where(e => e.Type is EnvironmentType.Wsl or EnvironmentType.Ssh or EnvironmentType.Unknown)];
 }
 
@@ -606,10 +619,10 @@ internal sealed record ReleaseMetadata
     public string Source { get; init; } = "";
     public bool IsStale { get; init; }
 
-    public IReadOnlyList<ReleaseChannel> SupportedStableChannels =>
+    public IReadOnlyList<ReleaseChannel> GetSupportedStableChannels() =>
         [.. Channels.Where(c => c.IsSupportedStable).OrderByDescending(c => c.MajorVersion)];
 
-    public IReadOnlyList<ReleaseChannel> PreviewChannels =>
+    public IReadOnlyList<ReleaseChannel> GetPreviewChannels() =>
         [.. Channels.Where(c => c.IsPreview && !c.IsEol).OrderByDescending(c => c.MajorVersion)];
 }
 
@@ -660,7 +673,8 @@ internal sealed record SdkVersion(int Major, int Minor, int Feature, string? Pre
 {
     private static readonly Regex Pattern = new(
         @"^(?<major>\d+)\.(?<minor>\d+)\.(?<feature>\d+)(?:-(?<pre>[a-zA-Z]+)\.(?<pren>\d+))?",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        RemoteTestProgram.RegexTimeout);
 
     public bool IsPrerelease => PreLabel is not null;
 
@@ -740,7 +754,7 @@ internal static class MultiSdkTagReader
     // current patch of each major, and it is the form the publisher documents for consumers. Single
     // majors ("10"), channel forms ("10.0"), and fully pinned combinations are deliberately ignored
     // here — single majors are already covered by Microsoft's images.
-    private static readonly Regex CombinedMajorTag = new(@"^\d+(?:-\d+)+$", RegexOptions.Compiled);
+    private static readonly Regex CombinedMajorTag = new(@"^\d+(?:-\d+)+$", RegexOptions.Compiled, RemoteTestProgram.RegexTimeout);
 
     public static IReadOnlyList<MultiSdkRunner> Parse(string json)
     {
@@ -947,7 +961,7 @@ internal static class GeneratedEnvironments
     {
         var result = new List<ResolvedEnvironment>();
 
-        foreach (var c in metadata.SupportedStableChannels)
+        foreach (var c in metadata.GetSupportedStableChannels())
         {
             var sdk = SdkVersion.TryParse(c.LatestSdk);
             var suffix = c.IsLts ? "lts" : "sts";
@@ -962,7 +976,7 @@ internal static class GeneratedEnvironments
             });
         }
 
-        foreach (var c in metadata.PreviewChannels)
+        foreach (var c in metadata.GetPreviewChannels())
         {
             var sdk = SdkVersion.TryParse(c.LatestSdk);
             result.Add(new ResolvedEnvironment
@@ -1028,7 +1042,7 @@ internal static class EnvironmentResolver
         string? requestedName,
         TargetFrameworkInfo? repoTargets = null)
     {
-        var configured = config?.SupportedDockerEnvironments ?? [];
+        var configured = config?.GetSupportedDockerEnvironments() ?? [];
 
         if (!string.IsNullOrWhiteSpace(requestedName))
         {
@@ -1041,7 +1055,7 @@ internal static class EnvironmentResolver
 
             // A configured but unsupported environment was named explicitly: report it as unsupported
             // rather than pretending it does not exist.
-            var unsupported = config?.UnsupportedEnvironments.FirstOrDefault(e =>
+            var unsupported = config?.GetUnsupportedEnvironments().FirstOrDefault(e =>
                 string.Equals(e.Name, requestedName, StringComparison.OrdinalIgnoreCase));
             if (unsupported is not null)
             {
@@ -1141,7 +1155,7 @@ internal static class EnvironmentResolver
             return null;
         }
 
-        var majors = repoTargets.NetCoreMajors;
+        var majors = repoTargets.GetNetCoreMajors();
         if (majors.Count == 0)
         {
             return null;
@@ -1203,7 +1217,7 @@ internal sealed record TargetFrameworkInfo
     public string? GlobalJsonSdkVersion { get; init; }
     public string? GlobalJsonRollForward { get; init; }
 
-    public IReadOnlyList<int> NetCoreMajors =>
+    public IReadOnlyList<int> GetNetCoreMajors() =>
         [.. TargetFrameworks.Select(TargetFrameworkInspector.NetMajor).Where(m => m > 0).Distinct().OrderBy(m => m)];
 
     public bool HasNetFramework => TargetFrameworks.Any(t =>
@@ -1217,13 +1231,14 @@ internal static class TargetFrameworkInspector
 {
     private static readonly Regex TfmRegex = new(
         @"<TargetFrameworks?>(?<v>[^<]+)</TargetFrameworks?>",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        RegexOptions.Compiled | RegexOptions.IgnoreCase,
+        RemoteTestProgram.RegexTimeout);
 
     // netX.0 / netcoreappX.0 → X; netstandard/net4x → 0 (not a modern runnable major).
     public static int NetMajor(string tfm)
     {
         tfm = tfm.Trim();
-        var m = Regex.Match(tfm, @"^net(?:coreapp)?(?<maj>\d+)\.\d+", RegexOptions.IgnoreCase);
+        var m = Regex.Match(tfm, @"^net(?:coreapp)?(?<maj>\d+)\.\d+", RegexOptions.IgnoreCase, RemoteTestProgram.RegexTimeout);
         return m.Success ? int.Parse(m.Groups["maj"].Value, CultureInfo.InvariantCulture) : 0;
     }
 
@@ -1330,7 +1345,7 @@ internal static class TargetFrameworkInspector
         // every target framework must be present, because presence is what allows the tests to run.
         if (supportedMajors is { Count: > 0 })
         {
-            var missing = tfms.NetCoreMajors.Where(m => !supportedMajors.Contains(m)).ToList();
+            var missing = tfms.GetNetCoreMajors().Where(m => !supportedMajors.Contains(m)).ToList();
             return missing.Count == 0
                 ? new SdkCompatibility(true, null)
                 : new SdkCompatibility(false,
@@ -1342,7 +1357,7 @@ internal static class TargetFrameworkInspector
             return new SdkCompatibility(false, "The environment SDK version could not be determined.");
         }
 
-        foreach (var major in tfms.NetCoreMajors)
+        foreach (var major in tfms.GetNetCoreMajors())
         {
             if (major > channelSdk.Major)
             {
@@ -1354,7 +1369,7 @@ internal static class TargetFrameworkInspector
         // A single-SDK image ships exactly one runtime. Lower target frameworks compile there but have
         // no runtime to execute on, so a multi-targeted repository needs a multi-SDK runner instead of
         // a silently doomed run.
-        var unrunnable = tfms.NetCoreMajors.Where(m => m != channelSdk.Major).ToList();
+        var unrunnable = tfms.GetNetCoreMajors().Where(m => m != channelSdk.Major).ToList();
         if (unrunnable.Count > 0)
         {
             return new SdkCompatibility(false,
@@ -1490,34 +1505,38 @@ internal static class ContainerPlanner
 
         var sb = new StringBuilder();
         sb.Append("set -o pipefail\n");
-        sb.Append($"export NUGET_PACKAGES={Shell.Quote(NuGetPackagesPath(o.NuGetDir))}\n");
+        sb.Append(CultureInfo.InvariantCulture, $"export NUGET_PACKAGES={Shell.Quote(NuGetPackagesPath(o.NuGetDir))}\n");
         sb.Append("export DOTNET_CLI_TELEMETRY_OPTOUT=1\n");
         sb.Append("export DOTNET_NOLOGO=1\n");
         sb.Append("export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1\n");
         // Keep files created by a container user writable by the host and by a later run using a
         // different container UID. The host-side reconciliation below cannot chmod foreign-owned files.
         sb.Append("umask 000\n");
-        sb.Append($"cd {Shell.Quote(o.WorkDir)} || {{ echo '{PhaseMarkerPrefix}staging:1##'; exit 8; }}\n");
+        sb.Append(CultureInfo.InvariantCulture, $"cd {Shell.Quote(o.WorkDir)} || {{ echo '{PhaseMarkerPrefix}staging:1##'; exit 8; }}\n");
         sb.Append("run_phase() { name=\"$1\"; shift; \"$@\"; code=$?; echo \"" + PhaseMarkerPrefix + "${name}:${code}##\"; return $code; }\n");
         var restoreFramework = string.IsNullOrWhiteSpace(o.Framework) ? "" : $" -p:TargetFramework={Shell.Quote(o.Framework)}";
-        sb.Append($"run_phase restore dotnet restore{target}{restoreFramework} || exit 9\n");
-        sb.Append($"run_phase build dotnet build{target}{cfg}{fw} --no-restore || exit 10\n");
+        sb.Append(CultureInfo.InvariantCulture, $"run_phase restore dotnet restore{target}{restoreFramework} || exit 9\n");
+        sb.Append(CultureInfo.InvariantCulture, $"run_phase build dotnet build{target}{cfg}{fw} --no-restore || exit 10\n");
         if (o.MicrosoftTestingPlatform)
         {
-            var testTarget = string.IsNullOrWhiteSpace(o.Target) ? ""
-                : $" {(o.Target.EndsWith("proj", StringComparison.OrdinalIgnoreCase) ? "--project" : "--solution")} {Shell.Quote(o.Target)}";
+            var testTarget = "";
+            if (!string.IsNullOrWhiteSpace(o.Target))
+            {
+                var targetFlag = o.Target.EndsWith("proj", StringComparison.OrdinalIgnoreCase) ? "--project" : "--solution";
+                testTarget = $" {targetFlag} {Shell.Quote(o.Target)}";
+            }
             var command = $"dotnet test{testTarget}{cfg}{fw} --no-build";
             // Extension switches belong to the test applications. Ask the built modules which ones
             // they support instead of installing packages or guessing from an xUnit version number.
             sb.Append("run_tests() {\n");
-            sb.Append($"  help=$({command} --help 2>&1) || {{ printf '%s\\n' \"$help\"; return 1; }}\n");
+            sb.Append(CultureInfo.InvariantCulture, $"  help=$({command} --help 2>&1) || {{ printf '%s\\n' \"$help\"; return 1; }}\n");
             sb.Append("  supports() { grep -Eq -- \"(^|[[:space:]])$1([[:space:]<]|$)\" <<< \"$help\"; }\n");
             sb.Append("  args=()\n");
             sb.Append("  if supports --report-trx; then args+=(--report-trx); elif supports --report-xunit-trx; then args+=(--report-xunit-trx); else printf '%s\\n' \"$help\" 'No supported MTP TRX reporter. Reference an MTP TRX extension or use the xUnit reporter.'; return 1; fi\n");
             if (!string.IsNullOrWhiteSpace(o.Filter))
             {
                 sb.Append("  supports --filter || { echo 'The selected MTP modules do not support --filter (xUnit v3 requires package 4.0+).'; return 1; }\n");
-                sb.Append($"  args+=(--filter {Shell.Quote(o.Filter)})\n");
+                sb.Append(CultureInfo.InvariantCulture, $"  args+=(--filter {Shell.Quote(o.Filter)})\n");
             }
 
             if (o.Coverage)
@@ -1525,12 +1544,12 @@ internal static class ContainerPlanner
                 sb.Append("  if supports --coverlet; then args+=(--coverlet --coverlet-output-format cobertura); elif supports --coverage; then args+=(--coverage --coverage-output-format cobertura); else echo 'No supported MTP coverage extension is installed.'; return 1; fi\n");
             }
 
-            sb.Append($"  {command} --results-directory {Shell.Quote(o.ResultsDir)} \"${{args[@]}}\"\n");
+            sb.Append(CultureInfo.InvariantCulture, $"  {command} --results-directory {Shell.Quote(o.ResultsDir)} \"${{args[@]}}\"\n");
             sb.Append("}\nrun_phase test run_tests\n");
         }
         else
         {
-            sb.Append($"run_phase test dotnet test{target}{cfg}{fw} --no-build{filter}{coverage} --results-directory {Shell.Quote(o.ResultsDir)} --logger trx\n");
+            sb.Append(CultureInfo.InvariantCulture, $"run_phase test dotnet test{target}{cfg}{fw} --no-build{filter}{coverage} --results-directory {Shell.Quote(o.ResultsDir)} --logger trx\n");
         }
         sb.Append("exit $?\n");
         return sb.ToString();
@@ -1763,7 +1782,9 @@ internal static class AssemblyNameIndex
 
 internal static class TrxParser
 {
+#pragma warning disable S5332 // Standard Microsoft TRX XML namespace URI; not a network endpoint.
     private static readonly XNamespace Ns = "http://microsoft.com/schemas/VisualStudio/TeamTest/2010";
+#pragma warning restore S5332
 
     public static TestRunResult ParseFile(string path, IReadOnlyDictionary<string, string>? assemblyNames = null) =>
         Parse(File.ReadAllText(path), assemblyNames);
@@ -1939,8 +1960,8 @@ internal static class TrxParser
         var segments = storage.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
         for (var i = segments.Length - 2; i >= 0; i--)
         {
-            if (Regex.IsMatch(segments[i], @"^net(standard|coreapp|framework)?\d+(\.\d+)*(-[a-z0-9.]+)?$", RegexOptions.IgnoreCase)
-                || Regex.IsMatch(segments[i], @"^net\d{2,3}$", RegexOptions.IgnoreCase))
+            if (Regex.IsMatch(segments[i], @"^net(standard|coreapp|framework)?\d+(\.\d+)*(-[a-z0-9.]+)?$", RegexOptions.IgnoreCase, RemoteTestProgram.RegexTimeout)
+                || Regex.IsMatch(segments[i], @"^net\d{2,3}$", RegexOptions.IgnoreCase, RemoteTestProgram.RegexTimeout))
             {
                 return segments[i];
             }
@@ -2112,7 +2133,8 @@ internal static class FailureClassifier
 
     private static readonly Regex MarkerPattern = new(
         Regex.Escape(ContainerPlanner.PhaseMarkerPrefix) + @"(?<name>[a-zA-Z]+):(?<code>-?\d+)##",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled,
+        RemoteTestProgram.RegexTimeout);
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -2918,7 +2940,7 @@ internal static class Commands
             : null;
 
         var nameInConfig = options.EnvironmentName is not null && config is not null &&
-            (config.SupportedDockerEnvironments.Any(Match) || config.UnsupportedEnvironments.Any(Match));
+            (config.GetSupportedDockerEnvironments().Any(Match) || config.GetUnsupportedEnvironments().Any(Match));
         bool Match(EnvironmentDefinition e) =>
             string.Equals(e.Name, options.EnvironmentName, StringComparison.OrdinalIgnoreCase);
 
@@ -2951,11 +2973,11 @@ internal static class Commands
 
             // Only a genuinely multi-targeted repository needs the multi-SDK runner feed; do not spend a
             // network call to answer a question a single target framework already answers.
-            if (repoTargets.NetCoreMajors.Count > 1)
+            if (repoTargets.GetNetCoreMajors().Count > 1)
             {
                 var multi = await MultiSdkRunnerStore.LoadAsync(options, ct);
                 multiSdkError = multi.Error;
-                var runner = MultiSdkTagReader.Select(multi.Runners, repoTargets.NetCoreMajors);
+                var runner = MultiSdkTagReader.Select(multi.Runners, repoTargets.GetNetCoreMajors());
                 if (runner is not null)
                 {
                     generated = [.. generated, GeneratedEnvironments.FromMultiSdkRunner(runner)];
@@ -2997,8 +3019,8 @@ internal static class Commands
 
         if (config?.SourcePath is not null)
         {
-            environments = [.. config.SupportedDockerEnvironments.Select(GeneratedEnvironments.FromConfigured)];
-            unsupported = config.UnsupportedEnvironments;
+            environments = [.. config.GetSupportedDockerEnvironments().Select(GeneratedEnvironments.FromConfigured)];
+            unsupported = config.GetUnsupportedEnvironments();
         }
         else
         {
@@ -3010,7 +3032,7 @@ internal static class Commands
             // A multi-targeted repository cannot execute its lower target frameworks on a single-SDK
             // image, so offer the runner that can — listing only what cannot work would be misleading.
             var repoMajors = NarrowToRequestedFramework(
-                TargetFrameworkInspector.Inspect(options.RepoRoot, options.Project), options.Framework).NetCoreMajors;
+                TargetFrameworkInspector.Inspect(options.RepoRoot, options.Project), options.Framework).GetNetCoreMajors();
             if (repoMajors.Count > 1)
             {
                 var multi = await MultiSdkRunnerStore.LoadAsync(options, ct);
@@ -3136,7 +3158,7 @@ internal static class Commands
         {
             // The tag came from the publisher's own tag feed, so it exists by construction. Its digest is
             // resolved at pull time in `run`; there is no Microsoft registry probe to make here.
-            requestedTag = env.DockerImage?.Split(':').Last();
+            requestedTag = env.DockerImage?.Split(':')[^1];
             imageNote = $"Multi-SDK runner providing .NET {string.Join(", ", env.SupportedMajors)}; "
                 + "the whole target-framework matrix runs in one container.";
         }
@@ -3172,7 +3194,7 @@ internal static class Commands
         var compatibilityBlocking = SdkCompatibilityPolicy.IsBlocking(env.Origin, compatibility.Compatible);
         // Configured environments trust their image SDK (validated at run time); do not present or fail
         // them as incompatible just because the SDK could not be determined statically.
-        var displayCompatible = env.Origin == EnvironmentOrigin.Generated ? compatibility.Compatible : true;
+        var displayCompatible = env.Origin != EnvironmentOrigin.Generated || compatibility.Compatible;
         var displayReason = env.Origin == EnvironmentOrigin.Generated
             ? compatibility.Reason
             : "Configured environment; the image SDK is trusted as provided and validated at run time.";
@@ -3335,7 +3357,7 @@ internal static class Commands
         string? RequestedTag = null,
         string? Sdk = null,
         FailureKind Kind = FailureKind.None,
-        string? Error = null,
+        string? ErrorMessage = null,
         string? PreparedReference = null,
         string? ProvisionNote = null);
 
@@ -3384,9 +3406,9 @@ internal static class Commands
 
             reporter.Progress($"resolving container image for {env.Name}");
             var image = await ResolveImageForRunAsync(options, env, channelSdk, ct);
-            if (image.Error is not null)
+            if (image.ErrorMessage is not null)
             {
-                return Error(options, image.Kind, image.Error);
+                return Error(options, image.Kind, image.ErrorMessage);
             }
 
             // The image runs the build, not just the tests, so it must carry what the build shells out to.
@@ -3428,7 +3450,7 @@ internal static class Commands
                     Directory.Move(nugetCache, quarantine);
                     Directory.CreateDirectory(nugetCache);
                     SourceStager.MakeWritableForContainer(nugetCache);
-                    Console.Error.WriteLine(
+                    await Console.Error.WriteLineAsync(
                         $"NuGet cache entries could not be made writable because they are owned by another UID; "
                         + $"the old cache was preserved at '{quarantine}' and a fresh cache will be used.");
                 }
@@ -3496,7 +3518,7 @@ internal static class Commands
             var dockerfilePath = Path.IsPathRooted(env.DockerFile) ? env.DockerFile : Path.Combine(options.RepoRoot, env.DockerFile);
             if (!File.Exists(dockerfilePath))
             {
-                return new RunImage(Kind: FailureKind.ImageResolution, Error: $"Configured dockerFile not found: {env.DockerFile}");
+                return new RunImage(Kind: FailureKind.ImageResolution, ErrorMessage: $"Configured dockerFile not found: {env.DockerFile}");
             }
 
             var localTag = $"dotnet-remote-testing/{SanitizeTag(env.Name)}:local";
@@ -3504,7 +3526,7 @@ internal static class Commands
             var build = await DockerClient.BuildAsync(dockerfilePath, context, localTag, ct);
             if (build.ExitCode != 0)
             {
-                return new RunImage(Kind: FailureKind.ImageResolution, Error: $"docker build of '{env.DockerFile}' failed: {LastLine(build.StdErr)}");
+                return new RunImage(Kind: FailureKind.ImageResolution, ErrorMessage: $"docker build of '{env.DockerFile}' failed: {LastLine(build.StdErr)}");
             }
 
             var id = await DockerClient.ResolveImageIdAsync(localTag, ct);
@@ -3539,7 +3561,7 @@ internal static class Commands
         var pull = await DockerClient.PullAsync(reference, ct);
         if (pull.ExitCode != 0)
         {
-            return new RunImage(Kind: FailureKind.ImageResolution, Error: $"Could not pull image '{reference}': {LastLine(pull.StdErr)}");
+            return new RunImage(Kind: FailureKind.ImageResolution, ErrorMessage: $"Could not pull image '{reference}': {LastLine(pull.StdErr)}");
         }
 
         var digest = await DockerClient.ResolveDigestAsync(reference, ct) ?? await DockerClient.ResolveImageIdAsync(reference, ct);
@@ -3914,14 +3936,14 @@ internal static class SelfTest
         { "version": "1", "environments": [ { "name": "dotnet-10", "type": "docker", "dockerImage": "mcr.microsoft.com/dotnet/sdk:10.0" } ] }
         """, "testenvironments.json");
         Check("version 1 supported", valid.VersionSupported);
-        Check("single docker env recognized", valid.SupportedDockerEnvironments.Count == 1);
-        Check("dockerImage captured", valid.SupportedDockerEnvironments[0].DockerImage == "mcr.microsoft.com/dotnet/sdk:10.0");
+        Check("single docker env recognized", valid.GetSupportedDockerEnvironments().Count == 1);
+        Check("dockerImage captured", valid.GetSupportedDockerEnvironments()[0].DockerImage == "mcr.microsoft.com/dotnet/sdk:10.0");
         Check("no diagnostics for valid config", valid.Diagnostics.Count == 0);
 
         var localRoot = TestEnvironmentsConfigReader.Parse("""
         { "version": "1", "environments": [ { "name": "d", "type": "docker", "dockerFile": "Dockerfile.test", "localRoot": "src" } ] }
         """);
-        Check("dockerFile captured", localRoot.SupportedDockerEnvironments.Count == 1 && localRoot.SupportedDockerEnvironments[0].DockerFile == "Dockerfile.test");
+        Check("dockerFile captured", localRoot.GetSupportedDockerEnvironments().Count == 1 && localRoot.GetSupportedDockerEnvironments()[0].DockerFile == "Dockerfile.test");
         Check("localRoot honored", localRoot.Environments[0].LocalRoot == "src");
 
         var badVersion = TestEnvironmentsConfigReader.Parse("""{ "version": "2", "environments": [] }""");
@@ -3931,7 +3953,7 @@ internal static class SelfTest
         { "version": "1", "environments": [ { "name": "x", "type": "docker", "dockerImage": "a", "dockerFile": "b" } ] }
         """);
         Check("dockerImage+dockerFile conflict flagged", conflicting.Diagnostics.Any(d => d.Code == "CONFLICTING_DOCKER_SOURCE"));
-        Check("conflicting docker env is not usable", conflicting.SupportedDockerEnvironments.Count == 0);
+        Check("conflicting docker env is not usable", conflicting.GetSupportedDockerEnvironments().Count == 0);
 
         var missing = TestEnvironmentsConfigReader.Parse("""
         { "version": "1", "environments": [ { "name": "x", "type": "docker" } ] }
@@ -3950,16 +3972,16 @@ internal static class SelfTest
         var metadata = new ReleaseMetadata { Channels = channels };
 
         Check("all channels parsed", channels.Count == 6);
-        Check("eol excluded from stable", metadata.SupportedStableChannels.All(c => !c.IsEol));
-        Check("preview excluded from stable", metadata.SupportedStableChannels.All(c => !c.IsPreview));
-        Check("stable channels are 10, 9, 8", metadata.SupportedStableChannels.Select(c => c.MajorVersion).SequenceEqual([10, 9, 8]));
-        Check("preview channel is 11", metadata.PreviewChannels.Count == 1 && metadata.PreviewChannels[0].MajorVersion == 11);
+        Check("eol excluded from stable", metadata.GetSupportedStableChannels().All(c => !c.IsEol));
+        Check("preview excluded from stable", metadata.GetSupportedStableChannels().All(c => !c.IsPreview));
+        Check("stable channels are 10, 9, 8", metadata.GetSupportedStableChannels().Select(c => c.MajorVersion).SequenceEqual([10, 9, 8]));
+        Check("preview channel is 11", metadata.GetPreviewChannels().Count == 1 && metadata.GetPreviewChannels()[0].MajorVersion == 11);
         Check("release-type drives lts/sts, not parity", channels.First(c => c.ChannelVersion == "9.0").IsSts && channels.First(c => c.ChannelVersion == "8.0").IsLts);
 
         var generated = GeneratedEnvironments.FromMetadata(metadata);
         Check("generated names derived from metadata", generated.Select(e => e.Name).SequenceEqual(
             ["dotnet-10-lts", "dotnet-9-sts", "dotnet-8-lts", "dotnet-11-preview"]));
-        Check("generated images use mcr sdk repo", generated.All(e => e.DockerImage!.StartsWith("mcr.microsoft.com/dotnet/sdk:")));
+        Check("generated images use mcr sdk repo", generated.All(e => e.DockerImage!.StartsWith("mcr.microsoft.com/dotnet/sdk:", StringComparison.Ordinal)));
         Check("preview env labeled Preview", generated.First(e => e.Name == "dotnet-11-preview").ReleaseType == "Preview");
 
         var cacheRoot = Path.Combine(Path.GetTempPath(), "dotnet-remote-testing-self-test-" + Guid.NewGuid().ToString("N"));
@@ -3986,8 +4008,10 @@ internal static class SelfTest
         finally
         {
             try { Directory.Delete(cacheRoot, recursive: true); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Best-effort cleanup of the temporary self-test cache directory; leaving it in OS temp does not affect test results.
+            }
         }
     }
 
@@ -4102,7 +4126,7 @@ internal static class SelfTest
         Check("channel major parsed from channel version",
             generated.First(e => e.Name == "dotnet-10-lts").ChannelMajor == 10);
         Check("configured environment has no channel major",
-            GeneratedEnvironments.FromConfigured(config.SupportedDockerEnvironments[0]).ChannelMajor == 0);
+            GeneratedEnvironments.FromConfigured(config.GetSupportedDockerEnvironments()[0]).ChannelMajor == 0);
     }
 
     private const string SampleMultiSdkTags = """
@@ -4188,8 +4212,8 @@ internal static class SelfTest
 
         Check("wsl flagged unsupported", config.Diagnostics.Any(d => d.Code == "UNSUPPORTED_TYPE" && d.EnvironmentName == "wsl-env"));
         Check("ssh flagged unsupported", config.Diagnostics.Any(d => d.Code == "UNSUPPORTED_TYPE" && d.EnvironmentName == "ssh-env"));
-        Check("unsupported envs excluded from docker set", config.SupportedDockerEnvironments.Count == 0);
-        Check("unsupported envs still enumerated for reporting", config.UnsupportedEnvironments.Count == 2);
+        Check("unsupported envs excluded from docker set", config.GetSupportedDockerEnvironments().Count == 0);
+        Check("unsupported envs still enumerated for reporting", config.GetUnsupportedEnvironments().Count == 2);
 
         var namedUnsupported = EnvironmentResolver.Resolve(config, [], "wsl-env");
         Check("naming an unsupported env reports Unsupported, not NotFound", namedUnsupported.Status == ResolutionStatus.Unsupported);
@@ -4576,7 +4600,7 @@ internal static class SelfTest
 
         var name1 = ContainerPlanner.ContainerName("run-01");
         var name2 = ContainerPlanner.ContainerName("run-02");
-        Check("container name is derivable and unique per run id", name1 != name2 && name1.StartsWith("dotnet-remote-testing-"));
+        Check("container name is derivable and unique per run id", name1 != name2 && name1.StartsWith("dotnet-remote-testing-", StringComparison.Ordinal));
 
         var outcome = FailureClassifier.Classify(new Dictionary<string, int>(), -1, cancelled: true, TestRunResult.Empty);
         Check("cancelled run classified as Cancelled", outcome.Kind == FailureKind.Cancelled);
