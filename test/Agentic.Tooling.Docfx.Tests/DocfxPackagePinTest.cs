@@ -12,12 +12,17 @@ public sealed partial class DocfxPackagePinTest(ITestOutputHelper output) : Test
     [Fact]
     public void PackageVersions_ShouldMatchTheFileBasedAppPins()
     {
-        var pins = File.ReadLines(Path.Combine(RepositoryPaths.DocfxScripts, "docfx.cs"))
+        var directives = File.ReadAllLines(Path.Combine(RepositoryPaths.DocfxScripts, "docfx.cs"));
+        var pins = directives
             .Select(line => PackageDirective().Match(line))
             .Where(match => match.Success)
             .ToDictionary(match => match.Groups["id"].Value, match => match.Groups["version"].Value, StringComparer.OrdinalIgnoreCase);
+        // A package with one version per target framework has conditional entries; docfx.cs pins the one for its own framework.
+        var framework = directives.Select(line => TargetFrameworkDirective().Match(line)).Single(match => match.Success).Groups["tfm"].Value;
         var central = XDocument.Load(Path.Combine(RepositoryPaths.Root, "Directory.Packages.props"))
             .Descendants("PackageVersion")
+            .Where(e => ((string?)e.Attribute("Condition") ?? (string?)e.Parent!.Attribute("Condition")) is not { } condition
+                || condition.Contains($"'{framework}'", StringComparison.Ordinal))
             .ToDictionary(e => (string)e.Attribute("Include")!, e => (string)e.Attribute("Version")!, StringComparer.OrdinalIgnoreCase);
 
         Assert.NotEmpty(pins);
@@ -58,4 +63,7 @@ public sealed partial class DocfxPackagePinTest(ITestOutputHelper output) : Test
 
     [GeneratedRegex(@"^#:package\s+(?<id>[^@\s]+)@(?<version>\S+)\s*$")]
     private static partial Regex PackageDirective();
+
+    [GeneratedRegex(@"^#:property\s+TargetFramework=(?<tfm>net\d+)\.\d+\s*$")]
+    private static partial Regex TargetFrameworkDirective();
 }
