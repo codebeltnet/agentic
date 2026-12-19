@@ -1,6 +1,6 @@
 using Codebelt.Extensions.Xunit;
 using Xunit;
-using static DocfxNoBuildApiDiscovery;
+using static Codebelt.Agentic.Cli.DotnetDocfxDigest.DocfxNoBuildApiDiscovery;
 
 namespace Agentic.Tooling.Docfx.Tests;
 

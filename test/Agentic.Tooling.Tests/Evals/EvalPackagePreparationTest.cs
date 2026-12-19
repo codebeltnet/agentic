@@ -246,8 +246,8 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         await GitAsync(controlled, ct, "init", "-b", "v0.0.1/eval-fixture", "--quiet");
         await GitAsync(controlled, ct, "add", "-A");
         await GitAsync(controlled, ct, "commit", "--quiet", "-m", "fixture");
-        const string marker = "// agentic fixture-preparation regression: uncommitted change";
-        File.AppendAllText(Path.Combine(controlled, "skills", docfx, "scripts", "docfx.cs"), $"\n{marker}\n");
+        const string marker = "<!-- agentic fixture-preparation regression: uncommitted change -->";
+        File.AppendAllText(Path.Combine(controlled, "skills", docfx, "references", "scripts.md"), $"\n{marker}\n");
 
         var changed = temp.File("changed");
         var (changedExit, changedOut, changedErr) = await PrepareAsync(new EvalPreparationOptions
@@ -260,7 +260,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         Assert.Matches($"(?m)^\\s+{Regex.Escape(docfx)}\\s*$", changedOut);
         var changedIteration = Path.Combine(changed, "iteration-1");
         AssertArchitectureArms(changedIteration, architectureEvals, fixtureSource);
-        var stagedDocfx = Directory.EnumerateFiles(changedIteration, "docfx.cs", SearchOption.AllDirectories).ToList();
+        var stagedDocfx = Directory.EnumerateFiles(changedIteration, "scripts.md", SearchOption.AllDirectories).ToList();
         var withSkill = stagedDocfx.Where(p => Regex.IsMatch(p, @"[\\/]with_skill[\\/]skill[\\/]")).ToList();
         Assert.NotEmpty(withSkill);
         Assert.All(withSkill, p => Assert.Contains(marker, File.ReadAllText(p), StringComparison.Ordinal));
@@ -268,7 +268,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
 
         // A skill-relative fixture outside evals/files/ is refused before a manifest is written.
         var firstEval = evals["evals"]![0]!.AsObject();
-        var files = new JsonArray("scripts/docfx.cs");
+        var files = new JsonArray("references/scripts.md");
         foreach (var file in firstEval["files"] as JsonArray ?? []) files.Add(file!.DeepClone());
         firstEval["files"] = files;
         EvalPaths.WriteJsonFile(evalsPath, evals);
@@ -278,7 +278,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
             RepositoryRoot = controlled, Skill = docfx, OutputRoot = invalid, Runner = "codex", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator,
         }, ct);
         Assert.NotEqual(0, invalidExit);
-        Assert.Contains("Fixture 'scripts/docfx.cs' must live under evals/files/", invalidOut + invalidErr, StringComparison.Ordinal);
+        Assert.Contains("Fixture 'references/scripts.md' must live under evals/files/", invalidOut + invalidErr, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(invalid, "iteration-1", "manifest.json")));
     }
 

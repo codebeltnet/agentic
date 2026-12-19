@@ -2,6 +2,7 @@ using System.Reflection;
 using Codebelt.Agentic.Cli.AgentSmith;
 using Codebelt.Agentic.Cli.DotnetBenchmark;
 using Codebelt.Agentic.Cli.DotnetCsrun;
+using Codebelt.Agentic.Cli.DotnetDocfxDigest;
 using Codebelt.Agentic.Cli.DotnetNewSlnx;
 using Codebelt.Agentic.Cli.DotnetNugetUpdate;
 using Codebelt.Agentic.Cli.DotnetRemoteTesting;
@@ -32,6 +33,8 @@ internal static class Program
             ["check-benchmark-requirements"] = CheckBenchmarkRequirementsCommand.RunAsync,
             ["collect-release-evidence"] = CollectReleaseEvidenceCommand.RunAsync,
             ["digest"] = DigestScript.RunAsync,
+            ["docfx"] = arguments => Task.FromResult(DocfxCommand.Run(arguments)),
+            ["docfx-agents"] = arguments => Task.FromResult(DocfxAgentsCommand.Run(arguments)),
             ["dotnet-test"] = DotnetTestCommand.RunAsync,
             ["git-remote-pr"] = PullRequestApp.RunAsync,
             ["git-remote-protect"] = ProtectApp.RunAsync,

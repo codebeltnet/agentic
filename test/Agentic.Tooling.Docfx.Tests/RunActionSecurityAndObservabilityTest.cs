@@ -16,6 +16,31 @@ namespace Agentic.Tooling.Docfx.Tests;
 public sealed class RunActionSecurityAndObservabilityTest(ITestOutputHelper output) : Test(output)
 {
     [Fact]
+    public void RunActionGenerator_ShouldReportRegexTimeoutAsFailedWithoutPartialJson()
+    {
+        using var temp = new TempDirectory();
+        var progress = temp.Combine("progress.json");
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        using var capture = DocfxOutput.Capture(stdout, stderr);
+        var host = new RunActionGeneratorHost
+        {
+            Inventory = (_, _) => throw new System.Text.RegularExpressions.RegexMatchTimeoutException("inventory match timed out")
+        };
+
+        var exit = DocfxRunActionGenerator.Run(
+            [DocfxRunActionGenerator.ModeFlag, "--repo-root", temp.Path, "--run-action-plan", "--json", "--progress-file", progress],
+            host, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, exit);
+        Assert.Empty(stdout.ToString());
+        Assert.Contains("inventory match timed out", stderr.ToString(), StringComparison.Ordinal);
+        using var snapshot = JsonDocument.Parse(File.ReadAllText(progress));
+        Assert.Equal("failed", snapshot.RootElement.GetProperty("state").GetString());
+        Assert.Equal(1, snapshot.RootElement.GetProperty("outcome").GetProperty("exitCode").GetInt32());
+    }
+
+    [Fact]
     public void SampleTools_ShouldIgnoreAmbientReleaseApiUrlAndHonorOnlyInjectedEnvironment()
     {
         var previous = Environment.GetEnvironmentVariable("CSRUN_RELEASE_API_URL");
@@ -362,7 +387,6 @@ public sealed class RunActionSecurityAndObservabilityTest(ITestOutputHelper outp
         var stderrCapture = new SignalingWriter("[HEARTBEAT] run-actions plan |");
         var slowInventoryHost = new RunActionGeneratorHost
         {
-            ScriptsDirectory = Path.Combine(RepositoryPaths.Root, "skills", "dotnet-docfx-digest", "scripts"),
             Inventory = (root, docfx) =>
             {
                 stderrCapture.WaitForSignal(TimeSpan.FromSeconds(30));

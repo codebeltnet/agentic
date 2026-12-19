@@ -24,6 +24,24 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
     }
 
     [Theory]
+    [InlineData("BuildRunActions.ps1")]
+    [InlineData("run-actions.js")]
+    public void EmbeddedOutputAssets_ShouldBeStagedAndInvalidateContributorPackage(string fileName)
+    {
+        using var source = new TempDirectory();
+        using var fixture = new TempDirectory();
+        Directory.CreateDirectory(source.File("src"));
+        Directory.CreateDirectory(source.File("assets/dotnet-docfx-digest"));
+        var relative = $"assets/dotnet-docfx-digest/{fileName}";
+        File.WriteAllText(source.File(relative), "original");
+        AgenticCliBuild.CopyBuildInputs(source.Path, fixture.Path);
+        Assert.Equal("original", File.ReadAllText(fixture.File(relative)));
+        var original = Packaging.ContributorPackage.Fingerprint(source.Path);
+        File.WriteAllText(source.File(relative), "changed");
+        Assert.NotEqual(original, Packaging.ContributorPackage.Fingerprint(source.Path));
+    }
+
+    [Theory]
     [InlineData("evals/files/document.md", true)]
     [InlineData("evals/files/missing.md", false)]
     [InlineData("evals/files/../other.md", false)]

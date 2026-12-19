@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Codebelt.Extensions.Xunit;
 using Xunit;
-using static DocfxReferenceAssemblyResolver;
+using static Codebelt.Agentic.Cli.DotnetDocfxDigest.DocfxReferenceAssemblyResolver;
 
 namespace Agentic.Tooling.Docfx.Tests;
 

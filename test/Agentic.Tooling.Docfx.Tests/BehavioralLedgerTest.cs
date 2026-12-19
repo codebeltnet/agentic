@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Codebelt.Extensions.Xunit;
 using Xunit;
-using static DocfxBehavioralLedger;
+using static Codebelt.Agentic.Cli.DotnetDocfxDigest.DocfxBehavioralLedger;
 
 namespace Agentic.Tooling.Docfx.Tests;
 

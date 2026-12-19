@@ -15,19 +15,19 @@ internal static class RepositoryPaths
 {
     public static string Root { get; } = Locate();
 
-    public static string DocfxScripts => Path.Combine(Root, "skills", "dotnet-docfx-digest", "scripts");
+    public static string DocfxAssets => Path.Combine(Root, "assets", "dotnet-docfx-digest");
 
     private static string Locate()
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
         {
-            if (File.Exists(Path.Combine(directory.FullName, "skills", "dotnet-docfx-digest", "scripts", "docfx.cs")))
+            if (File.Exists(Path.Combine(directory.FullName, "src", "Codebelt.Agentic.Cli", "Codebelt.Agentic.Cli.csproj")))
             {
                 return directory.FullName;
             }
         }
 
-        throw new DirectoryNotFoundException("The repository root that contains skills/dotnet-docfx-digest was not found above " + AppContext.BaseDirectory);
+        throw new DirectoryNotFoundException("The repository root that contains src/Codebelt.Agentic.Cli was not found above " + AppContext.BaseDirectory);
     }
 }
 
@@ -388,11 +388,11 @@ internal static class DocfxEnvironment
 
     public static async Task RunAgentsAsync(string repoRoot, CancellationToken ct, params string[] extraArgs)
     {
-        var agentsDll = await BuiltDocfxApp.AgentsAsync().ConfigureAwait(false);
-        var args = new List<string>(extraArgs.Length + 3) { agentsDll, "--repo-root", repoRoot };
+        var cliDll = await BuiltDocfxApp.AgenticCliAsync().ConfigureAwait(false);
+        var args = new List<string>(extraArgs.Length + 4) { cliDll, "docfx-agents", "--repo-root", repoRoot };
         args.AddRange(extraArgs);
         var result = await BuiltDocfxApp.RunAsync(DotnetPath, args, repoRoot, ct).ConfigureAwait(false);
-        Assert.True(result.ExitCode == 0, $"agents.cs failed (exit={result.ExitCode}): {result.StdOut}{result.StdErr}");
+        Assert.True(result.ExitCode == 0, $"docfx-agents failed (exit={result.ExitCode}): {result.StdOut}{result.StdErr}");
     }
 
     private static readonly ConcurrentDictionary<string, DocfxRunResult> RunActionInventoryCache = new(StringComparer.Ordinal);
@@ -514,7 +514,6 @@ internal static class DocfxEnvironment
 
         var host = new RunActionGeneratorHost
         {
-            ScriptsDirectory = RepositoryPaths.DocfxScripts,
             Inventory = (_, _) => inventory,
             ScriptRunner = scriptRunner,
             IsWindowsHost = isWindowsHost,
@@ -613,29 +612,23 @@ internal static class FakeProcess
 internal sealed record CliRunResult(int ExitCode, string StdOut, string StdErr);
 
 /// <summary>
-/// Builds distributed DocFX file-based apps once per test run through the shared incremental cache
-/// (<see cref="FileBasedAppBuild"/>), so black-box CLI tests never pay for <c>dotnet run --file</c> per call.
+/// Resolves the built <c>Codebelt.Agentic.Cli</c> assembly (<c>agentic.dll</c>) for black-box CLI tests.
 /// </summary>
 internal static class BuiltDocfxApp
 {
-    private static readonly SemaphoreSlim Builds = new(Math.Clamp(Environment.ProcessorCount / 2, 1, 4));
-    private static readonly ConcurrentDictionary<string, Lazy<Task<string>>> Built = new(StringComparer.Ordinal);
+    public static Task<string> AgenticCliAsync() => SampleToolsAsync();
 
-    public static Task<string> DocfxAsync() => GetAsync("docfx.cs");
+    public static Task<string> DocfxAsync() => SampleToolsAsync();
 
-    public static Task<string> AgentsAsync() => GetAsync("agents.cs");
+    public static Task<string> AgentsAsync() => SampleToolsAsync();
 
-    /// <summary>The <c>agentic.dll</c> this test project's build of the skills' .NET tool produced; it carries <c>sample-tools</c>.</summary>
+    /// <summary>The <c>agentic.dll</c> this test project's build of the skills' .NET tool produced.</summary>
     public static Task<string> SampleToolsAsync()
     {
         var output = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
         var path = Path.Combine(output.Parent!.Parent!.Parent!.Parent!.Parent!.FullName, "src", "Codebelt.Agentic.Cli", "bin", output.Parent.Name, output.Name, "agentic.dll");
         return File.Exists(path) ? Task.FromResult(path) : throw new FileNotFoundException("Build the Codebelt.Agentic.Cli project first.", path);
     }
-
-    public static Task<string> GetAsync(string scriptFileName) =>
-        Built.GetOrAdd(scriptFileName, static key => new Lazy<Task<string>>(() =>
-            BuildPathAsync(Path.Combine(RepositoryPaths.DocfxScripts, key)))).Value;
 
     public static async Task<CliRunResult> RunAsync(
         string fileName,
@@ -665,37 +658,6 @@ internal static class BuiltDocfxApp
         }
 
         return new CliRunResult(outcome.ExitCode ?? -1, stdout.ToString(), stderr.ToString());
-    }
-
-    private static async Task<string> BuildPathAsync(string sourcePath)
-    {
-        await Builds.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            var output = new StringBuilder();
-            try
-            {
-                return await FileBasedAppBuild.BuildAsync(
-                    sourcePath,
-                    line =>
-                    {
-                        lock (output)
-                        {
-                            output.AppendLine(line);
-                        }
-                    },
-                    TimeSpan.FromMinutes(5),
-                    CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (FileBasedAppBuildException exception)
-            {
-                throw new InvalidOperationException($"{exception.Message}{Environment.NewLine}{output}", exception);
-            }
-        }
-        finally
-        {
-            Builds.Release();
-        }
     }
 }
 

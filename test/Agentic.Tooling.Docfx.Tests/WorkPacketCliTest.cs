@@ -11,7 +11,7 @@ internal static class WorkPacketCliSupport
     public static async Task<CliRunResult> InvokeAsync(string repo, params string[] args)
     {
         var assembly = await BuiltDocfxApp.DocfxAsync();
-        return await BuiltDocfxApp.RunAsync("dotnet", [assembly, "--repo-root", repo, .. args], repo, TestContext.Current.CancellationToken);
+        return await BuiltDocfxApp.RunAsync("dotnet", [assembly, "docfx", "--repo-root", repo, .. args], repo, TestContext.Current.CancellationToken);
     }
 
     public static JsonObject ParseJson(CliRunResult result) =>
@@ -125,7 +125,7 @@ public sealed class WorkPacketCliResumeTest(ITestOutputHelper output) : Test(out
                 StandardErrorEncoding = Encoding.UTF8,
                 WorkingDirectory = repo
             };
-            foreach (var argument in (string[])[assembly, "--repo-root", repo, .. queue, "--next-packet"])
+            foreach (var argument in (string[])[assembly, "docfx", "--repo-root", repo, .. queue, "--next-packet"])
             {
                 start.ArgumentList.Add(argument);
             }

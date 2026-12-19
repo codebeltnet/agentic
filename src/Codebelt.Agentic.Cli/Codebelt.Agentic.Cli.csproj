@@ -17,11 +17,39 @@
   <ItemGroup>
     <Content Include="Evals/Resources/**/*" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="GitVisualCommits/unicode-emoji-ranges.json" LogicalName="unicode-emoji-ranges.json" />
+    <EmbeddedResource Include="../../assets/dotnet-docfx-digest/BuildRunActions.ps1" LogicalName="DotnetDocfxDigest.BuildRunActions.ps1" />
+    <EmbeddedResource Include="../../assets/dotnet-docfx-digest/run-actions.js" LogicalName="DotnetDocfxDigest.run-actions.js" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Agentic.Tooling.Tests" />
+    <InternalsVisibleTo Include="Agentic.Tooling.Docfx.Tests" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Codebelt.Extensions.YamlDotNet" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <PackageReference Include="MSBuild.StructuredLogger" />
+    <PackageReference Include="System.Management.Automation" />
+    <PackageReference Include="System.Reflection.MetadataLoadContext" />
   </ItemGroup>
+  <!-- Deterministic fingerprint scoped to DocFX implementation, csrun sample-tools, embedded assets, and DocFX package versions,
+       so unrelated changes to other CLI capabilities do not invalidate DocFX run-action verification caches. -->
+  <Target Name="ComputeDocfxToolFingerprint" BeforeTargets="GetAssemblyAttributes">
+    <ItemGroup>
+      <_DocfxFingerprintFiles Include="DotnetDocfxDigest/**/*.cs;../../assets/dotnet-docfx-digest/*;DotnetCsrun/**/*.cs" />
+    </ItemGroup>
+    <GetFileHash Files="@(_DocfxFingerprintFiles)" Algorithm="SHA256" HashEncoding="Hex">
+      <Output TaskParameter="Items" ItemName="_DocfxHashedFiles" />
+    </GetFileHash>
+    <ItemGroup>
+      <_DocfxPackageVersions Include="@(PackageVersion)" Condition="'%(Identity)' == 'Microsoft.CodeAnalysis.CSharp' Or '%(Identity)' == 'MSBuild.StructuredLogger' Or '%(Identity)' == 'System.Management.Automation' Or '%(Identity)' == 'System.Reflection.MetadataLoadContext'" />
+      <_DocfxFingerprintEntries Include="@(_DocfxHashedFiles->'%(Identity)=%(FileHash)')" />
+      <_DocfxFingerprintEntries Include="@(_DocfxPackageVersions->'pkg:%(Identity)=%(Version)')" />
+    </ItemGroup>
+    <Hash ItemsToHash="@(_DocfxFingerprintEntries)">
+      <Output TaskParameter="HashResult" PropertyName="_DocfxToolFingerprint" />
+    </Hash>
+    <ItemGroup>
+      <AssemblyMetadata Include="DocfxToolFingerprint" Value="$(_DocfxToolFingerprint)" />
+    </ItemGroup>
+  </Target>
 </Project>

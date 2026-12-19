@@ -3,7 +3,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Xunit;
-using static DocfxConsumerApiClassifier;
+using static Codebelt.Agentic.Cli.DotnetDocfxDigest.DocfxConsumerApiClassifier;
 
 namespace Agentic.Tooling.Docfx.Tests;
 
