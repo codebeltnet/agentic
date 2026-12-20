@@ -138,6 +138,7 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         foreach (var flow in new[] { pr, Workflow, release })
         {
             Assert.DoesNotContain("ubuntu-latest", flow, StringComparison.Ordinal);
+            Assert.DoesNotContain("actions/checkout@", flow, StringComparison.Ordinal);
             Assert.Equal(flow == release ? 1 : 0, Regex.Count(flow, "id-token:"));
         }
     }
