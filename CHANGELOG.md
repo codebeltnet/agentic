@@ -17,7 +17,9 @@ This release adds the SonarCloud analysis of `Codebelt.Agentic.Cli` that was app
 
 - Changed the `quality-gate` job in `.github/workflows/verify.yml` to reject a failed, cancelled or unexpectedly skipped SonarCloud analysis, requiring it for every pull request except those from forks and Dependabot, which receive no repository secrets,
 - Changed `.github/workflows/pr.yml` to pass `SONAR_TOKEN` to the shared verification workflow,
-- Changed the remaining `actions/checkout` steps in `.github/workflows/verify.yml` to `codebeltnet/git-checkout`, matching the release flow.
+- Changed the remaining `actions/checkout` steps in `.github/workflows/verify.yml` to `codebeltnet/git-checkout`, matching the release flow,
+- Changed every skill hero image from `skills/<name>/assets/hero.jpg` to the repository-level `assets/skills/<name>/hero.jpg`, linked from each SKILL.md through its absolute `raw.githubusercontent.com` URL, so skills.sh still renders it while skill installers no longer copy it, and removed the skill `assets/` folders that held only the image,
+- Changed the SDK launcher paragraph that 20 skills repeated in SKILL.md into a stamped `references/sdk-launcher.md` per skill with a one-line `AgenticCliVersion.LauncherPointer` in SKILL.md, generated from the single source `AgenticCliVersion.LauncherGuidance` by the new `agentic-tooling stamp-launcher-guidance` command (`tooling/Agentic.Tooling/Program.cs`, `tooling/Agentic.Tooling/Validation/RepositoryPoliciesValidation.cs`), with the Templates suite rejecting a missing pointer, an inline copy or a stale reference.
 
 ## [0.17.0] - 2026-12-19
 
