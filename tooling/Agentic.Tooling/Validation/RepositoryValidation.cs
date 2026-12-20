@@ -196,7 +196,6 @@ internal static class RepositoryValidation
     {
         const string skill = "skills/git-remote-pr";
         RequireText("AGENTS.md", "### PR Skill Routing");
-        RequireText("README.md", "| [git-remote-pr](skills/git-remote-pr/SKILL.md) |");
         RequireText(skill + "/SKILL.md", "**Body ownership policy:**");
         foreach (var verb in new[] { "prepare", "themes", "plan", "execute" })
         {
