@@ -284,17 +284,52 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
     [Fact]
     public void LauncherGuidance_ShouldCoverReferenceOnlyConsumersOnce()
     {
-        const string guidance = Packaging.AgenticCliVersion.LauncherGuidance;
+        const string pointer = Packaging.AgenticCliVersion.LauncherPointer;
+        const string reference = Packaging.AgenticCliVersion.LauncherReference;
+        const string referencePath = Packaging.AgenticCliVersion.LauncherReferencePath;
         const string command = Packaging.AgenticCliVersion.CommandPrefix + " digest";
         var violations = RepositoryPoliciesValidation.FindMissingLauncherGuidance([
             ("skills/a/references/run.md", command),
-            ("skills/a/SKILL.md", guidance + "\r\n"),
+            ("skills/a/SKILL.md", pointer + "\r\n"),
+            ($"skills/a/{referencePath}", reference.ReplaceLineEndings("\r\n")),
             ("skills/b/references/run.md", command),
             ("skills/b/SKILL.md", "See AGENTS.md"),
-            ("skills/c/SKILL.md", $"{guidance}\n{command}\n{guidance}"),
-            ("skills/d/SKILL.md", "No tool")
+            ($"skills/b/{referencePath}", reference),
+            ("skills/c/SKILL.md", $"{pointer}\n{command}\n{pointer}"),
+            ($"skills/c/{referencePath}", reference),
+            ("skills/d/SKILL.md", "No tool"),
+            ($"skills/d/{referencePath}", "# SDK launcher\n\nmentions " + Packaging.AgenticCliVersion.CommandPrefix),
+            ("skills/e/SKILL.md", $"{pointer}\n{command}"),
+            ($"skills/e/{referencePath}", "# SDK launcher\n\nstale\n"),
+            ("skills/f/SKILL.md", $"{pointer}\n{command}"),
+            ("skills/g/SKILL.md", $"{pointer}\n{Packaging.AgenticCliVersion.LauncherGuidance}\n{command}"),
+            ($"skills/g/{referencePath}", reference),
         ]);
-        Assert.Equal(["skills/b/SKILL.md", "skills/c/SKILL.md"], violations);
+        Assert.Equal(["skills/b/SKILL.md", "skills/c/SKILL.md", $"skills/e/{referencePath}", $"skills/f/{referencePath}", "skills/g/SKILL.md"], violations);
+    }
+
+    [Fact]
+    public void StampLauncherGuidance_ShouldWriteTheReferenceOnlyIntoSkillsThatRunTheTool()
+    {
+        using var root = new TempDirectory();
+        void Write(string path, string content)
+        {
+            var file = Path.Combine(root.Path, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, content);
+        }
+
+        const string referencePath = Packaging.AgenticCliVersion.LauncherReferencePath;
+        Write("skills/a/SKILL.md", Packaging.AgenticCliVersion.CommandPrefix + " digest");
+        Write("skills/b/SKILL.md", "No tool");
+        Write("skills/c/SKILL.md", "See references");
+        Write("skills/c/references/run.md", Packaging.AgenticCliVersion.CommandPrefix + " digest");
+        Write($"skills/c/{referencePath}", "stale");
+
+        Assert.Equal([$"skills/a/{referencePath}", $"skills/c/{referencePath}"], RepositoryPoliciesValidation.StampLauncherGuidance(root.Path));
+        Assert.Equal(Packaging.AgenticCliVersion.LauncherReference, File.ReadAllText(Path.Combine(root.Path, "skills/a", referencePath)));
+        Assert.False(File.Exists(Path.Combine(root.Path, "skills/b", referencePath)));
+        Assert.Empty(RepositoryPoliciesValidation.StampLauncherGuidance(root.Path));
     }
 
     [Fact]
