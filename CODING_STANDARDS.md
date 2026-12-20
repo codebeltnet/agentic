@@ -377,7 +377,7 @@ Autonomous multi-agent orchestration may use separate worktrees only when explic
 - Coordinate directly with other agents through available native capabilities. Route routine coordination through agents rather than back to the user; involve the user only for decisions outside the grant or for remote or destructive actions.
 - Coordination ledgers, ownership records, and handover notes are working files under [Scratch File Isolation](AGENTS.md#scratch-file-isolation).
 
-**Why:** Automatic commits can pollute history with incomplete work, debugging code, or unintended changes. Unexpected remote operations can overwrite or lose commits on shared branches. Never treat silence, urgency, or momentum as approval; `yolo` or `auto` counts as approval only when attached to the explicit request it modifies, whether a commit, lifecycle, or PR request, and only within that request's authorization boundary. A grant applies only to the delivery scope it names and is never extended by inference.
+**Why:** Automatic commits can pollute history with incomplete work, debugging code, or unintended changes. Unexpected remote operations can overwrite or lose commits on shared branches. Never treat silence, urgency, or momentum as approval; `yolo` or `auto` counts as approval only when attached to the explicit request it modifies, whether a commit, lifecycle, PR, or repository-protection request, and only within that request's authorization boundary. A grant applies only to the delivery scope it names and is never extended by inference.
 
 ## Commit discipline
 

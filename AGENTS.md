@@ -65,10 +65,10 @@ Never set or override `git user.name`, `git user.email`, or `alias.bot` in the *
 
 ## Git Operations Safeguards
 
-Never commit or push without explicit authorization: approval of the current request, a task-scoped grant, or `yolo` or `auto` attached to an explicit commit, lifecycle or PR request, within that request's boundary. Silence, urgency or momentum is never approval, and bare `yolo` or `auto` authorizes nothing. Approval never transfers from one operation to another.
+Never commit or push without explicit authorization: approval of the current request, a task-scoped grant, or `yolo` or `auto` attached to an explicit commit, lifecycle, PR or repository-protection request, within that request's boundary. Silence, urgency or momentum is never approval, and bare `yolo` or `auto` authorizes nothing. Approval never transfers from one operation to another.
 
 - **Commits**: ask before staging and committing unless the same explicit commit request includes `yolo` or `auto`, or a grant or lifecycle authorization covers it. Then present the plan as status and continue without a second question or a pending plan; review, scope, identity, message-validation and post-commit checks still apply.
-- **Remote**: never push, pull, fetch or otherwise contact `origin` or any remote without explicit instruction. An explicit PR request authorizes read-only remote preparation; PR writes follow [PR Skill Routing](#pr-skill-routing).
+- **Remote**: never push, pull, fetch or otherwise contact `origin` or any remote without explicit instruction. An explicit PR request authorizes read-only remote preparation; PR writes follow [PR Skill Routing](#pr-skill-routing). An explicit repository-protection request, such as `/git-remote-protect yolo`, authorizes the remote reads and protection writes that `git-remote-protect` permits for it, never weakening an existing protection.
 
 ### Local Commit Authorization
 
