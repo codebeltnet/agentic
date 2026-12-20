@@ -8,7 +8,7 @@ compatibility: >
 
 # .NET Remote Testing
 
-![.NET Remote Testing](https://raw.githubusercontent.com/codebeltnet/agentic/main/skills/dotnet-remote-testing/assets/hero.jpg)
+![.NET Remote Testing](https://raw.githubusercontent.com/codebeltnet/agentic/main/assets/skills/dotnet-remote-testing/hero.jpg)
 
 ## Do this now
 
