@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.17.1] - 2026-12-20
 
-This release adds the SonarCloud analysis of `Codebelt.Agentic.Cli` that was approved for v0.17.0 but omitted from it, and extends `git-visual-commits` with a dedicated read-only suggestion mode for manual IDE commit workflows. v0.17.0 delivered the shared `.editorconfig`, the .NET analyzers, `SonarAnalyzer.CSharp` and the SonarCloud changes to the scaffolded library workflow, while Agentic's own pipeline never ran SonarCloud. Trusted pull requests now analyze the CLI source with test coverage and fail verification when the analysis does not succeed, and the release flow analyzes `main` after publishing.
+This release adds the SonarCloud analysis of `Codebelt.Agentic.Cli` that was approved for v0.17.0 but omitted from it, centralizes skill hero images and SDK launcher guidance for cleaner distribution, streamlines the repository `README.md`, honors `yolo` and `auto` on named `git-remote-protect` calls, extends `git-visual-commits` with a dedicated read-only suggestion mode for manual IDE commit workflows, and removes legacy `README.md` prose assertions from deterministic validation. v0.17.0 delivered the shared `.editorconfig`, the .NET analyzers, `SonarAnalyzer.CSharp` and the SonarCloud changes to the scaffolded library workflow, while Agentic's own pipeline never ran SonarCloud. Trusted pull requests now analyze the CLI source with test coverage and fail verification when the analysis does not succeed, and the release flow analyzes `main` after publishing.
 
 ### Added
 
@@ -21,7 +21,12 @@ This release adds the SonarCloud analysis of `Codebelt.Agentic.Cli` that was app
 - Changed the remaining `actions/checkout` steps in `.github/workflows/verify.yml` to `codebeltnet/git-checkout`, matching the release flow,
 - Changed every skill hero image from `skills/<name>/assets/hero.jpg` to the repository-level `assets/skills/<name>/hero.jpg`, linked from each SKILL.md through its absolute `raw.githubusercontent.com` URL, so skills.sh still renders it while skill installers no longer copy it, and removed the skill `assets/` folders that held only the image,
 - Changed the SDK launcher paragraph that 20 skills repeated in SKILL.md into a stamped `references/sdk-launcher.md` per skill with a one-line `AgenticCliVersion.LauncherPointer` in SKILL.md, generated from the single source `AgenticCliVersion.LauncherGuidance` by the new `agentic-tooling stamp-launcher-guidance` command (`tooling/Agentic.Tooling/Program.cs`, `tooling/Agentic.Tooling/Validation/RepositoryPoliciesValidation.cs`), with the Templates suite rejecting a missing pointer, an inline copy or a stale reference,
-- Changed the shared commit-language guidance (`skills/git-visual-commits/references/commit-language.md`, `skills/git-visual-squash-summary/references/commit-language.md`), `git-visual-commits` (`skills/git-visual-commits/SKILL.md`), `AGENTS.md`, and `README.md` to enforce primary semantic-intent emoji selection, forbid using `✨` as a generic default or uncertainty fallback, document read-only commit suggestion mode alongside the existing commit examples, and decouple `README.md` maintenance from deterministic prose validation.
+- Changed `README.md` into a lean entry point preserving the personal Getting Started story, status badges, Gitmoji and extended emoji fallback explanation, skill catalog, and read-only commit suggestion example, while updating `AGENTS.md` to maintain `README.md` through review rather than deterministic prose validation,
+- Changed the shared commit-language guidance (`skills/git-visual-commits/references/commit-language.md`, `skills/git-visual-squash-summary/references/commit-language.md`) and `git-visual-commits` (`skills/git-visual-commits/SKILL.md`) to enforce primary semantic-intent emoji selection and forbid using `✨` as a generic default or uncertainty fallback.
+
+### Fixed
+
+- Fixed `git-remote-protect` (`skills/git-remote-protect/SKILL.md`, `skills/git-remote-protect/evals/evals.json`, `AGENTS.md`, `CODING_STANDARDS.md`, `tooling/Agentic.Tooling/Validation/SkillContractsValidation.cs`) so invoking the skill by name with `yolo` or `auto` (such as `/git-remote-protect yolo`) counts as an explicit apply request while bare invocations and audit-style modifiers remain read-only and `--allow-weaken` remains blocked.
 
 ### Removed
 
