@@ -1,3 +1,9 @@
+Version: 0.17.1
+Availability: .NET 10
+
+# ALM
+- ADDED SonarCloud analysis with OpenCover coverage for pull requests and, after publishing, for the released commit
+
 Version: 0.17.0
 Availability: .NET 10
 
