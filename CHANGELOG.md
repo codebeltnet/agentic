@@ -21,7 +21,11 @@ This release adds the SonarCloud analysis of `Codebelt.Agentic.Cli` that was app
 - Changed the remaining `actions/checkout` steps in `.github/workflows/verify.yml` to `codebeltnet/git-checkout`, matching the release flow,
 - Changed every skill hero image from `skills/<name>/assets/hero.jpg` to the repository-level `assets/skills/<name>/hero.jpg`, linked from each SKILL.md through its absolute `raw.githubusercontent.com` URL, so skills.sh still renders it while skill installers no longer copy it, and removed the skill `assets/` folders that held only the image,
 - Changed the SDK launcher paragraph that 20 skills repeated in SKILL.md into a stamped `references/sdk-launcher.md` per skill with a one-line `AgenticCliVersion.LauncherPointer` in SKILL.md, generated from the single source `AgenticCliVersion.LauncherGuidance` by the new `agentic-tooling stamp-launcher-guidance` command (`tooling/Agentic.Tooling/Program.cs`, `tooling/Agentic.Tooling/Validation/RepositoryPoliciesValidation.cs`), with the Templates suite rejecting a missing pointer, an inline copy or a stale reference,
-- Changed the shared commit-language guidance (`skills/git-visual-commits/references/commit-language.md`, `skills/git-visual-squash-summary/references/commit-language.md`), `git-visual-commits` (`skills/git-visual-commits/SKILL.md`), `AGENTS.md`, and `README.md` to enforce primary semantic-intent emoji selection, forbid using `✨` as a generic default or uncertainty fallback, and document read-only commit suggestion mode alongside the existing commit examples.
+- Changed the shared commit-language guidance (`skills/git-visual-commits/references/commit-language.md`, `skills/git-visual-squash-summary/references/commit-language.md`), `git-visual-commits` (`skills/git-visual-commits/SKILL.md`), `AGENTS.md`, and `README.md` to enforce primary semantic-intent emoji selection, forbid using `✨` as a generic default or uncertainty fallback, document read-only commit suggestion mode alongside the existing commit examples, and decouple `README.md` maintenance from deterministic prose validation.
+
+### Removed
+
+- Removed legacy root `README.md` prose and catalog content assertions from deterministic validation suites (`tooling/Agentic.Tooling/Validation/SkillContractsValidation.cs`, `tooling/Agentic.Tooling/Validation/RepositoryValidation.cs`) so human-facing documentation can evolve independently without breaking functional validation.
 
 ## [0.17.0] - 2026-12-19
 
