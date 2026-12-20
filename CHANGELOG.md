@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.17.1] - 2026-12-20
+
+This release adds the SonarCloud analysis of `Codebelt.Agentic.Cli` that was approved for v0.17.0 but omitted from it. v0.17.0 delivered the shared `.editorconfig`, the .NET analyzers, `SonarAnalyzer.CSharp` and the SonarCloud changes to the scaffolded library workflow, while Agentic's own pipeline never ran SonarCloud. Trusted pull requests now analyze the CLI source with test coverage and fail verification when the analysis does not succeed, and the release flow analyzes `main` after publishing.
+
+### Added
+
+- Added SonarCloud analysis of `Codebelt.Agentic.Cli` (`.github/workflows/sonarcloud.yml`) as project `codebelt_agentic` in the `geekle` organization through `jobs-sonarcloud` v3, called for pull requests by `.github/workflows/verify.yml` and for `main` at the released commit by `.github/workflows/release.yml` after the package is published, and limited to files the CLI project compiles or embeds so skill templates, eval fixtures, tests and tooling stay out of its metrics,
+- Added OpenCover coverage to the existing `tooling` and `docfx` validation suites through `Codebelt.Coverlet.MTP` `11.1.0` (`Directory.Packages.props`, `tooling/Agentic.Tooling/Validation/RepositoryValidation.cs`), collected only when `AGENTIC_TEST_RESULTS` names a results directory, so the analysis imports coverage without a second test run.
+
+### Changed
+
+- Changed the `quality-gate` job in `.github/workflows/verify.yml` to reject a failed, cancelled or unexpectedly skipped SonarCloud analysis, requiring it for every pull request except those from forks and Dependabot, which receive no repository secrets,
+- Changed `.github/workflows/pr.yml` to pass `SONAR_TOKEN` to the shared verification workflow.
+
 ## [0.17.0] - 2026-12-19
 
 This release completes the consolidated `Codebelt.Agentic.Cli` distribution introduced in v0.15.0 by packaging the `docfx` and `docfx-agents` capabilities alongside the rest of the Agentic CLI tools, eliminating the last file-based skill scripts and the need to check out the Agentic source tree solely to run them. Removing those direct script entry points is a breaking change for consumers invoking `docfx.cs` or `agents.cs` directly; invocations fail until they migrate to the packaged CLI capabilities below. This release also completes release-evidence collection for pull requests above GitHub's 250-commit listing limit, adds undetermined-contributor determinations, enables `.NET` and Sonar analyzers through a shared `.editorconfig`, updates central package versions, lets scaffolded library workflows inherit shared SonarCloud scanner defaults, tightens breaking-change highlight rules, and fixes several reliability and diagnostic bugs.
@@ -1143,6 +1157,7 @@ This is a minor release that introduces two complementary git workflow skills, e
 
 - Improved scaffold fidelity with hidden `.bot` asset preservation, explicit UTF-8 and BOM handling, and checks aimed at preventing mojibake or incomplete generated output.
 
+[0.17.1]: https://github.com/codebeltnet/agentic/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/codebeltnet/agentic/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/codebeltnet/agentic/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/codebeltnet/agentic/compare/v0.15.0...v0.16.0
