@@ -4,7 +4,9 @@ description: >
   Evaluate skills through isolated, reproducible comparisons using Claude Code, Codex or OpenCode. Discover evaluation cases, compare behavior with and without a skill, and return verified results, metrics and reports. Use for skill development, regression evaluation, cross-model comparisons and portable evaluation packages.
 ---
 
-# Skill evaluations
+# Skill Evaluations
+
+![Skill Evaluations](https://raw.githubusercontent.com/codebeltnet/agentic/main/skills/skill-evaluations/assets/hero.jpg)
 
 Replace the leading `dnx` of each CLI command below with the SDK launcher, which finds the newest SDK inside that same call: Bash `dotnet exec "$(dotnet --list-sdks | sed -nE '$s/^([^ ]+) \[(.*)\][[:space:]]*$/\2\/\1/p')/dotnet.dll" dnx` or PowerShell `dotnet exec "$(@(dotnet --list-sdks)[-1] -replace '^(\S+) \[(.+)\]$','$2/$1')/dotnet.dll" dnx`. Keep native `dnx` only where it already succeeded in this shell, outside Windows. Keep the working directory and arguments, and never retry a failed call unchanged.
 
