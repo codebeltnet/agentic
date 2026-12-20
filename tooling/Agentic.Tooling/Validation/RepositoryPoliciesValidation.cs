@@ -282,18 +282,58 @@ internal static partial class RepositoryPoliciesValidation
         return misaligned;
     }
 
+    /// <summary>
+    /// Returns the files that break the launcher contract of a skill that runs the CLI tool: its <c>SKILL.md</c> must hold
+    /// <see cref="Packaging.AgenticCliVersion.LauncherPointer"/> exactly once and no inline copy of the guidance, and its
+    /// <see cref="Packaging.AgenticCliVersion.LauncherReferencePath"/> must equal <see cref="Packaging.AgenticCliVersion.LauncherReference"/>.
+    /// </summary>
     public static IEnumerable<string> FindMissingLauncherGuidance(IEnumerable<(string Path, string Content)> documents)
     {
         foreach (var skill in documents.Where(d => d.Path.StartsWith("skills/", StringComparison.Ordinal))
                      .GroupBy(d => d.Path.Split('/')[1]))
         {
-            if (!skill.Any(d => d.Content.Contains(Packaging.AgenticCliVersion.CommandPrefix, StringComparison.Ordinal))) continue;
+            if (!UsesAgenticCli(skill)) continue;
             var path = $"skills/{skill.Key}/SKILL.md";
             var entry = skill.FirstOrDefault(d => d.Path == path).Content;
-            if (entry is null || entry.Split('\n').Count(line => line.TrimEnd() == Packaging.AgenticCliVersion.LauncherGuidance) != 1)
+            if (entry is null
+                || entry.Split('\n').Count(line => line.TrimEnd() == Packaging.AgenticCliVersion.LauncherPointer) != 1
+                || entry.Contains(Packaging.AgenticCliVersion.LauncherGuidance, StringComparison.Ordinal))
                 yield return path;
+            var referencePath = $"skills/{skill.Key}/{Packaging.AgenticCliVersion.LauncherReferencePath}";
+            var reference = skill.FirstOrDefault(d => d.Path == referencePath).Content;
+            if (reference?.ReplaceLineEndings("\n") != Packaging.AgenticCliVersion.LauncherReference)
+                yield return referencePath;
         }
     }
+
+    /// <summary>
+    /// Writes <see cref="Packaging.AgenticCliVersion.LauncherReference"/> to every skill under <paramref name="repositoryRoot"/>
+    /// that runs the CLI tool, so the single source in <see cref="Packaging.AgenticCliVersion"/> reaches each installable skill.
+    /// Returns the skill-relative files it changed.
+    /// </summary>
+    public static IReadOnlyList<string> StampLauncherGuidance(string repositoryRoot)
+    {
+        var changed = new List<string>();
+        foreach (var skill in Directory.EnumerateDirectories(Path.Combine(repositoryRoot, "skills")).Order(StringComparer.Ordinal))
+        {
+            var documents = Directory.EnumerateFiles(skill, "*", SearchOption.AllDirectories)
+                .Select(file => Path.GetRelativePath(repositoryRoot, file).Replace('\\', '/'))
+                .Where(file => Packaging.AgenticCliVersion.IsSkillDocument(file) && !file.Contains("/bin/", StringComparison.Ordinal) && !file.Contains("/obj/", StringComparison.Ordinal))
+                .Select(file => (file, File.ReadAllText(Path.Combine(repositoryRoot, file))));
+            if (!UsesAgenticCli(documents)) continue;
+            var target = Path.Combine(skill, Packaging.AgenticCliVersion.LauncherReferencePath);
+            if (File.Exists(target) && File.ReadAllText(target).ReplaceLineEndings("\n") == Packaging.AgenticCliVersion.LauncherReference) continue;
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.WriteAllText(target, Packaging.AgenticCliVersion.LauncherReference);
+            changed.Add(Path.GetRelativePath(repositoryRoot, target).Replace('\\', '/'));
+        }
+
+        return changed;
+    }
+
+    private static bool UsesAgenticCli(IEnumerable<(string Path, string Content)> skill) =>
+        skill.Any(d => !d.Path.EndsWith("/" + Packaging.AgenticCliVersion.LauncherReferencePath, StringComparison.Ordinal)
+            && d.Content.Contains(Packaging.AgenticCliVersion.CommandPrefix, StringComparison.Ordinal));
 
     public static async Task ValidateAgenticCliReferencesAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
@@ -307,7 +347,7 @@ internal static partial class RepositoryPoliciesValidation
         var misaligned = FindMisalignedToolReferences(documents);
         var missing = FindMissingLauncherGuidance(documents).ToArray();
         if (missing.Length > 0)
-            throw new InvalidDataException($"Include AgenticCliVersion.LauncherGuidance exactly once in {string.Join(", ", missing)}");
+            throw new InvalidDataException($"Point SKILL.md to {Packaging.AgenticCliVersion.LauncherReferencePath} exactly once with AgenticCliVersion.LauncherPointer, without an inline copy, and run 'agentic-tooling stamp-launcher-guidance' to refresh the reference: {string.Join(", ", missing)}");
         if (misaligned.Count > 0)
         {
             throw new InvalidDataException($"Skill tool references must read '{Packaging.AgenticCliVersion.CommandPrefix} <capability>' without hardcoded version pins (C#: \"{Packaging.AgenticCliVersion.PackageId}\"): {string.Join(", ", misaligned)}");
