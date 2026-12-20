@@ -6,12 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.17.1] - 2026-12-20
 
-This release adds the SonarCloud analysis of `Codebelt.Agentic.Cli` that was approved for v0.17.0 but omitted from it. v0.17.0 delivered the shared `.editorconfig`, the .NET analyzers, `SonarAnalyzer.CSharp` and the SonarCloud changes to the scaffolded library workflow, while Agentic's own pipeline never ran SonarCloud. Trusted pull requests now analyze the CLI source with test coverage and fail verification when the analysis does not succeed, and the release flow analyzes `main` after publishing.
+This release adds the SonarCloud analysis of `Codebelt.Agentic.Cli` that was approved for v0.17.0 but omitted from it, and extends `git-visual-commits` with a dedicated read-only suggestion mode for manual IDE commit workflows. v0.17.0 delivered the shared `.editorconfig`, the .NET analyzers, `SonarAnalyzer.CSharp` and the SonarCloud changes to the scaffolded library workflow, while Agentic's own pipeline never ran SonarCloud. Trusted pull requests now analyze the CLI source with test coverage and fail verification when the analysis does not succeed, and the release flow analyzes `main` after publishing.
 
 ### Added
 
 - Added SonarCloud analysis of `Codebelt.Agentic.Cli` (`.github/workflows/sonarcloud.yml`) as project `codebelt_agentic` in the `geekle` organization through `jobs-sonarcloud` v3, called for pull requests by `.github/workflows/verify.yml` and for `main` at the released commit by `.github/workflows/release.yml` after the package is published, and limited to files the CLI project compiles or embeds so skill templates, eval fixtures, tests and tooling stay out of its metrics,
-- Added OpenCover coverage to the existing `tooling` and `docfx` validation suites through `Codebelt.Coverlet.MTP` `11.1.0` (`Directory.Packages.props`, `tooling/Agentic.Tooling/Validation/RepositoryValidation.cs`), collected only when `AGENTIC_TEST_RESULTS` names a results directory, so the analysis imports coverage without a second test run.
+- Added OpenCover coverage to the existing `tooling` and `docfx` validation suites through `Codebelt.Coverlet.MTP` `11.1.0` (`Directory.Packages.props`, `tooling/Agentic.Tooling/Validation/RepositoryValidation.cs`), collected only when `AGENTIC_TEST_RESULTS` names a results directory, so the analysis imports coverage without a second test run,
+- Added a dedicated read-only suggestion mode (`suggest`) to `git-visual-commits` (`skills/git-visual-commits/SKILL.md`, `skills/git-visual-commits/evals/evals.json`, `test/regression-drivers/git-visual-commits-tests.cs`) that returns one deterministically validated plain-text commit subject using explicit-file, staged, and working-tree precedence, takes precedence over `yolo` and `auto`, never requires a bot alias or mutates the repository, and preserves all existing commit execution modes.
 
 ### Changed
 
@@ -19,7 +20,8 @@ This release adds the SonarCloud analysis of `Codebelt.Agentic.Cli` that was app
 - Changed `.github/workflows/pr.yml` to pass `SONAR_TOKEN` to the shared verification workflow,
 - Changed the remaining `actions/checkout` steps in `.github/workflows/verify.yml` to `codebeltnet/git-checkout`, matching the release flow,
 - Changed every skill hero image from `skills/<name>/assets/hero.jpg` to the repository-level `assets/skills/<name>/hero.jpg`, linked from each SKILL.md through its absolute `raw.githubusercontent.com` URL, so skills.sh still renders it while skill installers no longer copy it, and removed the skill `assets/` folders that held only the image,
-- Changed the SDK launcher paragraph that 20 skills repeated in SKILL.md into a stamped `references/sdk-launcher.md` per skill with a one-line `AgenticCliVersion.LauncherPointer` in SKILL.md, generated from the single source `AgenticCliVersion.LauncherGuidance` by the new `agentic-tooling stamp-launcher-guidance` command (`tooling/Agentic.Tooling/Program.cs`, `tooling/Agentic.Tooling/Validation/RepositoryPoliciesValidation.cs`), with the Templates suite rejecting a missing pointer, an inline copy or a stale reference.
+- Changed the SDK launcher paragraph that 20 skills repeated in SKILL.md into a stamped `references/sdk-launcher.md` per skill with a one-line `AgenticCliVersion.LauncherPointer` in SKILL.md, generated from the single source `AgenticCliVersion.LauncherGuidance` by the new `agentic-tooling stamp-launcher-guidance` command (`tooling/Agentic.Tooling/Program.cs`, `tooling/Agentic.Tooling/Validation/RepositoryPoliciesValidation.cs`), with the Templates suite rejecting a missing pointer, an inline copy or a stale reference,
+- Changed the shared commit-language guidance (`skills/git-visual-commits/references/commit-language.md`, `skills/git-visual-squash-summary/references/commit-language.md`), `git-visual-commits` (`skills/git-visual-commits/SKILL.md`), `AGENTS.md`, and `README.md` to enforce primary semantic-intent emoji selection, forbid using `✨` as a generic default or uncertainty fallback, and document read-only commit suggestion mode alongside the existing commit examples.
 
 ## [0.17.0] - 2026-12-19
 
