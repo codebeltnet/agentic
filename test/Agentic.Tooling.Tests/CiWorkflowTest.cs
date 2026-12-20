@@ -8,7 +8,8 @@ namespace Agentic.Tooling.Tests;
 
 /// <summary>
 /// The CI workflow schedules every deterministic validation suite exactly once, runs the Windows-specific process
-/// ownership tests and the ARM64 file-based app tests on their own runners, and gates the required check on all of them.
+/// ownership tests and the ARM64 file-based app tests on their own runners, analyzes the CLI with SonarCloud, and gates
+/// the required check on all of them.
 /// </summary>
 public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(output)
 {
@@ -62,11 +63,64 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
 
         var gate = Job("quality-gate");
         Assert.Contains("if: always()", gate, StringComparison.Ordinal);
-        Assert.Contains("needs: [validate, validate-windows, validate-arm64, contributor-package]", gate, StringComparison.Ordinal);
-        foreach (var job in new[] { "validate", "validate-windows", "validate-arm64", "contributor-package" })
+        Assert.Contains("needs: [init, validate, validate-windows, validate-arm64, contributor-package, sonarcloud]", gate, StringComparison.Ordinal);
+        foreach (var job in new[] { "init", "validate", "validate-windows", "validate-arm64", "contributor-package" })
         {
             Assert.Contains("needs." + job + ".result }}\" = success", gate, StringComparison.Ordinal);
         }
+
+        // A trusted pull request needs a successful analysis; every other run must have skipped it.
+        Assert.Contains("test \"${{ needs.sonarcloud.result }}\" = \"${{ needs.init.outputs.run-sonarcloud == 'true' && 'success' || 'skipped' }}\"", gate, StringComparison.Ordinal);
+        Assert.DoesNotContain("continue-on-error", Workflow, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SonarCloud_ShouldAnalyzeTheCliWithTheCoverageOfTheValidateSuites()
+    {
+        var job = Job("sonarcloud", ReadWorkflow("sonarcloud.yml"));
+        Assert.Contains("uses: codebeltnet/jobs-sonarcloud/.github/workflows/default.yml@v3", job, StringComparison.Ordinal);
+        Assert.Contains("organization: geekle", job, StringComparison.Ordinal);
+        Assert.Matches(@"(?m)^\s+projectKey: codebelt_agentic\s*$", job);
+        Assert.Contains("configuration: Debug", job, StringComparison.Ordinal);
+        Assert.Contains("projects: src/Codebelt.Agentic.Cli/Codebelt.Agentic.Cli.csproj", job, StringComparison.Ordinal);
+        Assert.Contains("-d:sonar.scanner.scanAll=false", job, StringComparison.Ordinal);
+
+        // The reusable workflow downloads TestResults* and imports *opencover*.xml from them.
+        var validate = Job("validate");
+        Assert.Contains("AGENTIC_TEST_RESULTS: ${{ runner.temp }}/TestResults", validate, StringComparison.Ordinal);
+        Assert.Contains("name: TestResults-${{ matrix.name }}", validate, StringComparison.Ordinal);
+        Assert.Contains("if-no-files-found: error", validate, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SonarCloud_ShouldGateTrustedPullRequestsAndAnalyzeMainOnlyAfterPublishing()
+    {
+        const string call = "uses: ./.github/workflows/sonarcloud.yml";
+        const string secret = "SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}";
+        var pullRequest = Job("sonarcloud");
+        Assert.Contains(call, pullRequest, StringComparison.Ordinal);
+        Assert.Contains("if: needs.init.outputs.run-sonarcloud == 'true'", pullRequest, StringComparison.Ordinal);
+        Assert.Contains("needs: [init, validate]", pullRequest, StringComparison.Ordinal);
+        Assert.Contains(secret, pullRequest, StringComparison.Ordinal);
+        Assert.Contains("RUN_SONARCLOUD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}", Job("init"), StringComparison.Ordinal);
+        Assert.Contains(secret, Job("verification", ReadWorkflow("pr.yml")), StringComparison.Ordinal);
+
+        var release = ReadWorkflow("release.yml");
+        var main = Job("sonarcloud", release);
+        Assert.Contains(call, main, StringComparison.Ordinal);
+        Assert.Contains("needs: [preflight, validate, publish]", main, StringComparison.Ordinal);
+        Assert.Contains("branch: main", main, StringComparison.Ordinal);
+        Assert.Contains("revision: ${{ github.sha }}", main, StringComparison.Ordinal);
+        Assert.Contains(secret, main, StringComparison.Ordinal);
+        Assert.DoesNotContain("SONAR_TOKEN", Job("validate", release), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Coverage_ShouldBeCollectedOnlyWhenAResultsDirectoryIsSet()
+    {
+        Assert.Empty(RepositoryValidation.CoverageArguments(null));
+        Assert.Empty(RepositoryValidation.CoverageArguments(""));
+        Assert.Equal(["--results-directory", "results", "--", "--coverlet", "--coverlet-output-format", "opencover"], RepositoryValidation.CoverageArguments("results"));
     }
 
     [Fact]
