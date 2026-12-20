@@ -8,7 +8,7 @@ description: >
 
 ![Git Worktree Merge](https://raw.githubusercontent.com/codebeltnet/agentic/main/assets/skills/git-worktree-merge/hero.jpg)
 
-Replace the leading `dnx` of each CLI command below with the SDK launcher, which finds the newest SDK inside that same call: Bash `dotnet exec "$(dotnet --list-sdks | sed -nE '$s/^([^ ]+) \[(.*)\][[:space:]]*$/\2\/\1/p')/dotnet.dll" dnx` or PowerShell `dotnet exec "$(@(dotnet --list-sdks)[-1] -replace '^(\S+) \[(.+)\]$','$2/$1')/dotnet.dll" dnx`. Keep native `dnx` only where it already succeeded in this shell, outside Windows. Keep the working directory and arguments, and never retry a failed call unchanged.
+Before running any `dnx` command in this skill, read [references/sdk-launcher.md](references/sdk-launcher.md) and apply it.
 
 Integrate the requested delivery into the current feature branch unless the user names another permitted feature target. Respect repository commit, identity, validation, and PR rules. Protect the default branch and its worktree. Keep delivery local unless the user explicitly authorizes remote operations. Never add AI co-author trailers or rewrite another agent's active branch.
 

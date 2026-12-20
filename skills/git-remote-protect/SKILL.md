@@ -8,7 +8,7 @@ description: >
 
 ![Git Remote Protect](https://raw.githubusercontent.com/codebeltnet/agentic/main/assets/skills/git-remote-protect/hero.jpg)
 
-Replace the leading `dnx` of each CLI command below with the SDK launcher, which finds the newest SDK inside that same call: Bash `dotnet exec "$(dotnet --list-sdks | sed -nE '$s/^([^ ]+) \[(.*)\][[:space:]]*$/\2\/\1/p')/dotnet.dll" dnx` or PowerShell `dotnet exec "$(@(dotnet --list-sdks)[-1] -replace '^(\S+) \[(.+)\]$','$2/$1')/dotnet.dll" dnx`. Keep native `dnx` only where it already succeeded in this shell, outside Windows. Keep the working directory and arguments, and never retry a failed call unchanged.
+Before running any `dnx` command in this skill, read [references/sdk-launcher.md](references/sdk-launcher.md) and apply it.
 
 Audit, plan, apply, verify, and export GitHub repository protection settings through deterministic .NET tooling backed by authenticated `gh` CLI and documented GitHub REST APIs. Default to read-only assessment. Preview every remote write. All scratch outputs must stay outside the repository or beneath Git-ignored `.bot/`.
 

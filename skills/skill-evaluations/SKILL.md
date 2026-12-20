@@ -8,7 +8,7 @@ description: >
 
 ![Skill Evaluations](https://raw.githubusercontent.com/codebeltnet/agentic/main/assets/skills/skill-evaluations/hero.jpg)
 
-Replace the leading `dnx` of each CLI command below with the SDK launcher, which finds the newest SDK inside that same call: Bash `dotnet exec "$(dotnet --list-sdks | sed -nE '$s/^([^ ]+) \[(.*)\][[:space:]]*$/\2\/\1/p')/dotnet.dll" dnx` or PowerShell `dotnet exec "$(@(dotnet --list-sdks)[-1] -replace '^(\S+) \[(.+)\]$','$2/$1')/dotnet.dll" dnx`. Keep native `dnx` only where it already succeeded in this shell, outside Windows. Keep the working directory and arguments, and never retry a failed call unchanged.
+Before running any `dnx` command in this skill, read [references/sdk-launcher.md](references/sdk-launcher.md) and apply it.
 
 Own the batch through reporting. Never start evaluations inside a worker or grader. Respect explicit opt-outs and the workspace's invocation policy. An explicit evaluation request authorizes that batch. Use the first applicable route.
 
