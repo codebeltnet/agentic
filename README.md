@@ -28,7 +28,11 @@ When I want the bot to take credit, I use:
 
 > Please do a git bot commit yolo.
 
-With either request, `yolo` gives the agent approval to commit once the checks pass. Leave it out to review the plan first.
+When I want to review and commit manually in my IDE, I ask for a read-only subject suggestion instead:
+
+> git commit suggest
+
+With `git commit` or `git bot commit`, `yolo` gives the agent approval to commit once the checks pass. Leave it out to review the plan first. `suggest` stays strictly read-only, takes precedence over `yolo` and `auto`, and returns one validated plain-text subject line.
 
 To try another workflow, pick a skill from the [catalog](#available-skills) and use its name after `--skill`.
 
@@ -53,7 +57,7 @@ Select a skill to read its instructions, examples and approval rules.
 
 | Skill | When to use it |
 | --- | --- |
-| [git-visual-commits](skills/git-visual-commits/SKILL.md) | Group changes into commits and review the plan. |
+| [git-visual-commits](skills/git-visual-commits/SKILL.md) | Group changes into commits, review the plan or suggest a single read-only subject line. |
 | [git-visual-squash-summary](skills/git-visual-squash-summary/SKILL.md) | Summarize a branch for a squash merge. |
 | [git-remote-pr](skills/git-remote-pr/SKILL.md) | Preview a pull request or refresh its description. |
 | [git-remote-protect](skills/git-remote-protect/SKILL.md) | Check branch protection and plan governance changes. |
@@ -99,29 +103,6 @@ Select a skill to read its instructions, examples and approval rules.
 | --- | --- |
 | [agent-smith](skills/agent-smith/SKILL.md) | Apply engineering conventions to a development task. |
 | [skill-evaluations](skills/skill-evaluations/SKILL.md) | Compare agent results with and without a skill. |
-
-## Why use separate skills?
-
-A change to a public API can affect several packages. Start with `dotnet-change-impact` to identify affected consumers. Use `git-keep-a-changelog` for the repository summary and `git-nuget-release-notes` for what changed in each package. Each step can run independently.
-
-<details>
-<summary>How commit and release reviews work</summary>
-
-### Why git-visual-commits?
-
-- **Authoritative command routing** keeps commit requests in the commit workflow. **Trigger isolation** keeps a commit request from editing the changelog.
-- **Single-category context gate**: Multi-file plans that initially collapse to one category also require a visible full-context quality gate.
-- **Deterministic trailer gate** checks commit attribution before and after the commit.
-- **CLI override remains deterministic** when you invoke `/git-visual-commits` directly.
-
-### Why compare the whole branch?
-
-- **Final-state first** — computes the cumulative base-to-`HEAD` delta before reading chronology. A change added and reverted on the branch does not belong in the squash summary.
-- **Pull request review**: Covers every surviving change on the full current feature branch across all contributors.
-- **Changelog**: The skill reduces the selected range to surviving base-to-`HEAD` outcomes before section classification and establishes each user-facing release entity against the base.
-- **NuGet release notes**: The skill reduces each package to its surviving base-to-`HEAD` delta before classifying history and establishes each package capability against the base.
-
-</details>
 
 ## Contributing
 
