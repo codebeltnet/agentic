@@ -1334,6 +1334,7 @@ internal static partial class SkillContractsValidation
             "approve APR-...",
             "Wait for the exact `approve APR-...` reply",
             "`yolo` or `auto` only on the same explicit request to apply protection changes",
+            "Invoking this skill by name with a modifier is such a request: `/git-remote-protect yolo`",
             "immediately apply only the just-presented plan",
             "Neither modifier authorizes `--allow-weaken`",
             "Auto-approval expires with the original plan",
