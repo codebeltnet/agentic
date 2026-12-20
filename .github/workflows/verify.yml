@@ -2,11 +2,42 @@ name: Shared Verification
 
 on:
   workflow_call:
+    secrets:
+      SONAR_TOKEN:
+        required: false
 
 permissions:
   contents: read
 
 jobs:
+  init:
+    name: Initialize
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      run-sonarcloud: ${{ steps.vars.outputs.run-sonarcloud }}
+      version: ${{ steps.vars.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install .NET LTS and STS SDKs
+        uses: codebeltnet/install-dotnet@v3
+        with:
+          versionPrecision: 'patch'
+
+      - id: vars
+        name: Calculate workflow variables
+        shell: bash
+        env:
+          # Pull requests from forks and Dependabot receive no repository secrets.
+          RUN_SONARCLOUD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+        run: |
+          set -euo pipefail
+          version="$(dotnet run --project tooling/Agentic.Tooling --configuration Release -- cli-version)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "run-sonarcloud=$RUN_SONARCLOUD" >> "$GITHUB_OUTPUT"
+
   validate:
     name: Validate (${{ matrix.name }})
     runs-on: ubuntu-26.04
@@ -81,7 +112,16 @@ jobs:
       - name: Run validator
         env:
           VALIDATION_NAME: ${{ matrix.name }}
+          AGENTIC_TEST_RESULTS: ${{ runner.temp }}/TestResults
         run: dotnet run --project tooling/Agentic.Tooling --configuration Release -- run-ci-suite --repository-root . --name "$VALIDATION_NAME"
+
+      - name: Upload OpenCover reports
+        if: matrix.name == 'docfx' || matrix.name == 'tooling'
+        uses: actions/upload-artifact@v7
+        with:
+          name: TestResults-${{ matrix.name }}
+          path: ${{ runner.temp }}/TestResults/**/*opencover*.xml
+          if-no-files-found: error
 
   validate-windows:
     name: Validate (windows-process-ownership)
@@ -200,14 +240,27 @@ jobs:
           if ("$sdk10".Trim() -ne "$built".Trim()) { throw "dotnet dnx on .NET 10 ran '$sdk10', not '$built'." }
           "Installed skills run $built through versionless dnx and through dotnet dnx on .NET 10."
 
+  # Runs beside the remaining validation jobs. The release flow analyzes main itself, after publishing.
+  sonarcloud:
+    if: needs.init.outputs.run-sonarcloud == 'true'
+    needs: [init, validate]
+    uses: ./.github/workflows/sonarcloud.yml
+    with:
+      version: ${{ needs.init.outputs.version }}
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
   quality-gate:
     if: always()
-    needs: [validate, validate-windows, validate-arm64, contributor-package]
+    needs: [init, validate, validate-windows, validate-arm64, contributor-package, sonarcloud]
     runs-on: ubuntu-26.04
     steps:
       - name: Require all validation suites
         run: |
+          test "${{ needs.init.result }}" = success
           test "${{ needs.validate.result }}" = success
           test "${{ needs.validate-windows.result }}" = success
           test "${{ needs.validate-arm64.result }}" = success
           test "${{ needs.contributor-package.result }}" = success
+          # Every trusted pull request needs a successful analysis; any other run must have skipped it.
+          test "${{ needs.sonarcloud.result }}" = "${{ needs.init.outputs.run-sonarcloud == 'true' && 'success' || 'skipped' }}"

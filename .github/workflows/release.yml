@@ -207,6 +207,18 @@ jobs:
           test -n "$NUGET_API_KEY" || { echo "::error::NuGet login returned no key"; exit 1; }
           dotnet nuget push "Codebelt.Agentic.Cli.${{ needs.preflight.outputs.version }}.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
 
+  # After publishing, so SonarCloud availability never holds back a release. Reuses the coverage that validate uploaded.
+  sonarcloud:
+    name: Analyze main at the released commit
+    needs: [preflight, validate, publish]
+    uses: ./.github/workflows/sonarcloud.yml
+    with:
+      version: ${{ needs.preflight.outputs.version }}
+      branch: main
+      revision: ${{ github.sha }}
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
   smoke:
     name: Acquire and run the published version (${{ matrix.os }})
     needs: [preflight, publish]
