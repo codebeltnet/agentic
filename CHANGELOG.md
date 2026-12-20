@@ -16,7 +16,8 @@ This release adds the SonarCloud analysis of `Codebelt.Agentic.Cli` that was app
 ### Changed
 
 - Changed the `quality-gate` job in `.github/workflows/verify.yml` to reject a failed, cancelled or unexpectedly skipped SonarCloud analysis, requiring it for every pull request except those from forks and Dependabot, which receive no repository secrets,
-- Changed `.github/workflows/pr.yml` to pass `SONAR_TOKEN` to the shared verification workflow.
+- Changed `.github/workflows/pr.yml` to pass `SONAR_TOKEN` to the shared verification workflow,
+- Changed the remaining `actions/checkout` steps in `.github/workflows/verify.yml` to `codebeltnet/git-checkout`, matching the release flow.
 
 ## [0.17.0] - 2026-12-19
 
