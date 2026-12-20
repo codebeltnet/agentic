@@ -100,7 +100,7 @@ Repo-managed skills live in `skills/<name>/`, the source of truth, and in `~/.cl
 
 ## README Sync
 
-After changing a skill (`SKILL.md`, `FORMS.md`), `AGENTS.md` or `CODING_STANDARDS.md`, update `README.md` before the task is done: the Available Skills table, install examples and Why sections reflect the current skills. A new skill without a README entry is incomplete.
+After changing a skill (`SKILL.md`, `FORMS.md`), `AGENTS.md` or `CODING_STANDARDS.md`, update `README.md` before the task is done so its skill catalog, install examples and overview reflect the current skills. A new skill without a README entry is incomplete. Maintain `README.md` through human and agent review rather than coupling human-facing prose or catalog entries to deterministic validation assertions.
 
 ## Completion gates
 
