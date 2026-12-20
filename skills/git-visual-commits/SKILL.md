@@ -133,7 +133,7 @@ Use the expanded status inventory in Step 1 as the scope of record. `git diff`, 
 ### Commit Language Lock
 
 - Read `references/commit-language.md` in the current session before choosing any emoji or prefix.
-- Resolve that path from this skill's own bundled `references/` directory or installed skill folder first. Do **not** reinterpret it as a repo-root `references/commit-language.md` path unless the user explicitly points you there.
+- Resolve that path from this skill's own bundled `references/` directory or installed skill folder first. Both `references/commit-language.md` and `references/sdk-launcher.md` live directly alongside this `SKILL.md` file; read them directly from that directory and never run broad filesystem scans (such as `find /`) or background searches to locate them. Do **not** reinterpret it as a repo-root `references/commit-language.md` path unless the user explicitly points you there.
 - If the current repository has no `references/commit-language.md` file but the bundled skill reference is available, that is **not** a blocker. Read the bundled skill resource and continue.
 - If that reference is unavailable or unreadable, stop and report the blocker instead of guessing.
 - Default to `<emoji> <short description>`. Do not add a prefix after the emoji unless the user explicitly asked for a combo with conventional commits or conventional prefixes.
@@ -282,11 +282,11 @@ Resolve the inspected scope in strict order:
 2. **Staged changes when present** — check `git diff --staged --name-status`. When staged changes exist, inspect the staged diff (`git diff --staged -- <path>`) and do not pull unrelated unstaged or untracked files into the suggestion.
 3. **Working-tree changes otherwise** — when nothing is staged, inspect the full working tree via `git status --short --untracked-files=all`, read tracked diffs (`git diff -- <path>`), and read relevant non-ignored untracked files directly (respecting `.gitignore`).
 
-Always inspect the actual changes before choosing the emoji and description. When the resolved scope contains unrelated intentions or multiple distinct changes (such as a code fix paired with a documentation or configuration update), reflect all material parts concisely in that single subject within 70 characters rather than switching to a multi-commit plan or silently dropping a material change just to simplify the subject. When no meaningful changes exist in the resolved scope, return one concise plain-text diagnostic (for example, `No uncommitted changes to suggest a commit message for.`) and never fabricate a commit message.
+Always inspect the actual changes before choosing the emoji and description. When the resolved scope contains unrelated intentions or multiple distinct changes (such as a code fix paired with a documentation or configuration update), reflect all material parts concisely in that single subject within 70 characters rather than switching to a multi-commit plan or silently dropping a material change just to simplify the subject. When no meaningful changes exist in the resolved scope, return **only** one concise plain-text diagnostic line (for example, `No uncommitted changes to suggest a commit message for.`) as your entire response — no setup recaps, repository paths, or extra prose — and never fabricate a commit message.
 
 ### Subject Validation and Output Contract
 
-1. Read this `SKILL.md` through EOF, then read `references/commit-language.md` and `references/sdk-launcher.md` directly from this skill's own directory (never scan the filesystem to locate them).
+1. Read this `SKILL.md` through EOF, then read `references/commit-language.md` and `references/sdk-launcher.md` directly from this skill's own directory (never run `find /`, broad filesystem scans, or background searches to locate them).
 2. Compose one subject using the same canonical rules as commit execution: Gitmoji-first selection with extended emoji fallback when Gitmoji has no suitable match, actual Unicode emoji, exactly one ASCII separator space, lowercase imperative opening, maximum 70 characters including emoji and separator, exact casing for technical names, and no conventional prefixes unless explicitly requested.
 3. Choose the emoji from the primary semantic intent of the actual diff. Never use `✨` as a generic default or uncertainty fallback; reserve `✨` strictly for genuinely introduced functionality.
 4. Validate the exact subject before responding using the launcher in `references/sdk-launcher.md`:
@@ -297,7 +297,8 @@ dnx Codebelt.Agentic.Cli --yes -- validate-commit subject --subject '<subject>'
 
 Add `--prefix-mode Required` only when the user explicitly requested a conventional-prefix combo. Fix any failure and rerun the validator. If `references/commit-language.md` or the validator cannot be accessed, return one concise plain-text diagnostic naming the blocker instead of returning an unvalidated subject.
 
-5. On success, return **only the exact subject string accepted by `validate-commit subject` verbatim** as your entire response — no Markdown, no code fences or backticks, no prepended status emoji or label, no explanations, no headings, no tables, no bullet lists, no alternatives, and no notes, repository paths, validation summaries, or setup recaps.
+5. Run a final read-only `git status --short --untracked-files=all` in the target repository to verify that no files were staged, committed, modified, or created.
+6. On success, return **only the exact subject string accepted by `validate-commit subject` verbatim** as your entire response — never change the emoji or wording after validation succeeds without re-running `validate-commit subject`, and include no Markdown, no code fences or backticks, no prepended status emoji or label, no explanations, no headings, no tables, no bullet lists, no alternatives, and no notes, repository paths, validation summaries, or setup recaps.
 
 Example output:
 
