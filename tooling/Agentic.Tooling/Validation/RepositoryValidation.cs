@@ -9,6 +9,8 @@ internal static class RepositoryValidation
     private const string WorktreesSkill = "skills/git-worktree-merge";
     private static readonly TimeSpan BuildTimeout = TimeSpan.FromMinutes(5);
 
+    internal const string MaxTestThreadsEnvironmentVariable = "AGENTIC_MAX_TEST_THREADS";
+
     /// <summary>
     /// The external tools the Docfx suite drives, each with how to provide it, missing from <paramref name="searchPath"/>
     /// (this process's <c>PATH</c> when <see langword="null"/>).
@@ -133,10 +135,14 @@ internal static class RepositoryValidation
             }
 
             output.WriteLine(JsonSerializer.Serialize(results));
-            var failed = results.Count(result => result.Status == "FAIL");
+            var failed = results.Count(result => result.Status is "FAIL" or "TIMEOUT");
+            var timedOut = results.Count(result => result.Status == "TIMEOUT");
             if (failed > 0)
             {
-                progress.Failed($"{failed} of {results.Count} checks failed");
+                var summary = timedOut > 0
+                    ? $"{failed} of {results.Count} checks failed ({timedOut} inner check timed out)"
+                    : $"{failed} of {results.Count} checks failed";
+                progress.Failed(summary);
                 return 1;
             }
 
@@ -150,6 +156,10 @@ internal static class RepositoryValidation
                 {
                     await check().ConfigureAwait(false);
                     results.Add(new RepositoryCheck(name, "PASS", string.Empty));
+                }
+                catch (ValidationCheckTimeoutException exception)
+                {
+                    results.Add(new RepositoryCheck(name, "TIMEOUT", exception.Message));
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or System.Xml.XmlException or
                     JsonException or FileBasedAppBuildException or System.ComponentModel.Win32Exception)
@@ -173,11 +183,20 @@ internal static class RepositoryValidation
         var work = Directory.CreateTempSubdirectory("agentic-worktrees-");
         try
         {
-            // worktree-state is a capability of the skills' .NET tool; the driver runs it from this build.
+            // worktree-state is a capability of the skills' .NET tool; reuse the prepared CLI when verified for this run.
+            var prepared = PreparedValidationArtifacts.TryLoadForCurrentRun(root);
+            var cliTask = prepared is not null
+                ? Task.FromResult(prepared.CliAssembly)
+                : AgenticCliBuild.BuildAsync(root, Path.Combine(work.FullName, "cli"), diagnostics.WriteLine, cancellationToken);
+            if (prepared is not null)
+            {
+                diagnostics.WriteLine($"Reusing prepared CLI assembly: {prepared.CliAssembly} (version {prepared.Version}).");
+            }
+
             var builds = await Task.WhenAll(
                 BuildAsync(fixture + "/workspace-host.cs"),
                 BuildAsync("test/regression-drivers/worktree-coordination.cs"),
-                AgenticCliBuild.BuildAsync(root, Path.Combine(work.FullName, "cli"), diagnostics.WriteLine, cancellationToken)).ConfigureAwait(false);
+                cliTask).ConfigureAwait(false);
             var (host, tests, cli) = (builds[0], builds[1], builds[2]);
             await RunVerifiedAsync(new ChildProcessRequest("dotnet", [tests, host, cli], root, Timeout: BuildTimeout),
                 line => line.StartsWith("[COMPLETE]", StringComparison.Ordinal) && line.EndsWith("simulated coordination scenarios passed", StringComparison.Ordinal),
@@ -236,26 +255,87 @@ internal static class RepositoryValidation
         };
     }
 
+    internal static int? ResolveMaxTestThreads(string? rawValue) =>
+        int.TryParse(rawValue, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var threads) && threads > 0
+            ? threads
+            : null;
+
     /// <summary>The <c>dotnet test</c> arguments that write an OpenCover report under <paramref name="resultsDirectory"/>; none when it is not set.</summary>
     internal static IReadOnlyList<string> CoverageArguments(string? resultsDirectory) =>
-        string.IsNullOrWhiteSpace(resultsDirectory) ? [] : ["--results-directory", resultsDirectory, "--", "--coverlet", "--coverlet-output-format", "opencover"];
+        TestPlatformArguments(resultsDirectory, maxTestThreads: null);
+
+    /// <summary>
+    /// Builds the Microsoft.Testing.Platform arguments for <c>dotnet test</c>, combining optional OpenCover reporting
+    /// and an optional xUnit <c>--max-threads</c> bound behind a single <c>--</c> separator.
+    /// </summary>
+    internal static IReadOnlyList<string> TestPlatformArguments(string? resultsDirectory, int? maxTestThreads = null)
+    {
+        var arguments = new List<string>();
+        var platformArguments = new List<string>();
+        if (!string.IsNullOrWhiteSpace(resultsDirectory))
+        {
+            arguments.Add("--results-directory");
+            arguments.Add(resultsDirectory);
+            platformArguments.Add("--coverlet");
+            platformArguments.Add("--coverlet-output-format");
+            platformArguments.Add("opencover");
+        }
+
+        if (maxTestThreads is { } threads and > 0)
+        {
+            platformArguments.Add("--max-threads");
+            platformArguments.Add(threads.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        if (platformArguments.Count > 0)
+        {
+            arguments.Add("--");
+            arguments.AddRange(platformArguments);
+        }
+
+        return arguments;
+    }
 
     private static async Task RunTestsAsync(string root, string project, string? explicitVersion, TextWriter diagnostics, TimeSpan timeout, CancellationToken cancellationToken)
     {
         // Validation builds the tool at the authoritative intended version, as a pack before its tag does, so tests
         // that run the packed tool exercise the intended stable version.
         var version = (await Packaging.AgenticCliVersion.ResolveAsync(root, explicitVersion, cancellationToken: cancellationToken).ConfigureAwait(false)).Version;
+        var prepared = PreparedValidationArtifacts.TryLoadForCurrentRun(root, version);
+        var reusePreparedBuild = prepared is not null && prepared.CanReuseTestProject(project);
+        var maxTestThreads = ResolveMaxTestThreads(Environment.GetEnvironmentVariable(MaxTestThreadsEnvironmentVariable));
         var cliHome = Directory.CreateTempSubdirectory("agentic-dotnet-home-");
-        var environment = new Dictionary<string, string>(CreateIsolatedDotNetEnvironment(cliHome.FullName), StringComparer.Ordinal);
+        var environment = new Dictionary<string, string>(CreateIsolatedDotNetEnvironment(cliHome.FullName), StringComparer.Ordinal)
+        {
+            // Do not leak the outer validate-local manifest or thread budget into nested tests that invoke validate-repository on fixtures.
+            [PreparedValidationArtifacts.EnvironmentVariable] = string.Empty,
+            [MaxTestThreadsEnvironmentVariable] = string.Empty,
+            ["MSBUILDDISABLENODEREUSE"] = "1",
+            ["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0",
+        };
         if (!string.IsNullOrWhiteSpace(explicitVersion))
         {
             environment["AGENTIC_CLI_VERSION"] = version;
         }
 
+        var platformArguments = TestPlatformArguments(Environment.GetEnvironmentVariable("AGENTIC_TEST_RESULTS"), maxTestThreads);
+        string[] arguments = reusePreparedBuild
+            ? ["test", "--project", project, "--configuration", "Release", "--no-build", .. platformArguments]
+            : ["test", "--project", project, "--configuration", "Release", $"-p:MinVerVersionOverride={version}", .. platformArguments];
+        if (reusePreparedBuild)
+        {
+            diagnostics.WriteLine($"Reusing prepared Release build for {project} (version {version}, --no-build).");
+        }
+
+        if (maxTestThreads is { } threads)
+        {
+            diagnostics.WriteLine($"Delegating xUnit collection parallelism for {project} via --max-threads {threads} (native ProcessorCount: {Environment.ProcessorCount}).");
+        }
+
         try
         {
             await RunVerifiedAsync(
-                new ChildProcessRequest("dotnet", ["test", "--project", project, "--configuration", "Release", $"-p:MinVerVersionOverride={version}", .. CoverageArguments(Environment.GetEnvironmentVariable("AGENTIC_TEST_RESULTS"))],
+                new ChildProcessRequest("dotnet", arguments,
                     Path.Combine(root, "test"), Environment: environment, Timeout: timeout),
                 line => line.Contains("Test run summary: Passed!", StringComparison.Ordinal),
                 diagnostics, cancellationToken).ConfigureAwait(false);
@@ -293,12 +373,20 @@ internal static class RepositoryValidation
             diagnostics.WriteLine($"[WARN] {request.FileName} descendants outlived their parent process.");
         }
 
-        if (outcome.TimedOut || outcome.ExitCode != 0 || !marker)
+        if (outcome.TimedOut)
         {
-            var reason = outcome.TimedOut ? "timed out" : outcome.ExitCode != 0 ? $"exited with code {outcome.ExitCode}" : "did not report success";
+            var limit = ProgressWriter.FormatElapsed(request.Timeout ?? outcome.Elapsed);
+            throw new ValidationCheckTimeoutException($"inner check timed out after {limit}: {request.FileName} {string.Join(' ', request.Arguments)}");
+        }
+
+        if (outcome.ExitCode != 0 || !marker)
+        {
+            var reason = outcome.ExitCode != 0 ? $"exited with code {outcome.ExitCode}" : "did not report success";
             throw new InvalidDataException($"{request.FileName} {string.Join(' ', request.Arguments)} {reason}.");
         }
     }
 
     private sealed record RepositoryCheck(string Name, string Status, string Details);
+
+    private sealed class ValidationCheckTimeoutException(string message) : Exception(message);
 }

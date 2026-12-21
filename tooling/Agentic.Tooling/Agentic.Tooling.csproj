@@ -24,4 +24,27 @@
     <InternalsVisibleTo Include="Agentic.Tooling.Tests" />
     <InternalsVisibleTo Include="Agentic.Tooling.Docfx.Tests" />
   </ItemGroup>
+  <Target Name="WriteToolingInputsManifest" AfterTargets="CoreCompile">
+    <ItemGroup>
+      <_ToolingInput Include="@(Compile)" />
+      <_ToolingInput Include="@(Content)" />
+      <_ToolingInput Include="$(MSBuildProjectFullPath)" />
+      <_ToolingInput Include="$(MSBuildThisFileDirectory)..\..\Directory.Build.props" Condition="Exists('$(MSBuildThisFileDirectory)..\..\Directory.Build.props')" />
+      <_ToolingInput Include="$(MSBuildThisFileDirectory)..\..\Directory.Build.targets" Condition="Exists('$(MSBuildThisFileDirectory)..\..\Directory.Build.targets')" />
+      <_ToolingInput Include="$(MSBuildThisFileDirectory)..\..\Directory.Packages.props" Condition="Exists('$(MSBuildThisFileDirectory)..\..\Directory.Packages.props')" />
+    </ItemGroup>
+    <GetFileHash Files="@(_ToolingInput)" Algorithm="SHA256" HashEncoding="hex">
+      <Output TaskParameter="Items" ItemName="_ToolingInputHashed" />
+    </GetFileHash>
+    <ItemGroup>
+      <_ToolingInputLine Include="# configuration=$(Configuration)" />
+      <_ToolingInputLine Include="# target-framework=$(TargetFramework)" />
+      <_ToolingInputLine Include="$([MSBuild]::MakeRelative('$(MSBuildThisFileDirectory)..\..', '%(_ToolingInputHashed.FullPath)').Replace('\', '/'))=%(_ToolingInputHashed.FileHash)" />
+      <FileWrites Include="$(IntermediateOutputPath)agentic-tooling.inputs.sha256" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)agentic-tooling.inputs.sha256" Lines="@(_ToolingInputLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+  <Target Name="CopyToolingInputsManifest" AfterTargets="CopyFilesToOutputDirectory" Condition="Exists('$(IntermediateOutputPath)agentic-tooling.inputs.sha256')">
+    <Copy SourceFiles="$(IntermediateOutputPath)agentic-tooling.inputs.sha256" DestinationFiles="$(OutputPath)agentic-tooling.inputs.sha256" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

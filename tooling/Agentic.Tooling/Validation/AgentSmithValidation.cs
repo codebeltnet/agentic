@@ -20,42 +20,58 @@ internal static partial class AgentSmithValidation
 
     public static async Task<int> RunAsync(string root, string? gitRef, TextWriter output, TextWriter diagnostics, CancellationToken cancellationToken, string? builtCli = null)
     {
-        var progress = new ProgressWriter(diagnostics, "validate-agent-smith", quiet: false, heartbeats: true, ProgressWriter.DefaultHeartbeatInterval);
-        progress.Start(string.IsNullOrWhiteSpace(gitRef) ? "WORKTREE" : gitRef);
-        using var heartbeatStop = new CancellationTokenSource();
-        var heartbeat = progress.HeartbeatUntilCancelledAsync(() => "running agent-smith checks", heartbeatStop.Token);
-        try
+        PreparedCliArtifact? preparedCli = null;
+        if (!string.IsNullOrWhiteSpace(builtCli))
         {
-            var checks = await ValidateAsync(new RepoSourceReader(root, gitRef), diagnostics, cancellationToken, builtCli).ConfigureAwait(false);
-            var summary = $"All Agent Smith focused checks passed ({checks} content/schema checks plus Roslyn recovery regressions).";
-            output.WriteLine(summary);
-            progress.Complete(summary);
-            return 0;
+            try
+            {
+                preparedCli = await PreparedCliArtifact.CaptureFromWorkingTreeAsync(root, builtCli, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                var progress = new ProgressWriter(diagnostics, "validate-agent-smith", quiet: false, heartbeats: false, ProgressWriter.DefaultHeartbeatInterval);
+                progress.Start(string.IsNullOrWhiteSpace(gitRef) ? "WORKTREE" : gitRef);
+                progress.Failed(exception.Message);
+                return 1;
+            }
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or FileBasedAppBuildException)
-        {
-            progress.Failed(exception.Message);
-            return 1;
-        }
-        finally
-        {
-            await heartbeatStop.CancelAsync().ConfigureAwait(false);
-            await heartbeat.ConfigureAwait(false);
-        }
+
+        return await RunWithPreparedCliAsync(root, gitRef, output, diagnostics, cancellationToken, preparedCli).ConfigureAwait(false);
     }
 
-    public static async Task<int> RunRefIsolationAsync(string root, TextWriter output, TextWriter diagnostics, CancellationToken cancellationToken)
+    public static async Task<int> RunRefIsolationAsync(string root, TextWriter output, TextWriter diagnostics, CancellationToken cancellationToken, string? builtCli = null)
     {
         var progress = new ProgressWriter(diagnostics, "validate-agent-smith-ref", quiet: false, heartbeats: true, ProgressWriter.DefaultHeartbeatInterval);
-        progress.Start("6 historical ref-isolation scenarios");
+        progress.Start("10 historical ref-isolation scenarios");
         using var heartbeatStop = new CancellationTokenSource();
         var heartbeat = progress.HeartbeatUntilCancelledAsync(() => "running agent-smith ref-isolation scenarios", heartbeatStop.Token);
         var testRoot = Directory.CreateTempSubdirectory("agent-smith-ref-");
         try
         {
             var utf8NoBom = new UTF8Encoding(false);
+            var skill = await File.ReadAllTextAsync(Path.Combine(root, SkillPath, "SKILL.md"), utf8NoBom, cancellationToken).ConfigureAwait(false);
             var regression = await File.ReadAllTextAsync(Path.Combine(root, RegressionRelative), utf8NoBom, cancellationToken).ConfigureAwait(false);
             var repair = await File.ReadAllTextAsync(Path.Combine(root, RepairRelative), utf8NoBom, cancellationToken).ConfigureAwait(false);
+
+            // Prepare one verified working-tree CLI artifact; scenarios whose effective build inputs match it reuse it,
+            // while genuinely mutated worktree or historical production sources are forced to rebuild.
+            var preparedAssembly = builtCli;
+            if (string.IsNullOrWhiteSpace(preparedAssembly))
+            {
+                preparedAssembly = PreparedValidationArtifacts.TryLoadForCurrentRun(root)?.CliAssembly;
+            }
+
+            if (string.IsNullOrWhiteSpace(preparedAssembly))
+            {
+                preparedAssembly = await AgenticCliBuild.BuildAsync(root, Path.Combine(testRoot.FullName, "prepared-cli"), diagnostics.WriteLine, cancellationToken).ConfigureAwait(false);
+            }
+
+            var preparedCli = await PreparedCliArtifact.CaptureFromWorkingTreeAsync(root, preparedAssembly, cancellationToken).ConfigureAwait(false);
+
+            var failingSkill = await CreateFixtureAsync(root, testRoot.FullName, "failing-worktree-skill", cancellationToken).ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(failingSkill.Root, SkillPath, "SKILL.md"),
+                skill.Replace("Be concise, precise, natural, and technically defensible.", "WORKTREE SKILL SENTINEL", StringComparison.Ordinal),
+                utf8NoBom, cancellationToken).ConfigureAwait(false);
 
             var failingRegression = await CreateFixtureAsync(root, testRoot.FullName, "failing-worktree-regression", cancellationToken).ConfigureAwait(false);
             await File.WriteAllTextAsync(Path.Combine(failingRegression.Root, RegressionRelative),
@@ -64,8 +80,15 @@ internal static partial class AgentSmithValidation
 
             var failingSibling = await CreateFixtureAsync(root, testRoot.FullName, "failing-worktree-sibling", cancellationToken).ConfigureAwait(false);
             await File.WriteAllTextAsync(Path.Combine(failingSibling.Root, RepairRelative),
-                repair.Replace(EncodingMarker, "throw new InvalidOperationException(\"WORKTREE REPAIR SENTINEL\");", StringComparison.Ordinal),
+                repair.Replace(EncodingMarker, EncodingMarker + " if (args.Length > 0) { return 42; }", StringComparison.Ordinal),
                 utf8NoBom, cancellationToken).ConfigureAwait(false);
+
+            var failingHistoricalSibling = await CreateFixtureAsync(root, testRoot.FullName, "failing-history-sibling", cancellationToken).ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(failingHistoricalSibling.Root, RepairRelative),
+                repair.Replace(EncodingMarker, EncodingMarker + " if (args.Length > 0) { return 43; }", StringComparison.Ordinal),
+                utf8NoBom, cancellationToken).ConfigureAwait(false);
+            var failingRepairRef = await CommitFixtureAsync(failingHistoricalSibling.Root, "Failing historical production source fixture", cancellationToken).ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(failingHistoricalSibling.Root, RepairRelative), repair, utf8NoBom, cancellationToken).ConfigureAwait(false);
 
             var failingHistory = await CreateFixtureAsync(root, testRoot.FullName, "failing-history", cancellationToken).ConfigureAwait(false);
             await File.WriteAllTextAsync(Path.Combine(failingHistory.Root, RegressionRelative),
@@ -74,8 +97,14 @@ internal static partial class AgentSmithValidation
             var failingRef = await CommitFixtureAsync(failingHistory.Root, "Failing historical fixture", cancellationToken).ConfigureAwait(false);
             await File.WriteAllTextAsync(Path.Combine(failingHistory.Root, RegressionRelative), regression, utf8NoBom, cancellationToken).ConfigureAwait(false);
 
+            // Schedule the two genuine production-source rebuilds first so they execute in one parallel wave, followed by
+            // the scenarios whose verified CLI inputs match the prepared artifact.
             (string Name, string Root, string? GitRef, bool ShouldPass, string Evidence)[] scenarios =
             [
+                ("No-ref validation detects failing worktree production source", failingSibling.Root, null, false, "Expected: [0] Actual: [42]"),
+                ("Prepared working-tree binary cannot replace failing historical production source", failingHistoricalSibling.Root, failingRepairRef, false, "Expected: [0] Actual: [43]"),
+                ("Historical validation ignores failing worktree skill", failingSkill.Root, failingSkill.PassingRef, true, "All Agent Smith focused checks passed"),
+                ("No-ref validation detects failing worktree skill", failingSkill.Root, null, false, "SKILL.md must contain"),
                 ("Historical regression ignores failing worktree regression", failingRegression.Root, failingRegression.PassingRef, true, "All Roslyn multi-project artifact repair tests passed."),
                 ("No-ref validation executes the worktree regression", failingRegression.Root, null, false, "WORKTREE REGRESSION SENTINEL"),
                 ("Historical regression ignores failing worktree sibling", failingSibling.Root, failingSibling.PassingRef, true, "All Roslyn multi-project artifact repair tests passed."),
@@ -94,7 +123,7 @@ internal static partial class AgentSmithValidation
                 var scenario = scenarios[index];
                 using var scenarioOut = new StringWriter();
                 using var scenarioDiag = new StringWriter();
-                var exit = await RunAsync(scenario.Root, scenario.GitRef, scenarioOut, scenarioDiag, ct).ConfigureAwait(false);
+                var exit = await RunWithPreparedCliAsync(scenario.Root, scenario.GitRef, scenarioOut, scenarioDiag, ct, preparedCli).ConfigureAwait(false);
                 outcomes[index] = (exit == 0, scenarioOut.ToString() + Environment.NewLine + scenarioDiag.ToString());
             }).ConfigureAwait(false);
 
@@ -116,7 +145,9 @@ internal static partial class AgentSmithValidation
                 output.WriteLine($"[PASS] {scenario.Name}");
             }
 
-            var summary = $"All Agent Smith ref isolation tests passed ({scenarios.Length} scenarios).";
+            var reusedCount = outcomes.Count(o => o.CombinedOutput.Contains("Reusing verified prepared CLI", StringComparison.Ordinal));
+            var rebuiltCount = outcomes.Count(o => o.CombinedOutput.Contains("cli" + Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar + "Codebelt.Agentic.Cli", StringComparison.Ordinal));
+            var summary = $"All Agent Smith ref isolation tests passed ({scenarios.Length} scenarios; {reusedCount} reused prepared CLI, {rebuiltCount} rebuilt mutated CLI).";
             output.WriteLine(summary);
             progress.Complete(summary);
             return 0;
@@ -143,7 +174,33 @@ internal static partial class AgentSmithValidation
         }
     }
 
-    internal static async Task<int> ValidateAsync(RepoSourceReader source, TextWriter diagnostics, CancellationToken cancellationToken, string? builtCli = null)
+    private static async Task<int> RunWithPreparedCliAsync(string root, string? gitRef, TextWriter output, TextWriter diagnostics, CancellationToken cancellationToken, PreparedCliArtifact? preparedCli)
+    {
+        var progress = new ProgressWriter(diagnostics, "validate-agent-smith", quiet: false, heartbeats: true, ProgressWriter.DefaultHeartbeatInterval);
+        progress.Start(string.IsNullOrWhiteSpace(gitRef) ? "WORKTREE" : gitRef);
+        using var heartbeatStop = new CancellationTokenSource();
+        var heartbeat = progress.HeartbeatUntilCancelledAsync(() => "running agent-smith checks", heartbeatStop.Token);
+        try
+        {
+            var checks = await ValidateAsync(new RepoSourceReader(root, gitRef), diagnostics, cancellationToken, preparedCli).ConfigureAwait(false);
+            var summary = $"All Agent Smith focused checks passed ({checks} content/schema checks plus Roslyn recovery regressions).";
+            output.WriteLine(summary);
+            progress.Complete(summary);
+            return 0;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or FileBasedAppBuildException)
+        {
+            progress.Failed(exception.Message);
+            return 1;
+        }
+        finally
+        {
+            await heartbeatStop.CancelAsync().ConfigureAwait(false);
+            await heartbeat.ConfigureAwait(false);
+        }
+    }
+
+    internal static async Task<int> ValidateAsync(RepoSourceReader source, TextWriter diagnostics, CancellationToken cancellationToken, PreparedCliArtifact? preparedCli = null)
     {
         var checks = 0;
         void Require(string name, string content, string needle)
@@ -365,10 +422,9 @@ internal static partial class AgentSmithValidation
                 testsPath = Path.Combine(workRoot.FullName, "tree", RegressionRelative);
             }
 
-            // The repair is the tool's repair-roslyn-multiproject-artifacts capability, built from the same source.
-            var repairAssembly = source.IsWorkingTree && builtCli is not null
-                ? builtCli
-                : await AgenticCliBuild.BuildAsync(source, workRoot.FullName, diagnostics.WriteLine, cancellationToken).ConfigureAwait(false);
+            // The repair is the tool's repair-roslyn-multiproject-artifacts capability; reuse the prepared CLI only when
+            // its effective build inputs, configuration, target framework and SDK version match this source tree or ref.
+            var repairAssembly = await AgenticCliBuild.ResolveOrBuildAsync(source, workRoot.FullName, preparedCli, diagnostics.WriteLine, cancellationToken).ConfigureAwait(false);
             var testsAssembly = await FileBasedAppBuild.BuildAsync(testsPath, diagnostics.WriteLine, TimeSpan.FromMinutes(4), cancellationToken).ConfigureAwait(false);
 
             var runOutput = new StringBuilder();

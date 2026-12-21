@@ -15,7 +15,8 @@
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="../../tooling/Agentic.Tooling/Agentic.Tooling.csproj" />
+    <ProjectReference Include="../../tooling/Agentic.Tooling/Agentic.Tooling.csproj" Condition="'$(SkipToolingHostBuild)' != 'true'" />
+    <ProjectReference Include="../../tooling/Agentic.Tooling/Agentic.Tooling.csproj" Targets="GetTargetPath" Condition="'$(SkipToolingHostBuild)' == 'true'" />
     <ProjectReference Include="../../src/Codebelt.Agentic.Cli/Codebelt.Agentic.Cli.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../Agentic.Tooling.FakeProcess/Agentic.Tooling.FakeProcess.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../Agentic.Tooling.FakeGitHub/Agentic.Tooling.FakeGitHub.csproj" ReferenceOutputAssembly="false" />

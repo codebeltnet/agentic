@@ -33,8 +33,18 @@ public class ValidateLocalCommandTest : Test
                 exit 1
             }
             'Silent' { exit 0 }
-            'Processors' { [IO.File]::WriteAllText((Join-Path $root ('processors-' + $PID)), [string]$env:DOTNET_PROCESSOR_COUNT); Complete 1 }
+            'TestThreads' {
+                [IO.File]::WriteAllText((Join-Path $root ('threads-' + $PID)), [string]$env:AGENTIC_MAX_TEST_THREADS)
+                [IO.File]::WriteAllText((Join-Path $root ('dotnet-procs-' + $PID)), [string]$env:DOTNET_PROCESSOR_COUNT)
+                Complete 1
+            }
+            'InnerTimeout' {
+                [Console]::Out.WriteLine('[{"Name":"fixture","Status":"TIMEOUT","Details":"inner check timed out after 12m 00s"}]')
+                [Console]::Error.WriteLine('[FAILED] validate-repository | 1 of 1 checks failed (1 inner check timed out) | elapsed: 0.1 s')
+                exit 1
+            }
             'Noisy' { [Console]::Error.WriteLine('[FAILED] eval-runner fanout | preflight_incompatible (exit 2) | elapsed: 0.1s'); Complete 1 }
+            'PreparedEnv' { [IO.File]::WriteAllText((Join-Path $root ('prepared-' + $PID)), [string]$env:AGENTIC_PREPARED_ARTIFACTS); Complete 1 }
             'Empty' { [Console]::Out.WriteLine('[]'); [Console]::Error.WriteLine('[COMPLETE] validate-repository | 0 checks passed | elapsed: 0.1 s'); exit 0 }
             'Timed' {
                 $marker = Join-Path $root ('interval-' + $PID)
@@ -43,6 +53,13 @@ public class ValidateLocalCommandTest : Test
                 $deadline = [DateTime]::UtcNow.AddSeconds(30)
                 while (@(Get-ChildItem -LiteralPath $root -Filter 'interval-*.start').Count -lt 2 -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 20 }
                 Start-Sleep -Milliseconds 700
+                [IO.File]::WriteAllText("$marker.end", [DateTime]::UtcNow.Ticks.ToString())
+                Complete 1
+            }
+            { $_ -in @('Tooling', 'Docfx', 'Templates', 'Worktrees', 'Pr') } {
+                $marker = Join-Path $root ('suite-' + $suite + '-' + $PID)
+                [IO.File]::WriteAllText("$marker.start", [DateTime]::UtcNow.Ticks.ToString())
+                Start-Sleep -Milliseconds $(if ($suite -in @('Tooling', 'Docfx', 'Templates')) { 600 } else { 250 })
                 [IO.File]::WriteAllText("$marker.end", [DateTime]::UtcNow.Ticks.ToString())
                 Complete 1
             }
@@ -158,6 +175,11 @@ public class ValidateLocalCommandTest : Test
             Assert.Equal("TIMEOUT", statuses["hang"]);
             Assert.Equal("PASS", statuses["alpha"]);
             Assert.Equal(1, coverage.GetProperty("TimedOut").GetInt32());
+            Assert.Equal(0, coverage.GetProperty("InnerCheckTimedOut").GetInt32());
+            using var summary = JsonDocument.Parse(await File.ReadAllTextAsync(stdout.Trim(), TestContext.Current.CancellationToken));
+            var hangResult = Assert.Single(summary.RootElement.GetProperty("Results").EnumerateArray(), r => r.GetProperty("Name").GetString() == "hang");
+            Assert.Equal("outer-suite", hangResult.GetProperty("TimeoutScope").GetString());
+            Assert.Contains(hangResult.GetProperty("Details").EnumerateArray(), d => d.GetString()!.Contains("outer suite timeout reached", StringComparison.Ordinal));
             var pid = int.Parse(await File.ReadAllTextAsync(fixture.Workspace.File(Path.Combine("repo", "grandchild.pid")), TestContext.Current.CancellationToken), CultureInfo.InvariantCulture);
             Assert.False(IsRunning(pid), $"grandchild process {pid} survived the timeout");
         }
@@ -202,41 +224,149 @@ public class ValidateLocalCommandTest : Test
         Assert.All(summary.RootElement.GetProperty("Results").EnumerateArray(), result => Assert.True(result.GetProperty("Seconds").GetDouble() >= 0));
     }
 
-    [Theory]
-    [InlineData(2, 1, 2)]
-    [InlineData(8, 2, 4)]
-    [InlineData(16, 2, 8)]
-    [InlineData(24, 2, 12)]
-    [InlineData(36, 3, 12)]
-    [InlineData(60, 5, 12)]
-    public void DefaultBudget_ShouldReserveCapacityForNestedWorkers(int processors, int slots, int share)
+    [Fact]
+    public async Task RunAsync_ShouldDistinguishInnerCheckTimeoutsFromOuterSuiteTimeouts()
     {
-        Assert.Equal((slots, share), ResourceBudget.For(processors, 64L << 30, ResourceBudget.DefaultConcurrency(processors), 5));
+        using var fixture = new Fixture(("inner", "InnerTimeout"), ("alpha", "Good"));
+        var (exitCode, stdout, stderr) = await fixture.RunAsync();
+
+        TestOutput.WriteLine(stderr);
+        Assert.Equal(1, exitCode);
+        Assert.Contains("inner check timed out: 1", stderr, StringComparison.Ordinal);
+        using var summary = JsonDocument.Parse(await File.ReadAllTextAsync(stdout.Trim(), TestContext.Current.CancellationToken));
+        var coverage = summary.RootElement.GetProperty("Coverage");
+        Assert.Equal(0, coverage.GetProperty("TimedOut").GetInt32());
+        Assert.Equal(1, coverage.GetProperty("InnerCheckTimedOut").GetInt32());
+        var inner = Assert.Single(summary.RootElement.GetProperty("Results").EnumerateArray(), r => r.GetProperty("Name").GetString() == "inner");
+        Assert.Equal("FAIL", inner.GetProperty("Status").GetString());
+        Assert.Equal("inner-check", inner.GetProperty("TimeoutScope").GetString());
+        Assert.Contains(inner.GetProperty("Details").EnumerateArray(), d => d.GetString()!.Contains("inner check timed out", StringComparison.Ordinal));
     }
 
     [Theory]
-    [InlineData(32, 64, 32, 5, 5, 6)]
-    [InlineData(8, 64, 32, 5, 2, 4)]
-    [InlineData(4, 64, 32, 5, 1, 4)]
-    [InlineData(2, 64, 32, 5, 1, 2)]
-    [InlineData(32, 4, 32, 5, 2, 16)]
-    [InlineData(32, 64, 1, 5, 1, 32)]
-    public void ResourceBudget_ShouldGiveEveryConcurrentSuiteAtLeastACiRunnerShare(int processors, long memoryGiB, int maxConcurrency, int suites, int concurrency, int perSuite)
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(4)]
+    [InlineData(8)]
+    [InlineData(12)]
+    [InlineData(16)]
+    [InlineData(24)]
+    [InlineData(32)]
+    [InlineData(48)]
+    [InlineData(64)]
+    [InlineData(96)]
+    [InlineData(128)]
+    public void ResourceBudget_ShouldRespectHardwareBoundsAndAvoidOversubscriptionAcrossProfiles(int processors)
     {
-        Assert.Equal((concurrency, perSuite), ResourceBudget.For(processors, memoryGiB << 30, maxConcurrency, suites));
+        foreach (var suites in new[] { 1, 2, 3, 5, 10 })
+        {
+            var defaultMax = ResourceBudget.DefaultConcurrency(processors);
+            Assert.True(defaultMax >= 1, $"default concurrency must be positive for {processors} processors");
+
+            var (concurrency, threadsPerSuite) = ResourceBudget.For(processors, 128L << 30, defaultMax, suites);
+            Assert.InRange(concurrency, 1, Math.Min(defaultMax, suites));
+            Assert.True(threadsPerSuite >= 1);
+            Assert.True(threadsPerSuite <= Math.Max(1, processors / ResourceBudget.ProcessorsPerTestWorker),
+                $"per-suite test workers ({threadsPerSuite}) exceeded nested-work headroom on {processors} processors with {suites} suites");
+            if (processors < 2 * ResourceBudget.ProcessorsPerSuiteFloor)
+            {
+                Assert.Equal(1, concurrency);
+            }
+        }
     }
 
     [Fact]
-    public async Task RunAsync_ShouldLimitConcurrencyToTheHostAndGiveEachSuiteItsProcessorShare()
+    public void ResourceBudget_ShouldScaleMonotonicallyWithoutFixedThreadCeilings()
     {
-        using var fixture = new Fixture(("p1", "Processors"), ("p2", "Processors"), ("p3", "Processors"));
+        int[] processorProfiles = [1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128];
+        var previousThreads = 0;
+        foreach (var processors in processorProfiles)
+        {
+            var (_, threadsPerSuite) = ResourceBudget.For(processors, 256L << 30, ResourceBudget.DefaultConcurrency(processors), 5);
+            Assert.True(threadsPerSuite >= previousThreads, $"test threads regressed from {previousThreads} to {threadsPerSuite} at {processors} processors");
+            previousThreads = threadsPerSuite;
+        }
+
+        var (_, highThreads) = ResourceBudget.For(128, 256L << 30, ResourceBudget.DefaultConcurrency(128), 5);
+        Assert.True(highThreads > 32, "high-core hosts must scale beyond fixed low ceilings");
+
+        // Capable mid-size hosts (12, 16, 20 LPs) keep 2 suite slots (1 heavyweight + lightweight overlap) with adaptive xUnit threads.
+        foreach (var midProcessors in new[] { 12, 16, 20 })
+        {
+            var (midConcurrency, midThreads) = ResourceBudget.For(midProcessors, 64L << 30, ResourceBudget.DefaultConcurrency(midProcessors), 5);
+            Assert.Equal(2, midConcurrency);
+            Assert.True(midThreads >= 4);
+        }
+
+        Assert.Equal((2, 8), ResourceBudget.For(24, 128L << 30, ResourceBudget.DefaultConcurrency(24), 5));
+    }
+
+    [Fact]
+    public void ResourceBudget_ShouldRespectMemoryConstraints()
+    {
+        long[] memoryProfilesGiB = [1, 2, 4, 8, 64];
+        var previousConcurrency = 0;
+        var previousThreads = 0;
+        foreach (var memoryGiB in memoryProfilesGiB)
+        {
+            var (concurrency, threadsPerSuite) = ResourceBudget.For(64, memoryGiB << 30, maxConcurrency: 16, suites: 5);
+            Assert.True(concurrency >= previousConcurrency);
+            Assert.True(threadsPerSuite >= previousThreads);
+            Assert.True(concurrency <= Math.Max(1, (int)((memoryGiB << 30) / ResourceBudget.MemoryPerSuiteBytes)));
+            Assert.True(threadsPerSuite <= Math.Max(1, (int)((memoryGiB << 30) / ResourceBudget.MemoryPerTestWorkerBytes)));
+            previousConcurrency = concurrency;
+            previousThreads = threadsPerSuite;
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldNeverOverlapHeavyweightSuitesWhileAllowingLightweightOverlap()
+    {
+        using var fixture = new Fixture(("tooling", "Tooling"), ("docfx", "Docfx"), ("templates", "Templates"), ("worktrees", "Worktrees"), ("pr", "Pr"));
+
+        var (exitCode, _, _) = await fixture.RunAsync(maxConcurrency: 4, processors: 24);
+
+        Assert.Equal(0, exitCode);
+        var intervals = Directory.GetFiles(fixture.Workspace.File("repo"), "suite-*.start")
+            .Select(start =>
+            {
+                var name = Path.GetFileNameWithoutExtension(start).Split('-')[1];
+                return (Suite: name, Start: ReadTicks(start), End: ReadTicks(Path.ChangeExtension(start, ".end")));
+            })
+            .ToArray();
+        Assert.Equal(5, intervals.Length);
+
+        var heavy = intervals.Where(item => SuiteMatrix.IsHeavyweightSuite(item.Suite)).ToArray();
+        Assert.Equal(3, heavy.Length);
+        var heavyOverlap = heavy.Max(a => heavy.Count(b => b.Start <= a.Start && a.Start < b.End));
+        Assert.Equal(1, heavyOverlap);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldPreserveNativeProcessorVisibilityAndPassTestThreadBudget()
+    {
+        using var fixture = new Fixture(("p1", "TestThreads"), ("p2", "TestThreads"), ("p3", "TestThreads"));
+        var expectedDotnetProcs = Environment.GetEnvironmentVariable("DOTNET_PROCESSOR_COUNT") ?? string.Empty;
 
         var (exitCode, _, stderr) = await fixture.RunAsync(maxConcurrency: 8, processors: 8);
 
         Assert.Equal(0, exitCode);
-        Assert.Contains("concurrency: 2 | processors per suite: 4", stderr, StringComparison.Ordinal);
-        var shares = Directory.GetFiles(fixture.Workspace.File("repo"), "processors-*").Select(File.ReadAllText).ToArray();
-        Assert.Equal(["4", "4", "4"], shares);
+        Assert.Contains("concurrency: 2 | test threads per suite: 2", stderr, StringComparison.Ordinal);
+        var threadBudgets = Directory.GetFiles(fixture.Workspace.File("repo"), "threads-*").Select(File.ReadAllText).ToArray();
+        Assert.Equal(["2", "2", "2"], threadBudgets);
+        var observedDotnetProcs = Directory.GetFiles(fixture.Workspace.File("repo"), "dotnet-procs-*").Select(File.ReadAllText).ToArray();
+        Assert.Equal([expectedDotnetProcs, expectedDotnetProcs, expectedDotnetProcs], observedDotnetProcs);
+    }
+
+    [Fact]
+    public void RepositoryValidation_TestPlatformArguments_ShouldCombineCoverletAndMaxThreadsBehindOneSeparator()
+    {
+        Assert.Empty(RepositoryValidation.TestPlatformArguments(null, null));
+        Assert.Equal(["--", "--max-threads", "6"], RepositoryValidation.TestPlatformArguments(null, 6));
+        Assert.Equal(["--results-directory", "out", "--", "--coverlet", "--coverlet-output-format", "opencover"],
+            RepositoryValidation.TestPlatformArguments("out", null));
+        Assert.Equal(["--results-directory", "out", "--", "--coverlet", "--coverlet-output-format", "opencover", "--max-threads", "6"],
+            RepositoryValidation.TestPlatformArguments("out", 6));
     }
 
     [Fact]
@@ -484,6 +614,171 @@ public class ValidateLocalCommandTest : Test
         Assert.True(whileSilent >= 2, $"expected heartbeats while all four suites were silent, saw {whileSilent}");
     }
 
+    [Fact]
+    public async Task RunAsync_ShouldFailImmediatelyWithoutDispatchingSuitesWhenPreparationFails()
+    {
+        using var fixture = new Fixture(("alpha", "Good"), ("beta", "Good"));
+        var progressPath = fixture.Workspace.File("progress.json");
+
+        var (exitCode, stdout, stderr) = await fixture.RunAsync(
+            progressFile: progressPath,
+            prepareAsync: (_, _, logRoot, _, _, _) => Task.FromResult<PreparationResult?>(
+                new PreparationResult("FAIL", 1.2, Path.Combine(logRoot, "prepare.log"), "0.17.2", [@"test\Agentic_Tooling_Tests"], null, "simulated compiler error")));
+
+        TestOutput.WriteLine(stderr);
+        Assert.Equal(1, exitCode);
+        Assert.Contains("mandatory preparation failed", stderr, StringComparison.Ordinal);
+        using var summary = JsonDocument.Parse(await File.ReadAllTextAsync(stdout.Trim(), TestContext.Current.CancellationToken));
+        Assert.Equal("FAIL", summary.RootElement.GetProperty("Preparation").GetProperty("Status").GetString());
+        var coverage = summary.RootElement.GetProperty("Coverage");
+        Assert.Equal(2, coverage.GetProperty("Expected").GetInt32());
+        Assert.Equal(0, coverage.GetProperty("Executed").GetInt32());
+        Assert.Equal(2, coverage.GetProperty("NotRun").GetInt32());
+        Assert.False(coverage.GetProperty("Verified").GetBoolean());
+        Assert.All(summary.RootElement.GetProperty("Results").EnumerateArray(), result =>
+        {
+            Assert.Equal("NOT RUN", result.GetProperty("Status").GetString());
+            Assert.Null(result.GetProperty("Log").GetString());
+            Assert.Contains(result.GetProperty("Details").EnumerateArray(), detail => detail.GetString()!.Contains("simulated compiler error", StringComparison.Ordinal));
+        });
+        using var progress = JsonDocument.Parse(await File.ReadAllTextAsync(progressPath, TestContext.Current.CancellationToken));
+        Assert.Equal("failed", progress.RootElement.GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldPassPreparedManifestPathToDispatchedSuites()
+    {
+        using var fixture = new Fixture(("alpha", "PreparedEnv"), ("beta", "PreparedEnv"));
+        string? expectedManifest = null;
+
+        var (exitCode, _, _) = await fixture.RunAsync(
+            prepareAsync: (_, _, logRoot, _, _, _) =>
+            {
+                expectedManifest = Path.Combine(logRoot, "prepared-artifacts.json");
+                File.WriteAllText(expectedManifest, "{}");
+                return Task.FromResult<PreparationResult?>(new PreparationResult("PASS", 0.5, Path.Combine(logRoot, "prepare.log"), "0.17.2", [@"src\Codebelt_Agentic_Cli"], expectedManifest, null));
+            });
+
+        Assert.Equal(0, exitCode);
+        var observed = Directory.GetFiles(fixture.Workspace.File("repo"), "prepared-*").Select(File.ReadAllText).ToArray();
+        Assert.Equal(2, observed.Length);
+        Assert.All(observed, value => Assert.Equal(expectedManifest, value));
+    }
+
+    [Fact]
+    public void ValidationPreparation_ShouldSelectMinimalSolutionTargetsForMatrix()
+    {
+        Assert.Empty(ValidationPreparation.RequiredSolutionTargets([new SuiteEntry("pr", "Pr")]));
+        Assert.Equal([@"src\Codebelt_Agentic_Cli"], ValidationPreparation.RequiredSolutionTargets([new SuiteEntry("templates", "Templates"), new SuiteEntry("worktrees", "Worktrees")]));
+        Assert.Equal([@"test\Agentic_Tooling_Docfx_Tests"], ValidationPreparation.RequiredSolutionTargets([new SuiteEntry("docfx", "Docfx")]));
+        Assert.Equal([@"test\Agentic_Tooling_Tests", @"test\Agentic_Tooling_Docfx_Tests"],
+            ValidationPreparation.RequiredSolutionTargets([new SuiteEntry("templates", "Templates"), new SuiteEntry("pr", "Pr"), new SuiteEntry("docfx", "Docfx"), new SuiteEntry("tooling", "Tooling"), new SuiteEntry("worktrees", "Worktrees")]));
+    }
+
+    [Fact]
+    public void ValidationPreparation_ShouldDetectReleaseToolingHostOnlyForMatchingRepositoryOutput()
+    {
+        using var temp = new TempDirectory();
+        var releaseHost = Path.Combine(temp.Path, "tooling", "Agentic.Tooling", "bin", "Release", "net10.0", "agentic-tooling.dll");
+        var debugHost = Path.Combine(temp.Path, "tooling", "Agentic.Tooling", "bin", "Debug", "net10.0", "agentic-tooling.dll");
+        Directory.CreateDirectory(Path.GetDirectoryName(releaseHost)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(debugHost)!);
+        File.WriteAllText(releaseHost, string.Empty);
+        File.WriteAllText(debugHost, string.Empty);
+
+        Assert.True(ValidationPreparation.IsRunningFromReleaseToolingHost(temp.Path, releaseHost));
+        Assert.False(ValidationPreparation.IsRunningFromReleaseToolingHost(temp.Path, debugHost));
+        Assert.False(ValidationPreparation.IsRunningFromReleaseToolingHost(temp.File("other-repo"), releaseHost));
+    }
+
+    [Fact]
+    public void ValidationPreparation_ShouldDetectStaleToolingHostByInputContentHashNotTimestampsAlone()
+    {
+        using var temp = new TempDirectory();
+        var sourceFile = temp.File(Path.Combine("tooling", "Agentic.Tooling", "Program.cs"));
+        var releaseHost = temp.File(Path.Combine("tooling", "Agentic.Tooling", "bin", "Release", "net10.0", "agentic-tooling.dll"));
+        var manifestPath = Path.Combine(Path.GetDirectoryName(releaseHost)!, ValidationPreparation.ToolingInputsManifestFileName);
+        Directory.CreateDirectory(Path.GetDirectoryName(sourceFile)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(releaseHost)!);
+        File.WriteAllText(sourceFile, "class Program { }");
+        File.WriteAllText(releaseHost, string.Empty);
+
+        // Missing manifest is treated as stale.
+        Assert.False(ValidationPreparation.VerifyToolingHostFreshness(temp.Path, releaseHost).IsFresh);
+
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(sourceFile)));
+        File.WriteAllText(manifestPath, $"# configuration=Release\n# target-framework=net10.0\ntooling/Agentic.Tooling/Program.cs={hash}\n");
+        Assert.True(ValidationPreparation.VerifyToolingHostFreshness(temp.Path, releaseHost).IsFresh);
+
+        // Wrong configuration in the manifest invalidates freshness.
+        File.WriteAllText(manifestPath, $"# configuration=Debug\n# target-framework=net10.0\ntooling/Agentic.Tooling/Program.cs={hash}\n");
+        Assert.False(ValidationPreparation.VerifyToolingHostFreshness(temp.Path, releaseHost).IsFresh);
+        File.WriteAllText(manifestPath, $"# configuration=Release\n# target-framework=net10.0\ntooling/Agentic.Tooling/Program.cs={hash}\n");
+
+        // Content edit with a backdated timestamp still invalidates freshness.
+        var earlier = DateTime.UtcNow.AddDays(-2);
+        File.WriteAllText(sourceFile, "class Program { static void Main() { } }");
+        File.SetLastWriteTimeUtc(sourceFile, earlier);
+        var mutated = ValidationPreparation.VerifyToolingHostFreshness(temp.Path, releaseHost);
+        Assert.False(mutated.IsFresh);
+        Assert.Contains("changed", mutated.StaleReason, StringComparison.Ordinal);
+
+        // Restoring original content restores freshness; adding a new .cs file invalidates it.
+        File.WriteAllText(sourceFile, "class Program { }");
+        Assert.True(ValidationPreparation.VerifyToolingHostFreshness(temp.Path, releaseHost).IsFresh);
+
+        var added = temp.File(Path.Combine("tooling", "Agentic.Tooling", "NewHelper.cs"));
+        File.WriteAllText(added, "class NewHelper { }");
+        var withAdded = ValidationPreparation.VerifyToolingHostFreshness(temp.Path, releaseHost);
+        Assert.False(withAdded.IsFresh);
+        Assert.Contains("NewHelper.cs", withAdded.StaleReason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PreparedValidationArtifacts_ShouldVerifyRepositoryVersionAndOutputsBeforeEnablingReuse()
+    {
+        using var temp = new TempDirectory();
+        var root = Skills.SkillScript.RepositoryRoot;
+        var version = FileVersionInfo.GetVersionInfo(AgenticCli.Assembly).ProductVersion!;
+        var testDll = typeof(ValidateLocalCommandTest).Assembly.Location;
+        var manifestPath = temp.File("prepared-artifacts.json");
+        var manifest = new PreparedValidationArtifacts(
+            PreparedValidationArtifacts.ManifestSchema,
+            PreparedValidationArtifacts.NormalizePath(root),
+            "Release",
+            "net10.0",
+            version,
+            AgenticCli.Assembly,
+            ["Agentic.Tooling.Tests"],
+            new Dictionary<string, string[]>(StringComparer.Ordinal)
+            {
+                ["Agentic.Tooling.Tests"] = [testDll, FakeProcess.Executable],
+            });
+        manifest.WriteTo(manifestPath);
+
+        Assert.Null(PreparedValidationArtifacts.TryLoadForCurrentRun(root, version, manifestPathOverride: ""));
+        Assert.Null(PreparedValidationArtifacts.TryLoadForCurrentRun(temp.Path, version, manifestPathOverride: manifestPath));
+
+        var loaded = PreparedValidationArtifacts.TryLoadForCurrentRun(root, version, manifestPathOverride: manifestPath);
+        Assert.NotNull(loaded);
+        Assert.True(loaded.CanReuseTestProject("Agentic.Tooling.Tests"));
+        Assert.False(loaded.CanReuseTestProject("Agentic.Tooling.Docfx.Tests"));
+
+        Assert.Throws<InvalidDataException>(() => PreparedValidationArtifacts.TryLoadForCurrentRun(root, "99.99.99", manifestPathOverride: manifestPath));
+        Assert.Throws<InvalidDataException>(() => PreparedValidationArtifacts.TryLoadForCurrentRun(root, version, manifestPathOverride: temp.File("missing.json")));
+
+        var missingOutputManifest = manifest with
+        {
+            RequiredProjectFiles = new Dictionary<string, string[]>(StringComparer.Ordinal)
+            {
+                ["Agentic.Tooling.Tests"] = [temp.File("missing-output.dll")],
+            },
+        };
+        missingOutputManifest.WriteTo(manifestPath);
+        var loadedMissing = PreparedValidationArtifacts.TryLoadForCurrentRun(root, version, manifestPathOverride: manifestPath)!;
+        Assert.Throws<InvalidDataException>(() => loadedMissing.CanReuseTestProject("Agentic.Tooling.Tests"));
+    }
+
     private static async Task<(Dictionary<string, string?> Statuses, JsonElement Coverage)> ReadSummaryAsync(string stdout)
     {
         using var summary = JsonDocument.Parse(await File.ReadAllTextAsync(stdout.Trim(), TestContext.Current.CancellationToken));
@@ -526,7 +821,8 @@ public class ValidateLocalCommandTest : Test
 
         public async Task<(int ExitCode, string Stdout, string Stderr)> RunAsync(
             int maxConcurrency = 4, int timeoutSeconds = 60, int deadlineSeconds = 0, int heartbeatSeconds = 10, string? progressFile = null,
-            CancellationTokenSource? cancellation = null, IReadOnlyList<string>? launcher = null, string? outputRoot = null, bool defaultLauncher = false, int processors = 64)
+            CancellationTokenSource? cancellation = null, IReadOnlyList<string>? launcher = null, string? outputRoot = null, bool defaultLauncher = false, int processors = 64,
+            Func<string, IReadOnlyList<SuiteEntry>, string, int, Diagnostics.ProgressWriter, CancellationToken, Task<PreparationResult?>>? prepareAsync = null)
         {
             var stdout = new StringWriter();
             var stderr = new StringWriter();
@@ -543,6 +839,7 @@ public class ValidateLocalCommandTest : Test
                 DeadlineSeconds = deadlineSeconds,
                 HeartbeatSeconds = heartbeatSeconds,
                 SuiteLauncher = defaultLauncher ? null : launcher ?? Launcher,
+                PrepareAsync = prepareAsync,
             };
             var token = cancellation?.Token ?? TestContext.Current.CancellationToken;
             var exitCode = await ValidateLocalCommand.RunAsync(options, stdout, stderr, token);

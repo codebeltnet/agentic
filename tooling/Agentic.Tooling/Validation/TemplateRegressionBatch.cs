@@ -28,14 +28,24 @@ internal static class TemplateRegressionBatch
         var preserve = true;
         try
         {
-            // The skill capabilities are one tool: build it once here and hand the same assembly to every driver.
-            var cli = await AgenticCliBuild.BuildAsync(root, Path.Combine(work.FullName, "cli"), diagnostics.WriteLine, cancellationToken).ConfigureAwait(false);
+            // The skill capabilities are one tool: reuse the prepared CLI when verified for this run, otherwise build it once here.
+            var prepared = PreparedValidationArtifacts.TryLoadForCurrentRun(root);
+            string cli;
+            if (prepared is not null)
+            {
+                diagnostics.WriteLine($"Reusing prepared CLI assembly: {prepared.CliAssembly} (version {prepared.Version}).");
+                cli = prepared.CliAssembly;
+            }
+            else
+            {
+                cli = await AgenticCliBuild.BuildAsync(root, Path.Combine(work.FullName, "cli"), diagnostics.WriteLine, cancellationToken).ConfigureAwait(false);
+            }
             var items = new ParallelItem[]
             {
+                Tooling("agent-smith-ref", "validate-agent-smith-ref", "--repository-root", root, "--built-cli", cli),
                 Tooling("scaffold-mtp-lib", "validate-scaffold-mtp", "--repository-root", root, "--scope", "Library"),
                 Tooling("scaffold-mtp-app", "validate-scaffold-mtp", "--repository-root", root, "--scope", "App"),
                 CliDriver("git-remote-release", cli),
-                Tooling("agent-smith-ref", "validate-agent-smith-ref", "--repository-root", root),
                 Tooling("agent-smith", "validate-agent-smith", "--repository-root", root, "--built-cli", cli),
                 CliDriver("git-visual-commits", cli),
             };

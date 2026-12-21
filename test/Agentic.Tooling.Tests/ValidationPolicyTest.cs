@@ -386,4 +386,74 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
 
         Assert.Empty(RepositoryValidation.MissingDocfxPrerequisites(bin));
     }
+
+    [Fact]
+    public async Task PreparedCliArtifact_ShouldMatchOnlyWhenEffectiveInputsConfigAndDependenciesMatchAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var repo = new TempDirectory();
+        Directory.CreateDirectory(repo.File("src/Codebelt.Agentic.Cli"));
+        Directory.CreateDirectory(repo.File("assets/dotnet-docfx-digest"));
+        File.WriteAllText(repo.File("src/Codebelt.Agentic.Cli/Program.cs"), "class Program { static void Main() {} }\r\n");
+        File.WriteAllText(repo.File("assets/dotnet-docfx-digest/run-actions.js"), "console.log('v1');\r\n");
+        File.WriteAllText(repo.File("Directory.Build.props"), "<Project />\r\n");
+        File.WriteAllText(repo.File("Directory.Build.targets"), "<Project />\r\n");
+        File.WriteAllText(repo.File("Directory.Packages.props"), "<Project><ItemGroup><PackageVersion Include=\"A\" Version=\"1.0.0\" /></ItemGroup></Project>\r\n");
+        File.WriteAllText(repo.File(".editorconfig"), "root = true\r\n");
+
+        static async Task RunGitAsync(string root, string[] arguments, CancellationToken token)
+        {
+            var outcome = await Execution.ChildProcess.RunAsync(new Execution.ChildProcessRequest("git", arguments, root, Timeout: TimeSpan.FromSeconds(30)),
+                (_, _) => { }, onStarted: null, token);
+            Assert.Equal(0, outcome.ExitCode);
+        }
+
+        await RunGitAsync(repo.Path, ["init", "--quiet"], ct);
+        await RunGitAsync(repo.Path, ["add", "."], ct);
+        await RunGitAsync(repo.Path, ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "v1"], ct);
+
+        using var cliDir = new TempDirectory();
+        var cliDll = cliDir.File("agentic.dll");
+        File.WriteAllText(cliDll, "placeholder");
+        File.WriteAllText(cliDir.File("agentic.runtimeconfig.json"), "{}");
+
+        var prepared = await PreparedCliArtifact.CaptureFromWorkingTreeAsync(repo.Path, cliDll, ct);
+
+        // Matches identical working tree and identical Git HEAD (including CRLF working tree vs LF Git blob).
+        Assert.True(await prepared.MatchesAsync(new RepoSourceReader(repo.Path, null), ct));
+        Assert.True(await prepared.MatchesAsync(new RepoSourceReader(repo.Path, "HEAD"), ct));
+
+        // Rejects configuration or target framework mismatch.
+        Assert.False(await prepared.MatchesAsync(new RepoSourceReader(repo.Path, null), ct, configuration: "Debug"));
+        Assert.False(await prepared.MatchesAsync(new RepoSourceReader(repo.Path, null), ct, targetFramework: "net11.0"));
+
+        // Working-tree mutation to production source invalidates worktree match while HEAD still matches.
+        File.AppendAllText(repo.File("src/Codebelt.Agentic.Cli/Program.cs"), "// mutated\n");
+        Assert.False(await prepared.MatchesAsync(new RepoSourceReader(repo.Path, null), ct));
+        Assert.True(await prepared.MatchesAsync(new RepoSourceReader(repo.Path, "HEAD"), ct));
+
+        // Committing the mutated production source makes HEAD mismatch the earlier prepared working-tree artifact.
+        await RunGitAsync(repo.Path, ["add", "."], ct);
+        await RunGitAsync(repo.Path, ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "v2"], ct);
+        Assert.False(await prepared.MatchesAsync(new RepoSourceReader(repo.Path, "HEAD"), ct));
+        Assert.True(await prepared.MatchesAsync(new RepoSourceReader(repo.Path, "HEAD~1"), ct));
+
+        // Restore source and verify dependency mutation (Directory.Packages.props) and added file both invalidate match.
+        File.WriteAllText(repo.File("src/Codebelt.Agentic.Cli/Program.cs"), "class Program { static void Main() {} }\r\n");
+        Assert.True(await prepared.MatchesAsync(new RepoSourceReader(repo.Path, null), ct));
+
+        File.WriteAllText(repo.File("Directory.Packages.props"), "<Project><ItemGroup><PackageVersion Include=\"A\" Version=\"2.0.0\" /></ItemGroup></Project>\r\n");
+        Assert.False(await prepared.MatchesAsync(new RepoSourceReader(repo.Path, null), ct));
+        File.WriteAllText(repo.File("Directory.Packages.props"), "<Project><ItemGroup><PackageVersion Include=\"A\" Version=\"1.0.0\" /></ItemGroup></Project>\r\n");
+        Assert.True(await prepared.MatchesAsync(new RepoSourceReader(repo.Path, null), ct));
+
+        File.WriteAllText(repo.File("src/Codebelt.Agentic.Cli/Extra.cs"), "class Extra {}\n");
+        Assert.False(await prepared.MatchesAsync(new RepoSourceReader(repo.Path, null), ct));
+        File.Delete(repo.File("src/Codebelt.Agentic.Cli/Extra.cs"));
+        Assert.True(await prepared.MatchesAsync(new RepoSourceReader(repo.Path, null), ct));
+
+        // Missing assembly file invalidates reuse.
+        File.Delete(cliDll);
+        Assert.False(await prepared.MatchesAsync(new RepoSourceReader(repo.Path, null), ct));
+    }
 }

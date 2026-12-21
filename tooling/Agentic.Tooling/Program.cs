@@ -311,8 +311,9 @@ internal static class Program
     {
         var arguments = new ArgumentReader(args);
         var root = arguments.RepositoryRoot();
+        var builtCli = arguments.Optional("--built-cli");
         arguments.EnsureConsumed();
-        return AgentSmithValidation.RunRefIsolationAsync(root, Console.Out, Console.Error, cancellationToken);
+        return AgentSmithValidation.RunRefIsolationAsync(root, Console.Out, Console.Error, cancellationToken, builtCli);
     }
 
     private static Task<int> ValidateScaffoldMtpAsync(string[] args, CancellationToken cancellationToken)
