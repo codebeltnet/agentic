@@ -63,7 +63,7 @@ internal static class Program
                     Exit 0 only when every item passed; 1 when one failed or timed out; 2 for an invalid item file.
         stamp-launcher-guidance
                     Writes AgenticCliVersion.LauncherReference to references/sdk-launcher.md in every skill that runs
-                    Codebelt.Agentic.Cli, and prints each file it changed. SKILL.md keeps only AgenticCliVersion.LauncherPointer;
+                    Codebelt.Agentic.Cli, and prints each file it changed. SKILL.md points to that reference;
                     the Templates suite rejects a stale or missing reference.
         csrun-integration
                     Optional maintainer integration for dotnet-csrun: runs the focused fixtures through a trusted local csrun.ps1

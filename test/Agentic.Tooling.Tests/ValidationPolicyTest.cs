@@ -273,7 +273,7 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
     [Fact]
     public void LauncherGuidance_ShouldCoverReferenceOnlyConsumersOnce()
     {
-        const string pointer = Packaging.AgenticCliVersion.LauncherPointer;
+        const string pointer = "See `" + Packaging.AgenticCliVersion.LauncherReferencePath + "` first.";
         const string reference = Packaging.AgenticCliVersion.LauncherReference;
         const string referencePath = Packaging.AgenticCliVersion.LauncherReferencePath;
         const string command = Packaging.AgenticCliVersion.CommandPrefix + " digest";
@@ -284,7 +284,7 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
             ("skills/b/references/run.md", command),
             ("skills/b/SKILL.md", "See AGENTS.md"),
             ($"skills/b/{referencePath}", reference),
-            ("skills/c/SKILL.md", $"{pointer}\n{command}\n{pointer}"),
+            ("skills/c/SKILL.md", $"{command}\n\nAny other wording may link [the launcher]({referencePath})."),
             ($"skills/c/{referencePath}", reference),
             ("skills/d/SKILL.md", "No tool"),
             ($"skills/d/{referencePath}", "# SDK launcher\n\nmentions " + Packaging.AgenticCliVersion.CommandPrefix),
@@ -294,7 +294,7 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
             ("skills/g/SKILL.md", $"{pointer}\n{Packaging.AgenticCliVersion.LauncherGuidance}\n{command}"),
             ($"skills/g/{referencePath}", reference),
         ]);
-        Assert.Equal(["skills/b/SKILL.md", "skills/c/SKILL.md", $"skills/e/{referencePath}", $"skills/f/{referencePath}", "skills/g/SKILL.md"], violations);
+        Assert.Equal(["skills/b/SKILL.md", $"skills/e/{referencePath}", $"skills/f/{referencePath}", "skills/g/SKILL.md"], violations);
     }
 
     [Fact]
