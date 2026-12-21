@@ -381,16 +381,16 @@ internal static partial class RepositoryPoliciesValidation
         }
     }
 
-    [GeneratedRegex(@"^(?:tooling/eval-runners/|test/regression-drivers/|skills/[^/]+/scripts/)[^/]+\.cs$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:tooling/eval-runners/|skills/[^/]+/scripts/)[^/]+\.cs$", RegexOptions.CultureInvariant)]
     private static partial Regex FileBasedAppLocation();
 
     public static bool MatchesAiCliLaunch(string content) => AiCliLaunchPatterns.Any(pattern => pattern.IsMatch(content));
 
     public static async Task ValidateModelFreeAutomationAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
-        var candidatePaths = (await source.ListWorktreeOrTrackedSubtreesAsync(["tooling", "test/regression-drivers", ".github"], cancellationToken).ConfigureAwait(false))
-            // Repository automation scripts: the regression drivers, the scripts directly under tooling/ and the workflows.
-            .Where(path => (path.StartsWith("test/regression-drivers/", StringComparison.Ordinal) || path.StartsWith(".github/", StringComparison.Ordinal) ||
+        var candidatePaths = (await source.ListWorktreeOrTrackedSubtreesAsync(["tooling", ".github"], cancellationToken).ConfigureAwait(false))
+            // Repository automation scripts: the scripts directly under tooling/ and the workflows.
+            .Where(path => (path.StartsWith(".github/", StringComparison.Ordinal) ||
                     (path.StartsWith("tooling/", StringComparison.Ordinal) && path.Count(c => c == '/') == 1)) &&
                 AutomationExtensions.Contains(Path.GetExtension(path)))
             .ToArray();

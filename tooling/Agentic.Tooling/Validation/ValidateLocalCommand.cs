@@ -129,17 +129,15 @@ internal static class ValidateLocalCommand
         var heartbeat = progress.HeartbeatUntilCancelledAsync(run.DescribeLiveness, heartbeatStop.Token);
         var heartbeatFile = run.RefreshProgressFileAsync(progress.HeartbeatInterval, heartbeatStop.Token);
 
-        // Run heavyweight suites (Tooling, Docfx, Templates) one at a time so each owns its internal parallelism without
-        // competing against peer heavy test or build hosts, while lightweight suites (Worktrees, Pr) overlap in spare slots.
+        // Run heavyweight suites (Tooling, Docfx) one at a time so each owns its internal parallelism without
+        // competing against peer heavy test or build hosts, while lightweight suites (Templates) overlap in spare slots.
         var pending = matrix
             .OrderBy(entry => entry.Suite switch
             {
                 "Tooling" => 0,
                 "Docfx" => 1,
                 "Templates" => 2,
-                "Worktrees" => 3,
-                "Pr" => 4,
-                _ => 5,
+                _ => 3,
             })
             .ToList();
         var running = new List<(SuiteEntry Entry, Task<SuiteResult> Task)>();

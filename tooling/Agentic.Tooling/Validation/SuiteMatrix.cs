@@ -39,13 +39,13 @@ internal sealed record SuiteEntry(string Name, string Suite)
 internal static partial class SuiteMatrix
 {
     /// <summary>Every suite <c>validate-repository</c> runs; CI schedules each exactly once.</summary>
-    public static IReadOnlyList<string> RepositorySuites { get; } = ["Templates", "Pr", "Docfx", "Tooling", "Worktrees"];
+    public static IReadOnlyList<string> RepositorySuites { get; } = ["Templates", "Docfx", "Tooling"];
 
     /// <summary>
     /// Suites whose high CPU, memory, and nested child-process fanout warrant non-overlapping execution with other
     /// heavyweight suites so each owns its internal parallelism without contending against peer test or build hosts.
     /// </summary>
-    public static bool IsHeavyweightSuite(string suite) => suite is "Tooling" or "Docfx" or "Templates";
+    public static bool IsHeavyweightSuite(string suite) => suite is "Tooling" or "Docfx";
 
     public static IReadOnlyList<SuiteEntry> Load(string workflowPath)
     {

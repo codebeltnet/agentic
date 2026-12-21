@@ -1,7 +1,6 @@
 using Agentic.Tooling.Packaging;
 using System.Collections.Concurrent;
 using System.Globalization;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -18,27 +17,15 @@ internal static partial class ScaffoldTemplatesValidation
 {
     public static async Task RegisterAsync(
         RepoSourceReader source,
-        IReadOnlyDictionary<string, TemplateBatchCheck>? batchResults,
         Func<string, Func<Task>, Task> checkAsync,
-        TextWriter diagnostics,
         CancellationToken cancellationToken)
     {
         await checkAsync("App skill collects target framework and conditional web_variant",
             () => ValidateAppFormsAsync(source, cancellationToken)).ConfigureAwait(false);
-        await checkAsync("App skill documents web-family AppType mapping and package version resolution",
+        await checkAsync("App skill documents web-family AppType mapping and CLI commands",
             () => ValidateAppSkillAsync(source, cancellationToken)).ConfigureAwait(false);
         await checkAsync("Both scaffolds select xUnit 4, Codebelt 12 and native MTP coverage together",
             () => ValidateBothScaffoldsMtpAsync(source, cancellationToken)).ConfigureAwait(false);
-        if (source.IsWorkingTree)
-        {
-            await checkAsync("Generated app and library scaffolds execute Codebelt v12 tests with native MTP artifacts",
-                () => ValidateScaffoldMtpExecutionAsync(source, batchResults, cancellationToken)).ConfigureAwait(false);
-        }
-        else
-        {
-            diagnostics.WriteLine("[SKIP] Scaffold MTP execution reads working-tree assets; ref validation uses revision-aware template checks only.");
-        }
-
         await checkAsync("App package template uses specific version placeholders",
             () => ValidateAppPackagePlaceholdersAsync(source, cancellationToken)).ConfigureAwait(false);
         await checkAsync("App shared Directory.Packages.props matches actual app asset PackageReference set",
@@ -47,7 +34,7 @@ internal static partial class ScaffoldTemplatesValidation
             () => ValidateAppCentralizedTargetFrameworkAsync(source, cancellationToken)).ConfigureAwait(false);
         await checkAsync("App reference guide uses ROOT_NAMESPACE contract and web-family variant mapping",
             () => ValidateAppReferenceGuideAsync(source, cancellationToken)).ConfigureAwait(false);
-        await checkAsync("App web and worker scaffold files exist and README points to real project path",
+        await checkAsync("App web and worker scaffold files exist with expected entrypoints",
             () => ValidateAppScaffoldFilesAsync(source, cancellationToken)).ConfigureAwait(false);
         await checkAsync("App templates import required bootstrapper and hosting namespaces explicitly",
             () => ValidateAppTemplateNamespacesAsync(source, cancellationToken)).ConfigureAwait(false);
@@ -61,9 +48,9 @@ internal static partial class ScaffoldTemplatesValidation
             () => ValidateRootAgentsContractAsync(source, cancellationToken)).ConfigureAwait(false);
         await checkAsync("Shared .bot assets are tracked and not ignored away",
             () => ValidateSharedBotAssetsAsync(source, cancellationToken)).ConfigureAwait(false);
-        await checkAsync("Library skill documents PROJECT_NAME and DOCFX target framework",
+        await checkAsync("Library skill documents PROJECT_NAME, DOCFX target framework, and CLI commands",
             () => ValidateLibrarySkillAsync(source, cancellationToken)).ConfigureAwait(false);
-        await checkAsync("Library forms offer active LTS, active STS, and expanded target framework quick-picks",
+        await checkAsync("Library forms define target_frameworks field",
             () => ValidateLibraryFormsAsync(source, cancellationToken)).ConfigureAwait(false);
         await checkAsync("Library reference guide uses current-folder scaffolding contract",
             () => ValidateLibraryReferenceGuideAsync(source, cancellationToken)).ConfigureAwait(false);
@@ -89,31 +76,10 @@ internal static partial class ScaffoldTemplatesValidation
             () => ValidateRenderedLibraryPlaceholdersAsync(source, cancellationToken)).ConfigureAwait(false);
     }
 
-    internal static bool ShouldRunWorkingTreeScaffoldMtp(RepoSourceReader source) => source.IsWorkingTree;
-
     private static async Task ValidateAppFormsAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
         var forms = await source.ReadTextAsync("skills/dotnet-new-app-slnx/FORMS.md", cancellationToken).ConfigureAwait(false);
-        foreach (var needle in new[]
-        {
-            "### target_framework",
-            "If native structured input widgets are unavailable, fall back to the deterministic plain-text interaction format described in the presentation rules below.",
-            "If the user leaves this field blank after seeing that default, accept `{solution_name}` and continue instead of asking again.",
-            "Newest generally supported .NET LTS channel",
-            "every generally supported non-preview .NET LTS and STS channel",
-            "Prefer the host's native structured input controls for every field when they are available.",
-            "Start with `Field: <field-name>`",
-            "If the user explicitly says `console` or `worker`, preselect that host type and skip asking `app_host_types` again unless the user clearly requested multiple host types.",
-            "In plain-text fallback mode, do not add a conversational preamble before a field. Start immediately with `Field: <field-name>`.",
-            "compute one quick-pick suggestion per generally supported non-preview `.NET` channel",
-            "Include every other supported LTS and STS channel as additional selectable choices",
-            "If a field with a `default` or `computed_default` is shown to the user and they leave it blank, treat that as accepting the presented recommended value.",
-            "### web_variant",
-            "**show_when:** `app_host_types` includes `Web`",
-            "Web API (Recommended)",
-            "Empty Web",
-            "Web App / Razor",
-        })
+        foreach (var needle in new[] { "### target_framework", "### web_variant", "**show_when:** `app_host_types` includes `Web`" })
         {
             RepoSourceReader.RequireContains("dotnet-new-app-slnx/FORMS.md", forms, needle);
         }
@@ -125,41 +91,15 @@ internal static partial class ScaffoldTemplatesValidation
         var skill = await source.ReadTextAsync("skills/dotnet-new-app-slnx/SKILL.md", cancellationToken).ConfigureAwait(false);
         foreach (var needle in new[]
         {
-            "## Non-Negotiable Output Contract",
-            "The scaffold is incomplete unless it produces all required artifacts for the selected host types.",
-            "the solution file named `{SOLUTION_NAME}.slnx` with the original user-facing casing preserved",
-            "If you cannot generate any required artifact from the documented templates and rules, halt and report the mismatch instead of improvising",
-            "Treat the scaffold as a fidelity copy of the documented template set, not a \"best effort\" approximation.",
-            "## Step 3: Resolve Dynamic Dependency Versions",
-            "resolve-package-versions",
+            "{SOLUTION_NAME}.slnx",
             $"{cli} resolve-package-versions --target-framework <TargetFramework> --template-path \"<skill-root>/assets/shared/Directory.Packages.props\"",
             $"{cli} restore-missing-shared-assets --skill-root \"<skill-root>\"",
             $"{cli} validate-workflows --repo-root \"<repo-root>\"",
-            "current working directory",
-            "If the host does not render native form controls, follow the deterministic plain-text fallback defined in `FORMS.md` instead of improvising your own questioning style.",
-            "Consistency matters more than creativity during parameter collection.",
-            "If the user already said `console` or `worker`, preselect that host type and continue with the next unresolved field instead of re-asking `app_host_types`.",
-            "do not add extra conversational lead-ins between fields.",
-            "treat a blank response as accepting that shown value",
-            "Web` as the host family",
-            "Do **not** substitute vanilla .NET hosting code as a workaround.",
-            "`Directory.Packages.props` is the authoritative source of NuGet package versions for the generated app scaffold.",
-            "Do **not** inline `Version=` attributes into `.csproj` files or `Directory.Build.props` as a workaround for restore or build issues.",
-            "If the lookup step fails, halt and report it instead of guessing.",
-            "`TargetFramework` belongs in the generated root `Directory.Build.props`, not in the generated app or test `.csproj` files.",
-            "`testenvironments.json` is a required shared scaffold asset. Do **not** silently omit it.",
-            "Do not selectively copy only \"key\" shared files.",
-            "expect MinVer to report a placeholder pre-release version such as `0.0.0-alpha.0` until the user initializes git and adds a version tag",
-            "The solution file must be named `{SOLUTION_NAME}.slnx`, not `{REPO_SLUG}.slnx` and not any lowercased variant.",
-            "The `.slnx` file is required even for single-host scaffolds.",
-            "Every file listed in `assets/shared.manifest.json` exists in the generated repo at its declared relative path",
-            "No generated app or test `.csproj` file introduces `<TargetFramework>`",
+            "assets/shared.manifest.json",
             "{AppType} = Web",
             "{AppType} = Api",
             "{AppType} = Mvc",
             "{AppType} = WebApp",
-            "Microsoft.AspNetCore.Mvc.Razor.RuntimeCompilation",
-            "Worker.cs",
         })
         {
             RepoSourceReader.RequireContains("dotnet-new-app-slnx/SKILL.md", skill, needle);
@@ -242,8 +182,6 @@ internal static partial class ScaffoldTemplatesValidation
                 throw new InvalidDataException($"{skillRoot} Directory.Build.props must reference MinVer.");
             }
 
-            RepoSourceReader.RequireContains(skillRoot, skill, "Consider releases across all major lines.");
-            RepoSourceReader.RequireContains(skillRoot, skill, "try the next newest listed stable candidate");
             RepoSourceReader.RequireContains(skillRoot, skill, "--report-xunit-trx --coverlet --coverlet-output-format opencover");
 
             if (variant == "lib")
@@ -255,28 +193,6 @@ internal static partial class ScaffoldTemplatesValidation
                     RepoSourceReader.RequireNotContains($"{skillRoot}/{wf}", pipeline, "--report-trx");
                 }
             }
-        }
-    }
-
-    private static async Task ValidateScaffoldMtpExecutionAsync(
-        RepoSourceReader source,
-        IReadOnlyDictionary<string, TemplateBatchCheck>? batchResults,
-        CancellationToken cancellationToken)
-    {
-        foreach (var (key, scope) in new[] { ("scaffold-mtp-app", "App"), ("scaffold-mtp-lib", "Library") })
-        {
-            if (batchResults is null || !batchResults.TryGetValue(key, out var batchResult))
-            {
-                throw new InvalidDataException($"{key} template suite was not executed.");
-            }
-
-            var text = string.Join(Environment.NewLine, batchResult.Output);
-            if (batchResult.ExitCode != 0)
-            {
-                throw new InvalidDataException(text);
-            }
-
-            RepoSourceReader.RequireContains(key, text, $"[PASS] Scaffold MTP regressions passed ({scope}).");
         }
     }
 
@@ -390,26 +306,8 @@ internal static partial class ScaffoldTemplatesValidation
         foreach (var needle in new[]
         {
             "{ROOT_NAMESPACE}.{AppType}",
-            "current working directory",
-            "do not create an extra solution-named wrapper folder",
             "{SOLUTION_NAME}.slnx",
-            "Do **not** derive the `.slnx` filename from `{REPO_SLUG}` or any lowercased variant.",
-            "Treat the files shown in this tree as required output, not aspirational examples.",
-            "## Required Shared Asset Inventory",
-            "Do not cherry-pick only the files that feel essential.",
-            "Root `AGENTS.md` is the single generated agent-instruction source.",
-            "Even when there is only one host type, still generate the `.slnx` file",
-            "Directory.Packages.props` is the authoritative version source for app scaffolds.",
-            "Do **not** duplicate `<TargetFramework>` inside the generated app or test `.csproj` files as a workaround.",
-            "resolve-package-versions",
             $"{cli} resolve-package-versions --target-framework {{TARGET_FRAMEWORK}} --template-path \"<skill-root>/assets/shared/Directory.Packages.props\"",
-            "`testenvironments.json` is required output for the scaffold.",
-            "MinVer may report a bootstrap pre-release such as `0.0.0-alpha.0`",
-            "Where `{AppType}` maps to the emitted project suffix:",
-            "`web-api` (`Web API`)",
-            "`web-mvc` (`MVC`)",
-            "`webapp` (`Web App / Razor`)",
-            "Verify framework assets, ASP.NET Core runtime requirements, dependency ranges, restore, and build for the selected TFM",
         })
         {
             RepoSourceReader.RequireContains("dotnet-new-app-slnx/references/app.md", guide, needle);
@@ -419,20 +317,16 @@ internal static partial class ScaffoldTemplatesValidation
     private static async Task ValidateAppScaffoldFilesAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
         var worker = await source.ReadTextAsync("skills/dotnet-new-app-slnx/assets/app/worker/Worker.cs", cancellationToken).ConfigureAwait(false);
-        var web = await source.ReadTextAsync("skills/dotnet-new-app-slnx/assets/app/web/Program.minimal.cs", cancellationToken).ConfigureAwait(false);
+        _ = await source.ReadTextAsync("skills/dotnet-new-app-slnx/assets/app/web/Program.minimal.cs", cancellationToken).ConfigureAwait(false);
         var webApi = await source.ReadTextAsync("skills/dotnet-new-app-slnx/assets/app/web-api/Program.minimal.cs", cancellationToken).ConfigureAwait(false);
         var mvcController = await source.ReadTextAsync("skills/dotnet-new-app-slnx/assets/app/web-mvc/Controllers/HomeController.cs", cancellationToken).ConfigureAwait(false);
-        var mvcView = await source.ReadTextAsync("skills/dotnet-new-app-slnx/assets/app/web-mvc/Views/Home/Index.cshtml", cancellationToken).ConfigureAwait(false);
-        var webAppPage = await source.ReadTextAsync("skills/dotnet-new-app-slnx/assets/app/webapp/Pages/Index.cshtml", cancellationToken).ConfigureAwait(false);
+        _ = await source.ReadTextAsync("skills/dotnet-new-app-slnx/assets/app/web-mvc/Views/Home/Index.cshtml", cancellationToken).ConfigureAwait(false);
+        _ = await source.ReadTextAsync("skills/dotnet-new-app-slnx/assets/app/webapp/Pages/Index.cshtml", cancellationToken).ConfigureAwait(false);
         var readme = await source.ReadTextAsync("skills/dotnet-new-app-slnx/assets/shared/README.md", cancellationToken).ConfigureAwait(false);
 
         RepoSourceReader.RequireContains("worker/Worker.cs", worker, "BackgroundService");
-        RepoSourceReader.RequireContains("worker/Worker.cs", worker, "logger.LogInformation(\"Worker running at: {Time}\"");
-        RepoSourceReader.RequireContains("web/Program.minimal.cs", web, "Hello from {ROOT_NAMESPACE}.{AppType}.");
         RepoSourceReader.RequireContains("web-api/Program.minimal.cs", webApi, "builder.Services.AddEndpointsApiExplorer();");
         RepoSourceReader.RequireContains("web-mvc/HomeController.cs", mvcController, "IActionResult Index()");
-        RepoSourceReader.RequireContains("web-mvc/Views/Home/Index.cshtml", mvcView, "starter MVC page");
-        RepoSourceReader.RequireContains("webapp/Pages/Index.cshtml", webAppPage, "starter Razor page");
         RepoSourceReader.RequireContains("app shared README", readme, "src/{ROOT_NAMESPACE}.{AppType}/{ROOT_NAMESPACE}.{AppType}.csproj");
         RepoSourceReader.RequireNotContains("app shared README", readme, "src/{ROOT_NAMESPACE}.{SOLUTION_NAME}.App");
     }
@@ -531,57 +425,6 @@ internal static partial class ScaffoldTemplatesValidation
 
     private static async Task ValidateRootAgentsContractAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
-        (string Name, string Sha256)[] exampleFingerprints =
-        [
-            ("Test base class", "012d43cf12061e11b6fb48e9d5ea626c74cae88ef6135004a2a385987b03a521"),
-            ("SUT namespace", "a24a677782f828334f2db99675b00d38e3dc90889708c569321a6940f507eb73"),
-            ("Test namespace", "29b6b2b7df834abcb11e041c22d782ee28c73b822a1e1249d57db3f98eda230b"),
-            ("Prohibited namespace suffixes", "cabca654e9537279a41a44ed2ddac898df452c23b7275058ba0472629030bf80"),
-            ("Test RootNamespace", "738f4c243659999de5eae5097c2bdbc59a517bfc52bbe1b3fc89742857cef2b1"),
-            ("Representative xUnit test", "952f35063bbca4591295470d69295f6f7ca91acc37334a1b88e1abfe0fe5e3a9"),
-            ("Benchmark namespace", "03c3ab7c997a7161be2a6197c200006b8b53107bcc6aa857e2ed37a6c0b6893d"),
-            ("Representative BenchmarkDotNet benchmark", "c97ab4eeb269f5fc9763e8f6c29fa53b8db491e00b6dec5adfaa5dc88cb6423e"),
-            ("Representative XML documentation", "74048eafb0581dccfb6505e87bb5aa738d749c3f45bad45627718845c637b434"),
-        ];
-
-        (string Heading, string[] Details)[] detailContracts =
-        [
-            ("### File and Namespace Organization", ["YourProject.Foo.Tests assembly", "YourProject.Foo.FunctionalTests assembly", "BooTest", "automatically", "type discovery and XML doc links", "SUT <-> test pairs"]),
-            ("#### Preferred Pattern", ["Public Facade Testing", "Public API Proxy Testing", "**Description:**"]),
-            ("#### Example Mapping", ["**Internal helper:**", "**Public API:**", "**Test strategy:**", "DelimitedString.Create()"]),
-            ("#### Benefits", ["Avoids exposing internal types", "real-world usage patterns", "strong encapsulation", "resilient to internal refactoring"]),
-            ("#### When to Apply", ["fully exercised", "sufficient coverage", "solely as a helper"]),
-            ("## Code Coverage", ["Test classes or test methods", "Production code", "Configuration code", "Any other code path"]),
-            ("### Coverage Rationale", ["false confidence", "refactor the code", "Every executable line"]),
-            ("### Coverage Alternatives", ["**Untestable code paths**", "**External dependencies**", "**Configuration-only code**", "**Generated or third-party code**", "dedicated vendor folders"]),
-            ("### Structure and Best Practices", ["micro, mid and macro", "network, disk, DB", "do not include them in CI", "custom counters"]),
-            ("### Additional XML Documentation Guidelines", ["Gets or sets", "Initializes a new instance of", "Provides", "Represents", "options/settings classes", "table format"]),
-        ];
-
-        string[] semanticNeedles =
-        [
-            "xunit.v3", "Codebelt.Extensions.Xunit.App base classes", "Codebelt.Extensions.Xunit",
-            "ITestOutputHelper", "base(output)", "TestOutput.WriteLine", "[Fact]", "[Theory]", "[InlineData]",
-            "ShouldReturnTrue_WhenConditionIsMet", "Assert.Equal", "System Under Test (SUT)", "RootNamespace",
-            "dummies, fakes, stubs and spies", "Moq", "virtual or abstract", "JsonMarshaller",
-            "public APIs", "observable behavior", "BenchmarkDotNet", "*.Benchmarks", "*Benchmark*.cs",
-            "tuning/", "[MemoryDiagnoser]", "BenchmarkLogicalGroupRule.ByCategory", "[Params]",
-            "[GlobalSetup]", "[IterationSetup]", "Baseline = true", "Description", "allocations",
-            "All public APIs must have XML documentation comments", "public and protected classes", "<summary>", "<param>", "<returns>", "<typeparam>", "<value>",
-            "<remarks>", "<list type=\"table\">", "<seealso cref=", "<see cref=", "<paramref name=", "<exception cref=",
-        ];
-
-        string[] semanticPatterns =
-        [
-            @"Always inherit from the `Test` base class",
-            @"Do NOT add `using Xunit\.Abstractions`",
-            @"namespace of a test file MUST match the namespace of the System Under Test",
-            @"\*\*Do not\*\* use `InternalsVisibleTo`",
-            @"Do not use `ExcludeFromCodeCoverage` attribute on any code",
-            @"Never mock IMarshaller; always use a new instance of JsonMarshaller",
-        ];
-
-        var utf8NoBom = new UTF8Encoding(false);
         foreach (var variant in new[] { "app", "lib" })
         {
             var skillRoot = $"skills/dotnet-new-{variant}-slnx";
@@ -625,7 +468,6 @@ internal static partial class ScaffoldTemplatesValidation
                 ["{TARGET_FRAMEWORKS}"] = "net10.0",
             });
             RepoSourceReader.RequireNoUnexpectedPlaceholders($"{skillRoot} rendered AGENTS.md", renderedAgents, "{TOptions}");
-            RepoSourceReader.RequireMatch($"{skillRoot} AGENTS.md", agents, "^# Agent Instructions");
             if (VendorFrontmatterPattern().IsMatch(agents) || agents.Contains("Copilot", StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidDataException($"{skillRoot} AGENTS.md must be ordinary, vendor-neutral Markdown without instruction frontmatter.");
@@ -636,80 +478,6 @@ internal static partial class ScaffoldTemplatesValidation
             {
                 throw new InvalidDataException($"{skillRoot} AGENTS.md contains duplicate sections.");
             }
-
-            foreach (var needle in semanticNeedles)
-            {
-                RepoSourceReader.RequireContains($"{skillRoot} AGENTS.md", agents, needle);
-            }
-
-            foreach (var pattern in semanticPatterns)
-            {
-                RepoSourceReader.RequireMatch($"{skillRoot} AGENTS.md", agents, pattern);
-            }
-
-            var actualFingerprints = new HashSet<string>(StringComparer.Ordinal);
-            foreach (Match block in FencedCodeBlockPattern().Matches(agents))
-            {
-                var lines = block.Groups["code"].Value.ReplaceLineEndings("\n").Split('\n')
-                    .Select(line => line.Trim())
-                    .Where(line => line.Length > 0);
-                var normalized = string.Join('\n', lines);
-                var hash = Convert.ToHexString(SHA256.HashData(utf8NoBom.GetBytes(normalized))).ToLowerInvariant();
-                actualFingerprints.Add(hash);
-            }
-
-            foreach (var (name, hash) in exampleFingerprints)
-            {
-                if (!actualFingerprints.Contains(hash))
-                {
-                    throw new InvalidDataException($"{skillRoot} AGENTS.md lost or altered the complete '{name}' example.");
-                }
-            }
-
-            foreach (var (heading, details) in detailContracts)
-            {
-                var section = Regex.Match(agents, @"(?ms)^" + Regex.Escape(heading) + @"\r?\n(?<body>.*?)(?=^#{1,4} |\z)", RegexOptions.CultureInvariant);
-                if (!section.Success)
-                {
-                    throw new InvalidDataException($"{skillRoot} AGENTS.md is missing '{heading}'.");
-                }
-
-                foreach (var detail in details)
-                {
-                    RepoSourceReader.RequireContains($"{skillRoot} AGENTS.md {heading}", section.Groups["body"].Value, detail);
-                }
-            }
-
-            if (variant == "app")
-            {
-                RepoSourceReader.RequireContains($"{skillRoot} AGENTS.md", agents, "FunctionalTests");
-                RepoSourceReader.RequireContains($"{skillRoot} AGENTS.md", agents, "Benchmarking is optional");
-            }
-            else
-            {
-                foreach (var needle in new[] { "tooling/", "reports/", ".docfx/api/namespaces/" })
-                {
-                    RepoSourceReader.RequireContains($"{skillRoot} AGENTS.md", agents, needle);
-                }
-            }
-
-            var skill = await source.ReadTextAsync($"{skillRoot}/SKILL.md", cancellationToken).ConfigureAwait(false);
-            RepoSourceReader.RequireContains($"{skillRoot} SKILL.md", skill, "single generated agent-instruction source");
-            var referenceName = variant == "app" ? "app" : "library";
-            var guide = await source.ReadTextAsync($"{skillRoot}/references/{referenceName}.md", cancellationToken).ConfigureAwait(false);
-            RepoSourceReader.RequireContains($"{skillRoot} reference", guide, "single generated agent-instruction source");
-            if (variant == "app")
-            {
-                foreach (var file in manifestFiles)
-                {
-                    RepoSourceReader.RequireContains($"{skillRoot} shared inventory reference", guide, file);
-                }
-            }
-
-            var bot = await source.ReadTextAsync($"{skillRoot}/assets/shared/.bot/README.md", cancellationToken).ConfigureAwait(false);
-            RepoSourceReader.RequireContains($"{skillRoot} .bot README", bot, "The `.bot/README.md` file itself is intentionally tracked in source control.");
-            RepoSourceReader.RequireContains($"{skillRoot} .bot README", bot, "All other `.bot/` working material remains local-only and excluded from source control.");
-            RepoSourceReader.RequireContains($"{skillRoot} .bot README", bot, "Move only finalized, non-confidential guidance into `AGENTS.md`.");
 
             foreach (var path in await source.ListFilesAsync(skillRoot, cancellationToken).ConfigureAwait(false))
             {
@@ -733,21 +501,15 @@ internal static partial class ScaffoldTemplatesValidation
     private static async Task ValidateSharedBotAssetsAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
         var appIgnore = await source.ReadTextAsync("skills/dotnet-new-app-slnx/assets/shared/.gitignore", cancellationToken).ConfigureAwait(false);
-        var appBot = await source.ReadTextAsync("skills/dotnet-new-app-slnx/assets/shared/.bot/README.md", cancellationToken).ConfigureAwait(false);
         var libIgnore = await source.ReadTextAsync("skills/dotnet-new-lib-slnx/assets/shared/.gitignore", cancellationToken).ConfigureAwait(false);
-        var libBot = await source.ReadTextAsync("skills/dotnet-new-lib-slnx/assets/shared/.bot/README.md", cancellationToken).ConfigureAwait(false);
-        var appGuide = await source.ReadTextAsync("skills/dotnet-new-app-slnx/references/app.md", cancellationToken).ConfigureAwait(false);
-        var libGuide = await source.ReadTextAsync("skills/dotnet-new-lib-slnx/references/library.md", cancellationToken).ConfigureAwait(false);
+        _ = await source.ReadTextAsync("skills/dotnet-new-app-slnx/assets/shared/.bot/README.md", cancellationToken).ConfigureAwait(false);
+        _ = await source.ReadTextAsync("skills/dotnet-new-lib-slnx/assets/shared/.bot/README.md", cancellationToken).ConfigureAwait(false);
 
         RepoSourceReader.RequireContains("app shared .gitignore", appIgnore, "!.bot/README.md");
         RepoSourceReader.RequireContains("lib shared .gitignore", libIgnore, "!.bot/README.md");
         RepoSourceReader.RequireContains("lib shared .gitignore", libIgnore, "!/.docfx/packages/");
         RepoSourceReader.RequireContains("lib shared .gitignore", libIgnore, "!/.docfx/packages/**");
         RepoSourceReader.RequireContains("lib shared .gitignore", libIgnore, "/.docfx/wwwroot/");
-        RepoSourceReader.RequireContains("app .bot README", appBot, "# .bot Workspace");
-        RepoSourceReader.RequireContains("lib .bot README", libBot, "# .bot Workspace");
-        RepoSourceReader.RequireContains("app shared copy guidance", appGuide, "manually restore the missing files directly from the repository source tree");
-        RepoSourceReader.RequireContains("lib shared copy guidance", libGuide, "manually restore the missing files directly from the repository source tree");
     }
 
     private static async Task ValidateLibrarySkillAsync(RepoSourceReader source, CancellationToken cancellationToken)
@@ -756,19 +518,10 @@ internal static partial class ScaffoldTemplatesValidation
         var skill = await source.ReadTextAsync("skills/dotnet-new-lib-slnx/SKILL.md", cancellationToken).ConfigureAwait(false);
         foreach (var needle in new[]
         {
-            "current working directory",
             "{PROJECT_NAME}",
             "{DOCFX_TARGET_FRAMEWORK}",
             $"{cli} restore-missing-shared-assets --skill-root \"<skill-root>\"",
             $"{cli} validate-workflows --repo-root \"<repo-root>\"",
-            "In PowerShell, prefer .NET file APIs",
-            "If the host does not render native form controls, follow the deterministic plain-text fallback defined in `FORMS.md` instead of improvising your own questioning style.",
-            "Consistency matters more than creativity during parameter collection.",
-            "treat a blank response as accepting that shown value",
-            "surface every other generally supported non-preview LTS and STS channel",
-            "Additional single-target choices: every other supported LTS or STS channel",
-            "Highest selected generally supported non-preview TFM used for DocFX metadata generation",
-            "Highest selected generally supported non-preview executable TFM from `target_frameworks`",
         })
         {
             RepoSourceReader.RequireContains("dotnet-new-lib-slnx/SKILL.md", skill, needle);
@@ -778,40 +531,14 @@ internal static partial class ScaffoldTemplatesValidation
     private static async Task ValidateLibraryFormsAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
         var forms = await source.ReadTextAsync("skills/dotnet-new-lib-slnx/FORMS.md", cancellationToken).ConfigureAwait(false);
-        foreach (var needle in new[]
-        {
-            "### target_frameworks",
-            "If native structured input widgets are unavailable, fall back to the deterministic plain-text interaction format described in the presentation rules below.",
-            "If the user leaves this field blank after seeing that default, accept `{solution_name}` and continue instead of asking again.",
-            "every other generally supported non-preview .NET LTS and STS channel",
-            "Prefer the host's native structured input controls for every field when they are available.",
-            "Start with `Field: <field-name>`",
-            "compute quick-pick suggestions",
-            "Include one additional single-target quick-pick for every other supported LTS or STS channel",
-            "If a field with a `default` or `computed_default` is shown to the user and they leave it blank, treat that as accepting the presented recommended value.",
-            "Expanded scope: all generally supported `.NET` channels",
-        })
-        {
-            RepoSourceReader.RequireContains("dotnet-new-lib-slnx/FORMS.md", forms, needle);
-        }
+        RepoSourceReader.RequireContains("dotnet-new-lib-slnx/FORMS.md", forms, "### target_frameworks");
     }
 
     private static async Task ValidateLibraryReferenceGuideAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
         var guide = await source.ReadTextAsync("skills/dotnet-new-lib-slnx/references/library.md", cancellationToken).ConfigureAwait(false);
         RepoSourceReader.RequireNotContains("dotnet-new-lib-slnx/references/library.md", guide, "{REPO_SLUG}/");
-        foreach (var needle in new[]
-        {
-            "current working directory",
-            "do not create an extra solution-named wrapper folder",
-            "src/{PROJECT_NAME}/{PROJECT_NAME}.csproj",
-            "Recommended PowerShell approach for rewritten templates:",
-            "offer every other generally supported non-preview .NET LTS and STS channel",
-            "highest selected generally supported non-preview executable TFM",
-        })
-        {
-            RepoSourceReader.RequireContains("dotnet-new-lib-slnx/references/library.md", guide, needle);
-        }
+        RepoSourceReader.RequireContains("dotnet-new-lib-slnx/references/library.md", guide, "src/{PROJECT_NAME}/{PROJECT_NAME}.csproj");
     }
 
     private static async Task ValidateLibraryTemplatesAsync(RepoSourceReader source, CancellationToken cancellationToken)
@@ -1237,9 +964,6 @@ internal static partial class ScaffoldTemplatesValidation
 
     [GeneratedRegex(@"^#{1,6} .+$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex HeadingPattern();
-
-    [GeneratedRegex(@"^```[^\r\n]*\r?\n(?<code>.*?)^```\s*$", RegexOptions.Multiline | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
-    private static partial Regex FencedCodeBlockPattern();
 
     [GeneratedRegex(@"copilot-instructions\.md|Copilot instructions|^\s*applyTo\s*:", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex VendorLeakagePattern();

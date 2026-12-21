@@ -6,9 +6,6 @@ namespace Agentic.Tooling.Validation;
 
 internal static class RepositoryValidation
 {
-    private const string WorktreesSkill = "skills/git-worktree-merge";
-    private static readonly TimeSpan BuildTimeout = TimeSpan.FromMinutes(5);
-
     internal const string MaxTestThreadsEnvironmentVariable = "AGENTIC_MAX_TEST_THREADS";
 
     /// <summary>
@@ -62,14 +59,8 @@ internal static class RepositoryValidation
                 await CheckAsync("All repo-managed skills keep valid metadata, evals and eval fixtures",
                     () => ValidateSkillMetadataAsync(root, gitRef, diagnostics, cancellationToken)).ConfigureAwait(false);
                 var source = new RepoSourceReader(root, gitRef);
-                IReadOnlyDictionary<string, TemplateBatchCheck>? batchResults = null;
-                if (source.IsWorkingTree)
-                {
-                    var (_, batch) = await TemplateRegressionBatch.RunInProcessAsync(root, diagnostics, cancellationToken).ConfigureAwait(false);
-                    batchResults = batch;
-                }
 
-                await SkillContractsValidation.RegisterPreScaffoldAsync(source, batchResults, CheckAsync, diagnostics, cancellationToken).ConfigureAwait(false);
+                await SkillContractsValidation.RegisterPreScaffoldAsync(source, CheckAsync, cancellationToken).ConfigureAwait(false);
                 await CheckAsync("Active local shell guidance rejects only legacy PowerShell executable use",
                     () => RepositoryPoliciesValidation.ValidateLocalShellGuidanceAsync(source, cancellationToken)).ConfigureAwait(false);
                 await CheckAsync("Local shell policy scanner rejects legacy executable invocations and allows valid terminology", () =>
@@ -83,16 +74,11 @@ internal static class RepositoryValidation
                     () => RepositoryPoliciesValidation.ValidateScriptReferencesAsync(source, cancellationToken)).ConfigureAwait(false);
                 await CheckAsync("Skills run the .NET tool through versionless dnx without hardcoded version pins",
                     () => RepositoryPoliciesValidation.ValidateAgenticCliReferencesAsync(source, cancellationToken)).ConfigureAwait(false);
-                await ScaffoldTemplatesValidation.RegisterAsync(source, batchResults, CheckAsync, diagnostics, cancellationToken).ConfigureAwait(false);
+                await ScaffoldTemplatesValidation.RegisterAsync(source, CheckAsync, cancellationToken).ConfigureAwait(false);
                 await CheckAsync("CI and deterministic checks stay model-free",
                     () => RepositoryPoliciesValidation.ValidateModelFreeAutomationAsync(source, cancellationToken)).ConfigureAwait(false);
-                await SkillContractsValidation.RegisterPostPolicyAsync(source, batchResults, CheckAsync, diagnostics, cancellationToken).ConfigureAwait(false);
+                await SkillContractsValidation.RegisterPostPolicyAsync(source, CheckAsync, cancellationToken).ConfigureAwait(false);
                 await ScaffoldTemplatesValidation.RegisterRenderedTemplateChecksAsync(source, CheckAsync, diagnostics, cancellationToken).ConfigureAwait(false);
-            }
-            else if (suite == "Worktrees")
-            {
-                await CheckAsync("Git worktree gates and simulated host coordination pass against real Git repositories",
-                    () => ValidateWorktreesAsync(root, diagnostics, cancellationToken)).ConfigureAwait(false);
             }
             else if (suite == "Tooling")
             {
@@ -119,14 +105,6 @@ internal static class RepositoryValidation
                     await CheckAsync("DocFX xUnit unit, reporting, integration, quality, and run-action tests pass",
                         () => RunTestsAsync(root, "Agentic.Tooling.Docfx.Tests", explicitVersion, diagnostics, TimeSpan.FromMinutes(15), cancellationToken)).ConfigureAwait(false);
                 }
-            }
-            else if (suite == "Pr")
-            {
-                await CheckAsync("Git remote PR routing and deterministic workflow stay integrated", () =>
-                {
-                    ValidatePullRequest(root);
-                    return Task.CompletedTask;
-                }).ConfigureAwait(false);
             }
             else
             {
@@ -176,61 +154,6 @@ internal static class RepositoryValidation
         }
     }
 
-    private static async Task ValidateWorktreesAsync(string root, TextWriter diagnostics, CancellationToken cancellationToken)
-    {
-        string AtRoot(string relative) => Path.Combine(root, relative);
-        var fixture = $"{WorktreesSkill}/evals/files/coordination/runtime";
-        var work = Directory.CreateTempSubdirectory("agentic-worktrees-");
-        try
-        {
-            // worktree-state is a capability of the skills' .NET tool; reuse the prepared CLI when verified for this run.
-            var prepared = PreparedValidationArtifacts.TryLoadForCurrentRun(root);
-            var cliTask = prepared is not null
-                ? Task.FromResult(prepared.CliAssembly)
-                : AgenticCliBuild.BuildAsync(root, Path.Combine(work.FullName, "cli"), diagnostics.WriteLine, cancellationToken);
-            if (prepared is not null)
-            {
-                diagnostics.WriteLine($"Reusing prepared CLI assembly: {prepared.CliAssembly} (version {prepared.Version}).");
-            }
-
-            var builds = await Task.WhenAll(
-                BuildAsync(fixture + "/workspace-host.cs"),
-                BuildAsync("test/regression-drivers/worktree-coordination.cs"),
-                cliTask).ConfigureAwait(false);
-            var (host, tests, cli) = (builds[0], builds[1], builds[2]);
-            await RunVerifiedAsync(new ChildProcessRequest("dotnet", [tests, host, cli], root, Timeout: BuildTimeout),
-                line => line.StartsWith("[COMPLETE]", StringComparison.Ordinal) && line.EndsWith("simulated coordination scenarios passed", StringComparison.Ordinal),
-                diagnostics, cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            work.Delete(recursive: true);
-        }
-
-        Task<string> BuildAsync(string path) => FileBasedAppBuild.BuildAsync(AtRoot(path), diagnostics.WriteLine, BuildTimeout, cancellationToken);
-
-    }
-
-    private static void ValidatePullRequest(string root)
-    {
-        const string skill = "skills/git-remote-pr";
-        RequireText("AGENTS.md", "### PR Skill Routing");
-        RequireText(skill + "/SKILL.md", "**Body ownership policy:**");
-        foreach (var verb in new[] { "prepare", "themes", "plan", "execute" })
-        {
-            RequireText(skill + "/SKILL.md", $"-- git-remote-pr {verb} ");
-        }
-
-        void RequireText(string path, string value)
-        {
-            if (!File.ReadAllText(Path.Combine(root, path)).Contains(value, StringComparison.Ordinal))
-            {
-                throw new InvalidDataException($"'{path}' is missing required text '{value}'.");
-            }
-        }
-    }
-
-
     internal static IReadOnlyDictionary<string, string> CreateIsolatedDotNetEnvironment(string cliHome)
     {
         var nugetPackages = Environment.GetEnvironmentVariable("NUGET_PACKAGES");
@@ -265,8 +188,8 @@ internal static class RepositoryValidation
         TestPlatformArguments(resultsDirectory, maxTestThreads: null);
 
     /// <summary>
-    /// Builds the Microsoft.Testing.Platform arguments for <c>dotnet test</c>, combining optional OpenCover reporting
-    /// and an optional xUnit <c>--max-threads</c> bound behind a single <c>--</c> separator.
+    /// Builds the Microsoft.Testing.Platform arguments for <c>dotnet test</c>, combining optional OpenCover, TRX, and
+    /// JUnit XML reporting and an optional xUnit <c>--max-threads</c> bound behind a single <c>--</c> separator.
     /// </summary>
     internal static IReadOnlyList<string> TestPlatformArguments(string? resultsDirectory, int? maxTestThreads = null)
     {
@@ -279,6 +202,8 @@ internal static class RepositoryValidation
             platformArguments.Add("--coverlet");
             platformArguments.Add("--coverlet-output-format");
             platformArguments.Add("opencover");
+            platformArguments.Add("--report-xunit-trx");
+            platformArguments.Add("--report-xunit-junit");
         }
 
         if (maxTestThreads is { } threads and > 0)

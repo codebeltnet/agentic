@@ -26,11 +26,7 @@ internal static class Program
           agentic-tooling stamp-launcher-guidance [--repository-root <dir>]
           agentic-tooling verify-tooling-language [--repository-root <dir>]
           agentic-tooling run-ci-suite [--repository-root <dir>] --name <matrix-entry> [observability]
-          agentic-tooling validate-repository [--repository-root <dir>] --suite <Templates|Worktrees|Tooling|Docfx|Pr> [--ref <ref>] [--version <version>] [observability]
-          agentic-tooling validate-agent-smith [--repository-root <dir>] [--ref <ref>]
-          agentic-tooling validate-agent-smith-ref [--repository-root <dir>]
-          agentic-tooling validate-scaffold-mtp [--repository-root <dir>] [--scope <All|App|Library>]
-          agentic-tooling run-template-regressions [--repository-root <dir>]
+          agentic-tooling validate-repository [--repository-root <dir>] --suite <Templates|Tooling|Docfx> [--ref <ref>] [--version <version>] [observability]
           agentic-tooling eval-models [--repository-root <dir>] [--runner <claude|codex|opencode>] [--catalog-path <file>] [--require-model <id>] [--refresh] [observability]
           agentic-tooling prepare-evals [--repository-root <dir>] [--working-directory <dir>] (--skill <name> | --changed | --collect-results <dir>) [options] [observability]
           agentic-tooling eval-stage-prerequisites [--repository-root <dir>] --run-root <dir> --candidate-name <name> --requirements-json <json> [observability]
@@ -103,10 +99,6 @@ internal static class Program
                 "verify-tooling-language" => await VerifyToolingLanguageAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "run-ci-suite" => await RunCiSuiteAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "validate-repository" => await ValidateRepositoryAsync(args[1..], cancellation.Token).ConfigureAwait(false),
-                "validate-agent-smith" => await ValidateAgentSmithAsync(args[1..], cancellation.Token).ConfigureAwait(false),
-                "validate-agent-smith-ref" => await ValidateAgentSmithRefAsync(args[1..], cancellation.Token).ConfigureAwait(false),
-                "validate-scaffold-mtp" => await ValidateScaffoldMtpAsync(args[1..], cancellation.Token).ConfigureAwait(false),
-                "run-template-regressions" => await RunTemplateRegressionsAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "eval-models" => await EvalModelsAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "prepare-evals" => await PrepareEvalsAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "eval-stage-prerequisites" => await EvalStagePrerequisitesAsync(args[1..], cancellation.Token).ConfigureAwait(false),
@@ -297,42 +289,6 @@ internal static class Program
         }
     }
 
-    private static Task<int> ValidateAgentSmithAsync(string[] args, CancellationToken cancellationToken)
-    {
-        var arguments = new ArgumentReader(args);
-        var root = arguments.RepositoryRoot();
-        var reference = arguments.Optional("--ref");
-        var builtCli = arguments.Optional("--built-cli");
-        arguments.EnsureConsumed();
-        return AgentSmithValidation.RunAsync(root, reference, Console.Out, Console.Error, cancellationToken, builtCli);
-    }
-
-    private static Task<int> ValidateAgentSmithRefAsync(string[] args, CancellationToken cancellationToken)
-    {
-        var arguments = new ArgumentReader(args);
-        var root = arguments.RepositoryRoot();
-        var builtCli = arguments.Optional("--built-cli");
-        arguments.EnsureConsumed();
-        return AgentSmithValidation.RunRefIsolationAsync(root, Console.Out, Console.Error, cancellationToken, builtCli);
-    }
-
-    private static Task<int> ValidateScaffoldMtpAsync(string[] args, CancellationToken cancellationToken)
-    {
-        var arguments = new ArgumentReader(args);
-        var root = arguments.RepositoryRoot();
-        var scope = arguments.Optional("--scope") ?? "All";
-        arguments.EnsureConsumed();
-        return ScaffoldMtpValidation.RunAsync(root, scope, Console.Out, Console.Error, cancellationToken);
-    }
-
-    private static Task<int> RunTemplateRegressionsAsync(string[] args, CancellationToken cancellationToken)
-    {
-        var arguments = new ArgumentReader(args);
-        var root = arguments.RepositoryRoot();
-        arguments.EnsureConsumed();
-        return TemplateRegressionBatch.RunAsync(root, Console.Out, Console.Error, cancellationToken);
-    }
-
     private static Task<int> EvalModelsAsync(string[] args, CancellationToken cancellationToken)
     {
         var arguments = new ArgumentReader(args);
@@ -401,7 +357,7 @@ internal static class Program
 
         var options = new EvalPreparationOptions
         {
-            PackageFactory = EvalPreparationCommand.PackAgenticCliAsync,
+            PackageFactory = RepositoryEvalPackage.PackAgenticCliAsync,
             RepositoryRoot = root,
             WorkingDirectory = workingDirectory,
             Skill = skill,
