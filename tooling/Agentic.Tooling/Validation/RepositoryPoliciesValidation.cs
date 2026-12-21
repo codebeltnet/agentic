@@ -147,17 +147,6 @@ internal static partial class RepositoryPoliciesValidation
         }
     }
 
-    public static async Task ValidateLocalShellDocsAsync(RepoSourceReader source, CancellationToken cancellationToken)
-    {
-        var agents = await source.ReadTextAsync("AGENTS.md", cancellationToken).ConfigureAwait(false);
-        var contributing = await source.ReadTextAsync("CONTRIBUTING.md", cancellationToken).ConfigureAwait(false);
-        RepoSourceReader.RequireContains("AGENTS.md", agents, "## Local Shell Execution");
-        RepoSourceReader.RequireContains("AGENTS.md", agents, "Agents may use any appropriate local shell.");
-        RepoSourceReader.RequireContains("AGENTS.md", agents, "use PowerShell 7+ through `pwsh`; never invoke `powershell` or `powershell.exe`");
-        RepoSourceReader.RequireContains("CONTRIBUTING.md", contributing, "dotnet run --project tooling/Agentic.Tooling -c Release -- validate-repository --suite Templates");
-        RepoSourceReader.RequireContains("CONTRIBUTING.md", contributing, "dotnet run --project tooling/Agentic.Tooling -c Release -- validate-repository --suite Templates --ref HEAD");
-    }
-
     private static readonly Regex ScriptReference = new(
         @"(?<![\w/.<>-])(?:\./)?((?:[\w.-]+/)*scripts/[\w./-]+\.(?:ps1|psm1|py|cjs|mjs|sh))\b",
         RegexOptions.CultureInvariant);

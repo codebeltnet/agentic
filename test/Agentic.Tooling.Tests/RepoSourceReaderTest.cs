@@ -33,12 +33,15 @@ public sealed class RepoSourceReaderTest(ITestOutputHelper output) : Test(output
         var ct = TestContext.Current.CancellationToken;
         using var repo = new TempDirectory();
         Directory.CreateDirectory(repo.File("skills/agent-smith/references"));
-        Directory.CreateDirectory(repo.File("skills/agent-smith/evals"));
-        File.WriteAllText(repo.File("skills/agent-smith/SKILL.md"), "# Agent Smith\n\nSee `references/guide.md`.\n");
-        File.WriteAllText(repo.File("skills/agent-smith/references/guide.md"), "# Guide\n\nEvidence-driven engineering.\n");
-        File.WriteAllText(repo.File("skills/agent-smith/evals/evals.json"), """
-            { "skill_name": "agent-smith", "evals": [{ "id": 1, "prompt": "Prompt", "expected_output": "Output", "expectations": ["one", "two", "three"] }] }
+        File.WriteAllText(repo.File("skills/agent-smith/SKILL.md"), """
+            # Agent Smith
+
+            See `references/guide.md`, [the guide](./references/guide.md#evidence) and the `references/` folder.
+            Not files of this skill: `assets/{type}.csproj`, `references/*.md`, `assets/<name>.json`, `src/App/assets/logo.png`,
+            `skills/other/references/other.md`, ![hero](https://example.invalid/assets/hero.jpg).
+
             """);
+        File.WriteAllText(repo.File("skills/agent-smith/references/guide.md"), "# Guide\n\nEvidence-driven engineering.\n");
 
         static async Task GitAsync(string root, string[] args, CancellationToken token)
         {
@@ -51,18 +54,22 @@ public sealed class RepoSourceReaderTest(ITestOutputHelper output) : Test(output
         await GitAsync(repo.Path, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "passing baseline"], ct);
 
         // Break the working-tree skill while HEAD remains valid.
-        File.WriteAllText(repo.File("skills/agent-smith/SKILL.md"), "# Agent Smith\n\nBroken link `references/missing.md`.\n");
+        File.WriteAllText(repo.File("skills/agent-smith/SKILL.md"), "# Agent Smith\n\nBroken links `references/missing.md`, [asset](./assets/missing.json) and `references/../../outside.md`.\n");
 
         // Historical ref validation ignores the broken working tree.
-        await SkillContractsValidation.ValidateAgentSmithAsync(new RepoSourceReader(repo.Path, "HEAD"), ct);
+        await SkillContractsValidation.ValidateSkillResourcesAsync(new RepoSourceReader(repo.Path, "HEAD"), ct);
 
         // Working-tree validation catches the broken skill.
-        await Assert.ThrowsAsync<InvalidDataException>(() =>
-            SkillContractsValidation.ValidateAgentSmithAsync(new RepoSourceReader(repo.Path, null), ct));
+        var broken = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            SkillContractsValidation.ValidateSkillResourcesAsync(new RepoSourceReader(repo.Path, null), ct));
+        foreach (var resource in new[] { "references/missing.md", "assets/missing.json", "references/../../outside.md" })
+        {
+            Assert.Contains($"skills/agent-smith/SKILL.md: {resource}", broken.Message, StringComparison.Ordinal);
+        }
 
         // Invalid ref fails with an actionable diagnostic naming the ref and missing file.
         var missingRef = await Assert.ThrowsAsync<InvalidDataException>(() =>
-            SkillContractsValidation.ValidateAgentSmithAsync(new RepoSourceReader(repo.Path, "refs/heads/missing-ref"), ct));
+            new RepoSourceReader(repo.Path, "refs/heads/missing-ref").ReadTextAsync("skills/agent-smith/SKILL.md", ct));
         Assert.Contains("Missing file at ref 'refs/heads/missing-ref': skills/agent-smith/SKILL.md", missingRef.Message, StringComparison.Ordinal);
     }
 }

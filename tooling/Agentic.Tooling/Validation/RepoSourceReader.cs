@@ -227,14 +227,6 @@ internal sealed partial class RepoSourceReader
         }
     }
 
-    public static void RequireNormalizedEqual(string left, string right, string message)
-    {
-        if (!string.Equals(left.ReplaceLineEndings("\n"), right.ReplaceLineEndings("\n"), StringComparison.Ordinal))
-        {
-            throw new InvalidDataException(message);
-        }
-    }
-
     public static string ApplyReplacements(string content, IReadOnlyDictionary<string, string> replacements)
     {
         var updated = content;
