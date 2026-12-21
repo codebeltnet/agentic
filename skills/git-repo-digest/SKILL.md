@@ -6,9 +6,9 @@ description: >
 
 # Git Repo Digest
 
-Replace the leading `dnx` of each CLI command below with the SDK launcher, which finds the newest SDK inside that same call: Bash `dotnet exec "$(dotnet --list-sdks | sed -nE '$s/^([^ ]+) \[(.*)\][[:space:]]*$/\2\/\1/p')/dotnet.dll" dnx` or PowerShell `dotnet exec "$(@(dotnet --list-sdks)[-1] -replace '^(\S+) \[(.+)\]$','$2/$1')/dotnet.dll" dnx`. Keep native `dnx` only where it already succeeded in this shell, outside Windows. Keep the working directory and arguments, and never retry a failed call unchanged.
+![Git Repo Digest](https://raw.githubusercontent.com/codebeltnet/agentic/main/assets/skills/git-repo-digest/hero.jpg)
 
-![Git Repo Digest](https://raw.githubusercontent.com/codebeltnet/agentic/main/skills/git-repo-digest/assets/hero.jpg)
+Before running any `dnx` command in this skill, read [references/sdk-launcher.md](references/sdk-launcher.md) and apply it.
 
 Use this skill to turn a deterministic digest workspace into website-ready or docs-ready Markdown. The `digest` runner owns repository access, evidence gathering, package discovery, evidence packing, prompt generation, and generated instructions. The agent owns reading that evidence, writing the digest files, and validating that every claim is grounded.
 

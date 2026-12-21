@@ -1,0 +1,82 @@
+name: Codecov Coverage
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        description: Branch, tag or commit SHA to check out; empty retains the triggering ref.
+        default: ''
+      branch:
+        type: string
+        description: Branch to report under; empty retains pull request detection.
+        default: ''
+      commit:
+        type: string
+        description: Commit SHA to report under; empty retains pull request detection.
+        default: ''
+
+permissions:
+  contents: read
+
+# One coverage upload definition for pull requests and main. Scans the TestResults-* artifacts of the validate suites in the same run.
+jobs:
+  codecov:
+    name: Codecov Coverage
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        if: ${{ inputs.ref == '' }}
+        uses: codebeltnet/git-checkout@v1
+
+      - name: Checkout requested ref
+        if: ${{ inputs.ref != '' }}
+        uses: codebeltnet/git-checkout@v1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: ${{ github.workspace }}/artifacts
+          pattern: TestResults*
+
+      - name: Verify OpenCover reports
+        shell: bash
+        run: |
+          set -euo pipefail
+          for suite in tooling docfx; do
+            dir="${{ github.workspace }}/artifacts/TestResults-$suite"
+            if [[ ! -d "$dir" ]]; then
+              echo "::error::Expected coverage artifact directory '$dir' was not downloaded."
+              exit 1
+            fi
+            found=0
+            while IFS= read -r -d '' report; do
+              if [[ ! -s "$report" ]]; then
+                echo "::error::Coverage report '$report' is empty."
+                exit 1
+              fi
+              found=$((found + 1))
+            done < <(find "$dir" -type f -name '*opencover*.xml' -print0)
+            if [[ "$found" -eq 0 ]]; then
+              echo "::error::No OpenCover report (*opencover*.xml) found in '$dir'."
+              exit 1
+            fi
+          done
+
+      # Interim direct OIDC upload; restore codebeltnet/jobs-codecov once it supports GitHub OIDC.
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          use_oidc: true
+          slug: codebeltnet/agentic
+          codecov_yml_path: .github/codecov.yml
+          directory: ${{ github.workspace }}/artifacts
+          override_branch: ${{ inputs.branch }}
+          override_commit: ${{ inputs.commit }}
+          fail_ci_if_error: true

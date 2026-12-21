@@ -60,7 +60,7 @@ internal static partial class SkillContractsValidation
             () => ValidateGitKeepAChangelogAsync(source, cancellationToken)).ConfigureAwait(false);
         await checkAsync("Git summary skills reduce ranges to surviving final-state outcomes before using history",
             () => ValidateGitSummarySkillsAsync(source, cancellationToken)).ConfigureAwait(false);
-        await checkAsync("Git remote protect skill keeps distinct lifecycle commands, safety invariants, and README catalog entry",
+        await checkAsync("Git remote protect skill keeps distinct lifecycle commands and safety invariants",
             () => ValidateGitRemoteProtectAsync(source, cancellationToken)).ConfigureAwait(false);
     }
 
@@ -78,7 +78,6 @@ internal static partial class SkillContractsValidation
             RepoSourceReader.RequireContains("git-visual-commits/SKILL.md", skill, "[grouping-examples.md](references/grouping-examples.md)");
         }
 
-        var readme = await source.ReadTextAsync("README.md", cancellationToken).ConfigureAwait(false);
         var agents = await source.ReadTextAsync("AGENTS.md", cancellationToken).ConfigureAwait(false);
 
         foreach (var needle in new[]
@@ -234,18 +233,6 @@ internal static partial class SkillContractsValidation
         })
         {
             RepoSourceReader.RequireContains("git-visual-commits/evals/evals.json", evals, needle);
-        }
-
-        foreach (var needle in new[]
-        {
-            "**Deterministic trailer gate**",
-            "**Single-category context gate**",
-            "Multi-file plans that initially collapse to one category also require a visible full-context quality gate",
-            "**Authoritative command routing**",
-            "**CLI override remains deterministic**",
-        })
-        {
-            RepoSourceReader.RequireContains("README.md", readme, needle);
         }
 
         RepoSourceReader.RequireContains("AGENTS.md", agents, "### Commit Skill Routing");
@@ -988,7 +975,6 @@ internal static partial class SkillContractsValidation
         var releaseLifecycle = await source.ReadTextAsync("skills/git-keep-a-changelog/references/release-lifecycle.md", cancellationToken).ConfigureAwait(false);
         var largeReleases = await source.ReadTextAsync("skills/git-keep-a-changelog/references/large-releases.md", cancellationToken).ConfigureAwait(false);
         var versionClassification = await source.ReadTextAsync("skills/git-keep-a-changelog/references/version-classification.md", cancellationToken).ConfigureAwait(false);
-        var readme = await source.ReadTextAsync("README.md", cancellationToken).ConfigureAwait(false);
 
         foreach (var needle in new[]
         {
@@ -1168,8 +1154,6 @@ internal static partial class SkillContractsValidation
         {
             RepoSourceReader.RequireContains("git-keep-a-changelog/evals/evals.json", evals, needle);
         }
-
-        RepoSourceReader.RequireContains("README.md", readme, "**Trigger isolation**");
     }
 
     private static async Task ValidateGitSummarySkillsAsync(RepoSourceReader source, CancellationToken cancellationToken)
@@ -1181,7 +1165,6 @@ internal static partial class SkillContractsValidation
         var nugetFormat = await source.ReadTextAsync("skills/git-nuget-release-notes/references/package-release-notes-format.md", cancellationToken).ConfigureAwait(false);
         var squashSkill = await source.ReadTextAsync("skills/git-visual-squash-summary/SKILL.md", cancellationToken).ConfigureAwait(false);
         var squashEvals = await source.ReadTextAsync("skills/git-visual-squash-summary/evals/evals.json", cancellationToken).ConfigureAwait(false);
-        var readme = await source.ReadTextAsync("README.md", cancellationToken).ConfigureAwait(false);
 
         foreach (var needle in new[]
         {
@@ -1282,19 +1265,6 @@ internal static partial class SkillContractsValidation
 
         RepoSourceReader.RequireContains("git-visual-squash-summary/evals/evals.json", squashEvals, "Omits the `Microsoft.NET.Test.Sdk` change because the final version returns to `18.6.0`");
         RepoSourceReader.RequireContains("git-visual-squash-summary/evals/evals.json", squashEvals, "Omits `Foo` entirely because it is absent at both the base and `HEAD` states");
-
-        foreach (var needle in new[]
-        {
-            "reduces the selected range to surviving base-to-`HEAD` outcomes before section classification",
-            "establishes each user-facing release entity against the base",
-            "reduces each package to its surviving base-to-`HEAD` delta before classifying history",
-            "establishes each package capability against the base",
-            "Covers every surviving change on the full current feature branch across all contributors",
-            "**Final-state first** — computes the cumulative base-to-`HEAD` delta before reading chronology",
-        })
-        {
-            RepoSourceReader.RequireContains("README.md", readme, needle);
-        }
     }
 
     private static string RequireBatchPass(IReadOnlyDictionary<string, TemplateBatchCheck>? batchResults, string key, string failurePrefix)
@@ -1321,7 +1291,6 @@ internal static partial class SkillContractsValidation
         var skill = await source.ReadTextAsync($"{root}/SKILL.md", cancellationToken).ConfigureAwait(false);
         var policyRef = await source.ReadTextAsync($"{root}/references/github-policy-model.md", cancellationToken).ConfigureAwait(false);
         var recoveryRef = await source.ReadTextAsync($"{root}/references/recovery-and-export.md", cancellationToken).ConfigureAwait(false);
-        var readme = await source.ReadTextAsync("README.md", cancellationToken).ConfigureAwait(false);
 
         foreach (var verb in new[] { "discover", "assess", "plan", "apply", "verify", "export" })
         {
@@ -1334,6 +1303,7 @@ internal static partial class SkillContractsValidation
             "approve APR-...",
             "Wait for the exact `approve APR-...` reply",
             "`yolo` or `auto` only on the same explicit request to apply protection changes",
+            "Invoking this skill by name with a modifier is such a request: `/git-remote-protect yolo`",
             "immediately apply only the just-presented plan",
             "Neither modifier authorizes `--allow-weaken`",
             "Auto-approval expires with the original plan",
@@ -1348,7 +1318,6 @@ internal static partial class SkillContractsValidation
 
         RepoSourceReader.RequireContains("git-remote-protect/references/github-policy-model.md", policyRef, "integration_id: 15368");
         RepoSourceReader.RequireContains("git-remote-protect/references/recovery-and-export.md", recoveryRef, "pre-apply-export.json");
-        RepoSourceReader.RequireContains("README.md", readme, "| [git-remote-protect](skills/git-remote-protect/SKILL.md) |");
     }
 
     private static async Task RunRefCliTestsAsync(

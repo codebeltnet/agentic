@@ -23,6 +23,7 @@ internal static class Program
           agentic-tooling cli-version [--repository-root <dir>] [--version <version>]
           agentic-tooling build-file-app --source <file>
           agentic-tooling validate-metadata [--repository-root <dir>] [--ref <ref>]
+          agentic-tooling stamp-launcher-guidance [--repository-root <dir>]
           agentic-tooling verify-tooling-language [--repository-root <dir>]
           agentic-tooling run-ci-suite [--repository-root <dir>] --name <matrix-entry> [observability]
           agentic-tooling validate-repository [--repository-root <dir>] --suite <Templates|Worktrees|Tooling|Docfx|Pr> [--ref <ref>] [--version <version>] [observability]
@@ -64,6 +65,10 @@ internal static class Program
                     Item file: { "schema": "codebeltnet/agentic/parallel-items/1",
                                  "items": [ { "name": "x", "workingDirectory": "dir", "environment": { }, "steps": [ ] } ] }
                     Exit 0 only when every item passed; 1 when one failed or timed out; 2 for an invalid item file.
+        stamp-launcher-guidance
+                    Writes AgenticCliVersion.LauncherReference to references/sdk-launcher.md in every skill that runs
+                    Codebelt.Agentic.Cli, and prints each file it changed. SKILL.md keeps only AgenticCliVersion.LauncherPointer;
+                    the Templates suite rejects a stale or missing reference.
         csrun-integration
                     Optional maintainer integration for dotnet-csrun: runs the focused fixtures through a trusted local csrun.ps1
                     engine (--engine-path) or the codebeltnet/csrun:10 and :11 images (--docker), one case at a time, and keeps
@@ -94,6 +99,7 @@ internal static class Program
                 "cli-version" => await CliVersionAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "build-file-app" => await BuildFileAppAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "validate-metadata" => await ValidateMetadataAsync(args[1..], cancellation.Token).ConfigureAwait(false),
+                "stamp-launcher-guidance" => StampLauncherGuidance(args[1..]),
                 "verify-tooling-language" => await VerifyToolingLanguageAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "run-ci-suite" => await RunCiSuiteAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "validate-repository" => await ValidateRepositoryAsync(args[1..], cancellation.Token).ConfigureAwait(false),
@@ -199,6 +205,15 @@ internal static class Program
             await heartbeatStop.CancelAsync().ConfigureAwait(false);
             await heartbeat.ConfigureAwait(false);
         }
+    }
+
+    private static int StampLauncherGuidance(string[] args)
+    {
+        var arguments = new ArgumentReader(args);
+        var root = arguments.RepositoryRoot();
+        arguments.EnsureConsumed();
+        foreach (var file in RepositoryPoliciesValidation.StampLauncherGuidance(root)) Console.WriteLine(file);
+        return 0;
     }
 
     private static Task<int> ValidateMetadataAsync(string[] args, CancellationToken cancellationToken)

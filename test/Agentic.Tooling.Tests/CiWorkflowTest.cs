@@ -3,16 +3,19 @@ using Agentic.Tooling.Tests.Skills;
 using Agentic.Tooling.Validation;
 using Codebelt.Extensions.Xunit;
 using Xunit;
+using YamlDotNet.RepresentationModel;
 
 namespace Agentic.Tooling.Tests;
 
 /// <summary>
 /// The CI workflow schedules every deterministic validation suite exactly once, runs the Windows-specific process
-/// ownership tests and the ARM64 file-based app tests on their own runners, and gates the required check on all of them.
+/// ownership tests and the ARM64 file-based app tests on their own runners, runs SonarCloud and Codecov in parallel
+/// for trusted pull requests, and gates the required check on all of them.
 /// </summary>
 public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(output)
 {
     private static readonly string WorkflowPath = Path.Combine(SkillScript.RepositoryRoot, ".github", "workflows", "verify.yml");
+    private static readonly string CodecovConfigPath = Path.Combine(SkillScript.RepositoryRoot, ".github", "codecov.yml");
 
     private static string Workflow => File.ReadAllText(WorkflowPath);
 
@@ -62,11 +65,237 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
 
         var gate = Job("quality-gate");
         Assert.Contains("if: always()", gate, StringComparison.Ordinal);
-        Assert.Contains("needs: [validate, validate-windows, validate-arm64, contributor-package]", gate, StringComparison.Ordinal);
-        foreach (var job in new[] { "validate", "validate-windows", "validate-arm64", "contributor-package" })
+        Assert.Contains("needs: [init, validate, validate-windows, validate-arm64, contributor-package, sonarcloud, codecov]", gate, StringComparison.Ordinal);
+        foreach (var job in new[] { "init", "validate", "validate-windows", "validate-arm64", "contributor-package" })
         {
             Assert.Contains("needs." + job + ".result }}\" = success", gate, StringComparison.Ordinal);
         }
+
+        // Every trusted pull request needs both SonarCloud and Codecov to succeed; every other run must have skipped both.
+        Assert.Contains("test \"${{ needs.sonarcloud.result }}\" = \"${{ needs.init.outputs.run-privileged-jobs == 'true' && 'success' || 'skipped' }}\"", gate, StringComparison.Ordinal);
+        Assert.Contains("test \"${{ needs.codecov.result }}\" = \"${{ needs.init.outputs.run-privileged-jobs == 'true' && 'success' || 'skipped' }}\"", gate, StringComparison.Ordinal);
+        Assert.DoesNotContain("run-sonarcloud", Workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("continue-on-error", Workflow, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("pull_request", "codebeltnet/agentic", "codebeltnet/agentic", "gimlichael", true)]
+    [InlineData("pull_request", "contributor/agentic", "codebeltnet/agentic", "contributor", false)]
+    [InlineData("pull_request", "codebeltnet/agentic", "codebeltnet/agentic", "dependabot[bot]", false)]
+    [InlineData("push", "", "codebeltnet/agentic", "gimlichael", false)]
+    public void PrivilegedJobsDecision_ShouldAllowOnlyTrustedPullRequests(string eventName, string headRepo, string repository, string actor, bool expected)
+    {
+        var init = Job("init");
+        const string expression = "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'";
+        Assert.Contains($"RUN_PRIVILEGED_JOBS: ${{{{ {expression} }}}}", init, StringComparison.Ordinal);
+        Assert.Contains("run-privileged-jobs: ${{ steps.vars.outputs.run-privileged-jobs }}", init, StringComparison.Ordinal);
+
+        var actual = EvaluatePrivilegedJobsExpression(expression, eventName, headRepo, repository, actor);
+        Assert.Equal(expected, actual);
+    }
+
+    [Theory]
+    [InlineData(true, "success", "success", "success", true)]
+    [InlineData(true, "success", "failure", "success", false)]
+    [InlineData(true, "success", "cancelled", "success", false)]
+    [InlineData(true, "success", "skipped", "success", false)]
+    [InlineData(true, "success", "success", "failure", false)]
+    [InlineData(true, "success", "success", "cancelled", false)]
+    [InlineData(true, "success", "success", "skipped", false)]
+    [InlineData(true, "failure", "success", "success", false)]
+    [InlineData(true, "cancelled", "success", "success", false)]
+    [InlineData(true, "skipped", "success", "success", false)]
+    [InlineData(false, "success", "skipped", "skipped", true)]
+    [InlineData(false, "success", "success", "skipped", false)]
+    [InlineData(false, "success", "failure", "skipped", false)]
+    [InlineData(false, "success", "cancelled", "skipped", false)]
+    [InlineData(false, "success", "skipped", "success", false)]
+    [InlineData(false, "success", "skipped", "failure", false)]
+    [InlineData(false, "success", "skipped", "cancelled", false)]
+    [InlineData(false, "failure", "skipped", "skipped", false)]
+    public void QualityGate_ShouldEvaluateTrustedAndUntrustedOutcomes(bool runPrivilegedJobs, string validateResult, string sonarResult, string codecovResult, bool expectedPass)
+    {
+        var results = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["init"] = "success",
+            ["validate"] = validateResult,
+            ["validate-windows"] = "success",
+            ["validate-arm64"] = "success",
+            ["contributor-package"] = "success",
+            ["sonarcloud"] = sonarResult,
+            ["codecov"] = codecovResult,
+        };
+
+        var actualPass = EvaluateQualityGate(Job("quality-gate"), runPrivilegedJobs, results);
+        Assert.Equal(expectedPass, actualPass);
+    }
+
+    [Fact]
+    public void SonarCloud_ShouldAnalyzeTheCliWithTheCoverageOfTheValidateSuites()
+    {
+        var job = Job("sonarcloud", ReadWorkflow("sonarcloud.yml"));
+        Assert.Contains("uses: codebeltnet/jobs-sonarcloud/.github/workflows/default.yml@v3", job, StringComparison.Ordinal);
+        Assert.Contains("organization: geekle", job, StringComparison.Ordinal);
+        Assert.Matches(@"(?m)^\s+projectKey: codebelt_agentic\s*$", job);
+        Assert.Contains("configuration: Debug", job, StringComparison.Ordinal);
+        Assert.Contains("projects: src/Codebelt.Agentic.Cli/Codebelt.Agentic.Cli.csproj", job, StringComparison.Ordinal);
+        Assert.Contains("-d:sonar.scanner.scanAll=false", job, StringComparison.Ordinal);
+
+        // Both SonarCloud and Codecov download TestResults* and consume *opencover*.xml from them.
+        var validate = Job("validate");
+        Assert.Contains("AGENTIC_TEST_RESULTS: ${{ runner.temp }}/TestResults", validate, StringComparison.Ordinal);
+        Assert.Contains("name: TestResults-${{ matrix.name }}", validate, StringComparison.Ordinal);
+        Assert.Contains("if: matrix.name == 'docfx' || matrix.name == 'tooling'", validate, StringComparison.Ordinal);
+        Assert.Contains("path: ${{ runner.temp }}/TestResults/**/*opencover*.xml", validate, StringComparison.Ordinal);
+        Assert.Contains("if-no-files-found: error", validate, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Codecov_ShouldUploadSharedCoverageThroughPinnedOidcActionWithoutToken()
+    {
+        Assert.True(File.Exists(CodecovConfigPath), ".github/codecov.yml exists");
+        var configRoot = LoadYaml(CodecovConfigPath);
+        Assert.Equal(["test"], GetSequence(configRoot, "ignore").Select(ScalarValue));
+        Assert.Null(GetNode(configRoot, "coverage"));
+        Assert.Null(GetNode(configRoot, "status"));
+
+        var workflow = LoadWorkflowYaml("codecov.yml");
+        var workflowCall = GetMap(GetMap(workflow, "on"), "workflow_call");
+        Assert.Null(GetNode(workflowCall, "secrets"));
+
+        var job = GetMap(GetJobs(workflow), "codecov");
+        var steps = GetSequence(job, "steps").Cast<YamlMappingNode>().ToArray();
+
+        var download = Assert.Single(steps, step => ScalarValue(GetNode(step, "uses")).StartsWith("actions/download-artifact@", StringComparison.Ordinal));
+        var downloadWith = GetMap(download, "with");
+        Assert.Equal("${{ github.workspace }}/artifacts", ScalarValue(GetNode(downloadWith, "path")));
+        Assert.Equal("TestResults*", ScalarValue(GetNode(downloadWith, "pattern")));
+
+        var verifyStep = Assert.Single(steps, step => ScalarValue(GetNode(step, "run")).Contains("*opencover*.xml", StringComparison.Ordinal));
+        var verifyScript = ScalarValue(GetNode(verifyStep, "run"));
+        Assert.Contains("tooling", verifyScript, StringComparison.Ordinal);
+        Assert.Contains("docfx", verifyScript, StringComparison.Ordinal);
+        Assert.Contains("-s", verifyScript, StringComparison.Ordinal);
+
+        var upload = Assert.Single(steps, step => ScalarValue(GetNode(step, "uses")).StartsWith("codecov/codecov-action@", StringComparison.Ordinal));
+        Assert.Matches(@"^codecov/codecov-action@[0-9a-f]{40}$", ScalarValue(GetNode(upload, "uses")));
+        var uploadWith = GetMap(upload, "with");
+        Assert.Equal("true", ScalarValue(GetNode(uploadWith, "use_oidc")));
+        Assert.Equal("codebeltnet/agentic", ScalarValue(GetNode(uploadWith, "slug")));
+        Assert.Equal(".github/codecov.yml", ScalarValue(GetNode(uploadWith, "codecov_yml_path")));
+        Assert.Equal("${{ github.workspace }}/artifacts", ScalarValue(GetNode(uploadWith, "directory")));
+        Assert.Equal("${{ inputs.branch }}", ScalarValue(GetNode(uploadWith, "override_branch")));
+        Assert.Equal("${{ inputs.commit }}", ScalarValue(GetNode(uploadWith, "override_commit")));
+        Assert.Equal("true", ScalarValue(GetNode(uploadWith, "fail_ci_if_error")));
+        Assert.Null(GetNode(uploadWith, "token"));
+    }
+
+    [Fact]
+    public void OidcPermissions_ShouldBeJobScopedAndPropagatedOnlyThroughCodecovAndPublishChains()
+    {
+        var expectedOidcJobs = new Dictionary<string, string[]>(StringComparer.Ordinal)
+        {
+            ["pr.yml"] = ["verification"],
+            ["verify.yml"] = ["codecov"],
+            ["release.yml"] = ["validate", "publish", "codecov"],
+            ["codecov.yml"] = ["codecov"],
+            ["sonarcloud.yml"] = [],
+        };
+
+        foreach (var (file, expectedJobs) in expectedOidcJobs)
+        {
+            var raw = ReadWorkflow(file);
+            Assert.DoesNotContain("CODECOV_TOKEN", raw, StringComparison.Ordinal);
+
+            var root = LoadWorkflowYaml(file);
+            var rootPermissions = GetMap(root, "permissions");
+            Assert.Equal("read", ScalarValue(GetNode(rootPermissions, "contents")));
+            Assert.Null(GetNode(rootPermissions, "id-token"));
+
+            var jobs = GetJobs(root);
+            var oidcJobs = new List<string>();
+            foreach (var (jobNameNode, jobNode) in jobs.Children)
+            {
+                var jobName = ScalarValue(jobNameNode);
+                var permissions = GetNode(jobNode, "permissions") as YamlMappingNode;
+                if (permissions is null)
+                {
+                    continue;
+                }
+
+                var idToken = ScalarValue(GetNode(permissions, "id-token"));
+                if (idToken.Length > 0)
+                {
+                    Assert.Equal("write", idToken);
+                    Assert.Equal("read", ScalarValue(GetNode(permissions, "contents")));
+                    oidcJobs.Add(jobName);
+                }
+            }
+
+            Assert.Equal(expectedJobs.Order(StringComparer.Ordinal), oidcJobs.Order(StringComparer.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void PrivilegedIntegrations_ShouldRunInParallelForTrustedPullRequestsAndAfterPublishingForReleases()
+    {
+        var verifyRoot = LoadWorkflowYaml("verify.yml");
+        var verifySecrets = GetMap(GetMap(GetMap(verifyRoot, "on"), "workflow_call"), "secrets");
+        Assert.Equal(["SONAR_TOKEN"], verifySecrets.Children.Keys.Select(ScalarValue));
+        Assert.Equal("false", ScalarValue(GetNode(GetMap(verifySecrets, "SONAR_TOKEN"), "required")));
+
+        var verifyJobs = GetJobs(verifyRoot);
+        var prSonar = GetMap(verifyJobs, "sonarcloud");
+        Assert.Equal("./.github/workflows/sonarcloud.yml", ScalarValue(GetNode(prSonar, "uses")));
+        Assert.Equal("needs.init.outputs.run-privileged-jobs == 'true'", ScalarValue(GetNode(prSonar, "if")));
+        Assert.Equal(["init", "validate"], GetNeeds(prSonar));
+        Assert.Equal("${{ secrets.SONAR_TOKEN }}", ScalarValue(GetNode(GetMap(prSonar, "secrets"), "SONAR_TOKEN")));
+
+        var prCodecov = GetMap(verifyJobs, "codecov");
+        Assert.Equal("./.github/workflows/codecov.yml", ScalarValue(GetNode(prCodecov, "uses")));
+        Assert.Equal("needs.init.outputs.run-privileged-jobs == 'true'", ScalarValue(GetNode(prCodecov, "if")));
+        Assert.Equal(["init", "validate"], GetNeeds(prCodecov));
+        Assert.Null(GetNode(prCodecov, "secrets"));
+        Assert.Null(GetNode(prCodecov, "with"));
+
+        var prVerification = GetMap(GetJobs(LoadWorkflowYaml("pr.yml")), "verification");
+        Assert.Equal(["SONAR_TOKEN"], GetMap(prVerification, "secrets").Children.Keys.Select(ScalarValue));
+        Assert.Equal("${{ secrets.SONAR_TOKEN }}", ScalarValue(GetNode(GetMap(prVerification, "secrets"), "SONAR_TOKEN")));
+
+        var releaseJobs = GetJobs(LoadWorkflowYaml("release.yml"));
+        var releaseSonar = GetMap(releaseJobs, "sonarcloud");
+        Assert.Equal("./.github/workflows/sonarcloud.yml", ScalarValue(GetNode(releaseSonar, "uses")));
+        Assert.Equal(["preflight", "validate", "publish"], GetNeeds(releaseSonar));
+        Assert.Equal("main", ScalarValue(GetNode(GetMap(releaseSonar, "with"), "branch")));
+        Assert.Equal("${{ github.sha }}", ScalarValue(GetNode(GetMap(releaseSonar, "with"), "revision")));
+        Assert.Equal("${{ secrets.SONAR_TOKEN }}", ScalarValue(GetNode(GetMap(releaseSonar, "secrets"), "SONAR_TOKEN")));
+
+        var releaseCodecov = GetMap(releaseJobs, "codecov");
+        Assert.Equal("./.github/workflows/codecov.yml", ScalarValue(GetNode(releaseCodecov, "uses")));
+        Assert.Equal(["preflight", "validate", "publish"], GetNeeds(releaseCodecov));
+        var releaseCodecovWith = GetMap(releaseCodecov, "with");
+        Assert.Equal("${{ github.sha }}", ScalarValue(GetNode(releaseCodecovWith, "ref")));
+        Assert.Equal("main", ScalarValue(GetNode(releaseCodecovWith, "branch")));
+        Assert.Equal("${{ github.sha }}", ScalarValue(GetNode(releaseCodecovWith, "commit")));
+        Assert.Null(GetNode(releaseCodecov, "secrets"));
+
+        Assert.Null(GetNode(GetMap(releaseJobs, "validate"), "secrets"));
+
+        // Neither publishing nor post-publish verification/drafting waits on SonarCloud or Codecov.
+        foreach (var downstream in new[] { "publish", "smoke", "draft" })
+        {
+            var needs = GetNeeds(GetMap(releaseJobs, downstream));
+            Assert.DoesNotContain("sonarcloud", needs);
+            Assert.DoesNotContain("codecov", needs);
+        }
+    }
+
+    [Fact]
+    public void Coverage_ShouldBeCollectedOnlyWhenAResultsDirectoryIsSet()
+    {
+        Assert.Empty(RepositoryValidation.CoverageArguments(null));
+        Assert.Empty(RepositoryValidation.CoverageArguments(""));
+        Assert.Equal(["--results-directory", "results", "--", "--coverlet", "--coverlet-output-format", "opencover"], RepositoryValidation.CoverageArguments("results"));
     }
 
     [Fact]
@@ -75,16 +304,18 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         const string call = "uses: ./.github/workflows/verify.yml";
         var pr = ReadWorkflow("pr.yml");
         var release = ReadWorkflow("release.yml");
+        var sonarcloud = ReadWorkflow("sonarcloud.yml");
+        var codecov = ReadWorkflow("codecov.yml");
         Assert.Contains("workflow_call:", Workflow, StringComparison.Ordinal);
         Assert.Contains("pull_request:", pr, StringComparison.Ordinal);
         Assert.Contains(call, Job("verification", pr), StringComparison.Ordinal);
         Assert.Contains(call, Job("validate", release), StringComparison.Ordinal);
         Assert.Contains("needs: preflight", Job("validate", release), StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(WorkflowPath)!, "deploy" + ".yml")));
-        foreach (var flow in new[] { pr, Workflow, release })
+        foreach (var flow in new[] { pr, Workflow, release, sonarcloud, codecov })
         {
             Assert.DoesNotContain("ubuntu-latest", flow, StringComparison.Ordinal);
-            Assert.Equal(flow == release ? 1 : 0, Regex.Count(flow, "id-token:"));
+            Assert.DoesNotContain("actions/checkout@", flow, StringComparison.Ordinal);
         }
     }
 
@@ -146,7 +377,108 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         Assert.DoesNotContain("--clobber", draft, StringComparison.Ordinal);
     }
 
+    private static bool EvaluatePrivilegedJobsExpression(string expression, string eventName, string headRepo, string repository, string actor)
+    {
+        var values = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["github.event_name"] = eventName,
+            ["github.event.pull_request.head.repo.full_name"] = headRepo,
+            ["github.repository"] = repository,
+            ["github.actor"] = actor,
+        };
+
+        var clauses = expression.Split("&&", StringSplitOptions.TrimEntries);
+        Assert.Equal(3, clauses.Length);
+        foreach (var clause in clauses)
+        {
+            var match = ComparisonClause().Match(clause);
+            Assert.True(match.Success, $"recognized boolean clause '{clause}'");
+            var left = ResolveOperand(match.Groups["left"].Value, values);
+            var right = ResolveOperand(match.Groups["right"].Value, values);
+            var passed = match.Groups["op"].Value switch
+            {
+                "==" => string.Equals(left, right, StringComparison.Ordinal),
+                "!=" => !string.Equals(left, right, StringComparison.Ordinal),
+                _ => throw new InvalidOperationException($"Unsupported operator '{match.Groups["op"].Value}'."),
+            };
+            if (!passed)
+            {
+                return false;
+            }
+        }
+
+        return true;
+
+        static string ResolveOperand(string token, IReadOnlyDictionary<string, string> context) =>
+            token.Length >= 2 && token[0] == '\'' && token[^1] == '\''
+                ? token[1..^1]
+                : context[token];
+    }
+
+    private static bool EvaluateQualityGate(string gateJob, bool runPrivilegedJobs, IReadOnlyDictionary<string, string> jobResults)
+    {
+        var lines = gateJob.Split('\n', StringSplitOptions.TrimEntries);
+        var evaluated = 0;
+        foreach (var line in lines)
+        {
+            if (!line.StartsWith("test ", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var match = GateTestLine().Match(line);
+            Assert.True(match.Success, $"recognized quality-gate check '{line}'");
+            evaluated++;
+
+            var actual = jobResults[match.Groups["job"].Value];
+            var expectedToken = match.Groups["expected"].Value;
+            var expected = expectedToken switch
+            {
+                "success" => "success",
+                "\"${{ needs.init.outputs.run-privileged-jobs == 'true' && 'success' || 'skipped' }}\"" => runPrivilegedJobs ? "success" : "skipped",
+                _ => throw new InvalidOperationException($"Unsupported expected token '{expectedToken}'."),
+            };
+            if (!string.Equals(actual, expected, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        Assert.Equal(7, evaluated);
+        return true;
+    }
+
     private static string ReadWorkflow(string file) => File.ReadAllText(Path.Combine(Path.GetDirectoryName(WorkflowPath)!, file));
+
+    private static YamlMappingNode LoadWorkflowYaml(string file) => LoadYaml(Path.Combine(Path.GetDirectoryName(WorkflowPath)!, file));
+
+    private static YamlMappingNode LoadYaml(string path)
+    {
+        var stream = new YamlStream();
+        using var reader = File.OpenText(path);
+        stream.Load(reader);
+        return Assert.IsType<YamlMappingNode>(stream.Documents.Single().RootNode);
+    }
+
+    private static YamlNode? GetNode(YamlNode? node, string key) =>
+        node is YamlMappingNode map && map.Children.TryGetValue(new YamlScalarNode(key), out var value) ? value : null;
+
+    private static YamlMappingNode GetMap(YamlNode? node, string key) =>
+        Assert.IsType<YamlMappingNode>(GetNode(node, key));
+
+    private static YamlSequenceNode GetSequence(YamlNode? node, string key) =>
+        Assert.IsType<YamlSequenceNode>(GetNode(node, key));
+
+    private static YamlMappingNode GetJobs(YamlMappingNode root) => GetMap(root, "jobs");
+
+    private static string ScalarValue(YamlNode? node) => (node as YamlScalarNode)?.Value ?? string.Empty;
+
+    private static string[] GetNeeds(YamlMappingNode job) => GetNode(job, "needs") switch
+    {
+        YamlScalarNode scalar => [scalar.Value ?? string.Empty],
+        YamlSequenceNode seq => [.. seq.Select(ScalarValue)],
+        _ => [],
+    };
 
     private static string Job(string name, string? workflow = null)
     {
@@ -159,4 +491,10 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
 
     [GeneratedRegex(@"--filter-class (?<name>[\w.]+)")]
     private static partial Regex FilterClass();
+
+    [GeneratedRegex(@"^(?<left>[\w.']+)\s+(?<op>==|!=)\s+(?<right>[\w.'\[\]-]+)$")]
+    private static partial Regex ComparisonClause();
+
+    [GeneratedRegex(@"^test ""\$\{\{ needs\.(?<job>[\w-]+)\.result \}\}"" = (?<expected>.+)$")]
+    private static partial Regex GateTestLine();
 }

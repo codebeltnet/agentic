@@ -8,11 +8,11 @@ compatibility: >
 
 # .NET Remote Testing
 
-![.NET Remote Testing](https://raw.githubusercontent.com/codebeltnet/agentic/main/skills/dotnet-remote-testing/assets/hero.jpg)
+![.NET Remote Testing](https://raw.githubusercontent.com/codebeltnet/agentic/main/assets/skills/dotnet-remote-testing/hero.jpg)
 
 ## Do this now
 
-Replace the leading `dnx` of each CLI command below with the SDK launcher, which finds the newest SDK inside that same call: Bash `dotnet exec "$(dotnet --list-sdks | sed -nE '$s/^([^ ]+) \[(.*)\][[:space:]]*$/\2\/\1/p')/dotnet.dll" dnx` or PowerShell `dotnet exec "$(@(dotnet --list-sdks)[-1] -replace '^(\S+) \[(.+)\]$','$2/$1')/dotnet.dll" dnx`. Keep native `dnx` only where it already succeeded in this shell, outside Windows. Keep the working directory and arguments, and never retry a failed call unchanged.
+Before running any `dnx` command in this skill, read [references/sdk-launcher.md](references/sdk-launcher.md) and apply it.
 
 **You were invoked. That is the request. Run the tests.**
 

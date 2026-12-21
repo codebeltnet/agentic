@@ -1,3 +1,9 @@
+Version: 0.17.1
+Availability: .NET 10
+
+# ALM
+- ADDED SonarCloud analysis and OIDC-authenticated Codecov coverage reporting from shared OpenCover test artifacts for pull requests and, after publishing, for the released commit without long-lived Codecov upload credentials
+
 Version: 0.17.0
 Availability: .NET 10
 

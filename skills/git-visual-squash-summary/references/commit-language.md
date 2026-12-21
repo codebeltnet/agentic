@@ -17,12 +17,14 @@ Examples in the emoji tables below use the default no-prefix form. Only switch t
 
 **Prefer an official [gitmoji](https://gitmoji.dev) emoji by default** when the semantic meaning is a good fit. These tables are selection guidance, not an allowlist. Honor explicit user emoji choices and repository conventions. Other Unicode emojis are allowed when they better express the actual change, including in non-coding repositories.
 
+Select the emoji from the **primary semantic intent** of the inspected changes, not from whether files were added or modified. Never treat `✨` (`:sparkles:`) as a generic default or uncertainty fallback: reserve it strictly for genuinely introduced functionality that did not exist before. Adding tests (`✅`), CI/CD workflows (`👷`), configuration (`🔧`), documentation (`📝`/`📚`/`💬`), assets or branding (`🍱`), or upgrading/downgrading dependencies (`⬆️`/`⬇️`) is not `✨` merely because new files or entries were added. Do not apply artificial variety quotas or avoid repeating an emoji when separate changes genuinely share the same intent.
+
 #### Primary: Gitmoji
 
 | Emoji | Gitmoji code | Use when | Example |
 |-------|-------------|----------|---------|
 | 🎉 | `:tada:` | Begin a brand-new project | `🎉 begin api project` |
-| ✨ | `:sparkles:` | **ONLY for 100% new feature introduction** — a capability that did not exist before. NOT for bug fixes, enhancements to existing features, documentation updates, skill description clarifications, or refactors of existing code. | `✨ add user submission endpoint` |
+| ✨ | `:sparkles:` | **ONLY for 100% new feature introduction** — a capability that did not exist before. Never use it as a generic default or uncertainty fallback, and NOT for bug fixes, dependency changes, configuration, CI/CD, assets, tests, enhancements to existing features, documentation updates, skill description clarifications, or refactors of existing code. | `✨ add user submission endpoint` |
 | 🎨 | `:art:` | Code style, formatting, structure cleanup | `🎨 format endpoint modules` |
 | ⚡️ | `:zap:` | Improve performance | `⚡️ optimize query execution in repository` |
 | 🐛 | `:bug:` | Fix a bug | `🐛 handle null optional fields in dto` |
@@ -78,7 +80,7 @@ Examples in the emoji tables below use the default no-prefix form. Only switch t
 | 🚩 | `:triangular_flag_on_post:` | Add, update, or remove feature flags | `🚩 add feature flag for new search` |
 | 👽️ | `:alien:` | Update code due to external API changes | `👽️ adapt to new payment api contract` |
 | 🧵 | `:thread:` | Multithreading or concurrency code | `🧵 add async processing pipeline` |
-| 🍱 | `:bento:` | Add or update assets | `🍱 add logo and icon assets` |
+| 🍱 | `:bento:` | Add or update assets or branding files | `🍱 add logo and icon assets` |
 | 🦖 | `:t-rex:` | Code that adds backwards compatibility | `🦖 add v1 compatibility shim` |
 | ✈️ | `:airplane:` | Improve offline support | `✈️ add service worker for offline mode` |
 | 🚸 | `:children_crossing:` | Improve user experience / usability | `🚸 simplify onboarding flow` |
@@ -146,7 +148,4 @@ Key entries from that reference, by category:
 | 🦾 | AI prompt or agent code | `🦾 add ai prompt template for request triage` |
 | 🧠 | LLM integrations | `🧠 integrate chatgpt for request classification` |
 
-> When in doubt between two options, pick the emoji whose meaning most
-> closely matches *what the change actually does*. If nothing fits, use 🎭
-> (`:performing_arts:`) as a last resort and note the intent in the
-> message.
+> When in doubt between two options, pick the emoji whose meaning most closely matches *what the change actually does* — never fall back to ✨ for uncertainty. If nothing fits, use 🎭 (`:performing_arts:`) as a last resort and note the intent in the message.

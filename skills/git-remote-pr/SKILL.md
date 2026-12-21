@@ -6,9 +6,9 @@ description: >
 
 # Git Remote PR
 
-Replace the leading `dnx` of each CLI command below with the SDK launcher, which finds the newest SDK inside that same call: Bash `dotnet exec "$(dotnet --list-sdks | sed -nE '$s/^([^ ]+) \[(.*)\][[:space:]]*$/\2\/\1/p')/dotnet.dll" dnx` or PowerShell `dotnet exec "$(@(dotnet --list-sdks)[-1] -replace '^(\S+) \[(.+)\]$','$2/$1')/dotnet.dll" dnx`. Keep native `dnx` only where it already succeeded in this shell, outside Windows. Keep the working directory and arguments, and never retry a failed call unchanged.
+![Git Remote PR](https://raw.githubusercontent.com/codebeltnet/agentic/main/assets/skills/git-remote-pr/hero.jpg)
 
-![Git Remote PR](https://raw.githubusercontent.com/codebeltnet/agentic/main/skills/git-remote-pr/assets/hero.jpg)
+Before running any `dnx` command in this skill, read [references/sdk-launcher.md](references/sdk-launcher.md) and apply it.
 
 Open or maintain one GitHub pull request for the entire committed current branch. Use Git, `gh`, and GitHub APIs. Never use GitHub Copilot, `gh copilot`, browser automation, GitHub's generated PR description, or another model-backed GitHub service. The agent reading this skill writes concise reviewer-oriented prose from collected evidence; bundled scripts collect and verify facts only. The bundled tool needs the .NET 10 SDK or newer on Windows, Linux, and macOS. Read its stdout for the JSON result or the `ERROR:` line; stderr carries progress. The first call builds the tool and takes a few seconds longer.
 

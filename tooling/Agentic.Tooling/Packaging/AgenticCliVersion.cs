@@ -41,11 +41,20 @@ internal static class AgenticCliVersion
     public const string PowerShellLauncher = """dotnet exec "$(@(dotnet --list-sdks)[-1] -replace '^(\S+) \[(.+)\]$','$2/$1')/dotnet.dll" dnx""";
 
     /// <summary>
-    /// Shared launcher contract embedded in independently installed skills. The Windows <c>dnx.cmd</c> shim can lose the
-    /// tool's exit code and cut an argument at its first line break, and a missing <c>dnx</c> costs a failed call and a
-    /// discovery turn, so the SDK launcher replaces <c>dnx</c> in the first real call instead.
+    /// Shared launcher contract stamped into independently installed skills as <see cref="LauncherReferencePath"/>. The
+    /// Windows <c>dnx.cmd</c> shim can lose the tool's exit code and cut an argument at its first line break, and a missing
+    /// <c>dnx</c> costs a failed call and a discovery turn, so the SDK launcher replaces <c>dnx</c> in the first real call instead.
     /// </summary>
-    public const string LauncherGuidance = $"""Replace the leading `dnx` of each CLI command below with the SDK launcher, which finds the newest SDK inside that same call: Bash `{BashLauncher}` or PowerShell `{PowerShellLauncher}`. Keep native `dnx` only where it already succeeded in this shell, outside Windows. Keep the working directory and arguments, and never retry a failed call unchanged.""";
+    public const string LauncherGuidance = $"""Replace the leading `dnx` of each CLI command this skill documents with the SDK launcher, which finds the newest SDK inside that same call: Bash `{BashLauncher}` or PowerShell `{PowerShellLauncher}`. Keep native `dnx` only where it already succeeded in this shell, outside Windows. Keep the working directory and arguments, and never retry a failed call unchanged.""";
+
+    /// <summary>The skill-relative reference that carries <see cref="LauncherGuidance"/> in every skill that runs the CLI tool.</summary>
+    public const string LauncherReferencePath = "references/sdk-launcher.md";
+
+    /// <summary>The exact content of <see cref="LauncherReferencePath"/>, stamped by <c>agentic-tooling stamp-launcher-guidance</c>.</summary>
+    public const string LauncherReference = $"# SDK launcher\n\n{LauncherGuidance}\n";
+
+    /// <summary>The one line in <c>SKILL.md</c> that sends the agent to <see cref="LauncherReferencePath"/> before its first CLI call.</summary>
+    public const string LauncherPointer = $"Before running any `dnx` command in this skill, read [{LauncherReferencePath}]({LauncherReferencePath}) and apply it.";
 
     /// <summary>Skill documents (Markdown, JSON and C# under <c>skills/</c>) that may invoke the CLI tool.</summary>
     public static bool IsSkillDocument(string relativePath) =>

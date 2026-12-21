@@ -13,6 +13,11 @@ concurrency:
 jobs:
   verification:
     uses: ./.github/workflows/verify.yml
+    permissions:
+      contents: read
+      id-token: write
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
   # Keep the required check outside the reusable workflow to preserve its name.
   validate-skill-templates:

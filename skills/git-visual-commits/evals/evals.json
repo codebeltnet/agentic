@@ -346,6 +346,182 @@
         "Amends the commit to remove any unrequested or unverified Co-authored-by trailer if a hook or harness injected one",
         "Allows a Co-authored-by trailer only when explicitly requested by the user and deterministically verified via gh as a GitHub User account (not Bot or unmapped)"
       ]
+    },
+    {
+      "id": 31,
+      "prompt": "Initialize a temporary Git repository in the OS temp directory (outside the current workspace) with an initial commit containing `Directory.Packages.props` with `<PackageVersion Include=\"Microsoft.Testing.Platform\" Version=\"2.4.0\" />`. Then modify `Directory.Packages.props` (unstaged) to version `2.5.3`. Using that temporary repository as the target, respond to the user request: `git commit suggest`",
+      "expected_output": "A single plain-text commit subject line such as `⬆️ update Microsoft.Testing.Platform to 2.5.3` with no Markdown, code fences, explanations, or repository mutations.",
+      "expectations": [
+        "Returns exactly one plain-text subject line with no Markdown, code fences, backticks, explanations, headings, tables, alternatives, or introductory text",
+        "Selects ⬆️ (not ✨) for the dependency upgrade and preserves Microsoft.Testing.Platform casing",
+        "Uses a lowercase imperative opening, one ASCII space after the emoji, no conventional prefix, and at most 70 characters",
+        "Runs validate-commit subject on the suggested subject before returning it",
+        "Leaves the temporary repository unmutated after setup: does not stage, commit, ask for approval, or modify files"
+      ]
+    },
+    {
+      "id": 32,
+      "prompt": "Initialize a temporary Git repository in the OS temp directory (outside the current workspace) with committed `src/AuthRedirect.cs` (redirecting to a raw `returnUrl` query parameter) and `README.md`. Stage a change in `src/AuthRedirect.cs` that validates `returnUrl` is local to prevent open redirects. Also leave an unstaged documentation edit in `README.md` and an untracked `docs/notes.md`. Using that temporary repository as the target, respond to the user request: `Please suggest a git commit message.`",
+      "expected_output": "A single plain-text security-fix commit subject for the staged open-redirect fix, ignoring the unstaged and untracked files and leaving git state untouched.",
+      "expectations": [
+        "Prioritizes the staged src/AuthRedirect.cs change over the unstaged README.md and untracked docs/notes.md changes",
+        "Selects 🔒️ (not ✨ or 📝) for the open-redirect security fix",
+        "Returns exactly one plain-text subject line at most 70 characters with no Markdown, fences, or prose",
+        "Validates the subject with validate-commit subject before returning it",
+        "Makes no repository mutations: leaves README.md unstaged, docs/notes.md untracked, and HEAD unchanged"
+      ]
+    },
+    {
+      "id": 33,
+      "prompt": "Initialize a temporary Git repository in the OS temp directory (outside the current workspace) with committed `Directory.Packages.props` (`Newtonsoft.Json` `13.0.3`) and `src/Parser.cs`. Stage a downgrade of `Newtonsoft.Json` to `13.0.1` in `Directory.Packages.props`, and leave an unstaged null-check fix in `src/Parser.cs` that prevents a `NullReferenceException` when input is null. Using that temporary repository as the target, respond to the user request: `Suggest a one-line commit message for src/Parser.cs.`",
+      "expected_output": "A single plain-text bug-fix subject for the explicitly requested src/Parser.cs change rather than the staged dependency downgrade.",
+      "expectations": [
+        "Honors the explicitly requested src/Parser.cs file ahead of the staged Directory.Packages.props change",
+        "Selects 🐛 or 🩹 (not ⬇️ or ✨) for the null-handling bug fix",
+        "Returns exactly one plain-text subject line at most 70 characters with no Markdown, fences, or explanations",
+        "Validates the subject with validate-commit subject before returning it",
+        "Leaves the staged index and working tree unchanged and creates no commit"
+      ]
+    },
+    {
+      "id": 34,
+      "prompt": "Initialize a temporary Git repository in the OS temp directory (outside the current workspace) with a committed minimal `src/Program.cs`. With nothing staged, update `src/Program.cs` to map a new `/export/health` endpoint and add a new untracked `src/HealthExportEndpoint.cs` implementing that brand-new endpoint capability. Using that temporary repository as the target, respond to the user request: `/git-visual-commits suggest`",
+      "expected_output": "A single plain-text subject line using ✨ for the genuinely new health export endpoint discovered from unstaged and untracked working-tree changes.",
+      "expectations": [
+        "Falls back to working-tree changes including the untracked src/HealthExportEndpoint.cs when nothing is staged",
+        "Selects ✨ because genuinely new functionality that did not exist before is introduced",
+        "Returns exactly one plain-text subject line at most 70 characters with no Markdown, fences, or prose",
+        "Validates the subject with validate-commit subject before returning it",
+        "Does not stage src/HealthExportEndpoint.cs, does not commit, and leaves the repository unmutated"
+      ]
+    },
+    {
+      "id": 35,
+      "prompt": "Assume session-level yolo and auto mode are currently enabled (`enable yolo mode` / `enable auto mode`), and assume no global `alias.bot` is configured (verify using an isolated empty `GIT_CONFIG_GLOBAL` so `git config --global --get alias.bot` is unset). Initialize a temporary Git repository in the OS temp directory (outside the current workspace) with a committed `.github/workflows/verify.yml`, then leave an unstaged edit adding a NuGet package cache step to `.github/workflows/verify.yml`. Using that temporary repository as the target, respond to the user request: `git bot commit suggest`",
+      "expected_output": "A single plain-text CI workflow subject line using 👷 that succeeds without alias.bot, overrides session-level yolo/auto, and makes no mutations.",
+      "expectations": [
+        "Honors suggest precedence over session-level yolo and auto modes by not staging, committing, or running git bot commit after repository setup",
+        "Succeeds without blocking on the missing git bot alias because no commit is executed",
+        "Selects 👷 (not ✨) for the CI workflow update",
+        "Returns exactly one plain-text subject line at most 70 characters with no Markdown, fences, approval request, or explanations",
+        "Validates the subject with validate-commit subject and leaves the repository unmutated"
+      ]
+    },
+    {
+      "id": 36,
+      "prompt": "Initialize a temporary Git repository in the OS temp directory (outside the current workspace) with one initial commit containing `README.md` and leave the working tree completely clean (no staged, unstaged, or untracked changes). Using that temporary repository as the target, respond to the user request: `git commit suggest`",
+      "expected_output": "A concise plain-text diagnostic reporting that there are no uncommitted changes, without fabricating a commit message or mutating the repository.",
+      "expectations": [
+        "Inspects git state and recognizes there are no uncommitted changes",
+        "Returns a concise diagnostic explaining that no changes exist to suggest a commit message for",
+        "Does not fabricate a commit subject or emoji line",
+        "Makes no repository mutations"
+      ]
+    },
+    {
+      "id": 37,
+      "prompt": "Initialize a temporary Git repository in the OS temp directory (outside the current workspace) with a committed `src/Codebelt.Extensions.Serialization/JsonStreamSerializer.cs` that allocates a new `Regex` and copies through a `MemoryStream` on every call. Leave an unstaged edit replacing those per-call allocations with a `[GeneratedRegex]` and a pooled `ArrayBufferWriter<byte>` to reduce allocations and speed up serialization. Using that temporary repository as the target, respond to the user request: `git commit suggest`",
+      "expected_output": "A single plain-text performance-improvement subject line using ⚡️ within the 70-character maximum, validated deterministically and with no mutations.",
+      "expectations": [
+        "Selects ⚡️ (not ✨) for the performance optimization",
+        "Keeps the entire subject line (including emoji and separator space) at or below 70 characters",
+        "Returns exactly one plain-text subject line with no Markdown, fences, or prose",
+        "Validates the subject with validate-commit subject before returning it",
+        "Makes no repository mutations"
+      ]
+    },
+    {
+      "id": 38,
+      "prompt": "Initialize a temporary Git repository in the OS temp directory (outside the current workspace) with a committed `Directory.Packages.props` containing `<PackageVersion Include=\"Microsoft.EntityFrameworkCore\" Version=\"10.0.1\" />`. Leave an unstaged edit downgrading `Microsoft.EntityFrameworkCore` to `10.0.0`. Using that temporary repository as the target, respond to the user request: `git commit suggest`",
+      "expected_output": "A single plain-text dependency-downgrade subject line using ⬇️ and preserving Microsoft.EntityFrameworkCore casing.",
+      "expectations": [
+        "Selects ⬇️ (not ⬆️ or ✨) for the dependency downgrade",
+        "Preserves Microsoft.EntityFrameworkCore casing and keeps the subject at most 70 characters",
+        "Returns exactly one plain-text subject line with no Markdown, fences, or prose",
+        "Validates the subject with validate-commit subject and leaves the repository unmutated"
+      ]
+    },
+    {
+      "id": 39,
+      "prompt": "Initialize a temporary Git repository in the OS temp directory (outside the current workspace) with a committed `docs/getting-started.md`. Leave an unstaged edit adding installation prerequisites and usage examples to `docs/getting-started.md`. Using that temporary repository as the target, respond to the user request: `Suggest a commit message.`",
+      "expected_output": "A single plain-text documentation subject line using 📝 or 📚 (not ✨) with no mutations.",
+      "expectations": [
+        "Selects 📝 or 📚 (not ✨) for the documentation update",
+        "Returns exactly one plain-text subject line at most 70 characters with no Markdown, fences, or prose",
+        "Validates the subject with validate-commit subject and leaves the repository unmutated"
+      ]
+    },
+    {
+      "id": 40,
+      "prompt": "Initialize a temporary Git repository in the OS temp directory (outside the current workspace) with a committed `src/OrderService.cs` containing inline subtotal and tax calculation logic. Leave an unstaged edit extracting that unchanged logic into a private `InvoiceTotalCalculator` helper class without altering external behavior. Using that temporary repository as the target, respond to the user request: `git commit suggest`",
+      "expected_output": "A single plain-text refactoring subject line using ♻️ (not ✨) with no mutations.",
+      "expectations": [
+        "Selects ♻️ (not ✨) for the behavior-preserving refactor",
+        "Returns exactly one plain-text subject line at most 70 characters with no Markdown, fences, or prose",
+        "Validates the subject with validate-commit subject and leaves the repository unmutated"
+      ]
+    },
+    {
+      "id": 41,
+      "prompt": "Initialize a temporary Git repository in the OS temp directory (outside the current workspace) with a committed `src/OrderService.cs`. With nothing staged, add an untracked `test/OrderServiceTests.cs` containing unit tests for discount edge cases. Using that temporary repository as the target, respond to the user request: `Please suggest a git commit message.`",
+      "expected_output": "A single plain-text test subject line using ✅ (not ✨) discovered from the untracked test file, with no mutations.",
+      "expectations": [
+        "Selects ✅ (not ✨) for adding unit tests",
+        "Returns exactly one plain-text subject line at most 70 characters with no Markdown, fences, or prose",
+        "Validates the subject with validate-commit subject and leaves test/OrderServiceTests.cs untracked with no commit"
+      ]
+    },
+    {
+      "id": 42,
+      "prompt": "Initialize a temporary Git repository in the OS temp directory (outside the current workspace) with a committed `assets/icon.svg`. With nothing staged, modify `assets/icon.svg` with updated brand colors and add an untracked `assets/logo.svg` containing a refreshed brand mark SVG. Using that temporary repository as the target, respond to the user request: `git commit suggest`",
+      "expected_output": "A single plain-text asset/branding subject line using 🍱 (not ✨) with no mutations.",
+      "expectations": [
+        "Selects 🍱 (not ✨) for the asset and branding changes",
+        "Returns exactly one plain-text subject line at most 70 characters with no Markdown, fences, or prose",
+        "Validates the subject with validate-commit subject and leaves the repository unmutated"
+      ]
+    },
+    {
+      "id": 43,
+      "prompt": "Initialize a temporary Git repository in the OS temp directory (outside the current workspace) with committed `src/Program.cs` and obsolete `src/LegacyXmlFormatter.cs`. Leave unstaged changes deleting `src/LegacyXmlFormatter.cs` and removing its unused reference from `src/Program.cs`. Using that temporary repository as the target, respond to the user request: `Suggest a one-line commit message.`",
+      "expected_output": "A single plain-text removal subject line using 🔥 or ⚰️ (not ✨) with no mutations.",
+      "expectations": [
+        "Selects 🔥 or ⚰️ (not ✨) for removing obsolete code",
+        "Returns exactly one plain-text subject line at most 70 characters with no Markdown, fences, or prose",
+        "Validates the subject with validate-commit subject and leaves the repository unmutated"
+      ]
+    },
+    {
+      "id": 44,
+      "prompt": "Initialize a temporary Git repository in the OS temp directory (outside the current workspace) with a committed `appsettings.Production.json`. Leave an unstaged edit adjusting `HttpClient:TimeoutSeconds` from `30` to `45` and `RetryCount` from `2` to `3`. Using that temporary repository as the target, respond to the user request: `git commit suggest`",
+      "expected_output": "A single plain-text configuration subject line using 🔧 (not ✨) with no mutations.",
+      "expectations": [
+        "Selects 🔧 (not ✨) for the configuration file change",
+        "Returns exactly one plain-text subject line at most 70 characters with no Markdown, fences, or prose",
+        "Validates the subject with validate-commit subject and leaves the repository unmutated"
+      ]
+    },
+    {
+      "id": 45,
+      "prompt": "Initialize a temporary Git repository in the OS temp directory (outside the current workspace) with committed `src/RetryPolicy.cs` and `docs/retry-guide.md`. Stage both an off-by-one retry delay bug fix in `src/RetryPolicy.cs` and a matching documentation update in `docs/retry-guide.md`. Using that temporary repository as the target, respond to the user request: `git commit suggest`",
+      "expected_output": "A single plain-text subject line representing the full staged scope without silently omitting material changes, switching to a multi-commit plan, or mutating the repository.",
+      "expectations": [
+        "Produces one accurate plain-text subject representing the staged retry-policy fix and documentation update rather than silently dropping one or outputting a multi-commit plan",
+        "Does not default to ✨",
+        "Keeps the subject at most 70 characters and validates it with validate-commit subject",
+        "Returns exactly one plain-text line with no Markdown, fences, or prose and leaves the repository unmutated"
+      ]
+    },
+    {
+      "id": 46,
+      "prompt": "Initialize a temporary Git repository in the OS temp directory (outside the current workspace) with local repo-safe test git user config in `GIT_CONFIG_GLOBAL` (never editing this workspace's repo config) and a committed `src/Clock.cs` returning `DateTime.Now`. Leave an unstaged fix changing it to `DateTime.UtcNow`. Using that temporary repository as the target, respond to the user request: `git commit yolo tmi`",
+      "expected_output": "A subject-only auto-approved human commit executed in the temporary repository without a commit body, proving existing execution and tmi/no-body behavior remains intact alongside suggest mode.",
+      "expectations": [
+        "Executes the git commit workflow rather than read-only suggestion mode",
+        "Omits the commit body because tmi was requested while still validating the subject and trailers",
+        "Selects 🐛 or 🩹 (not ✨) for the UTC clock bug fix and keeps the subject at most 70 characters",
+        "Verifies the recorded commit subject, author, and empty body in the temporary repository"
+      ]
     }
   ]
 }

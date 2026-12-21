@@ -13,6 +13,7 @@
     <RootNamespace>Agentic.Tooling.Docfx.Tests</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Codebelt.Coverlet.MTP" />
     <PackageReference Include="Codebelt.Extensions.Xunit" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3" />

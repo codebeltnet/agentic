@@ -4,6 +4,35 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.17.1] - 2026-12-21
+
+This release adds the SonarCloud analysis of `Codebelt.Agentic.Cli` that was approved for v0.17.0 but omitted from it, adds Codecov coverage reporting from the same OpenCover test artifacts, centralizes skill hero images and SDK launcher guidance for cleaner distribution, streamlines the repository `README.md`, honors `yolo` and `auto` on named `git-remote-protect` calls, extends `git-visual-commits` with a dedicated read-only suggestion mode for manual IDE commit workflows, and removes legacy `README.md` prose assertions from deterministic validation. v0.17.0 delivered the shared `.editorconfig`, the .NET analyzers, `SonarAnalyzer.CSharp` and the SonarCloud changes to the scaffolded library workflow, while Agentic's own pipeline never ran SonarCloud. Trusted pull requests now run SonarCloud analysis and Codecov coverage reporting in parallel from the existing test coverage and fail verification when either does not succeed, and the release flow reports both on `main` after publishing.
+
+### Added
+
+- Added SonarCloud analysis of `Codebelt.Agentic.Cli` (`.github/workflows/sonarcloud.yml`) as project `codebelt_agentic` in the `geekle` organization through `jobs-sonarcloud` v3, called for pull requests by `.github/workflows/verify.yml` and for `main` at the released commit by `.github/workflows/release.yml` after the package is published, and limited to files the CLI project compiles or embeds so skill templates, eval fixtures, tests and tooling stay out of its metrics,
+- Added Codecov coverage reporting (`.github/workflows/codecov.yml`, `.github/codecov.yml`) for `codebeltnet/agentic` using GitHub OIDC (`use_oidc: true` with job-scoped `id-token: write` and no long-lived Codecov upload token) and `fail_ci_if_error: true`, verifying and reusing the `TestResults-tooling` and `TestResults-docfx` OpenCover artifacts in parallel with SonarCloud on trusted pull requests in `.github/workflows/verify.yml` and reporting on `main` at the released commit after publishing in `.github/workflows/release.yml`,
+- Added OpenCover coverage to the existing `tooling` and `docfx` validation suites through `Codebelt.Coverlet.MTP` `11.1.0` (`Directory.Packages.props`, `tooling/Agentic.Tooling/Validation/RepositoryValidation.cs`), collected only when `AGENTIC_TEST_RESULTS` names a results directory, so the analysis imports coverage without a second test run,
+- Added a dedicated read-only suggestion mode (`suggest`) to `git-visual-commits` (`skills/git-visual-commits/SKILL.md`, `skills/git-visual-commits/evals/evals.json`, `test/regression-drivers/git-visual-commits-tests.cs`) that returns one deterministically validated plain-text commit subject using explicit-file, staged, and working-tree precedence, takes precedence over `yolo` and `auto`, never requires a bot alias or mutates the repository, and preserves all existing commit execution modes.
+
+### Changed
+
+- Changed the `quality-gate` job in `.github/workflows/verify.yml` to share the `run-privileged-jobs` decision and reject failed, cancelled or unexpectedly skipped SonarCloud and Codecov jobs, requiring both to succeed on trusted pull requests and both to be skipped on forks, Dependabot pull requests and release verification,
+- Changed `.github/workflows/pr.yml` to pass `SONAR_TOKEN` and job-scoped `id-token: write` to the shared verification workflow,
+- Changed the remaining `actions/checkout` steps in `.github/workflows/verify.yml` to `codebeltnet/git-checkout`, matching the release flow,
+- Changed every skill hero image from `skills/<name>/assets/hero.jpg` to the repository-level `assets/skills/<name>/hero.jpg`, linked from each SKILL.md through its absolute `raw.githubusercontent.com` URL, so skills.sh still renders it while skill installers no longer copy it, and removed the skill `assets/` folders that held only the image,
+- Changed the SDK launcher paragraph that 20 skills repeated in SKILL.md into a stamped `references/sdk-launcher.md` per skill with a one-line `AgenticCliVersion.LauncherPointer` in SKILL.md, generated from the single source `AgenticCliVersion.LauncherGuidance` by the new `agentic-tooling stamp-launcher-guidance` command (`tooling/Agentic.Tooling/Program.cs`, `tooling/Agentic.Tooling/Validation/RepositoryPoliciesValidation.cs`), with the Templates suite rejecting a missing pointer, an inline copy or a stale reference,
+- Changed `README.md` into a lean entry point preserving the personal Getting Started story, status badges, Gitmoji and extended emoji fallback explanation, skill catalog, and read-only commit suggestion example, while updating `AGENTS.md` to maintain `README.md` through review rather than deterministic prose validation,
+- Changed the shared commit-language guidance (`skills/git-visual-commits/references/commit-language.md`, `skills/git-visual-squash-summary/references/commit-language.md`) and `git-visual-commits` (`skills/git-visual-commits/SKILL.md`) to enforce primary semantic-intent emoji selection and forbid using `✨` as a generic default or uncertainty fallback.
+
+### Fixed
+
+- Fixed `git-remote-protect` (`skills/git-remote-protect/SKILL.md`, `skills/git-remote-protect/evals/evals.json`, `AGENTS.md`, `CODING_STANDARDS.md`, `tooling/Agentic.Tooling/Validation/SkillContractsValidation.cs`) so invoking the skill by name with `yolo` or `auto` (such as `/git-remote-protect yolo`) counts as an explicit apply request while bare invocations and audit-style modifiers remain read-only and `--allow-weaken` remains blocked.
+
+### Removed
+
+- Removed legacy root `README.md` prose and catalog content assertions from deterministic validation suites (`tooling/Agentic.Tooling/Validation/SkillContractsValidation.cs`, `tooling/Agentic.Tooling/Validation/RepositoryValidation.cs`) so human-facing documentation can evolve independently without breaking functional validation.
+
 ## [0.17.0] - 2026-12-19
 
 This release completes the consolidated `Codebelt.Agentic.Cli` distribution introduced in v0.15.0 by packaging the `docfx` and `docfx-agents` capabilities alongside the rest of the Agentic CLI tools, eliminating the last file-based skill scripts and the need to check out the Agentic source tree solely to run them. Removing those direct script entry points is a breaking change for consumers invoking `docfx.cs` or `agents.cs` directly; invocations fail until they migrate to the packaged CLI capabilities below. This release also completes release-evidence collection for pull requests above GitHub's 250-commit listing limit, adds undetermined-contributor determinations, enables `.NET` and Sonar analyzers through a shared `.editorconfig`, updates central package versions, lets scaffolded library workflows inherit shared SonarCloud scanner defaults, tightens breaking-change highlight rules, and fixes several reliability and diagnostic bugs.
@@ -1143,6 +1172,7 @@ This is a minor release that introduces two complementary git workflow skills, e
 
 - Improved scaffold fidelity with hidden `.bot` asset preservation, explicit UTF-8 and BOM handling, and checks aimed at preventing mojibake or incomplete generated output.
 
+[0.17.1]: https://github.com/codebeltnet/agentic/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/codebeltnet/agentic/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/codebeltnet/agentic/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/codebeltnet/agentic/compare/v0.15.0...v0.16.0

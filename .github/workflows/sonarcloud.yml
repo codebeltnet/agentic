@@ -1,0 +1,44 @@
+name: SonarCloud Analysis
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      branch:
+        type: string
+        description: Branch to report under; empty retains pull request detection.
+        default: ''
+      revision:
+        type: string
+        description: Commit to report under; empty retains pull request detection.
+        default: ''
+    secrets:
+      SONAR_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+# One analysis scope for pull requests and main. Imports the TestResults-* coverage of the validate suites in the same run.
+jobs:
+  sonarcloud:
+    name: call-sonarcloud
+    uses: codebeltnet/jobs-sonarcloud/.github/workflows/default.yml@v3
+    with:
+      organization: geekle
+      projectKey: codebelt_agentic
+      version: ${{ inputs.version }}
+      configuration: Debug
+      projects: src/Codebelt.Agentic.Cli/Codebelt.Agentic.Cli.csproj
+      branch: ${{ inputs.branch }}
+      revision: ${{ inputs.revision }}
+      # The shared defaults, plus scanAll=false: only what the CLI project compiles or embeds is production source,
+      # not the skill templates, eval fixtures and tooling elsewhere in the repository.
+      parameters: >-
+        -d:sonar.exclusions='**/obj/**,**/bin/**'
+        -d:sonar.coverage.exclusions='.*/**/*'
+        -d:sonar.scanner.scanAll=false
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

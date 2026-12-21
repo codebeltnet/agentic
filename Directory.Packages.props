@@ -7,6 +7,7 @@
     <PackageVersion Include="Codebelt.Extensions.YamlDotNet" Version="11.0.1" />
     <PackageVersion Include="MinVer" Version="8.0.0" />
     <PackageVersion Include="SonarAnalyzer.CSharp" Version="10.38.0.16364" />
+    <PackageVersion Include="Codebelt.Coverlet.MTP" Version="11.1.0" />
     <PackageVersion Include="Codebelt.Extensions.Xunit" Version="13.0.1" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageVersion Include="xunit.v3" Version="4.0.4" />

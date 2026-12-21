@@ -6,7 +6,7 @@ description: >
 
 # Git Visual Squash Summary
 
-![Git Visual Squash Summary](https://raw.githubusercontent.com/codebeltnet/agentic/main/skills/git-visual-squash-summary/assets/hero.jpg)
+![Git Visual Squash Summary](https://raw.githubusercontent.com/codebeltnet/agentic/main/assets/skills/git-visual-squash-summary/hero.jpg)
 
 This skill turns a stack of commits into a curated grouped summary without touching the index, the worktree, or git history. It is the wording companion to `git-visual-commits`: same emoji-first language, with conventional prefixes only when the user explicitly asks for that combo, optimized for the grouped summary shown beneath a PR title or in a squash-and-merge description field.
 
@@ -165,7 +165,7 @@ Choose each emoji from `references/commit-language.md` by what the change actual
 
 ### Step 5: Validate and return
 
-Replace the leading `dnx` of each CLI command below with the SDK launcher, which finds the newest SDK inside that same call: Bash `dotnet exec "$(dotnet --list-sdks | sed -nE '$s/^([^ ]+) \[(.*)\][[:space:]]*$/\2\/\1/p')/dotnet.dll" dnx` or PowerShell `dotnet exec "$(@(dotnet --list-sdks)[-1] -replace '^(\S+) \[(.+)\]$','$2/$1')/dotnet.dll" dnx`. Keep native `dnx` only where it already succeeded in this shell, outside Windows. Keep the working directory and arguments, and never retry a failed call unchanged.
+Before running any `dnx` command in this skill, read [references/sdk-launcher.md](references/sdk-launcher.md) and apply it.
 
 Pass each drafted line as its own `--line` argument, in output order:
 

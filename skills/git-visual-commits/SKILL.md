@@ -1,16 +1,16 @@
 ---
 name: git-visual-commits
 description: >
-  Use when the user asks to stage or commit changes, write or review a commit message, or says `git bot commit`, `git commit`, or `git our commit`. Treat commit wording as an automatic trigger for this skill, not as a casual hint. `yolo` and `auto` only modify an explicit commit request.
+  Use when the user asks to stage or commit changes, write, suggest, or review a commit message, or says `git bot commit`, `git commit`, or `git our commit`. Treat commit wording as an automatic trigger for this skill, not as a casual hint. `yolo` and `auto` only modify an explicit commit request.
 ---
 
 # Git Visual Commits
 
-Replace the leading `dnx` of each CLI command below with the SDK launcher, which finds the newest SDK inside that same call: Bash `dotnet exec "$(dotnet --list-sdks | sed -nE '$s/^([^ ]+) \[(.*)\][[:space:]]*$/\2\/\1/p')/dotnet.dll" dnx` or PowerShell `dotnet exec "$(@(dotnet --list-sdks)[-1] -replace '^(\S+) \[(.+)\]$','$2/$1')/dotnet.dll" dnx`. Keep native `dnx` only where it already succeeded in this shell, outside Windows. Keep the working directory and arguments, and never retry a failed call unchanged.
+![Git Visual Commits](https://raw.githubusercontent.com/codebeltnet/agentic/main/assets/skills/git-visual-commits/hero.jpg)
 
-![Git Visual Commits](https://raw.githubusercontent.com/codebeltnet/agentic/main/skills/git-visual-commits/assets/hero.png)
+Before running any `dnx` command in this skill, read [references/sdk-launcher.md](references/sdk-launcher.md) and apply it.
 
-This skill drives the entire git commit workflow — reviewing changes, grouping them logically, composing messages with the right emoji, and only adding a conventional prefix when the user explicitly asks for that combo. It supports three identity modes: bot-attributed (`git bot commit`), human-attributed (`git commit`), and collaborative (`git our commit`).
+This skill drives the entire git commit workflow — reviewing changes, grouping them logically, composing messages with the right emoji, and only adding a conventional prefix when the user explicitly asks for that combo. It supports three identity modes: bot-attributed (`git bot commit`), human-attributed (`git commit`), and collaborative (`git our commit`), plus a dedicated read-only **Suggestion Mode** (`suggest`) that returns one validated plain-text commit subject without modifying the repository.
 
 ## Working-tree Scratch Isolation
 
@@ -29,6 +29,7 @@ Treat the active repository as the subject of review, never as scratch storage. 
 - Interpret `Please do a git bot commit yolo` as `git bot commit` identity plus auto-approval for the full current worktree. `yolo` is not the commit message, and it does not request a changelog.
 - That exact combination is also an instruction to complete the commit workflow in the current turn after the required checks pass. Treat the visible plan as status information, not as a request for another approval; do not end with a pending plan or ask whether to proceed.
 - Equivalent word order and punctuation, such as `git bot commit, yolo` or `yolo — do a git bot commit`, preserve the same routing when both the explicit commit command and modifier are present.
+- Treat `suggest` or a request to suggest a commit message (such as `git commit suggest`, `git bot commit suggest`, `Please suggest a git commit message.`, `Suggest a one-line commit message.`, `/git-visual-commits suggest`, and natural variations in punctuation, capitalization, or wording) as read-only **Suggestion Mode**. Suggestion Mode takes precedence over per-request and session-level `yolo` and `auto` modes, never stages or commits, never requests commit approval, never requires a configured bot identity, and never implicitly activates another lifecycle skill.
 - A competing skill may run only when the user also explicitly requests its distinct output, such as updating `CHANGELOG.md`, drafting release notes, or producing a squash summary.
 
 ### Full-Skill Read and Subject Lock
@@ -58,6 +59,7 @@ The validator checks for one Unicode emoji sequence without restricting it to th
 - If the user asked for `git our commit`, follow the attribution workflow and then use the matching command per group.
 - Never silently downgrade a requested `git bot commit` to `git commit`.
 - If the required `git bot` alias is unavailable, halt and report that exact blocker instead of falling back to human identity.
+- Exception for read-only Suggestion Mode: `git bot commit suggest` (and any other suggestion request) executes no commit command and therefore never requires a configured `git bot` alias or bot identity.
 
 ### Co-Authored-By Trailer Lock
 
@@ -131,7 +133,7 @@ Use the expanded status inventory in Step 1 as the scope of record. `git diff`, 
 ### Commit Language Lock
 
 - Read `references/commit-language.md` in the current session before choosing any emoji or prefix.
-- Resolve that path from this skill's own bundled `references/` directory or installed skill folder first. Do **not** reinterpret it as a repo-root `references/commit-language.md` path unless the user explicitly points you there.
+- Resolve that path from this skill's own bundled `references/` directory or installed skill folder first. Both `references/commit-language.md` and `references/sdk-launcher.md` live directly alongside this `SKILL.md` file; read them directly from that directory and never run broad filesystem scans (such as `find /`) or background searches to locate them. Do **not** reinterpret it as a repo-root `references/commit-language.md` path unless the user explicitly points you there.
 - If the current repository has no `references/commit-language.md` file but the bundled skill reference is available, that is **not** a blocker. Read the bundled skill resource and continue.
 - If that reference is unavailable or unreadable, stop and report the blocker instead of guessing.
 - Default to `<emoji> <short description>`. Do not add a prefix after the emoji unless the user explicitly asked for a combo with conventional commits or conventional prefixes.
@@ -181,7 +183,7 @@ git config --global alias.bot '!git -c user.name="<bot-name>" -c user.email="<bo
 
 Replace `<bot-name>` and `<bot-email>` with the identity you want AI-authored commits to appear under.
 
-If `git config --global --get alias.bot` returns nothing when the user asked for `git bot commit`, stop and report that the bot alias is missing. Do not proceed with `git commit` as a fallback.
+If `git config --global --get alias.bot` returns nothing when the user asked for `git bot commit`, stop and report that the bot alias is missing. Do not proceed with `git commit` as a fallback. Read-only Suggestion Mode (`git bot commit suggest`) never runs a commit command and does not require `alias.bot`.
 
 ---
 
@@ -246,7 +248,7 @@ Anchor emoji, prefix, and grouping explanations to sources inspected in the curr
 
 ## Auto-Approval Mode
 
-`yolo` or `auto` inside an explicit commit request skips the Step 4 approval wait for that request. `enable yolo mode` or `enable auto mode` keeps it active until the user disables it. Auto-approval applies to all identity modes and skips confirmation only; every classification, grouping, subject-validation, identity, and post-commit check still runs. Show the plan before proceeding:
+`yolo` or `auto` inside an explicit commit request skips the Step 4 approval wait for that request. `enable yolo mode` or `enable auto mode` keeps it active until the user disables it. Auto-approval applies to all identity modes and skips confirmation only; every classification, grouping, subject-validation, identity, and post-commit check still runs. Suggestion Mode (`suggest`) always takes precedence over per-request and session-level `yolo`/`auto` modes and remains strictly read-only. Show the plan before proceeding:
 
 ```
 Auto-committing: 🔧 build/toolchain → 🚚 moved types → 💥 breaking shim removal → 💬 release notes
@@ -256,7 +258,55 @@ Auto-committing: 🔧 build/toolchain → 🚚 moved types → 💥 breaking shi
 
 ## No-Body Mode
 
-Commits include a body by default. `no-body` or `tmi` suppresses it for one request; `enable no-body mode` or `enable tmi mode` keeps subjects-only until disabled. This mode suppresses only the body. Subject, emoji, prefix, classification, grouping, and validation rules still apply.
+Commits include a body by default. `no-body` or `tmi` suppresses it for one request; `enable no-body mode` or `enable tmi mode` keeps subjects-only until disabled. This mode suppresses only the body. Subject, emoji, prefix, classification, grouping, and validation rules still apply. The `suggest` modifier is independent of `no-body` and `tmi`: suggestion mode always outputs one plain-text subject line without initiating a commit, while `no-body` and `tmi` continue to govern commit execution modes.
+
+---
+
+## Suggestion Mode (Read-Only)
+
+Use this mode whenever the user invokes `suggest` or asks for a commit message suggestion — including `git commit suggest`, `git bot commit suggest`, `Please suggest a git commit message.`, `Suggest a one-line commit message.`, `/git-visual-commits suggest`, and natural variations in punctuation, capitalization, or wording.
+
+### Read-Only Guarantees
+
+- Stay strictly read-only with respect to the repository. Never run `git add`, `git commit`, `git bot commit`, `git push`, or create, modify, or delete any file (including scratch files) in the repository.
+- Never ask for commit approval, present a multi-commit plan, or run `validate-commit trailers` or post-commit verification.
+- Never require a configured `git bot` alias or bot identity, even for `git bot commit suggest`.
+- Always take precedence over per-request and session-level `yolo` and `auto` modes.
+- Remain independent of `no-body` and `tmi`, and never implicitly activate another lifecycle skill.
+
+### Change Selection Precedence
+
+Resolve the inspected scope in strict order:
+
+1. **Explicitly requested files or changes** — inspect the exact paths, files, modules, or diff slices named by the user.
+2. **Staged changes when present** — check `git diff --staged --name-status`. When staged changes exist, inspect the staged diff (`git diff --staged -- <path>`) and do not pull unrelated unstaged or untracked files into the suggestion.
+3. **Working-tree changes otherwise** — when nothing is staged, inspect the full working tree via `git status --short --untracked-files=all`, read tracked diffs (`git diff -- <path>`), and read relevant non-ignored untracked files directly (respecting `.gitignore`).
+
+Always inspect the actual changes before choosing the emoji and description. When the resolved scope contains unrelated intentions or multiple distinct changes (such as a code fix paired with a documentation or configuration update), reflect all material parts concisely in that single subject within 70 characters rather than switching to a multi-commit plan or silently dropping a material change just to simplify the subject. When no meaningful changes exist in the resolved scope, return **only** one concise plain-text diagnostic line (for example, `No uncommitted changes to suggest a commit message for.`) as your entire response — no setup recaps, repository paths, or extra prose — and never fabricate a commit message.
+
+### Subject Validation and Output Contract
+
+1. Read this `SKILL.md` through EOF, then read `references/commit-language.md` and `references/sdk-launcher.md` directly from this skill's own directory (never run `find /`, broad filesystem scans, or background searches to locate them).
+2. Compose one subject using the same canonical rules as commit execution: Gitmoji-first selection with extended emoji fallback when Gitmoji has no suitable match, actual Unicode emoji, exactly one ASCII separator space, lowercase imperative opening, maximum 70 characters including emoji and separator, exact casing for technical names, and no conventional prefixes unless explicitly requested.
+3. Choose the emoji from the primary semantic intent of the actual diff. Never use `✨` as a generic default or uncertainty fallback; reserve `✨` strictly for genuinely introduced functionality.
+4. Validate the exact subject before responding using the launcher in `references/sdk-launcher.md`:
+
+```text
+dnx Codebelt.Agentic.Cli --yes -- validate-commit subject --subject '<subject>'
+```
+
+Add `--prefix-mode Required` only when the user explicitly requested a conventional-prefix combo. Fix any failure and rerun the validator. If `references/commit-language.md` or the validator cannot be accessed, return one concise plain-text diagnostic naming the blocker instead of returning an unvalidated subject.
+
+5. Run a final read-only `git status --short --untracked-files=all` in the target repository to verify that no files were staged, committed, modified, or created.
+6. On success, return **only the exact subject string accepted by `validate-commit subject` verbatim** as your entire response — never change the emoji or wording after validation succeeds without re-running `validate-commit subject`, and include no Markdown, no code fences or backticks, no prepended status emoji or label, no explanations, no headings, no tables, no bullet lists, no alternatives, and no notes, repository paths, validation summaries, or setup recaps.
+
+Example output:
+
+```text
+⬆️ update Microsoft.Testing.Platform to 2.5.3
+```
+
+Stop immediately after returning that line. Do not continue into the commit workflow below.
 
 ---
 
@@ -286,7 +336,7 @@ Use the inspected commit-language reference as the meaning source, not your gut.
 
 #### Emoji Resolution: Common Mistakes
 
-Sparkles (`✨`) is only for a capability that did not exist before. Do not use it for fixes, documentation, improvements to existing behavior, refactors, or tests. When two emoji seem plausible, use the reference meaning that most closely describes what the diff actually does.
+Select the emoji from the primary semantic intent of the actual diff rather than from whether files were added or modified. Sparkles (`✨`) is only for a capability that did not exist before — never treat `✨` as a generic default or uncertainty fallback. Do not use it for dependency upgrades (`⬆️`), dependency downgrades (`⬇️`), bug fixes (`🐛`/`🩹`), documentation (`📝`/`📚`/`💬`), enhancements to existing behavior, refactors (`♻️`), performance improvements (`⚡️`), tests (`✅`/`🧪`), CI/CD configuration (`👷`/`💚`), security fixes (`🔒️`), asset or branding changes (`🍱`), removal of obsolete code (`🔥`/`⚰️`), or configuration changes (`🔧`). When two emoji seem plausible, use the reference meaning that most closely describes what the diff actually does. Do not apply artificial variety quotas or prohibit legitimately repeating the same emoji across separate changes that share the same intent.
 
 Derive categories from the actual diff — don't assume a fixed set. Common categories include:
 

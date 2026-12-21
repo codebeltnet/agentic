@@ -61,6 +61,10 @@ jobs:
   validate:
     name: Validate tagged commit
     needs: preflight
+    # Required by GitHub Actions static permission validation because verify.yml's codecov job requests id-token: write even when skipped on tag pushes.
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/verify.yml
 
   pack:
@@ -206,6 +210,30 @@ jobs:
         run: |
           test -n "$NUGET_API_KEY" || { echo "::error::NuGet login returned no key"; exit 1; }
           dotnet nuget push "Codebelt.Agentic.Cli.${{ needs.preflight.outputs.version }}.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+  # After publishing, so SonarCloud and Codecov availability never hold back a release. Both reuse the coverage that validate uploaded.
+  sonarcloud:
+    name: Analyze main at the released commit
+    needs: [preflight, validate, publish]
+    uses: ./.github/workflows/sonarcloud.yml
+    with:
+      version: ${{ needs.preflight.outputs.version }}
+      branch: main
+      revision: ${{ github.sha }}
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  codecov:
+    name: Report coverage for main at the released commit
+    needs: [preflight, validate, publish]
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/codecov.yml
+    with:
+      ref: ${{ github.sha }}
+      branch: main
+      commit: ${{ github.sha }}
 
   smoke:
     name: Acquire and run the published version (${{ matrix.os }})

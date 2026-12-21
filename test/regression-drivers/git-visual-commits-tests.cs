@@ -55,6 +55,27 @@ Subject("trailing space", "💬 update changelog ", false, "Forbidden", "leading
 Subject("combo mode without prefix", "🐛 handle missing tag", false, "Required", "Combo mode requires");
 Subject("subject keeps lowercase start for leading identifiers", "🧪 ValidateSkillTemplates coverage", false, "Forbidden", "Description must begin with a lowercase letter.");
 
+// Representative suggestion-mode subjects across change categories, variation-selector max length, and non-plain-text rejection.
+Subject("suggestion dependency upgrade", "⬆️ update Microsoft.Testing.Platform to 2.5.3", true);
+Subject("suggestion dependency downgrade", "⬇️ downgrade Microsoft.EntityFrameworkCore to 10.0.0", true);
+Subject("suggestion bug fix", "🐛 guard against null input in RequestParser", true);
+Subject("suggestion documentation", "📝 document installation prerequisites in README.md", true);
+Subject("suggestion refactoring", "♻️ extract InvoiceTotalCalculator from OrderService", true);
+Subject("suggestion performance", "⚡️ pool ArrayBufferWriter in JsonStreamSerializer", true);
+Subject("suggestion tests", "✅ add unit tests for OrderService discount edge cases", true);
+Subject("suggestion ci config", "👷 cache NuGet packages in verify.yml workflow", true);
+Subject("suggestion security fix", "🔒️ reject external redirect URLs in AuthController", true);
+Subject("suggestion assets and branding", "🍱 refresh hero banner and icon branding assets", true);
+Subject("suggestion obsolete removal", "🔥 remove obsolete LegacyXmlFormatter and registration", true);
+Subject("suggestion configuration", "🔧 align timeout defaults in appsettings.Production.json", true);
+Subject("suggestion new functionality", "✨ add HealthExportEndpoint for service diagnostics", true);
+Subject("suggestion exact maximum with variation selector", "⬆️ " + new string('a', 68), true);
+Subject("suggestion overlong with variation selector", "⬆️ " + new string('a', 69), false, "Forbidden", "the maximum is 70");
+Subject("fenced suggestion is rejected", "```text\n⬆️ update Microsoft.Testing.Platform to 2.5.3\n```", false, "Forbidden", "exactly one line");
+Subject("inline-code suggestion is rejected", "`⬆️ update Microsoft.Testing.Platform to 2.5.3`", false, "Forbidden", "one Unicode emoji sequence");
+Subject("bulleted suggestion is rejected", "- ⬆️ update Microsoft.Testing.Platform to 2.5.3", false, "Forbidden", "one Unicode emoji sequence");
+Subject("heading suggestion is rejected", "# ⬆️ update Microsoft.Testing.Platform to 2.5.3", false, "Forbidden", "one Unicode emoji sequence");
+
 // Squash-summary lines: the subject shape, 72 characters, and a lowercase start unless the first word is a case-sensitive identifier.
 Summary("valid multi-line summary with identifiers", ["✨ add validate-commit summary capability", "🧪 add ValidateSkillTemplates coverage", "📝 refresh README.md install steps", "🐛 handle OAuth callback failure", "💬 update CHANGELOG for v0.16.1", "⬆️ bump .NET SDK to 10.0.200"], true, "Forbidden", "\"LineCount\": 6", "\"MaxLength\": 72");
 Summary("summary starts with type, filename and platform identifiers", ["🧪 ValidateSkillTemplates covers new contracts", "📝 README.md explains installation", "⬆️ .NET SDK moves to 11"], true);

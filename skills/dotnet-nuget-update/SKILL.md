@@ -12,9 +12,9 @@ description: >
 
 # .NET NuGet Update
 
-Replace the leading `dnx` of each CLI command below with the SDK launcher, which finds the newest SDK inside that same call: Bash `dotnet exec "$(dotnet --list-sdks | sed -nE '$s/^([^ ]+) \[(.*)\][[:space:]]*$/\2\/\1/p')/dotnet.dll" dnx` or PowerShell `dotnet exec "$(@(dotnet --list-sdks)[-1] -replace '^(\S+) \[(.+)\]$','$2/$1')/dotnet.dll" dnx`. Keep native `dnx` only where it already succeeded in this shell, outside Windows. Keep the working directory and arguments, and never retry a failed call unchanged.
+![.NET NuGet Update](https://raw.githubusercontent.com/codebeltnet/agentic/main/assets/skills/dotnet-nuget-update/hero.jpg)
 
-![.NET NuGet Update](https://raw.githubusercontent.com/codebeltnet/agentic/main/skills/dotnet-nuget-update/assets/hero.jpg)
+Before running any `dnx` command in this skill, read [references/sdk-launcher.md](references/sdk-launcher.md) and apply it.
 
 Use this skill when a .NET repository needs a complete dependency audit or a controlled package update pass.
 

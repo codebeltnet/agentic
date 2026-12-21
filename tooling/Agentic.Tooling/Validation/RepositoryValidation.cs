@@ -196,7 +196,6 @@ internal static class RepositoryValidation
     {
         const string skill = "skills/git-remote-pr";
         RequireText("AGENTS.md", "### PR Skill Routing");
-        RequireText("README.md", "| [git-remote-pr](skills/git-remote-pr/SKILL.md) |");
         RequireText(skill + "/SKILL.md", "**Body ownership policy:**");
         foreach (var verb in new[] { "prepare", "themes", "plan", "execute" })
         {
@@ -237,6 +236,10 @@ internal static class RepositoryValidation
         };
     }
 
+    /// <summary>The <c>dotnet test</c> arguments that write an OpenCover report under <paramref name="resultsDirectory"/>; none when it is not set.</summary>
+    internal static IReadOnlyList<string> CoverageArguments(string? resultsDirectory) =>
+        string.IsNullOrWhiteSpace(resultsDirectory) ? [] : ["--results-directory", resultsDirectory, "--", "--coverlet", "--coverlet-output-format", "opencover"];
+
     private static async Task RunTestsAsync(string root, string project, string? explicitVersion, TextWriter diagnostics, TimeSpan timeout, CancellationToken cancellationToken)
     {
         // Validation builds the tool at the authoritative intended version, as a pack before its tag does, so tests
@@ -252,7 +255,7 @@ internal static class RepositoryValidation
         try
         {
             await RunVerifiedAsync(
-                new ChildProcessRequest("dotnet", ["test", "--project", project, "--configuration", "Release", $"-p:MinVerVersionOverride={version}"],
+                new ChildProcessRequest("dotnet", ["test", "--project", project, "--configuration", "Release", $"-p:MinVerVersionOverride={version}", .. CoverageArguments(Environment.GetEnvironmentVariable("AGENTIC_TEST_RESULTS"))],
                     Path.Combine(root, "test"), Environment: environment, Timeout: timeout),
                 line => line.Contains("Test run summary: Passed!", StringComparison.Ordinal),
                 diagnostics, cancellationToken).ConfigureAwait(false);

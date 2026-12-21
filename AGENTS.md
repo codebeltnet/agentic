@@ -21,7 +21,7 @@ Repository-level rules for AI agents working in this codebase. This file holds t
 
 ### Commit Skill Routing
 
-When the user asks to commit or stage changes, write or review a commit message, or says `git bot commit`, `git commit`, or `git our commit`, invoke `git-visual-commits` before responding to the request or running Git commands for that commit workflow. `git bot commit` selects bot identity, and `yolo` or `auto` in that request enables the skill's auto-approval, as in `Please do a git bot commit yolo`. Do not route the request to changelog or release-note skills, treat `yolo` as the message, replace bot identity with a human commit plus a co-author trailer, or bypass the skill because the commit looks simple. Bare `yolo` or `auto` invokes neither `git-visual-commits` nor `git-keep-a-changelog`. `/git-visual-commits` forces selection.
+When the user asks to commit or stage changes, write, suggest, or review a commit message, or says `git bot commit`, `git commit`, or `git our commit`, invoke `git-visual-commits` before responding to the request or running Git commands for that commit workflow. `git bot commit` selects bot identity, and `yolo` or `auto` in that request enables the skill's auto-approval, as in `Please do a git bot commit yolo`. `suggest` or a request to suggest a commit message activates read-only suggestion mode, takes precedence over `yolo` and `auto`, never mutates the repository or requires a bot alias, and returns one validated plain-text subject. Do not route the request to changelog or release-note skills, treat `yolo` as the message, replace bot identity with a human commit plus a co-author trailer, or bypass the skill because the commit looks simple. Bare `yolo` or `auto` invokes neither `git-visual-commits` nor `git-keep-a-changelog`. `/git-visual-commits` forces selection.
 
 ### PR Skill Routing
 
@@ -65,10 +65,10 @@ Never set or override `git user.name`, `git user.email`, or `alias.bot` in the *
 
 ## Git Operations Safeguards
 
-Never commit or push without explicit authorization: approval of the current request, a task-scoped grant, or `yolo` or `auto` attached to an explicit commit, lifecycle or PR request, within that request's boundary. Silence, urgency or momentum is never approval, and bare `yolo` or `auto` authorizes nothing. Approval never transfers from one operation to another.
+Never commit or push without explicit authorization: approval of the current request, a task-scoped grant, or `yolo` or `auto` attached to an explicit commit, lifecycle, PR or repository-protection request, within that request's boundary. Silence, urgency or momentum is never approval, and bare `yolo` or `auto` authorizes nothing. Approval never transfers from one operation to another.
 
 - **Commits**: ask before staging and committing unless the same explicit commit request includes `yolo` or `auto`, or a grant or lifecycle authorization covers it. Then present the plan as status and continue without a second question or a pending plan; review, scope, identity, message-validation and post-commit checks still apply.
-- **Remote**: never push, pull, fetch or otherwise contact `origin` or any remote without explicit instruction. An explicit PR request authorizes read-only remote preparation; PR writes follow [PR Skill Routing](#pr-skill-routing).
+- **Remote**: never push, pull, fetch or otherwise contact `origin` or any remote without explicit instruction. An explicit PR request authorizes read-only remote preparation; PR writes follow [PR Skill Routing](#pr-skill-routing). An explicit repository-protection request, such as `/git-remote-protect yolo`, authorizes the remote reads and protection writes that `git-remote-protect` permits for it, never weakening an existing protection.
 
 ### Local Commit Authorization
 
@@ -100,7 +100,7 @@ Repo-managed skills live in `skills/<name>/`, the source of truth, and in `~/.cl
 
 ## README Sync
 
-After changing a skill (`SKILL.md`, `FORMS.md`), `AGENTS.md` or `CODING_STANDARDS.md`, update `README.md` before the task is done: the Available Skills table, install examples and Why sections reflect the current skills. A new skill without a README entry is incomplete.
+After changing a skill (`SKILL.md`, `FORMS.md`), `AGENTS.md` or `CODING_STANDARDS.md`, update `README.md` before the task is done so its skill catalog, install examples and overview reflect the current skills. A new skill without a README entry is incomplete. Maintain `README.md` through human and agent review rather than coupling human-facing prose or catalog entries to deterministic validation assertions.
 
 ## Completion gates
 
