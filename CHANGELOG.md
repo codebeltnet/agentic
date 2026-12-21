@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.17.1] - 2026-12-20
+## [0.17.1] - 2026-12-21
 
 This release adds the SonarCloud analysis of `Codebelt.Agentic.Cli` that was approved for v0.17.0 but omitted from it, adds Codecov coverage reporting from the same OpenCover test artifacts, centralizes skill hero images and SDK launcher guidance for cleaner distribution, streamlines the repository `README.md`, honors `yolo` and `auto` on named `git-remote-protect` calls, extends `git-visual-commits` with a dedicated read-only suggestion mode for manual IDE commit workflows, and removes legacy `README.md` prose assertions from deterministic validation. v0.17.0 delivered the shared `.editorconfig`, the .NET analyzers, `SonarAnalyzer.CSharp` and the SonarCloud changes to the scaffolded library workflow, while Agentic's own pipeline never ran SonarCloud. Trusted pull requests now run SonarCloud analysis and Codecov coverage reporting in parallel from the existing test coverage and fail verification when either does not succeed, and the release flow reports both on `main` after publishing.
 
