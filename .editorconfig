@@ -66,7 +66,7 @@ indent_style = space
 indent_size = 2
 
 # File-scoped namespaces and explicit Program.Main are required for repository C# projects
-# (file-based apps under skills/ and test/regression-drivers/ intentionally use top-level statements).
+# (file-based apps under skills/ and tooling/eval-runners/ intentionally use top-level statements).
 [{src,tooling}/**/*.cs]
 csharp_style_namespace_declarations = file_scoped:error
 dotnet_diagnostic.IDE0161.severity = error

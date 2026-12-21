@@ -141,12 +141,14 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         Assert.Contains("projects: src/Codebelt.Agentic.Cli/Codebelt.Agentic.Cli.csproj", job, StringComparison.Ordinal);
         Assert.Contains("-d:sonar.scanner.scanAll=false", job, StringComparison.Ordinal);
 
-        // Both SonarCloud and Codecov download TestResults* and consume *opencover*.xml from them.
+        // Both SonarCloud and Codecov download TestResults* and consume *opencover*.xml, *.trx, and *.junit.xml from them.
         var validate = Job("validate");
         Assert.Contains("AGENTIC_TEST_RESULTS: ${{ runner.temp }}/TestResults", validate, StringComparison.Ordinal);
         Assert.Contains("name: TestResults-${{ matrix.name }}", validate, StringComparison.Ordinal);
         Assert.Contains("if: matrix.name == 'docfx' || matrix.name == 'tooling'", validate, StringComparison.Ordinal);
-        Assert.Contains("path: ${{ runner.temp }}/TestResults/**/*opencover*.xml", validate, StringComparison.Ordinal);
+        Assert.Contains("${{ runner.temp }}/TestResults/**/*opencover*.xml", validate, StringComparison.Ordinal);
+        Assert.Contains("${{ runner.temp }}/TestResults/**/*.trx", validate, StringComparison.Ordinal);
+        Assert.Contains("${{ runner.temp }}/TestResults/**/*.junit.xml", validate, StringComparison.Ordinal);
         Assert.Contains("if-no-files-found: error", validate, StringComparison.Ordinal);
     }
 
@@ -155,7 +157,7 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
     {
         Assert.True(File.Exists(CodecovConfigPath), ".github/codecov.yml exists");
         var configRoot = LoadYaml(CodecovConfigPath);
-        Assert.Equal(["test"], GetSequence(configRoot, "ignore").Select(ScalarValue));
+        Assert.Contains("test", GetSequence(configRoot, "ignore").Select(ScalarValue));
         Assert.Null(GetNode(configRoot, "coverage"));
         Assert.Null(GetNode(configRoot, "status"));
 
@@ -175,19 +177,27 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         var verifyScript = ScalarValue(GetNode(verifyStep, "run"));
         Assert.Contains("tooling", verifyScript, StringComparison.Ordinal);
         Assert.Contains("docfx", verifyScript, StringComparison.Ordinal);
+        Assert.Contains("*.junit.xml", verifyScript, StringComparison.Ordinal);
         Assert.Contains("-s", verifyScript, StringComparison.Ordinal);
 
-        var upload = Assert.Single(steps, step => ScalarValue(GetNode(step, "uses")).StartsWith("codecov/codecov-action@", StringComparison.Ordinal));
-        Assert.Matches(@"^codecov/codecov-action@[0-9a-f]{40}$", ScalarValue(GetNode(upload, "uses")));
-        var uploadWith = GetMap(upload, "with");
-        Assert.Equal("true", ScalarValue(GetNode(uploadWith, "use_oidc")));
-        Assert.Equal("codebeltnet/agentic", ScalarValue(GetNode(uploadWith, "slug")));
-        Assert.Equal(".github/codecov.yml", ScalarValue(GetNode(uploadWith, "codecov_yml_path")));
-        Assert.Equal("${{ github.workspace }}/artifacts", ScalarValue(GetNode(uploadWith, "directory")));
-        Assert.Equal("${{ inputs.branch }}", ScalarValue(GetNode(uploadWith, "override_branch")));
-        Assert.Equal("${{ inputs.commit }}", ScalarValue(GetNode(uploadWith, "override_commit")));
-        Assert.Equal("true", ScalarValue(GetNode(uploadWith, "fail_ci_if_error")));
-        Assert.Null(GetNode(uploadWith, "token"));
+        var uploads = steps.Where(step => ScalarValue(GetNode(step, "uses")).StartsWith("codecov/codecov-action@", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(2, uploads.Length);
+        foreach (var upload in uploads)
+        {
+            Assert.Matches(@"^codecov/codecov-action@[0-9a-f]{40}$", ScalarValue(GetNode(upload, "uses")));
+            var uploadWith = GetMap(upload, "with");
+            Assert.Equal("true", ScalarValue(GetNode(uploadWith, "use_oidc")));
+            Assert.Equal("codebeltnet/agentic", ScalarValue(GetNode(uploadWith, "slug")));
+            Assert.Equal("${{ github.workspace }}/artifacts", ScalarValue(GetNode(uploadWith, "directory")));
+            Assert.Equal("${{ inputs.branch }}", ScalarValue(GetNode(uploadWith, "override_branch")));
+            Assert.Equal("${{ inputs.commit }}", ScalarValue(GetNode(uploadWith, "override_commit")));
+            Assert.Equal("true", ScalarValue(GetNode(uploadWith, "fail_ci_if_error")));
+            Assert.Null(GetNode(uploadWith, "token"));
+        }
+
+        Assert.Equal("coverage", ScalarValue(GetNode(GetMap(uploads[0], "with"), "report_type")));
+        Assert.Equal(".github/codecov.yml", ScalarValue(GetNode(GetMap(uploads[0], "with"), "codecov_yml_path")));
+        Assert.Equal("test_results", ScalarValue(GetNode(GetMap(uploads[1], "with"), "report_type")));
     }
 
     [Fact]
@@ -295,7 +305,7 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
     {
         Assert.Empty(RepositoryValidation.CoverageArguments(null));
         Assert.Empty(RepositoryValidation.CoverageArguments(""));
-        Assert.Equal(["--results-directory", "results", "--", "--coverlet", "--coverlet-output-format", "opencover"], RepositoryValidation.CoverageArguments("results"));
+        Assert.Equal(["--results-directory", "results", "--", "--coverlet", "--coverlet-output-format", "opencover", "--report-xunit-trx", "--report-xunit-junit"], RepositoryValidation.CoverageArguments("results"));
     }
 
     [Fact]

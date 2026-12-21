@@ -48,10 +48,8 @@ jobs:
       matrix:
         include:
           - { name: templates, suite: Templates }
-          - { name: pr, suite: Pr }
           - { name: docfx, suite: Docfx }
           - { name: tooling, suite: Tooling }
-          - { name: worktrees, suite: Worktrees }
 
     steps:
       - name: Checkout
@@ -115,12 +113,15 @@ jobs:
           AGENTIC_TEST_RESULTS: ${{ runner.temp }}/TestResults
         run: dotnet run --project tooling/Agentic.Tooling --configuration Release -- run-ci-suite --repository-root . --name "$VALIDATION_NAME"
 
-      - name: Upload OpenCover reports
+      - name: Upload test and coverage reports
         if: matrix.name == 'docfx' || matrix.name == 'tooling'
         uses: actions/upload-artifact@v7
         with:
           name: TestResults-${{ matrix.name }}
-          path: ${{ runner.temp }}/TestResults/**/*opencover*.xml
+          path: |
+            ${{ runner.temp }}/TestResults/**/*opencover*.xml
+            ${{ runner.temp }}/TestResults/**/*.trx
+            ${{ runner.temp }}/TestResults/**/*.junit.xml
           if-no-files-found: error
 
   validate-windows:

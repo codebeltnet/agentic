@@ -45,7 +45,7 @@ jobs:
           path: ${{ github.workspace }}/artifacts
           pattern: TestResults*
 
-      - name: Verify OpenCover reports
+      - name: Verify OpenCover and JUnit reports
         shell: bash
         run: |
           set -euo pipefail
@@ -55,18 +55,20 @@ jobs:
               echo "::error::Expected coverage artifact directory '$dir' was not downloaded."
               exit 1
             fi
-            found=0
-            while IFS= read -r -d '' report; do
-              if [[ ! -s "$report" ]]; then
-                echo "::error::Coverage report '$report' is empty."
+            for pattern in '*opencover*.xml' '*.junit.xml'; do
+              found=0
+              while IFS= read -r -d '' report; do
+                if [[ ! -s "$report" ]]; then
+                  echo "::error::Report '$report' is empty."
+                  exit 1
+                fi
+                found=$((found + 1))
+              done < <(find "$dir" -type f -name "$pattern" -print0)
+              if [[ "$found" -eq 0 ]]; then
+                echo "::error::No report ($pattern) found in '$dir'."
                 exit 1
               fi
-              found=$((found + 1))
-            done < <(find "$dir" -type f -name '*opencover*.xml' -print0)
-            if [[ "$found" -eq 0 ]]; then
-              echo "::error::No OpenCover report (*opencover*.xml) found in '$dir'."
-              exit 1
-            fi
+            done
           done
 
       # Interim direct OIDC upload; restore codebeltnet/jobs-codecov once it supports GitHub OIDC.
@@ -75,7 +77,19 @@ jobs:
         with:
           use_oidc: true
           slug: codebeltnet/agentic
+          report_type: coverage
           codecov_yml_path: .github/codecov.yml
+          directory: ${{ github.workspace }}/artifacts
+          override_branch: ${{ inputs.branch }}
+          override_commit: ${{ inputs.commit }}
+          fail_ci_if_error: true
+
+      - name: Upload test analytics to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          use_oidc: true
+          slug: codebeltnet/agentic
+          report_type: test_results
           directory: ${{ github.workspace }}/artifacts
           override_branch: ${{ inputs.branch }}
           override_commit: ${{ inputs.commit }}
