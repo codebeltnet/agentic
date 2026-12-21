@@ -13,9 +13,9 @@ namespace Agentic.Tooling.Tests;
 /// Agentic process start forces that value after the environment is cleared, filtered and merged, whatever the parent
 /// supplied. Each case drives a real SDK first run through the real launcher. It first confirms, with a harmless shell,
 /// that the launcher delivers <c>false</c>, so a regression fails before the SDK could touch the host. On Windows it then
-/// compares the persistent User and Machine <c>PATH</c> before and after.
+/// compares the persistent User and Machine <c>PATH</c> before and after. Each case uses its own isolated CLI home
+/// directory and a 60-second process timeout, so it does not require process-timing serialization.
 /// </summary>
-[Collection(ProcessTimingCollection.Name)]
 public sealed class HostEnvironmentIntegrityTest(ITestOutputHelper output) : Test(output)
 {
     private const string Variable = RunnerEnvironment.AddGlobalToolsToPathVariable;

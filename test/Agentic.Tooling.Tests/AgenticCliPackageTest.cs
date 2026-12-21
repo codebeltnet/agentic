@@ -19,10 +19,9 @@ namespace Agentic.Tooling.Tests;
 /// CI and release operations. The package is the one this build packs, or, when <c>AGENTIC_CLI_PACKAGE_SOURCE</c>
 /// names a directory, the release artifact found there. Each case isolates the NuGet global packages folder, HTTP cache,
 /// user-level NuGet configuration and the .NET CLI home, so nothing reaches the host's caches, configuration or tool
-/// registrations. Its concurrent SDK processes run alone, after the parallel tests, so they neither crowd out the
-/// readiness deadlines of other tests nor time their own cancellation under that load.
+/// registrations. Each test owns an isolated temporary consumer directory and cache, so this class can run in parallel
+/// with other test collections.
 /// </summary>
-[Collection(ProcessTimingCollection.Name)]
 public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, AgenticCliPackageTest.PackedTool tool) : Test(output), IClassFixture<AgenticCliPackageTest.PackedTool>
 {
     private const string PackageId = "Codebelt.Agentic.Cli";
@@ -183,8 +182,9 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
             .Trim()["capabilities: ".Length..].Split(", ");
 
         // Each documented command line, word for word up to its capability, reaches that capability in the package.
+        // Bound nested fanout so concurrent test collections do not multiply SDK child processes across the host.
         var runs = new List<(string Invocation, DnxResult Result)>();
-        await Parallel.ForEachAsync(documented, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = TestContext.Current.CancellationToken }, async (invocation, _) =>
+        await Parallel.ForEachAsync(documented, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 8, 1, 2), CancellationToken = TestContext.Current.CancellationToken }, async (invocation, _) =>
         {
             var result = await consumer.RunAsync([.. invocation.Split(' ')[1..], "--help"]);
             lock (runs)

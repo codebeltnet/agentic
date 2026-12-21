@@ -95,11 +95,13 @@ public sealed class EvalPipelineTest(ITestOutputHelper output) : Test(output)
         await EvalResultBridge.BridgeManifestAsync(package.Iteration, StrictBridge, ct);
     }
 
+    private static readonly RunnerOwnedPackageOptions SingleEvalOptions = new(EvalCount: 1, Concurrency: 2, WithConfirmationEval: false);
+
     [Fact]
     public async Task Bridge_ShouldRefuseToRepairAChangedCanonicalResult()
     {
         var ct = TestContext.Current.CancellationToken;
-        using var package = await RunnerOwnedPackage.CreateFrozenAsync(ct);
+        using var package = await RunnerOwnedPackage.CreateFrozenAsync(ct, SingleEvalOptions);
         await EvalResultBridge.BridgeManifestAsync(package.Iteration, StrictBridge, ct);
         var record = package.Records[0];
         var result = EvalPaths.ReadJsonNode(record.ResultPath).AsObject();
@@ -145,48 +147,45 @@ public sealed class EvalPipelineTest(ITestOutputHelper output) : Test(output)
         Assert.Equal(snapshot, Snapshot(package));
     }
 
-    [Theory]
-    [InlineData("output")]
-    [InlineData("model")]
-    [InlineData("harness")]
-    [InlineData("execution_result_sha256")]
-    [InlineData("session_id")]
-    [InlineData("telemetry")]
-    public async Task Apply_ShouldRejectGradingThatCarriesAnyNonGradingField(string field)
+    [Fact]
+    public async Task Apply_ShouldRejectGradingThatCarriesAnyNonGradingField()
     {
         var ct = TestContext.Current.CancellationToken;
-        using var package = await RunnerOwnedPackage.CreateFrozenAsync(ct);
-        var grading = package.ValidGrading();
-        if (field == "output")
+        using var package = await RunnerOwnedPackage.CreateFrozenAsync(ct, SingleEvalOptions);
+        foreach (var field in new[] { "output", "model", "harness", "execution_result_sha256", "session_id", "telemetry" })
         {
-            grading["output"] = "raw output is forbidden here";
+            var grading = package.ValidGrading();
+            if (field == "output")
+            {
+                grading["output"] = "raw output is forbidden here";
+            }
+            else
+            {
+                grading = Mutate(grading, e => e[field] = "forbidden");
+            }
+
+            package.WriteGrading(grading);
+            var snapshot = Snapshot(package);
+
+            var rejected = await Assert.ThrowsAsync<InvalidOperationException>(() => EvalGrading.ApplyAsync(package.Iteration, cancellationToken: ct));
+
+            Assert.Contains("unsupported field", rejected.Message, StringComparison.Ordinal);
+            Assert.Equal(snapshot.Where(p => !p.Key.EndsWith(".result.json", StringComparison.Ordinal)), Snapshot(package).Where(p => !p.Key.EndsWith(".result.json", StringComparison.Ordinal)));
         }
-        else
-        {
-            grading = Mutate(grading, e => e[field] = "forbidden");
-        }
-
-        package.WriteGrading(grading);
-        var snapshot = Snapshot(package);
-
-        var rejected = await Assert.ThrowsAsync<InvalidOperationException>(() => EvalGrading.ApplyAsync(package.Iteration, cancellationToken: ct));
-
-        Assert.Contains("unsupported field", rejected.Message, StringComparison.Ordinal);
-        Assert.Equal(snapshot.Where(p => !p.Key.EndsWith(".result.json", StringComparison.Ordinal)), Snapshot(package).Where(p => !p.Key.EndsWith(".result.json", StringComparison.Ordinal)));
     }
 
     [Fact]
     public async Task Apply_ShouldWriteOnlyGradingAndRefuseATamperedCanonicalResult()
     {
         var ct = TestContext.Current.CancellationToken;
-        using var package = await RunnerOwnedPackage.CreateFrozenAsync(ct);
+        using var package = await RunnerOwnedPackage.CreateFrozenAsync(ct, SingleEvalOptions);
         await EvalResultBridge.BridgeManifestAsync(package.Iteration, StrictBridge, ct);
         package.WriteGrading(package.ValidGrading());
         var before = package.Records.ToDictionary(r => r.ResultPath, r => NonGrading(r.ResultPath));
 
         var applied = await EvalGrading.ApplyAsync(package.Iteration, cancellationToken: ct);
 
-        Assert.Equal(6, applied["changed_results"]!.GetValue<int>());
+        Assert.Equal(2, applied["changed_results"]!.GetValue<int>());
         Assert.All(package.Records, r => Assert.Equal(before[r.ResultPath], NonGrading(r.ResultPath)));
         Assert.All(package.Records, r => Assert.True(EvalPaths.ReadJsonNode(r.ResultPath)["grading"]![0]!["passed"]!.GetValue<bool>()));
         Assert.Equal(0, (await EvalGrading.ApplyAsync(package.Iteration, cancellationToken: ct))["changed_results"]!.GetValue<int>());
@@ -203,7 +202,7 @@ public sealed class EvalPipelineTest(ITestOutputHelper output) : Test(output)
     public async Task Finalize_ShouldValidateGradingItselfAndProduceNoReportWhenItFails()
     {
         var ct = TestContext.Current.CancellationToken;
-        using var package = await RunnerOwnedPackage.CreateFrozenAsync(ct);
+        using var package = await RunnerOwnedPackage.CreateFrozenAsync(ct, SingleEvalOptions);
         package.WriteGrading(Mutate(package.ValidGrading(), e => e["evidence"] = 123));
         var reports = 0;
 
@@ -219,7 +218,7 @@ public sealed class EvalPipelineTest(ITestOutputHelper output) : Test(output)
     public async Task Finalize_ShouldFailClosedWhenGradingWasWrittenIntoARawResult()
     {
         var ct = TestContext.Current.CancellationToken;
-        using var package = await RunnerOwnedPackage.CreateFrozenAsync(ct);
+        using var package = await RunnerOwnedPackage.CreateFrozenAsync(ct, SingleEvalOptions);
         await EvalResultBridge.BridgeManifestAsync(package.Iteration, StrictBridge, ct);
         package.WriteGrading(package.ValidGrading());
         var record = package.Records[0];
@@ -238,19 +237,20 @@ public sealed class EvalPipelineTest(ITestOutputHelper output) : Test(output)
         Assert.False(File.Exists(Path.Combine(package.Iteration, "report.html")));
     }
 
-    [Theory]
-    [InlineData("missing", "benchmark.md")]
-    [InlineData("failure", "Report generation failed")]
-    public async Task Finalize_ShouldRejectAFailedOrIncompleteReport(string mode, string expected)
+    [Fact]
+    public async Task Finalize_ShouldRejectAFailedOrIncompleteReport()
     {
         var ct = TestContext.Current.CancellationToken;
-        using var package = await RunnerOwnedPackage.CreateFrozenAsync(ct);
+        using var package = await RunnerOwnedPackage.CreateFrozenAsync(ct, SingleEvalOptions);
         package.WriteGrading(package.ValidGrading());
 
-        var rejected = await Assert.ThrowsAnyAsync<Exception>(() => EvalFinalizer.FinalizeAsync(
-            package.Iteration, reportGenerator: (iteration, _, _) => FixtureReport(iteration, mode), cancellationToken: ct));
+        foreach (var (mode, expected) in new[] { ("missing", "benchmark.md"), ("failure", "Report generation failed") })
+        {
+            var rejected = await Assert.ThrowsAnyAsync<Exception>(() => EvalFinalizer.FinalizeAsync(
+                package.Iteration, reportGenerator: (iteration, _, _) => FixtureReport(iteration, mode), cancellationToken: ct));
 
-        Assert.Contains(expected, rejected.Message, StringComparison.Ordinal);
+            Assert.Contains(expected, rejected.Message, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

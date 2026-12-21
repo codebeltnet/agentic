@@ -14,11 +14,72 @@ namespace Agentic.Tooling.Tests.Evals;
 /// arm isolation, runner identity, fixture staging from a controlled repository, and a complete deterministic run through
 /// the native fixture runner. Never invokes a real AI CLI or model API.
 /// </summary>
-public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(output)
+public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPackagePreparationTest.PackedRepoCli repoCli)
+    : Test(output), IClassFixture<EvalPackagePreparationTest.PackedRepoCli>
 {
     private const string Skill = "dotnet-strong-name-signing";
     private static readonly string RepoRoot = SkillScript.RepositoryRoot;
     private static readonly JsonObject ClaudeReference = EvalPaths.ReadJsonNode(Path.Combine(RepoRoot, "src", "Codebelt.Agentic.Cli", "Evals", "Resources", "eval-runners", "claude", "reference.json")).AsObject();
+
+    /// <summary>Packs <c>Codebelt.Agentic.Cli</c> from the immutable repository checkout once per test class.</summary>
+    public sealed class PackedRepoCli : IDisposable
+    {
+        private readonly SemaphoreSlim gate = new(1, 1);
+        private EvalPreparationCommand.AgenticCliPackage? cached;
+        private string? cachedPackagePath;
+
+        internal async Task<EvalPreparationCommand.AgenticCliPackage?> ResolveAsync(
+            string repoRoot, string skillDirectory, string? explicitVersion, CancellationToken cancellationToken)
+        {
+            if (!string.Equals(Path.GetFullPath(repoRoot), Path.GetFullPath(RepoRoot), StringComparison.OrdinalIgnoreCase) ||
+                !string.IsNullOrWhiteSpace(explicitVersion))
+            {
+                return await EvalPreparationCommand.PackAgenticCliAsync(repoRoot, skillDirectory, explicitVersion, cancellationToken).ConfigureAwait(false);
+            }
+
+            // Preserve the exact skill-uses-CLI check for non-CLI skills without packing.
+            var usesCli = Directory.EnumerateFiles(skillDirectory, "*", SearchOption.AllDirectories)
+                .Select(file => (Path: $"skills/{Path.GetFileName(skillDirectory)}/{Path.GetRelativePath(skillDirectory, file).Replace('\\', '/')}", File: file))
+                .Where(entry => Packaging.AgenticCliVersion.IsSkillDocument(entry.Path))
+                .Any(entry => Packaging.AgenticCliVersion.UsesAgenticCli(File.ReadAllText(entry.File)));
+            if (!usesCli)
+            {
+                return null;
+            }
+
+            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                if (cachedPackagePath is null)
+                {
+                    cached = await EvalPreparationCommand.PackAgenticCliAsync(repoRoot, skillDirectory, explicitVersion, cancellationToken).ConfigureAwait(false);
+                    var feedDir = Directory.CreateTempSubdirectory("agentic-eval-cli-cache-").FullName;
+                    var dummyHome = Path.Combine(feedDir, "stage");
+                    cached!.Stage(dummyHome);
+                    cachedPackagePath = Directory.GetFiles(Path.Combine(dummyHome, "agentic-cli"), "Codebelt.Agentic.Cli.*.nupkg").Single();
+                }
+
+                // feed: null keeps the cached .nupkg intact when each preparation call disposes its handle.
+                return new EvalPreparationCommand.AgenticCliPackage(null, cachedPackagePath);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        public void Dispose()
+        {
+            cached?.Dispose();
+            if (cachedPackagePath is not null)
+            {
+                var root = Directory.GetParent(Directory.GetParent(Path.GetDirectoryName(cachedPackagePath)!)!.FullName)!.FullName;
+                try { Directory.Delete(root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+
+            gate.Dispose();
+        }
+    }
 
     private const string FullCatalog = """
         {
@@ -742,11 +803,11 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         static string Hash(string path) => EvalPaths.Sha256Hex(File.ReadAllBytes(path));
     }
 
-    private static async Task<(int ExitCode, string Stdout, string Stderr)> PrepareAsync(EvalPreparationOptions options, CancellationToken cancellationToken)
+    private async Task<(int ExitCode, string Stdout, string Stderr)> PrepareAsync(EvalPreparationOptions options, CancellationToken cancellationToken)
     {
         var stdout = new StringWriter();
         var stderr = new StringWriter();
-        var exitCode = await EvalPreparationCommand.RunAsync(options with { PackageFactory = EvalPreparationCommand.PackAgenticCliAsync }, stdout, stderr, cancellationToken);
+        var exitCode = await EvalPreparationCommand.RunAsync(options with { PackageFactory = repoCli.ResolveAsync }, stdout, stderr, cancellationToken);
         return (exitCode, stdout.ToString(), stderr.ToString());
     }
 

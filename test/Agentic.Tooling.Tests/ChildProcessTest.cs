@@ -10,26 +10,30 @@ namespace Agentic.Tooling.Tests;
 /// What <see cref="ChildProcess"/> owns, on the platform it runs on: a Windows job kills every descendant, while the
 /// portable path kills the descendants the root still parents and can only report one that outlives the root.
 /// </summary>
-[Collection(ProcessTimingCollection.Name)]
 public sealed class ChildProcessTest(ITestOutputHelper output) : Test(output)
 {
     private static readonly string ExpectedOwnership = OperatingSystem.IsWindows() ? ChildProcess.WindowsOwnership : ChildProcess.PortableOwnership;
 
-    [Fact]
-    public async Task RunAsync_ShouldKillTheRootAndItsDescendantOnTimeout()
+    /// <summary>The 2-second timeout covers starting the fake process and its sleeper grandchild, so it runs alone.</summary>
+    [Collection(ProcessTimingCollection.Name)]
+    public sealed class Timeout(ITestOutputHelper output) : Test(output)
     {
-        using var temp = new TempDirectory();
-        var pidFile = temp.File("sleeper.pid");
+        [Fact]
+        public async Task RunAsync_ShouldKillTheRootAndItsDescendantOnTimeout()
+        {
+            using var temp = new TempDirectory();
+            var pidFile = temp.File("sleeper.pid");
 
-        var outcome = await ChildProcess.RunAsync(
-            new ChildProcessRequest(FakeProcess.Executable, ["--spawn-sleeper-pid", pidFile, "30000", "--sleep", "30000"], temp.Path, Timeout: TimeSpan.FromSeconds(2)),
-            (_, _) => { }, null, TestContext.Current.CancellationToken);
+            var outcome = await ChildProcess.RunAsync(
+                new ChildProcessRequest(FakeProcess.Executable, ["--spawn-sleeper-pid", pidFile, "30000", "--sleep", "30000"], temp.Path, Timeout: TimeSpan.FromSeconds(2)),
+                (_, _) => { }, null, TestContext.Current.CancellationToken);
 
-        Assert.True(outcome.TimedOut);
-        Assert.False(outcome.Cancelled);
-        Assert.Null(outcome.ExitCode);
-        Assert.Equal(ExpectedOwnership, outcome.Ownership);
-        Assert.True(await ExitsAsync(ReadPid(pidFile)), "the descendant was killed with the root");
+            Assert.True(outcome.TimedOut);
+            Assert.False(outcome.Cancelled);
+            Assert.Null(outcome.ExitCode);
+            Assert.Equal(ExpectedOwnership, outcome.Ownership);
+            Assert.True(await ExitsAsync(ReadPid(pidFile)), "the descendant was killed with the root");
+        }
     }
 
     [Fact]
