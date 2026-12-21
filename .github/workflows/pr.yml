@@ -13,6 +13,9 @@ concurrency:
 jobs:
   verification:
     uses: ./.github/workflows/verify.yml
+    permissions:
+      contents: read
+      id-token: write
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 

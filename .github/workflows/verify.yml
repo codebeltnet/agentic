@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
-      run-sonarcloud: ${{ steps.vars.outputs.run-sonarcloud }}
+      run-privileged-jobs: ${{ steps.vars.outputs.run-privileged-jobs }}
       version: ${{ steps.vars.outputs.version }}
     steps:
       - name: Checkout
@@ -31,12 +31,12 @@ jobs:
         shell: bash
         env:
           # Pull requests from forks and Dependabot receive no repository secrets.
-          RUN_SONARCLOUD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+          RUN_PRIVILEGED_JOBS: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
         run: |
           set -euo pipefail
           version="$(dotnet run --project tooling/Agentic.Tooling --configuration Release -- cli-version)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "run-sonarcloud=$RUN_SONARCLOUD" >> "$GITHUB_OUTPUT"
+          echo "run-privileged-jobs=$RUN_PRIVILEGED_JOBS" >> "$GITHUB_OUTPUT"
 
   validate:
     name: Validate (${{ matrix.name }})
@@ -240,9 +240,9 @@ jobs:
           if ("$sdk10".Trim() -ne "$built".Trim()) { throw "dotnet dnx on .NET 10 ran '$sdk10', not '$built'." }
           "Installed skills run $built through versionless dnx and through dotnet dnx on .NET 10."
 
-  # Runs beside the remaining validation jobs. The release flow analyzes main itself, after publishing.
+  # Run beside the remaining validation jobs. The release flow reports on main itself, after publishing.
   sonarcloud:
-    if: needs.init.outputs.run-sonarcloud == 'true'
+    if: needs.init.outputs.run-privileged-jobs == 'true'
     needs: [init, validate]
     uses: ./.github/workflows/sonarcloud.yml
     with:
@@ -250,9 +250,17 @@ jobs:
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
+  codecov:
+    if: needs.init.outputs.run-privileged-jobs == 'true'
+    needs: [init, validate]
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/codecov.yml
+
   quality-gate:
     if: always()
-    needs: [init, validate, validate-windows, validate-arm64, contributor-package, sonarcloud]
+    needs: [init, validate, validate-windows, validate-arm64, contributor-package, sonarcloud, codecov]
     runs-on: ubuntu-26.04
     steps:
       - name: Require all validation suites
@@ -262,5 +270,6 @@ jobs:
           test "${{ needs.validate-windows.result }}" = success
           test "${{ needs.validate-arm64.result }}" = success
           test "${{ needs.contributor-package.result }}" = success
-          # Every trusted pull request needs a successful analysis; any other run must have skipped it.
-          test "${{ needs.sonarcloud.result }}" = "${{ needs.init.outputs.run-sonarcloud == 'true' && 'success' || 'skipped' }}"
+          # Every trusted pull request needs successful analysis and coverage reporting; any other run must have skipped both.
+          test "${{ needs.sonarcloud.result }}" = "${{ needs.init.outputs.run-privileged-jobs == 'true' && 'success' || 'skipped' }}"
+          test "${{ needs.codecov.result }}" = "${{ needs.init.outputs.run-privileged-jobs == 'true' && 'success' || 'skipped' }}"
