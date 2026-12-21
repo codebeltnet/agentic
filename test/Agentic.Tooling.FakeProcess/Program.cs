@@ -12,6 +12,12 @@ using System.Diagnostics;
 //   restore <project> (stands in for `dotnet restore`: logs the project's sorted id=version set to FAKE_DOTNET_LOG and
 //                      fails when FAKE_DOTNET_MODE is FailAll, FailPackageVersion with FAKE_DOTNET_FAIL_PKG and
 //                      FAKE_DOTNET_FAIL_VER, or FailCombination with FAKE_DOTNET_FAIL_COMBO)
+//   Copied to an executable named docker, it stands in for the Docker CLI instead; see FakeDocker.
+if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "docker")
+{
+    return FakeDocker.Run(args);
+}
+
 if (args is ["restore", var restoredProject, ..])
 {
     return FakeRestore.Run(restoredProject);
@@ -165,5 +171,36 @@ internal static class FakeRestore
         };
         Console.Out.WriteLine(failure ?? "restore succeeded");
         return failure is null ? 0 : 1;
+    }
+}
+
+// A daemon that has every image and whose container completes all phases: `run` writes one TRX to the /results mount.
+// FAKE_DOCKER_FAILED_TESTS is the number of failing tests, and `rm` fails with FAKE_DOCKER_RM_ERROR when that is set.
+internal static class FakeDocker
+{
+    public static int Run(string[] args)
+    {
+        switch (args[0])
+        {
+            case "run":
+                var failed = int.Parse(Environment.GetEnvironmentVariable("FAKE_DOCKER_FAILED_TESTS") ?? "0", System.Globalization.CultureInfo.InvariantCulture);
+                const string Source = "type=bind,source=";
+                const string Target = ",target=/results";
+                var results = args.Single(argument => argument.StartsWith(Source, StringComparison.Ordinal) && argument.EndsWith(Target, StringComparison.Ordinal))[Source.Length..^Target.Length];
+                File.WriteAllText(Path.Combine(results, "fake.trx"), $"""
+                    <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+                      <ResultSummary><Counters total="2" passed="{2 - failed}" failed="{failed}" /></ResultSummary>
+                    </TestRun>
+                    """);
+                var test = failed > 0 ? 1 : 0;
+                Console.Out.WriteLine($"##RT_PHASE_END:restore:0##\n##RT_PHASE_END:build:0##\n##RT_PHASE_END:test:{test}##");
+                return test;
+            case "rm" when Environment.GetEnvironmentVariable("FAKE_DOCKER_RM_ERROR") is { Length: > 0 } error:
+                Console.Error.WriteLine(error);
+                return 1;
+            default:
+                Console.Out.WriteLine("fake");
+                return 0;
+        }
     }
 }
