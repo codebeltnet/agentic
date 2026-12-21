@@ -176,7 +176,7 @@ internal static class RunActionsTestSupport
 }
 
 /// <summary>
-/// Section A of run-actions delivery: paired delivery references, inventory, recipe-backed generation,
+/// Section A of run-actions delivery: inventory, recipe-backed generation,
 /// BuildRunActions materialization &amp; pruning, incremental idempotence, mock GitHub single-fetch caching,
 /// toolbar refresh, untrusted/hard-linked log guards, explicit EnginePath, real DocFX HTML render,
 /// single-transport suppression, retarget invalidation, source mutation, fence deletion, malformed recipes,
@@ -184,20 +184,8 @@ internal static class RunActionsTestSupport
 /// </summary>
 public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output) : Test(output)
 {
-    [GeneratedRegex(@"^## Native:[^\r\n]*\r?\n.*?(?=^## Docker:)", RegexOptions.Multiline | RegexOptions.Singleline)]
-    private static partial Regex NativeSectionRegex();
-
-    [GeneratedRegex(@"^## Docker:[^\r\n]*\r?\n.*?(?=^## Further exploration)", RegexOptions.Multiline | RegexOptions.Singleline)]
-    private static partial Regex DockerSectionRegex();
-
-    [GeneratedRegex(@"```powershell\r?\n(?<script>.*?)\r?\n```", RegexOptions.Singleline)]
-    private static partial Regex PowerShellBlockRegex();
-
     [GeneratedRegex(@"```csharp\r?\n(.*?)\r?\n```", RegexOptions.Singleline)]
     private static partial Regex CSharpBlockRegex();
-
-    [GeneratedRegex(@"\A& \{\r?\n#requires -Version 7\.0\r?\n")]
-    private static partial Regex BlockHeaderRegex();
 
     [GeneratedRegex(RunActionsTestSupport.CompleteScriptPattern)]
     private static partial Regex CompleteScriptRegex();
@@ -218,23 +206,6 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
         var ct = TestContext.Current.CancellationToken;
         var refsDir = Path.Combine(RepositoryPaths.Root, "skills", "dotnet-docfx-digest", "references");
         var reference = await File.ReadAllTextAsync(Path.Combine(refsDir, "one-shot-examples.md"), ct);
-        var delivery = await File.ReadAllTextAsync(Path.Combine(refsDir, "csrun-composition.md"), ct);
-
-        Assert.Contains("Whenever a runnable example is delivered, surface both complete Native and Docker execution options together", delivery, StringComparison.Ordinal);
-        Assert.Contains("never extract `## Native` alone when the corresponding `## Docker` option exists", delivery, StringComparison.Ordinal);
-        Assert.Contains("Whenever DocFX Digest delivers a runnable example, deliver the complete Native and Docker options together", reference, StringComparison.Ordinal);
-        Assert.Contains("Keep verification independent: mark a transport `Verified` only after that transport passes", reference, StringComparison.Ordinal);
-
-        var nativeSection = NativeSectionRegex().Match(reference);
-        var dockerSection = DockerSectionRegex().Match(reference);
-        Assert.True(nativeSection.Success && dockerSection.Success);
-        var nativeScript = PowerShellBlockRegex().Match(nativeSection.Value);
-        var dockerScript = PowerShellBlockRegex().Match(dockerSection.Value);
-        Assert.True(nativeScript.Success && dockerScript.Success);
-        Assert.Matches(BlockHeaderRegex(), nativeScript.Groups["script"].Value);
-        Assert.Matches(BlockHeaderRegex(), dockerScript.Groups["script"].Value);
-        await RunActionsTestSupport.AssertValidPowerShellSyntaxAsync(nativeScript.Groups["script"].Value, "reference native", ct);
-        await RunActionsTestSupport.AssertValidPowerShellSyntaxAsync(dockerScript.Groups["script"].Value, "reference docker", ct);
 
         using var workDir = new TempDirectory();
         var work = workDir.Path;

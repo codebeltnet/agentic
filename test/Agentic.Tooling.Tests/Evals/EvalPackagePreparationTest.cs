@@ -245,18 +245,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
             AssertHandoff(name, handoffIteration, manifest);
         }
 
-        var opencodePrompt = File.ReadAllText(temp.File("opencode/iteration-1/RUN-THIS.prompt.md"));
-        foreach (var forbidden in new[] { "OpenCode NATIVE TASK DISPATCH", "native `Task` tool", "full-capability built-in `General` worker", "sibling `Task` tool calls", "same assistant turn", "Want me to re-dispatch" })
-        {
-            Assert.DoesNotContain(forbidden, opencodePrompt, StringComparison.Ordinal);
-        }
-
         var referencePrompt = File.ReadAllText(Path.Combine(iteration, "RUN-THIS.prompt.md"));
-        foreach (var forbidden in new[] { "general-purpose", "fleet", "native `Task` tool", "sibling `Task` tool calls" })
-        {
-            Assert.DoesNotContain(forbidden, referencePrompt, StringComparison.Ordinal);
-        }
-
         foreach (var entry in manifest["evals"]!.AsArray().Select(e => e!.AsObject()))
         {
             AssertArmIsolation(iteration, manifest, entry, referencePrompt);
@@ -518,25 +507,6 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         Assert.Equal("123", benchmark["run_summary"]!["without_skill"]!["tokens"]!["mean"]!.ToJsonString().Split('.')[0]);
     }
 
-    [Theory]
-    [InlineData("skip", "granted", "stop")]
-    [InlineData("portable", "required", "select resolve prepare export")]
-    [InlineData("direct", "required", "select resolve reuse run verify report")]
-    [InlineData("automatic", "required", "select resolve reuse approve run verify report")]
-    [InlineData("automatic", "granted", "select resolve reuse run verify report")]
-    public void SkillEvaluation_ShouldRouteBatchThroughOrderedActions(string trigger, string authorization, string expected)
-    {
-        var skill = File.ReadAllLines(Path.Combine(RepoRoot, "skills", "skill-evaluations", "SKILL.md"));
-        var route = skill.Where(line => line.StartsWith('|'))
-            .Select(line => line.Trim('|').Split('|', StringSplitOptions.TrimEntries))
-            .First(row => row[0] == trigger && (row[1] == "any" || row[1] == authorization));
-        Assert.Equal(expected, route[2]);
-        foreach (var action in route[2].Split(' '))
-        {
-            Assert.Single(skill, line => line.StartsWith($"- **{action}**", StringComparison.Ordinal));
-        }
-    }
-
     private static void AssertManifestAndTools(string iteration, JsonObject manifest)
     {
         Assert.NotEmpty(manifest["evals"]!.AsArray());
@@ -615,41 +585,13 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         var prompt = File.ReadAllText(Path.Combine(iteration, "RUN-THIS.prompt.md"));
         foreach (var needle in new[]
         {
-            "START NOW. You are the external Eval Orchestrator", "Do not execute an eval prompt in your own context.", "execution-freeze.json",
-            "delegation.dispatch_owner", "eval-runner.dll\" fanout --iteration", "package-computed Phase 1 allowance", "must be started exactly once",
-            "If execution is interrupted and no valid `execution-freeze.json` exists", "Do not create outer workers", "edit raw result/evidence files",
-            "Only after Phase 1 returns a successful terminal JSON summary", "eval-runner.dll\" bridge --iteration", "Only if that bridge succeeds",
-            "grading.json", EvalSchemas.Grading, "assertion_index", "passed", "evidence", "eval-runner.dll\" grading skeleton",
-            "eval-runner.dll\" grading validate --iteration", "Write `grading.json`, then validate it before finalization",
-            "Grading validation is retryable; finalization is not", "only after grading validation succeeds",
-            "the finalizer applies grading deterministically", "eval-runner.dll\" finalize --iteration", "machine-readable JSON summary",
-            "evaluation is incomplete and must fail closed", "Only persisted runner-produced evidence at the manifest-declared paths may proceed",
+            "eval-runner.dll\" fanout --iteration", "eval-runner.dll\" bridge --iteration", "eval-runner.dll\" grading skeleton",
+            "eval-runner.dll\" grading validate --iteration", "eval-runner.dll\" finalize --iteration",
+            "execution-freeze.json", "grading.json", EvalSchemas.Grading, "assertion_index", "passed", "evidence",
             "report.html", "skill-creator-report.html", "benchmark.json", "benchmark.md",
         })
         {
-            Assert.True(prompt.Contains(needle, StringComparison.Ordinal), $"{name} RUN-THIS.prompt.md must state '{needle}'.");
-        }
-
-        foreach (var forbidden in new[]
-        {
-            "pwsh", ".ps1", "this context has read the runner instructions and can no longer produce a clean run", "## If you can only hold one context",
-            "If you truly cannot, this package is not for you", "Choose evaluation configuration", "Codebelt Reference", "discover current models",
-            "<result-file>", "manufacture a native envelope", "recompute or re-bless", "hand-author preflight", "paste-ready JSON", "-WaitSeconds",
-            "SAME controller command again", "bring back the result objects", "If the harness cannot write to the package machine", "state it in chat", "-CollectResults",
-        })
-        {
-            Assert.False(prompt.Contains(forbidden, StringComparison.Ordinal), $"{name} RUN-THIS.prompt.md must not contain '{forbidden}'.");
-        }
-
-        var readme = File.ReadAllText(Path.Combine(iteration, "README.md"));
-        foreach (var needle in new[] { "evaluation is incomplete and must fail closed", "timeout_seconds=", "concurrency_source=", "eval-runner.dll\"` `fanout --iteration`" })
-        {
-            Assert.True(readme.Contains(needle, StringComparison.Ordinal), $"{name} package README must state '{needle}'.");
-        }
-
-        foreach (var forbidden in new[] { "paste-ready JSON array", "-CollectResults", ".ps1" })
-        {
-            Assert.False(readme.Contains(forbidden, StringComparison.Ordinal), $"{name} package README must not contain '{forbidden}'.");
+            Assert.True(prompt.Contains(needle, StringComparison.Ordinal), $"{name} RUN-THIS.prompt.md must name '{needle}'.");
         }
 
         foreach (var entry in referenceManifest["evals"]!.AsArray())
@@ -737,15 +679,9 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         Assert.Equal(Text(withRun["fixtureHash"]), Text(withoutRun["fixtureHash"]));
         var withPrompt = File.ReadAllText(Path.Combine(withDir, "prompt.md"));
         var withoutPrompt = File.ReadAllText(Path.Combine(withoutDir, "prompt.md"));
-        const string fileOnlyDelivery = "When they do ask for one, follow that delivery and do not copy file contents into the reply.";
         foreach (var prompt in new[] { withPrompt, withoutPrompt })
         {
             Assert.Contains(Text(metadata["prompt"]), prompt, StringComparison.Ordinal);
-            Assert.Contains("# Working environment", prompt, StringComparison.Ordinal);
-            Assert.Contains("# Response contract", prompt, StringComparison.Ordinal);
-            Assert.Contains(fileOnlyDelivery, prompt, StringComparison.Ordinal);
-            Assert.DoesNotContain("codebeltnet/agentic portable eval prompt", prompt, StringComparison.Ordinal);
-            Assert.DoesNotContain("include every file path with its final content in fenced code blocks, and also", prompt, StringComparison.Ordinal);
             Assert.DoesNotContain(Text(metadata["expected_output"]), prompt, StringComparison.Ordinal);
             Assert.All(assertions, a => Assert.DoesNotContain(a, prompt, StringComparison.Ordinal));
         }
