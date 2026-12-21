@@ -117,7 +117,7 @@ For `QueryFor<T>`-style runtime-type filters, use deterministic heterogeneous in
 
 ### 7. Author the benchmark
 
-Place the class under `tuning/{SutProject}.Benchmarks/`. Name it for the performance question and end the class name with `Benchmark`. Keep it in the SUT namespace rather than adding `.Benchmarks`; the benchmark project `RootNamespace` supports this codebelt convention.
+Place the class under `tuning/{SutProject}.Benchmarks/`. Name it for the performance question and end the class name with `Benchmark`. Keep it in the SUT namespace rather than adding `.Benchmarks`; the benchmark project `RootNamespace` supports this codebelt convention. Read `references/codebelt-conventions.md` before naming or placing the class when the repository follows the codebelt layout or has no benchmark convention of its own.
 
 Every benchmark should use deterministic state and `[MemoryDiagnoser]`. Add other diagnosers only when they answer the question: `[ThreadingDiagnoser]` for lock/thread-pool signals, `[ExceptionDiagnoser]` for intentional exception paths, `[DisassemblyDiagnoser]` for JIT/code-generation investigations, or EventPipe/ETW profiling for a targeted deep dive. Extra diagnosers often cause extra runs and platform constraints, so do not add them decoratively.
 
