@@ -10,11 +10,13 @@ namespace Agentic.Tooling.Tests;
 /// What <see cref="ChildProcess"/> owns, on the platform it runs on: a Windows job kills every descendant, while the
 /// portable path kills the descendants the root still parents and can only report one that outlives the root.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class ChildProcessTest(ITestOutputHelper output) : Test(output)
 {
     private static readonly string ExpectedOwnership = OperatingSystem.IsWindows() ? ChildProcess.WindowsOwnership : ChildProcess.PortableOwnership;
 
     /// <summary>The 2-second timeout covers starting the fake process and its sleeper grandchild, so it runs alone.</summary>
+    [Trait("Category", "Integration")]
     [Collection(ProcessTimingCollection.Name)]
     public sealed class Timeout(ITestOutputHelper output) : Test(output)
     {

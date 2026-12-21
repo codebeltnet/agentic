@@ -11,6 +11,7 @@ namespace Agentic.Tooling.Tests.Evals;
 /// package whose Phase 1 ran for real through the native fixture runner. Every test works on its own copy of the frozen
 /// package, so the tamper cases cannot leak into each other.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class EvalPipelineTest(ITestOutputHelper output) : Test(output)
 {
     private static readonly string[] ReportArtifacts = ["report.html", "skill-creator-report.html", "benchmark.json", "benchmark.md"];

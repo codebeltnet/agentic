@@ -7,6 +7,7 @@ using Xunit;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>git-remote-pr write safety: a tampered plan never writes, and a failed post-write verification reports the partial state.</summary>
+[Trait("Category", "Integration")]
 public class GitRemotePrVerificationTest : Test
 {
     public GitRemotePrVerificationTest(ITestOutputHelper output) : base(output)

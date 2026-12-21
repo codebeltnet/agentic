@@ -13,6 +13,7 @@ namespace Agentic.Tooling.Tests;
 /// output-root safety. Suites run through a fixture launcher that stands in for <c>agentic-tooling validate-repository</c>
 /// and answers with the same stdout and terminal-line contract, so every child is a real process the scheduler owns.
 /// </summary>
+[Trait("Category", "Integration")]
 public class ValidateLocalCommandTest : Test
 {
     private const string FixtureValidator = """
@@ -56,10 +57,10 @@ public class ValidateLocalCommandTest : Test
                 [IO.File]::WriteAllText("$marker.end", [DateTime]::UtcNow.Ticks.ToString())
                 Complete 1
             }
-            { $_ -in @('Tooling', 'Docfx', 'Templates', 'Worktrees', 'Pr') } {
+            { $_ -in @('Tooling', 'Docfx', 'Templates') } {
                 $marker = Join-Path $root ('suite-' + $suite + '-' + $PID)
                 [IO.File]::WriteAllText("$marker.start", [DateTime]::UtcNow.Ticks.ToString())
-                Start-Sleep -Milliseconds $(if ($suite -in @('Tooling', 'Docfx', 'Templates')) { 600 } else { 250 })
+                Start-Sleep -Milliseconds $(if ($suite -in @('Tooling', 'Docfx')) { 600 } else { 250 })
                 [IO.File]::WriteAllText("$marker.end", [DateTime]::UtcNow.Ticks.ToString())
                 Complete 1
             }
@@ -159,6 +160,7 @@ public class ValidateLocalCommandTest : Test
 
     /// <summary>The per-suite timeout starts with each suite's process, so it covers starting the fixture suites.</summary>
     [Collection(ProcessTimingCollection.Name)]
+    [Trait("Category", "Integration")]
     public sealed class SuiteTimeout(ITestOutputHelper output) : Test(output)
     {
         [Fact]
@@ -322,7 +324,7 @@ public class ValidateLocalCommandTest : Test
     [Fact]
     public async Task RunAsync_ShouldNeverOverlapHeavyweightSuitesWhileAllowingLightweightOverlap()
     {
-        using var fixture = new Fixture(("tooling", "Tooling"), ("docfx", "Docfx"), ("templates", "Templates"), ("worktrees", "Worktrees"), ("pr", "Pr"));
+        using var fixture = new Fixture(("tooling", "Tooling"), ("docfx", "Docfx"), ("templates", "Templates"));
 
         var (exitCode, _, _) = await fixture.RunAsync(maxConcurrency: 4, processors: 24);
 
@@ -334,10 +336,10 @@ public class ValidateLocalCommandTest : Test
                 return (Suite: name, Start: ReadTicks(start), End: ReadTicks(Path.ChangeExtension(start, ".end")));
             })
             .ToArray();
-        Assert.Equal(5, intervals.Length);
+        Assert.Equal(3, intervals.Length);
 
         var heavy = intervals.Where(item => SuiteMatrix.IsHeavyweightSuite(item.Suite)).ToArray();
-        Assert.Equal(3, heavy.Length);
+        Assert.Equal(2, heavy.Length);
         var heavyOverlap = heavy.Max(a => heavy.Count(b => b.Start <= a.Start && a.Start < b.End));
         Assert.Equal(1, heavyOverlap);
     }
@@ -363,9 +365,9 @@ public class ValidateLocalCommandTest : Test
     {
         Assert.Empty(RepositoryValidation.TestPlatformArguments(null, null));
         Assert.Equal(["--", "--max-threads", "6"], RepositoryValidation.TestPlatformArguments(null, 6));
-        Assert.Equal(["--results-directory", "out", "--", "--coverlet", "--coverlet-output-format", "opencover"],
+        Assert.Equal(["--results-directory", "out", "--", "--coverlet", "--coverlet-output-format", "opencover", "--report-xunit-trx", "--report-xunit-junit"],
             RepositoryValidation.TestPlatformArguments("out", null));
-        Assert.Equal(["--results-directory", "out", "--", "--coverlet", "--coverlet-output-format", "opencover", "--max-threads", "6"],
+        Assert.Equal(["--results-directory", "out", "--", "--coverlet", "--coverlet-output-format", "opencover", "--report-xunit-trx", "--report-xunit-junit", "--max-threads", "6"],
             RepositoryValidation.TestPlatformArguments("out", 6));
     }
 
@@ -588,7 +590,9 @@ public class ValidateLocalCommandTest : Test
 
         Assert.Equal(0, result.ExitCode);
         var lines = result.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        Assert.Contains("pr -> validate-repository --suite Pr", lines);
+        Assert.Contains("templates -> validate-repository --suite Templates", lines);
+        Assert.Contains("tooling -> validate-repository --suite Tooling", lines);
+        Assert.Contains("docfx -> validate-repository --suite Docfx", lines);
         Assert.Equal(SuiteMatrix.RepositorySuites.Order(StringComparer.Ordinal), lines.Select(line => line[(line.LastIndexOf(' ') + 1)..]).Order(StringComparer.Ordinal));
     }
 
@@ -668,11 +672,10 @@ public class ValidateLocalCommandTest : Test
     [Fact]
     public void ValidationPreparation_ShouldSelectMinimalSolutionTargetsForMatrix()
     {
-        Assert.Empty(ValidationPreparation.RequiredSolutionTargets([new SuiteEntry("pr", "Pr")]));
-        Assert.Equal([@"src\Codebelt_Agentic_Cli"], ValidationPreparation.RequiredSolutionTargets([new SuiteEntry("templates", "Templates"), new SuiteEntry("worktrees", "Worktrees")]));
+        Assert.Empty(ValidationPreparation.RequiredSolutionTargets([new SuiteEntry("templates", "Templates")]));
         Assert.Equal([@"test\Agentic_Tooling_Docfx_Tests"], ValidationPreparation.RequiredSolutionTargets([new SuiteEntry("docfx", "Docfx")]));
         Assert.Equal([@"test\Agentic_Tooling_Tests", @"test\Agentic_Tooling_Docfx_Tests"],
-            ValidationPreparation.RequiredSolutionTargets([new SuiteEntry("templates", "Templates"), new SuiteEntry("pr", "Pr"), new SuiteEntry("docfx", "Docfx"), new SuiteEntry("tooling", "Tooling"), new SuiteEntry("worktrees", "Worktrees")]));
+            ValidationPreparation.RequiredSolutionTargets([new SuiteEntry("templates", "Templates"), new SuiteEntry("docfx", "Docfx"), new SuiteEntry("tooling", "Tooling")]));
     }
 
     [Fact]

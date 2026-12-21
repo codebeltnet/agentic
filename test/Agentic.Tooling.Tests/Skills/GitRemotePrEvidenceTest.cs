@@ -7,6 +7,7 @@ using Xunit;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>git-remote-pr evidence collection: renames, deletions, binaries and line counts, repository templates and a diverged remote.</summary>
+[Trait("Category", "Integration")]
 public class GitRemotePrEvidenceTest : Test
 {
     public GitRemotePrEvidenceTest(ITestOutputHelper output) : base(output)

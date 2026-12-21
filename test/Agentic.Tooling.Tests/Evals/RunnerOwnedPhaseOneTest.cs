@@ -9,6 +9,7 @@ namespace Agentic.Tooling.Tests.Evals;
 /// Runner-owned Phase 1 over the native fixture runner: every preflight before any execute, one execution per arm, the
 /// freeze only after every arm is terminal, and fail-closed refusals that start no execution.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class RunnerOwnedPhaseOneTest(ITestOutputHelper output) : Test(output)
 {
     [Fact]

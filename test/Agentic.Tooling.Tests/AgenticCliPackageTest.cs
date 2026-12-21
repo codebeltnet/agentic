@@ -22,6 +22,7 @@ namespace Agentic.Tooling.Tests;
 /// registrations. Each test owns an isolated temporary consumer directory and cache, so this class can run in parallel
 /// with other test collections.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, AgenticCliPackageTest.PackedTool tool) : Test(output), IClassFixture<AgenticCliPackageTest.PackedTool>
 {
     private const string PackageId = "Codebelt.Agentic.Cli";

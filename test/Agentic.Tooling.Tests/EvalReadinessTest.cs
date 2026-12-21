@@ -9,6 +9,7 @@ using Xunit;
 
 namespace Agentic.Tooling.Tests;
 
+[Trait("Category", "Integration")]
 public sealed class EvalReadinessTest(ITestOutputHelper output) : Test(output)
 {
     [Fact]

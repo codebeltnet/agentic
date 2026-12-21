@@ -11,6 +11,7 @@ namespace Agentic.Tooling.Tests.Skills;
 /// and <c>scripts/resolve-package-versions.cs</c> in <c>dotnet-new-app-slnx</c>.
 /// All upstream lookups hit a loopback HTTP server so tests are offline and deterministic.
 /// </summary>
+[Trait("Category", "Integration")]
 public class RestoreSharedAssetsCharacterizationTest : Test
 {
     private const string Root = "skills/demo/assets/shared";

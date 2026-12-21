@@ -14,6 +14,7 @@ namespace Agentic.Tooling.Tests.Evals;
 /// home that selects one recorded harness behavior. No test starts the real Codex CLI, authenticates or reaches a model:
 /// passing proves protocol conformance only.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class CodexRunnerConformanceTest(RunnerToolsFixture tools, ITestOutputHelper output) : Test(output), IClassFixture<RunnerToolsFixture>
 {
     private const string Model = "gpt-6-luna";

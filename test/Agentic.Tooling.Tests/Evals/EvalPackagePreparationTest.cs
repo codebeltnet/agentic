@@ -14,6 +14,7 @@ namespace Agentic.Tooling.Tests.Evals;
 /// arm isolation, runner identity, fixture staging from a controlled repository, and a complete deterministic run through
 /// the native fixture runner. Never invokes a real AI CLI or model API.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPackagePreparationTest.PackedRepoCli repoCli)
     : Test(output), IClassFixture<EvalPackagePreparationTest.PackedRepoCli>
 {
@@ -34,7 +35,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
             if (!string.Equals(Path.GetFullPath(repoRoot), Path.GetFullPath(RepoRoot), StringComparison.OrdinalIgnoreCase) ||
                 !string.IsNullOrWhiteSpace(explicitVersion))
             {
-                return await EvalPreparationCommand.PackAgenticCliAsync(repoRoot, skillDirectory, explicitVersion, cancellationToken).ConfigureAwait(false);
+                return await RepositoryEvalPackage.PackAgenticCliAsync(repoRoot, skillDirectory, explicitVersion, cancellationToken).ConfigureAwait(false);
             }
 
             // Preserve the exact skill-uses-CLI check for non-CLI skills without packing.
@@ -52,7 +53,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
             {
                 if (cachedPackagePath is null)
                 {
-                    cached = await EvalPreparationCommand.PackAgenticCliAsync(repoRoot, skillDirectory, explicitVersion, cancellationToken).ConfigureAwait(false);
+                    cached = await RepositoryEvalPackage.PackAgenticCliAsync(repoRoot, skillDirectory, explicitVersion, cancellationToken).ConfigureAwait(false);
                     var feedDir = Directory.CreateTempSubdirectory("agentic-eval-cli-cache-").FullName;
                     var dummyHome = Path.Combine(feedDir, "stage");
                     cached!.Stage(dummyHome);

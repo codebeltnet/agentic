@@ -13,6 +13,7 @@ namespace Agentic.Tooling.Tests.Evals;
 /// builds in isolated arms leave no shared build server holding their workspace. Ported from
 /// <c>test-windows-process-ownership.ps1</c>.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class RunnerProcessOwnershipTest(ITestOutputHelper output) : Test(output)
 {
     [Fact]

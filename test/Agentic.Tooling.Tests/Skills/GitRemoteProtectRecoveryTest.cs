@@ -8,6 +8,7 @@ namespace Agentic.Tooling.Tests.Skills;
 /// Black-box tests for <c>git-remote-protect</c> partial failures, idempotent retries, configuration export,
 /// recovery guidance, scratch isolation, and CLI stream contracts.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class GitRemoteProtectRecoveryTest : Test
 {
     public GitRemoteProtectRecoveryTest(ITestOutputHelper output) : base(output)

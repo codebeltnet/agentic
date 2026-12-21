@@ -5,6 +5,7 @@ using Xunit;
 
 namespace Agentic.Tooling.Tests.Evals;
 
+[Trait("Category", "Integration")]
 public sealed class RunnerChildProcessTest(ITestOutputHelper output) : Test(output)
 {
     [Fact]

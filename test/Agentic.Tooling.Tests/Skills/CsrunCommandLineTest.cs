@@ -11,6 +11,7 @@ namespace Agentic.Tooling.Tests.Skills;
 /// started from its built assembly. The permutations of the underlying logic are covered in-process by
 /// <see cref="CsrunSampleArtifactsTest"/> and <see cref="CsrunEngineCacheTest"/>.
 /// </summary>
+[Trait("Category", "Integration")]
 public class CsrunCommandLineTest : Test
 {
     private const string SampleTools = "sample-tools";

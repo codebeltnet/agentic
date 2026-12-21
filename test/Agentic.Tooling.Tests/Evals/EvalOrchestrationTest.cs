@@ -9,6 +9,7 @@ namespace Agentic.Tooling.Tests.Evals;
 /// The parent-side orchestration contracts: independent one-arm workers, concurrency evidence, the native delegation
 /// gate and exactly-once ledger registration that keeps the raw status authoritative.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class EvalOrchestrationTest(ITestOutputHelper output) : Test(output)
 {
     [Fact]

@@ -12,6 +12,7 @@ namespace Agentic.Tooling.Tests.Skills;
 /// and its postconditions, package resolution against a loopback feed with <c>agentic-fake-process restore</c> standing
 /// in for <c>dotnet restore</c>, and the migration verification gate.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class DotnetTestCommandLineTest(ITestOutputHelper output) : Test(output)
 {
     private const string Tool = "dotnet-test";

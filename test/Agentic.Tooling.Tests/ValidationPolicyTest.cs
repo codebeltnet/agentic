@@ -239,17 +239,6 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
         }
     }
 
-    [Theory]
-    [InlineData("", true)]
-    [InlineData(" ", true)]
-    [InlineData("HEAD", false)]
-    [InlineData("fixture-ref", false)]
-    public void ScaffoldMtpScope_ShouldOnlyRunAgainstWorkingTree(string gitRef, bool expected)
-    {
-        var reader = new RepoSourceReader(SkillScript.RepositoryRoot, gitRef);
-        Assert.Equal(expected, ScaffoldTemplatesValidation.ShouldRunWorkingTreeScaffoldMtp(reader));
-    }
-
     [Fact]
     public async Task ModelFreeAutomation_ShouldRejectLiveDispatchInVerificationWorkflow()
     {
@@ -388,6 +377,7 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
     }
 
     [Fact]
+    [Trait("Category", "Integration")]
     public async Task PreparedCliArtifact_ShouldMatchOnlyWhenEffectiveInputsConfigAndDependenciesMatchAsync()
     {
         var ct = TestContext.Current.CancellationToken;

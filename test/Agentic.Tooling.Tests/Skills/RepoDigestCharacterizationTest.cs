@@ -11,6 +11,7 @@ namespace Agentic.Tooling.Tests.Skills;
 /// git configuration is written), and documentation URLs are validated against a loopback HTTP server, so the tests are
 /// offline. Every test runs the built tool as a black box.
 /// </summary>
+[Trait("Category", "Integration")]
 public partial class RepoDigestCharacterizationTest : Test
 {
     private const string RepositoryUrl = "https://example.invalid/acme/demo-repo";

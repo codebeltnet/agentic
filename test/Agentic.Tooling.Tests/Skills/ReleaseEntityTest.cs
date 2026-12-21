@@ -10,6 +10,7 @@ namespace Agentic.Tooling.Tests.Skills;
 /// The release entity resolver classifies a path from its existence at the resolved base and in the final state.
 /// These are the cases of the former PowerShell test-resolve-release-entity.ps1, run against the .NET tool.
 /// </summary>
+[Trait("Category", "Integration")]
 public class ReleaseEntityTest : Test
 {
     private const string Resolver = "resolve-release-entity";

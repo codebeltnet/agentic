@@ -8,6 +8,7 @@ namespace Agentic.Tooling.Tests.Skills;
 /// Black-box governance safeguard tests for <c>git-remote-protect</c>: inherited policies, permission failures,
 /// approval verification, and stale remote snapshot invalidation.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class GitRemoteProtectGovernanceTest : Test
 {
     public GitRemoteProtectGovernanceTest(ITestOutputHelper output) : base(output)

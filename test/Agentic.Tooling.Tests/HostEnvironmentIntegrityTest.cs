@@ -16,6 +16,7 @@ namespace Agentic.Tooling.Tests;
 /// compares the persistent User and Machine <c>PATH</c> before and after. Each case uses its own isolated CLI home
 /// directory and a 60-second process timeout, so it does not require process-timing serialization.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class HostEnvironmentIntegrityTest(ITestOutputHelper output) : Test(output)
 {
     private const string Variable = RunnerEnvironment.AddGlobalToolsToPathVariable;

@@ -8,6 +8,7 @@ using static Agentic.Tooling.Tests.Skills.NuGetUpdateFixture;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>HTTP feeds of the dotnet-nuget-update tool, served by a loopback server: flat containers, service indexes, errors, timeouts and bounded parallel reads.</summary>
+[Trait("Category", "Integration")]
 public class NuGetUpdateFeedTest : Test
 {
     public NuGetUpdateFeedTest(ITestOutputHelper output) : base(output)

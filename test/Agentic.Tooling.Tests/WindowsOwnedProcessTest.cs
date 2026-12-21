@@ -13,6 +13,7 @@ namespace Agentic.Tooling.Tests;
 /// both supported runtimes: the test host (.NET 10, or .NET 11 where it rolls forward), and the built tool rolled forward
 /// to the latest major runtime.
 /// </summary>
+[Trait("Category", "Integration")]
 public class WindowsOwnedProcessTest : Test
 {
     public WindowsOwnedProcessTest(ITestOutputHelper output) : base(output)

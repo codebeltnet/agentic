@@ -8,6 +8,7 @@ using static Agentic.Tooling.Tests.Skills.NuGetUpdateFixture;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>Version comparison, resolution, the package graph, audit classification and target framework discovery of the dotnet-nuget-update tool, from local folder feeds.</summary>
+[Trait("Category", "Integration")]
 public class NuGetUpdateAuditTest : Test
 {
     public NuGetUpdateAuditTest(ITestOutputHelper output) : base(output)

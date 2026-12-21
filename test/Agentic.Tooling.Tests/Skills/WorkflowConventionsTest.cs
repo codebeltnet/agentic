@@ -244,6 +244,7 @@ public sealed class WorkflowConventionsTest : Test
     }
 
     [Fact]
+    [Trait("Category", "Integration")]
     public async Task CliCommand_ShouldValidateDirectoriesEmitJsonAndReturnExpectedExitCodes()
     {
         using var temp = new TempDirectory();

@@ -4,6 +4,7 @@ using Xunit;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>Corrective continuations: the scope runs from the preceding effective release boundary, never from an unpublished tag.</summary>
+[Trait("Category", "Integration")]
 public class ReleaseScopeContinuationTest : Test
 {
     private static readonly string[] Package = ["nuget:demo"];

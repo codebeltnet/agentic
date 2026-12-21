@@ -11,6 +11,7 @@ namespace Agentic.Tooling.Tests.Evals;
 /// diagnostic, failures name their last known state without echoing raw output, and nested relay coalesces only the
 /// console. Ported from <c>test-runner-observability.ps1</c> and <c>test-progress-coalescing.ps1</c>.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class RunnerObservabilityTest(ITestOutputHelper output) : Test(output)
 {
     private const string Worker = "arm-1-with_skill";
@@ -210,6 +211,7 @@ public sealed class RunnerObservabilityTest(ITestOutputHelper output) : Test(out
 
 /// <summary>The opt-in flag that a runner-owned fan-out sets for the model processes of its children.</summary>
 [Collection(ProcessEnvironmentCollection.Name)]
+[Trait("Category", "Integration")]
 public sealed class RunnerModelProgressFlagTest(ITestOutputHelper output) : Test(output)
 {
     [Fact]

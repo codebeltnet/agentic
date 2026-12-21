@@ -18,6 +18,7 @@ namespace Agentic.Tooling.Tests;
 /// <see cref="AgenticCliPackageTest"/> and the hosted CI contributor-package job. One scenario per lifecycle flow,
 /// because each step starts from the state the previous one leaves.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(output)
 {
     private const string PreviousVersion = "0.0.1";

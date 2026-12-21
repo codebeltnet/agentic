@@ -10,6 +10,7 @@ namespace Agentic.Tooling.Tests.Evals;
 /// Black-box test of the package's <c>eval-runner fanout</c> command: stdout carries exactly one terminal JSON summary,
 /// while stderr carries timed liveness and progress attributed to the exact worker that produced it.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class RunnerOwnedFanoutCliTest(ITestOutputHelper output) : Test(output)
 {
     [Fact]

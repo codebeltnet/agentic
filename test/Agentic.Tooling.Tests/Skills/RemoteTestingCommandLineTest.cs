@@ -10,6 +10,7 @@ namespace Agentic.Tooling.Tests.Skills;
 /// release metadata and the multi-SDK runner tags come from fixture files, so environment derivation, selection,
 /// compatibility and the plan's Docker arguments are deterministic. Nothing here pulls an image or starts a container.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class RemoteTestingCommandLineTest(ITestOutputHelper output) : Test(output)
 {
     private const string Tool = "remote-test";

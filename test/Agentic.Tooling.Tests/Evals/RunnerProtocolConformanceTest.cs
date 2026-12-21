@@ -11,6 +11,7 @@ namespace Agentic.Tooling.Tests.Evals;
 /// manifest validation that guards bridging. Ported from the Protocol suite of <c>test-runner-conformance.ps1</c>; no
 /// case starts a harness or reaches a model.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class RunnerProtocolConformanceTest(ITestOutputHelper output) : Test(output)
 {
     private static readonly ManifestBridgeOptions StrictBridge = new(RequireComplete: true, RequireParallelDispatch: true);

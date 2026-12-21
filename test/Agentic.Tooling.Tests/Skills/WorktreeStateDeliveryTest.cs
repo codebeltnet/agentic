@@ -8,6 +8,7 @@ namespace Agentic.Tooling.Tests.Skills;
 /// The worktree-state verifier follows contributions through real merges: incremental delivery and cleanup, divergence and
 /// reconciliation, semantic regressions that Git cannot see, and integration that ancestry cannot prove.
 /// </summary>
+[Trait("Category", "Integration")]
 public class WorktreeStateDeliveryTest : Test
 {
     public WorktreeStateDeliveryTest(ITestOutputHelper output) : base(output)

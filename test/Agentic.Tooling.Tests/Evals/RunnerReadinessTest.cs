@@ -11,6 +11,7 @@ namespace Agentic.Tooling.Tests.Evals;
 
 /// <summary>Tests that change process-wide environment variables, which every other test's child processes inherit.</summary>
 [CollectionDefinition(Name, DisableParallelization = true)]
+[Trait("Category", "Integration")]
 public sealed class ProcessEnvironmentCollection
 {
     public const string Name = "Process environment";
@@ -22,6 +23,7 @@ public sealed class ProcessEnvironmentCollection
 /// deterministic build probe catches the SourceRoot defect that a restore alone misses. Ported from
 /// <c>test-eval-readiness.ps1</c>.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class RunnerReadinessTest(ITestOutputHelper output) : Test(output)
 {
     internal static readonly JsonObject PwshPrerequisites = new()
@@ -174,6 +176,7 @@ public sealed class RunnerReadinessTest(ITestOutputHelper output) : Test(output)
 
 /// <summary>The isolated shell environment, read while this test owns the process environment it is derived from.</summary>
 [Collection(ProcessEnvironmentCollection.Name)]
+[Trait("Category", "Integration")]
 public sealed class RunnerShellEnvironmentTest(ITestOutputHelper output) : Test(output)
 {
     private static string[] PathEntries(string path) => path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);

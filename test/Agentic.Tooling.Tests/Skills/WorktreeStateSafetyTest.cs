@@ -9,6 +9,7 @@ namespace Agentic.Tooling.Tests.Skills;
 /// The worktree-state verifier refuses unsafe cleanup (dirty sources, private history, ambiguity, protected refs, locks) and
 /// keeps its machine contract: lossless paths, distinct exit codes, JSON on stdout and progress on stderr and in a file.
 /// </summary>
+[Trait("Category", "Integration")]
 public class WorktreeStateSafetyTest : Test
 {
     public WorktreeStateSafetyTest(ITestOutputHelper output) : base(output)

@@ -7,6 +7,7 @@ using Xunit;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>git-remote-pr planning and approval: the preview binds the body and themes, only the exact ID executes, and drift ends an approval.</summary>
+[Trait("Category", "Integration")]
 public class GitRemotePrApprovalTest : Test
 {
     public GitRemotePrApprovalTest(ITestOutputHelper output) : base(output)

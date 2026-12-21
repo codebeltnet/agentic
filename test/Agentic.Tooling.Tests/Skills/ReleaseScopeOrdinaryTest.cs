@@ -5,6 +5,7 @@ using Xunit;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>Ordinary changelog scopes keep their ranges and stay offline.</summary>
+[Trait("Category", "Integration")]
 public class ReleaseScopeOrdinaryTest : Test
 {
     public ReleaseScopeOrdinaryTest(ITestOutputHelper output) : base(output)

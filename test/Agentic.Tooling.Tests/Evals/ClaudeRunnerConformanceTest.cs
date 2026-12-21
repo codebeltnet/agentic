@@ -12,6 +12,7 @@ namespace Agentic.Tooling.Tests.Evals;
 /// describe, preflight and execute for paired arms, scripted turns and fail-closed scenarios. It never starts the real
 /// Claude Code CLI, never authenticates and never reaches a model: passing it proves protocol conformance only.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class ClaudeRunnerConformanceTest(RunnerToolsFixture tools, ITestOutputHelper output) : Test(output), IClassFixture<RunnerToolsFixture>
 {
     private static readonly JsonObject Reference = EvalPaths.ReadJsonNode(SkillScript.Path("src/Codebelt.Agentic.Cli/Evals/Resources/eval-runners/claude/reference.json")).AsObject();
@@ -176,6 +177,7 @@ public sealed class ClaudeRunnerConformanceTest(RunnerToolsFixture tools, ITestO
 
     /// <summary>The per-turn timeout covers starting each turn's harness process.</summary>
     [Collection(ProcessTimingCollection.Name)]
+    [Trait("Category", "Integration")]
     public sealed class TurnTimeout(RunnerToolsFixture tools, ITestOutputHelper output) : Test(output), IClassFixture<RunnerToolsFixture>
     {
         [Fact]

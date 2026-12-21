@@ -5,6 +5,7 @@ using Xunit;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>Publication evidence decides whether a tagged or documented version is released history. Providers are always fakes.</summary>
+[Trait("Category", "Integration")]
 public class ReleaseScopePublicationTest : Test
 {
     private static readonly string[] GitHubOnly = ["github-release"];

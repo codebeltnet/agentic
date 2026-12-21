@@ -5,6 +5,7 @@ using Xunit;
 
 namespace Agentic.Tooling.Tests;
 
+[Trait("Category", "Integration")]
 public class MeasureCommandTest : Test
 {
     public MeasureCommandTest(ITestOutputHelper output) : base(output)

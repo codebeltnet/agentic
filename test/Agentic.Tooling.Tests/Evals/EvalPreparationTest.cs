@@ -13,6 +13,7 @@ namespace Agentic.Tooling.Tests.Evals;
 /// <see cref="EvalPaths"/>, and <see cref="EvalManifestPaths"/>.
 /// Never invokes a real AI CLI or model API.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class EvalPreparationTest(ITestOutputHelper output) : Test(output)
 {
     private static readonly string RepoRoot = SkillScript.RepositoryRoot;
