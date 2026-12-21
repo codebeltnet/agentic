@@ -171,8 +171,7 @@ internal static class ValidationPreparation
     {
         var needsTooling = matrix.Any(entry => entry.Suite == "Tooling");
         var needsDocfx = matrix.Any(entry => entry.Suite == "Docfx");
-        var needsCli = needsTooling || needsDocfx || matrix.Any(entry => entry.Suite is "Templates" or "Worktrees");
-        if (!needsCli)
+        if (!needsTooling && !needsDocfx)
         {
             return [];
         }
@@ -186,11 +185,6 @@ internal static class ValidationPreparation
         if (needsDocfx)
         {
             targets.Add(@"test\Agentic_Tooling_Docfx_Tests");
-        }
-
-        if (!needsTooling && !needsDocfx)
-        {
-            targets.Add(@"src\Codebelt_Agentic_Cli");
         }
 
         return targets;
@@ -287,7 +281,7 @@ internal static class ValidationPreparation
         (string RelativeDirectory, string Pattern, Func<string, bool> Exclude)[] globbedTrees =
         [
             (Path.Combine("tooling", "Agentic.Tooling"), "*.cs", rel => rel.Contains("/bin/", StringComparison.OrdinalIgnoreCase) || rel.Contains("/obj/", StringComparison.OrdinalIgnoreCase)),
-            (Path.Combine("src", "Codebelt.Agentic.Cli", "Evals"), "*.cs", rel => rel.EndsWith("/SkillEvaluationsCommand.cs", StringComparison.OrdinalIgnoreCase)),
+            (Path.Combine("src", "Codebelt.Agentic.Cli"), "*.cs", rel => rel.Contains("/bin/", StringComparison.OrdinalIgnoreCase) || rel.Contains("/obj/", StringComparison.OrdinalIgnoreCase)),
             (Path.Combine("src", "Codebelt.Agentic.Cli", "Evals", "Resources"), "*", _ => false),
         ];
         foreach (var (relativeDirectory, pattern, exclude) in globbedTrees)

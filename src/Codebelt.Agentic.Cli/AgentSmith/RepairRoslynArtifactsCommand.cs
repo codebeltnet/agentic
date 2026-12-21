@@ -16,6 +16,12 @@ internal static class RepairRoslynArtifactsCommand
 
     public static int Run(string[] args)
     {
+        Console.OutputEncoding = new UTF8Encoding(false);
+        return Run(args, Console.Out, Console.Error);
+    }
+
+    internal static int Run(string[] args, TextWriter stdout, TextWriter stderr)
+    {
         // Detects and safely repairs proven whole-document namespace-conversion Roslyn multi-project merge artifacts.
         // stdout carries only the JSON array; progress, heartbeats and errors go to stderr.
         const string usage = """
@@ -28,10 +34,9 @@ internal static class RepairRoslynArtifactsCommand
         string[] valueOptions = ["path", .. CommandArguments.ObservabilityValues];
         string[] switchOptions = ["apply", .. CommandArguments.ObservabilitySwitches];
 
-        Console.OutputEncoding = new UTF8Encoding(false);
         if (args is ["help" or "--help" or "-h"])
         {
-            Console.Error.WriteLine(usage);
+            stderr.WriteLine(usage);
             return 0;
         }
 
@@ -42,7 +47,7 @@ internal static class RepairRoslynArtifactsCommand
         }
         catch (ArgumentException exception)
         {
-            Console.Error.WriteLine($"{exception.Message}\n{usage}");
+            stderr.WriteLine($"{exception.Message}\n{usage}");
             return 1;
         }
 
@@ -71,7 +76,7 @@ internal static class RepairRoslynArtifactsCommand
 
             var mode = apply ? "apply" : "check";
             reporter = ProgressWriter.Begin("repair-roslyn-multiproject-artifacts", $"mode={mode} files={sourceFiles.Count}", progressPath,
-                $"agent-smith:repair-roslyn:{mode}", options.HeartbeatInterval, options.Quiet, options.NoHeartbeat);
+                $"agent-smith:repair-roslyn:{mode}", options.HeartbeatInterval, options.Quiet, options.NoHeartbeat, stderr);
             void Scanned(int completed, int unsafeCount) => reporter.Count("scanning", new ProgressCounts(sourceFiles.Count, completed, unsafeCount,
                 completed < sourceFiles.Count ? 1 : 0, sourceFiles.Count - completed), $"files: {completed}/{sourceFiles.Count} scanned, {unsafeCount} unsafe");
 
@@ -188,7 +193,7 @@ internal static class RepairRoslynArtifactsCommand
                 }
             }
 
-            Console.Out.WriteLine(results.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            stdout.WriteLine(results.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
             if (hasUnsafeArtifact)
             {
                 reporter.Finish(false, $"scanned {sourceFiles.Count} file(s); unsafe artifact(s) found (fail-closed)");
@@ -201,7 +206,7 @@ internal static class RepairRoslynArtifactsCommand
         catch (UsageException exception)
         {
             reporter?.Finish(false, exception.Message);
-            Console.Error.WriteLine($"{exception.Message}\n{usage}");
+            stderr.WriteLine($"{exception.Message}\n{usage}");
             return 1;
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
@@ -212,7 +217,7 @@ internal static class RepairRoslynArtifactsCommand
         catch (Exception exception)
         {
             reporter?.Finish(false, exception.Message);
-            Console.Error.WriteLine(exception.Message);
+            stderr.WriteLine(exception.Message);
             return 1;
         }
         finally

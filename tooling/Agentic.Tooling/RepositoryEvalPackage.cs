@@ -4,11 +4,11 @@ using Agentic.Tooling.Packaging;
 
 namespace Agentic.Tooling.Evals;
 
-internal static partial class EvalPreparationCommand
+internal static class RepositoryEvalPackage
 {
-    internal static async Task<AgenticCliPackage?> PackAgenticCliAsync(string repoRoot, string skillDirectory, string? explicitVersion, CancellationToken cancellationToken)
+    internal static async Task<EvalPreparationCommand.AgenticCliPackage?> PackAgenticCliAsync(string repoRoot, string skillDirectory, string? explicitVersion, CancellationToken cancellationToken)
     {
-        var usesCli = EnumerateSkillFiles(skillDirectory)
+        var usesCli = EvalPreparationCommand.EnumerateSkillFiles(skillDirectory)
             .Select(relative => (Path: $"skills/{Path.GetFileName(skillDirectory)}/{relative.Replace('\\', '/')}", File: Path.Combine(skillDirectory, relative)))
             .Where(entry => AgenticCliVersion.IsSkillDocument(entry.Path))
             .Any(entry => AgenticCliVersion.UsesAgenticCli(File.ReadAllText(entry.File)));
@@ -33,7 +33,7 @@ internal static partial class EvalPreparationCommand
             throw new InvalidOperationException($"Packing Codebelt.Agentic.Cli for the eval failed:\n{log}");
         }
 
-        return new AgenticCliPackage(feed, package);
+        return new EvalPreparationCommand.AgenticCliPackage(feed, package);
     }
 
 }

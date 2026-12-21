@@ -5,19 +5,7 @@
     <RootNamespace>Agentic.Tooling</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Helpers the distributable CLI owns; repository tooling compiles the same sources rather than a second copy. -->
-    <Compile Include="../../src/Codebelt.Agentic.Cli/Diagnostics/ProgressFile.cs" Link="Diagnostics/ProgressFile.cs" />
-    <Compile Include="../../src/Codebelt.Agentic.Cli/Diagnostics/ProgressWriter.cs" Link="Diagnostics/ProgressWriter.cs" />
-    <Compile Include="../../src/Codebelt.Agentic.Cli/Execution/ExecutableResolver.cs" Link="Execution/ExecutableResolver.cs" />
-    <Compile Include="../../src/Codebelt.Agentic.Cli/Execution/PrivateCacheDirectory.cs" Link="Execution/PrivateCacheDirectory.cs" />
-    <Compile Include="../../src/Codebelt.Agentic.Cli/Execution/windows-owned-process.cs" Link="Execution/windows-owned-process.cs" />
-    <Compile Include="../../src/Codebelt.Agentic.Cli/Versioning/ReleaseVersionConvention.cs" Link="Versioning/ReleaseVersionConvention.cs" />
-    <Compile Include="../../src/Codebelt.Agentic.Cli/Execution/ChildProcess.cs;../../src/Codebelt.Agentic.Cli/Execution/ScratchLocation.cs" />
-    <Compile Include="../../src/Codebelt.Agentic.Cli/Evals/**/*.cs" Exclude="../../src/Codebelt.Agentic.Cli/Evals/SkillEvaluationsCommand.cs" />
-    <Compile Include="../../src/Codebelt.Agentic.Cli/WorkflowConventions/WorkflowConventionsValidator.cs" Link="WorkflowConventions/WorkflowConventionsValidator.cs" />
-    <Content Include="../../src/Codebelt.Agentic.Cli/Evals/Resources/**/*" Link="Evals/Resources/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
-  <ItemGroup>
+    <ProjectReference Include="../../src/Codebelt.Agentic.Cli/Codebelt.Agentic.Cli.csproj" />
     <PackageReference Include="Codebelt.Extensions.YamlDotNet" />
   </ItemGroup>
   <ItemGroup>
@@ -29,6 +17,9 @@
       <_ToolingInput Include="@(Compile)" />
       <_ToolingInput Include="@(Content)" />
       <_ToolingInput Include="$(MSBuildProjectFullPath)" />
+      <_ToolingInput Include="$(MSBuildThisFileDirectory)..\..\src\Codebelt.Agentic.Cli\**\*.cs" Exclude="$(MSBuildThisFileDirectory)..\..\src\Codebelt.Agentic.Cli\bin\**;$(MSBuildThisFileDirectory)..\..\src\Codebelt.Agentic.Cli\obj\**" />
+      <_ToolingInput Include="$(MSBuildThisFileDirectory)..\..\src\Codebelt.Agentic.Cli\Evals\Resources\**\*" />
+      <_ToolingInput Include="$(MSBuildThisFileDirectory)..\..\src\Codebelt.Agentic.Cli\Codebelt.Agentic.Cli.csproj" />
       <_ToolingInput Include="$(MSBuildThisFileDirectory)..\..\Directory.Build.props" Condition="Exists('$(MSBuildThisFileDirectory)..\..\Directory.Build.props')" />
       <_ToolingInput Include="$(MSBuildThisFileDirectory)..\..\Directory.Build.targets" Condition="Exists('$(MSBuildThisFileDirectory)..\..\Directory.Build.targets')" />
       <_ToolingInput Include="$(MSBuildThisFileDirectory)..\..\Directory.Packages.props" Condition="Exists('$(MSBuildThisFileDirectory)..\..\Directory.Packages.props')" />

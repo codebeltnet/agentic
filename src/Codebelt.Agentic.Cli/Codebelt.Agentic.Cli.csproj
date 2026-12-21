@@ -21,6 +21,7 @@
     <EmbeddedResource Include="../../assets/dotnet-docfx-digest/run-actions.js" LogicalName="DotnetDocfxDigest.run-actions.js" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="agentic-tooling" />
     <InternalsVisibleTo Include="Agentic.Tooling.Tests" />
     <InternalsVisibleTo Include="Agentic.Tooling.Docfx.Tests" />
   </ItemGroup>
