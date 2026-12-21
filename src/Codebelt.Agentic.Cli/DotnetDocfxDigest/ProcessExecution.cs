@@ -249,72 +249,148 @@ internal sealed class DocfxProcessRunner
             var progressState = new ProcessProgressState();
             var stdout = new StringBuilder();
             var stderr = new StringBuilder();
-            using var stdoutReader = process.StandardOutput;
-            using var stderrReader = process.StandardError;
-            var stdoutTask = PumpProcessOutputAsync(stdoutReader, stdout, progressState);
-            var stderrTask = PumpProcessOutputAsync(stderrReader, stderr, progressState);
-            var outputDrain = Task.WhenAll(stdoutTask, stderrTask);
-            using var heartbeatCancellation = new CancellationTokenSource();
-            var heartbeatTask = progress is null
-                ? Task.CompletedTask
-                : ReportProcessProgressAsync(process, progress, stopwatch, progressState, heartbeatCancellation.Token);
+            using var stdoutDone = new ManualResetEventSlim(false);
+            using var stderrDone = new ManualResetEventSlim(false);
+            var disposed = 0;
+            process.OutputDataReceived += (_, e) =>
+            {
+                if (e.Data is null)
+                {
+                    if (Volatile.Read(ref disposed) == 0)
+                    {
+                        try
+                        {
+                            stdoutDone.Set();
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                            // Event was disposed after timeout or cancellation stopped waiting.
+                        }
+                    }
+
+                    return;
+                }
+
+                lock (stdout)
+                {
+                    stdout.AppendLine(e.Data);
+                }
+
+                progressState.Record(e.Data);
+            };
+            process.ErrorDataReceived += (_, e) =>
+            {
+                if (e.Data is null)
+                {
+                    if (Volatile.Read(ref disposed) == 0)
+                    {
+                        try
+                        {
+                            stderrDone.Set();
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                            // Event was disposed after timeout or cancellation stopped waiting.
+                        }
+                    }
+
+                    return;
+                }
+
+                lock (stderr)
+                {
+                    stderr.AppendLine(e.Data);
+                }
+
+                progressState.Record(e.Data);
+            };
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+
+            using var heartbeatTimer = progress is null
+                ? null
+                : new Timer(_ =>
+                {
+                    var snapshot = progressState.Snapshot();
+                    WriteProcessProgress("working", progress, process.Id, stopwatch.Elapsed,
+                        snapshot.TimeSinceLastOutput, snapshot.LastOutputLine);
+                }, null, ProcessHeartbeatInterval, ProcessHeartbeatInterval);
 
             if (progress is not null)
             {
                 WriteProcessProgress("pending", progress, process.Id, stopwatch.Elapsed, TimeSpan.Zero, null);
             }
 
-            using var timeout = new CancellationTokenSource(_processTimeout);
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+            var timedOut = false;
+            var cancelled = false;
+            using var cancelRegistration = cancellationToken.Register(() => TryKillProcess(process));
             try
             {
-                process.WaitForExitAsync(linked.Token).GetAwaiter().GetResult();
-                // Descendants can retain the redirected handles after the owned process exits.
-                outputDrain.WaitAsync(linked.Token).GetAwaiter().GetResult();
-            }
-            catch (OperationCanceledException)
-            {
-                if (!process.HasExited)
+                var timeoutMs = (int)Math.Min(int.MaxValue, Math.Max(1, _processTimeout.TotalMilliseconds));
+                var completed = process.WaitForExit(timeoutMs)
+                    && WaitStreamDone(stdoutDone, _processTimeout, stopwatch, cancellationToken)
+                    && WaitStreamDone(stderrDone, _processTimeout, stopwatch, cancellationToken);
+                if (!completed || cancellationToken.IsCancellationRequested)
                 {
-                    TryKillProcess(process);
-                    process.WaitForExit(ProcessStreamDrainTimeout);
-                    outputDrain.Wait((int)ProcessStreamDrainTimeout.TotalMilliseconds, CancellationToken.None);
-                }
-                var reason = cancellationToken.IsCancellationRequested
-                    ? "was cancelled"
-                    : string.Create(CultureInfo.InvariantCulture, $"timed out after {_processTimeout.TotalMinutes:0.##} minutes");
-
-                if (progress is not null)
-                {
-                    WriteProcessProgress("failed", progress, process.Id, stopwatch.Elapsed,
-                        progressState.TimeSinceLastOutput, reason);
+                    cancelled = cancellationToken.IsCancellationRequested;
+                    timedOut = !cancelled;
                 }
 
-                string stdoutText;
-                string stderrText;
-                lock (stdout)
+                if (timedOut || cancelled)
                 {
-                    stdoutText = stdout.ToString();
-                }
+                    if (!process.HasExited)
+                    {
+                        TryKillProcess(process);
+                        process.WaitForExit(ProcessStreamDrainTimeout);
+                        WaitHandle.WaitAll([stdoutDone.WaitHandle, stderrDone.WaitHandle], (int)ProcessStreamDrainTimeout.TotalMilliseconds);
+                    }
 
-                lock (stderr)
-                {
-                    stderrText = stderr.ToString();
-                }
+                    var reason = cancelled
+                        ? "was cancelled"
+                        : string.Create(CultureInfo.InvariantCulture, $"timed out after {_processTimeout.TotalMinutes:0.##} minutes");
 
-                return new ProcessResult(cancellationToken.IsCancellationRequested ? -2 : -1,
-                    stdoutText, stderrText + $"\nProcess '{fileName}' {reason}.");
+                    if (progress is not null)
+                    {
+                        WriteProcessProgress("failed", progress, process.Id, stopwatch.Elapsed,
+                            progressState.TimeSinceLastOutput, reason);
+                    }
+
+                    string stdoutText;
+                    string stderrText;
+                    lock (stdout)
+                    {
+                        stdoutText = stdout.ToString();
+                    }
+
+                    lock (stderr)
+                    {
+                        stderrText = stderr.ToString();
+                    }
+
+                    return new ProcessResult(cancelled ? -2 : -1,
+                        stdoutText, stderrText + $"\nProcess '{fileName}' {reason}.");
+                }
             }
             finally
             {
-                heartbeatCancellation.Cancel();
+                heartbeatTimer?.Dispose();
+                Interlocked.Exchange(ref disposed, 1);
                 try
                 {
-                    heartbeatTask.GetAwaiter().GetResult();
+                    process.CancelOutputRead();
                 }
-                catch (OperationCanceledException)
+                catch (InvalidOperationException)
                 {
-                    // Expected when the process completes between heartbeat intervals.
+                    // Stream reading already ended or process handle was closed.
+                }
+
+                try
+                {
+                    process.CancelErrorRead();
+                }
+                catch (InvalidOperationException)
+                {
+                    // Stream reading already ended or process handle was closed.
                 }
             }
 
@@ -325,27 +401,23 @@ internal sealed class DocfxProcessRunner
                     process.ExitCode == 0 ? null : $"exit {process.ExitCode}");
             }
 
-            return new ProcessResult(process.ExitCode, stdout.ToString(), stderr.ToString());
+            string finalStdout;
+            string finalStderr;
+            lock (stdout)
+            {
+                finalStdout = stdout.ToString();
+            }
+
+            lock (stderr)
+            {
+                finalStderr = stderr.ToString();
+            }
+
+            return new ProcessResult(process.ExitCode, finalStdout, finalStderr);
         }
         catch (Exception ex)
         {
             return new ProcessResult(-1, string.Empty, $"Failed to run '{fileName} {arguments}': {ex.Message}");
-        }
-    }
-
-    private async Task ReportProcessProgressAsync(
-        Process process,
-        ProcessProgress progress,
-        Stopwatch stopwatch,
-        ProcessProgressState progressState,
-        CancellationToken cancellationToken)
-    {
-        while (!cancellationToken.IsCancellationRequested)
-        {
-            await Task.Delay(ProcessHeartbeatInterval, cancellationToken);
-            var snapshot = progressState.Snapshot();
-            WriteProcessProgress("working", progress, process.Id, stopwatch.Elapsed,
-                snapshot.TimeSinceLastOutput, snapshot.LastOutputLine);
         }
     }
 
@@ -396,19 +468,6 @@ internal sealed class DocfxProcessRunner
         _ => "an explicit build option"
     };
 
-    private static async Task PumpProcessOutputAsync(
-        StreamReader reader, StringBuilder output, ProcessProgressState progressState)
-    {
-        while (await reader.ReadLineAsync() is { } line)
-        {
-            lock (output)
-            {
-                output.AppendLine(line);
-            }
-            progressState.Record(line);
-        }
-    }
-
     internal static string ColorizeProgressMarker(string marker, string ansiColor)
     {
         return DocfxOutput.IsErrorRedirected ? marker : $"\u001b[{ansiColor}m{marker}\u001b[0m";
@@ -427,6 +486,31 @@ internal sealed class DocfxProcessRunner
         var sanitized = Regex.Replace(withoutAnsi.Trim(), @"\s+", " ", RegexOptions.None, TimeSpan.FromSeconds(5));
         const int maxLength = 180;
         return sanitized.Length <= maxLength ? sanitized : sanitized[..maxLength] + "...";
+    }
+
+    private static bool WaitStreamDone(
+        ManualResetEventSlim done, TimeSpan totalTimeout, Stopwatch stopwatch, CancellationToken cancellationToken)
+    {
+        if (done.IsSet)
+        {
+            return !cancellationToken.IsCancellationRequested;
+        }
+
+        var remaining = totalTimeout - stopwatch.Elapsed;
+        if (remaining <= TimeSpan.Zero)
+        {
+            return false;
+        }
+
+        var remainingMs = (int)Math.Min(int.MaxValue, Math.Ceiling(remaining.TotalMilliseconds));
+        try
+        {
+            return done.Wait(remainingMs, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
     }
 
     internal static void TryKillProcess(Process process)

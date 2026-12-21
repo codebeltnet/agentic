@@ -453,6 +453,119 @@ internal sealed class RunnerChildProcess : IDisposable
         return exitCode;
     }
 
+    public static async Task<int> WaitAnyAsync(
+        IReadOnlyList<RunnerChildProcess> running, CancellationToken cancellationToken = default)
+    {
+        if (running.Count == 0)
+        {
+            return -1;
+        }
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach (var child in running)
+            {
+                try
+                {
+                    child.HeartbeatTick();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException or InvalidOperationException)
+                {
+                    // Heartbeat logging is best-effort and must not interrupt the fan-out wait loop.
+                }
+            }
+
+            var now = DateTime.UtcNow;
+            DateTime? nextWakeup = null;
+            for (var i = 0; i < running.Count; i++)
+            {
+                var child = running[i];
+                if (child.Process.HasExited)
+                {
+                    return i;
+                }
+
+                if (now >= child.DeadlineUtc)
+                {
+                    child.WatchdogExpired = true;
+                    return i;
+                }
+
+                if (nextWakeup is null || child.DeadlineUtc < nextWakeup)
+                {
+                    nextWakeup = child.DeadlineUtc;
+                }
+
+                if (child.ProgressEnabled && child.HeartbeatSeconds > 0)
+                {
+                    var nextHeartbeat = child.LastHeartbeatUtc.AddSeconds(child.HeartbeatSeconds);
+                    if (nextHeartbeat < nextWakeup)
+                    {
+                        nextWakeup = nextHeartbeat;
+                    }
+                }
+            }
+
+            var delay = nextWakeup is { } target
+                ? TimeSpan.FromMilliseconds(Math.Clamp((target - DateTime.UtcNow).TotalMilliseconds, 1, 5000))
+                : TimeSpan.FromMilliseconds(250);
+
+            using var cycle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var waiters = new Task[running.Count + 1];
+            for (var i = 0; i < running.Count; i++)
+            {
+                waiters[i] = WaitForExitSafeAsync(running[i].Process, cycle.Token);
+            }
+
+            waiters[running.Count] = DelaySafeAsync(delay, cycle.Token);
+            try
+            {
+                await Task.WhenAny(waiters).ConfigureAwait(false);
+            }
+            finally
+            {
+                await cycle.CancelAsync().ConfigureAwait(false);
+                try
+                {
+                    await Task.WhenAll(waiters).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Expected when the wait cycle cancels sibling waiters after one child exits or a timer fires.
+                }
+            }
+        }
+    }
+
+    private static async Task WaitForExitSafeAsync(OwnedProcessHandle process, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Expected when the wait cycle ends because another waiter completed first.
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+        {
+            // The process already exited or was disposed; the outer loop re-checks HasExited.
+        }
+    }
+
+    private static async Task DelaySafeAsync(TimeSpan delay, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Expected when a child exits before the next heartbeat or deadline wakeup.
+        }
+    }
+
     public static int WaitAny(
         IReadOnlyList<RunnerChildProcess> running, int pollMilliseconds = 25, CancellationToken cancellationToken = default)
     {

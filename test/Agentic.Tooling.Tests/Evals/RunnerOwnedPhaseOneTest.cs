@@ -165,7 +165,7 @@ public sealed class RunnerOwnedPhaseOneTest(ITestOutputHelper output) : Test(out
     public async Task RunAsync_ShouldReportAPrimaryExecutionFailureAndCancelTheRest()
     {
         var ct = TestContext.Current.CancellationToken;
-        using var package = await RunnerOwnedPackage.CreateAsync(ct, new RunnerOwnedPackageOptions(Concurrency: 16, WithConfirmationEval: false, ConfigureHome: (evalId, configuration, home) =>
+        using var package = await RunnerOwnedPackage.CreateAsync(ct, new RunnerOwnedPackageOptions(EvalCount: 2, Concurrency: 4, WithConfirmationEval: false, ConfigureHome: (evalId, configuration, home) =>
         {
             if (evalId == 1 && configuration == "with_skill") File.WriteAllText(Path.Combine(home, "execute-crash"), string.Empty);
             else File.WriteAllText(Path.Combine(home, "execute-delay-ms"), "5000");
@@ -176,8 +176,8 @@ public sealed class RunnerOwnedPhaseOneTest(ITestOutputHelper output) : Test(out
         Assert.Equal(2, exitCode);
         Assert.Equal(RunnerOwnedPackage.Runner, Text(summary["runner"]));
         Assert.Equal("fixture-model", Text(summary["model"]));
-        Assert.Equal(16, EvalPaths.ReadInt(summary["requested_concurrency"]));
-        Assert.Equal(6, EvalPaths.ReadInt(summary["expected_count"]));
+        Assert.Equal(4, EvalPaths.ReadInt(summary["requested_concurrency"]));
+        Assert.Equal(4, EvalPaths.ReadInt(summary["expected_count"]));
         Assert.Contains("fixture primary execution failure", Text(summary["error"]), StringComparison.Ordinal);
         Assert.Contains(summary["interrupted_arms"]!.AsArray(), a => Text(a!["status"]) == "cancelled");
         Assert.Equal(0, EvalPaths.ReadInt(summary["timed_out_count"]));

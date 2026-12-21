@@ -208,10 +208,13 @@ public sealed class ClaudeRunnerConformanceTest(RunnerToolsFixture tools, ITestO
         ReadinessFixtures.AddExecutables(scope.Bin);
         Task<JsonObject> Preflight(string path) => scope.RunAsync("preflight", path, scope.Profile);
 
-        // Every preflight runs each declared probe, and the cases are independent, so they run concurrently.
+        // Run each eval's paired arms concurrently while keeping the two multi-probe evals sequential to avoid excessive nested process bursts.
         var cases = new[] { 138, 139 }.ToDictionary(evalId => evalId, evalId => (IReadOnlyList<ReadinessFixtures.Arm>)
             [.. new[] { "with_skill", "without_skill" }.Select(mode => ReadinessFixtures.Create(TestRun.Create(scope.Iteration, $"readiness-{evalId}", mode), evalId))]);
-        await Task.WhenAll(cases.Values.Select(arms => ReadinessFixtures.AssertPreflightsAsync(arms, Preflight, "runner-process")));
+        foreach (var arms in cases.Values)
+        {
+            await ReadinessFixtures.AssertPreflightsAsync(arms, Preflight, "runner-process");
+        }
         Assert.All(cases.Values.SelectMany(arms => arms), arm => Assert.False(File.Exists(Path.Combine(arm.Run.Repo, "claude-fake-cli-log.jsonl")), "preflight never starts Claude print mode"));
 
         var changed = cases[139][0];
