@@ -10,9 +10,9 @@ using Agentic.Tooling.Diagnostics;
 namespace Codebelt.Agentic.Cli.AgentSmith;
 
 /// <summary>The <c>repair-roslyn-multiproject-artifacts</c> capability of agent-smith.</summary>
-internal static class RepairRoslynArtifactsCommand
+internal static partial class RepairRoslynArtifactsCommand
 {
-    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+    private const int RegexTimeoutMilliseconds = 2000;
 
     public static int Run(string[] args)
     {
@@ -78,121 +78,9 @@ internal static class RepairRoslynArtifactsCommand
             var mode = apply ? "apply" : "check";
             reporter = ProgressWriter.Begin("repair-roslyn-multiproject-artifacts", $"mode={mode} files={sourceFiles.Count}", progressPath,
                 $"agent-smith:repair-roslyn:{mode}", options.HeartbeatInterval, options.Quiet, options.NoHeartbeat, stderr);
-            void Scanned(int completed, int unsafeCount) => reporter.Count("scanning", new ProgressCounts(sourceFiles.Count, completed, unsafeCount,
-                completed < sourceFiles.Count ? 1 : 0, sourceFiles.Count - completed), $"files: {completed}/{sourceFiles.Count} scanned, {unsafeCount} unsafe");
 
-            var artifactPattern = new Regex(
-                @"^<<<<<<< TODO: Unmerged change from project '(?<project>[^']+)', Before:\r?\n(?<before>.*?)^=======\r?\n(?<after>.*?)^>>>>>>> After(?:\r?\n|$)",
-                RegexOptions.Multiline | RegexOptions.Singleline | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
-            var markerRegex = new Regex(@"^<<<<<<< TODO: Unmerged change from project ", RegexOptions.Multiline | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
-            var endRegex = new Regex(@"^>>>>>>> After\r?$", RegexOptions.Multiline | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
-            var anyUnmergedRegex = new Regex(@"Unmerged change from project", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
-
-            var results = new JsonArray();
-            var pendingRepairs = new List<(string Path, string Text, bool HasBom, JsonObject Result)>();
-            var hasUnsafeArtifact = false;
-
-            for (var i = 0; i < sourceFiles.Count; i++)
-            {
-                stop.Token.ThrowIfCancellationRequested();
-                var file = sourceFiles[i];
-                var source = ReadUtf8File(file);
-                var matches = artifactPattern.Matches(source.Text);
-                var markerCount = markerRegex.Count(source.Text);
-                var endCount = endRegex.Count(source.Text);
-                var legacyCommentCount = anyUnmergedRegex.Count(source.Text) - markerCount;
-
-                if (markerCount == 0 && endCount == 0 && legacyCommentCount == 0)
-                {
-                    results.Add(new JsonObject
-                    {
-                        ["path"] = file,
-                        ["status"] = "clean",
-                        ["pattern"] = null,
-                        ["reason"] = "No Roslyn multi-project merge artifact found.",
-                    });
-                    Scanned(i + 1, hasUnsafeArtifact ? 1 : 0);
-                    continue;
-                }
-
-                string? reason = null;
-                if (matches.Count != 1 || markerCount != 1 || endCount != 1 || legacyCommentCount != 0)
-                {
-                    reason = "Expected exactly one complete current-format Roslyn artifact and no legacy comment artifacts.";
-                }
-
-                var match = matches.Count == 1 ? matches[0] : null;
-                var headerText = match is not null ? source.Text[..match.Index] : string.Empty;
-                var tailText = match is not null ? source.Text[(match.Index + match.Length)..] : string.Empty;
-                var beforeLines = match is not null ? GetNormalizedLines(match.Groups["before"].Value) : [];
-                var afterLines = match is not null ? GetNormalizedLines(match.Groups["after"].Value) : [];
-                var tailLines = match is not null ? GetNormalizedLines(tailText) : [];
-
-                var beforeNamespace = beforeLines.Length > 0 ? Regex.Match(beforeLines[0], @"^namespace\s+(?<name>[^;{]+)\s*$", RegexOptions.None, TimeSpan.FromSeconds(2)) : Match.Empty;
-                var afterNamespace = afterLines.Length > 0 ? Regex.Match(afterLines[0], @"^namespace\s+(?<name>[^;{]+)\s*;\s*$", RegexOptions.None, TimeSpan.FromSeconds(2)) : Match.Empty;
-                var tailNamespace = tailLines.Length > 0 ? Regex.Match(tailLines[0], @"^namespace\s+(?<name>[^;{]+)\s*;\s*$", RegexOptions.None, TimeSpan.FromSeconds(2)) : Match.Empty;
-
-                if (reason is null && (!beforeNamespace.Success || !afterNamespace.Success || !tailNamespace.Success))
-                {
-                    reason = "No supported repair pattern matched this Roslyn multi-project artifact.";
-                }
-                if (reason is null && (
-                    !string.Equals(beforeNamespace.Groups["name"].Value.Trim(), afterNamespace.Groups["name"].Value.Trim(), StringComparison.Ordinal) ||
-                    !string.Equals(afterNamespace.Groups["name"].Value.Trim(), tailNamespace.Groups["name"].Value.Trim(), StringComparison.Ordinal)))
-                {
-                    reason = "The before, partial-after, and complete-after namespace names differ.";
-                }
-                if (reason is null && !TestLinePrefix(afterLines, tailLines))
-                {
-                    reason = "The partial After branch is not an exact line-for-line prefix of the retained complete After document.";
-                }
-
-                if (reason is not null)
-                {
-                    hasUnsafeArtifact = true;
-                    results.Add(new JsonObject
-                    {
-                        ["path"] = file,
-                        ["status"] = "unsafe",
-                        ["pattern"] = "unrecognized",
-                        ["reason"] = reason,
-                    });
-                    Scanned(i + 1, 1);
-                    continue;
-                }
-
-                var tailLineEndingMatch = Regex.Match(tailText, @"\r\n|\n|\r", RegexOptions.None, TimeSpan.FromSeconds(2));
-                var lineEnding = tailLineEndingMatch.Success ? tailLineEndingMatch.Value : Environment.NewLine;
-                var header = Regex.Replace(headerText.TrimEnd('\r', '\n'), @"\r\n|\n|\r", lineEnding);
-                var tail = Regex.Replace(tailText.TrimStart('\r', '\n'), @"\r\n|\n|\r", lineEnding);
-                var repairedText = string.IsNullOrEmpty(header) ? tail : header + lineEnding + lineEnding + tail;
-
-                var result = new JsonObject
-                {
-                    ["path"] = file,
-                    ["status"] = "recoverable",
-                    ["pattern"] = "whole-document-namespace-conversion",
-                    ["project"] = match!.Groups["project"].Value,
-                    ["namespace"] = afterNamespace.Groups["name"].Value.Trim(),
-                    ["beforeLines"] = beforeLines.Length,
-                    ["partialAfterLines"] = afterLines.Length,
-                    ["retainedAfterLines"] = tailLines.Length,
-                    ["reason"] = "The partial After branch is an exact prefix of the retained complete namespace-conversion document.",
-                };
-                results.Add(result);
-                pendingRepairs.Add((file, repairedText, source.HasBom, result));
-                Scanned(i + 1, hasUnsafeArtifact ? 1 : 0);
-            }
-
-            if (apply && !hasUnsafeArtifact)
-            {
-                foreach (var repair in pendingRepairs)
-                {
-                    stop.Token.ThrowIfCancellationRequested();
-                    WriteUtf8File(repair.Path, repair.Text, repair.HasBom);
-                    repair.Result["status"] = "repaired";
-                }
-            }
+            var (results, pendingRepairs, hasUnsafeArtifact) = ScanFiles(sourceFiles, reporter, stop.Token);
+            if (apply && !hasUnsafeArtifact) ApplyRepairs(pendingRepairs, stop.Token);
 
             stdout.WriteLine(results.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
             if (hasUnsafeArtifact)
@@ -226,104 +114,247 @@ internal static class RepairRoslynArtifactsCommand
             Console.CancelKeyPress -= cancel;
             reporter?.Dispose();
         }
+    }
 
-        static string[] GetNormalizedLines(string text)
+    private static (JsonArray Results, List<PendingRepair> Repairs, bool HasUnsafeArtifact) ScanFiles(
+        List<string> files, ProgressWriter reporter, CancellationToken cancellationToken)
+    {
+        var results = new JsonArray();
+        var repairs = new List<PendingRepair>();
+        var unsafeCount = 0;
+        for (var completed = 1; completed <= files.Count; completed++)
         {
-            var lines = Regex.Split(text, @"\r\n|\n|\r", RegexOptions.None, TimeSpan.FromSeconds(2)).ToList();
-            while (lines.Count > 0 && string.IsNullOrWhiteSpace(lines[0])) lines.RemoveAt(0);
-            while (lines.Count > 0 && string.IsNullOrWhiteSpace(lines[^1])) lines.RemoveAt(lines.Count - 1);
-            return [.. lines];
+            cancellationToken.ThrowIfCancellationRequested();
+            var scan = ScanFile(files[completed - 1]);
+            results.Add(scan.Result);
+            if (scan.Repair is not null) repairs.Add(scan.Repair);
+            if (scan.IsUnsafe) unsafeCount = 1;
+            reporter.Count("scanning", new ProgressCounts(files.Count, completed, unsafeCount, completed < files.Count ? 1 : 0, files.Count - completed),
+                $"files: {completed}/{files.Count} scanned, {unsafeCount} unsafe");
         }
 
-        static bool TestLinePrefix(string[] candidate, string[] complete)
+        return (results, repairs, unsafeCount > 0);
+    }
+
+    private static FileScan ScanFile(string file)
+    {
+        var (hasBom, text) = ReadUtf8File(file);
+        var markerCount = MarkerStart().Count(text);
+        var endCount = MarkerEnd().Count(text);
+        var legacyCommentCount = AnyUnmergedChange().Count(text) - markerCount;
+        if (markerCount == 0 && endCount == 0 && legacyCommentCount == 0)
         {
-            if (candidate.Length == 0 || candidate.Length > complete.Length) return false;
-            for (var i = 0; i < candidate.Length; i++)
-            {
-                if (!string.Equals(candidate[i], complete[i], StringComparison.Ordinal)) return false;
-            }
-            return true;
+            return new FileScan(CreateResult(file, "clean", null, "No Roslyn multi-project merge artifact found."));
         }
 
-        static (byte[] Bytes, bool HasBom, string Text) ReadUtf8File(string literalPath)
+        var matches = Artifact().Matches(text);
+        if (matches.Count != 1 || markerCount != 1 || endCount != 1 || legacyCommentCount != 0)
         {
-            var bytes = File.ReadAllBytes(literalPath);
-            var hasBom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
-            var offset = hasBom ? 3 : 0;
-            var encoding = new UTF8Encoding(false, true);
-            try
-            {
-                var text = encoding.GetString(bytes, offset, bytes.Length - offset);
-                return (bytes, hasBom, text);
-            }
-            catch (DecoderFallbackException)
-            {
-                throw new InvalidDataException($"File is not valid UTF-8: {literalPath}");
-            }
+            return UnsafeScan(file, "Expected exactly one complete current-format Roslyn artifact and no legacy comment artifacts.");
         }
 
-        static void WriteUtf8File(string literalPath, string text, bool hasBom)
+        var match = matches[0];
+        var headerText = text[..match.Index];
+        var tailText = text[(match.Index + match.Length)..];
+        var beforeLines = GetNormalizedLines(match.Groups["before"].Value);
+        var afterLines = GetNormalizedLines(match.Groups["after"].Value);
+        var tailLines = GetNormalizedLines(tailText);
+
+        var beforeNamespace = GetNamespace(BlockNamespace(), beforeLines);
+        var afterNamespace = GetNamespace(FileScopedNamespace(), afterLines);
+        var tailNamespace = GetNamespace(FileScopedNamespace(), tailLines);
+        if (beforeNamespace is null || afterNamespace is null || tailNamespace is null)
         {
-            var encoding = new UTF8Encoding(false);
-            var contentBytes = encoding.GetBytes(text);
-            byte[] output;
-            if (!hasBom)
-            {
-                output = contentBytes;
-            }
-            else
-            {
-                output = new byte[3 + contentBytes.Length];
-                output[0] = 0xEF;
-                output[1] = 0xBB;
-                output[2] = 0xBF;
-                Array.Copy(contentBytes, 0, output, 3, contentBytes.Length);
-            }
-            var directory = Path.GetDirectoryName(literalPath)!;
-            var tempPath = Path.Combine(directory, $".{Path.GetFileName(literalPath)}.{Guid.NewGuid():N}.tmp");
-            try
-            {
-                File.WriteAllBytes(tempPath, output);
-                File.Move(tempPath, literalPath, overwrite: true);
-            }
-            catch
-            {
-                try { if (File.Exists(tempPath)) File.Delete(tempPath); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    System.Diagnostics.Debug.WriteLine(ex.Message);
-                }
-                throw;
-            }
+            return UnsafeScan(file, "No supported repair pattern matched this Roslyn multi-project artifact.");
         }
 
-        static List<string> GetSourceFiles(List<string> inputPaths)
+        if (beforeNamespace != afterNamespace || afterNamespace != tailNamespace)
         {
-            var files = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var inputPath in inputPaths)
-            {
-                var full = Path.GetFullPath(inputPath);
-                if (File.Exists(full))
-                {
-                    if (string.Equals(Path.GetExtension(full), ".cs", StringComparison.OrdinalIgnoreCase))
-                    {
-                        files.Add(full);
-                    }
-                    continue;
-                }
-                if (!Directory.Exists(full))
-                {
-                    throw new FileNotFoundException($"Path not found: {inputPath}", inputPath);
-                }
-                foreach (var file in Directory.EnumerateFiles(full, "*.cs", SearchOption.AllDirectories))
-                {
-                    if (!Regex.IsMatch(file, @"[\\/](?:bin|obj)[\\/]", RegexOptions.None, RegexTimeout))
-                    {
-                        files.Add(Path.GetFullPath(file));
-                    }
-                }
-            }
-            return [.. files];
+            return UnsafeScan(file, "The before, partial-after, and complete-after namespace names differ.");
+        }
+
+        if (!IsLinePrefix(afterLines, tailLines))
+        {
+            return UnsafeScan(file, "The partial After branch is not an exact line-for-line prefix of the retained complete After document.");
+        }
+
+        var result = new JsonObject
+        {
+            ["path"] = file,
+            ["status"] = "recoverable",
+            ["pattern"] = "whole-document-namespace-conversion",
+            ["project"] = match.Groups["project"].Value,
+            ["namespace"] = afterNamespace,
+            ["beforeLines"] = beforeLines.Length,
+            ["partialAfterLines"] = afterLines.Length,
+            ["retainedAfterLines"] = tailLines.Length,
+            ["reason"] = "The partial After branch is an exact prefix of the retained complete namespace-conversion document.",
+        };
+        return new FileScan(result, Repair: new PendingRepair(file, BuildRepairedText(headerText, tailText), hasBom, result));
+    }
+
+    private static FileScan UnsafeScan(string file, string reason) => new(CreateResult(file, "unsafe", "unrecognized", reason), IsUnsafe: true);
+
+    private static JsonObject CreateResult(string file, string status, string? pattern, string reason) => new()
+    {
+        ["path"] = file,
+        ["status"] = status,
+        ["pattern"] = pattern,
+        ["reason"] = reason,
+    };
+
+    private static string? GetNamespace(Regex declaration, string[] lines)
+    {
+        if (lines.Length == 0) return null;
+        var match = declaration.Match(lines[0]);
+        return match.Success ? match.Groups["name"].Value.Trim() : null;
+    }
+
+    // The repaired document keeps the line ending of the retained After document.
+    private static string BuildRepairedText(string headerText, string tailText)
+    {
+        var tailLineEnding = LineEnding().Match(tailText);
+        var lineEnding = tailLineEnding.Success ? tailLineEnding.Value : Environment.NewLine;
+        var header = LineEnding().Replace(headerText.TrimEnd('\r', '\n'), lineEnding);
+        var tail = LineEnding().Replace(tailText.TrimStart('\r', '\n'), lineEnding);
+        return string.IsNullOrEmpty(header) ? tail : header + lineEnding + lineEnding + tail;
+    }
+
+    private static void ApplyRepairs(List<PendingRepair> repairs, CancellationToken cancellationToken)
+    {
+        foreach (var repair in repairs)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            WriteUtf8File(repair.Path, repair.Text, repair.HasBom);
+            repair.Result["status"] = "repaired";
         }
     }
+
+    private static string[] GetNormalizedLines(string text)
+    {
+        var lines = LineEnding().Split(text).ToList();
+        while (lines.Count > 0 && string.IsNullOrWhiteSpace(lines[0])) lines.RemoveAt(0);
+        while (lines.Count > 0 && string.IsNullOrWhiteSpace(lines[^1])) lines.RemoveAt(lines.Count - 1);
+        return [.. lines];
+    }
+
+    private static bool IsLinePrefix(string[] candidate, string[] complete)
+    {
+        if (candidate.Length == 0 || candidate.Length > complete.Length) return false;
+        for (var i = 0; i < candidate.Length; i++)
+        {
+            if (!string.Equals(candidate[i], complete[i], StringComparison.Ordinal)) return false;
+        }
+        return true;
+    }
+
+    private static (bool HasBom, string Text) ReadUtf8File(string literalPath)
+    {
+        var bytes = File.ReadAllBytes(literalPath);
+        var hasBom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+        var offset = hasBom ? 3 : 0;
+        var encoding = new UTF8Encoding(false, true);
+        try
+        {
+            var text = encoding.GetString(bytes, offset, bytes.Length - offset);
+            return (hasBom, text);
+        }
+        catch (DecoderFallbackException)
+        {
+            throw new InvalidDataException($"File is not valid UTF-8: {literalPath}");
+        }
+    }
+
+    private static void WriteUtf8File(string literalPath, string text, bool hasBom)
+    {
+        var encoding = new UTF8Encoding(false);
+        var contentBytes = encoding.GetBytes(text);
+        byte[] output;
+        if (!hasBom)
+        {
+            output = contentBytes;
+        }
+        else
+        {
+            output = new byte[3 + contentBytes.Length];
+            output[0] = 0xEF;
+            output[1] = 0xBB;
+            output[2] = 0xBF;
+            Array.Copy(contentBytes, 0, output, 3, contentBytes.Length);
+        }
+        var directory = Path.GetDirectoryName(literalPath)!;
+        var tempPath = Path.Combine(directory, $".{Path.GetFileName(literalPath)}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            File.WriteAllBytes(tempPath, output);
+            File.Move(tempPath, literalPath, overwrite: true);
+        }
+        catch
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                System.Diagnostics.Debug.WriteLine(ex.Message);
+            }
+            throw;
+        }
+    }
+
+    private static List<string> GetSourceFiles(List<string> inputPaths)
+    {
+        var files = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var inputPath in inputPaths)
+        {
+            files.UnionWith(FindSourceFiles(inputPath));
+        }
+
+        return [.. files];
+    }
+
+    private static IEnumerable<string> FindSourceFiles(string inputPath)
+    {
+        var full = Path.GetFullPath(inputPath);
+        if (File.Exists(full))
+        {
+            return string.Equals(Path.GetExtension(full), ".cs", StringComparison.OrdinalIgnoreCase) ? [full] : [];
+        }
+
+        if (!Directory.Exists(full))
+        {
+            throw new FileNotFoundException($"Path not found: {inputPath}", inputPath);
+        }
+
+        return Directory.EnumerateFiles(full, "*.cs", SearchOption.AllDirectories)
+            .Where(file => !BuildOutputDirectory().IsMatch(file))
+            .Select(Path.GetFullPath);
+    }
+
+    [GeneratedRegex(@"^<<<<<<< TODO: Unmerged change from project '(?<project>[^']+)', Before:\r?\n(?<before>.*?)^=======\r?\n(?<after>.*?)^>>>>>>> After(?:\r?\n|$)",
+        RegexOptions.Multiline | RegexOptions.Singleline | RegexOptions.CultureInvariant, RegexTimeoutMilliseconds)]
+    private static partial Regex Artifact();
+
+    [GeneratedRegex(@"^<<<<<<< TODO: Unmerged change from project ", RegexOptions.Multiline | RegexOptions.CultureInvariant, RegexTimeoutMilliseconds)]
+    private static partial Regex MarkerStart();
+
+    [GeneratedRegex(@"^>>>>>>> After\r?$", RegexOptions.Multiline | RegexOptions.CultureInvariant, RegexTimeoutMilliseconds)]
+    private static partial Regex MarkerEnd();
+
+    [GeneratedRegex(@"Unmerged change from project", RegexOptions.CultureInvariant, RegexTimeoutMilliseconds)]
+    private static partial Regex AnyUnmergedChange();
+
+    [GeneratedRegex(@"^namespace\s+(?<name>[^;{]+)\s*$", RegexOptions.None, RegexTimeoutMilliseconds)]
+    private static partial Regex BlockNamespace();
+
+    [GeneratedRegex(@"^namespace\s+(?<name>[^;{]+)\s*;\s*$", RegexOptions.None, RegexTimeoutMilliseconds)]
+    private static partial Regex FileScopedNamespace();
+
+    [GeneratedRegex(@"\r\n|\n|\r", RegexOptions.None, RegexTimeoutMilliseconds)]
+    private static partial Regex LineEnding();
+
+    [GeneratedRegex(@"[\\/](?:bin|obj)[\\/]", RegexOptions.None, RegexTimeoutMilliseconds)]
+    private static partial Regex BuildOutputDirectory();
+
+    private sealed record PendingRepair(string Path, string Text, bool HasBom, JsonObject Result);
+
+    private sealed record FileScan(JsonObject Result, bool IsUnsafe = false, PendingRepair? Repair = null);
 }
