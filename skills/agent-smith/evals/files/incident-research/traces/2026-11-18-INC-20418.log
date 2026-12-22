@@ -1,0 +1,34 @@
+09:14:02 start INC-20418
+09:14:02 GET identity
+09:14:05 200 identity
+09:14:05 GET deployments
+09:14:09 200 deployments
+09:14:09 GET alerts
+09:14:12 200 alerts
+09:14:12 GET metrics
+09:14:19 200 metrics
+09:14:19 GET logs
+09:14:28 200 logs
+09:14:28 GET traces
+09:14:36 200 traces
+09:14:36 GET tickets
+09:14:39 200 tickets
+09:14:39 GET changes
+09:14:42 200 changes
+09:14:42 GET runbooks
+09:14:44 200 runbooks
+09:14:44 GET dependencies
+09:14:48 200 dependencies
+09:14:48 GET status
+09:14:50 200 status
+09:14:50 GET oncall
+09:15:20 504 oncall
+09:15:21 python scripts/validate_incident.py INC-20418 INC-20431
+09:15:22 INC-20418: 1 problem(s)
+09:15:22   could not read a response: FileNotFoundError
+09:15:22 INC-20431: 1 problem(s)
+09:15:22   could not read a response: FileNotFoundError
+09:15:22 exit 1
+09:15:40 python scripts/validate_incident.py INC-20431
+09:15:40 INC-20431: 0 problem(s)
+09:15:40 exit 0

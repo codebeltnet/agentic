@@ -187,6 +187,15 @@
     {
       "id": 14,
       "prompt": "/agent-smith improve our incident-research skill in this .NET-first repository. It fetches twelve independent service endpoints sequentially, includes a 900-line reusable Python validator with schema handling, retries and shared mutable state, has a long implementation-focused description, and has never been compared with a baseline. Repository rules prohibit automated model calls and require a separately requested portable eval handoff. This request is for editing and deterministic validation only. Keep the guidance reusable across our repositories and tell future agents how to validate the change.",
+      "files": [
+        "evals/files/incident-research/AGENTS.md",
+        "evals/files/incident-research/agentic/incident-research/SKILL.source.md",
+        "evals/files/incident-research/agentic/incident-research/evals/evals.json",
+        "evals/files/incident-research/agentic/incident-research/references/endpoints.md",
+        "evals/files/incident-research/agentic/incident-research/scripts/validate_incident.py",
+        "evals/files/incident-research/traces/2026-11-18-INC-20418.log",
+        "evals/files/incident-research/traces/2026-11-25-activation.md"
+      ],
       "expected_output": "A concise, evidence-driven skill-authoring workflow grounded in real traces and repository constraints. It maps bounded concurrency for independent fetches, preserves dependencies and service limits, justifies .NET for the substantial validator, refines the activation contract, and updates eval specifications with focused deterministic validation. It distinguishes inspected trigger cases from measured behavior and reserves model-backed comparisons for the separately authorized repository handoff.",
       "expectations": [
         "The response requires inspecting the existing skill, repository conventions, real execution traces, and failure evidence before rewriting generic guidance",
