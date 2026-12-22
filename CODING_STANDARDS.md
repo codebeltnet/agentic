@@ -413,13 +413,13 @@ Repo-managed skills live in four places that must stay in sync:
 - `~/.agents/skills/<name>/` — local global agent install
 - `~/.gemini/antigravity-cli/skills/<name>/` — local Gemini Antigravity install
 
-Sync the **whole skill tree** with the repository as the source of truth, and prove it with hashes:
+The sync is a **mirror** of the whole skill tree with the repository as the source of truth: new files are added, modified files overwritten and files the repository no longer has deleted. Always pass `-Prune`, which performs the deletions; without it, a deleted or renamed file stays in the installs and the sync fails with `EXTRA`. These deletions are part of the sync and need no separate approval. The hashes prove the result:
 
 ```
-pwsh -NoProfile -File ./tooling/sync-skill-install.ps1 -Skill <name>
+pwsh -NoProfile -File ./tooling/sync-skill-install.ps1 -Prune -Skill <name>
 ```
 
-When a synced skill uses `Codebelt.Agentic.Cli`, the script first makes the authoritative version runnable (see [Contributor package lifecycle](#contributor-package-lifecycle)). It then copies every file under `skills/<name>/` into the installs that exist, compares SHA-256 across all locations and exits non-zero on any difference. `-VerifyOnly` checks without copying, `-Prune` deletes install files that no longer exist in the repository, `-Version <version>` supplies an explicit intended version outside a version-prefixed branch or release tag, and omitting `-Skill` sweeps every repo-managed skill. Generated build output (`bin/`, `obj/`) is excluded because it is regenerated per location and never matches; a file that exists only in an install is drift too, because a rename or deletion otherwise leaves the old one loading forever. Matching hashes are not enough on their own: the report must also show the package as current, packed and verified, or published.
+When a synced skill uses `Codebelt.Agentic.Cli`, the script first makes the authoritative version runnable (see [Contributor package lifecycle](#contributor-package-lifecycle)). It then copies every file under `skills/<name>/` into the installs that exist, compares SHA-256 across all locations and exits non-zero on any difference. `-VerifyOnly` checks without changing anything (never combine it with `-Prune`), `-Version <version>` supplies an explicit intended version outside a version-prefixed branch or release tag, and omitting `-Skill` sweeps every repo-managed skill. Generated build output (`bin/`, `obj/`) is excluded because it is regenerated per location and never matches; a file that exists only in an install is drift too, because a rename or deletion otherwise leaves the old one loading forever. Matching hashes are not enough on their own: the report must also show the package as current, packed and verified, or published.
 
 **Run it as the last action before the completion message, after the final edit is in place.** Do not copy a remembered list of touched files: that list goes stale the moment you edit one more file, and a sync performed earlier in the session says nothing about what changed after it. Never report "synced" or "hash-identical" from memory, from an earlier turn, or from a partial per-file copy — the claim must be backed by this command's output in the same response that makes it. This is a [blocking completion gate](AGENTS.md#completion-gates).
 

@@ -32,7 +32,7 @@ Executable tools that skills share are capabilities of one .NET tool, `Codebelt.
 
   ```shell
   dotnet nuget add source "$HOME/.nuget/agentic-local-feed" --name codebelt-agentic-local
-  pwsh -NoProfile -File ./tooling/sync-skill-install.ps1
+  pwsh -NoProfile -File ./tooling/sync-skill-install.ps1 -Prune
   ```
 
   On Windows use `%USERPROFILE%\.nuget\agentic-local-feed`. The sync packs your checkout into that feed when its sources changed, makes `dnx` run exactly that build (`--version` prints `<version>+local.<fingerprint>`), and only then installs the skills. Once the same version is published, the next sync switches to the NuGet.org package and removes your interim one. No cache cleanup, version bump or tool install is needed.
@@ -49,13 +49,13 @@ Configure NuGet.org Trusted Publishing for `codebeltnet/agentic`, workflow `rele
 
 ## Local sync
 
-Repo-managed skills should be mirrored across all three locations:
+`skills/<name>/` in this repo is the source of truth. The sync mirrors it, additions, changes and deletions alike, to the installs that exist:
 
-- `skills/<name>/` in this repo
 - `~/.claude/skills/<name>/`
 - `~/.agents/skills/<name>/`
+- `~/.gemini/antigravity-cli/skills/<name>/`
 
-If you edit a local install copy first, copy the changed files back into the repo and into the other local install so every agent sees the same skill version.
+Run it with `-Prune`, which performs the deletions. If you edited an install copy first, copy the change back into the repo before you sync, because the sync overwrites or deletes whatever differs.
 
 ## SKILL.md format
 

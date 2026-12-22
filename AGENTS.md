@@ -97,7 +97,7 @@ Record a before and an after for every optimization, captured before the first e
 
 ## Local Install Sync
 
-Repo-managed skills live in `skills/<name>/`, the source of truth, and in `~/.claude/skills/<name>/`, `~/.agents/skills/<name>/` and `~/.gemini/antigravity-cli/skills/<name>/`. As the last action before a completion message, after the final edit, run `pwsh -NoProfile -File ./tooling/sync-skill-install.ps1 -Skill <name>` and report its output in that response. Never claim a sync from memory, an earlier turn or a partial copy. Mirror a change made in an install back into `skills/<name>/` first. A rename updates all four locations, and the folder name matches the `name:` frontmatter. See [Install sync](CODING_STANDARDS.md#install-sync).
+Repo-managed skills live in `skills/<name>/`, the source of truth, and in `~/.claude/skills/<name>/`, `~/.agents/skills/<name>/` and `~/.gemini/antigravity-cli/skills/<name>/`. As the last action before a completion message, after the final edit, run `pwsh -NoProfile -File ./tooling/sync-skill-install.ps1 -Prune -Skill <name>` and report its output in that response. The sync is a mirror: it adds, updates and deletes until each install equals `skills/<name>/`, so always pass `-Prune`; deleting install files that the repository no longer has needs no separate approval. Never claim a sync from memory, an earlier turn or a partial copy. Mirror a change made in an install back into `skills/<name>/` first. A rename updates all four locations, and the folder name matches the `name:` frontmatter. See [Install sync](CODING_STANDARDS.md#install-sync).
 
 ## README Sync
 
