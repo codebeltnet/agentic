@@ -706,6 +706,85 @@ public sealed class GitRemoteReleaseTest(ITestOutputHelper output) : Test(output
         Assert.Equal("""{"mine":true}""", File.ReadAllText(foreign));
     }
 
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task Cli_ShouldReadEveryAuthorPageAndFailClosedOnIncompleteAnswers()
+    {
+        static JsonNode Page(string name, string login, bool more)
+        {
+            var page = Authors((name, login))[0]!.DeepClone();
+            var authors = page["data"]!["repository"]!["object"]!["authors"]!;
+            authors["totalCount"] = 2;
+            authors["pageInfo"] = new JsonObject { ["hasNextPage"] = more, ["endCursor"] = "next" };
+            return page;
+        }
+
+        static ReleaseScenario Prepared(JsonNode pages)
+        {
+            var s = new ReleaseScenario();
+            s.Routes["/pulls/22/commits?per_page=100"]![0]![0]!["commit"]!["message"] = "Service update\n\nCo-authored-by: App <app@example.com>";
+            s.Routes["graphql:a"] = pages;
+            s.Routes["users/author-bot"] = J("""[{"login":"author-bot","type":"User"}]""");
+            s.Routes["users/app%5Bbot%5D"] = J("""[{"login":"app[bot]","type":"Bot"}]""");
+            return s;
+        }
+
+        using var temp = new TempDirectory();
+        var run = await RunCollectCliAsync(temp.File("pages"), Prepared(new JsonArray(Page("Author", "author-bot", true), Page("Co Author", "app[bot]", false))), "v1", "v2");
+        AssertComplete(run.Evidence!);
+        Assert.Equal(["User", "Bot"], run.Evidence!["pull_requests"]![0]!["commits"]![0]!["github_authors"]!.AsArray().Select(actor => actor!["user"]!["type"]!.GetValue<string>()));
+        Assert.DoesNotContain("mutation", string.Join(' ', Assert.Single(AuthorQueries(run))), StringComparison.Ordinal);
+        Assert.Equal(2, AccountLookups(run));
+
+        (string Name, JsonNode Pages)[] incomplete =
+        [
+            ("missing-final-page", new JsonArray(Page("Author", "author-bot", true))),
+            ("error-reply", J("""[{"errors":[{"message":"denied"}]}]""")),
+            ("no-pages", new JsonArray()),
+        ];
+        foreach (var (name, pages) in incomplete)
+        {
+            var failed = await RunCollectCliAsync(temp.File(name), Prepared(pages), "v1", "v2");
+            Assert.False(Complete(failed.Evidence!), name);
+            Assert.Contains("co-author identities", string.Join(';', Issues(failed.Evidence!)), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task Cli_ShouldBatchAuthorQueriesAndLookEachAccountUpOnce()
+    {
+        var s = new ReleaseScenario();
+        var commits = Enumerable.Range(1, 60).Select(index => UserCommit($"c{index}", "human", "Fix\n\nCo-authored-by: Helper <helper@example.com>", id: 1)).ToArray();
+        s.CurrentCommits(commits);
+        s.PriorRoutes([UserCommit("base-1", "human", id: 1), UserCommit("base", "helper", id: 2)]);
+        foreach (var commit in commits)
+        {
+            var page = Authors(("Human", "human"), ("Helper", "helper"));
+            var nodes = page[0]!["data"]!["repository"]!["object"]!["authors"]!["nodes"]!;
+            nodes[0]!["user"]!["databaseId"] = 1;
+            nodes[1]!["user"]!["databaseId"] = 2;
+            s.Routes["graphql:" + commit["sha"]] = page;
+        }
+
+        s.Routes["users/helper"] = J("""[{"login":"helper","id":2,"type":"User"}]""");
+        using var temp = new TempDirectory();
+        var run = await RunCollectCliAsync(temp.File("batched"), s, "v1", "v2");
+        AssertComplete(run.Evidence!);
+        Assert.Contains("by @service[bot], @human and @helper in", Assert.Single(Sources(run.Evidence!)), StringComparison.Ordinal);
+        Assert.Equal(2, AuthorQueries(run).Count);
+        Assert.Equal(1, AccountLookups(run));
+
+        // One failed batch leaves the whole read incomplete instead of dropping its co-authors.
+        s.Routes["graphql:c60"] = Fail("HTTP 403 batch");
+        var failed = await RunCollectCliAsync(temp.File("failed"), s, "v1", "v2");
+        Assert.False(Complete(failed.Evidence!));
+        Assert.Contains(Issues(failed.Evidence!), issue => issue.Contains("60 commits from c1 co-author identities", StringComparison.Ordinal) && issue.Contains("HTTP 403 batch", StringComparison.Ordinal));
+    }
+
+    private static List<string[]> AuthorQueries(CliRun run) => [.. run.Calls.Where(call => call.Any(argument => argument.Contains("authors(first:", StringComparison.Ordinal)))];
+    private static int AccountLookups(CliRun run) => run.Calls.Count(call => call is ["api", "--method", "GET", ..] && call[^1].StartsWith("users/", StringComparison.Ordinal));
+
     private static async Task<JsonObject> CollectInProcessAsync(ReleaseScenario scenario, string? previous, string current, JsonNode? notes = null) =>
         (await CollectWithTraceAsync(scenario, previous, current, notes)).Evidence;
 

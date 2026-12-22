@@ -7,7 +7,6 @@ namespace Agentic.Tooling.Tests.Skills;
 /// What dotnet-nuget-update accepts and reads, tested in-process: only a literal version is written into a project
 /// file, an import never leads outside the repository, and apply manages versions the way each central file decides.
 /// </summary>
-[Trait("Category", "Integration")]
 public sealed class NuGetUpdateBoundaryTest(ITestOutputHelper output) : Test(output)
 {
     [Theory]
