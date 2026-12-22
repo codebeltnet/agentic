@@ -120,6 +120,6 @@ dotnet run --project test/Agentic.Tooling.Tests -c Release -- --filter-not-trait
 
 Pull requests run every suite. Each run keeps the test reports (TRX and JUnit) as downloadable `TestExecution-*` artifacts.
 
-SonarCloud checks code quality. Codecov tracks coverage from the same tooling and DocFX test runs. Both report on trusted pull requests and on `main` after publication.
+SonarCloud checks code quality. Codecov tracks coverage from the same test runs on Linux and Windows. Both report on trusted pull requests and on `main` after publication.
 
 [Agent instructions](AGENTS.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
