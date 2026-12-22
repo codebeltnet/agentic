@@ -29,30 +29,30 @@ internal sealed class ProtectCommands(ProtectGitHubClient client, Action<string>
         }.ToJsonString(ProtectRules.Compact);
     }
 
+    /// <summary>Reads the supplied snapshot, or discovers a fresh one, and resolves the workspace that holds the run's artifacts.</summary>
+    private async Task<(JsonObject Snapshot, string SnapshotPath, string WorkspaceDirectory)> LoadOrDiscoverSnapshotAsync(
+        string? repository, string? snapshotFile, string? outputDirectory, string? repoRoot)
+    {
+        if (string.IsNullOrWhiteSpace(snapshotFile))
+        {
+            var (discovered, directory) = await new ProtectDiscovery(client, step).DiscoverAsync(repository, outputDirectory, writeArtifacts: true);
+            return (discovered, Path.Combine(directory!, "snapshot.json"), directory!);
+        }
+
+        var snapshotPath = await client.EnsureScratchPathAsync(snapshotFile, repoRoot);
+        if (!File.Exists(snapshotPath)) throw new InvalidOperationException($"Snapshot file '{snapshotPath}' does not exist.");
+        var snapshot = ReadObject(snapshotPath);
+        var workspaceDir = string.IsNullOrWhiteSpace(outputDirectory)
+            ? Path.GetDirectoryName(snapshotPath)!
+            : await client.EnsureScratchPathAsync(outputDirectory, repoRoot);
+        Directory.CreateDirectory(workspaceDir);
+        return (snapshot, snapshotPath, workspaceDir);
+    }
+
     public async Task<string> AssessAsync(string? repository, string? snapshotFile, string? policyFile, string? outputDirectory, bool allowWeaken)
     {
         var repoRoot = await client.TryGetRepositoryRootAsync();
-        JsonObject snapshot;
-        string snapshotPath;
-        string workspaceDir;
-
-        if (!string.IsNullOrWhiteSpace(snapshotFile))
-        {
-            snapshotPath = await client.EnsureScratchPathAsync(snapshotFile, repoRoot);
-            if (!File.Exists(snapshotPath)) throw new InvalidOperationException($"Snapshot file '{snapshotPath}' does not exist.");
-            snapshot = ReadObject(snapshotPath);
-            workspaceDir = string.IsNullOrWhiteSpace(outputDirectory)
-                ? Path.GetDirectoryName(snapshotPath)!
-                : await client.EnsureScratchPathAsync(outputDirectory, repoRoot);
-            Directory.CreateDirectory(workspaceDir);
-        }
-        else
-        {
-            var (discovered, dir) = await new ProtectDiscovery(client, step).DiscoverAsync(repository, outputDirectory, writeArtifacts: true);
-            snapshot = discovered;
-            workspaceDir = dir!;
-            snapshotPath = Path.Combine(workspaceDir, "snapshot.json");
-        }
+        var (snapshot, snapshotPath, workspaceDir) = await LoadOrDiscoverSnapshotAsync(repository, snapshotFile, outputDirectory, repoRoot);
 
         step("evaluating protection policy and drift");
         JsonObject policy;
@@ -93,31 +93,11 @@ internal sealed class ProtectCommands(ProtectGitHubClient client, Action<string>
     public async Task<string> PlanAsync(string? repository, string? snapshotFile, string? policyFile, string? assessmentFile, string? outputDirectory, bool allowWeaken)
     {
         var repoRoot = await client.TryGetRepositoryRootAsync();
-        string workspaceDir;
-        string snapshotPath;
+        var (snapshot, snapshotPath, workspaceDir) = await LoadOrDiscoverSnapshotAsync(repository, snapshotFile, outputDirectory, repoRoot);
         string policyPath;
         string assessmentPath;
-        JsonObject snapshot;
         JsonObject policy;
         JsonObject assessment;
-
-        if (!string.IsNullOrWhiteSpace(snapshotFile))
-        {
-            snapshotPath = await client.EnsureScratchPathAsync(snapshotFile, repoRoot);
-            if (!File.Exists(snapshotPath)) throw new InvalidOperationException($"Snapshot file '{snapshotPath}' does not exist.");
-            snapshot = ReadObject(snapshotPath);
-            workspaceDir = string.IsNullOrWhiteSpace(outputDirectory)
-                ? Path.GetDirectoryName(snapshotPath)!
-                : await client.EnsureScratchPathAsync(outputDirectory, repoRoot);
-            Directory.CreateDirectory(workspaceDir);
-        }
-        else
-        {
-            var (discovered, dir) = await new ProtectDiscovery(client, step).DiscoverAsync(repository, outputDirectory, writeArtifacts: true);
-            snapshot = discovered;
-            workspaceDir = dir!;
-            snapshotPath = Path.Combine(workspaceDir, "snapshot.json");
-        }
 
         var planPath = Path.Combine(workspaceDir, "plan.json");
         var previewPath = Path.Combine(workspaceDir, "preview.md");
