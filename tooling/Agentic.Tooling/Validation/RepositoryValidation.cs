@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Xml;
 using Agentic.Tooling.Diagnostics;
 using Agentic.Tooling.Execution;
 
@@ -218,6 +219,44 @@ internal static class RepositoryValidation
         return arguments;
     }
 
+    /// <summary>
+    /// Requires at least one <c>*opencover*.xml</c> report under <paramref name="resultsDirectory"/> and measured code in
+    /// each of them. CI uploads the files with that name as the coverage that SonarCloud and Codecov import.
+    /// </summary>
+    internal static void RequireOpenCoverReports(string resultsDirectory)
+    {
+        var reports = Directory.Exists(resultsDirectory)
+            ? Directory.GetFiles(resultsDirectory, "*opencover*.xml", SearchOption.AllDirectories)
+            : [];
+        if (reports.Length == 0)
+        {
+            throw new InvalidDataException($"The test run wrote no OpenCover report (*opencover*.xml) under '{resultsDirectory}'. Check that the test project references Codebelt.Coverlet.MTP and look for coverlet errors in the test output.");
+        }
+
+        foreach (var report in reports)
+        {
+            if (!HasSequencePoints(report))
+            {
+                throw new InvalidDataException($"'{report}' is empty or not an OpenCover report with sequence points. Check that coverlet instrumented the production assemblies and look for coverlet errors in the test output.");
+            }
+        }
+    }
+
+    private static bool HasSequencePoints(string report)
+    {
+        try
+        {
+            using var reader = XmlReader.Create(report);
+            return reader.MoveToContent() == XmlNodeType.Element
+                && reader.LocalName == "CoverageSession"
+                && reader.ReadToFollowing("SequencePoint");
+        }
+        catch (XmlException)
+        {
+            return false;
+        }
+    }
+
     private static async Task RunTestsAsync(string root, string project, string? explicitVersion, TextWriter diagnostics, TimeSpan timeout, CancellationToken cancellationToken)
     {
         // Validation builds the tool at the authoritative intended version, as a pack before its tag does, so tests
@@ -240,7 +279,9 @@ internal static class RepositoryValidation
             environment["AGENTIC_CLI_VERSION"] = version;
         }
 
-        var platformArguments = TestPlatformArguments(Environment.GetEnvironmentVariable("AGENTIC_TEST_RESULTS"), maxTestThreads);
+        var testDirectory = Path.GetFullPath(Path.Combine(root, "test"));
+        var resultsDirectory = Environment.GetEnvironmentVariable("AGENTIC_TEST_RESULTS");
+        var platformArguments = TestPlatformArguments(resultsDirectory, maxTestThreads);
         string[] arguments = reusePreparedBuild
             ? ["test", "--project", project, "--configuration", "Release", "--no-build", .. platformArguments]
             : ["test", "--project", project, "--configuration", "Release", $"-p:MinVerVersionOverride={version}", .. platformArguments];
@@ -258,9 +299,13 @@ internal static class RepositoryValidation
         {
             await RunVerifiedAsync(
                 new ChildProcessRequest("dotnet", arguments,
-                    Path.Combine(root, "test"), Environment: environment, Timeout: timeout),
+                    testDirectory, Environment: environment, Timeout: timeout),
                 line => line.Contains("Test run summary: Passed!", StringComparison.Ordinal),
                 diagnostics, cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(resultsDirectory))
+            {
+                RequireOpenCoverReports(Path.GetFullPath(resultsDirectory, testDirectory));
+            }
         }
         finally
         {

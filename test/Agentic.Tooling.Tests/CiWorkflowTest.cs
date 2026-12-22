@@ -17,6 +17,9 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
     private static readonly string WorkflowPath = Path.Combine(SkillScript.RepositoryRoot, ".github", "workflows", "verify.yml");
     private static readonly string CodecovConfigPath = Path.Combine(SkillScript.RepositoryRoot, ".github", "codecov.yml");
 
+    private const string OpenCoverReport = "<CoverageSession><Modules><Module><SequencePoint vc=\"1\" /></Module></Modules></CoverageSession>";
+    private const string JUnitReport = "<testsuites><testsuite><testcase name=\"passes\" /></testsuite></testsuites>";
+
     private static string Workflow => File.ReadAllText(WorkflowPath);
 
     [Fact]
@@ -306,6 +309,43 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         Assert.Empty(RepositoryValidation.CoverageArguments(null));
         Assert.Empty(RepositoryValidation.CoverageArguments(""));
         Assert.Equal(["--results-directory", "results", "--", "--coverlet", "--coverlet-output-format", "opencover", "--report-xunit-trx", "--report-xunit-junit"], RepositoryValidation.CoverageArguments("results"));
+    }
+
+    [Fact]
+    public void OpenCoverReports_ShouldBeAcceptedBesideTestExecutionReports()
+    {
+        using var temp = new TempDirectory();
+        File.WriteAllText(temp.File("coverage.opencover.xml"), OpenCoverReport);
+        File.WriteAllText(temp.File("run.junit.xml"), JUnitReport);
+
+        RepositoryValidation.RequireOpenCoverReports(temp.Path);
+    }
+
+    [Theory]
+    [InlineData("coverage.opencover.xml", "")]
+    [InlineData("coverage.opencover.xml", "<CoverageSession><Modules /></CoverageSession>")]
+    [InlineData("coverage.opencover.xml", "<CoverageSession><Modules>")]
+    [InlineData("opencover.junit.xml", JUnitReport)]
+    public void OpenCoverReports_ShouldBeRejectedWhenAnyHoldsNoCoverage(string name, string content)
+    {
+        using var temp = new TempDirectory();
+        File.WriteAllText(temp.File("valid.opencover.xml"), OpenCoverReport);
+        File.WriteAllText(temp.File(name), content);
+
+        var failure = Assert.Throws<InvalidDataException>(() => RepositoryValidation.RequireOpenCoverReports(temp.Path));
+        Assert.Contains(name, failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void OpenCoverReports_ShouldBeRequiredEvenWhenTestExecutionReportsExist()
+    {
+        using var temp = new TempDirectory();
+        Assert.Throws<InvalidDataException>(() => RepositoryValidation.RequireOpenCoverReports(temp.File("missing")));
+
+        File.WriteAllText(temp.File("run.trx"), "<TestRun />");
+        File.WriteAllText(temp.File("run.junit.xml"), JUnitReport);
+        var failure = Assert.Throws<InvalidDataException>(() => RepositoryValidation.RequireOpenCoverReports(temp.Path));
+        Assert.Contains(temp.Path, failure.Message, StringComparison.Ordinal);
     }
 
     [Fact]
