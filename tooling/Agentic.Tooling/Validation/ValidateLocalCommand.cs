@@ -51,7 +51,7 @@ internal sealed class ValidateLocalOptions
     internal Func<string, IReadOnlyList<SuiteEntry>, string, int, ProgressWriter, CancellationToken, Task<PreparationResult?>>? PrepareAsync { get; init; }
 }
 
-/// <summary>One row of <c>summary.json</c> (schema <c>codebeltnet/agentic/local-validation/2</c>).</summary>
+/// <summary>One row of <c>summary.json</c> (schema <c>codebeltnet/agentic/local-validation/3</c>).</summary>
 internal sealed record SuiteResult(
     string Name, string Command, string Suite, string Status, int? ExitCode, double Seconds, string? Log, bool Verified, IReadOnlyList<string> Details, string? TimeoutScope = null);
 
@@ -63,7 +63,7 @@ internal sealed record SuiteResult(
 /// </summary>
 internal static class ValidateLocalCommand
 {
-    public const string SummarySchema = "codebeltnet/agentic/local-validation/2";
+    public const string SummarySchema = "codebeltnet/agentic/local-validation/3";
 
     private static readonly JsonSerializerOptions SummaryJson = new() { WriteIndented = true };
 
