@@ -176,117 +176,109 @@ internal static class RunActionsTestSupport
 }
 
 /// <summary>
-/// Section A of run-actions delivery: paired delivery references, inventory, recipe-backed generation,
-/// BuildRunActions materialization &amp; pruning, incremental idempotence, mock GitHub single-fetch caching,
-/// toolbar refresh, untrusted/hard-linked log guards, explicit EnginePath, real DocFX HTML render,
-/// single-transport suppression, retarget invalidation, source mutation, fence deletion, malformed recipes,
-/// intrinsic limitations, and case-mismatched path guard.
+/// The repository of the run-action delivery scenarios: a recipe-backed integration page, console, partial, test and package examples.
+/// Every scenario class owns one, so they can run in parallel.
 /// </summary>
-public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output) : Test(output)
+internal sealed partial class RunActionsDeliveryScenario : IDisposable
 {
-    [GeneratedRegex(@"^## Native:[^\r\n]*\r?\n.*?(?=^## Docker:)", RegexOptions.Multiline | RegexOptions.Singleline)]
-    private static partial Regex NativeSectionRegex();
+    public const string Uid = "Codebelt.Extensions.Xunit.Hosting.ManagedApplicationFixture`1";
+    public const string PackageUid = "Samples.CorrelationStore";
 
-    [GeneratedRegex(@"^## Docker:[^\r\n]*\r?\n.*?(?=^## Further exploration)", RegexOptions.Multiline | RegexOptions.Singleline)]
-    private static partial Regex DockerSectionRegex();
+    // Exact mixed line endings that delivery must preserve.
+    public const string ConsoleContent = "# Console\r\n\n```csharp\n// Program.cs\r\nSystem.Console.WriteLine(42);\n```";
+    public const string PartialContent = "# Partial\r\n\n```csharp\nvar fixture = new ManagedApplicationFixture<Program>();\r\n```\n";
 
-    [GeneratedRegex(@"```powershell\r?\n(?<script>.*?)\r?\n```", RegexOptions.Singleline)]
-    private static partial Regex PowerShellBlockRegex();
+    public const string PackageSource = """
+        using Codebelt.Extensions.Xunit;
+        using Cuemon.Messaging;
+        using Microsoft.Extensions.DependencyInjection;
+        using Xunit;
+
+        namespace Samples;
+
+        public class CorrelationStore
+        {
+            public string Resolve()
+            {
+                var services = new ServiceCollection();
+                var store = new InMemoryTestStore<CorrelationToken>();
+                store.Add(new CorrelationToken("inventory"));
+                services.AddSingleton(store);
+                using var provider = services.BuildServiceProvider();
+                return System.Linq.Enumerable.Single(provider.GetRequiredService<InMemoryTestStore<CorrelationToken>>().Query()).CorrelationId;
+            }
+        }
+
+        public sealed class CorrelationStoreTests
+        {
+            [Fact]
+            public void ResolvesTaggedInventory()
+            {
+                Assert.Equal("inventory", new CorrelationStore().Resolve());
+            }
+        }
+        """;
+
+    public static readonly string[] PackagePins =
+    [
+        "Codebelt.Extensions.Xunit@13.0.0",
+        "Cuemon.Core@11.0.0",
+        "Microsoft.Extensions.DependencyInjection@10.0.15",
+        "xunit.v3@4.0.3",
+    ];
 
     [GeneratedRegex(@"```csharp\r?\n(.*?)\r?\n```", RegexOptions.Singleline)]
     private static partial Regex CSharpBlockRegex();
 
-    [GeneratedRegex(@"\A& \{\r?\n#requires -Version 7\.0\r?\n")]
-    private static partial Regex BlockHeaderRegex();
+    public TempDirectory WorkDir { get; } = new();
 
-    [GeneratedRegex(RunActionsTestSupport.CompleteScriptPattern)]
-    private static partial Regex CompleteScriptRegex();
+    public string Source { get; private set; } = string.Empty;
 
-    [GeneratedRegex(@"RequirePassingTests|ManifestStdin")]
-    private static partial Regex UnsupportedEngineParamRegex();
-
-    [GeneratedRegex(@"data-transport=""(native|docker)""")]
-    private static partial Regex DataTransportRegex();
-
-    [GeneratedRegex(@"```csharp.*?```", RegexOptions.Singleline)]
-    private static partial Regex AnyCSharpFenceRegex();
-
-    [Fact]
-    public async Task CoreRunActionDeliveryMaterializationAndDocfxRender_ShouldPreserveAllContractsAsync()
+    public JsonObject PackageRecipe { get; } = new()
     {
-        DocfxEnvironment.RequireDocfxCli();
-        var ct = TestContext.Current.CancellationToken;
-        var refsDir = Path.Combine(RepositoryPaths.Root, "skills", "dotnet-docfx-digest", "references");
-        var reference = await File.ReadAllTextAsync(Path.Combine(refsDir, "one-shot-examples.md"), ct);
-        var delivery = await File.ReadAllTextAsync(Path.Combine(refsDir, "csrun-composition.md"), ct);
+        ["uid"] = PackageUid,
+        ["sourceSha256"] = RunActionsTestSupport.Sha256Upper(PackageSource.Replace("\r\n", "\n", StringComparison.Ordinal)),
+        ["manifest"] = new JsonObject
+        {
+            ["schemaVersion"] = 1,
+            ["mode"] = "test",
+            ["framework"] = "net10.0",
+            ["dependsOn"] = new JsonArray(PackagePins.Select(p => JsonValue.Create(p)).ToArray()),
+        },
+        ["explanation"] = "The test runs the displayed method and checks the correlation identifier returned from the DI container.",
+    };
 
-        Assert.Contains("Whenever a runnable example is delivered, surface both complete Native and Docker execution options together", delivery, StringComparison.Ordinal);
-        Assert.Contains("never extract `## Native` alone when the corresponding `## Docker` option exists", delivery, StringComparison.Ordinal);
-        Assert.Contains("Whenever DocFX Digest delivers a runnable example, deliver the complete Native and Docker options together", reference, StringComparison.Ordinal);
-        Assert.Contains("Keep verification independent: mark a transport `Verified` only after that transport passes", reference, StringComparison.Ordinal);
+    /// <summary>The results of the first generation, once <see cref="DeliverAsync"/> has run.</summary>
+    public JsonObject[] First { get; private set; } = [];
 
-        var nativeSection = NativeSectionRegex().Match(reference);
-        var dockerSection = DockerSectionRegex().Match(reference);
-        Assert.True(nativeSection.Success && dockerSection.Success);
-        var nativeScript = PowerShellBlockRegex().Match(nativeSection.Value);
-        var dockerScript = PowerShellBlockRegex().Match(dockerSection.Value);
-        Assert.True(nativeScript.Success && dockerScript.Success);
-        Assert.Matches(BlockHeaderRegex(), nativeScript.Groups["script"].Value);
-        Assert.Matches(BlockHeaderRegex(), dockerScript.Groups["script"].Value);
-        await RunActionsTestSupport.AssertValidPowerShellSyntaxAsync(nativeScript.Groups["script"].Value, "reference native", ct);
-        await RunActionsTestSupport.AssertValidPowerShellSyntaxAsync(dockerScript.Groups["script"].Value, "reference docker", ct);
+    public JsonObject Entry => First.Single(e => (e["uid"]?.GetValue<string>() ?? string.Empty).Contains("ManagedApplicationFixture", StringComparison.Ordinal) &&
+                                                 e["file"]!.GetValue<string>().Replace('\\', '/').EndsWith("/docs/integration.md", StringComparison.Ordinal));
 
-        using var workDir = new TempDirectory();
-        var work = workDir.Path;
-        var source = CSharpBlockRegex().Match(reference).Groups[1].Value.Replace("\r\n", "\n", StringComparison.Ordinal);
-        const string uid = "Codebelt.Extensions.Xunit.Hosting.ManagedApplicationFixture`1";
+    public string EntryId => Entry["id"]!.GetValue<string>();
 
-        var page = $"---\nuid: {uid}\n---\n# Actual worker startup\n\nMaintained functional test and [entry point](https://github.com/codebeltnet/xunit/blob/84b13767cb9484f8f3a36a71875662edfdb3e511/app/Codebelt.Extensions.Xunit.Hosting.BootstrapperMinimalWorker.App/Program.cs).\n\n```csharp\n{source}\n```\n";
+    public string ResolvedId => First.Single(e => e["uid"]?.GetValue<string>() == PackageUid)["id"]!.GetValue<string>();
+
+    /// <summary>Writes the repository without settings and without running the generator.</summary>
+    public static async Task<RunActionsDeliveryScenario> CreateAsync(CancellationToken ct)
+    {
+        var scenario = new RunActionsDeliveryScenario();
+        var workDir = scenario.WorkDir;
+        var reference = await File.ReadAllTextAsync(Path.Combine(RepositoryPaths.Root, "skills", "dotnet-docfx-digest", "references", "one-shot-examples.md"), ct);
+        scenario.Source = CSharpBlockRegex().Match(reference).Groups[1].Value.Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        var page = $"---\nuid: {Uid}\n---\n# Actual worker startup\n\nMaintained functional test and [entry point](https://github.com/codebeltnet/xunit/blob/84b13767cb9484f8f3a36a71875662edfdb3e511/app/Codebelt.Extensions.Xunit.Hosting.BootstrapperMinimalWorker.App/Program.cs).\n\n```csharp\n{scenario.Source}\n```\n";
         workDir.Write("docs/integration.md", page);
 
         // Preserve exact mixed line endings on console.md and partial.md
-        const string consoleContent = "# Console\r\n\n```csharp\n// Program.cs\r\nSystem.Console.WriteLine(42);\n```";
-        const string partialContent = "# Partial\r\n\n```csharp\nvar fixture = new ManagedApplicationFixture<Program>();\r\n```\n";
         Directory.CreateDirectory(workDir.Combine("docs"));
-        await File.WriteAllTextAsync(workDir.Combine("docs", "console.md"), consoleContent, new UTF8Encoding(false), ct);
-        await File.WriteAllTextAsync(workDir.Combine("docs", "partial.md"), partialContent, new UTF8Encoding(false), ct);
+        await File.WriteAllTextAsync(workDir.Combine("docs", "console.md"), ConsoleContent, new UTF8Encoding(false), ct);
+        await File.WriteAllTextAsync(workDir.Combine("docs", "partial.md"), PartialContent, new UTF8Encoding(false), ct);
 
         workDir.Write("template/public/main.js", "// Context7 customization\nexport default { start() { window.context7 = true; } };\n");
         workDir.Write("BuildDocfxImage.ps1", "$version = minver -i -t v -v w\ndocfx metadata docfx.json\ndocker buildx build -t xunit-docfx:$version --platform linux/arm64,linux/amd64 --load -f Dockerfile.docfx .\nget-childItem -recurse -path api -include *.yml, .manifest | remove-item\n");
         workDir.Write("docs/test.md", "# Test\n\n```csharp\nusing Xunit;\npublic class ExampleTest { [Fact] public void ParsesInventoryCount() { Assert.Equal(42, int.Parse(\"42\")); } }\n```\n");
 
-        const string packageSource = """
-            using Codebelt.Extensions.Xunit;
-            using Cuemon.Messaging;
-            using Microsoft.Extensions.DependencyInjection;
-            using Xunit;
-
-            namespace Samples;
-
-            public class CorrelationStore
-            {
-                public string Resolve()
-                {
-                    var services = new ServiceCollection();
-                    var store = new InMemoryTestStore<CorrelationToken>();
-                    store.Add(new CorrelationToken("inventory"));
-                    services.AddSingleton(store);
-                    using var provider = services.BuildServiceProvider();
-                    return System.Linq.Enumerable.Single(provider.GetRequiredService<InMemoryTestStore<CorrelationToken>>().Query()).CorrelationId;
-                }
-            }
-
-            public sealed class CorrelationStoreTests
-            {
-                [Fact]
-                public void ResolvesTaggedInventory()
-                {
-                    Assert.Equal("inventory", new CorrelationStore().Resolve());
-                }
-            }
-            """;
-        const string packageUid = "Samples.CorrelationStore";
-        workDir.Write("docs/packages.md", $"---\nuid: {packageUid}\n---\n# Correlation store\n\n```csharp\n{packageSource}\n```\n");
+        workDir.Write("docs/packages.md", $"---\nuid: {PackageUid}\n---\n# Correlation store\n\n```csharp\n{PackageSource}\n```\n");
         workDir.Write("src/Samples.csproj", """
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
@@ -309,13 +301,13 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
               </ItemGroup>
             </Project>
             """);
-        workDir.Write("src/CorrelationStore.cs", packageSource);
+        workDir.Write("src/CorrelationStore.cs", PackageSource);
 
         // Overwrite file with UTF-8 BOM and CRLF
         Directory.CreateDirectory(workDir.Combine("api", "types"));
-        var overwrite = $"---\nuid: {uid}\nexample:\n  - *content\n---\n\n```csharp\n{source}\n```\n\nRead the maintained functional test and application sources.";
+        var overwrite = $"---\nuid: {Uid}\nexample:\n  - *content\n---\n\n```csharp\n{scenario.Source}\n```\n\nRead the maintained functional test and application sources.";
         await File.WriteAllTextAsync(workDir.Combine("api", "types", "ManagedApplicationFixture-1.md"), overwrite.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", "\r\n", StringComparison.Ordinal), new UTF8Encoding(true), ct);
-        workDir.Write("api/fixture.yml", $"### YamlMime:ManagedReference\nitems:\n- uid: {uid}\n  id: ManagedApplicationFixture`1\n  name: ManagedApplicationFixture<TEntryPoint>\n  fullName: {uid}\n  type: Class\n  langs:\n  - csharp\n  syntax:\n    content: public class ManagedApplicationFixture<TEntryPoint>\n");
+        workDir.Write("api/fixture.yml", $"### YamlMime:ManagedReference\nitems:\n- uid: {Uid}\n  id: ManagedApplicationFixture`1\n  name: ManagedApplicationFixture<TEntryPoint>\n  fullName: {Uid}\n  type: Class\n  langs:\n  - csharp\n  syntax:\n    content: public class ManagedApplicationFixture<TEntryPoint>\n");
         workDir.Write("docfx.json", """
             {
               "metadata": [
@@ -332,39 +324,23 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
               }
             }
             """);
+        return scenario;
+    }
 
-        // Inventory check in-process
-        var inv = DocfxInProcess.RunInventory(work).Report;
-        var pkgEx = inv["examples"]!.AsArray().Single(e => e!["uid"]?.GetValue<string>() == packageUid)!.AsObject();
-        Assert.Contains("src/Samples.csproj", pkgEx["ownerProjects"]!.AsArray().Select(n => n!.GetValue<string>()));
-        Assert.Contains("Directory.Packages.props", inv["projects"]![0]!["buildInputs"]!.AsArray().Select(n => n!.GetValue<string>()));
+    /// <summary>Writes the repository and delivers its run actions once.</summary>
+    public static async Task<RunActionsDeliveryScenario> CreateDeliveredAsync(CancellationToken ct)
+    {
+        var scenario = await CreateAsync(ct);
+        await scenario.DeliverAsync(ct);
+        return scenario;
+    }
 
-        var discRes = await DocfxEnvironment.RunGenerateRunActionsAsync(work, [], ct);
-        var discovery = RunActionsTestSupport.ToObjectArray(DocfxEnvironment.ParseJsonOutput(discRes, "discovery"));
-        Assert.Equal(2, discRes.ExitCode);
-        Assert.Equal(2, discovery.Count(e => e["coverage"]!.GetValue<string>() == "Unresolved"));
-
-        string[] packagePins =
-        [
-            "Codebelt.Extensions.Xunit@13.0.0",
-            "Cuemon.Core@11.0.0",
-            "Microsoft.Extensions.DependencyInjection@10.0.15",
-            "xunit.v3@4.0.3",
-        ];
-        var packageRecipe = new JsonObject
-        {
-            ["uid"] = packageUid,
-            ["sourceSha256"] = pkgEx["sourceSha256"]!.GetValue<string>(),
-            ["manifest"] = new JsonObject
-            {
-                ["schemaVersion"] = 1,
-                ["mode"] = "test",
-                ["framework"] = "net10.0",
-                ["dependsOn"] = new JsonArray(packagePins.Select(p => JsonValue.Create(p)).ToArray()),
-            },
-            ["explanation"] = "The test runs the displayed method and checks the correlation identifier returned from the DI container.",
-        };
-        workDir.Write("run-actions.settings.json", new JsonObject { ["examples"] = new JsonArray(packageRecipe.DeepClone()) }.ToJsonString());
+    /// <summary>Adds the package recipe, then generates and materializes the run actions.</summary>
+    public async Task DeliverAsync(CancellationToken ct)
+    {
+        var workDir = WorkDir;
+        var work = workDir.Path;
+        workDir.Write("run-actions.settings.json", new JsonObject { ["examples"] = new JsonArray(PackageRecipe.DeepClone()) }.ToJsonString());
 
         var firstRes = await DocfxEnvironment.RunGenerateRunActionsAsync(work, [], ct);
         var first = RunActionsTestSupport.ToObjectArray(DocfxEnvironment.ParseJsonOutput(firstRes, "first gen"));
@@ -374,9 +350,103 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
         Assert.False(Directory.Exists(workDir.Combine("run-actions")), "Generator must not materialize run-actions/ directly.");
 
         Assert.Equal(0, (await RunActionsTestSupport.RunBuildRunActionsAsync(workDir.Combine("BuildRunActions.ps1"), work, ct)).ExitCode);
+        First = first;
+    }
 
-        var resolved = first.Single(e => e["uid"]?.GetValue<string>() == packageUid);
-        var resolvedId = resolved["id"]!.GetValue<string>();
+    /// <summary>Replaces the settings with recipes under which the integration example does not support Docker.</summary>
+    public void WriteLimitedSettings()
+    {
+        var limitedSettings = new JsonObject
+        {
+            ["examples"] = new JsonArray(
+                PackageRecipe.DeepClone(),
+                new JsonObject
+                {
+                    ["uid"] = Entry["uid"]!.GetValue<string>(),
+                    ["sourceSha256"] = Entry["sourceSha256"]!.GetValue<string>(),
+                    ["repository"] = "codebeltnet/xunit",
+                    ["commit"] = "84b13767cb9484f8f3a36a71875662edfdb3e511",
+                    ["project"] = "test/Codebelt.Extensions.Xunit.Hosting.FunctionalTests/Codebelt.Extensions.Xunit.Hosting.FunctionalTests.csproj",
+                    ["test"] = "Codebelt.Extensions.Xunit.Hosting.BootstrapperMinimalWorkerApplicationTestTest.ShouldBootstrapMinimalWorkerProgram",
+                    ["framework"] = "net11.0",
+                    ["image"] = "mcr.microsoft.com/dotnet/sdk:11.0",
+                    ["unsupportedTransports"] = new JsonObject { ["docker"] = "Synthetic platform limitation for deterministic transport-selection regression." },
+                }),
+        };
+        WorkDir.Write("run-actions.settings.json", limitedSettings.ToJsonString());
+    }
+
+    public void Dispose() => WorkDir.Dispose();
+}
+
+/// <summary>Section A1: paired delivery references, inventory, recipe-backed generation, materialized scripts, page associations and incremental idempotence.</summary>
+public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output) : Test(output)
+{
+    [GeneratedRegex(@"^## Native:[^\r\n]*\r?\n.*?(?=^## Docker:)", RegexOptions.Multiline | RegexOptions.Singleline)]
+    private static partial Regex NativeSectionRegex();
+
+    [GeneratedRegex(@"^## Docker:[^\r\n]*\r?\n.*?(?=^## Further exploration)", RegexOptions.Multiline | RegexOptions.Singleline)]
+    private static partial Regex DockerSectionRegex();
+
+    [GeneratedRegex(@"```powershell\r?\n(?<script>.*?)\r?\n```", RegexOptions.Singleline)]
+    private static partial Regex PowerShellBlockRegex();
+
+    [GeneratedRegex(@"\A& \{\r?\n#requires -Version 7\.0\r?\n")]
+    private static partial Regex BlockHeaderRegex();
+
+    [GeneratedRegex(RunActionsTestSupport.CompleteScriptPattern)]
+    private static partial Regex CompleteScriptRegex();
+
+    [GeneratedRegex(@"RequirePassingTests|ManifestStdin")]
+    private static partial Regex UnsupportedEngineParamRegex();
+
+    [GeneratedRegex(@"data-transport=""(native|docker)""")]
+    private static partial Regex DataTransportRegex();
+
+    [Fact]
+    public async Task CoreRunActionDelivery_ShouldMaterializePairedScriptsAndStayIdempotentAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var refsDir = Path.Combine(RepositoryPaths.Root, "skills", "dotnet-docfx-digest", "references");
+        var reference = await File.ReadAllTextAsync(Path.Combine(refsDir, "one-shot-examples.md"), ct);
+        var delivery = await File.ReadAllTextAsync(Path.Combine(refsDir, "csrun-composition.md"), ct);
+
+        Assert.Contains("Whenever a runnable example is delivered, surface both complete Native and Docker execution options together", delivery, StringComparison.Ordinal);
+        Assert.Contains("never extract `## Native` alone when the corresponding `## Docker` option exists", delivery, StringComparison.Ordinal);
+        Assert.Contains("Whenever DocFX Digest delivers a runnable example, deliver the complete Native and Docker options together", reference, StringComparison.Ordinal);
+        Assert.Contains("Keep verification independent: mark a transport `Verified` only after that transport passes", reference, StringComparison.Ordinal);
+
+        var nativeSection = NativeSectionRegex().Match(reference);
+        var dockerSection = DockerSectionRegex().Match(reference);
+        Assert.True(nativeSection.Success && dockerSection.Success);
+        var nativeScript = PowerShellBlockRegex().Match(nativeSection.Value);
+        var dockerScript = PowerShellBlockRegex().Match(dockerSection.Value);
+        Assert.True(nativeScript.Success && dockerScript.Success);
+        Assert.Matches(BlockHeaderRegex(), nativeScript.Groups["script"].Value);
+        Assert.Matches(BlockHeaderRegex(), dockerScript.Groups["script"].Value);
+        await RunActionsTestSupport.AssertValidPowerShellSyntaxAsync(nativeScript.Groups["script"].Value, "reference native", ct);
+        await RunActionsTestSupport.AssertValidPowerShellSyntaxAsync(dockerScript.Groups["script"].Value, "reference docker", ct);
+
+        using var scenario = await RunActionsDeliveryScenario.CreateAsync(ct);
+        var workDir = scenario.WorkDir;
+        var work = workDir.Path;
+
+        // Inventory check in-process
+        var inv = DocfxInProcess.RunInventory(work).Report;
+        var pkgEx = inv["examples"]!.AsArray().Single(e => e!["uid"]?.GetValue<string>() == RunActionsDeliveryScenario.PackageUid)!.AsObject();
+        Assert.Contains("src/Samples.csproj", pkgEx["ownerProjects"]!.AsArray().Select(n => n!.GetValue<string>()));
+        Assert.Contains("Directory.Packages.props", inv["projects"]![0]!["buildInputs"]!.AsArray().Select(n => n!.GetValue<string>()));
+
+        var discRes = await DocfxEnvironment.RunGenerateRunActionsAsync(work, [], ct);
+        var discovery = RunActionsTestSupport.ToObjectArray(DocfxEnvironment.ParseJsonOutput(discRes, "discovery"));
+        Assert.Equal(2, discRes.ExitCode);
+        Assert.Equal(2, discovery.Count(e => e["coverage"]!.GetValue<string>() == "Unresolved"));
+
+        await scenario.DeliverAsync(ct);
+        var first = scenario.First;
+
+        var resolved = first.Single(e => e["uid"]?.GetValue<string>() == RunActionsDeliveryScenario.PackageUid);
+        var resolvedId = scenario.ResolvedId;
         var manifests = new List<string>(2);
         foreach (var transport in new[] { "native", "docker" })
         {
@@ -391,16 +461,15 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
         var resolvedManifest = JsonNode.Parse(manifests[0])!.AsObject();
         Assert.Equal(pkgEx["sourceSha256"]!.GetValue<string>(), resolved["sourceSha256"]!.GetValue<string>());
         Assert.Equal(resolved["sourceSha256"]!.GetValue<string>(), resolved["executionSourceSha256"]!.GetValue<string>());
-        Assert.Equal(packageSource.Replace("\r\n", "\n", StringComparison.Ordinal), resolvedManifest["source"]!.GetValue<string>());
+        Assert.Equal(RunActionsDeliveryScenario.PackageSource.Replace("\r\n", "\n", StringComparison.Ordinal), resolvedManifest["source"]!.GetValue<string>());
         Assert.Contains("Assert.Equal(\"inventory\", new CorrelationStore().Resolve())", resolvedManifest["source"]!.GetValue<string>(), StringComparison.Ordinal);
-        Assert.Equal(packagePins, resolvedManifest["dependsOn"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
+        Assert.Equal(RunActionsDeliveryScenario.PackagePins, resolvedManifest["dependsOn"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
 
-        Assert.Equal(partialContent, await File.ReadAllTextAsync(workDir.Combine("docs", "partial.md"), ct));
-        Assert.StartsWith(consoleContent + "\n\n<!-- docfx-run-actions:start -->", await File.ReadAllTextAsync(workDir.Combine("docs", "console.md"), ct), StringComparison.Ordinal);
+        Assert.Equal(RunActionsDeliveryScenario.PartialContent, await File.ReadAllTextAsync(workDir.Combine("docs", "partial.md"), ct));
+        Assert.StartsWith(RunActionsDeliveryScenario.ConsoleContent + "\n\n<!-- docfx-run-actions:start -->", await File.ReadAllTextAsync(workDir.Combine("docs", "console.md"), ct), StringComparison.Ordinal);
 
-        var entry = first.Single(e => (e["uid"]?.GetValue<string>() ?? string.Empty).Contains("ManagedApplicationFixture", StringComparison.Ordinal) &&
-                                      e["file"]!.GetValue<string>().Replace('\\', '/').EndsWith("/docs/integration.md", StringComparison.Ordinal));
-        var entryId = entry["id"]!.GetValue<string>();
+        var entry = scenario.Entry;
+        var entryId = scenario.EntryId;
         foreach (var transport in new[] { "native", "docker" })
         {
             var script = await File.ReadAllTextAsync(workDir.Combine("run-actions", entryId, $"{transport}.ps1"), ct);
@@ -411,7 +480,7 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
         }
 
         var updatedIntegration = await File.ReadAllTextAsync(workDir.Combine("docs", "integration.md"), ct);
-        Assert.Contains(source, updatedIntegration, StringComparison.Ordinal);
+        Assert.Contains(scenario.Source, updatedIntegration, StringComparison.Ordinal);
         Assert.Contains("[entry point]", updatedIntegration, StringComparison.Ordinal);
         var assocMatch = Regex.Match(updatedIntegration, $"(?s)<div class=\"docfx-run-actions\" data-example-id=\"{Regex.Escape(entryId)}\">(?<links>.*?)</div>");
         Assert.True(assocMatch.Success);
@@ -449,6 +518,22 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
         {
             Assert.Equal(beforeMeta[f], (RunActionsTestSupport.Sha256FileUpper(f), File.GetLastWriteTimeUtc(f).Ticks));
         }
+    }
+}
+
+/// <summary>Section A2: Native-only verification with single-fetch engine caching, preserved evidence, untrusted and hard-linked logs, an explicit engine and retargeting.</summary>
+public sealed class RunActionsVerificationEvidenceTest(ITestOutputHelper output) : Test(output)
+{
+    [Fact]
+    public async Task VerificationEvidence_ShouldBeReusedOnlyWhileTrustedAndCurrentAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var scenario = await RunActionsDeliveryScenario.CreateDeliveredAsync(ct);
+        var workDir = scenario.WorkDir;
+        var work = workDir.Path;
+        var entryId = scenario.EntryId;
+        var beforeMeta = Directory.EnumerateFiles(workDir.Combine("run-actions"), "*.ps1", SearchOption.AllDirectories)
+            .ToDictionary(f => f, f => (Hash: RunActionsTestSupport.Sha256FileUpper(f), Ticks: File.GetLastWriteTimeUtc(f).Ticks), StringComparer.OrdinalIgnoreCase);
 
         // Mock GitHub HTTP single-fetch cache + mocked pwsh verifying Native only
         const string mockEngineContent = "param([string]$ManifestJson)\n[Console]::Write($ManifestJson)";
@@ -604,6 +689,30 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
             Assert.Equal(beforeMeta[psFile], (RunActionsTestSupport.Sha256FileUpper(psFile), File.GetLastWriteTimeUtc(psFile).Ticks));
         }
 
+        // Changed script under same example ID discards verification
+        var retargeted = RunActionsTestSupport.ToObjectArray(DocfxEnvironment.ParseJsonOutput(await DocfxEnvironment.RunGenerateRunActionsAsync(work, ["--framework", "net9.0"], ct), "retargeted"));
+        var verifiedConsole = nativeOnly.Single(e => e["file"]!.GetValue<string>().EndsWith("console.md", StringComparison.Ordinal));
+        var retargetedConsole = retargeted.Single(e => e["id"]!.GetValue<string>() == verifiedConsole["id"]!.GetValue<string>());
+        Assert.NotEqual(verifiedConsole["nativeSha256"]!.GetValue<string>(), retargetedConsole["nativeSha256"]!.GetValue<string>());
+        Assert.Equal("Unverified", retargetedConsole["native"]!.GetValue<string>());
+        Assert.True(string.IsNullOrEmpty(retargetedConsole["nativeEvidence"]?.GetValue<string>()));
+    }
+}
+
+/// <summary>Section A3: the real DocFX HTML render, its toolbar in a real browser, and the preserved BOM and line endings.</summary>
+public sealed class RunActionsRenderedSiteTest(ITestOutputHelper output) : Test(output)
+{
+    [Fact]
+    public async Task RenderedSite_ShouldOfferBothTransportsInARealBrowserAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        DocfxEnvironment.RequireDocfxCli();
+        using var scenario = await RunActionsDeliveryScenario.CreateDeliveredAsync(ct);
+        var workDir = scenario.WorkDir;
+        var work = workDir.Path;
+        var entryId = scenario.EntryId;
+        var toolbarHash = RunActionsTestSupport.Sha256FileUpper(Path.Combine(RepositoryPaths.DocfxAssets, "run-actions.js"));
+
         // Real DocFX HTML render.
         var renderRes = await BuiltDocfxApp.RunAsync(DocfxEnvironment.DocfxCliPath, ["build", workDir.Combine("docfx.json"), "--disableGitFeatures"], work, ct);
         Assert.True(renderRes.ExitCode == 0, $"DocFX render failed: {renderRes.StdOut}{renderRes.StdErr}");
@@ -629,26 +738,24 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
         var owText = await File.ReadAllTextAsync(workDir.Combine("api", "types", "ManagedApplicationFixture-1.md"), ct);
         Assert.DoesNotContain("\n", owText.Replace("\r\n", string.Empty, StringComparison.Ordinal), StringComparison.Ordinal);
         Assert.Contains("example:\r\n  - *content", owText, StringComparison.Ordinal);
+    }
+}
+
+/// <summary>Section A4: single-transport suppression, standalone materialization, stale pruning and preserved unrelated files.</summary>
+public sealed class RunActionsMaterializationTest(ITestOutputHelper output) : Test(output)
+{
+    [Fact]
+    public async Task Materialization_ShouldPruneOnlyStaleScriptsAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var scenario = await RunActionsDeliveryScenario.CreateDeliveredAsync(ct);
+        var workDir = scenario.WorkDir;
+        var work = workDir.Path;
+        var entryId = scenario.EntryId;
+        var resolvedId = scenario.ResolvedId;
 
         // Single-transport limitation suppresses only Docker
-        var limitedSettings = new JsonObject
-        {
-            ["examples"] = new JsonArray(
-                packageRecipe.DeepClone(),
-                new JsonObject
-                {
-                    ["uid"] = entry["uid"]!.GetValue<string>(),
-                    ["sourceSha256"] = entry["sourceSha256"]!.GetValue<string>(),
-                    ["repository"] = "codebeltnet/xunit",
-                    ["commit"] = "84b13767cb9484f8f3a36a71875662edfdb3e511",
-                    ["project"] = "test/Codebelt.Extensions.Xunit.Hosting.FunctionalTests/Codebelt.Extensions.Xunit.Hosting.FunctionalTests.csproj",
-                    ["test"] = "Codebelt.Extensions.Xunit.Hosting.BootstrapperMinimalWorkerApplicationTestTest.ShouldBootstrapMinimalWorkerProgram",
-                    ["framework"] = "net11.0",
-                    ["image"] = "mcr.microsoft.com/dotnet/sdk:11.0",
-                    ["unsupportedTransports"] = new JsonObject { ["docker"] = "Synthetic platform limitation for deterministic transport-selection regression." },
-                }),
-        };
-        workDir.Write("run-actions.settings.json", limitedSettings.ToJsonString());
+        scenario.WriteLimitedSettings();
         var limited = RunActionsTestSupport.ToObjectArray(DocfxEnvironment.ParseJsonOutput(await DocfxEnvironment.RunGenerateRunActionsAsync(work, [], ct), "limited"));
         Assert.Equal(0, (await RunActionsTestSupport.RunBuildRunActionsAsync(workDir.Combine("BuildRunActions.ps1"), work, ct)).ExitCode);
         var limitedEntry = limited.Single(e => e["id"]!.GetValue<string>() == entryId);
@@ -723,14 +830,26 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
         File.Copy(workDir.Combine("BuildRunActions.ps1"), Path.Combine(noManifestDir, "BuildRunActions.ps1"));
         Assert.Equal(0, (await RunActionsTestSupport.RunBuildRunActionsAsync(Path.Combine(noManifestDir, "BuildRunActions.ps1"), noManifestDir, ct)).ExitCode);
         Assert.False(Directory.Exists(Path.Combine(noManifestDir, "run-actions")));
+    }
+}
 
-        // Changed script under same example ID discards verification
-        var retargeted = RunActionsTestSupport.ToObjectArray(DocfxEnvironment.ParseJsonOutput(await DocfxEnvironment.RunGenerateRunActionsAsync(work, ["--framework", "net9.0"], ct), "retargeted"));
-        var verifiedConsole = nativeOnly.Single(e => e["file"]!.GetValue<string>().EndsWith("console.md", StringComparison.Ordinal));
-        var retargetedConsole = retargeted.Single(e => e["id"]!.GetValue<string>() == verifiedConsole["id"]!.GetValue<string>());
-        Assert.NotEqual(verifiedConsole["nativeSha256"]!.GetValue<string>(), retargetedConsole["nativeSha256"]!.GetValue<string>());
-        Assert.Equal("Unverified", retargetedConsole["native"]!.GetValue<string>());
-        Assert.True(string.IsNullOrEmpty(retargetedConsole["nativeEvidence"]?.GetValue<string>()));
+/// <summary>Section A5: source mutation, fence deletion, malformed recipes and intrinsic limitations.</summary>
+public sealed partial class RunActionsInvalidationTest(ITestOutputHelper output) : Test(output)
+{
+    [GeneratedRegex(@"```csharp.*?```", RegexOptions.Singleline)]
+    private static partial Regex AnyCSharpFenceRegex();
+
+    [Fact]
+    public async Task ChangedOrInvalidExamples_ShouldLoseOnlyTheirOwnDeliverablesAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var scenario = await RunActionsDeliveryScenario.CreateDeliveredAsync(ct);
+        var workDir = scenario.WorkDir;
+        var work = workDir.Path;
+        var entryId = scenario.EntryId;
+        var resolvedId = scenario.ResolvedId;
+        var updatedIntegration = await File.ReadAllTextAsync(workDir.Combine("docs", "integration.md"), ct);
+        scenario.WriteLimitedSettings();
 
         // Mutating principal source invalidates recipe and removes associations & assets
         await File.WriteAllTextAsync(workDir.Combine("docs", "integration.md"), updatedIntegration.Replace("Bootstrapper Minimal Worker", "Changed assertion", StringComparison.Ordinal), new UTF8Encoding(false), ct);
@@ -751,9 +870,9 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
         // Legacy hidden harness fails the recipe: a hard failure without --verify preserves every previous deliverable
         var manifestBeforeInvalid = await File.ReadAllTextAsync(workDir.Combine("run-actions.manifest.json"), ct);
         var packagesPageBeforeInvalid = await File.ReadAllTextAsync(workDir.Combine("docs", "packages.md"), ct);
-        var invalidRecipe = packageRecipe.DeepClone().AsObject();
+        var invalidRecipe = scenario.PackageRecipe.DeepClone().AsObject();
         invalidRecipe["harness"] = new JsonObject { ["members"] = "public sealed class HiddenTest { [Fact] public void Hidden() {} }" };
-        var partialResult = discovery.Single(e => e["file"]!.GetValue<string>().Replace('\\', '/').EndsWith("/partial.md", StringComparison.Ordinal));
+        var partialResult = scenario.First.Single(e => e["file"]!.GetValue<string>().Replace('\\', '/').EndsWith("/partial.md", StringComparison.Ordinal));
         var intrinsic = new JsonObject
         {
             ["uid"] = partialResult["uid"]?.GetValue<string>(),
@@ -775,7 +894,7 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
         Assert.True(File.Exists(workDir.Combine("run-actions", resolvedId, "docker.ps1")));
 
         // Without the failing recipe the run succeeds: the intrinsic limitation gets Unsupported with no assets
-        var intrinsicSettings = workDir.Write("intrinsic-settings.json", new JsonObject { ["examples"] = new JsonArray(packageRecipe.DeepClone(), intrinsic.DeepClone()) }.ToJsonString());
+        var intrinsicSettings = workDir.Write("intrinsic-settings.json", new JsonObject { ["examples"] = new JsonArray(scenario.PackageRecipe.DeepClone(), intrinsic.DeepClone()) }.ToJsonString());
         var intrinsicRes = await DocfxEnvironment.RunGenerateRunActionsAsync(work, ["--settings", intrinsicSettings], ct);
         var intrinsicResults = RunActionsTestSupport.ToObjectArray(DocfxEnvironment.ParseJsonOutput(intrinsicRes, "intrinsic"));
         Assert.NotEqual(1, intrinsicRes.ExitCode);
@@ -786,6 +905,17 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
         Assert.Equal("Unsupported", limitedPartial["native"]!.GetValue<string>());
         Assert.Equal("Unsupported", limitedPartial["docker"]!.GetValue<string>());
         Assert.False(File.Exists(workDir.Combine("run-actions", limitedPartial["id"]!.GetValue<string>(), "native.ps1")));
+    }
+}
+
+/// <summary>Section A6: a page outside the requested repository is refused, also when only the case of the path differs.</summary>
+public sealed class RunActionsPathGuardTest(ITestOutputHelper output) : Test(output)
+{
+    [Fact]
+    public async Task ExternalPage_ShouldBeRefusedAndLeftUnchangedAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var workDir = new TempDirectory();
 
         // External DocFX path guard with case-only sibling path
         var guardRoot = workDir.Combine("repo");
@@ -795,7 +925,7 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
         var guardConfig = Path.Combine(guardRoot, "docfx.json");
         var externalPage = Path.Combine(otherRoot, "external.md");
         await File.WriteAllTextAsync(guardConfig, "{\"build\":{\"template\":[\"default\",\"modern\"]}}", new UTF8Encoding(false), ct);
-        await File.WriteAllTextAsync(externalPage, consoleContent, new UTF8Encoding(false), ct);
+        await File.WriteAllTextAsync(externalPage, RunActionsDeliveryScenario.ConsoleContent, new UTF8Encoding(false), ct);
         var overrideJson = new JsonObject
         {
             ["config"] = guardConfig,
@@ -811,7 +941,7 @@ public sealed partial class RunActionsCoreDeliveryTest(ITestOutputHelper output)
         var guardRes = await DocfxEnvironment.RunGenerateRunActionsAsync(guardRoot, [], ct, inventoryOverrideJson: overrideJson);
         Assert.NotEqual(0, guardRes.ExitCode);
         Assert.Contains($"Path outside requested repository: {externalPage}", guardRes.StdOut + guardRes.StdErr, StringComparison.Ordinal);
-        Assert.Equal(consoleContent, await File.ReadAllTextAsync(externalPage, ct));
+        Assert.Equal(RunActionsDeliveryScenario.ConsoleContent, await File.ReadAllTextAsync(externalPage, ct));
     }
 }
 

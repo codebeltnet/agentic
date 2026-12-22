@@ -846,24 +846,23 @@ public sealed partial class MultiTfmDiscoveryTest(ITestOutputHelper output) : Te
 }
 
 /// <summary>
-/// Part 4 (Scenarios 13a-13h): Precise <c>--uid</c> scope, Eval #135, dirty-project handling,
-/// scope consistency, stale UID claim, shared xref validation, namespace UID selection,
-/// and run-actions <c>--uid</c> planning/generation/verification with sibling and manifest preservation.
+/// The three-project repository of the <c>--uid</c> scenarios, in which unrelated examples intentionally do not compile.
+/// Every scenario class owns one, so they can run in parallel.
 /// </summary>
-public sealed partial class UidScopedRepairTest(ITestOutputHelper output) : Test(output)
+internal sealed class UidScopedRepository : IDisposable
 {
-    [GeneratedRegex(@"<!-- docfx-run-actions:start -->")]
-    private static partial Regex RunActionStartMarkerRegex();
+    public static readonly string[] FinalGateArgs = ["--build-api-model", "--validate-samples", "--verify-docfx-build"];
 
-    [Fact]
-    public async Task UidScopedRepairAndRunActions_ShouldEnforceExactScopeAndPreserveSiblingsAsync()
+    public TempDirectory Repository { get; } = new();
+
+    public TempDirectory Ledgers { get; } = new();
+
+    public string TokenBuilderPage { get; private set; } = string.Empty;
+
+    public static async Task<UidScopedRepository> CreateAsync(CancellationToken ct)
     {
-        DocfxEnvironment.RequireDocfxCli();
-        var ct = TestContext.Current.CancellationToken;
-        using var repoDir = new TempDirectory();
-        using var ledgerDir = new TempDirectory();
-        var uidRepo = repoDir.Path;
-
+        var scenario = new UidScopedRepository();
+        var repoDir = scenario.Repository;
         repoDir.Write("Directory.Packages.props", """
             <Project>
               <PropertyGroup>
@@ -1085,7 +1084,7 @@ public sealed partial class UidScopedRepairTest(ITestOutputHelper output) : Test
             |--:|:-:|---|
             |FormatterBuilder|⬇️|`AddXmlSerializationFormatters`|
             """);
-        var tokenBuilderPage = repoDir.Write(".docfx/api/types/Demo.Data.TokenBuilder.md", """
+        scenario.TokenBuilderPage = repoDir.Write(".docfx/api/types/Demo.Data.TokenBuilder.md", """
             ---
             uid: Demo.Data.TokenBuilder
             example:
@@ -1278,10 +1277,31 @@ public sealed partial class UidScopedRepairTest(ITestOutputHelper output) : Test
             ```
             """);
 
-        await DocfxEnvironment.RunAgentsAsync(uidRepo, ct);
-        await DocfxEnvironment.InitGitRepoAsync(uidRepo, ct);
+        await DocfxEnvironment.RunAgentsAsync(repoDir.Path, ct);
+        await DocfxEnvironment.InitGitRepoAsync(repoDir.Path, ct);
+        return scenario;
+    }
 
-        string[] finalGateArgs = ["--build-api-model", "--validate-samples", "--verify-docfx-build"];
+    public void Dispose()
+    {
+        Repository.Dispose();
+        Ledgers.Dispose();
+    }
+}
+
+/// <summary>Part 4a (Scenarios 13a, 13e-13g): scoped review of two selected UIDs from initialization to complete evidence, dirty projects, scope consistency and stale claims.</summary>
+public sealed class UidScopedRepairTest(ITestOutputHelper output) : Test(output)
+{
+    [Fact]
+    public async Task UidScopedRepair_ShouldCompleteOnlyTheSelectedScopeAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        DocfxEnvironment.RequireDocfxCli();
+        using var scenario = await UidScopedRepository.CreateAsync(ct);
+        var uidRepo = scenario.Repository.Path;
+        var ledgerDir = scenario.Ledgers;
+        var tokenBuilderPage = scenario.TokenBuilderPage;
+        var finalGateArgs = UidScopedRepository.FinalGateArgs;
 
         // 13a. Targeted two-UID scenario across two projects
         var twoUidLedger = ledgerDir.Combine("two-uid-ledger.json");
@@ -1320,45 +1340,6 @@ public sealed partial class UidScopedRepairTest(ITestOutputHelper output) : Test
         Assert.Contains("Behavioral Review Obligations", queueText, StringComparison.Ordinal);
         Assert.DoesNotContain("BrokenUnrelated", queueText, StringComparison.Ordinal);
         Assert.Contains("scoped-passed", queueText, StringComparison.Ordinal);
-
-        // 13b. Individual example selection via uid#ordinal
-        var singleFenceLedger = ledgerDir.Combine("single-fence.json");
-        var singleFenceRes = DocfxInProcess.Run(uidRepo, "--operation", "repair", "--uid", "Demo.Data.TokenBuilder#2", "--init-behavioral-ledger", singleFenceLedger, "--validate-samples").Report;
-        Assert.Equal(1, DocfxReportAssert.Summary(singleFenceRes)["examplesInScope"]!.GetValue<int>());
-        Assert.Equal(1, DocfxReportAssert.Summary(singleFenceRes)["samplesCompiled"]!.GetValue<int>());
-        Assert.Equal(["Demo.Data.TokenBuilder#2"], DocfxReportAssert.Summary(singleFenceRes)["selectedUids"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
-        var sfDoc = BehavioralTestSupport.CloneLedger(singleFenceLedger);
-        Assert.Single(sfDoc["examples"]!.AsArray());
-        Assert.Equal("Demo.Data.TokenBuilder#2", sfDoc["examples"]![0]!["exampleId"]!.GetValue<string>());
-
-        // 13c. Unknown and ambiguous UIDs fail clearly without expanding repository-wide
-        var badLedger = ledgerDir.Combine("should-not-exist.json");
-        var unknownUid = DocfxInProcess.Run(uidRepo, "--operation", "repair", "--uid", "Demo.Data.DoesNotExist", "--init-behavioral-ledger", badLedger);
-        DocfxReportAssert.HasError(unknownUid.Report, "UID_SELECTOR_NOT_FOUND");
-        Assert.Equal(1, unknownUid.ExitCode);
-        Assert.False(DocfxReportAssert.Summary(unknownUid.Report)["canClaimCompletion"]!.GetValue<bool>());
-        Assert.Empty(unknownUid.Report["scope"]!["selectedProjects"]!.AsArray());
-        Assert.False(File.Exists(badLedger));
-
-        var ambiguousUid = DocfxInProcess.Run(uidRepo, "--operation", "repair", "--uid", "SharedResult");
-        DocfxReportAssert.HasError(ambiguousUid.Report, "UID_SELECTOR_AMBIGUOUS");
-        Assert.Equal(1, ambiguousUid.ExitCode);
-        Assert.False(DocfxReportAssert.Summary(ambiguousUid.Report)["canClaimCompletion"]!.GetValue<bool>());
-        Assert.Empty(ambiguousUid.Report["scope"]!["selectedProjects"]!.AsArray());
-
-        DocfxReportAssert.HasError(DocfxInProcess.Run(uidRepo, "--operation", "repair", "--uid", "Demo.Data.TokenBuilder#99").Report, "UID_SELECTOR_NOT_FOUND");
-
-        // 13d. Eval #135 pipeline scenario (reuses API model already built in 13a)
-        var eval135Ledger = ledgerDir.Combine("eval135-ledger.json");
-        var eval135Res = DocfxInProcess.Run(uidRepo, "--operation", "repair",
-            "--uid", "Demo.Extensions.Authentication.ApplicationBuilderExtensions",
-            "--uid", "Demo.Extensions.Mvc.Formatters.Xml.MvcBuilderExtensions",
-            "--init-behavioral-ledger", eval135Ledger,
-            "--validate-samples").Report;
-        DocfxReportAssert.NoError(eval135Res, "SAMPLE_COMPILE_FAILED");
-        Assert.Equal(2, DocfxReportAssert.Summary(eval135Res)["examplesInScope"]!.GetValue<int>());
-        Assert.Equal(2, DocfxReportAssert.Summary(eval135Res)["samplesCompiled"]!.GetValue<int>());
-        Assert.False(DocfxReportAssert.Summary(eval135Res)["canClaimCompletion"]!.GetValue<bool>());
 
         // 13e. Explicitly selected unchanged examples stay in scope under --changed-only, and dirty-project behavior
         var savedTokenText = await File.ReadAllTextAsync(tokenBuilderPage, ct);
@@ -1444,12 +1425,79 @@ public sealed partial class UidScopedRepairTest(ITestOutputHelper output) : Test
         {
             await File.WriteAllTextAsync(tokenBuilderPage, savedTokenText, new UTF8Encoding(false), ct);
         }
+    }
+}
+
+/// <summary>Part 4b (Scenarios 13b-13d): single-fence, unknown, ambiguous, multi-project and namespace <c>--uid</c> selection.</summary>
+public sealed class UidSelectionTest(ITestOutputHelper output) : Test(output)
+{
+    [Fact]
+    public async Task UidSelection_ShouldResolveExactlyTheRequestedExamplesAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var scenario = await UidScopedRepository.CreateAsync(ct);
+        var uidRepo = scenario.Repository.Path;
+        var ledgerDir = scenario.Ledgers;
+
+        // 13b. Individual example selection via uid#ordinal
+        var singleFenceLedger = ledgerDir.Combine("single-fence.json");
+        var singleFenceRes = DocfxInProcess.Run(uidRepo, "--operation", "repair", "--uid", "Demo.Data.TokenBuilder#2", "--init-behavioral-ledger", singleFenceLedger, "--build-api-model", "--validate-samples").Report;
+        Assert.Equal(1, DocfxReportAssert.Summary(singleFenceRes)["examplesInScope"]!.GetValue<int>());
+        Assert.Equal(1, DocfxReportAssert.Summary(singleFenceRes)["samplesCompiled"]!.GetValue<int>());
+        Assert.Equal(["Demo.Data.TokenBuilder#2"], DocfxReportAssert.Summary(singleFenceRes)["selectedUids"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
+        var sfDoc = BehavioralTestSupport.CloneLedger(singleFenceLedger);
+        Assert.Single(sfDoc["examples"]!.AsArray());
+        Assert.Equal("Demo.Data.TokenBuilder#2", sfDoc["examples"]![0]!["exampleId"]!.GetValue<string>());
+
+        // 13c. Unknown and ambiguous UIDs fail clearly without expanding repository-wide
+        var badLedger = ledgerDir.Combine("should-not-exist.json");
+        var unknownUid = DocfxInProcess.Run(uidRepo, "--operation", "repair", "--uid", "Demo.Data.DoesNotExist", "--init-behavioral-ledger", badLedger);
+        DocfxReportAssert.HasError(unknownUid.Report, "UID_SELECTOR_NOT_FOUND");
+        Assert.Equal(1, unknownUid.ExitCode);
+        Assert.False(DocfxReportAssert.Summary(unknownUid.Report)["canClaimCompletion"]!.GetValue<bool>());
+        Assert.Empty(unknownUid.Report["scope"]!["selectedProjects"]!.AsArray());
+        Assert.False(File.Exists(badLedger));
+
+        var ambiguousUid = DocfxInProcess.Run(uidRepo, "--operation", "repair", "--uid", "SharedResult");
+        DocfxReportAssert.HasError(ambiguousUid.Report, "UID_SELECTOR_AMBIGUOUS");
+        Assert.Equal(1, ambiguousUid.ExitCode);
+        Assert.False(DocfxReportAssert.Summary(ambiguousUid.Report)["canClaimCompletion"]!.GetValue<bool>());
+        Assert.Empty(ambiguousUid.Report["scope"]!["selectedProjects"]!.AsArray());
+
+        DocfxReportAssert.HasError(DocfxInProcess.Run(uidRepo, "--operation", "repair", "--uid", "Demo.Data.TokenBuilder#99").Report, "UID_SELECTOR_NOT_FOUND");
+
+        // 13d. Eval #135 pipeline scenario (reuses API model already built in 13b)
+        var eval135Ledger = ledgerDir.Combine("eval135-ledger.json");
+        var eval135Res = DocfxInProcess.Run(uidRepo, "--operation", "repair",
+            "--uid", "Demo.Extensions.Authentication.ApplicationBuilderExtensions",
+            "--uid", "Demo.Extensions.Mvc.Formatters.Xml.MvcBuilderExtensions",
+            "--init-behavioral-ledger", eval135Ledger,
+            "--validate-samples").Report;
+        DocfxReportAssert.NoError(eval135Res, "SAMPLE_COMPILE_FAILED");
+        Assert.Equal(2, DocfxReportAssert.Summary(eval135Res)["examplesInScope"]!.GetValue<int>());
+        Assert.Equal(2, DocfxReportAssert.Summary(eval135Res)["samplesCompiled"]!.GetValue<int>());
+        Assert.False(DocfxReportAssert.Summary(eval135Res)["canClaimCompletion"]!.GetValue<bool>());
 
         // Namespace UID selection remains compatible
         var nsUidRes = DocfxInProcess.Run(uidRepo, "--uid", "Demo.Extensions.Authentication", "--validate-samples");
         Assert.Equal(0, nsUidRes.ExitCode);
         Assert.Equal(1, DocfxReportAssert.Summary(nsUidRes.Report)["namespacePagesValidated"]!.GetValue<int>());
         Assert.Equal(2, DocfxReportAssert.Summary(nsUidRes.Report)["samplesCompiled"]!.GetValue<int>());
+    }
+}
+
+/// <summary>Part 4c (Scenario 13h): run-actions <c>--uid</c> planning, generation and verification preserve siblings and the manifest.</summary>
+public sealed partial class UidScopedRunActionsTest(ITestOutputHelper output) : Test(output)
+{
+    [GeneratedRegex(@"<!-- docfx-run-actions:start -->")]
+    private static partial Regex RunActionStartMarkerRegex();
+
+    [Fact]
+    public async Task UidScopedRunActions_ShouldPreserveSiblingsAndManifestAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var scenario = await UidScopedRepository.CreateAsync(ct);
+        var uidRepo = scenario.Repository.Path;
 
         // 13h. Run-actions --uid planning, invalid selector rejection, generation/verification, sibling & manifest preservation
         var planRes = await DocfxEnvironment.RunGenerateRunActionsAsync(uidRepo, ["--run-action-plan", "--uid", "Demo.Data.TokenBuilder", "--uid", "Demo.Mvc.Filters.Diagnostics.ServerTimingFilter", "--json"], ct);
@@ -1500,7 +1548,7 @@ public sealed partial class UidScopedRepairTest(ITestOutputHelper output) : Test
             Console.WriteLine("beta-1");
             ```
             """);
-        var raMockEngine = ledgerDir.Write("ra-uid-mock-csrun.ps1", "param([string]$ManifestJson)\n[Console]::WriteLine('ok')\n");
+        var raMockEngine = scenario.Ledgers.Write("ra-uid-mock-csrun.ps1", "param([string]$ManifestJson)\n[Console]::WriteLine('ok')\n");
 
         var raFullRes = await DocfxEnvironment.RunGenerateRunActionsAsync(raUidDir.Path, ["--summary-json"], ct);
         var raFull = DocfxEnvironment.ParseJsonOutput(raFullRes, "ra full").AsObject();

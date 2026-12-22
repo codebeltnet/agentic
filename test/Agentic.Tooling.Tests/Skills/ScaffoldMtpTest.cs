@@ -12,10 +12,9 @@ namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>
 /// End-to-end scaffold MTP build, execution, TRX, OpenCover, and HangDump integration tests migrated from
-/// <c>ScaffoldMtpValidation</c>.
+/// <c>ScaffoldMtpValidation</c>. The cases are independent, so each variant is its own class and they run in parallel.
 /// </summary>
-[Trait("Category", "Integration")]
-public sealed partial class ScaffoldMtpTest(ITestOutputHelper output) : Test(output)
+public abstract partial class ScaffoldMtpTest(ITestOutputHelper output) : Test(output)
 {
     private static readonly Dictionary<string, string> FixedVersions = new(StringComparer.Ordinal)
     {
@@ -38,14 +37,7 @@ public sealed partial class ScaffoldMtpTest(ITestOutputHelper output) : Test(out
         ["{CODEBELT_EXTENSIONS_BENCHMARKDOTNET_CONSOLE_VERSION}"] = "1.3.4",
     };
 
-    [Theory]
-    [InlineData("app", "web", "Web", "net10.0")]
-    [InlineData("app", "console", "Console", "net10.0")]
-    [InlineData("app", "worker", "Worker", "net11.0")]
-    [InlineData("lib", null, null, "net10.0")]
-    [InlineData("lib", null, null, "net11.0")]
-    [InlineData("lib", null, null, "netstandard2.0;net10.0;net11.0")]
-    public async Task GeneratedScaffold_ShouldBuildExecuteBehaviorTestsAndEmitTrxAndOpenCover(string variant, string? hostType, string? appType, string tfm)
+    protected static async Task VerifyGeneratedScaffoldAsync(string variant, string? hostType, string? appType, string tfm)
     {
         var ct = TestContext.Current.CancellationToken;
         var repoRoot = SkillScript.RepositoryRoot;
@@ -365,4 +357,28 @@ public sealed partial class ScaffoldMtpTest(ITestOutputHelper output) : Test(out
 
     [GeneratedRegex(@"^(\d+\.\d+\.\d+)\s", RegexOptions.CultureInvariant)]
     private static partial Regex SdkVersionPattern();
+}
+
+/// <summary>The scaffold cases of <c>dotnet-new-app-slnx</c>.</summary>
+[Trait("Category", "Integration")]
+public sealed class ScaffoldMtpAppTest(ITestOutputHelper output) : ScaffoldMtpTest(output)
+{
+    [Theory]
+    [InlineData("web", "Web", "net10.0")]
+    [InlineData("console", "Console", "net10.0")]
+    [InlineData("worker", "Worker", "net11.0")]
+    public Task GeneratedScaffold_ShouldBuildExecuteBehaviorTestsAndEmitTrxAndOpenCover(string hostType, string appType, string tfm) =>
+        VerifyGeneratedScaffoldAsync("app", hostType, appType, tfm);
+}
+
+/// <summary>The scaffold cases of <c>dotnet-new-lib-slnx</c>.</summary>
+[Trait("Category", "Integration")]
+public sealed class ScaffoldMtpLibraryTest(ITestOutputHelper output) : ScaffoldMtpTest(output)
+{
+    [Theory]
+    [InlineData("net10.0")]
+    [InlineData("net11.0")]
+    [InlineData("netstandard2.0;net10.0;net11.0")]
+    public Task GeneratedScaffold_ShouldBuildExecuteBehaviorTestsAndEmitTrxAndOpenCover(string tfm) =>
+        VerifyGeneratedScaffoldAsync("lib", null, null, tfm);
 }
