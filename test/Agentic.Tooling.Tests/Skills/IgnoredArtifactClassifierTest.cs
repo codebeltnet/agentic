@@ -123,17 +123,29 @@ public class IgnoredArtifactClassifierTest : Test
     }
 
     [Fact]
-    public void NuGetAssetListedInProjectAssetsJson_ShouldAllowValidLibraryInTargetFrameworkOutput()
+    public void NuGetAssetListedInProjectAssetsJson_ShouldRequireExactByteMatchAgainstPackageFolder()
     {
         using var dir = new TempDir();
         var projectDir = SeedDotNetProjectArtifacts(dir.Root, "src/App", "App");
+        var packageRoot = Path.Combine(dir.Root, "nuget-cache");
+        var cachedAsset = Path.Combine(packageRoot, "xunit.v3.runner.utility", "1.0.0", "_content", "runners", "netcore", "xunit.v3.runner.utility.netcore.dll");
+        Directory.CreateDirectory(Path.GetDirectoryName(cachedAsset)!);
+        byte[] genuineNuGetBytes = [.. MinimalPeBytes, 0x11, 0x22, 0x33, 0x44];
+        byte[] tamperedPeBytes = [.. MinimalPeBytes, 0x99, 0x88, 0x77, 0x66];
+        File.WriteAllBytes(cachedAsset, genuineNuGetBytes);
+
+        var escapedRoot = packageRoot.Replace("\\", "\\\\", StringComparison.Ordinal);
         File.WriteAllText(Path.Combine(projectDir, "obj", "project.assets.json"),
-            """
+            $$"""
             {
               "version": 3,
               "targets": {},
+              "packageFolders": {
+                "{{escapedRoot}}": {}
+              },
               "libraries": {
                 "xunit.v3.runner.utility/1.0.0": {
+                  "path": "xunit.v3.runner.utility/1.0.0",
                   "files": [
                     "_content/runners/netcore/xunit.v3.runner.utility.netcore.dll"
                   ]
@@ -141,11 +153,91 @@ public class IgnoredArtifactClassifierTest : Test
               }
             }
             """);
-        var runnerDll = Path.Combine(projectDir, "bin", "Release", "net10.0", "xunit.v3.runner.utility.netcore.dll");
-        File.WriteAllBytes(runnerDll, MinimalPeBytes);
 
-        var result = IgnoredArtifactClassifier.Classify(dir.Root, ["src/App/obj/", "src/App/bin/"]);
-        Assert.True(result.AllDisposable, $"Unexpected retained entries: {string.Join(", ", result.RetainedEntries)}");
+        var runnerDll = Path.Combine(projectDir, "bin", "Release", "net10.0", "xunit.v3.runner.utility.netcore.dll");
+
+        // 1. Exact byte-for-byte copy of the NuGet package asset qualifies.
+        File.WriteAllBytes(runnerDll, genuineNuGetBytes);
+        var validResult = IgnoredArtifactClassifier.Classify(dir.Root, ["src/App/obj/", "src/App/bin/"]);
+        Assert.True(validResult.AllDisposable, $"Unexpected retained entries: {string.Join(", ", validResult.RetainedEntries)}");
+
+        // 2. A manually supplied or modified valid PE binary sharing the exact NuGet filename must be blocked.
+        File.WriteAllBytes(runnerDll, tamperedPeBytes);
+        var tamperedResult = IgnoredArtifactClassifier.Classify(dir.Root, ["src/App/obj/", "src/App/bin/"]);
+        Assert.False(tamperedResult.AllDisposable);
+        Assert.Contains("src/App/bin/", tamperedResult.RetainedEntries);
+
+        // 3. Missing NuGet package cache file must fail closed.
+        File.WriteAllBytes(runnerDll, genuineNuGetBytes);
+        File.Delete(cachedAsset);
+        var missingCacheResult = IgnoredArtifactClassifier.Classify(dir.Root, ["src/App/obj/", "src/App/bin/"]);
+        Assert.False(missingCacheResult.AllDisposable);
+        Assert.Contains("src/App/bin/", missingCacheResult.RetainedEntries);
+    }
+
+    [Fact]
+    public void ReplacedManifestListedBinary_ShouldBlockCleanup()
+    {
+        using var dir = new TempDir();
+        var projectDir = SeedDotNetProjectArtifacts(dir.Root, "src/App", "App");
+        var binDll = Path.Combine(projectDir, "bin", "Release", "net10.0", "App.dll");
+        var objDll = Path.Combine(projectDir, "obj", "Release", "net10.0", "App.dll");
+        var manifest = Path.Combine(projectDir, "obj", "Release", "net10.0", "App.csproj.FileListAbsolute.txt");
+
+        // Record obj/Release/net10.0/App.dll matching bin/Release/net10.0/App.dll, as MSBuild does.
+        File.WriteAllBytes(objDll, MinimalPeBytes);
+        File.AppendAllLines(manifest, [objDll]);
+        Assert.True(IgnoredArtifactClassifier.Classify(dir.Root, ["src/App/obj/", "src/App/bin/"]).AllDisposable);
+
+        // 1. Replacing manifest-listed App.dll with a different valid PE binary diverges from obj/App.dll -> blocked.
+        byte[] manuallySuppliedPe = [.. MinimalPeBytes, 0xDE, 0xAD, 0xBE, 0xEF];
+        File.WriteAllBytes(binDll, manuallySuppliedPe);
+        var replacedWithPe = IgnoredArtifactClassifier.Classify(dir.Root, ["src/App/obj/", "src/App/bin/"]);
+        Assert.False(replacedWithPe.AllDisposable);
+        Assert.Contains("src/App/bin/", replacedWithPe.RetainedEntries);
+
+        // 2. Replacing manifest-listed App.dll with non-PE text content (even without obj/ counterpart) -> blocked.
+        File.Delete(objDll);
+        File.WriteAllText(binDll, "manually preserved text content");
+        var replacedWithText = IgnoredArtifactClassifier.Classify(dir.Root, ["src/App/obj/", "src/App/bin/"]);
+        Assert.False(replacedWithText.AllDisposable);
+        Assert.Contains("src/App/bin/", replacedWithText.RetainedEntries);
+
+        // 3. Replacing a manifest-listed NuGet dependency DLL with a different valid PE binary -> blocked via packageFolders SHA-256.
+        File.WriteAllBytes(binDll, MinimalPeBytes);
+        var packageRoot = Path.Combine(dir.Root, "nuget-cache");
+        var cachedDep = Path.Combine(packageRoot, "cuemon.core", "1.0.0", "lib", "net10.0", "Cuemon.Core.dll");
+        Directory.CreateDirectory(Path.GetDirectoryName(cachedDep)!);
+        byte[] genuineDepBytes = [.. MinimalPeBytes, 0x01, 0x02, 0x03, 0x04];
+        File.WriteAllBytes(cachedDep, genuineDepBytes);
+        var escapedRoot = packageRoot.Replace("\\", "\\\\", StringComparison.Ordinal);
+        File.WriteAllText(Path.Combine(projectDir, "obj", "project.assets.json"),
+            $$"""
+            {
+              "version": 3,
+              "targets": {},
+              "packageFolders": {
+                "{{escapedRoot}}": {}
+              },
+              "libraries": {
+                "Cuemon.Core/1.0.0": {
+                  "path": "cuemon.core/1.0.0",
+                  "files": [
+                    "lib/net10.0/Cuemon.Core.dll"
+                  ]
+                }
+              }
+            }
+            """);
+        var binDep = Path.Combine(projectDir, "bin", "Release", "net10.0", "Cuemon.Core.dll");
+        File.WriteAllBytes(binDep, genuineDepBytes);
+        File.AppendAllLines(manifest, [binDep]);
+        Assert.True(IgnoredArtifactClassifier.Classify(dir.Root, ["src/App/obj/", "src/App/bin/"]).AllDisposable);
+
+        File.WriteAllBytes(binDep, manuallySuppliedPe);
+        var replacedNuGetDep = IgnoredArtifactClassifier.Classify(dir.Root, ["src/App/obj/", "src/App/bin/"]);
+        Assert.False(replacedNuGetDep.AllDisposable);
+        Assert.Contains("src/App/bin/", replacedNuGetDep.RetainedEntries);
     }
 
     [Theory]
