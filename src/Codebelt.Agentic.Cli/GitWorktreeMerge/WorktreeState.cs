@@ -190,6 +190,8 @@ internal static class WorktreeState
         var targetState = await ReadStateAsync(repository, target, includeIgnored: false, token);
         if (!targetState.Clean) blockers.Add("target-state-unverified-or-dirty");
         var attached = repository.Worktrees.Where(tree => tree.Branch == args[4]).ToArray();
+        Worktree? checkedSourceTree = null;
+        string? checkedIgnoredFingerprint = null;
         if (args[6] == "-")
         {
             if (attached.Length != 0) blockers.Add("source-still-checked-out");
@@ -204,11 +206,14 @@ internal static class WorktreeState
             else
             {
                 var tree = attached[0];
+                checkedSourceTree = tree;
                 if (tree.Primary || Paths.Equals(tree.Path, target.Path)) blockers.Add("protected-worktree");
                 if (tree.Locked is not null || tree.Prunable is not null) blockers.Add("locked-or-prunable-worktree");
                 if (repository.Worktrees.Any(other => IsNested(tree.Path, other.Path))) blockers.Add("nested-registered-worktree");
                 var state = await ReadStateAsync(repository, tree, includeIgnored: true, token);
-                if (!state.Clean) blockers.Add("source-state-unverified-or-dirty");
+                var (sourceClean, fingerprint) = EvaluateSourceState(tree.Path, state);
+                checkedIgnoredFingerprint = fingerprint;
+                if (!sourceClean) blockers.Add("source-state-unverified-or-dirty");
                 if (state.HasGitlinks) blockers.Add("source-has-submodules");
                 if (state.Available && await HasUnreferencedHistoryAsync(tree.Path, token)) blockers.Add("unreferenced-worktree-history");
             }
@@ -222,7 +227,47 @@ internal static class WorktreeState
         }
 
         await VerifyInventoryAsync(repository, token);
+        if (blockers.Count == 0 && checkedSourceTree is not null)
+        {
+            var recheckedState = await ReadStateAsync(repository, checkedSourceTree, includeIgnored: true, token);
+            var (recheckedClean, recheckedFingerprint) = EvaluateSourceState(checkedSourceTree.Path, recheckedState);
+            if (!recheckedClean || recheckedState.HasGitlinks
+                || !string.Equals(recheckedFingerprint, checkedIgnoredFingerprint, StringComparison.Ordinal))
+            {
+                blockers.Add("source-state-unverified-or-dirty");
+            }
+        }
+
         return blockers;
+    }
+
+    private static (bool Clean, string Fingerprint) EvaluateSourceState(string treePath, WorktreeStatus state)
+    {
+        if (!state.Available || state.Operations.Length > 0 || state.HasHiddenIndexEntries)
+        {
+            return (false, string.Empty);
+        }
+
+        if (state.Status.Length == 0)
+        {
+            return (true, string.Empty);
+        }
+
+        var ignoredPaths = new List<string>();
+        foreach (var entry in state.Status)
+        {
+            if (entry.StartsWith("! ", StringComparison.Ordinal))
+            {
+                ignoredPaths.Add(entry[2..]);
+            }
+            else
+            {
+                return (false, string.Empty);
+            }
+        }
+
+        var classification = IgnoredArtifactClassifier.Classify(treePath, ignoredPaths);
+        return (classification.AllDisposable, classification.Fingerprint);
     }
 
     private static async Task<Repository> OpenAsync(string directory, CancellationToken token)

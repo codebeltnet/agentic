@@ -1,0 +1,255 @@
+using System.Diagnostics;
+using Codebelt.Agentic.Cli.GitWorktreeMerge;
+using Codebelt.Extensions.Xunit;
+using Xunit;
+
+namespace Agentic.Tooling.Tests.Skills;
+
+/// <summary>
+/// Fast in-process behavioral tests for deterministic classification of ignored .NET build, test, and coverage artifacts.
+/// </summary>
+public class IgnoredArtifactClassifierTest : Test
+{
+    private static readonly byte[] MinimalPeBytes = [0x4D, 0x5A, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00];
+    private static readonly byte[] MinimalPortablePdbBytes = [0x42, 0x53, 0x4A, 0x42, 0x01, 0x00, 0x01, 0x00];
+
+    public IgnoredArtifactClassifierTest(ITestOutputHelper output) : base(output)
+    {
+    }
+
+    [Fact]
+    public void OrdinaryDotNetBuildAndTestArtifacts_ShouldClassifyAsDisposable()
+    {
+        using var dir = new TempDir();
+        SeedDotNetProjectArtifacts(dir.Root, "src/App", "App");
+        SeedTestResults(dir.Root, "TestResults");
+
+        var result = IgnoredArtifactClassifier.Classify(dir.Root, ["src/App/obj/", "src/App/bin/", "TestResults/"]);
+
+        Assert.True(result.AllDisposable, $"Unexpected retained entries: {string.Join(", ", result.RetainedEntries)}");
+        Assert.Empty(result.RetainedEntries);
+        Assert.True(result.DisposableFileCount >= 10);
+        Assert.False(string.IsNullOrEmpty(result.Fingerprint));
+    }
+
+    [Fact]
+    public void ManifestListedContentInBin_ShouldClassifyAsDisposableWhileUnlistedSiblingBlocks()
+    {
+        using var dir = new TempDir();
+        var projectDir = SeedDotNetProjectArtifacts(dir.Root, "src/App", "App");
+        var copiedTemplate = Path.Combine(projectDir, "bin", "Release", "net10.0", "Resources", "template.html");
+        Directory.CreateDirectory(Path.GetDirectoryName(copiedTemplate)!);
+        File.WriteAllText(copiedTemplate, "<html>generated copy</html>");
+
+        var manifest = Path.Combine(projectDir, "obj", "Release", "net10.0", "App.csproj.FileListAbsolute.txt");
+        File.AppendAllLines(manifest, [copiedTemplate]);
+
+        var clean = IgnoredArtifactClassifier.Classify(dir.Root, ["src/App/obj/", "src/App/bin/"]);
+        Assert.True(clean.AllDisposable);
+
+        // An unlisted file next to the manifest-listed file must fail closed.
+        var unlisted = Path.Combine(projectDir, "bin", "Release", "net10.0", "Resources", "manual-notes.html");
+        File.WriteAllText(unlisted, "<html>hand-written notes</html>");
+
+        var blocked = IgnoredArtifactClassifier.Classify(dir.Root, ["src/App/obj/", "src/App/bin/"]);
+        Assert.False(blocked.AllDisposable);
+        Assert.Contains("src/App/bin/", blocked.RetainedEntries);
+    }
+
+    [Theory]
+    [InlineData("bin/Release/net10.0/notes.txt", "user notes")]
+    [InlineData("obj/Release/net10.0/Scratch.cs", "public class Scratch {}")]
+    [InlineData("bin/Release/net10.0/fake.dll", "not a PE binary")]
+    [InlineData("bin/Release/net10.0/fake.pdb", "not a PDB binary")]
+    [InlineData("obj/Release/net10.0/custom.json", "{ \"custom\": true }")]
+    public void UnknownOrUnverifiedFilesInsideBinAndObj_ShouldBlockCleanup(string relativePath, string content)
+    {
+        using var dir = new TempDir();
+        var projectDir = SeedDotNetProjectArtifacts(dir.Root, "src/App", "App");
+        var file = Path.Combine(projectDir, relativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, content);
+
+        var result = IgnoredArtifactClassifier.Classify(dir.Root, ["src/App/obj/", "src/App/bin/"]);
+
+        Assert.False(result.AllDisposable);
+        Assert.NotEmpty(result.RetainedEntries);
+    }
+
+    [Theory]
+    [InlineData(".env")]
+    [InlineData(".env.local")]
+    [InlineData("secrets.json")]
+    [InlineData("appsettings.Development.json")]
+    [InlineData("appsettings.Local.json")]
+    [InlineData("signing.snk")]
+    [InlineData("cert.pfx")]
+    [InlineData("private.key")]
+    [InlineData("App.csproj.user")]
+    public void SecretsAndLocalConfiguration_ShouldAlwaysBlockEvenWhenInsideBinOrManifest(string secretFileName)
+    {
+        using var dir = new TempDir();
+        var projectDir = SeedDotNetProjectArtifacts(dir.Root, "src/App", "App");
+        var secretInBin = Path.Combine(projectDir, "bin", "Release", "net10.0", secretFileName);
+        File.WriteAllText(secretInBin, "SECRET=do-not-delete");
+
+        // Even if MSBuild copied it and listed it in FileListAbsolute.txt, secret/config guard must retain it.
+        var manifest = Path.Combine(projectDir, "obj", "Release", "net10.0", "App.csproj.FileListAbsolute.txt");
+        File.AppendAllLines(manifest, [secretInBin]);
+
+        var result = IgnoredArtifactClassifier.Classify(dir.Root, ["src/App/obj/", "src/App/bin/"]);
+
+        Assert.False(result.AllDisposable);
+        Assert.Contains("src/App/bin/", result.RetainedEntries);
+    }
+
+    [Fact]
+    public void DirectoryNamesWithoutPositiveEvidenceOrProjectContext_ShouldBlockCleanup()
+    {
+        using var dir = new TempDir();
+        // Empty bin/ and obj/ beside a real .csproj lack positive generated evidence.
+        var projectDir = Path.Combine(dir.Root, "src", "EmptyApp");
+        Directory.CreateDirectory(Path.Combine(projectDir, "bin"));
+        Directory.CreateDirectory(Path.Combine(projectDir, "obj"));
+        File.WriteAllText(Path.Combine(projectDir, "EmptyApp.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+
+        var emptyResult = IgnoredArtifactClassifier.Classify(dir.Root, ["src/EmptyApp/bin/", "src/EmptyApp/obj/"]);
+        Assert.False(emptyResult.AllDisposable);
+
+        // A bin/ directory without any .NET project file must never be trusted.
+        var nonDotNetBin = Path.Combine(dir.Root, "tools", "bin");
+        Directory.CreateDirectory(nonDotNetBin);
+        File.WriteAllBytes(Path.Combine(nonDotNetBin, "helper.dll"), MinimalPeBytes);
+        File.WriteAllText(Path.Combine(nonDotNetBin, "helper.deps.json"), "{ \"runtimeTarget\": {}, \"targets\": {} }");
+
+        var nonProjectResult = IgnoredArtifactClassifier.Classify(dir.Root, ["tools/bin/"]);
+        Assert.False(nonProjectResult.AllDisposable);
+    }
+
+    [Fact]
+    public void ReparsePointsSymlinksAndJunctions_ShouldNotBeTraversedAndShouldBlockCleanup()
+    {
+        using var dir = new TempDir();
+        var projectDir = SeedDotNetProjectArtifacts(dir.Root, "src/App", "App");
+        var outsideDir = Path.Combine(dir.Root, "valuable-outside");
+        Directory.CreateDirectory(outsideDir);
+        File.WriteAllText(Path.Combine(outsideDir, "precious.txt"), "keep me");
+
+        var linkPath = Path.Combine(projectDir, "bin", "Release", "net10.0", "linked-dir");
+        var createdLink = TryCreateDirectoryLinkOrJunction(linkPath, outsideDir);
+        Assert.True(createdLink, "Test environment should support NTFS junctions on Windows or symlinks on Unix.");
+
+        var result = IgnoredArtifactClassifier.Classify(dir.Root, ["src/App/obj/", "src/App/bin/"]);
+
+        Assert.False(result.AllDisposable);
+        Assert.Contains("src/App/bin/", result.RetainedEntries);
+        Assert.True(File.Exists(Path.Combine(outsideDir, "precious.txt")));
+    }
+
+    [Fact]
+    public void InspectionErrorsAndPathTraversal_ShouldFailClosed()
+    {
+        using var dir = new TempDir();
+        var projectDir = SeedDotNetProjectArtifacts(dir.Root, "src/App", "App");
+
+        // Path traversal and missing paths must fail closed.
+        var traversal = IgnoredArtifactClassifier.Classify(dir.Root, ["../outside/"]);
+        Assert.False(traversal.AllDisposable);
+
+        var missing = IgnoredArtifactClassifier.Classify(dir.Root, ["src/App/nonexistent/"]);
+        Assert.False(missing.AllDisposable);
+
+        // An unreadable/exclusively locked file in bin/ must fail closed on inspection error.
+        if (OperatingSystem.IsWindows())
+        {
+            var depsPath = Path.Combine(projectDir, "bin", "Release", "net10.0", "App.deps.json");
+            using var exclusiveLock = new FileStream(depsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            var lockedResult = IgnoredArtifactClassifier.Classify(dir.Root, ["src/App/bin/"]);
+            Assert.False(lockedResult.AllDisposable);
+        }
+    }
+
+    internal static string SeedDotNetProjectArtifacts(string worktreeRoot, string projectRelativePath, string projectName)
+    {
+        var projectDir = Path.Combine(worktreeRoot, projectRelativePath);
+        var objRoot = Path.Combine(projectDir, "obj");
+        var objTfm = Path.Combine(objRoot, "Release", "net10.0");
+        var binTfm = Path.Combine(projectDir, "bin", "Release", "net10.0");
+        Directory.CreateDirectory(objTfm);
+        Directory.CreateDirectory(binTfm);
+
+        File.WriteAllText(Path.Combine(projectDir, $"{projectName}.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        File.WriteAllText(Path.Combine(objRoot, "project.assets.json"), "{ \"version\": 3, \"targets\": {}, \"project\": {} }");
+        File.WriteAllText(Path.Combine(objRoot, "project.nuget.cache"), "{ \"version\": 2, \"dgSpecHash\": \"abc123\" }");
+        File.WriteAllText(Path.Combine(objRoot, $"{projectName}.csproj.nuget.dgspec.json"), "{ \"format\": 1, \"restore\": {} }");
+        File.WriteAllText(Path.Combine(objRoot, $"{projectName}.csproj.nuget.g.props"), "<Project ToolsVersion=\"14.0\" />");
+        File.WriteAllText(Path.Combine(objTfm, $"{projectName}.AssemblyInfo.cs"), "// <auto-generated />\nusing System;\n");
+        File.WriteAllText(Path.Combine(objTfm, $"{projectName}.GlobalUsings.g.cs"), "// <auto-generated/>\nglobal using System;\n");
+        File.WriteAllText(Path.Combine(objTfm, $"{projectName}.GeneratedMSBuildEditorConfig.editorconfig"), "is_global = true\n");
+        File.WriteAllText(Path.Combine(objTfm, $"{projectName}.csproj.CoreCompileInputs.cache"), "hash");
+        File.WriteAllText(Path.Combine(objTfm, $"{projectName}.Up2Date"), string.Empty);
+
+        var dllPath = Path.Combine(binTfm, $"{projectName}.dll");
+        var pdbPath = Path.Combine(binTfm, $"{projectName}.pdb");
+        var depsPath = Path.Combine(binTfm, $"{projectName}.deps.json");
+        var runtimeConfigPath = Path.Combine(binTfm, $"{projectName}.runtimeconfig.json");
+        File.WriteAllBytes(dllPath, MinimalPeBytes);
+        File.WriteAllBytes(pdbPath, MinimalPortablePdbBytes);
+        File.WriteAllText(depsPath, "{ \"runtimeTarget\": { \"name\": \".NETCoreApp,Version=v10.0\" }, \"targets\": {} }");
+        File.WriteAllText(runtimeConfigPath, "{ \"runtimeOptions\": { \"tfm\": \"net10.0\" } }");
+
+        File.WriteAllLines(Path.Combine(objTfm, $"{projectName}.csproj.FileListAbsolute.txt"),
+            [dllPath, pdbPath, depsPath, runtimeConfigPath]);
+
+        return projectDir;
+    }
+
+    internal static void SeedTestResults(string worktreeRoot, string relativePath)
+    {
+        var resultsDir = Path.Combine(worktreeRoot, relativePath);
+        Directory.CreateDirectory(resultsDir);
+        File.WriteAllText(Path.Combine(resultsDir, "run.trx"), "<?xml version=\"1.0\"?><TestRun id=\"1\" xmlns=\"http://microsoft.com/schemas/VisualStudio/TeamTest/2010\" />");
+        File.WriteAllText(Path.Combine(resultsDir, "coverage.opencover.xml"), "<?xml version=\"1.0\"?><CoverageSession />");
+        File.WriteAllText(Path.Combine(resultsDir, "coverage.cobertura.xml"), "<?xml version=\"1.0\"?><coverage line-rate=\"1\" />");
+        File.WriteAllText(Path.Combine(resultsDir, "results.junit.xml"), "<?xml version=\"1.0\"?><testsuites><testsuite name=\"T\" /></testsuites>");
+    }
+
+    internal static bool TryCreateDirectoryLinkOrJunction(string linkPath, string targetPath)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(linkPath, targetPath);
+            return true;
+        }
+        catch (Exception) when (OperatingSystem.IsWindows())
+        {
+            using var process = Process.Start(new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = $"/c mklink /J \"{linkPath}\" \"{targetPath}\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            process?.WaitForExit(5000);
+            return process?.ExitCode == 0 && Directory.Exists(linkPath);
+        }
+    }
+
+    private sealed class TempDir : IDisposable
+    {
+        public string Root { get; } = Directory.CreateTempSubdirectory("agentic-artifacts-").FullName;
+
+        public void Dispose()
+        {
+            try
+            {
+                Directory.Delete(Root, recursive: true);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+}
