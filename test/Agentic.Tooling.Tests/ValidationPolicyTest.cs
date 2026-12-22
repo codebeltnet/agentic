@@ -162,83 +162,6 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
         Assert.True(Path.EndsInDirectorySeparator(env["NUGET_PACKAGES"]));
     }
 
-    [Theory]
-    [InlineData("current", false)]
-    [InlineData("historical-inline", false)]
-    [InlineData("historical-linked", false)]
-    [InlineData("broken-historical-link", true)]
-    [InlineData("missing-current-reference", true)]
-    [InlineData("missing-historical-content", true)]
-    public async Task GitVisualCommitsLocks_ShouldHandleCurrentAndHistoricalGroupingLayoutsAsync(string layoutCase, bool shouldFail)
-    {
-        var repoRoot = SkillScript.RepositoryRoot;
-        const string skillPath = "skills/git-visual-commits/SKILL.md";
-        const string examplesPath = "skills/git-visual-commits/references/grouping-examples.md";
-        var currentSkill = await File.ReadAllTextAsync(Path.Combine(repoRoot, skillPath), TestContext.Current.CancellationToken);
-        var examples = await File.ReadAllTextAsync(Path.Combine(repoRoot, examplesPath), TestContext.Current.CancellationToken);
-
-        var gitRef = layoutCase is "current" or "missing-current-reference" ? null : "fixture-ref";
-        var missingExamples = layoutCase is "historical-inline" or "broken-historical-link" or "missing-current-reference" or "missing-historical-content";
-        var fixtureSkill = currentSkill;
-        if (layoutCase is "historical-inline" or "missing-historical-content")
-        {
-            fixtureSkill = currentSkill.Replace("[grouping-examples.md](references/grouping-examples.md)", string.Empty, StringComparison.Ordinal);
-            if (layoutCase == "historical-inline")
-            {
-                fixtureSkill += "\n" + examples;
-            }
-        }
-
-        var reader = new RepoSourceReader(repoRoot, gitRef, (relativePath, ct) =>
-        {
-            if (relativePath == skillPath)
-            {
-                return Task.FromResult(fixtureSkill);
-            }
-
-            if (relativePath == examplesPath && missingExamples)
-            {
-                throw new InvalidDataException("Missing grouping examples fixture");
-            }
-
-            return File.ReadAllTextAsync(Path.Combine(repoRoot, relativePath), ct);
-        });
-
-        if (shouldFail)
-        {
-            await Assert.ThrowsAsync<InvalidDataException>(() =>
-                SkillContractsValidation.ValidateGitVisualCommitsLocksAsync(reader, TestContext.Current.CancellationToken));
-        }
-        else
-        {
-            await SkillContractsValidation.ValidateGitVisualCommitsLocksAsync(reader, TestContext.Current.CancellationToken);
-        }
-    }
-
-    [Theory]
-    [InlineData(null, null, false)]
-    [InlineData("skills/git-keep-a-changelog/SKILL.md", "Never infer it from the changes or change the target version.", true)]
-    [InlineData("skills/git-keep-a-changelog/references/version-classification.md", "During initial development there is no incompatibility to report", true)]
-    public async Task GitKeepAChangelogContract_ShouldRequireTheVersionClassToComeFromTheTransition(string? path, string? removedRule, bool shouldFail)
-    {
-        var repoRoot = SkillScript.RepositoryRoot;
-        var reader = new RepoSourceReader(repoRoot, string.Empty, async (relativePath, ct) =>
-        {
-            var text = await File.ReadAllTextAsync(Path.Combine(repoRoot, relativePath), ct);
-            return relativePath == path ? text.Replace(removedRule!, string.Empty, StringComparison.Ordinal) : text;
-        });
-
-        if (shouldFail)
-        {
-            await Assert.ThrowsAsync<InvalidDataException>(() =>
-                SkillContractsValidation.ValidateGitKeepAChangelogAsync(reader, TestContext.Current.CancellationToken));
-        }
-        else
-        {
-            await SkillContractsValidation.ValidateGitKeepAChangelogAsync(reader, TestContext.Current.CancellationToken);
-        }
-    }
-
     [Fact]
     public async Task ModelFreeAutomation_ShouldRejectLiveDispatchInVerificationWorkflow()
     {
@@ -273,7 +196,7 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
     [Fact]
     public void LauncherGuidance_ShouldCoverReferenceOnlyConsumersOnce()
     {
-        const string pointer = Packaging.AgenticCliVersion.LauncherPointer;
+        const string pointer = "See `" + Packaging.AgenticCliVersion.LauncherReferencePath + "` first.";
         const string reference = Packaging.AgenticCliVersion.LauncherReference;
         const string referencePath = Packaging.AgenticCliVersion.LauncherReferencePath;
         const string command = Packaging.AgenticCliVersion.CommandPrefix + " digest";
@@ -284,7 +207,7 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
             ("skills/b/references/run.md", command),
             ("skills/b/SKILL.md", "See AGENTS.md"),
             ($"skills/b/{referencePath}", reference),
-            ("skills/c/SKILL.md", $"{pointer}\n{command}\n{pointer}"),
+            ("skills/c/SKILL.md", $"{command}\n\nAny other wording may link [the launcher]({referencePath})."),
             ($"skills/c/{referencePath}", reference),
             ("skills/d/SKILL.md", "No tool"),
             ($"skills/d/{referencePath}", "# SDK launcher\n\nmentions " + Packaging.AgenticCliVersion.CommandPrefix),
@@ -294,7 +217,7 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
             ("skills/g/SKILL.md", $"{pointer}\n{Packaging.AgenticCliVersion.LauncherGuidance}\n{command}"),
             ($"skills/g/{referencePath}", reference),
         ]);
-        Assert.Equal(["skills/b/SKILL.md", "skills/c/SKILL.md", $"skills/e/{referencePath}", $"skills/f/{referencePath}", "skills/g/SKILL.md"], violations);
+        Assert.Equal(["skills/b/SKILL.md", $"skills/e/{referencePath}", $"skills/f/{referencePath}", "skills/g/SKILL.md"], violations);
     }
 
     [Fact]

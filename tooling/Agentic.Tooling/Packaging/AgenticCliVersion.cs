@@ -53,9 +53,6 @@ internal static class AgenticCliVersion
     /// <summary>The exact content of <see cref="LauncherReferencePath"/>, stamped by <c>agentic-tooling stamp-launcher-guidance</c>.</summary>
     public const string LauncherReference = $"# SDK launcher\n\n{LauncherGuidance}\n";
 
-    /// <summary>The one line in <c>SKILL.md</c> that sends the agent to <see cref="LauncherReferencePath"/> before its first CLI call.</summary>
-    public const string LauncherPointer = $"Before running any `dnx` command in this skill, read [{LauncherReferencePath}]({LauncherReferencePath}) and apply it.";
-
     /// <summary>Skill documents (Markdown, JSON and C# under <c>skills/</c>) that may invoke the CLI tool.</summary>
     public static bool IsSkillDocument(string relativePath) =>
         relativePath.StartsWith("skills/", StringComparison.Ordinal) &&

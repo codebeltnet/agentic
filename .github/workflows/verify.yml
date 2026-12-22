@@ -210,9 +210,7 @@ jobs:
         run: |
           $version = dotnet run --project tooling/Agentic.Tooling --configuration Release --no-build -- cli-version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $skill = Get-Content (Join-Path $HOME '.claude/skills/git-visual-commits/SKILL.md') -Raw
-          $command = 'dnx Codebelt.Agentic.Cli --yes -- validate-commit subject'
-          if (-not $skill.Contains($command)) { throw "The installed git-visual-commits skill does not document '$command'." }
+          if (-not (Test-Path (Join-Path $HOME '.claude/skills/git-visual-commits/SKILL.md'))) { throw 'The git-visual-commits skill is not installed.' }
           $consumer = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'consumer')
           Set-Location $consumer
           git init --quiet

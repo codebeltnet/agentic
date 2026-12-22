@@ -148,7 +148,7 @@ public class CsrunCommandLineTest : Test
     }
 
     [Fact]
-    public void MaintainedSkillArtifacts_ShouldKeepFixtureIntentLinksAndPublishedSourceParity()
+    public void MaintainedFixtures_ShouldKeepTheirIntentAndPins()
     {
         Assert.True(CsrunSkillArtifacts.Validate(Csrun.Root) > 0);
     }

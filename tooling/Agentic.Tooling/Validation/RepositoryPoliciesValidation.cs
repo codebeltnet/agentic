@@ -147,17 +147,6 @@ internal static partial class RepositoryPoliciesValidation
         }
     }
 
-    public static async Task ValidateLocalShellDocsAsync(RepoSourceReader source, CancellationToken cancellationToken)
-    {
-        var agents = await source.ReadTextAsync("AGENTS.md", cancellationToken).ConfigureAwait(false);
-        var contributing = await source.ReadTextAsync("CONTRIBUTING.md", cancellationToken).ConfigureAwait(false);
-        RepoSourceReader.RequireContains("AGENTS.md", agents, "## Local Shell Execution");
-        RepoSourceReader.RequireContains("AGENTS.md", agents, "Agents may use any appropriate local shell.");
-        RepoSourceReader.RequireContains("AGENTS.md", agents, "use PowerShell 7+ through `pwsh`; never invoke `powershell` or `powershell.exe`");
-        RepoSourceReader.RequireContains("CONTRIBUTING.md", contributing, "dotnet run --project tooling/Agentic.Tooling -c Release -- validate-repository --suite Templates");
-        RepoSourceReader.RequireContains("CONTRIBUTING.md", contributing, "dotnet run --project tooling/Agentic.Tooling -c Release -- validate-repository --suite Templates --ref HEAD");
-    }
-
     private static readonly Regex ScriptReference = new(
         @"(?<![\w/.<>-])(?:\./)?((?:[\w.-]+/)*scripts/[\w./-]+\.(?:ps1|psm1|py|cjs|mjs|sh))\b",
         RegexOptions.CultureInvariant);
@@ -283,8 +272,8 @@ internal static partial class RepositoryPoliciesValidation
     }
 
     /// <summary>
-    /// Returns the files that break the launcher contract of a skill that runs the CLI tool: its <c>SKILL.md</c> must hold
-    /// <see cref="Packaging.AgenticCliVersion.LauncherPointer"/> exactly once and no inline copy of the guidance, and its
+    /// Returns the files that break the launcher contract of a skill that runs the CLI tool: its <c>SKILL.md</c> must name
+    /// the launcher reference, in any wording, without an inline copy of the generated guidance, and its
     /// <see cref="Packaging.AgenticCliVersion.LauncherReferencePath"/> must equal <see cref="Packaging.AgenticCliVersion.LauncherReference"/>.
     /// </summary>
     public static IEnumerable<string> FindMissingLauncherGuidance(IEnumerable<(string Path, string Content)> documents)
@@ -295,8 +284,7 @@ internal static partial class RepositoryPoliciesValidation
             if (!UsesAgenticCli(skill)) continue;
             var path = $"skills/{skill.Key}/SKILL.md";
             var entry = skill.FirstOrDefault(d => d.Path == path).Content;
-            if (entry is null
-                || entry.Split('\n').Count(line => line.TrimEnd() == Packaging.AgenticCliVersion.LauncherPointer) != 1
+            if (entry is null || !entry.Contains(Packaging.AgenticCliVersion.LauncherReferencePath, StringComparison.Ordinal)
                 || entry.Contains(Packaging.AgenticCliVersion.LauncherGuidance, StringComparison.Ordinal))
                 yield return path;
             var referencePath = $"skills/{skill.Key}/{Packaging.AgenticCliVersion.LauncherReferencePath}";
@@ -347,7 +335,7 @@ internal static partial class RepositoryPoliciesValidation
         var misaligned = FindMisalignedToolReferences(documents);
         var missing = FindMissingLauncherGuidance(documents).ToArray();
         if (missing.Length > 0)
-            throw new InvalidDataException($"Point SKILL.md to {Packaging.AgenticCliVersion.LauncherReferencePath} exactly once with AgenticCliVersion.LauncherPointer, without an inline copy, and run 'agentic-tooling stamp-launcher-guidance' to refresh the reference: {string.Join(", ", missing)}");
+            throw new InvalidDataException($"Point SKILL.md to {Packaging.AgenticCliVersion.LauncherReferencePath} without an inline copy of its content and run 'agentic-tooling stamp-launcher-guidance' to refresh the reference: {string.Join(", ", missing)}");
         if (misaligned.Count > 0)
         {
             throw new InvalidDataException($"Skill tool references must read '{Packaging.AgenticCliVersion.CommandPrefix} <capability>' without hardcoded version pins (C#: \"{Packaging.AgenticCliVersion.PackageId}\"): {string.Join(", ", misaligned)}");

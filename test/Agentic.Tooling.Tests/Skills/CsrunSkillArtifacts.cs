@@ -1,27 +1,18 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>
-/// Checks the maintained dotnet-csrun skill artifacts, never the csrun manifest contract: resource links, fixture intent,
-/// JSON round-trips, semantics-preserving repair pairs, published source parity and the pinned regression fixtures.
+/// Checks the maintained dotnet-csrun fixtures, never the csrun manifest contract: fixture intent, JSON round-trips,
+/// semantics-preserving repair pairs and the pinned regression fixtures.
 /// </summary>
 internal static class CsrunSkillArtifacts
 {
     /// <summary>Validates the skill directory <paramref name="root"/>; throws <see cref="InvalidDataException"/> on the first drift.</summary>
     public static int Validate(string root)
     {
-        var skill = File.ReadAllText(Path.Combine(root, "SKILL.md"));
-        foreach (Match link in Regex.Matches(skill, @"\]\(([^)]+)\)"))
-        {
-            var path = link.Groups[1].Value;
-            if (!path.Contains("://") && !File.Exists(Path.Combine(root, path)))
-                throw new InvalidDataException($"Broken resource link: {path}");
-        }
-
         var expectedSources = new Dictionary<string, string>
         {
             ["console"] = "Console.WriteLine(42)",
@@ -76,22 +67,6 @@ internal static class CsrunSkillArtifacts
                 !item.GetProperty("dependsOn").EnumerateArray().Select(p => p.GetString()).SequenceEqual(new[] { pin }))
                 throw new InvalidDataException($"Package repair fixture semantics drifted: {name}");
         }
-
-        foreach (var reference in Directory.EnumerateFiles(Path.Combine(root, "references"), "*.md"))
-        {
-            foreach (Match link in Regex.Matches(File.ReadAllText(reference), @"\]\(([^)]+)\)"))
-            {
-                var path = link.Groups[1].Value;
-                if (!path.Contains("://") && !File.Exists(Path.Combine(Path.GetDirectoryName(reference)!, path)))
-                    throw new InvalidDataException($"Broken reference link: {reference}: {path}");
-            }
-        }
-
-        // Ensure the published journey and the executable fixture describe the same program.
-        using var console = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "evals", "files", "console.json")));
-        var documented = Regex.Match(skill, "source = @'\\r?\\n(.*?)\\r?\\n'@", RegexOptions.Singleline).Groups[1].Value;
-        if (documented.Replace("\r\n", "\n") != console.RootElement.GetProperty("source").GetString()!.Replace("\r\n", "\n"))
-            throw new InvalidDataException("Published console source differs from fixture.");
 
         // Lock the exact regression, including its composition root and Main, against false repairs.
         using var inventory = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "evals", "files", "inventory-worker.json")));

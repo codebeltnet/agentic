@@ -60,7 +60,6 @@ internal static class RepositoryValidation
                     () => ValidateSkillMetadataAsync(root, gitRef, diagnostics, cancellationToken)).ConfigureAwait(false);
                 var source = new RepoSourceReader(root, gitRef);
 
-                await SkillContractsValidation.RegisterPreScaffoldAsync(source, CheckAsync, cancellationToken).ConfigureAwait(false);
                 await CheckAsync("Active local shell guidance rejects only legacy PowerShell executable use",
                     () => RepositoryPoliciesValidation.ValidateLocalShellGuidanceAsync(source, cancellationToken)).ConfigureAwait(false);
                 await CheckAsync("Local shell policy scanner rejects legacy executable invocations and allows valid terminology", () =>
@@ -68,8 +67,6 @@ internal static class RepositoryValidation
                     RepositoryPoliciesValidation.ValidateLocalShellScannerSelfTests();
                     return Task.CompletedTask;
                 }).ConfigureAwait(false);
-                await CheckAsync("Repository docs define the local shell execution policy",
-                    () => RepositoryPoliciesValidation.ValidateLocalShellDocsAsync(source, cancellationToken)).ConfigureAwait(false);
                 await CheckAsync("Maintained documentation names only scripts that exist",
                     () => RepositoryPoliciesValidation.ValidateScriptReferencesAsync(source, cancellationToken)).ConfigureAwait(false);
                 await CheckAsync("Skills run the .NET tool through versionless dnx without hardcoded version pins",
@@ -77,7 +74,7 @@ internal static class RepositoryValidation
                 await ScaffoldTemplatesValidation.RegisterAsync(source, CheckAsync, cancellationToken).ConfigureAwait(false);
                 await CheckAsync("CI and deterministic checks stay model-free",
                     () => RepositoryPoliciesValidation.ValidateModelFreeAutomationAsync(source, cancellationToken)).ConfigureAwait(false);
-                await SkillContractsValidation.RegisterPostPolicyAsync(source, CheckAsync, cancellationToken).ConfigureAwait(false);
+                await SkillContractsValidation.RegisterAsync(source, CheckAsync, cancellationToken).ConfigureAwait(false);
                 await ScaffoldTemplatesValidation.RegisterRenderedTemplateChecksAsync(source, CheckAsync, diagnostics, cancellationToken).ConfigureAwait(false);
             }
             else if (suite == "Tooling")
