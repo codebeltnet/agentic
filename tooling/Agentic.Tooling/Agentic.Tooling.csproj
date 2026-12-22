@@ -35,7 +35,10 @@
     </ItemGroup>
     <WriteLinesToFile File="$(IntermediateOutputPath)agentic-tooling.inputs.sha256" Lines="@(_ToolingInputLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
-  <Target Name="CopyToolingInputsManifest" AfterTargets="CopyFilesToOutputDirectory" Condition="Exists('$(IntermediateOutputPath)agentic-tooling.inputs.sha256')">
+  <Target Name="CopyToolingInputsManifest" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean;_CleanRecordFileWrites" Condition="Exists('$(IntermediateOutputPath)agentic-tooling.inputs.sha256')">
     <Copy SourceFiles="$(IntermediateOutputPath)agentic-tooling.inputs.sha256" DestinationFiles="$(OutputPath)agentic-tooling.inputs.sha256" SkipUnchangedFiles="true" />
+    <ItemGroup>
+      <FileWrites Include="$(OutputPath)agentic-tooling.inputs.sha256" />
+    </ItemGroup>
   </Target>
 </Project>
