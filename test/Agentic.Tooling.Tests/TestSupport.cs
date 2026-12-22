@@ -13,6 +13,28 @@ public sealed class ProcessTimingCollection
     public const string Name = "Process timing";
 }
 
+/// <summary>
+/// Serializes <c>dotnet pack</c> of this repository's own CLI project. A private <c>-o</c> feed isolates only the package:
+/// every pack still writes the project's shared <c>obj</c> folder.
+/// </summary>
+internal static class RepositoryCliPack
+{
+    private static readonly SemaphoreSlim Gate = new(1, 1);
+
+    public static async Task<T> RunAsync<T>(Func<Task<T>> pack, CancellationToken cancellationToken)
+    {
+        await Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await pack().ConfigureAwait(false);
+        }
+        finally
+        {
+            Gate.Release();
+        }
+    }
+}
+
 internal sealed class TempDirectory : IDisposable
 {
     public TempDirectory()

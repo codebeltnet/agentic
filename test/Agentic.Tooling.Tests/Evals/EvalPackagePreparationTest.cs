@@ -35,7 +35,8 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
             if (!string.Equals(Path.GetFullPath(repoRoot), Path.GetFullPath(RepoRoot), StringComparison.OrdinalIgnoreCase) ||
                 !string.IsNullOrWhiteSpace(explicitVersion))
             {
-                return await RepositoryEvalPackage.PackAgenticCliAsync(repoRoot, skillDirectory, explicitVersion, cancellationToken).ConfigureAwait(false);
+                return await RepositoryCliPack.RunAsync(
+                    () => RepositoryEvalPackage.PackAgenticCliAsync(repoRoot, skillDirectory, explicitVersion, cancellationToken), cancellationToken).ConfigureAwait(false);
             }
 
             // Preserve the exact skill-uses-CLI check for non-CLI skills without packing.
@@ -53,7 +54,8 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
             {
                 if (cachedPackagePath is null)
                 {
-                    cached = await RepositoryEvalPackage.PackAgenticCliAsync(repoRoot, skillDirectory, explicitVersion, cancellationToken).ConfigureAwait(false);
+                    cached = await RepositoryCliPack.RunAsync(
+                        () => RepositoryEvalPackage.PackAgenticCliAsync(repoRoot, skillDirectory, explicitVersion, cancellationToken), cancellationToken).ConfigureAwait(false);
                     var feedDir = Directory.CreateTempSubdirectory("agentic-eval-cli-cache-").FullName;
                     var dummyHome = Path.Combine(feedDir, "stage");
                     cached!.Stage(dummyHome);

@@ -514,10 +514,10 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
             foreach (var packVersion in packs)
             {
                 var log = new StringBuilder();
-                var pack = await ChildProcess.RunAsync(
+                var pack = await RepositoryCliPack.RunAsync(() => ChildProcess.RunAsync(
                     new ChildProcessRequest("dotnet", ["pack", project, "-c", configuration, "--no-build", "-o", Feed, "--nologo", $"-p:MinVerVersionOverride={packVersion}"],
                         Feed, new Dictionary<string, string> { ["MSBUILDDISABLENODEREUSE"] = "1", ["DOTNET_NOLOGO"] = "1" }, TimeSpan.FromMinutes(2)),
-                    (line, _) => { lock (log) { log.AppendLine(line); } }, onStarted: null, CancellationToken.None);
+                    (line, _) => { lock (log) { log.AppendLine(line); } }, onStarted: null, CancellationToken.None), CancellationToken.None);
                 if (pack.ExitCode != 0) throw new InvalidOperationException($"dotnet pack failed:\n{log}");
             }
         }
