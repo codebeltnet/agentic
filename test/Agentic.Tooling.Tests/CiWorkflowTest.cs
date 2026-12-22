@@ -179,6 +179,40 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         }
     }
 
+    [Fact]
+    public void Coverage_ShouldBeCollectedAndUploadedByEveryTestJobWhateverItsHost()
+    {
+        var jobs = GetJobs(LoadWorkflowYaml("verify.yml"));
+        var artifacts = new List<string>();
+        foreach (var name in jobs.Children.Keys.Select(ScalarValue))
+        {
+            if (GetNode(GetMap(jobs, name), "steps") is not YamlSequenceNode steps)
+            {
+                continue;
+            }
+
+            var direct = steps.Select(step => ScalarValue(GetNode(step, "run"))).Where(run => run.Contains("dotnet test ", StringComparison.Ordinal)).ToArray();
+            if (direct.Length == 0)
+            {
+                continue;
+            }
+
+            Assert.All(direct, run =>
+            {
+                Assert.Matches("--results-directory \"\\$(env:)?RUNNER_TEMP/TestResults\" -- ", run);
+                Assert.Contains(" --coverlet --coverlet-output-format opencover ", run, StringComparison.Ordinal);
+            });
+            var upload = GetMap(Assert.Single(steps, step => ScalarValue(GetNode(step, "uses")).StartsWith("actions/upload-artifact@", StringComparison.Ordinal)), "with");
+            Assert.StartsWith("TestResults-", ScalarValue(GetNode(upload, "name")), StringComparison.Ordinal);
+            Assert.Equal("${{ runner.temp }}/TestResults/**/*opencover*.xml", ScalarValue(GetNode(upload, "path")));
+            Assert.Equal("error", ScalarValue(GetNode(upload, "if-no-files-found")));
+            artifacts.Add(ScalarValue(GetNode(upload, "name")));
+        }
+
+        // The validate suites collect coverage through the validator; these jobs call dotnet test themselves.
+        Assert.Equal(["TestResults-linux-arm64", "TestResults-windows"], artifacts.Order(StringComparer.Ordinal));
+    }
+
     [Theory]
     [InlineData("verify.yml")]
     [InlineData("release.yml")]
@@ -258,12 +292,12 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         var prSonar = GetMap(verifyJobs, "sonarcloud");
         Assert.Equal("./.github/workflows/sonarcloud.yml", ScalarValue(GetNode(prSonar, "uses")));
         Assert.Equal("needs.init.outputs.run-privileged-jobs == 'true'", ScalarValue(GetNode(prSonar, "if")));
-        Assert.Equal(["init", "validate"], GetNeeds(prSonar));
+        Assert.Equal(["init", "validate", "validate-windows", "validate-arm64"], GetNeeds(prSonar));
         Assert.Equal("${{ secrets.SONAR_TOKEN }}", ScalarValue(GetNode(GetMap(prSonar, "secrets"), "SONAR_TOKEN")));
 
         var prCodecov = GetMap(verifyJobs, "codecov");
         Assert.Equal("needs.init.outputs.run-privileged-jobs == 'true'", ScalarValue(GetNode(prCodecov, "if")));
-        Assert.Equal(["init", "validate"], GetNeeds(prCodecov));
+        Assert.Equal(["init", "validate", "validate-windows", "validate-arm64"], GetNeeds(prCodecov));
         // Without a reporting identity, Codecov detects the pull request's branch and commit.
         Assert.All(new[] { "ref", "branch", "commit" }, input => Assert.Null(GetNode(GetMap(prCodecov, "with"), input)));
 

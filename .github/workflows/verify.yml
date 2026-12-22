@@ -158,7 +158,14 @@ jobs:
           $version = dotnet run --project tooling/Agentic.Tooling --configuration Release -- cli-version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Set-Location test
-          dotnet test --project Agentic.Tooling.Tests --configuration Release "-p:MinVerVersionOverride=$version" -- --filter-class Agentic.Tooling.Tests.ContributorPackageTest --filter-class Agentic.Tooling.Tests.Evals.RunnerProcessOwnershipTest --filter-class Agentic.Tooling.Tests.Evals.RunnerChildProcessTest --filter-class Agentic.Tooling.Tests.Evals.RunnerObservabilityTest --filter-class Agentic.Tooling.Tests.Evals.CodexRunnerPathsTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentOverrideTest --filter-class Agentic.Tooling.Tests.WindowsOwnedProcessTest --filter-class Agentic.Tooling.Tests.HostEnvironmentIntegrityTest --filter-class Agentic.Tooling.Tests.AgenticCliPackageTest --progress off
+          dotnet test --project Agentic.Tooling.Tests --configuration Release "-p:MinVerVersionOverride=$version" --results-directory "$env:RUNNER_TEMP/TestResults" -- --coverlet --coverlet-output-format opencover --filter-class Agentic.Tooling.Tests.ContributorPackageTest --filter-class Agentic.Tooling.Tests.Evals.RunnerProcessOwnershipTest --filter-class Agentic.Tooling.Tests.Evals.RunnerChildProcessTest --filter-class Agentic.Tooling.Tests.Evals.RunnerObservabilityTest --filter-class Agentic.Tooling.Tests.Evals.CodexRunnerPathsTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentOverrideTest --filter-class Agentic.Tooling.Tests.WindowsOwnedProcessTest --filter-class Agentic.Tooling.Tests.HostEnvironmentIntegrityTest --filter-class Agentic.Tooling.Tests.AgenticCliPackageTest --progress off
+
+      - name: Upload coverage reports
+        uses: actions/upload-artifact@v7
+        with:
+          name: TestResults-windows
+          path: ${{ runner.temp }}/TestResults/**/*opencover*.xml
+          if-no-files-found: error
 
   validate-arm64:
     name: Validate (linux-arm64)
@@ -175,7 +182,14 @@ jobs:
 
       - name: Verify the .NET tooling on ARM64
         working-directory: test
-        run: dotnet test --project Agentic.Tooling.Tests --configuration Release -- --filter-class Agentic.Tooling.Tests.FileBasedAppBuildTest --progress off
+        run: dotnet test --project Agentic.Tooling.Tests --configuration Release --results-directory "$RUNNER_TEMP/TestResults" -- --coverlet --coverlet-output-format opencover --filter-class Agentic.Tooling.Tests.FileBasedAppBuildTest --progress off
+
+      - name: Upload coverage reports
+        uses: actions/upload-artifact@v7
+        with:
+          name: TestResults-linux-arm64
+          path: ${{ runner.temp }}/TestResults/**/*opencover*.xml
+          if-no-files-found: error
 
   # The contributor lifecycle a maintainer follows: enroll a local feed, let the package-aware sync pack the intended
   # version (unpublished or not) and install the skills, then run the installed skills from another repository.
@@ -246,10 +260,10 @@ jobs:
           if ("$sdk10".Trim() -ne "$built".Trim()) { throw "dotnet dnx on .NET 10 ran '$sdk10', not '$built'." }
           "Installed skills run $built through versionless dnx and through dotnet dnx on .NET 10."
 
-  # Run beside the remaining validation jobs. The release flow reports on main itself, after publishing.
+  # Both import the coverage of every test job, whatever its host, and run beside the contributor package jobs. The release flow reports on main itself, after publishing.
   sonarcloud:
     if: needs.init.outputs.run-privileged-jobs == 'true'
-    needs: [init, validate]
+    needs: [init, validate, validate-windows, validate-arm64]
     uses: ./.github/workflows/sonarcloud.yml
     with:
       version: ${{ needs.init.outputs.version }}
@@ -258,7 +272,7 @@ jobs:
 
   codecov:
     if: needs.init.outputs.run-privileged-jobs == 'true'
-    needs: [init, validate]
+    needs: [init, validate, validate-windows, validate-arm64]
     permissions:
       contents: read
       id-token: write

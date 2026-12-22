@@ -21,7 +21,7 @@ on:
 permissions:
   contents: read
 
-# One analysis scope for pull requests and main. Imports the TestResults-* coverage of the validate suites in the same run.
+# One analysis scope for pull requests and main. Imports the TestResults-* coverage of every test job in the same run.
 jobs:
   sonarcloud:
     name: call-sonarcloud
