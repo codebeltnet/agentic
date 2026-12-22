@@ -146,6 +146,7 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         Assert.Contains("configuration: Debug", job, StringComparison.Ordinal);
         Assert.Contains("projects: src/Codebelt.Agentic.Cli/Codebelt.Agentic.Cli.csproj", job, StringComparison.Ordinal);
         Assert.Contains("-d:sonar.scanner.scanAll=false", job, StringComparison.Ordinal);
+        Assert.Matches(@"(?m)^\s+coverage-mode: normalized\s*$", job);
     }
 
     [Fact]
@@ -156,7 +157,8 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         const string resultsRoot = "${{ runner.temp }}/TestResults/";
         string[] reports = ["coverage.opencover.20261222.xml", "Agentic.Tooling.Tests.trx", "Agentic.Tooling.Tests.junit.xml"];
 
-        Assert.Contains("AGENTIC_TEST_RESULTS: ${{ runner.temp }}/TestResults", Job("validate"), StringComparison.Ordinal);
+        // Normalized SonarCloud coverage rejects a report that is not below a target framework directory in its artifact.
+        Assert.Matches(@"(?m)^\s+AGENTIC_TEST_RESULTS: \$\{\{ runner\.temp \}\}/TestResults/net10\.0\s*$", Job("validate"));
         var uploads = GetSequence(GetMap(GetJobs(LoadWorkflowYaml("verify.yml")), "validate"), "steps")
             .Where(step => ScalarValue(GetNode(step, "uses")).StartsWith("actions/upload-artifact@", StringComparison.Ordinal))
             .ToArray();

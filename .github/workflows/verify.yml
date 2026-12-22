@@ -110,7 +110,8 @@ jobs:
       - name: Run validator
         env:
           VALIDATION_NAME: ${{ matrix.name }}
-          AGENTIC_TEST_RESULTS: ${{ runner.temp }}/TestResults
+          # Laid out by target framework like the jobs-dotnet-test artifacts, which normalized SonarCloud coverage requires.
+          AGENTIC_TEST_RESULTS: ${{ runner.temp }}/TestResults/net10.0
         run: dotnet run --project tooling/Agentic.Tooling --configuration Release -- run-ci-suite --repository-root . --name "$VALIDATION_NAME"
 
       # SonarCloud and Codecov download every TestResults* artifact, so these hold OpenCover coverage only.
