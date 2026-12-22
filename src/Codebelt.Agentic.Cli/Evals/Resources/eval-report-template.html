@@ -156,14 +156,16 @@
       const summary = gradeSummary(run);
       return summary.total ? summary.passed / summary.total : null;
     }
-    function valueClass(config, value) { return value == null ? '' : (config === 'with_skill' ? 'positive' : 'baseline-positive'); }
+    function valueClass(config, value) {
+      if (value == null) return '';
+      return config === 'with_skill' ? 'positive' : 'baseline-positive';
+    }
     function metric(label, value, config, formatter = num) { return '<div class="metric"><span class="metric-label">' + esc(label) + '</span><span class="metric-value ' + valueClass(config, value) + '">' + formatter(value) + '</span></div>'; }
     function runLabel(config) { return config === 'with_skill' ? 'WITH SKILL' : 'WITHOUT SKILL'; }
 
     function renderRunCard(run, config, evalCase) {
       const kind = config === 'with_skill' ? 'with' : 'without';
       if (!run) return '<article class="run-card"><div class="run-card-header ' + kind + '">' + runLabel(config) + '</div><div class="empty">Run not recorded.</div></article>';
-      const summary = gradeSummary(run);
       const rate = passRate(run);
       const meta = [run.model, run.harness].filter(Boolean).join(' · ') || 'Runtime details not recorded';
       let html = '<article class="run-card"><div class="run-card-header ' + kind + '">' + runLabel(config) + '<span class="run-meta">' + esc(meta) + '</span></div>';
@@ -184,18 +186,25 @@
       return html;
     }
 
+    const GRADE_ICONS = { pass: '&#10003;', fail: '&#10007;', unknown: '?' };
+    function gradeState(grade) {
+      if (grade.passed === true) return 'pass';
+      return grade.passed === false ? 'fail' : 'unknown';
+    }
+    function rateBadgeClass(rate) {
+      if (rate == null) return 'unknown';
+      return rate < 0.5 ? 'fail' : '';
+    }
     function renderGrades(run, config) {
       const summary = gradeSummary(run);
       const rate = passRate(run);
-      const badgeClass = rate == null ? 'unknown' : rate < 0.5 ? 'fail' : '';
       let html = '<div class="section-title ' + (config === 'with_skill' ? 'with' : 'without') + '">Formal grades</div>';
-      html += '<div class="grade-summary"><span class="grade-badge ' + badgeClass + '">' + (rate == null ? '?' : percent(rate)) + '</span>' + summary.passed + ' passed, ' + summary.failed + ' failed of ' + summary.total + '</div>';
+      html += '<div class="grade-summary"><span class="grade-badge ' + rateBadgeClass(rate) + '">' + (rate == null ? '?' : percent(rate)) + '</span>' + summary.passed + ' passed, ' + summary.failed + ' failed of ' + summary.total + '</div>';
       if (!summary.total) return html + '<div class="empty">No assertions were graded.</div>';
       html += '<div class="grades">';
       for (const grade of gradesFor(run)) {
-        const state = grade.passed === true ? 'pass' : grade.passed === false ? 'fail' : 'unknown';
-        const icon = state === 'pass' ? '&#10003;' : state === 'fail' ? '&#10007;' : '?';
-        html += '<div class="grade-row"><span class="grade-icon ' + state + '">' + icon + '</span>' + esc(grade.text || 'Assertion') + (grade.evidence ? '<div class="grade-evidence">' + esc(grade.evidence) + '</div>' : '') + '</div>';
+        const state = gradeState(grade);
+        html += '<div class="grade-row"><span class="grade-icon ' + state + '">' + GRADE_ICONS[state] + '</span>' + esc(grade.text || 'Assertion') + (grade.evidence ? '<div class="grade-evidence">' + esc(grade.evidence) + '</div>' : '') + '</div>';
       }
       return html + '</div>';
     }
@@ -256,12 +265,23 @@
       const variance = usable.length > 1 ? usable.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / (usable.length - 1) : 0;
       return { mean, stddev: Math.sqrt(variance) };
     }
-    function delta(a, b, formatter = num) { if (a == null || b == null) return '—'; const value = a - b; return (value > 0 ? '+' : '') + formatter(value); }
+    function delta(a, b, formatter = num) {
+      if (a == null || b == null) return '—';
+      const value = a - b;
+      return (value > 0 ? '+' : '') + formatter(value);
+    }
+    function deltaClass(a, b) {
+      if (a == null || b == null || a === b) return '';
+      return a > b ? 'delta-positive' : 'delta-negative';
+    }
     function summaryMetric(evals, config, selector) { return stat(evals.map(e => { const run = resultFor(e, config); return selector(run); })); }
     function summaryRow(label, a, b, formatter, isPercent = false) {
-      const render = s => s ? (isPercent ? percent(s.mean) + ' ± ' + percent(s.stddev) : formatter(s.mean) + ' ± ' + formatter(s.stddev)) : '—';
-      const av = a ? a.mean : null; const bv = b ? b.mean : null;
-      return '<tr><td><strong>' + esc(label) + '</strong></td><td>' + render(a) + '</td><td>' + render(b) + '</td><td class="' + (av != null && bv != null && av - bv > 0 ? 'delta-positive' : av != null && bv != null && av - bv < 0 ? 'delta-negative' : '') + '">' + (av == null || bv == null ? '—' : (av - bv > 0 ? '+' : '') + (isPercent ? num((av - bv) * 100, 0) + ' pp' : formatter(av - bv))) + '</td></tr>';
+      const format = isPercent ? percent : formatter;
+      const formatDelta = isPercent ? value => num(value * 100, 0) + ' pp' : formatter;
+      const render = s => s ? format(s.mean) + ' ± ' + format(s.stddev) : '—';
+      const av = a ? a.mean : null;
+      const bv = b ? b.mean : null;
+      return '<tr><td><strong>' + esc(label) + '</strong></td><td>' + render(a) + '</td><td>' + render(b) + '</td><td class="' + deltaClass(av, bv) + '">' + delta(av, bv, formatDelta) + '</td></tr>';
     }
     function renderBenchmark() {
       const evals = DATA.evals || [];
@@ -301,7 +321,11 @@
     document.getElementById('prev').addEventListener('click', () => { if (current > 0) { current--; renderOutputs(); } });
     document.getElementById('next').addEventListener('click', () => { if (current + 1 < DATA.evals.length) { current++; renderOutputs(); } });
     document.getElementById('eval-select').addEventListener('change', e => { current = Number(e.target.value); renderOutputs(); });
-    document.addEventListener('keydown', e => { if (e.target.tagName === 'TEXTAREA') return; if (e.key === 'ArrowLeft') document.getElementById('prev').click(); if (e.key === 'ArrowRight') document.getElementById('next').click(); });
+    document.addEventListener('keydown', e => {
+      if (e.target.tagName === 'TEXTAREA') return;
+      if (e.key === 'ArrowLeft') document.getElementById('prev').click();
+      if (e.key === 'ArrowRight') document.getElementById('next').click();
+    });
     document.getElementById('skill-name').textContent = DATA.skill_name || 'skill';
     document.getElementById('run-meta').textContent = [DATA.metadata && DATA.metadata.model, DATA.metadata && DATA.metadata.completed_runs + '/' + DATA.metadata.expected_runs + ' runs'].filter(Boolean).join(' · ');
     for (let i = 0; i < (DATA.evals || []).length; i++) { const option = document.createElement('option'); option.value = String(i); option.textContent = (i + 1) + '. ' + DATA.evals[i].name; document.getElementById('eval-select').appendChild(option); }
