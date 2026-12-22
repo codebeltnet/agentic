@@ -15,7 +15,7 @@ internal static partial class SkillContractsValidation
         Func<string, Func<Task>, Task> checkAsync,
         CancellationToken cancellationToken)
     {
-        await checkAsync("Every reference and asset a skill entry document names ships with that skill",
+        await checkAsync("Every file a skill document names ships with that skill",
             () => ValidateSkillResourcesAsync(source, cancellationToken)).ConfigureAwait(false);
         await checkAsync("dotnet-test keeps its Codebelt xUnit assets and fixture hygiene",
             () => ValidateDotnetTestAsync(source, cancellationToken)).ConfigureAwait(false);
@@ -31,13 +31,16 @@ internal static partial class SkillContractsValidation
             () => ValidateAgentSmithAsync(source, cancellationToken)).ConfigureAwait(false);
         await checkAsync("Strong-name evals keep their scripted confirmation interactions",
             () => ValidateStrongNameSigningAsync(source, cancellationToken)).ConfigureAwait(false);
+        await checkAsync("git-remote-protect keeps human approval and explicit weakening in front of remote writes",
+            () => ValidateGitRemoteProtectAsync(source, cancellationToken)).ConfigureAwait(false);
         await checkAsync("Git visual commits and squash summary ship the same commit-language reference",
             () => ValidateGitVisualSquashSummaryAsync(source, cancellationToken)).ConfigureAwait(false);
     }
 
     /// <summary>
     /// Agents open the <c>references/</c> and <c>assets/</c> files that <c>SKILL.md</c> and <c>FORMS.md</c> name at run time,
-    /// so each named file must ship inside that skill. Only the paths are read; the surrounding text is free to change.
+    /// so each named file must ship inside that skill. The Markdown links between those references are followed too, relative
+    /// to the document that holds them. Only the paths are read; the surrounding text is free to change.
     /// </summary>
     internal static async Task ValidateSkillResourcesAsync(RepoSourceReader source, CancellationToken cancellationToken)
     {
@@ -57,9 +60,63 @@ internal static partial class SkillContractsValidation
             }
         }
 
+        foreach (var path in (await source.ListTrackedPathsAsync(cancellationToken).ConfigureAwait(false)).Where(path => SkillReferenceDocumentPattern().IsMatch(path)))
+        {
+            var skillRoot = string.Join('/', path.Split('/')[..2]);
+            // Fenced blocks hold example documents, whose links belong to a consumer repository.
+            var text = FencedBlockPattern().Replace(await source.ReadTextAsync(path, cancellationToken).ConfigureAwait(false), string.Empty);
+            foreach (var link in RelativeLinkPattern().Matches(text).Select(match => match.Groups["path"].Value).Distinct(StringComparer.Ordinal))
+            {
+                var target = ResolveLink(path, link);
+                if (target is null || !target.StartsWith(skillRoot + "/", StringComparison.Ordinal) ||
+                    !await source.ExistsAsync(target, cancellationToken).ConfigureAwait(false))
+                {
+                    missing.Add($"{path}: {link}");
+                }
+            }
+        }
+
         if (missing.Count > 0)
         {
             throw new InvalidDataException($"Skills name resources they do not ship: {string.Join("; ", missing)}");
+        }
+    }
+
+    /// <summary>Resolves a relative link of <paramref name="document"/> to a repository path; <see langword="null"/> when it leaves the repository.</summary>
+    private static string? ResolveLink(string document, string link)
+    {
+        var segments = new List<string>(document.Split('/')[..^1]);
+        foreach (var segment in link.Split('/'))
+        {
+            if (segment == "..")
+            {
+                if (segments.Count == 0)
+                {
+                    return null;
+                }
+
+                segments.RemoveAt(segments.Count - 1);
+            }
+            else if (segment.Length > 0 && segment != ".")
+            {
+                segments.Add(segment);
+            }
+        }
+
+        return string.Join('/', segments);
+    }
+
+    /// <summary>
+    /// The approval ID is stored in the plan output that the agent reads, so the skill document is the only step that puts
+    /// a person before <c>apply</c>. This checks the approval phrase and the command options, not the wording around them.
+    /// </summary>
+    internal static async Task ValidateGitRemoteProtectAsync(RepoSourceReader source, CancellationToken cancellationToken)
+    {
+        const string document = "skills/git-remote-protect/SKILL.md";
+        var skill = await source.ReadTextAsync(document, cancellationToken).ConfigureAwait(false);
+        foreach (var contract in new[] { "`approve APR-...`", "--approval-id <APR-...>", "`--allow-weaken`" })
+        {
+            RepoSourceReader.RequireContains(document, skill, contract);
         }
     }
 
@@ -270,6 +327,16 @@ internal static partial class SkillContractsValidation
 
     [GeneratedRegex(@"^skills/[^/]+/(?:SKILL|FORMS)\.md$", RegexOptions.CultureInvariant)]
     private static partial Regex SkillEntryDocumentPattern();
+
+    [GeneratedRegex(@"^skills/[^/]+/references/.+\.md$", RegexOptions.CultureInvariant)]
+    private static partial Regex SkillReferenceDocumentPattern();
+
+    [GeneratedRegex(@"^(?<fence>`{3,}|~{3,})[^\n]*\n.*?^\k<fence>[`~]*[ \t]*\r?$", RegexOptions.Multiline | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
+    private static partial Regex FencedBlockPattern();
+
+    // URLs and absolute or placeholder destinations hold characters outside the path class, so none of them match.
+    [GeneratedRegex(@"\]\((?<path>[\w.][\w./-]*\.\w+)(?:#[^)\s]*)?\)", RegexOptions.CultureInvariant)]
+    private static partial Regex RelativeLinkPattern();
 
     // Linked or code-formatted file paths relative to the skill. Placeholders and globs hold characters outside the path class,
     // and URLs, other skills and consumer paths put a prefix before the folder, so none of them match.

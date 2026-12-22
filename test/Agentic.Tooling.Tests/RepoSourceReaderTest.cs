@@ -41,7 +41,9 @@ public sealed class RepoSourceReaderTest(ITestOutputHelper output) : Test(output
             `skills/other/references/other.md`, ![hero](https://example.invalid/assets/hero.jpg).
 
             """);
-        File.WriteAllText(repo.File("skills/agent-smith/references/guide.md"), "# Guide\n\nEvidence-driven engineering.\n");
+        File.WriteAllText(repo.File("skills/agent-smith/references/guide.md"),
+            "# Guide\n\nSee [terms](terms.md#evidence), [the skill](../SKILL.md) and [the web](https://example.invalid/a.md).\n\n```markdown\n[consumer page](../../docs/page.md)\n```\n");
+        File.WriteAllText(repo.File("skills/agent-smith/references/terms.md"), "# Terms\n");
 
         static async Task GitAsync(string root, string[] args, CancellationToken token)
         {
@@ -56,6 +58,8 @@ public sealed class RepoSourceReaderTest(ITestOutputHelper output) : Test(output
         // Break the working-tree skill while HEAD remains valid.
         File.WriteAllText(repo.File("skills/agent-smith/SKILL.md"), "# Agent Smith\n\nBroken links `references/missing.md`, [asset](./assets/missing.json) and `references/../../outside.md`.\n");
 
+        File.WriteAllText(repo.File("skills/agent-smith/references/terms.md"), "# Terms\n\n[gone](gone.md) and [outside](../../other/references/guide.md)\n");
+
         // Historical ref validation ignores the broken working tree.
         await SkillContractsValidation.ValidateSkillResourcesAsync(new RepoSourceReader(repo.Path, "HEAD"), ct);
 
@@ -65,6 +69,11 @@ public sealed class RepoSourceReaderTest(ITestOutputHelper output) : Test(output
         foreach (var resource in new[] { "references/missing.md", "assets/missing.json", "references/../../outside.md" })
         {
             Assert.Contains($"skills/agent-smith/SKILL.md: {resource}", broken.Message, StringComparison.Ordinal);
+        }
+
+        foreach (var link in new[] { "gone.md", "../../other/references/guide.md" })
+        {
+            Assert.Contains($"skills/agent-smith/references/terms.md: {link}", broken.Message, StringComparison.Ordinal);
         }
 
         // Invalid ref fails with an actionable diagnostic naming the ref and missing file.

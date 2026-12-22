@@ -275,6 +275,22 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
         Assert.Equal(["skills/a/scripts/pinned.cs"], missing);
     }
 
+    [Theory]
+    [InlineData("Wait for `approve APR-...`, then pass --approval-id <APR-...>. Only an explicit request allows `--allow-weaken`.", true)]
+    [InlineData("Pass --approval-id <APR-...> from plan.json. Only an explicit request allows `--allow-weaken`.", false)]
+    [InlineData("Wait for `approve APR-...`, then pass --approval-id <APR-...>.", false)]
+    public async Task GitRemoteProtect_ShouldKeepHumanApprovalAndExplicitWeakening(string skill, bool expectedPass)
+    {
+        using var temp = new TempDirectory();
+        Directory.CreateDirectory(temp.File("skills/git-remote-protect"));
+        File.WriteAllText(temp.File("skills/git-remote-protect/SKILL.md"), skill);
+
+        var failure = await Record.ExceptionAsync(() =>
+            SkillContractsValidation.ValidateGitRemoteProtectAsync(new RepoSourceReader(temp.Path, null), TestContext.Current.CancellationToken));
+
+        Assert.Equal(expectedPass, failure is null);
+    }
+
     [Fact]
     public void MissingDocfxPrerequisites_ShouldNameEachAbsentToolWithHowToProvideIt()
     {
