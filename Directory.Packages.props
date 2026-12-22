@@ -11,6 +11,7 @@
     <PackageVersion Include="Codebelt.Coverlet.MTP" Version="11.1.0" />
     <PackageVersion Include="Codebelt.Extensions.Xunit" Version="13.0.1" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageVersion Include="Microsoft.Testing.Extensions.HangDump" Version="2.5.3" />
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
     <PackageVersion Include="xunit.v3.runner.console" Version="4.0.4" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />

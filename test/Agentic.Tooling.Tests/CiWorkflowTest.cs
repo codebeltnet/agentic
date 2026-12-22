@@ -1,4 +1,5 @@
 using System.IO.Enumeration;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Agentic.Tooling.Tests.Skills;
 using Agentic.Tooling.Validation;
@@ -43,7 +44,8 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         Assert.Contains("Agentic.Tooling.Tests.HostEnvironmentIntegrityTest", classes);
         Assert.Contains("Agentic.Tooling.Tests.AgenticCliPackageTest", classes);
         Assert.Contains("Agentic.Tooling.Tests.ContributorPackageTest", classes);
-        Assert.Contains("-p:MinVerVersionOverride=$version", job, StringComparison.Ordinal);
+        Assert.Contains("needs: init", job, StringComparison.Ordinal);
+        Assert.Contains("build-switches: -p:MinVerVersionOverride=${{ needs.init.outputs.version }}", job, StringComparison.Ordinal);
         Assert.All(classes, name => Assert.NotNull(typeof(CiWorkflowTest).Assembly.GetType(name)));
     }
 
@@ -180,37 +182,25 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
     }
 
     [Fact]
-    public void Coverage_ShouldBeCollectedAndUploadedByEveryTestJobWhateverItsHost()
+    public void HostSpecificTests_ShouldRunThroughTheSharedWorkflowThatReportsCoverage()
     {
         var jobs = GetJobs(LoadWorkflowYaml("verify.yml"));
-        var artifacts = new List<string>();
-        foreach (var name in jobs.Children.Keys.Select(ScalarValue))
+        foreach (var name in new[] { "validate-windows", "validate-arm64" })
         {
-            if (GetNode(GetMap(jobs, name), "steps") is not YamlSequenceNode steps)
-            {
-                continue;
-            }
-
-            var direct = steps.Select(step => ScalarValue(GetNode(step, "run"))).Where(run => run.Contains("dotnet test ", StringComparison.Ordinal)).ToArray();
-            if (direct.Length == 0)
-            {
-                continue;
-            }
-
-            Assert.All(direct, run =>
-            {
-                Assert.Matches("--results-directory \"\\$(env:)?RUNNER_TEMP/TestResults\" -- ", run);
-                Assert.Contains(" --coverlet --coverlet-output-format opencover ", run, StringComparison.Ordinal);
-            });
-            var upload = GetMap(Assert.Single(steps, step => ScalarValue(GetNode(step, "uses")).StartsWith("actions/upload-artifact@", StringComparison.Ordinal)), "with");
-            Assert.StartsWith("TestResults-", ScalarValue(GetNode(upload, "name")), StringComparison.Ordinal);
-            Assert.Equal("${{ runner.temp }}/TestResults/**/*opencover*.xml", ScalarValue(GetNode(upload, "path")));
-            Assert.Equal("error", ScalarValue(GetNode(upload, "if-no-files-found")));
-            artifacts.Add(ScalarValue(GetNode(upload, "name")));
+            var job = GetMap(jobs, name);
+            Assert.Equal("codebeltnet/jobs-dotnet-test/.github/workflows/default.yml@v3", ScalarValue(GetNode(job, "uses")));
+            var with = GetMap(job, "with");
+            Assert.True(File.Exists(Path.Combine(SkillScript.RepositoryRoot, ScalarValue(GetNode(with, "projects")))));
+            Assert.Equal("true", ScalarValue(GetNode(with, "restore")));
+            Assert.Equal("true", ScalarValue(GetNode(with, "build")));
         }
 
-        // The validate suites collect coverage through the validator; these jobs call dotnet test themselves.
-        Assert.Equal(["TestResults-linux-arm64", "TestResults-windows"], artifacts.Order(StringComparer.Ordinal));
+        // A hand-written test step would silently drop coverage and the shared reporting.
+        Assert.DoesNotContain("dotnet test ", Workflow, StringComparison.Ordinal);
+
+        // The shared action reads the test runner from the repository root only, and falls back to VSTest without it.
+        var globalJson = JsonNode.Parse(File.ReadAllText(Path.Combine(SkillScript.RepositoryRoot, "global.json")));
+        Assert.Equal("Microsoft.Testing.Platform", globalJson?["test"]?["runner"]?.GetValue<string>());
     }
 
     [Theory]

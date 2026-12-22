@@ -12,6 +12,8 @@
     <PackageReference Include="Codebelt.Coverlet.MTP" />
     <PackageReference Include="Codebelt.Extensions.Xunit" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <!-- The shared codebeltnet/dotnet-test action passes the hang dump options to every test run. -->
+    <PackageReference Include="Microsoft.Testing.Extensions.HangDump" />
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="xunit.v3.runner.console" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />

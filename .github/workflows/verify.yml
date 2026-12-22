@@ -131,65 +131,46 @@ jobs:
             ${{ runner.temp }}/TestResults/**/*.trx
             ${{ runner.temp }}/TestResults/**/*.junit.xml
 
+  # Windows process ownership, host environment integrity, dnx package and contributor package regression tests.
   validate-windows:
     name: Validate (windows-process-ownership)
-    runs-on: windows-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: codebeltnet/git-checkout@v1
-
-      - name: Install .NET LTS and STS SDKs
-        uses: codebeltnet/install-dotnet@v3
-        with:
-          versionPrecision: 'patch'
-
-      - name: Verify .NET SDK selection
-        shell: pwsh
-        run: |
-          dotnet --list-sdks
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet --version
-
-      - name: Run Windows process ownership, host environment integrity, dnx package and contributor package regression tests
-        shell: pwsh
-        run: |
-          # The package these tests run carries the intended release version, as a release would.
-          $version = dotnet run --project tooling/Agentic.Tooling --configuration Release -- cli-version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Set-Location test
-          dotnet test --project Agentic.Tooling.Tests --configuration Release "-p:MinVerVersionOverride=$version" --results-directory "$env:RUNNER_TEMP/TestResults" -- --coverlet --coverlet-output-format opencover --filter-class Agentic.Tooling.Tests.ContributorPackageTest --filter-class Agentic.Tooling.Tests.Evals.RunnerProcessOwnershipTest --filter-class Agentic.Tooling.Tests.Evals.RunnerChildProcessTest --filter-class Agentic.Tooling.Tests.Evals.RunnerObservabilityTest --filter-class Agentic.Tooling.Tests.Evals.CodexRunnerPathsTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentOverrideTest --filter-class Agentic.Tooling.Tests.WindowsOwnedProcessTest --filter-class Agentic.Tooling.Tests.HostEnvironmentIntegrityTest --filter-class Agentic.Tooling.Tests.AgenticCliPackageTest --progress off
-
-      - name: Upload coverage reports
-        uses: actions/upload-artifact@v7
-        with:
-          name: TestResults-windows
-          path: ${{ runner.temp }}/TestResults/**/*opencover*.xml
-          if-no-files-found: error
+    needs: init
+    uses: codebeltnet/jobs-dotnet-test/.github/workflows/default.yml@v3
+    with:
+      runs-on: windows-latest
+      timeout-minutes: 10
+      projects: test/Agentic.Tooling.Tests/Agentic.Tooling.Tests.csproj
+      configuration: Release
+      restore: true
+      build: true
+      # The package these tests run carries the intended release version, as a release would.
+      build-switches: -p:MinVerVersionOverride=${{ needs.init.outputs.version }}
+      test-arguments: >-
+        --progress off
+        --filter-class Agentic.Tooling.Tests.ContributorPackageTest
+        --filter-class Agentic.Tooling.Tests.Evals.RunnerProcessOwnershipTest
+        --filter-class Agentic.Tooling.Tests.Evals.RunnerChildProcessTest
+        --filter-class Agentic.Tooling.Tests.Evals.RunnerObservabilityTest
+        --filter-class Agentic.Tooling.Tests.Evals.CodexRunnerPathsTest
+        --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentTest
+        --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentOverrideTest
+        --filter-class Agentic.Tooling.Tests.WindowsOwnedProcessTest
+        --filter-class Agentic.Tooling.Tests.HostEnvironmentIntegrityTest
+        --filter-class Agentic.Tooling.Tests.AgenticCliPackageTest
 
   validate-arm64:
     name: Validate (linux-arm64)
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 5
-    steps:
-      - name: Checkout
-        uses: codebeltnet/git-checkout@v1
-
-      - name: Install .NET LTS and STS SDKs
-        uses: codebeltnet/install-dotnet@v3
-        with:
-          versionPrecision: 'patch'
-
-      - name: Verify the .NET tooling on ARM64
-        working-directory: test
-        run: dotnet test --project Agentic.Tooling.Tests --configuration Release --results-directory "$RUNNER_TEMP/TestResults" -- --coverlet --coverlet-output-format opencover --filter-class Agentic.Tooling.Tests.FileBasedAppBuildTest --progress off
-
-      - name: Upload coverage reports
-        uses: actions/upload-artifact@v7
-        with:
-          name: TestResults-linux-arm64
-          path: ${{ runner.temp }}/TestResults/**/*opencover*.xml
-          if-no-files-found: error
+    uses: codebeltnet/jobs-dotnet-test/.github/workflows/default.yml@v3
+    with:
+      runs-on: ubuntu-24.04-arm
+      timeout-minutes: 5
+      projects: test/Agentic.Tooling.Tests/Agentic.Tooling.Tests.csproj
+      configuration: Release
+      restore: true
+      build: true
+      test-arguments: >-
+        --progress off
+        --filter-class Agentic.Tooling.Tests.FileBasedAppBuildTest
 
   # The contributor lifecycle a maintainer follows: enroll a local feed, let the package-aware sync pack the intended
   # version (unpublished or not) and install the skills, then run the installed skills from another repository.
