@@ -19,6 +19,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
     : Test(output), IClassFixture<EvalPackagePreparationTest.PackedRepoCli>
 {
     private const string Skill = "dotnet-strong-name-signing";
+    private const string PackageVersion = "1.2.3";
     private static readonly string RepoRoot = SkillScript.RepositoryRoot;
     private static readonly JsonObject ClaudeReference = EvalPaths.ReadJsonNode(Path.Combine(RepoRoot, "src", "Codebelt.Agentic.Cli", "Evals", "Resources", "eval-runners", "claude", "reference.json")).AsObject();
 
@@ -33,7 +34,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
             string repoRoot, string skillDirectory, string? explicitVersion, CancellationToken cancellationToken)
         {
             if (!string.Equals(Path.GetFullPath(repoRoot), Path.GetFullPath(RepoRoot), StringComparison.OrdinalIgnoreCase) ||
-                !string.IsNullOrWhiteSpace(explicitVersion))
+                explicitVersion != PackageVersion)
             {
                 return await RepositoryCliPack.RunAsync(
                     () => RepositoryEvalPackage.PackAgenticCliAsync(repoRoot, skillDirectory, explicitVersion, cancellationToken), cancellationToken).ConfigureAwait(false);
@@ -274,7 +275,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
             var clean = temp.File($"clean-{evalId}");
             var (cleanExit, _, cleanErr) = await PrepareAsync(new EvalPreparationOptions
             {
-                RepositoryRoot = RepoRoot, Skill = docfx, Evals = [evalId], OutputRoot = clean, Runner = "codex", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator,
+                RepositoryRoot = RepoRoot, Version = PackageVersion, Skill = docfx, Evals = [evalId], OutputRoot = clean, Runner = "codex", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator,
             }, ct);
             Assert.True(cleanExit == 0, cleanErr);
             AssertArchitectureArms(Path.Combine(clean, "iteration-1"), [evalId], fixtureSource);
@@ -346,14 +347,13 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         await File.WriteAllTextAsync(catalog, FullCatalog, ct);
         var (exitCode, _, stderr) = await PrepareAsync(new EvalPreparationOptions
         {
-            RepositoryRoot = RepoRoot, Skill = "git-visual-commits", Evals = [1], OutputRoot = temp.File("package"), Runner = "codex", ModelCatalogPath = catalog, SkillCreatorPath = PlaceholderSkillCreator(temp),
+            RepositoryRoot = RepoRoot, Version = PackageVersion, Skill = "git-visual-commits", Evals = [1], OutputRoot = temp.File("package"), Runner = "codex", ModelCatalogPath = catalog, SkillCreatorPath = PlaceholderSkillCreator(temp),
         }, ct);
         Assert.True(exitCode == 0, stderr);
         var eval = Directory.GetDirectories(temp.File("package/iteration-1"), "eval-*").Single();
         var home = Path.Combine(eval, "with_skill", "home");
-        var version = System.Diagnostics.FileVersionInfo.GetVersionInfo(AgenticCli.Assembly).ProductVersion!;
 
-        Assert.True(File.Exists(Path.Combine(home, "agentic-cli", $"Codebelt.Agentic.Cli.{version}.nupkg")));
+        Assert.True(File.Exists(Path.Combine(home, "agentic-cli", $"Codebelt.Agentic.Cli.{PackageVersion}.nupkg")));
         Assert.False(Directory.Exists(Path.Combine(eval, "without_skill", "home", "agentic-cli")));
         Assert.False(File.Exists(Path.Combine(eval, "without_skill", "home", ".nuget", "NuGet", "NuGet.Config")));
 
@@ -365,7 +365,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         };
         var run = await SkillScript.RunAsync("dotnet", ["dnx", "Codebelt.Agentic.Cli", "--yes", "--", "--version"], Path.Combine(eval, "with_skill", "repo"), platformHome, ct);
         Assert.True(run.ExitCode == 0, run.Stderr);
-        Assert.Equal(version, run.Stdout.Trim());
+        Assert.Equal(PackageVersion, run.Stdout.Trim());
     }
 
     [Fact]
