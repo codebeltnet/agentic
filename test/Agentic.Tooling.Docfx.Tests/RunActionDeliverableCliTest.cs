@@ -547,6 +547,25 @@ public sealed class AgentsCliTest(ITestOutputHelper output) : Test(output)
         Assert.Equal(0, check.ExitCode);
     }
 
+    [Theory]
+    [InlineData("<!-- dotnet-docfx-digest:start -->\nOrphaned.\n", "only one of the start/end markers")]
+    [InlineData("Orphaned.\n<!-- dotnet-docfx-digest:end -->\n", "only one of the start/end markers")]
+    [InlineData("<!-- dotnet-docfx-digest:end -->\nSwapped.\n<!-- dotnet-docfx-digest:start -->\n", "the end marker appears before the start marker")]
+    public async Task AgentsCli_ShouldRejectACorruptManagedBlockWithoutChangingTheFile(string content, string expected)
+    {
+        var repo = _temp.Combine("agents-corrupt");
+        Directory.CreateDirectory(repo);
+        var agents = await BuiltDocfxApp.AgentsAsync();
+        var path = Path.Combine(repo, "AGENTS.md");
+        File.WriteAllText(path, content);
+
+        var result = await BuiltDocfxApp.RunAsync("dotnet", [agents, "docfx-agents", "--repo-root", repo], repo, TestContext.Current.CancellationToken);
+
+        Assert.Equal(4, result.ExitCode);
+        Assert.Contains(expected, result.StdOut + result.StdErr, StringComparison.Ordinal);
+        Assert.Equal(content, File.ReadAllText(path));
+    }
+
     [Fact]
     public async Task AgentsCli_ShouldNameTheCompletionFieldAndScopedStatusesTheCliReports()
     {
