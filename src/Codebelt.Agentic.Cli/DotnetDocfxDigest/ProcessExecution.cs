@@ -129,7 +129,6 @@ internal static class DocfxExecutionSettings
 internal sealed class DocfxProcessRunner
 {
     private static readonly TimeSpan ProcessStreamDrainTimeout = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan ProcessHeartbeatInterval = TimeSpan.FromSeconds(10);
 
     // Per-run process guard state. The fast (default) path forbids dotnet/msbuild/docfx/gh
     // entirely; each external process is tagged with the permission that authorizes it, and
@@ -147,6 +146,8 @@ internal sealed class DocfxProcessRunner
         _processTimeout = processTimeout;
         _quietProgress = quietProgress;
     }
+
+    internal TimeSpan HeartbeatInterval { get; init; } = TimeSpan.FromSeconds(10);
 
     public static DocfxProcessRunner ForOptions(Options options, TimeSpan timeout)
     {
@@ -307,25 +308,23 @@ internal sealed class DocfxProcessRunner
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
 
-            using var heartbeatTimer = progress is null
-                ? null
-                : new Timer(_ =>
-                {
-                    var snapshot = progressState.Snapshot();
-                    WriteProcessProgress("working", progress, process.Id, stopwatch.Elapsed,
-                        snapshot.TimeSinceLastOutput, snapshot.LastOutputLine);
-                }, null, ProcessHeartbeatInterval, ProcessHeartbeatInterval);
-
-            if (progress is not null)
-            {
-                WriteProcessProgress("pending", progress, process.Id, stopwatch.Elapsed, TimeSpan.Zero, null);
-            }
-
             var timedOut = false;
             var cancelled = false;
+            Timer? heartbeatTimer = null;
             using var cancelRegistration = cancellationToken.Register(() => TryKillProcess(process));
             try
             {
+                if (progress is not null)
+                {
+                    WriteProcessProgress("pending", progress, process.Id, stopwatch.Elapsed, TimeSpan.Zero, null);
+                    heartbeatTimer = new Timer(_ =>
+                    {
+                        var snapshot = progressState.Snapshot();
+                        WriteProcessProgress("working", progress, process.Id, stopwatch.Elapsed,
+                            snapshot.TimeSinceLastOutput, snapshot.LastOutputLine);
+                    }, null, HeartbeatInterval, HeartbeatInterval);
+                }
+
                 var timeoutMs = (int)Math.Min(int.MaxValue, Math.Max(1, _processTimeout.TotalMilliseconds));
                 var completed = process.WaitForExit(timeoutMs)
                     && WaitStreamDone(stdoutDone, _processTimeout, stopwatch, cancellationToken)
@@ -373,7 +372,7 @@ internal sealed class DocfxProcessRunner
             }
             finally
             {
-                heartbeatTimer?.Dispose();
+                StopHeartbeat(heartbeatTimer);
                 Interlocked.Exchange(ref disposed, 1);
                 try
                 {
@@ -418,6 +417,21 @@ internal sealed class DocfxProcessRunner
         catch (Exception ex)
         {
             return new ProcessResult(-1, string.Empty, $"Failed to run '{fileName} {arguments}': {ex.Message}");
+        }
+    }
+
+    /// <summary>Stops the timer and waits for its queued and running callbacks, which still use the process and the progress writer.</summary>
+    private static void StopHeartbeat(Timer? timer)
+    {
+        if (timer is null)
+        {
+            return;
+        }
+
+        using var drained = new ManualResetEvent(false);
+        if (timer.Dispose(drained))
+        {
+            drained.WaitOne();
         }
     }
 
