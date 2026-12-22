@@ -1,6 +1,7 @@
 using System.Security;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace Codebelt.Agentic.Cli.GitWorktreeMerge;
 
@@ -51,6 +52,8 @@ internal static class IgnoredArtifactClassifier
 
     private sealed record ContainerContext(ContainerKind Kind, string ContainerRoot, string? ProjectDirectory, string? ProjectFileName);
 
+    private sealed record ProjectObjEvidence(bool HasObjEvidence, HashSet<string> ManifestPaths, HashSet<string> NuGetAssetFileNames);
+
     public static IgnoredClassificationResult Classify(string worktreeRoot, IReadOnlyList<string> ignoredRelativePaths)
     {
         if (ignoredRelativePaths.Count == 0)
@@ -72,7 +75,7 @@ internal static class IgnoredArtifactClassifier
         var disposableFiles = 0;
         var disposableDirectories = 0;
         var fingerprintEntries = new List<string>();
-        var projectEvidenceCache = new Dictionary<string, (bool HasObjEvidence, HashSet<string> ManifestPaths)>(PathComparer);
+        var projectEvidenceCache = new Dictionary<string, ProjectObjEvidence>(PathComparer);
 
         foreach (var rawRelative in ignoredRelativePaths)
         {
@@ -117,7 +120,7 @@ internal static class IgnoredArtifactClassifier
     private static bool ClassifyDirectory(
         string rootFull,
         string directoryPath,
-        Dictionary<string, (bool HasObjEvidence, HashSet<string> ManifestPaths)> projectEvidenceCache,
+        Dictionary<string, ProjectObjEvidence> projectEvidenceCache,
         List<string> fingerprintEntries,
         ref int disposableFiles,
         ref int disposableDirectories)
@@ -179,12 +182,11 @@ internal static class IgnoredArtifactClassifier
         }
 
         var hasPositiveEvidence = false;
-        HashSet<string>? manifestPaths = null;
+        ProjectObjEvidence? projectEvidence = null;
 
         if (context.Kind is ContainerKind.DotNetObj or ContainerKind.DotNetBin)
         {
-            var projectEvidence = GetOrInspectProjectObj(rootFull, context.ProjectDirectory!, context.ProjectFileName!, projectEvidenceCache);
-            manifestPaths = projectEvidence.ManifestPaths;
+            projectEvidence = GetOrInspectProjectObj(rootFull, context.ProjectDirectory!, context.ProjectFileName!, projectEvidenceCache);
             if (projectEvidence.HasObjEvidence)
             {
                 hasPositiveEvidence = true;
@@ -198,7 +200,7 @@ internal static class IgnoredArtifactClassifier
                 return false;
             }
 
-            var isAllowed = IsAllowedGeneratedFile(file.FullName, file.Name, context, manifestPaths, out var providesPositiveEvidence);
+            var isAllowed = IsAllowedGeneratedFile(file.FullName, file.Name, context, projectEvidence, out var providesPositiveEvidence);
             if (!isAllowed)
             {
                 return false;
@@ -233,7 +235,7 @@ internal static class IgnoredArtifactClassifier
     private static bool ClassifySingleFile(
         string rootFull,
         string filePath,
-        Dictionary<string, (bool HasObjEvidence, HashSet<string> ManifestPaths)> projectEvidenceCache,
+        Dictionary<string, ProjectObjEvidence> projectEvidenceCache,
         List<string> fingerprintEntries)
     {
         FileInfo fileInfo;
@@ -270,17 +272,16 @@ internal static class IgnoredArtifactClassifier
         }
         else
         {
-            HashSet<string>? manifestPaths = null;
+            ProjectObjEvidence? projectEvidence = null;
             var hasPositiveEvidence = false;
 
             if (context.Kind is ContainerKind.DotNetObj or ContainerKind.DotNetBin)
             {
-                var projectEvidence = GetOrInspectProjectObj(rootFull, context.ProjectDirectory!, context.ProjectFileName!, projectEvidenceCache);
-                manifestPaths = projectEvidence.ManifestPaths;
+                projectEvidence = GetOrInspectProjectObj(rootFull, context.ProjectDirectory!, context.ProjectFileName!, projectEvidenceCache);
                 hasPositiveEvidence = projectEvidence.HasObjEvidence;
             }
 
-            if (!IsAllowedGeneratedFile(fileInfo.FullName, fileInfo.Name, context, manifestPaths, out var providesPositiveEvidence))
+            if (!IsAllowedGeneratedFile(fileInfo.FullName, fileInfo.Name, context, projectEvidence, out var providesPositiveEvidence))
             {
                 return false;
             }
@@ -338,11 +339,11 @@ internal static class IgnoredArtifactClassifier
         return new(ContainerKind.None, string.Empty, null, null);
     }
 
-    private static (bool HasObjEvidence, HashSet<string> ManifestPaths) GetOrInspectProjectObj(
+    private static ProjectObjEvidence GetOrInspectProjectObj(
         string rootFull,
         string projectDirectory,
         string projectFileName,
-        Dictionary<string, (bool HasObjEvidence, HashSet<string> ManifestPaths)> cache)
+        Dictionary<string, ProjectObjEvidence> cache)
     {
         if (cache.TryGetValue(projectDirectory, out var cached))
         {
@@ -350,6 +351,7 @@ internal static class IgnoredArtifactClassifier
         }
 
         var manifestPaths = new HashSet<string>(PathComparer);
+        var nuGetAssetFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var hasEvidence = false;
         var objDir = Path.Combine(projectDirectory, "obj");
         var binDir = Path.Combine(projectDirectory, "bin");
@@ -368,7 +370,7 @@ internal static class IgnoredArtifactClassifier
                     var dirInfo = new DirectoryInfo(current);
                     if (IsReparsePoint(dirInfo))
                     {
-                        cache[projectDirectory] = (false, new HashSet<string>(PathComparer));
+                        cache[projectDirectory] = new(false, new HashSet<string>(PathComparer), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
                         return cache[projectDirectory];
                     }
 
@@ -376,7 +378,7 @@ internal static class IgnoredArtifactClassifier
                     {
                         if (IsReparsePoint(entry))
                         {
-                            cache[projectDirectory] = (false, new HashSet<string>(PathComparer));
+                            cache[projectDirectory] = new(false, new HashSet<string>(PathComparer), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
                             return cache[projectDirectory];
                         }
 
@@ -391,6 +393,12 @@ internal static class IgnoredArtifactClassifier
                                 hasEvidence = true;
                             }
 
+                            if (string.Equals(file.Name, "project.assets.json", StringComparison.OrdinalIgnoreCase)
+                                && PathComparer.Equals(file.DirectoryName, safeObjDir))
+                            {
+                                TryReadProjectAssetsFileNames(file, nuGetAssetFileNames);
+                            }
+
                             if (string.Equals(file.Name, expectedManifestName, StringComparison.OrdinalIgnoreCase)
                                 && TryReadFileListAbsolute(file, projectDirectory, objDir, binDir, manifestPaths))
                             {
@@ -402,14 +410,72 @@ internal static class IgnoredArtifactClassifier
             }
             catch (Exception exception) when (IsFilesystemException(exception))
             {
-                cache[projectDirectory] = (false, new HashSet<string>(PathComparer));
+                cache[projectDirectory] = new(false, new HashSet<string>(PathComparer), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
                 return cache[projectDirectory];
             }
         }
 
-        var result = (hasEvidence, manifestPaths);
+        var result = new ProjectObjEvidence(hasEvidence, manifestPaths, nuGetAssetFileNames);
         cache[projectDirectory] = result;
         return result;
+    }
+
+    private static void TryReadProjectAssetsFileNames(FileInfo assetsFile, HashSet<string> assetFileNames)
+    {
+        if (assetsFile.Length == 0 || assetsFile.Length > MaxManifestBytes)
+        {
+            return;
+        }
+
+        try
+        {
+            using var stream = new FileStream(assetsFile.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var document = JsonDocument.Parse(stream);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return;
+            }
+
+            if (document.RootElement.TryGetProperty("libraries", out var libraries) && libraries.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var library in libraries.EnumerateObject())
+                {
+                    if (library.Value.ValueKind != JsonValueKind.Object
+                        || !library.Value.TryGetProperty("files", out var files)
+                        || files.ValueKind != JsonValueKind.Array)
+                    {
+                        continue;
+                    }
+
+                    foreach (var fileEntry in files.EnumerateArray())
+                    {
+                        if (fileEntry.ValueKind != JsonValueKind.String)
+                        {
+                            continue;
+                        }
+
+                        var path = fileEntry.GetString();
+                        if (string.IsNullOrEmpty(path))
+                        {
+                            continue;
+                        }
+
+                        var name = Path.GetFileName(path);
+                        var ext = Path.GetExtension(name);
+                        if (ext.Equals(".dll", StringComparison.OrdinalIgnoreCase)
+                            || ext.Equals(".so", StringComparison.OrdinalIgnoreCase)
+                            || ext.Equals(".dylib", StringComparison.OrdinalIgnoreCase))
+                        {
+                            assetFileNames.Add(name);
+                        }
+                    }
+                }
+            }
+        }
+        catch (Exception exception) when (IsFilesystemException(exception) || exception is JsonException)
+        {
+            assetFileNames.Clear();
+        }
     }
 
     private static bool TryReadFileListAbsolute(
@@ -475,12 +541,12 @@ internal static class IgnoredArtifactClassifier
         string fullPath,
         string fileName,
         ContainerContext context,
-        HashSet<string>? manifestPaths,
+        ProjectObjEvidence? projectEvidence,
         out bool providesPositiveEvidence)
     {
         providesPositiveEvidence = false;
 
-        if (manifestPaths is not null && manifestPaths.Contains(fullPath))
+        if (projectEvidence is not null && projectEvidence.ManifestPaths.Contains(fullPath))
         {
             if (!CanOpenForRead(fullPath))
             {
@@ -493,16 +559,17 @@ internal static class IgnoredArtifactClassifier
 
         return context.Kind switch
         {
-            ContainerKind.DotNetObj => IsAllowedObjFile(fullPath, fileName, context.ProjectDirectory!, out providesPositiveEvidence),
-            ContainerKind.DotNetBin => IsAllowedBinFile(fullPath, fileName, context.ProjectFileName!, out providesPositiveEvidence),
+            ContainerKind.DotNetObj => IsAllowedObjFile(fullPath, fileName, context, out providesPositiveEvidence),
+            ContainerKind.DotNetBin => IsAllowedBinFile(fullPath, fileName, context, projectEvidence, out providesPositiveEvidence),
             ContainerKind.DotNetTestResults => IsAllowedTestResultsFile(fullPath, fileName, out providesPositiveEvidence),
             _ => false
         };
     }
 
-    private static bool IsAllowedObjFile(string fullPath, string fileName, string projectDirectory, out bool providesPositiveEvidence)
+    private static bool IsAllowedObjFile(string fullPath, string fileName, ContainerContext context, out bool providesPositiveEvidence)
     {
         providesPositiveEvidence = false;
+        var projectDirectory = context.ProjectDirectory!;
 
         if (IsObjPositiveEvidenceFile(fullPath, fileName, projectDirectory))
         {
@@ -559,7 +626,7 @@ internal static class IgnoredArtifactClassifier
             || extension.Equals(".fs", StringComparison.OrdinalIgnoreCase)
             || extension.Equals(".vb", StringComparison.OrdinalIgnoreCase))
         {
-            if (ContainsTextInPrefix(fullPath, "<auto-generated"))
+            if (ContainsTextInPrefix(fullPath, "<auto-generated") || ContainsTextInPrefix(fullPath, "<autogenerated"))
             {
                 providesPositiveEvidence = true;
                 return true;
@@ -578,23 +645,17 @@ internal static class IgnoredArtifactClassifier
             return true;
         }
 
-        if (extension.Equals(".dll", StringComparison.OrdinalIgnoreCase)
-            || extension.Equals(".exe", StringComparison.OrdinalIgnoreCase)
-            || extension.Equals(".so", StringComparison.OrdinalIgnoreCase)
-            || extension.Equals(".dylib", StringComparison.OrdinalIgnoreCase)
-            || fileName.Equals("apphost", StringComparison.OrdinalIgnoreCase))
+        if ((fileName.Equals("apphost", StringComparison.OrdinalIgnoreCase)
+                || fileName.Equals("apphost.exe", StringComparison.OrdinalIgnoreCase))
+            && HasNestedBuildDepth(context.ContainerRoot, fullPath))
         {
             return HasBinaryMagic(fullPath, extension);
         }
 
-        if (extension.Equals(".pdb", StringComparison.OrdinalIgnoreCase))
+        if (fileName.Equals("DotnetToolSettings.xml", StringComparison.OrdinalIgnoreCase)
+            && HasNestedBuildDepth(context.ContainerRoot, fullPath))
         {
-            return HasPdbMagic(fullPath);
-        }
-
-        if (extension.Equals(".xml", StringComparison.OrdinalIgnoreCase))
-        {
-            return ContainsTextInPrefix(fullPath, "<doc");
+            return ContainsTextInPrefix(fullPath, "<DotNetCliTool");
         }
 
         if (extension.Equals(".props", StringComparison.OrdinalIgnoreCase)
@@ -606,9 +667,21 @@ internal static class IgnoredArtifactClassifier
         return false;
     }
 
-    private static bool IsAllowedBinFile(string fullPath, string fileName, string projectFileName, out bool providesPositiveEvidence)
+    private static bool IsAllowedBinFile(
+        string fullPath,
+        string fileName,
+        ContainerContext context,
+        ProjectObjEvidence? projectEvidence,
+        out bool providesPositiveEvidence)
     {
         providesPositiveEvidence = false;
+
+        // Require nested <Config>/<TFM> depth under bin/ for non-manifest SDK outputs; never trust files at bin/ root.
+        if (!HasNestedBuildDepth(context.ContainerRoot, fullPath))
+        {
+            return false;
+        }
+
         var extension = Path.GetExtension(fileName);
 
         if (fileName.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase))
@@ -640,37 +713,25 @@ internal static class IgnoredArtifactClassifier
             return ContainsTextInPrefix(fullPath, "{");
         }
 
-        if (extension.Equals(".dll", StringComparison.OrdinalIgnoreCase)
-            || extension.Equals(".exe", StringComparison.OrdinalIgnoreCase)
-            || extension.Equals(".so", StringComparison.OrdinalIgnoreCase)
-            || extension.Equals(".dylib", StringComparison.OrdinalIgnoreCase))
+        // Only allow unlisted native/managed libraries in bin/<Config>/<TFM>/ when NuGet's project.assets.json proves provenance.
+        if ((extension.Equals(".dll", StringComparison.OrdinalIgnoreCase)
+                || extension.Equals(".so", StringComparison.OrdinalIgnoreCase)
+                || extension.Equals(".dylib", StringComparison.OrdinalIgnoreCase))
+            && projectEvidence is not null
+            && projectEvidence.NuGetAssetFileNames.Contains(fileName))
         {
             return HasBinaryMagic(fullPath, extension);
         }
 
-        if (extension.Equals(".pdb", StringComparison.OrdinalIgnoreCase))
-        {
-            return HasPdbMagic(fullPath);
-        }
-
-        if (extension.Equals(".xml", StringComparison.OrdinalIgnoreCase))
-        {
-            return ContainsTextInPrefix(fullPath, "<doc");
-        }
-
-        if (extension.Equals(".nupkg", StringComparison.OrdinalIgnoreCase)
-            || extension.Equals(".snupkg", StringComparison.OrdinalIgnoreCase))
-        {
-            return HasZipMagic(fullPath);
-        }
-
-        if (string.IsNullOrEmpty(extension)
-            && fileName.Equals(Path.GetFileNameWithoutExtension(projectFileName), StringComparison.OrdinalIgnoreCase))
-        {
-            return HasBinaryMagic(fullPath, string.Empty);
-        }
-
         return false;
+    }
+
+    private static bool HasNestedBuildDepth(string containerRoot, string fullPath)
+    {
+        var relative = Path.GetRelativePath(containerRoot, fullPath);
+        var segments = relative.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+        // Require at least <Config>/<TFM>/<file> (3 segments) beneath bin/ or obj/.
+        return segments.Length >= 3;
     }
 
     private static bool IsAllowedTestResultsFile(string fullPath, string fileName, out bool providesPositiveEvidence)
@@ -1019,31 +1080,6 @@ internal static class IgnoredArtifactClassifier
         }
 
         return false;
-    }
-
-    private static bool HasPdbMagic(string fullPath)
-    {
-        var bytes = TryReadPrefixBytes(fullPath, MagicPrefixBytes);
-        if (bytes is null || bytes.Length < 4)
-        {
-            return false;
-        }
-
-        // Portable PDB: "BSJB"
-        if (bytes[0] == 0x42 && bytes[1] == 0x53 && bytes[2] == 0x4A && bytes[3] == 0x42)
-        {
-            return true;
-        }
-
-        // Windows native PDB: "Microsoft C/C++ MSF"
-        var header = Encoding.ASCII.GetString(bytes);
-        return header.StartsWith("Microsoft C/C++ MSF", StringComparison.Ordinal);
-    }
-
-    private static bool HasZipMagic(string fullPath)
-    {
-        var bytes = TryReadPrefixBytes(fullPath, 4);
-        return bytes is { Length: >= 4 } && bytes[0] == 0x50 && bytes[1] == 0x4B && bytes[2] == 0x03 && bytes[3] == 0x04;
     }
 
     private static byte[]? TryReadPrefixBytes(string fullPath, int maxLength)

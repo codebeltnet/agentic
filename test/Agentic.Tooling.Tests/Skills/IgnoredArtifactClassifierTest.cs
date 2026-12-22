@@ -12,6 +12,7 @@ public class IgnoredArtifactClassifierTest : Test
 {
     private static readonly byte[] MinimalPeBytes = [0x4D, 0x5A, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00];
     private static readonly byte[] MinimalPortablePdbBytes = [0x42, 0x53, 0x4A, 0x42, 0x01, 0x00, 0x01, 0x00];
+    private static readonly byte[] MinimalZipBytes = [0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00];
 
     public IgnoredArtifactClassifierTest(ITestOutputHelper output) : base(output)
     {
@@ -74,6 +75,77 @@ public class IgnoredArtifactClassifierTest : Test
 
         Assert.False(result.AllDisposable);
         Assert.NotEmpty(result.RetainedEntries);
+    }
+
+    [Fact]
+    public void ValidFileFormatsWithoutGeneratedOriginEvidence_ShouldBlockCleanup()
+    {
+        // Counterexample 1: bin/backup.zip with valid ZIP magic bytes.
+        AssertCounterexampleBlocked("src/App/bin/backup.zip", MinimalZipBytes, "src/App/bin/");
+
+        // Counterexample 2: bin/vendor.dll with valid PE magic bytes.
+        AssertCounterexampleBlocked("src/App/bin/vendor.dll", MinimalPeBytes, "src/App/bin/");
+
+        // Counterexample 3: bin/tools/utility.exe with valid PE magic bytes.
+        AssertCounterexampleBlocked("src/App/bin/tools/utility.exe", MinimalPeBytes, "src/App/bin/");
+
+        // Counterexample 4: obj/investigation.pdb with valid Portable PDB magic bytes.
+        AssertCounterexampleBlocked("src/App/obj/investigation.pdb", MinimalPortablePdbBytes, "src/App/obj/");
+
+        // Counterexample 5: TestResults/baseline.xml containing valid test-result XML.
+        using (var dir = new TempDir())
+        {
+            SeedTestResults(dir.Root, "TestResults");
+            var baseline = Path.Combine(dir.Root, "TestResults", "baseline.xml");
+            File.WriteAllText(baseline, "<?xml version=\"1.0\"?><TestRun id=\"baseline\" xmlns=\"http://microsoft.com/schemas/VisualStudio/TeamTest/2010\" />");
+            var result = IgnoredArtifactClassifier.Classify(dir.Root, ["TestResults/"]);
+            Assert.False(result.AllDisposable);
+            Assert.Contains("TestResults/", result.RetainedEntries);
+        }
+
+        // Counterexample 6: Manually supplied valid PE/PDB alongside legitimate manifest-listed build outputs.
+        AssertCounterexampleBlocked("src/App/bin/Release/net10.0/vendor.dll", MinimalPeBytes, "src/App/bin/");
+        AssertCounterexampleBlocked("src/App/bin/Release/net10.0/utility.exe", MinimalPeBytes, "src/App/bin/");
+        AssertCounterexampleBlocked("src/App/obj/Release/net10.0/investigation.pdb", MinimalPortablePdbBytes, "src/App/obj/");
+
+        static void AssertCounterexampleBlocked(string relativeFilePath, byte[] validFormatBytes, string expectedRetainedContainer)
+        {
+            using var dir = new TempDir();
+            SeedDotNetProjectArtifacts(dir.Root, "src/App", "App");
+            var target = Path.Combine(dir.Root, relativeFilePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.WriteAllBytes(target, validFormatBytes);
+
+            var result = IgnoredArtifactClassifier.Classify(dir.Root, ["src/App/obj/", "src/App/bin/"]);
+            Assert.False(result.AllDisposable, $"Counterexample {relativeFilePath} must NOT be classified as disposable.");
+            Assert.Contains(expectedRetainedContainer, result.RetainedEntries);
+        }
+    }
+
+    [Fact]
+    public void NuGetAssetListedInProjectAssetsJson_ShouldAllowValidLibraryInTargetFrameworkOutput()
+    {
+        using var dir = new TempDir();
+        var projectDir = SeedDotNetProjectArtifacts(dir.Root, "src/App", "App");
+        File.WriteAllText(Path.Combine(projectDir, "obj", "project.assets.json"),
+            """
+            {
+              "version": 3,
+              "targets": {},
+              "libraries": {
+                "xunit.v3.runner.utility/1.0.0": {
+                  "files": [
+                    "_content/runners/netcore/xunit.v3.runner.utility.netcore.dll"
+                  ]
+                }
+              }
+            }
+            """);
+        var runnerDll = Path.Combine(projectDir, "bin", "Release", "net10.0", "xunit.v3.runner.utility.netcore.dll");
+        File.WriteAllBytes(runnerDll, MinimalPeBytes);
+
+        var result = IgnoredArtifactClassifier.Classify(dir.Root, ["src/App/obj/", "src/App/bin/"]);
+        Assert.True(result.AllDisposable, $"Unexpected retained entries: {string.Join(", ", result.RetainedEntries)}");
     }
 
     [Theory]
@@ -183,6 +255,7 @@ public class IgnoredArtifactClassifierTest : Test
         File.WriteAllText(Path.Combine(objRoot, "project.nuget.cache"), "{ \"version\": 2, \"dgSpecHash\": \"abc123\" }");
         File.WriteAllText(Path.Combine(objRoot, $"{projectName}.csproj.nuget.dgspec.json"), "{ \"format\": 1, \"restore\": {} }");
         File.WriteAllText(Path.Combine(objRoot, $"{projectName}.csproj.nuget.g.props"), "<Project ToolsVersion=\"14.0\" />");
+        File.WriteAllText(Path.Combine(objTfm, ".NETCoreApp,Version=v10.0.AssemblyAttributes.cs"), "// <autogenerated />\nusing System;\n");
         File.WriteAllText(Path.Combine(objTfm, $"{projectName}.AssemblyInfo.cs"), "// <auto-generated />\nusing System;\n");
         File.WriteAllText(Path.Combine(objTfm, $"{projectName}.GlobalUsings.g.cs"), "// <auto-generated/>\nglobal using System;\n");
         File.WriteAllText(Path.Combine(objTfm, $"{projectName}.GeneratedMSBuildEditorConfig.editorconfig"), "is_global = true\n");
