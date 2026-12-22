@@ -141,37 +141,6 @@ internal sealed partial class RepoSourceReader
         return trackedPathsCache;
     }
 
-    /// <summary>
-    /// Lists every tracked blob path and its Git blob SHA-1 at <see cref="GitRef"/> in a single <c>git ls-tree</c> call.
-    /// </summary>
-    internal async Task<IReadOnlyDictionary<string, string>> ListTrackedBlobHashesAsync(CancellationToken cancellationToken)
-    {
-        if (GitRef is null)
-        {
-            throw new InvalidOperationException("ListTrackedBlobHashesAsync requires a Git ref.");
-        }
-
-        var output = await GitAsync(["ls-tree", "-r", "-z", GitRef], $"Unable to inspect Git tree at ref '{GitRef}'.", cancellationToken)
-            .ConfigureAwait(false);
-        var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var record in output.TrimEnd('\n').Split('\0', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var tab = record.IndexOf('\t');
-            if (tab <= 0 || tab + 1 >= record.Length)
-            {
-                continue;
-            }
-
-            var header = record[..tab].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (header.Length == 3 && header[1] == "blob")
-            {
-                hashes[NormalizeRelativePath(record[(tab + 1)..])] = header[2];
-            }
-        }
-
-        return hashes;
-    }
-
     public async Task<string[]> ListWorktreeOrTrackedSubtreesAsync(string[] roots, CancellationToken cancellationToken)
     {
         if (GitRef is not null)
