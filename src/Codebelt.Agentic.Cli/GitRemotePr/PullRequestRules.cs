@@ -186,11 +186,7 @@ internal static partial class PullRequestRules
 
         var before = approved["existing_pr"] as JsonObject;
         var after = current["existing_pr"] as JsonObject;
-        if (before is null != after is null)
-        {
-            lines.Add($"- Existing PR present: {before is not null} -> {after is not null}");
-        }
-        else if (before is not null && after is not null)
+        if (before is not null && after is not null)
         {
             foreach (var name in new[] { "number", "url", "state", "title", "draft", "head_sha", "base_sha", "assignees" })
             {
@@ -198,6 +194,10 @@ internal static partial class PullRequestRules
             }
 
             if (!SameJson(before["body"], after["body"])) lines.Add("- PR body: complete body differs from the approved snapshot.");
+        }
+        else if (before is not null || after is not null)
+        {
+            lines.Add($"- Existing PR present: {before is not null} -> {after is not null}");
         }
 
         return string.Join('\n', lines);
