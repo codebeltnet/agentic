@@ -28,7 +28,7 @@ public sealed class RunnerObservabilityTest(ITestOutputHelper output) : Test(out
 
     private sealed record Observed(int? ExitCode, JsonObject[] Events, string Console, string Log);
 
-    private static Observed Run(TempDirectory scratch, string script, bool synchronous = false)
+    private static async Task<Observed> RunAsync(TempDirectory scratch, string script, bool synchronous = false)
     {
         using var console = new StringWriter();
         var log = scratch.File("progress.jsonl");
@@ -36,18 +36,18 @@ public sealed class RunnerObservabilityTest(ITestOutputHelper output) : Test(out
             scratch.Path, scratch.File("result.json"), scratch.File("child.stderr"), timeoutSeconds: 30,
             runner: "fixture", workerId: Worker, evalId: 1, configuration: "with_skill", phase: "model-cli", progressLogPath: log,
             heartbeatSeconds: 0.25, stderrWriter: console);
-        if (!synchronous) RunnerChildProcess.WaitAny([child], cancellationToken: TestContext.Current.CancellationToken);
+        if (!synchronous) await RunnerChildProcess.WaitAnyAsync([child], TestContext.Current.CancellationToken);
         var exit = child.Complete();
         child.Dispose();
         return new Observed(exit, Events(log), console.ToString(), File.ReadAllText(log));
     }
 
     [Fact]
-    public void Complete_ShouldKeepAQuietProcessVisiblyAlive()
+    public async Task Complete_ShouldKeepAQuietProcessVisiblyAlive()
     {
         using var scratch = new TempDirectory();
 
-        var quiet = Run(scratch, "Start-Sleep -Milliseconds 1500");
+        var quiet = await RunAsync(scratch, "Start-Sleep -Milliseconds 1500");
 
         Assert.Equal(0, quiet.ExitCode);
         var heartbeats = Heartbeats(quiet.Events);
@@ -64,7 +64,7 @@ public sealed class RunnerObservabilityTest(ITestOutputHelper output) : Test(out
     }
 
     [Fact]
-    public void Complete_ShouldCountRealActivityAndRelayWithoutCorruptingTheResult()
+    public async Task Complete_ShouldCountRealActivityAndRelayWithoutCorruptingTheResult()
     {
         const string script = """
             for ($i = 0; $i -lt 6; $i++) {
@@ -77,7 +77,7 @@ public sealed class RunnerObservabilityTest(ITestOutputHelper output) : Test(out
             """;
         using var scratch = new TempDirectory();
 
-        var active = Run(scratch, script);
+        var active = await RunAsync(scratch, script);
 
         Assert.Equal(0, active.ExitCode);
         Assert.Equal("""{"status":"completed"}""", File.ReadAllText(scratch.File("result.json")));
@@ -93,7 +93,7 @@ public sealed class RunnerObservabilityTest(ITestOutputHelper output) : Test(out
     }
 
     [Fact]
-    public void Complete_ShouldEndAHangInOneTimedOutDiagnostic()
+    public async Task Complete_ShouldEndAHangInOneTimedOutDiagnostic()
     {
         using var scratch = new TempDirectory();
         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -109,7 +109,7 @@ public sealed class RunnerObservabilityTest(ITestOutputHelper output) : Test(out
         child.LastHeartbeatUtc = DateTime.UtcNow.AddSeconds(-child.HeartbeatSeconds);
         child.HeartbeatTick();
         child.LastHeartbeatUtc = DateTime.UtcNow.AddSeconds(-child.HeartbeatSeconds);
-        RunnerChildProcess.WaitAny([child], cancellationToken: TestContext.Current.CancellationToken);
+        await RunnerChildProcess.WaitAnyAsync([child], TestContext.Current.CancellationToken);
         var exit = child.Complete();
         var events = Events(log);
 
@@ -125,11 +125,11 @@ public sealed class RunnerObservabilityTest(ITestOutputHelper output) : Test(out
     }
 
     [Fact]
-    public void Complete_ShouldLeaveAFastSuccessfulResultUndisturbed()
+    public async Task Complete_ShouldLeaveAFastSuccessfulResultUndisturbed()
     {
         using var scratch = new TempDirectory();
 
-        var fast = Run(scratch, """[Console]::Out.Write('{"status":"completed"}')""");
+        var fast = await RunAsync(scratch, """[Console]::Out.Write('{"status":"completed"}')""");
 
         Assert.Equal(0, fast.ExitCode);
         Assert.Equal("""{"status":"completed"}""", File.ReadAllText(scratch.File("result.json")));
@@ -138,7 +138,7 @@ public sealed class RunnerObservabilityTest(ITestOutputHelper output) : Test(out
     }
 
     [Fact]
-    public void Complete_ShouldDiagnoseAFailureWithoutEchoingRawStderrOrSecrets()
+    public async Task Complete_ShouldDiagnoseAFailureWithoutEchoingRawStderrOrSecrets()
     {
         const string secret = "sk-CODEBELT-OBSERVABILITY-CANARY-0123456789";
         var script = $$"""
@@ -148,7 +148,7 @@ public sealed class RunnerObservabilityTest(ITestOutputHelper output) : Test(out
             """;
         using var scratch = new TempDirectory();
 
-        var fail = Run(scratch, script);
+        var fail = await RunAsync(scratch, script);
 
         Assert.Equal(17, fail.ExitCode);
         var failed = Assert.Single(fail.Events, e => Text(e["state"]) == "failed");
@@ -167,11 +167,11 @@ public sealed class RunnerObservabilityTest(ITestOutputHelper output) : Test(out
     }
 
     [Fact]
-    public void Complete_ShouldEmitHeartbeatsWhileWaitingSynchronously()
+    public async Task Complete_ShouldEmitHeartbeatsWhileWaitingSynchronously()
     {
         using var scratch = new TempDirectory();
 
-        var preflight = Run(scratch, "Start-Sleep -Milliseconds 1200", synchronous: true);
+        var preflight = await RunAsync(scratch, "Start-Sleep -Milliseconds 1200", synchronous: true);
 
         Assert.Equal(0, preflight.ExitCode);
         Assert.True(Heartbeats(preflight.Events).Length >= 2, "a synchronous wait still emits heartbeats");

@@ -45,13 +45,13 @@ public sealed class RunnerProcessOwnershipTest(ITestOutputHelper output) : Test(
     }
 
     [Fact]
-    public void Complete_ShouldReportTheActualWatchdogDeadline()
+    public async Task Complete_ShouldReportTheActualWatchdogDeadline()
     {
         using var scratch = new TempDirectory();
         using var child = RunnerChildProcess.Start(FakeProcess.Executable, ["--sleep", "60000"], scratch.Path, scratch.File("stdout"), scratch.File("stderr"),
             timeoutSeconds: 1, phase: "runner-cli");
 
-        Assert.Equal(0, RunnerChildProcess.WaitAny([child], cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal(0, await RunnerChildProcess.WaitAnyAsync([child], TestContext.Current.CancellationToken));
         Assert.Null(child.Complete());
 
         Assert.True(child.TimedOut);

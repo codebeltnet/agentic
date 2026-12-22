@@ -38,7 +38,7 @@ public sealed class RunnerChildProcessTest(ITestOutputHelper output) : Test(outp
     }
 
     [Fact]
-    public void Complete_ShouldKeepRawStreamsAndReportTheExitAfterRelay()
+    public async Task Complete_ShouldKeepRawStreamsAndReportTheExitAfterRelay()
     {
         const string script = """
             [Console]::Error.WriteLine('@@AGENTIC-PROGRESS@@ {"state":"running","phase":"fixture"}')
@@ -50,7 +50,7 @@ public sealed class RunnerChildProcessTest(ITestOutputHelper output) : Test(outp
         using var console = new StringWriter();
         using var child = StartChild(scratch, console, script);
 
-        Assert.Equal(0, RunnerChildProcess.WaitAny([child], cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal(0, await RunnerChildProcess.WaitAnyAsync([child], TestContext.Current.CancellationToken));
         Assert.Equal(7, child.Complete());
 
         Assert.Equal("""{"status":"failed"}""", File.ReadAllText(child.StdoutPath));
@@ -66,20 +66,20 @@ public sealed class RunnerChildProcessTest(ITestOutputHelper output) : Test(outp
     [Theory]
     [InlineData(true, "cancelled")]
     [InlineData(false, "timed-out")]
-    public void WaitAny_ShouldStopOwnedChildWhenCancelledOrPastItsDeadline(bool cancel, string expectedState)
+    public async Task WaitAnyAsync_ShouldStopOwnedChildWhenCancelledOrPastItsDeadline(bool cancel, string expectedState)
     {
         using var scratch = new TempDirectory();
         using var console = new StringWriter();
-        using var child = StartChild(scratch, console, "Start-Sleep -Seconds 30", timeoutSeconds: 1);
+        using var child = StartChild(scratch, console, "Start-Sleep -Seconds 30", timeoutSeconds: cancel ? 30 : 1);
         if (cancel)
         {
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-            cancellation.Cancel();
-            Assert.Throws<OperationCanceledException>(() => RunnerChildProcess.WaitAny([child], cancellationToken: cancellation.Token));
+            cancellation.CancelAfter(TimeSpan.FromMilliseconds(100));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RunnerChildProcess.WaitAnyAsync([child], cancellation.Token));
         }
         else
         {
-            Assert.Equal(0, RunnerChildProcess.WaitAny([child], cancellationToken: TestContext.Current.CancellationToken));
+            Assert.Equal(0, await RunnerChildProcess.WaitAnyAsync([child], TestContext.Current.CancellationToken));
         }
 
         Assert.Null(child.Complete(cancel ? "test cancellation" : string.Empty));
@@ -91,7 +91,7 @@ public sealed class RunnerChildProcessTest(ITestOutputHelper output) : Test(outp
     }
 
     [Fact]
-    public void WaitAny_ShouldReturnWhicheverChildExitsFirstSoAFreedSlotIsRefilled()
+    public async Task WaitAnyAsync_ShouldReturnWhicheverChildExitsFirstSoAFreedSlotIsRefilled()
     {
         using var slowScratch = new TempDirectory();
         using var fastScratch = new TempDirectory();
@@ -99,8 +99,12 @@ public sealed class RunnerChildProcessTest(ITestOutputHelper output) : Test(outp
         using var slow = StartChild(slowScratch, console, "Start-Sleep -Seconds 30");
         using var fast = StartChild(fastScratch, console, "'{}'");
 
-        Assert.Equal(1, RunnerChildProcess.WaitAny([slow, fast], cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal(1, await RunnerChildProcess.WaitAnyAsync([slow, fast], TestContext.Current.CancellationToken));
     }
+
+    [Fact]
+    public async Task WaitAnyAsync_ShouldReturnAtOnceWithoutChildren() =>
+        Assert.Equal(-1, await RunnerChildProcess.WaitAnyAsync([], TestContext.Current.CancellationToken));
 
     [Fact]
     public void CreateStartInfo_ShouldStartAHeadlessChildWithCapturedStreamsAndAnExactArgumentVector()
