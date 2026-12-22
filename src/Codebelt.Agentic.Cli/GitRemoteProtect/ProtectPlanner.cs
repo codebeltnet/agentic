@@ -329,7 +329,7 @@ internal static class ProtectPlanner
             : null;
 
         var payload = BuildRulesetPayload(target, desired, existing);
-        if (existing is null || existingId is null)
+        if (existing is null)
         {
             operations.Add(new JsonObject
             {
@@ -541,14 +541,10 @@ internal static class ProtectPlanner
         if (!existingReviewers.SequenceEqual(targetReviewers, StringComparer.OrdinalIgnoreCase)) return true;
 
         var exDep = existing["deployment_branch_policy"] as JsonObject;
-        if (exDep is null != desiredDepPolicy is null) return true;
-        if (exDep is not null && desiredDepPolicy is not null)
-        {
-            if (ProtectRules.Flag(exDep["protected_branches"]) != ProtectRules.Flag(desiredDepPolicy["protected_branches"])) return true;
-            if (ProtectRules.Flag(exDep["custom_branch_policies"]) != ProtectRules.Flag(desiredDepPolicy["custom_branch_policies"])) return true;
-        }
-
-        return false;
+        if (exDep is null) return desiredDepPolicy is not null;
+        if (desiredDepPolicy is null) return true;
+        return ProtectRules.Flag(exDep["protected_branches"]) != ProtectRules.Flag(desiredDepPolicy["protected_branches"])
+            || ProtectRules.Flag(exDep["custom_branch_policies"]) != ProtectRules.Flag(desiredDepPolicy["custom_branch_policies"]);
     }
 
     private static string RenderPreview(JsonObject assessment, JsonObject plan)
