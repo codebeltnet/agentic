@@ -79,6 +79,7 @@ internal static class Git
             process.Start();
             var result = await CaptureAsync(process.StandardInput, process.StandardOutput, process.StandardError,
                 process.WaitForExitAsync, () => process.ExitCode, () => process.StopOwnedProcesses(5000), input, effectiveDrainTimeout, token);
+            if (process.HasDrainedPromptly()) return result;
             var teardown = Stopwatch.StartNew();
             while (process.QueryAccounting().ActiveProcesses > 0)
             {
