@@ -185,7 +185,6 @@ internal static class WorktreeState
         if (protectedBranches.Contains(args[2])) blockers.Add("protected-target");
         if (source?.Tip != args[5]) blockers.Add("integrated-source-changed-or-missing");
         if (args[4] == args[2] || protectedBranches.Contains(args[4])) blockers.Add("protected-source");
-        if (repository.Shallow) blockers.Add("shallow-history");
 
         var targetState = await ReadStateAsync(repository, target, includeIgnored: false, token);
         if (!targetState.Clean) blockers.Add("target-state-unverified-or-dirty");
@@ -221,8 +220,23 @@ internal static class WorktreeState
 
         if (source?.Tip == args[5] && IsOid(target.Tip))
         {
-            if ((await Git.RunAsync(target.Path, token, ["merge-base", "--is-ancestor", source.Tip, target.Tip!], allowOne: true)).Code == 1)
-                blockers.Add("source-ancestry-unproven");
+            if (!string.Equals(source.Tip, target.Tip, StringComparison.Ordinal))
+            {
+                var ancestry = await Git.RunAsync(target.Path, token, ["merge-base", "--is-ancestor", source.Tip, target.Tip!], allowOne: true);
+                if (ancestry.Code == 1)
+                {
+                    blockers.Add("source-ancestry-unproven");
+                    if (repository.Shallow)
+                    {
+                        var mergeBases = await Git.RunAsync(target.Path, token, ["merge-base", "--all", target.Tip!, source.Tip], allowOne: true);
+                        if (mergeBases.Code == 1 || string.IsNullOrWhiteSpace(mergeBases.Output))
+                        {
+                            blockers.Add("shallow-history");
+                        }
+                    }
+                }
+            }
+
             if (await HasUnreferencedReflogAsync(target.Path, source.Name, token)) blockers.Add("unreferenced-source-branch-history");
         }
 
