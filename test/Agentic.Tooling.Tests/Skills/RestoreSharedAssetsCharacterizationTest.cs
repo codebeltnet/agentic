@@ -137,6 +137,23 @@ public class RestoreSharedAssetsCharacterizationTest : Test
     }
 
     [Fact]
+    public async Task ResolvePackageVersions_ShouldNameAMissingTemplateOnStderr()
+    {
+        using var workspace = new TempDirectory();
+        var templatePath = workspace.File("missing.props");
+
+        var result = await SkillScript.RunAsync(
+            "dotnet",
+            [.. AgenticCli.Command("resolve-package-versions"), "--target-framework", "net10.0", "--template-path", templatePath],
+            workspace.Path,
+            null,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal((1, string.Empty), (result.ExitCode, result.Stdout));
+        Assert.Contains($"Template file not found: {templatePath}", result.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ResolvePackageVersions_ShouldReturnStableListedCandidatesAcrossPagesAndWriteProgress()
     {
         using var workspace = new TempDirectory();

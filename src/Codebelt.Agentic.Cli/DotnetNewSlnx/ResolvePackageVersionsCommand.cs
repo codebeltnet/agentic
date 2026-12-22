@@ -168,6 +168,7 @@ internal static class ResolvePackageVersionsCommand
         catch (Exception exception)
         {
             reporter?.Finish(false, exception.Message);
+            await Console.Error.WriteLineAsync(exception.Message);
             return 1;
         }
         finally
