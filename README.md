@@ -112,6 +112,14 @@ Start with the [contribution guide](CONTRIBUTING.md) and [coding standards](CODI
 dotnet run --project tooling/Agentic.Tooling -c Release -- validate-metadata
 ```
 
+While you work, run the fast unit tests and only the checks your change affects:
+
+```sh
+dotnet run --project test/Agentic.Tooling.Tests -c Release -- --filter-not-trait Category=Integration
+```
+
+Pull requests run every suite. Each run keeps the test reports (TRX and JUnit) as downloadable `TestExecution-*` artifacts.
+
 SonarCloud checks code quality. Codecov tracks coverage from the same tooling and DocFX test runs. Both report on trusted pull requests and on `main` after publication.
 
 [Agent instructions](AGENTS.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
