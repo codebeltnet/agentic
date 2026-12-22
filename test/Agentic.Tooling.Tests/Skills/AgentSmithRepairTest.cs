@@ -157,6 +157,25 @@ public sealed class AgentSmithRepairTest(ITestOutputHelper output) : Test(output
     }
 
     [Fact]
+    public void InvalidInvocations_ShouldExplainThemselvesOnStderrOnly()
+    {
+        using var temp = new TempDirectory();
+        var missing = temp.File("missing.cs");
+
+        var help = InvokeInProcess("--help");
+        var unknownOption = InvokeInProcess("--unknown");
+        var missingPath = InvokeInProcess("--path", missing);
+
+        Assert.Equal((0, string.Empty), (help.ExitCode, help.Stdout));
+        Assert.Contains("--apply", help.Stderr, StringComparison.Ordinal);
+        Assert.Equal((1, string.Empty), (unknownOption.ExitCode, unknownOption.Stdout));
+        Assert.Contains("unknown", unknownOption.Stderr, StringComparison.Ordinal);
+        Assert.Contains("--apply", unknownOption.Stderr, StringComparison.Ordinal);
+        Assert.Equal((1, string.Empty), (missingPath.ExitCode, missingPath.Stdout));
+        Assert.Contains(missing, missingPath.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
     [Trait("Category", "Integration")]
     public async Task Cli_ShouldRepairArtifactEndToEndThroughBuiltAgenticAssembly()
     {
