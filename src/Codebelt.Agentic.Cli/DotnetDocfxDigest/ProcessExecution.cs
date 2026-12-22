@@ -374,23 +374,8 @@ internal sealed class DocfxProcessRunner
             {
                 StopHeartbeat(heartbeatTimer);
                 Interlocked.Exchange(ref disposed, 1);
-                try
-                {
-                    process.CancelOutputRead();
-                }
-                catch (InvalidOperationException)
-                {
-                    // Stream reading already ended or process handle was closed.
-                }
-
-                try
-                {
-                    process.CancelErrorRead();
-                }
-                catch (InvalidOperationException)
-                {
-                    // Stream reading already ended or process handle was closed.
-                }
+                process.CancelOutputRead();
+                process.CancelErrorRead();
             }
 
             if (progress is not null)
@@ -510,13 +495,7 @@ internal sealed class DocfxProcessRunner
             return !cancellationToken.IsCancellationRequested;
         }
 
-        var remaining = totalTimeout - stopwatch.Elapsed;
-        if (remaining <= TimeSpan.Zero)
-        {
-            return false;
-        }
-
-        var remainingMs = (int)Math.Min(int.MaxValue, Math.Ceiling(remaining.TotalMilliseconds));
+        var remainingMs = (int)Math.Clamp(Math.Ceiling((totalTimeout - stopwatch.Elapsed).TotalMilliseconds), 0, int.MaxValue);
         try
         {
             return done.Wait(remainingMs, cancellationToken);
