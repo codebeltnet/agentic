@@ -23,13 +23,14 @@ Keep the response compact, but cover every item:
 - **Evidence** - inspected skill, repository rules, traces/repeated work, and failures; name anything unavailable.
 - **Parallelism** - independent operations, concurrency bound, sequential constraints, deterministic ordering, failure attribution, cancellation, and rate limits.
 - **Scripts** - proportional runtime choice, repository/host evidence, and validation behavior; SDK/target-framework resolution when .NET is selected.
+- **Size** - measured `SKILL.md` size before and after in each applicable unit, the limit it was checked against, whether that limit is a requirement or a recommendation, and any extracted references.
 - **Description** - concise imperative user intent, trigger boundaries, 1,024-character gate, and realistic positive and near-miss cases; distinguish inspected cases from measured trigger behavior.
 - **Evaluation** - updated objective assertions and deterministic checks; distinguish these from authorized clean-context comparisons, timing/cost/error/quality metrics, aggregation, and human review that actually occurred.
 - **Status** - commands and evidence actually produced; blockers, compatibility impact, validation limits, and material risk.
 
 ## Skill content
 
-- Keep `SKILL.md` focused on instructions required on every activation. Move detailed, conditional material into directly linked references.
+- Keep `SKILL.md` focused on instructions required on every activation, within the limits established under [Size and progressive disclosure](#size-and-progressive-disclosure).
 - Add what the agent would otherwise miss: domain procedures, project conventions, gotchas, defaults, failure handling, and validation loops.
 - Prefer concise procedures over declarations. Give a clear default and a reasoned escape hatch instead of an unranked menu.
 - Match control to fragility. Explain intent where judgment is safe; use exact commands and fail-closed gates where sequence or correctness is fragile.
@@ -38,6 +39,39 @@ Keep the response compact, but cover every item:
 When authoring or editing Markdown skill files, keep each prose paragraph and list item on one physical line regardless of length. Do not hard-wrap at a fixed column width; rely on editor soft wrapping and insert physical line breaks only between Markdown structures. Rejoin unnecessary hard wraps in prose you touch.
 
 See [Best practices for skill creators](https://agentskills.io/skill-creation/best-practices) for deeper guidance on real-task grounding, context economy, progressive disclosure, calibrated control, reusable scripts, and validation loops.
+
+## Size and progressive disclosure
+
+The whole `SKILL.md` enters the context on every activation and competes with the task for attention. A bundled reference costs nothing until it is read. Settle the size budget before drafting, not after a validator or reviewer objects.
+
+1. **Discover the constraints.** Search the target repository's agent instructions, coding standards, contribution guides, validators, and CI for size rules, and note the unit and scope of each. Skills in the same repository may already exceed a rule; that is existing debt, not permission.
+2. **Separate requirements from recommendations.** A repository rule stated as mandatory or enforced by a check must be met. External guidance is a target: exceed it only with a stated reason. Never present one as the other, and when several limits apply, check each in its own unit.
+3. **Measure the result.** Count the finished file with a tool, using the repository's own counting method where one exists. Do not estimate by eye or convert one unit into another.
+4. **Disclose progressively** when a requirement is exceeded, a recommendation is exceeded without good reason, or a large part of the file serves only some activations. Remove repetition and generic advice first, then extract.
+5. **Verify the extraction**, then report the measured size with the completion evidence.
+
+Words, tokens, and lines are different measurements. Passing one limit does not establish another: a file with few long lines can pass a line limit and still exceed a word or token limit.
+
+| Unit | Limit | Source and force | How to measure |
+| --- | --- | --- | --- |
+| Tokens | under 5,000 for the `SKILL.md` body | [Agent Skills specification](https://agentskills.io/specification#progressive-disclosure), recommendation | The target model's tokenizer or token-counting API. Label anything else an estimate and name the method. |
+| Lines | under 500 for `SKILL.md` | Agent Skills specification, recommendation | Physical line count |
+| Words | fewer than 5,000 for `SKILL.md` | Codebelt's Agentic repository, `CODING_STANDARDS.md`, requirement in that repository only | Whitespace-separated words in the whole file, frontmatter included |
+
+Other repositories set their own limits or none. Do not carry the Codebelt word limit into them.
+
+### What stays and what moves
+
+Keep in `SKILL.md` whatever the agent needs before it could know to open another file: routing and mode selection, safety boundaries, approval and authorization requirements, execution decisions and their defaults, stop conditions, and gotchas the agent would not recognize on its own. A safeguard that lives only in an optional reference is skipped whenever that reference is not read. If the core alone exceeds the limit, tighten its wording or reconsider the skill's scope rather than moving a safeguard out.
+
+Move detailed procedures, extended examples, long templates, schemas, and material for a single mode, platform, or variant into `references/` or `assets/`. Split by when the content is needed, so that one activation loads only its own branch. Content needed on every activation gains nothing from extraction.
+
+### Verify extracted references
+
+- **Discoverable** - `SKILL.md` links each reference directly and states the condition for reading it, such as "Read `references/api-errors.md` when the API returns a non-200 status". Avoid chains in which one reference leads to another.
+- **Packaged** - the files sit inside the skill folder and are included by the repository's packaging or distribution rules. Links never depend on files outside the skill, which an independent install lacks.
+- **Installed** - after the repository's install or sync step, the files exist in the installed copy and their relative paths resolve from there.
+- **Complete** - every rule from the original survives in exactly one place, and a realistic task for each affected mode reaches the reference it needs.
 
 ## Descriptions
 
