@@ -225,7 +225,7 @@ public class ReleaseScopePublicationTest : Test
         var scope = await fixture.ResolveAsync(fixture.Evidence(GitHubOnly, ("0.1.0", channel, "unpublished", authority)));
 
         Assert.Equal(1, scope.ExitCode);
-        Assert.Contains(message, scope.Stderr, StringComparison.Ordinal);
+        Assert.True(scope.Stderr.Contains(message, StringComparison.Ordinal), scope.Stderr);
     }
 
     internal static void AssertProgress(ReleaseScopeFixture fixture, string state, int exitCode)
