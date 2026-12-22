@@ -38,6 +38,31 @@ public sealed class ChildProcessTest(ITestOutputHelper output) : Test(output)
         }
     }
 
+    /// <summary>The console host of a finished root ends within milliseconds on an idle machine, so it runs alone.</summary>
+    [Trait("Category", "Integration")]
+    [Collection(ProcessTimingCollection.Name)]
+    public sealed class ConsoleHost(ITestOutputHelper output) : Test(output)
+    {
+        [Fact]
+        public async Task RunAsync_ShouldNotReportTheConsoleHostOfAFinishedRootAsADescendant()
+        {
+            using var temp = new TempDirectory();
+
+            // Whether the console host is still there when the root has exited varies per run, so one run proves nothing.
+            var lingering = 0;
+            for (var run = 0; run < 10; run++)
+            {
+                var outcome = await ChildProcess.RunAsync(
+                    new ChildProcessRequest(FakeProcess.Executable, ["--exit", "0"], temp.Path, Timeout: TimeSpan.FromSeconds(60)),
+                    (_, _) => { }, null, TestContext.Current.CancellationToken);
+                Assert.Equal(0, outcome.ExitCode);
+                if (outcome.LingeringProcesses) lingering++;
+            }
+
+            Assert.Equal(0, lingering);
+        }
+    }
+
     [Fact]
     public async Task RunAsync_ShouldKillTheRootAndItsDescendantOnCancellation()
     {
