@@ -28,9 +28,24 @@ public sealed class RunnerObservabilityTest(ITestOutputHelper output) : Test(out
 
     private sealed record Observed(int? ExitCode, JsonObject[] Events, string Console, string Log);
 
-    private static async Task<Observed> RunAsync(TempDirectory scratch, string script, bool synchronous = false)
+    /// <summary>Creates <paramref name="signalPath"/> once two heartbeats have reached the console.</summary>
+    private sealed class HeartbeatSignal(string signalPath) : StringWriter
     {
-        using var console = new StringWriter();
+        private int heartbeats;
+
+        public override void WriteLine(string? value)
+        {
+            base.WriteLine(value);
+            if (IsHeartbeat(value ?? string.Empty) && ++heartbeats == 2) File.WriteAllText(signalPath, string.Empty);
+        }
+    }
+
+    private static bool IsHeartbeat(string line) =>
+        line.Contains(" running ", StringComparison.Ordinal) && !line.Contains("process launched", StringComparison.Ordinal);
+
+    private static async Task<Observed> RunAsync(TempDirectory scratch, string script, bool synchronous = false, StringWriter? observer = null)
+    {
+        using var console = observer ?? new StringWriter();
         var log = scratch.File("progress.jsonl");
         var child = RunnerChildProcess.Start(RunnerEnvironment.ResolvePowerShellPath(), ["-NoProfile", "-NonInteractive", "-Command", script],
             scratch.Path, scratch.File("result.json"), scratch.File("child.stderr"), timeoutSeconds: 30,
@@ -47,7 +62,9 @@ public sealed class RunnerObservabilityTest(ITestOutputHelper output) : Test(out
     {
         using var scratch = new TempDirectory();
 
-        var quiet = await RunAsync(scratch, "Start-Sleep -Milliseconds 1500");
+        // The process stays quiet until two heartbeats were reported, so a busy runner only delays the test. Without them it
+        // runs into its deadline and fails.
+        var quiet = await RunAsync(scratch, "while (-not (Test-Path heard)) { Start-Sleep -Milliseconds 50 }", observer: new HeartbeatSignal(scratch.File("heard")));
 
         Assert.Equal(0, quiet.ExitCode);
         var heartbeats = Heartbeats(quiet.Events);
@@ -59,7 +76,7 @@ public sealed class RunnerObservabilityTest(ITestOutputHelper output) : Test(out
         Assert.Contains("process launched", quiet.Console, StringComparison.Ordinal);
         Assert.Contains("process exited", quiet.Console, StringComparison.Ordinal);
         Assert.DoesNotContain("(relay)", quiet.Console, StringComparison.Ordinal);
-        Assert.True(quiet.Console.Split('\n').Count(l => l.Contains(" running ", StringComparison.Ordinal) && !l.Contains("process launched", StringComparison.Ordinal)) >= 2,
+        Assert.True(quiet.Console.Split('\n').Count(IsHeartbeat) >= 2,
             "a quiet worker's heartbeats reach the console");
     }
 
