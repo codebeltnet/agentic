@@ -474,6 +474,9 @@ internal static partial class EvalPreparationCommand
         }
 
         Directory.CreateDirectory(iterationDirectory);
+        // The SDK uses the nearest global.json above the working directory. An empty one keeps the SDK pin and the test
+        // runner of the repository that holds this package away from every arm; a fixture's own global.json still wins.
+        EvalPaths.WriteUtf8Lf(Path.Combine(iterationDirectory, "global.json"), "{}\n");
         CopyReportTool(iterationDirectory);
         var skillCreatorSource = ResolveSkillCreatorSourcePath(options.SkillCreatorPath);
         CopySkillCreatorEvalTools(iterationDirectory, skillCreatorSource);

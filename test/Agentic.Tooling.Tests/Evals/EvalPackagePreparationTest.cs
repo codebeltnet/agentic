@@ -238,6 +238,8 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         }
 
         var iteration = temp.File("reference/iteration-1");
+        // Written beside a repository's own global.json, the package must stop its SDK pin and test runner from reaching an arm.
+        Assert.Empty(EvalPaths.ReadJsonNode(Path.Combine(iteration, "global.json")).AsObject());
         var manifest = EvalPaths.ReadJsonNode(Path.Combine(iteration, "manifest.json")).AsObject();
         AssertManifestAndTools(iteration, manifest);
 
