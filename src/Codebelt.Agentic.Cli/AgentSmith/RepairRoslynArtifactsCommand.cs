@@ -52,11 +52,12 @@ internal static class RepairRoslynArtifactsCommand
         }
 
         using var stop = new CancellationTokenSource();
-        Console.CancelKeyPress += (_, eventArgs) =>
+        ConsoleCancelEventHandler cancel = (_, eventArgs) =>
         {
             eventArgs.Cancel = true;
             stop.Cancel();
         };
+        Console.CancelKeyPress += cancel;
 
         ProgressWriter? reporter = null;
         try
@@ -222,6 +223,7 @@ internal static class RepairRoslynArtifactsCommand
         }
         finally
         {
+            Console.CancelKeyPress -= cancel;
             reporter?.Dispose();
         }
 
