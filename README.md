@@ -118,7 +118,7 @@ While you work, run the fast unit tests and only the checks your change affects:
 dotnet run --project test/Agentic.Tooling.Tests -c Release -- --filter-not-trait Category=Integration
 ```
 
-Pull requests run every suite. Each run keeps the test reports (TRX and JUnit) as downloadable `TestExecution-*` artifacts.
+Pull requests run every suite. Each run keeps its test reports as downloadable `TestExecution-*` and `TestResults-*` artifacts.
 
 SonarCloud checks code quality. Codecov tracks coverage from the same test runs on Linux and Windows. Both report on trusted pull requests and on `main` after publication.
 
