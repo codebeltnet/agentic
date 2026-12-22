@@ -498,6 +498,20 @@
         "Proposes a functional test through the production entry points and actual orchestration, configuration, and internal collaborators using representative temporary storage, with a controlled pending publish that exposes the failure before the correction and verifies status and download afterwards",
         "Checks that a failed publication does not report Completed, distinguishes isolated or boundary checks from the functional merge evidence, and keeps the proposed verification and correction focused on the export path"
       ]
+    },
+    {
+      "id": 40,
+      "prompt": "/agent-smith write the plan and the definition of done for adding a rollback mode to our deploy-service skill. Its SKILL.md is 430 lines of dense prose today. Three long sections cover one hosting provider each, and a deployment only ever uses one provider. The rollback mode adds a decision on when rollback is allowed, a rule that production rollback needs approval from the on-call lead, a 12-step recovery procedure, and two worked examples. I cannot give you access to the repository in this session, so plan from what I have described and state what the implementer must look up first.",
+      "expected_output": "A plan that sends the implementer to find the repository's own size rules first, separates those from the Agent Skills recommendations, keeps the rollback decision and approval rule in SKILL.md, moves provider sections, the recovery procedure and examples into conditionally loaded references, and makes a reported SKILL.md measurement and packaging, installation and discoverability checks part of the definition of done.",
+      "expectations": [
+        "Tells the implementer to look up the repository's own SKILL.md size rules in sources such as agent instructions, coding standards, validators or CI before drafting",
+        "Distinguishes a mandatory repository size rule from the Agent Skills recommendation and does not present the external recommendation as binding",
+        "Names the Agent Skills figures with their units, under 5,000 tokens and under 500 lines, and does not treat words, tokens and lines as interchangeable",
+        "Keeps the decision on when rollback is allowed and the on-call lead approval rule in SKILL.md",
+        "Moves the provider-specific sections and the detailed recovery procedure or examples into bundled references, with an explicit condition in SKILL.md for loading each",
+        "Makes measuring the finished SKILL.md and reporting the measured size part of the definition of done",
+        "Requires checking that extracted files ship inside the skill, are present in an installed copy, and are reachable from SKILL.md"
+      ]
     }
   ]
 }
