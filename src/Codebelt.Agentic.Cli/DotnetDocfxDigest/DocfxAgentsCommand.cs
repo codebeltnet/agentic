@@ -157,13 +157,13 @@ internal static class DocfxAgentsCommand
         bool hasStart = startIdx >= 0;
         bool hasEnd = endIdx >= 0;
 
-        if (hasStart ^ hasEnd)
+        if (hasStart != hasEnd)
         {
             return Fail(options.Json, ExitCode.CorruptBlock, "failed",
                 $"{AgentsFileName} contains a corrupt managed block: only one of the start/end markers was found.", options);
         }
 
-        if (hasStart && hasEnd && startIdx > endIdx)
+        if (hasStart && startIdx > endIdx)
         {
             return Fail(options.Json, ExitCode.CorruptBlock, "failed",
                 $"{AgentsFileName} contains a corrupt managed block: the end marker appears before the start marker.", options);
@@ -171,7 +171,7 @@ internal static class DocfxAgentsCommand
 
         string newContent;
         bool fileMissing = existing is null;
-        if (hasStart && hasEnd)
+        if (hasStart)
         {
             var prefix = existing!.Substring(0, startIdx);
             var suffix = existing.Substring(endIdx + EndMarker.Length);
