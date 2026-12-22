@@ -36,6 +36,7 @@ internal sealed class WorktreeStateFixture : IDisposable
         try
         {
             Directory.CreateDirectory(fixture.Target);
+            File.WriteAllText(Path.Combine(fixture.Root, "gitconfig"), "[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n");
             await fixture.Git(fixture.Target, "init", "--initial-branch=trunk", "--template=");
             File.WriteAllText(Path.Combine(fixture.Target, "ports.txt"), "443,8443");
             File.WriteAllText(Path.Combine(fixture.Target, "client.txt"), "auto");

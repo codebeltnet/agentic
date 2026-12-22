@@ -27,6 +27,9 @@
     <PackageReference Include="Microsoft.Playwright" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../Shared/NativeGit.cs" Link="NativeGit.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Agentic.Tooling.FakeProcess/Agentic.Tooling.FakeProcess.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../src/Codebelt.Agentic.Cli/Codebelt.Agentic.Cli.csproj" />
     <Using Include="Codebelt.Agentic.Cli.DotnetDocfxDigest" />
