@@ -229,8 +229,13 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: ./.github/workflows/codecov.yml
+    uses: codebeltnet/jobs-codecov/.github/workflows/default.yml@v1
     with:
+      repository: codebeltnet/agentic
+      configuration: .github/codecov.yml
+      use-oidc: true
+      upload-test-results: false
+      fail-on-error: true
       ref: ${{ github.sha }}
       branch: main
       commit: ${{ github.sha }}

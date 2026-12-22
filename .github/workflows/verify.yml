@@ -113,16 +113,23 @@ jobs:
           AGENTIC_TEST_RESULTS: ${{ runner.temp }}/TestResults
         run: dotnet run --project tooling/Agentic.Tooling --configuration Release -- run-ci-suite --repository-root . --name "$VALIDATION_NAME"
 
-      - name: Upload test and coverage reports
+      # SonarCloud and Codecov download every TestResults* artifact, so these hold OpenCover coverage only.
+      - name: Upload coverage reports
         if: matrix.name == 'docfx' || matrix.name == 'tooling'
         uses: actions/upload-artifact@v7
         with:
           name: TestResults-${{ matrix.name }}
+          path: ${{ runner.temp }}/TestResults/**/*opencover*.xml
+          if-no-files-found: error
+
+      - name: Upload test execution reports
+        if: matrix.name == 'docfx' || matrix.name == 'tooling'
+        uses: actions/upload-artifact@v7
+        with:
+          name: TestExecution-${{ matrix.name }}
           path: |
-            ${{ runner.temp }}/TestResults/**/*opencover*.xml
             ${{ runner.temp }}/TestResults/**/*.trx
             ${{ runner.temp }}/TestResults/**/*.junit.xml
-          if-no-files-found: error
 
   validate-windows:
     name: Validate (windows-process-ownership)
@@ -255,7 +262,13 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: ./.github/workflows/codecov.yml
+    uses: codebeltnet/jobs-codecov/.github/workflows/default.yml@v1
+    with:
+      repository: codebeltnet/agentic
+      configuration: .github/codecov.yml
+      use-oidc: true
+      upload-test-results: false
+      fail-on-error: true
 
   quality-gate:
     if: always()

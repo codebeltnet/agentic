@@ -1,3 +1,4 @@
+using System.IO.Enumeration;
 using System.Text.RegularExpressions;
 using Agentic.Tooling.Tests.Skills;
 using Agentic.Tooling.Validation;
@@ -143,64 +144,61 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         Assert.Contains("configuration: Debug", job, StringComparison.Ordinal);
         Assert.Contains("projects: src/Codebelt.Agentic.Cli/Codebelt.Agentic.Cli.csproj", job, StringComparison.Ordinal);
         Assert.Contains("-d:sonar.scanner.scanAll=false", job, StringComparison.Ordinal);
-
-        // Both SonarCloud and Codecov download TestResults* and consume *opencover*.xml, *.trx, and *.junit.xml from them.
-        var validate = Job("validate");
-        Assert.Contains("AGENTIC_TEST_RESULTS: ${{ runner.temp }}/TestResults", validate, StringComparison.Ordinal);
-        Assert.Contains("name: TestResults-${{ matrix.name }}", validate, StringComparison.Ordinal);
-        Assert.Contains("if: matrix.name == 'docfx' || matrix.name == 'tooling'", validate, StringComparison.Ordinal);
-        Assert.Contains("${{ runner.temp }}/TestResults/**/*opencover*.xml", validate, StringComparison.Ordinal);
-        Assert.Contains("${{ runner.temp }}/TestResults/**/*.trx", validate, StringComparison.Ordinal);
-        Assert.Contains("${{ runner.temp }}/TestResults/**/*.junit.xml", validate, StringComparison.Ordinal);
-        Assert.Contains("if-no-files-found: error", validate, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void Codecov_ShouldUploadSharedCoverageThroughPinnedOidcActionWithoutToken()
+    public void Artifacts_ShouldKeepTestExecutionReportsOutOfTheCoverageThatAnalysisServicesDownload()
     {
-        Assert.True(File.Exists(CodecovConfigPath), ".github/codecov.yml exists");
-        var configRoot = LoadYaml(CodecovConfigPath);
-        Assert.Contains("test", GetSequence(configRoot, "ignore").Select(ScalarValue));
-        Assert.Null(GetNode(configRoot, "coverage"));
-        Assert.Null(GetNode(configRoot, "status"));
+        // The pattern both shared integrations (sonarcloud-scan and codecov-scan) download by.
+        const string discoveryPattern = "TestResults*";
+        const string resultsRoot = "${{ runner.temp }}/TestResults/";
+        string[] reports = ["coverage.opencover.20261222.xml", "Agentic.Tooling.Tests.trx", "Agentic.Tooling.Tests.junit.xml"];
 
-        var workflow = LoadWorkflowYaml("codecov.yml");
-        var workflowCall = GetMap(GetMap(workflow, "on"), "workflow_call");
-        Assert.Null(GetNode(workflowCall, "secrets"));
+        Assert.Contains("AGENTIC_TEST_RESULTS: ${{ runner.temp }}/TestResults", Job("validate"), StringComparison.Ordinal);
+        var uploads = GetSequence(GetMap(GetJobs(LoadWorkflowYaml("verify.yml")), "validate"), "steps")
+            .Where(step => ScalarValue(GetNode(step, "uses")).StartsWith("actions/upload-artifact@", StringComparison.Ordinal))
+            .ToArray();
+        Assert.All(uploads, upload => Assert.Equal("matrix.name == 'docfx' || matrix.name == 'tooling'", ScalarValue(GetNode(upload, "if"))));
 
-        var job = GetMap(GetJobs(workflow), "codecov");
-        var steps = GetSequence(job, "steps").Cast<YamlMappingNode>().ToArray();
+        var discovered = uploads.ToLookup(upload => FileSystemName.MatchesSimpleExpression(discoveryPattern, ArtifactName(upload)));
+        var coverage = Assert.Single(discovered[true]);
+        Assert.Equal(["coverage.opencover.20261222.xml"], Uploaded(coverage));
+        Assert.Equal("error", ScalarValue(GetNode(GetMap(coverage, "with"), "if-no-files-found")));
 
-        var download = Assert.Single(steps, step => ScalarValue(GetNode(step, "uses")).StartsWith("actions/download-artifact@", StringComparison.Ordinal));
-        var downloadWith = GetMap(download, "with");
-        Assert.Equal("${{ github.workspace }}/artifacts", ScalarValue(GetNode(downloadWith, "path")));
-        Assert.Equal("TestResults*", ScalarValue(GetNode(downloadWith, "pattern")));
+        var execution = Assert.Single(discovered[false]);
+        Assert.Contains("${{ matrix.name }}", ArtifactName(execution), StringComparison.Ordinal);
+        Assert.Equal(["Agentic.Tooling.Tests.trx", "Agentic.Tooling.Tests.junit.xml"], Uploaded(execution));
 
-        var verifyStep = Assert.Single(steps, step => ScalarValue(GetNode(step, "run")).Contains("*opencover*.xml", StringComparison.Ordinal));
-        var verifyScript = ScalarValue(GetNode(verifyStep, "run"));
-        Assert.Contains("tooling", verifyScript, StringComparison.Ordinal);
-        Assert.Contains("docfx", verifyScript, StringComparison.Ordinal);
-        Assert.Contains("*.junit.xml", verifyScript, StringComparison.Ordinal);
-        Assert.Contains("-s", verifyScript, StringComparison.Ordinal);
+        static string ArtifactName(YamlNode upload) => ScalarValue(GetNode(GetMap(upload, "with"), "name"));
 
-        var uploads = steps.Where(step => ScalarValue(GetNode(step, "uses")).StartsWith("codecov/codecov-action@", StringComparison.Ordinal)).ToArray();
-        Assert.Equal(2, uploads.Length);
-        foreach (var upload in uploads)
+        string[] Uploaded(YamlNode upload)
         {
-            Assert.Matches(@"^codecov/codecov-action@[0-9a-f]{40}$", ScalarValue(GetNode(upload, "uses")));
-            var uploadWith = GetMap(upload, "with");
-            Assert.Equal("true", ScalarValue(GetNode(uploadWith, "use_oidc")));
-            Assert.Equal("codebeltnet/agentic", ScalarValue(GetNode(uploadWith, "slug")));
-            Assert.Equal("${{ github.workspace }}/artifacts", ScalarValue(GetNode(uploadWith, "directory")));
-            Assert.Equal("${{ inputs.branch }}", ScalarValue(GetNode(uploadWith, "override_branch")));
-            Assert.Equal("${{ inputs.commit }}", ScalarValue(GetNode(uploadWith, "override_commit")));
-            Assert.Equal("true", ScalarValue(GetNode(uploadWith, "fail_ci_if_error")));
-            Assert.Null(GetNode(uploadWith, "token"));
+            var patterns = ScalarValue(GetNode(GetMap(upload, "with"), "path")).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            Assert.All(patterns, pattern => Assert.StartsWith(resultsRoot, pattern, StringComparison.Ordinal));
+            return [.. reports.Where(report => patterns.Any(pattern => FileSystemName.MatchesSimpleExpression(Path.GetFileName(pattern), report)))];
         }
+    }
 
-        Assert.Equal("coverage", ScalarValue(GetNode(GetMap(uploads[0], "with"), "report_type")));
-        Assert.Equal(".github/codecov.yml", ScalarValue(GetNode(GetMap(uploads[0], "with"), "codecov_yml_path")));
-        Assert.Equal("test_results", ScalarValue(GetNode(GetMap(uploads[1], "with"), "report_type")));
+    [Theory]
+    [InlineData("verify.yml")]
+    [InlineData("release.yml")]
+    public void Codecov_ShouldReportCoverageAloneThroughTheSharedWorkflowWithOidc(string file)
+    {
+        var config = LoadYaml(CodecovConfigPath);
+        Assert.Contains("test", GetSequence(config, "ignore").Select(ScalarValue));
+        Assert.Null(GetNode(config, "coverage"));
+        Assert.Null(GetNode(config, "status"));
+
+        var job = GetMap(GetJobs(LoadWorkflowYaml(file)), "codecov");
+        Assert.Equal("codebeltnet/jobs-codecov/.github/workflows/default.yml@v1", ScalarValue(GetNode(job, "uses")));
+        Assert.Null(GetNode(job, "secrets"));
+
+        var with = GetMap(job, "with");
+        Assert.Equal("codebeltnet/agentic", ScalarValue(GetNode(with, "repository")));
+        Assert.Equal(".github/codecov.yml", ScalarValue(GetNode(with, "configuration")));
+        Assert.Equal("true", ScalarValue(GetNode(with, "use-oidc")));
+        Assert.Equal("false", ScalarValue(GetNode(with, "upload-test-results")));
+        Assert.Equal("true", ScalarValue(GetNode(with, "fail-on-error")));
     }
 
     [Fact]
@@ -211,7 +209,6 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
             ["pr.yml"] = ["verification"],
             ["verify.yml"] = ["codecov"],
             ["release.yml"] = ["validate", "publish", "codecov"],
-            ["codecov.yml"] = ["codecov"],
             ["sonarcloud.yml"] = [],
         };
 
@@ -265,11 +262,10 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         Assert.Equal("${{ secrets.SONAR_TOKEN }}", ScalarValue(GetNode(GetMap(prSonar, "secrets"), "SONAR_TOKEN")));
 
         var prCodecov = GetMap(verifyJobs, "codecov");
-        Assert.Equal("./.github/workflows/codecov.yml", ScalarValue(GetNode(prCodecov, "uses")));
         Assert.Equal("needs.init.outputs.run-privileged-jobs == 'true'", ScalarValue(GetNode(prCodecov, "if")));
         Assert.Equal(["init", "validate"], GetNeeds(prCodecov));
-        Assert.Null(GetNode(prCodecov, "secrets"));
-        Assert.Null(GetNode(prCodecov, "with"));
+        // Without a reporting identity, Codecov detects the pull request's branch and commit.
+        Assert.All(new[] { "ref", "branch", "commit" }, input => Assert.Null(GetNode(GetMap(prCodecov, "with"), input)));
 
         var prVerification = GetMap(GetJobs(LoadWorkflowYaml("pr.yml")), "verification");
         Assert.Equal(["SONAR_TOKEN"], GetMap(prVerification, "secrets").Children.Keys.Select(ScalarValue));
@@ -284,13 +280,11 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         Assert.Equal("${{ secrets.SONAR_TOKEN }}", ScalarValue(GetNode(GetMap(releaseSonar, "secrets"), "SONAR_TOKEN")));
 
         var releaseCodecov = GetMap(releaseJobs, "codecov");
-        Assert.Equal("./.github/workflows/codecov.yml", ScalarValue(GetNode(releaseCodecov, "uses")));
         Assert.Equal(["preflight", "validate", "publish"], GetNeeds(releaseCodecov));
         var releaseCodecovWith = GetMap(releaseCodecov, "with");
         Assert.Equal("${{ github.sha }}", ScalarValue(GetNode(releaseCodecovWith, "ref")));
         Assert.Equal("main", ScalarValue(GetNode(releaseCodecovWith, "branch")));
         Assert.Equal("${{ github.sha }}", ScalarValue(GetNode(releaseCodecovWith, "commit")));
-        Assert.Null(GetNode(releaseCodecov, "secrets"));
 
         Assert.Null(GetNode(GetMap(releaseJobs, "validate"), "secrets"));
 
@@ -355,14 +349,13 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         var pr = ReadWorkflow("pr.yml");
         var release = ReadWorkflow("release.yml");
         var sonarcloud = ReadWorkflow("sonarcloud.yml");
-        var codecov = ReadWorkflow("codecov.yml");
         Assert.Contains("workflow_call:", Workflow, StringComparison.Ordinal);
         Assert.Contains("pull_request:", pr, StringComparison.Ordinal);
         Assert.Contains(call, Job("verification", pr), StringComparison.Ordinal);
         Assert.Contains(call, Job("validate", release), StringComparison.Ordinal);
         Assert.Contains("needs: preflight", Job("validate", release), StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(WorkflowPath)!, "deploy" + ".yml")));
-        foreach (var flow in new[] { pr, Workflow, release, sonarcloud, codecov })
+        foreach (var flow in new[] { pr, Workflow, release, sonarcloud })
         {
             Assert.DoesNotContain("ubuntu-latest", flow, StringComparison.Ordinal);
             Assert.DoesNotContain("actions/checkout@", flow, StringComparison.Ordinal);
