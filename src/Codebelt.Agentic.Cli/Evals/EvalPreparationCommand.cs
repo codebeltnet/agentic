@@ -672,8 +672,8 @@ internal static partial class EvalPreparationCommand
                 }
             }
 
-            var withRunManifest = BuildRunManifest(skill, candidateSkillName, iterationNumber, evalId, evalName, "with_skill", repoFiles, fixtureHash, skillHash, wantsGit, options.SkillExposure, interactionFile, interactionHash, candidateRoot, stagedPrerequisites);
-            var withoutRunManifest = BuildRunManifest(skill, candidateSkillName, iterationNumber, evalId, evalName, "without_skill", repoFiles, fixtureHash, null, wantsGit, options.SkillExposure, interactionFile, interactionHash, candidateRoot, stagedPrerequisites);
+            var withRunManifest = RunnerContracts.BuildRunManifest(skill, candidateSkillName, iterationNumber, evalId, evalName, "with_skill", repoFiles, fixtureHash, skillHash, wantsGit, options.SkillExposure, interactionFile, interactionHash, candidateRoot, stagedPrerequisites);
+            var withoutRunManifest = RunnerContracts.BuildRunManifest(skill, candidateSkillName, iterationNumber, evalId, evalName, "without_skill", repoFiles, fixtureHash, null, wantsGit, options.SkillExposure, interactionFile, interactionHash, candidateRoot, stagedPrerequisites);
             EvalPaths.WriteJsonFile(Path.Combine(evalDirectory, "with_skill", "run.json"), withRunManifest);
             EvalPaths.WriteJsonFile(Path.Combine(evalDirectory, "without_skill", "run.json"), withoutRunManifest);
 
@@ -1606,65 +1606,6 @@ internal static partial class EvalPreparationCommand
             ["mode"] = "scripted",
             ["turns"] = normalized,
         };
-    }
-
-    internal static JsonObject BuildRunManifest(
-        string skillName,
-        string candidateSkillName,
-        int iterationNumber,
-        int evalId,
-        string evalName,
-        string configuration,
-        List<string> repoFiles,
-        string fixtureHash,
-        string? skillHash,
-        bool gitWorkspace,
-        string skillExposure,
-        string interactionFile,
-        string interactionHash,
-        string candidateRoot,
-        JsonObject? prerequisites)
-    {
-        var isWithSkill = configuration == "with_skill";
-        var effectiveCandidate = string.IsNullOrWhiteSpace(candidateSkillName) ? skillName : candidateSkillName;
-        var manifest = new JsonObject
-        {
-            ["schema"] = EvalSchemas.Run,
-            ["evalId"] = evalId,
-            ["evalName"] = evalName,
-            ["candidateSkillName"] = effectiveCandidate,
-            ["skillName"] = isWithSkill ? effectiveCandidate : null,
-            ["iteration"] = iterationNumber,
-            ["mode"] = configuration,
-            ["promptFile"] = "prompt.md",
-            ["workingDirectory"] = "repo",
-            ["homeDirectory"] = "home",
-            ["skillDirectory"] = isWithSkill ? candidateRoot : null,
-            ["freshContextRequired"] = true,
-            ["filesystemIsolationRequired"] = true,
-            ["isolatedHomeRequired"] = true,
-            ["gitWorkspace"] = gitWorkspace,
-            ["inputFiles"] = ToJsonArray(repoFiles),
-            ["fixtureHash"] = fixtureHash,
-            ["skillHash"] = isWithSkill ? skillHash : null,
-            ["skillExposure"] = isWithSkill ? skillExposure : "none",
-            ["contract"] = new JsonObject
-            {
-                ["sandboxRoot"] = ".",
-                ["workingDirectory"] = "repo",
-                ["homeDirectory"] = "home",
-                ["mustNotReadOutsideSandbox"] = true,
-                ["mustNotExposeGlobalSkillsOrConfig"] = true,
-            },
-        };
-        if (prerequisites is not null) manifest["prerequisites"] = prerequisites.DeepClone();
-        if (!string.IsNullOrWhiteSpace(interactionFile))
-        {
-            manifest["interactionFile"] = interactionFile;
-            manifest["interactionHash"] = interactionHash;
-        }
-
-        return manifest;
     }
 
     private static JsonObject BuildResultStub(string skillName, int iterationNumber, int evalId, string evalName, string configuration, List<string> assertions)

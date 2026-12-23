@@ -41,6 +41,7 @@
 #:include ../../src/Codebelt.Agentic.Cli/Evals/Runners/NativeEvalRunners.cs
 #:include ../../src/Codebelt.Agentic.Cli/Evals/Runners/EvalResultBridge.cs
 #:include ../../src/Codebelt.Agentic.Cli/Evals/Runners/EvalGrading.cs
+#:include ../../src/Codebelt.Agentic.Cli/Evals/Runners/EvalGrader.cs
 #:include ../../src/Codebelt.Agentic.Cli/Evals/Runners/EvalReport.cs
 #:include ../../src/Codebelt.Agentic.Cli/Evals/Runners/EvalFinalizer.cs
 
