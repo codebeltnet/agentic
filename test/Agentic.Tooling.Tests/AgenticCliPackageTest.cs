@@ -20,10 +20,11 @@ namespace Agentic.Tooling.Tests;
 /// names a directory, the release artifact found there. Each case isolates the NuGet global packages folder, HTTP cache,
 /// user-level NuGet configuration and the .NET CLI home, so nothing reaches the host's caches, configuration or tool
 /// registrations. Each test owns an isolated temporary consumer directory and cache, so this class can run in parallel
-/// with other test collections.
+/// with other test collections. <see cref="AgenticCliRecoveryTest"/> shares its packed tool through <see cref="PackedToolCollection"/>.
 /// </summary>
 [Trait("Category", "Integration")]
-public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, AgenticCliPackageTest.PackedTool tool) : Test(output), IClassFixture<AgenticCliPackageTest.PackedTool>
+[Collection(nameof(PackedToolCollection))]
+public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, AgenticCliPackageTest.PackedTool tool) : Test(output)
 {
     private const string PackageId = "Codebelt.Agentic.Cli";
     private const string PrereleaseVersion = "99.0.0-alpha.1";
@@ -529,10 +530,10 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         }
     }
 
-    private sealed record DnxResult(int? ExitCode, string Stdout, string Stderr, TimeSpan Elapsed, bool TimedOut, bool Cancelled, bool LingeringProcesses);
+    internal sealed record DnxResult(int? ExitCode, string Stdout, string Stderr, TimeSpan Elapsed, bool TimedOut, bool Cancelled, bool LingeringProcesses);
 
     /// <summary>A consumer directory outside the repository, with its own nuget.config and fully isolated caches.</summary>
-    private sealed class Consumer : IDisposable
+    internal sealed class Consumer : IDisposable
     {
         private readonly TempDirectory root = new();
         private readonly PackedTool tool;
@@ -648,3 +649,7 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         public void Dispose() => root.Dispose();
     }
 }
+
+/// <summary>Shares one packed tool between the classes that run it, because packs of the same project cannot overlap.</summary>
+[CollectionDefinition(nameof(PackedToolCollection))]
+public sealed class PackedToolCollection : ICollectionFixture<AgenticCliPackageTest.PackedTool>;

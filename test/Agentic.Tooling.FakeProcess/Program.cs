@@ -18,6 +18,12 @@ if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "docker")
     return FakeDocker.Run(args);
 }
 
+// Packed as Codebelt.Agentic.Cli with this marker, it stands in for another version of the tool; see FakeAgentic.
+if (File.Exists(FakeAgentic.Marker))
+{
+    return FakeAgentic.Run(args);
+}
+
 if (args is ["restore", var restoredProject, ..])
 {
     return FakeRestore.Run(restoredProject);
