@@ -85,7 +85,11 @@ internal static class ResourceBudget
     /// with <paramref name="threads"/>. Without one, xUnit runs a test collection on every logical processor.
     /// </summary>
     public static string[] WithTestThreads(string[] arguments, int threads) =>
-        arguments.Any(argument => argument.Split('=', ':')[0].Equals("--max-threads", StringComparison.OrdinalIgnoreCase))
+        arguments.Any(argument =>
+        {
+            var option = argument.Split('=', ':')[0];
+            return option.Equals("--max-threads", StringComparison.OrdinalIgnoreCase) || option.Equals("-max-threads", StringComparison.OrdinalIgnoreCase);
+        })
             ? arguments
             : [.. arguments, "--max-threads", threads.ToString(CultureInfo.InvariantCulture)];
 }

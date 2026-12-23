@@ -24,6 +24,7 @@ public sealed partial class TestHostTest(ITestOutputHelper output) : Test(output
 
         Assert.Equal(beyondBudget, await StartedThreadsAsync(beyondBudget.ToString(CultureInfo.InvariantCulture)));
         Assert.Equal(beyondBudget + 1, await StartedThreadsAsync("1", "--max-threads", (beyondBudget + 1).ToString(CultureInfo.InvariantCulture)));
+        Assert.Equal(2, await StartedThreadsAsync("1", "-max-threads", "2"));
     }
 
     private async Task<int> StartedThreadsAsync(string variable, params string[] arguments)
