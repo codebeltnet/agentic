@@ -1,7 +1,11 @@
+using System.IO.Compression;
 using System.Security;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Xml;
+using System.Xml.Linq;
 
 namespace Codebelt.Agentic.Cli.GitWorktreeMerge;
 
@@ -55,7 +59,11 @@ internal static class IgnoredArtifactClassifier
     private sealed record ProjectObjEvidence(
         bool HasObjEvidence,
         HashSet<string> ManifestPaths,
-        Dictionary<string, List<string>> NuGetAssetSources);
+        Dictionary<string, List<string>> NuGetAssetSources)
+    {
+        public Dictionary<string, string> PublishSources { get; } = new(PathComparer);
+        public HashSet<string> PublishLists { get; } = new(PathComparer);
+    }
 
     public static IgnoredClassificationResult Classify(string worktreeRoot, IReadOnlyList<string> ignoredRelativePaths)
     {
@@ -91,7 +99,7 @@ internal static class IgnoredArtifactClassifier
 
             if ((attributes & FileAttributes.Directory) != 0)
             {
-                if (!ClassifyDirectory(rootFull, fullPath, projectEvidenceCache, fingerprintEntries,
+                if (!ClassifyDirectory(rootFull, fullPath, projectEvidenceCache, fingerprintEntries, retained,
                         ref disposableFiles, ref disposableDirectories))
                 {
                     retained.Add(rawRelative);
@@ -125,6 +133,7 @@ internal static class IgnoredArtifactClassifier
         string directoryPath,
         Dictionary<string, ProjectObjEvidence> projectEvidenceCache,
         List<string> fingerprintEntries,
+        List<string> retained,
         ref int disposableFiles,
         ref int disposableDirectories)
     {
@@ -154,6 +163,7 @@ internal static class IgnoredArtifactClassifier
                 {
                     if (IsReparsePoint(entry))
                     {
+                        retained.Add(Path.GetRelativePath(rootFull, entry.FullName).Replace('\\', '/'));
                         return false;
                     }
 
@@ -196,17 +206,14 @@ internal static class IgnoredArtifactClassifier
             }
         }
 
+        var initialRetained = retained.Count;
         foreach (var file in files)
         {
-            if (IsProtectedSecretOrConfig(file.Name))
+            if (IsProtectedSecretOrConfig(file.Name)
+                || !IsAllowedGeneratedFile(rootFull, file.FullName, file.Name, context, projectEvidence, out var providesPositiveEvidence))
             {
-                return false;
-            }
-
-            var isAllowed = IsAllowedGeneratedFile(file.FullName, file.Name, context, projectEvidence, out var providesPositiveEvidence);
-            if (!isAllowed)
-            {
-                return false;
+                retained.Add(Path.GetRelativePath(rootFull, file.FullName).Replace('\\', '/'));
+                continue;
             }
 
             if (providesPositiveEvidence)
@@ -225,7 +232,7 @@ internal static class IgnoredArtifactClassifier
             }
         }
 
-        if (!hasPositiveEvidence)
+        if (!hasPositiveEvidence || retained.Count != initialRetained)
         {
             return false;
         }
@@ -284,7 +291,7 @@ internal static class IgnoredArtifactClassifier
                 hasPositiveEvidence = projectEvidence.HasObjEvidence;
             }
 
-            if (!IsAllowedGeneratedFile(fileInfo.FullName, fileInfo.Name, context, projectEvidence, out var providesPositiveEvidence))
+            if (!IsAllowedGeneratedFile(rootFull, fileInfo.FullName, fileInfo.Name, context, projectEvidence, out var providesPositiveEvidence))
             {
                 return false;
             }
@@ -359,6 +366,7 @@ internal static class IgnoredArtifactClassifier
         var objDir = Path.Combine(projectDirectory, "obj");
         var binDir = Path.Combine(projectDirectory, "bin");
         var expectedManifestName = projectFileName + ".FileListAbsolute.txt";
+        var publishLists = new List<FileInfo>();
 
         if (Directory.Exists(objDir) && TryResolveSafeChild(rootFull, Path.GetRelativePath(rootFull, objDir), out var safeObjDir, out var objAttrs)
             && (objAttrs & FileAttributes.Directory) != 0)
@@ -391,6 +399,12 @@ internal static class IgnoredArtifactClassifier
                         }
                         else if (entry is FileInfo file)
                         {
+                            if (file.Name.StartsWith("PublishOutputs.", StringComparison.Ordinal)
+                                && file.Name.EndsWith(".txt", StringComparison.Ordinal))
+                            {
+                                publishLists.Add(file);
+                            }
+
                             if (IsObjPositiveEvidenceFile(file.FullName, file.Name, projectDirectory))
                             {
                                 hasEvidence = true;
@@ -419,6 +433,10 @@ internal static class IgnoredArtifactClassifier
         }
 
         var result = new ProjectObjEvidence(hasEvidence, manifestPaths, nuGetAssetSources);
+        foreach (var list in publishLists)
+        {
+            ReadPublishList(list, objDir, binDir, result);
+        }
         cache[projectDirectory] = result;
         return result;
     }
@@ -588,7 +606,167 @@ internal static class IgnoredArtifactClassifier
         }
     }
 
+    // The SDK records absolute publish destinations under the matching configuration and TFM.
+    // Membership alone is insufficient. Every copy must also match its build or publish intermediate.
+    private static void ReadPublishList(FileInfo list, string obj, string bin, ProjectObjEvidence evidence)
+    {
+        try
+        {
+            var token = list.Name.Split('.');
+            var relative = Path.GetRelativePath(obj, list.DirectoryName!);
+            if (token.Length != 3 || token[1].Length != 10 || !token[1].All(char.IsAsciiHexDigit) || list.Length is 0 or > MaxManifestBytes
+                || !relative.Contains(Path.DirectorySeparatorChar)) return;
+
+            var build = Path.Combine(bin, relative);
+            var publish = Path.Combine(build, "publish");
+            var copies = new Dictionary<string, string>(PathComparer);
+            foreach (var path in File.ReadLines(list.FullName))
+            {
+                if (!Path.IsPathFullyQualified(path) || !PathComparer.Equals(path, Path.GetFullPath(path))
+                    || !IsStrictlyInsideOrEqual(publish, path)
+                    || !TryResolveSafeChild(bin, Path.GetRelativePath(bin, path), out _, out _)) return;
+
+                var name = Path.GetRelativePath(publish, path);
+                var source = Path.Combine(build, name);
+                if (!evidence.ManifestPaths.Contains(source) || IsProtectedSecretOrConfig(Path.GetFileName(source))
+                    || !TryResolveSafeChild(bin, Path.GetRelativePath(bin, source), out _, out _)) return;
+
+                var intermediate = Path.Combine(list.DirectoryName!, name);
+                if (name.EndsWith(".deps.json", StringComparison.Ordinal) && File.Exists(intermediate))
+                    source = intermediate;
+
+                if (!copies.TryAdd(path, source)) return;
+            }
+
+            if (copies.Count == 0) return;
+            foreach (var copy in copies) evidence.PublishSources[copy.Key] = copy.Value;
+            evidence.PublishLists.Add(list.FullName);
+        }
+        catch (Exception ex) when (IsFilesystemException(ex))
+        {
+            // Incomplete or unreadable lists confer no evidence.
+        }
+    }
+
+    private static bool IsGeneratedPackage(string root, string path, ContainerContext context, ProjectObjEvidence evidence)
+    {
+        try
+        {
+            var output = new FileInfo(path);
+            if (!PathComparer.Equals(output.Directory?.Parent?.FullName, context.ContainerRoot)) return false;
+            var spec = Path.Combine(context.ProjectDirectory!, "obj", output.Directory.Name, Path.ChangeExtension(output.Name, ".nuspec"));
+            if (!TryResolveSafeChild(root, Path.GetRelativePath(root, spec), out _, out _)) return false;
+            var file = new FileInfo(spec);
+            if (file.Length is 0 or > MaxManifestBytes)
+                return false;
+
+            using var stream = file.OpenRead();
+            using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
+            var package = XElement.Load(reader);
+            var ns = package.Name.Namespace;
+            var metadata = package.Element(ns + "metadata");
+            var id = metadata?.Element(ns + "id")?.Value;
+            var version = metadata?.Element(ns + "version")?.Value;
+            if (package.Name != ns + "package" || !ns.NamespaceName.StartsWith("http://schemas.microsoft.com/packaging/", StringComparison.Ordinal)
+                || !ns.NamespaceName.EndsWith("/nuspec.xsd", StringComparison.Ordinal)
+                || metadata?.Element(ns + "authors") is null || metadata.Element(ns + "description") is null
+                || string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(version)
+                || file.Name != $"{id}.{version}.nuspec") return false;
+
+            var sources = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var entry in package.Element(ns + "files")?.Elements(ns + "file") ?? [])
+            {
+                var source = (string?)entry.Attribute("src");
+                var target = ((string?)entry.Attribute("target"))?.Replace('\\', '/').TrimStart('/');
+                if (source is null || !Path.IsPathFullyQualified(source) || !PathComparer.Equals(source, Path.GetFullPath(source))
+                    || !TryResolveSafeChild(root, Path.GetRelativePath(root, source), out _, out _)
+                    || string.IsNullOrEmpty(target) || target.Split('/').Any(part => part is "" or "." or "..")
+                    || IsProtectedSecretOrConfig(Path.GetFileName(source)) || IsProtectedSecretOrConfig(Path.GetFileName(target))
+                    || !sources.TryAdd(target, source))
+                    return false;
+            }
+            if (!sources.Values.Any(source => evidence.ManifestPaths.Contains(source) || evidence.PublishSources.ContainsKey(source)))
+                return false;
+            return context.Kind == ContainerKind.DotNetObj || MatchesPackageArchive(path, id, version, sources);
+        }
+        catch (Exception ex) when (IsFilesystemException(ex) || ex is XmlException or InvalidDataException)
+        {
+            return false;
+        }
+    }
+
+    // Default pack output must match every declared payload without extracting the archive.
+    private static bool MatchesPackageArchive(string path, string id, string version, Dictionary<string, string> sources)
+    {
+        using var archive = ZipFile.OpenRead(path);
+        var descriptors = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [id + ".nuspec"] = "package",
+            ["_rels/.rels"] = "Relationships",
+            ["[Content_Types].xml"] = "Types",
+            ["package/services/metadata/core-properties/nuget.psmdcp"] = "coreProperties"
+        };
+        foreach (var entry in archive.Entries)
+        {
+            using var content = entry.Open();
+            if (descriptors.Remove(entry.FullName, out var expected))
+            {
+                using var xml = XmlReader.Create(content, new XmlReaderSettings { MaxCharactersInDocument = MaxManifestBytes });
+                var document = XElement.Load(xml);
+                if (document.Name.LocalName != expected) return false;
+                if (expected == "package")
+                {
+                    var embedded = document.Element(document.Name.Namespace + "metadata");
+                    if (embedded?.Element(document.Name.Namespace + "id")?.Value != id
+                        || embedded.Element(document.Name.Namespace + "version")?.Value != version) return false;
+                }
+                continue;
+            }
+            if (!sources.Remove(entry.FullName, out var source)) return false;
+            using var original = File.OpenRead(source);
+            if (entry.Length != original.Length || !SHA256.HashData(content).AsSpan().SequenceEqual(SHA256.HashData(original)))
+                return false;
+        }
+        return sources.Count == 0 && descriptors.Count == 0;
+    }
+
+    // Pack can override the project version after build. Permit only that key change in both maps.
+    private static bool OnlyProjectVersionDiffers(string build, string intermediate)
+    {
+        try
+        {
+            if (new FileInfo(build).Length > MaxManifestBytes || new FileInfo(intermediate).Length > MaxManifestBytes)
+                return false;
+            var first = JsonNode.Parse(File.ReadAllBytes(build));
+            var second = JsonNode.Parse(File.ReadAllBytes(intermediate));
+            var prefix = Path.GetFileName(build)[..^".deps.json".Length] + "/";
+            if (first?["libraries"] is not JsonObject libraries || second?["libraries"] is not JsonObject published
+                || first["runtimeTarget"]?["name"]?.GetValue<string>() is not { } target
+                || first["targets"]?[target] is not JsonObject entries) return false;
+
+            string? ProjectKey(JsonObject map) => map.SingleOrDefault(pair =>
+                pair.Key.StartsWith(prefix, StringComparison.Ordinal) && pair.Value?["type"]?.GetValue<string>() == "project").Key;
+
+            var oldKey = ProjectKey(libraries);
+            var newKey = ProjectKey(published);
+            if (oldKey is null || newKey is null || oldKey == newKey
+                || !Version.TryParse(oldKey[prefix.Length..].Split(['-', '+'], 2)[0], out _)
+                || !Version.TryParse(newKey[prefix.Length..].Split(['-', '+'], 2)[0], out _)) return false;
+            foreach (var map in new[] { libraries, entries })
+            {
+                if (!map.Remove(oldKey, out var value) || value is not JsonObject || map.ContainsKey(newKey)) return false;
+                map.Add(newKey, value);
+            }
+            return JsonNode.DeepEquals(first, second);
+        }
+        catch (Exception ex) when (IsFilesystemException(ex) || ex is JsonException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
     private static bool IsAllowedGeneratedFile(
+        string root,
         string fullPath,
         string fileName,
         ContainerContext context,
@@ -596,6 +774,29 @@ internal static class IgnoredArtifactClassifier
         out bool providesPositiveEvidence)
     {
         providesPositiveEvidence = false;
+
+        if (projectEvidence is not null)
+        {
+            if (projectEvidence.PublishSources.TryGetValue(fullPath, out var source))
+            {
+                return FilesHaveIdenticalContent(fullPath, source);
+            }
+            if (context.Kind == ContainerKind.DotNetBin)
+            {
+                if (fileName.EndsWith(".nupkg", StringComparison.OrdinalIgnoreCase))
+                    return IsGeneratedPackage(root, fullPath, context, projectEvidence);
+                if (Path.GetRelativePath(context.ContainerRoot, fullPath).Split(Path.DirectorySeparatorChar).Contains("publish", PathComparer))
+                    return false;
+            }
+
+            if (context.Kind == ContainerKind.DotNetObj)
+            {
+                if (fileName.StartsWith("PublishOutputs.", StringComparison.Ordinal))
+                    return projectEvidence.PublishLists.Contains(fullPath);
+                if (fileName.EndsWith(".nuspec", StringComparison.OrdinalIgnoreCase))
+                    return IsGeneratedPackage(root, fullPath, context, projectEvidence);
+            }
+        }
 
         if (projectEvidence is not null && projectEvidence.ManifestPaths.Contains(fullPath))
         {
@@ -808,12 +1009,10 @@ internal static class IgnoredArtifactClassifier
             if (File.Exists(objCounterpart))
             {
                 var counterpartInfo = new FileInfo(objCounterpart);
-                if (IsReparsePoint(counterpartInfo) || !FilesHaveIdenticalContent(fullPath, objCounterpart))
-                {
-                    return false;
-                }
-
-                return true;
+                return !IsReparsePoint(counterpartInfo) && (FilesHaveIdenticalContent(fullPath, objCounterpart)
+                    || (fileName.EndsWith(".deps.json", StringComparison.Ordinal)
+                        && projectEvidence.PublishSources.ContainsValue(objCounterpart)
+                        && OnlyProjectVersionDiffers(fullPath, objCounterpart)));
             }
 
             // When a manifest-listed library resolves to a cached NuGet package file, verify byte-for-byte match.

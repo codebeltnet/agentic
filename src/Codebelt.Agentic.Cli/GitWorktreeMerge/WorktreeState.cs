@@ -70,8 +70,9 @@ internal static class WorktreeState
 
             if (command == "cleanup-check" && args.Length >= 8)
             {
-                var blockers = await CleanupBlockersAsync(args, cancellation.Token);
-                await WriteAsync(new CleanupResult(blockers.Count == 0, blockers), ResultJson.Default.CleanupResult);
+                var retained = new List<string>();
+                var blockers = await CleanupBlockersAsync(args, retained, cancellation.Token);
+                await WriteAsync(new CleanupResult(blockers.Count == 0, blockers, retained), ResultJson.Default.CleanupResult);
                 var message = blockers.Count == 0
                     ? "Git cleanup checks passed"
                     : $"Git cleanup checks found {blockers.Count} blocker(s)";
@@ -162,7 +163,7 @@ internal static class WorktreeState
             repository.DefaultCandidates, repository.Worktrees, repository.Branches, results);
     }
 
-    private static async Task<List<string>> CleanupBlockersAsync(string[] args, CancellationToken token)
+    private static async Task<List<string>> CleanupBlockersAsync(string[] args, List<string> retained, CancellationToken token)
     {
         var protectedRefs = args[7..];
         if (!IsOid(args[3]) || !IsOid(args[5]) || !args[2].StartsWith(Heads, StringComparison.Ordinal)
@@ -210,7 +211,7 @@ internal static class WorktreeState
                 if (tree.Locked is not null || tree.Prunable is not null) blockers.Add("locked-or-prunable-worktree");
                 if (repository.Worktrees.Any(other => IsNested(tree.Path, other.Path))) blockers.Add("nested-registered-worktree");
                 var state = await ReadStateAsync(repository, tree, includeIgnored: true, token);
-                var (sourceClean, fingerprint) = EvaluateSourceState(tree.Path, state);
+                var (sourceClean, fingerprint) = EvaluateSourceState(tree.Path, state, retained);
                 checkedIgnoredFingerprint = fingerprint;
                 if (!sourceClean) blockers.Add("source-state-unverified-or-dirty");
                 if (state.HasGitlinks) blockers.Add("source-has-submodules");
@@ -244,7 +245,7 @@ internal static class WorktreeState
         if (blockers.Count == 0 && checkedSourceTree is not null)
         {
             var recheckedState = await ReadStateAsync(repository, checkedSourceTree, includeIgnored: true, token);
-            var (recheckedClean, recheckedFingerprint) = EvaluateSourceState(checkedSourceTree.Path, recheckedState);
+            var (recheckedClean, recheckedFingerprint) = EvaluateSourceState(checkedSourceTree.Path, recheckedState, retained);
             if (!recheckedClean || recheckedState.HasGitlinks
                 || !string.Equals(recheckedFingerprint, checkedIgnoredFingerprint, StringComparison.Ordinal))
             {
@@ -255,7 +256,7 @@ internal static class WorktreeState
         return blockers;
     }
 
-    private static (bool Clean, string Fingerprint) EvaluateSourceState(string treePath, WorktreeStatus state)
+    private static (bool Clean, string Fingerprint) EvaluateSourceState(string treePath, WorktreeStatus state, List<string> retained)
     {
         if (!state.Available || state.Operations.Length > 0 || state.HasHiddenIndexEntries)
         {
@@ -281,6 +282,7 @@ internal static class WorktreeState
         }
 
         var classification = IgnoredArtifactClassifier.Classify(treePath, ignoredPaths);
+        retained.AddRange(classification.RetainedEntries.Order(StringComparer.Ordinal));
         return (classification.AllDisposable, classification.Fingerprint);
     }
 
@@ -445,7 +447,7 @@ internal static class WorktreeState
 
     internal sealed record Inspection(string CommonDirectory, bool Shallow, Worktree Target, WorktreeStatus TargetState,
         string[] DefaultCandidates, Worktree[] Worktrees, Branch[] Branches, SourceResult[] Sources);
-    internal sealed record CleanupResult(bool GitEligible, List<string> Blockers);
+    internal sealed record CleanupResult(bool GitEligible, List<string> Blockers, List<string> RetainedIgnoredPaths);
     internal sealed record ErrorResult(string Error);
     internal sealed record Worktree(string Path, string? Tip, string? Branch, bool Primary, bool Bare, string? Locked, string? Prunable, string? Id = null);
     internal sealed record Branch(string Name, string Tip, string? Upstream);

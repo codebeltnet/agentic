@@ -333,6 +333,91 @@ public class IgnoredArtifactClassifierTest : Test
         }
     }
 
+    [Fact]
+    public void PublishCopiesRequireBothSdkListAndMatchingBuildContent()
+    {
+        using var dir = new TempDir();
+        var project = SeedDotNetProjectArtifacts(dir.Root, "App", "App");
+        var bin = Path.Combine(project, "bin", "Release", "net10.0");
+        var obj = Path.Combine(project, "obj", "Release", "net10.0");
+        var publish = Directory.CreateDirectory(Path.Combine(bin, "publish")).FullName;
+        var list = Path.Combine(obj, "PublishOutputs.012345abcf.txt");
+        var copy = Path.Combine(publish, "App.dll");
+        File.Copy(Path.Combine(bin, "App.dll"), copy);
+        IgnoredClassificationResult Inspect() => IgnoredArtifactClassifier.Classify(dir.Root, ["App/bin/", "App/obj/"]);
+
+        Assert.False(Inspect().AllDisposable);
+        File.WriteAllLines(list, [copy]);
+        Assert.True(Inspect().AllDisposable);
+        File.AppendAllText(copy, "modified");
+        Assert.Contains("App/bin/Release/net10.0/publish/App.dll", Inspect().RetainedEntries);
+        File.WriteAllBytes(copy, MinimalPeBytes);
+        File.AppendAllLines(list, [Path.Combine(dir.Root, "outside.txt")]);
+        Assert.False(Inspect().AllDisposable);
+        File.WriteAllLines(list, [copy]);
+        File.WriteAllText(Path.Combine(publish, "notes.txt"), "preserve");
+        File.WriteAllText(Path.Combine(publish, ".env"), "preserve");
+        var blocked = Inspect();
+        Assert.Contains("App/bin/Release/net10.0/publish/notes.txt", blocked.RetainedEntries);
+        Assert.Contains("App/bin/Release/net10.0/publish/.env", blocked.RetainedEntries);
+    }
+
+    [Fact]
+    public void DependencyManifestMismatchRequiresPublishedProjectVersionChangeOnly()
+    {
+        using var dir = new TempDir();
+        var project = SeedDotNetProjectArtifacts(dir.Root, "App", "App");
+        var bin = Path.Combine(project, "bin", "Release", "net10.0");
+        var obj = Path.Combine(project, "obj", "Release", "net10.0");
+        var publish = Directory.CreateDirectory(Path.Combine(bin, "publish")).FullName;
+        var build = Path.Combine(bin, "App.deps.json");
+        var intermediate = Path.Combine(obj, "App.deps.json");
+        var copy = Path.Combine(publish, "App.deps.json");
+        const string release = """
+            {"runtimeTarget":{"name":"net10.0"},"targets":{"net10.0":{"App/1.0.0":{}}},"libraries":{"App/1.0.0":{"type":"project"}}}
+            """;
+        var preview = release.Replace("1.0.0", "1.0.0-alpha.1", StringComparison.Ordinal);
+        File.WriteAllText(build, preview);
+        File.WriteAllText(intermediate, release);
+        IgnoredClassificationResult Inspect() => IgnoredArtifactClassifier.Classify(dir.Root, ["App/bin/", "App/obj/"]);
+        Assert.False(Inspect().AllDisposable);
+        File.WriteAllLines(Path.Combine(obj, "PublishOutputs.012345abcf.txt"), [copy]);
+        Assert.False(Inspect().AllDisposable);
+        File.Copy(intermediate, copy);
+        Assert.True(Inspect().AllDisposable);
+        File.WriteAllText(build, preview.Replace(":{}}", ":{\"extra\":1}}", StringComparison.Ordinal));
+        Assert.False(Inspect().AllDisposable);
+        File.WriteAllText(build, "invalid");
+        Assert.False(Inspect().AllDisposable);
+    }
+
+    [Fact]
+    public void PackSpecRequiresMatchingIdentityAndProjectOutput()
+    {
+        using var dir = new TempDir();
+        var project = SeedDotNetProjectArtifacts(dir.Root, "App", "App");
+        var spec = Path.Combine(project, "obj", "Release", "App.1.0.0.nuspec");
+        var dll = Path.Combine(project, "bin", "Release", "net10.0", "App.dll");
+        var xml = $"""
+            <package xmlns="http://schemas.microsoft.com/packaging/2011/08/nuspec.xsd">
+              <metadata><id>App</id><version>1.0.0</version><authors>Test</authors><description>Sample</description></metadata>
+              <files><file src="{System.Security.SecurityElement.Escape(dll)}" target="lib/net10.0/App.dll" /></files>
+            </package>
+            """;
+        bool Eligible() => IgnoredArtifactClassifier.Classify(dir.Root, ["App/bin/", "App/obj/"]).AllDisposable;
+        File.WriteAllText(spec, xml);
+        Assert.True(Eligible());
+        File.WriteAllText(spec, xml.Replace("1.0.0", "2.0.0", StringComparison.Ordinal));
+        Assert.False(Eligible());
+        File.WriteAllText(spec, xml.Replace("App.dll", "unknown.txt", StringComparison.Ordinal));
+        Assert.False(Eligible());
+        File.WriteAllText(spec, "<package>");
+        Assert.False(Eligible());
+        File.WriteAllText(spec, xml);
+        File.WriteAllBytes(Path.Combine(project, "bin", "Release", "App.1.0.0.nupkg"), MinimalZipBytes);
+        Assert.False(Eligible());
+    }
+
     internal static string SeedDotNetProjectArtifacts(string worktreeRoot, string projectRelativePath, string projectName)
     {
         var projectDir = Path.Combine(worktreeRoot, projectRelativePath);
