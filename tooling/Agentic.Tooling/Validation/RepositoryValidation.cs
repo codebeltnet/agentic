@@ -250,6 +250,18 @@ internal static class RepositoryValidation
         }
     }
 
+    /// <summary>
+    /// The build options of a suite that builds its test project itself. When the tooling host that runs it is current, the
+    /// build leaves that host alone: it needs no rebuild, and Windows refuses to overwrite the files of a running program.
+    /// </summary>
+    internal static IReadOnlyList<string> TestBuildArguments(string root, string version, string? executingAssemblyLocation = null)
+    {
+        var versionOverride = $"-p:MinVerVersionOverride={version}";
+        return ValidationPreparation.IsRunningFromReleaseToolingHost(root, executingAssemblyLocation) && ValidationPreparation.VerifyToolingHostFreshness(root, executingAssemblyLocation).IsFresh
+            ? [versionOverride, "-p:SkipToolingHostBuild=true"]
+            : [versionOverride];
+    }
+
     private static async Task RunTestsAsync(string root, string project, string? explicitVersion, TextWriter diagnostics, TimeSpan timeout, CancellationToken cancellationToken)
     {
         // Validation builds the tool at the authoritative intended version, as a pack before its tag does, so tests
@@ -275,7 +287,7 @@ internal static class RepositoryValidation
         var testDirectory = Path.GetFullPath(Path.Combine(root, "test"));
         var resultsDirectory = Environment.GetEnvironmentVariable("AGENTIC_TEST_RESULTS");
         var platformArguments = TestPlatformArguments(resultsDirectory, maxTestThreads);
-        string[] arguments = ["test", "--project", project, "--configuration", "Release", reusePreparedBuild ? "--no-build" : $"-p:MinVerVersionOverride={version}", .. platformArguments];
+        string[] arguments = ["test", "--project", project, "--configuration", "Release", .. reusePreparedBuild ? ["--no-build"] : TestBuildArguments(root, version), .. platformArguments];
 
         if (reusePreparedBuild)
         {
