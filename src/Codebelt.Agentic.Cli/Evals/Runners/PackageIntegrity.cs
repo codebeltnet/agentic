@@ -91,6 +91,7 @@ internal static class PackageIntegrity
             throw new InvalidOperationException($"execution-profile.json runner '{profile.Runner}' does not match the requested runner '{expectedRunner}'.");
         }
 
+        EvalProfilePolicy.AssertPackage(manifest, profile);
         var runnerTools = ResolveRunnerToolsDirectory(iterationDirectory, manifest);
         var resolution = RunnerResolver.Resolve(profile.Runner, runnerTools);
         var runnerPath = EvalPaths.ResolveContainedPath(runnerTools, JsonText(resolution["path"]), "resolved runner path", "File");

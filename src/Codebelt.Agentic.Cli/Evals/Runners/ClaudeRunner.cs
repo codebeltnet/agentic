@@ -56,7 +56,7 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
         return await PreflightAsync(inputs.Run, inputs.Profile, execution: false, cancellationToken).ConfigureAwait(false);
     }
 
-    public override async Task<JsonObject> ExecuteAsync(RunnerInvocation invocation, CancellationToken cancellationToken)
+    protected override async Task<JsonObject> ExecuteArmAsync(RunnerInvocation invocation, CancellationToken cancellationToken)
     {
         var (run, profile) = ResolveInputs(invocation);
         RunnerContracts.AssertPhaseOneEvidenceWritable(run);

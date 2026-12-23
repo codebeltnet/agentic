@@ -236,6 +236,23 @@ internal sealed record TestRun(string Root, string Path, string Repo)
             ["timeout_seconds"] = timeoutSeconds,
             ["concurrency"] = 2,
         });
+        if (runner is "codex" or "opencode") AuthorizeProfile(path);
         return path;
+    }
+
+    /// <summary>Writes the manifest beside a profile that is not the reference, recording a human request that names it.</summary>
+    public static void AuthorizeProfile(string profilePath)
+    {
+        var profile = EvalPaths.ReadJsonNode(profilePath);
+        EvalPaths.WriteJsonFile(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(profilePath)!, "manifest.json"), new JsonObject
+        {
+            ["execution_selection"] = new JsonObject
+            {
+                ["runner"] = profile["runner"]!.DeepClone(),
+                ["model"] = profile["model"]!.DeepClone(),
+                ["reasoning_effort"] = profile["reasoning_effort"]?.DeepClone(),
+                ["human_request"] = $"use {profile["runner"]} with {profile["model"]} at {profile["reasoning_effort"]} effort",
+            },
+        });
     }
 }

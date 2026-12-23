@@ -341,6 +341,7 @@ internal static class Program
         var codebeltReference = arguments.Flag("--codebelt-reference");
         var modelCatalogPath = arguments.Optional("--model-catalog-path");
         var reasoningEffort = arguments.Optional("--reasoning-effort");
+        var humanRequest = arguments.Optional("--human-request");
         var configurationProfile = arguments.Optional("--configuration-profile") ?? "isolated-default";
         var toolProfile = arguments.Optional("--tool-profile") ?? "default";
         var timeoutSeconds = Integer(arguments, "--timeout-seconds", 900, 1, 86400);
@@ -379,6 +380,7 @@ internal static class Program
             CodebeltReference = codebeltReference,
             ModelCatalogPath = modelCatalogPath,
             ReasoningEffort = reasoningEffort,
+            HumanRequest = humanRequest,
             ConfigurationProfile = configurationProfile,
             ToolProfile = toolProfile,
             TimeoutSeconds = timeoutSeconds,

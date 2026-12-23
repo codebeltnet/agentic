@@ -3,7 +3,8 @@
 // $HOME/claude-fake-scenario.txt because the runner launches the session with a clean environment; an optional
 // `:<milliseconds>` suffix sets the delay of the timeout and slow-turns scenarios. Every session invocation appends one
 // JSON line to claude-fake-cli-log.jsonl in its working directory, and `purge` records its path in purge-log.txt under
-// CLAUDE_CONFIG_DIR (the fake host configuration).
+// CLAUDE_CONFIG_DIR (the fake host configuration). Each session also leaves one file under CLAUDE_CONFIG_DIR/fake-sessions,
+// which outlives the disposable working directory of a grader.
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -69,6 +70,13 @@ var log = new JsonObject
     ["interaction_visible"] = File.Exists(Path.Combine(parent, "interaction.json")),
 };
 File.AppendAllText(logPath, log.ToJsonString() + "\n", utf8);
+var isGrader = utf8.GetString(input.ToArray()).StartsWith("Grade this one response independently.", StringComparison.Ordinal);
+if (Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } hostConfig && Directory.Exists(hostConfig))
+{
+    var sessions = Directory.CreateDirectory(Path.Combine(hostConfig, "fake-sessions")).FullName;
+    File.WriteAllText(Path.Combine(sessions, $"{Guid.NewGuid():N}.json"),
+        new JsonObject { ["role"] = isGrader ? "grader" : "worker", ["model"] = model, ["effort"] = Value("--effort") }.ToJsonString(), utf8);
+}
 
 if (scenario == "timeout")
 {
@@ -126,7 +134,7 @@ Write(new JsonObject
     ["subtype"] = isError ? "error_during_execution" : "success",
     ["is_error"] = isError,
     ["session_id"] = reportedSession,
-    ["result"] = System.Text.Encoding.UTF8.GetString(input.ToArray()).StartsWith("Grade this one response independently.", StringComparison.Ordinal)
+    ["result"] = isGrader
         ? """[{"passed":true,"evidence":"Fixture confirmed"}]"""
         : $"Claude fixture final response turn {turn}",
     ["num_turns"] = 1,

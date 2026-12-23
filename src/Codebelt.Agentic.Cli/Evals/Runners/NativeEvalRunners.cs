@@ -29,7 +29,14 @@ internal abstract class NativeEvalRunner
 
     public abstract Task<JsonObject> PreflightAsync(RunnerInvocation invocation, CancellationToken cancellationToken);
 
-    public abstract Task<JsonObject> ExecuteAsync(RunnerInvocation invocation, CancellationToken cancellationToken);
+    /// <summary>Runs one worker or grader arm. Every model session starts here, so an unauthorized profile is refused first.</summary>
+    public async Task<JsonObject> ExecuteAsync(RunnerInvocation invocation, CancellationToken cancellationToken)
+    {
+        EvalProfilePolicy.AssertExecutable(invocation.ProfilePath);
+        return await ExecuteArmAsync(invocation, cancellationToken).ConfigureAwait(false);
+    }
+
+    protected abstract Task<JsonObject> ExecuteArmAsync(RunnerInvocation invocation, CancellationToken cancellationToken);
 }
 
 /// <summary>The runners the package-local eval runner carries.</summary>
@@ -110,7 +117,7 @@ internal sealed class FakeEvalRunner : NativeEvalRunner
             RunnerContracts.ResolveExecutionProfile(invocation.ProfilePath),
             invocation.Scenario));
 
-    public override Task<JsonObject> ExecuteAsync(RunnerInvocation invocation, CancellationToken cancellationToken) =>
+    protected override Task<JsonObject> ExecuteArmAsync(RunnerInvocation invocation, CancellationToken cancellationToken) =>
         Task.FromResult(FakeRunner.Execute(
             RunnerContracts.ResolveRunContract(invocation.RunPath),
             RunnerContracts.ResolveExecutionProfile(invocation.ProfilePath),

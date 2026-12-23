@@ -61,6 +61,8 @@ internal static class AutomatedEvaluation
     internal static string InputIdentity(string iteration)
     {
         var manifest = EvalResultBridge.ReadManifest(iteration);
+        // The wording of a profile request does not change what ran; the profile itself is compared below.
+        (manifest["execution_selection"] as JsonObject)?.Remove("human_request");
         var identity = new JsonArray(EvalPaths.WithoutProperty(manifest, "generated_utc"),
             EvalPaths.FileSha256Hex(Path.Combine(iteration, "execution-profile.json")),
             EvalPaths.TreeSha256Hex(Path.Combine(iteration, "tools")));

@@ -111,7 +111,7 @@ internal sealed class FixtureRunner : NativeEvalRunner
             mechanisms: ["deterministic fixture"], resolvedCapabilities: capabilities));
     }
 
-    public override async Task<JsonObject> ExecuteAsync(RunnerInvocation invocation, CancellationToken cancellationToken)
+    protected override async Task<JsonObject> ExecuteArmAsync(RunnerInvocation invocation, CancellationToken cancellationToken)
     {
         var descriptor = CreateDescriptor();
         var run = RunnerContracts.ResolveRunContract(invocation.RunPath);
