@@ -1,6 +1,6 @@
 # Agent Guidelines
 
-Repository-level rules for AI agents working in this codebase. This file holds the safeguards that apply to every task. Task-specific standards live in [CODING_STANDARDS.md](CODING_STANDARDS.md): before an action below, read only the section it names.
+Repository-level rules for AI agents developing and maintaining Agentic itself; [distributed skills never depend on them](CODING_STANDARDS.md#independent-distribution). This file holds the safeguards that apply to every task. Task-specific standards live in [CODING_STANDARDS.md](CODING_STANDARDS.md): before an action below, read only the section it names.
 
 | Before you | Read |
 | --- | --- |

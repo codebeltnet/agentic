@@ -215,6 +215,12 @@ skills/<name>/
 - `evals/` holds the per-skill `evals.json` definitions used to verify that the skill still works after changes
 - `evals/files/` holds optional skill-local fixture inputs referenced by `evals/evals.json` when a benchmark needs attached source material
 
+### Independent distribution
+
+Every distributed skill must be independently usable from its installed location. Consumer-facing behavior, requirements, safeguards and recovery instructions reside in the skill, its bundled references or the accompanying CLI. Never assume consumers have this repository, its `AGENTS.md`, `CODING_STANDARDS.md` or its tooling. A skill respects the applicable instructions in the consumer's own environment.
+
+`AGENTS.md` governs work on Agentic itself. State a shared principle there concisely and name the skill that implements it instead of repeating its policy.
+
 ### Specification
 
 Skills MUST follow the Agent Skills specification and remain compatible with Anthropic's skill guidance. Repository conventions below may intentionally be stricter than the specification.
