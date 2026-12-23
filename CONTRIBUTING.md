@@ -117,6 +117,8 @@ Aim for 3–5 evals that cover distinct scenarios: happy path, edge cases, and c
 
 The implementing agent follows [skill-evaluations](skills/skill-evaluations/SKILL.md) after focused checks for new skills and behavior changes. It owns the paired comparison through finalization. Use the same capability for direct requests, explicit opt-outs and optional portable packages. See the [Eval Runner protocol](src/Codebelt.Agentic.Cli/Evals/Resources/eval-runners/README.md) for readiness, transport and evidence contracts.
 
+Evaluations run on the repository reference profile. To use another runner, model or reasoning effort, say so in one direct English sentence, such as "Use Codex". The agent then passes that sentence with `--human-request`, and the package records it. When you run `prepare-evals` or `skill-evaluations` yourself, pass the option too, for example `--runner codex --human-request "use Codex"`.
+
 An explicitly authorized forensic recovery of an old or broken package may validate an existing iteration with:
 
 ```console
