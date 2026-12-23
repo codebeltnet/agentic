@@ -7,7 +7,7 @@ Repository-level rules for AI agents working in this codebase. This file holds t
 | write or change tooling, tests, CI logic or a CLI capability | [Repository tooling](CODING_STANDARDS.md#repository-tooling) |
 | optimize anything | [Measurement](CODING_STANDARDS.md#measurement) |
 | change layout, packaging, versions or the release flow | [Product layout and lifecycle](CODING_STANDARDS.md#product-layout-and-lifecycle) |
-| create or edit a skill | [Skill authoring](CODING_STANDARDS.md#skill-authoring) |
+| create or edit a skill | [Skill authoring](CODING_STANDARDS.md#skill-authoring), then [Size and progressive disclosure](skills/agent-smith/references/skill-authoring.md#size-and-progressive-disclosure): measure `SKILL.md` and report its size |
 | change evals or choose which checks to run | [Validation and evals](CODING_STANDARDS.md#validation-and-evals) |
 | change scaffold templates | [Scaffolds](CODING_STANDARDS.md#scaffolds) |
 | make a skill collect user input | [Input UX](CODING_STANDARDS.md#input-ux) |

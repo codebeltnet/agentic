@@ -22,7 +22,7 @@ The standard is technology-neutral. Specialist guidance (including .NET, Git, Gi
 
 ## Required mode references
 
-- For skill creation, modification, review, or evaluation, read `references/skill-authoring.md` before recommending changes or editing. Follow its evidence, authoring, and validation workflow within repository authorization.
+- For skill creation, modification, review, or evaluation, open `references/skill-authoring.md` before planning, recommending changes, or editing, even when the target skill is not available. Follow its evidence, authoring, size, and validation workflow within repository authorization.
 - For .NET EditorConfig conformance, read both `references/dotnet.md` and `references/dotnet-editorconfig-conformance.md` before the first formatter command. Follow the conformance reference exactly where scope, sequence, and recovery safety matter.
 - Resolve required references from the activated skill directory. If one cannot be loaded, fail with its path and an actionable diagnostic rather than improvising the procedure.
 
