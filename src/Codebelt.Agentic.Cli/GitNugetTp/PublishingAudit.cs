@@ -14,10 +14,17 @@ internal static class PublishingAudit
 
     internal static int Run(string[] arguments)
     {
-        if (arguments.Length > 1 || arguments is ["--help"])
+        if (arguments.Length > 1 || arguments is [['-', ..]])
         {
-            Console.Error.WriteLine("Usage: nuget-tp [repository-directory]");
-            return arguments is ["--help"] ? 0 : 2;
+            const string usage = """
+                Usage: nuget-tp [repository-directory]
+                Reads .github/workflows below the directory (default: the current one) and prints a JSON array with one entry per publishing job.
+                Exit codes: 0 nothing to review, 1 at least one job needs review, 2 usage error or unreadable workflow.
+                """;
+            var help = arguments is ["--help"];
+            if (!help) Console.Error.WriteLine($"Unexpected argument '{arguments[^1]}'.");
+            Console.Error.WriteLine(usage);
+            return help ? 0 : 2;
         }
         var repository = arguments.FirstOrDefault() ?? ".";
         if (!Directory.Exists(repository))

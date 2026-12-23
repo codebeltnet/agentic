@@ -371,7 +371,7 @@ internal static class DigestScript
         catch (Exception ex)
         {
             reporter?.Failed(ex.Message, new { succeeded = false, summary = ex.Message });
-            await Console.Error.WriteLineAsync("Error: " + ex.Message);
+            await Console.Error.WriteLineAsync("Error: " + ex.Message + (ex is UsageException ? "\nFor the options, run: digest --help" : string.Empty));
             return 1;
         }
         finally
@@ -4412,6 +4412,8 @@ internal static class DigestScript
               - This script does not call an LLM.
               - Existing result/*.md files are not overwritten.
               - Evidence packing uses git ls-files over the cloned repository's tracked files.
+
+            Exit codes: 0 finished, 1 failed, cancelled or usage error.
             """);
     }
 

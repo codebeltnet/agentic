@@ -20,6 +20,8 @@ internal static class ProtectApp
         git-remote-protect verify   [--repository <owner/repo>] [--policy-file <path>] [--plan-file <path>] [--output-directory <path>] [--allow-weaken]
         git-remote-protect export   [--repository <owner/repo>] [--snapshot-file <path>] [--output-directory <path>] [--output-file <path>]
         Common: [--timeout-seconds <n>] [--progress-file <path>] [--heartbeat-seconds <n>] [--quiet] [--no-heartbeat]
+        Only apply changes the repository, and it needs the approval ID that plan printed.
+        Exit codes: 0 finished, 1 failed or usage error.
         """;
 
     private static readonly Dictionary<string, string[]> KnownValues = new(StringComparer.Ordinal)
@@ -79,6 +81,7 @@ internal static class ProtectApp
         catch (ArgumentException exception)
         {
             WriteFailure(exception.Message);
+            await Console.Error.WriteLineAsync("For the options, run: git-remote-protect --help");
             return 1;
         }
 

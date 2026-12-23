@@ -15,6 +15,8 @@ internal static class SkillEvaluationsCommand
         agentic skill-evaluations prepare|run --skill <name|directory> [--definitions <json>] [--eval <id>]...
             [--runner claude|codex|opencode] [--model <id>] [--reasoning-effort <effort>]
             [--output-root <external-directory>] [--concurrency <count>] [--timeout-seconds <seconds>]
+        run starts model sessions that cost usage. discover, models, prepare and verify run no evaluation.
+        Exit codes: 0 finished, 1 failed or incomplete, 2 usage error.
         """;
 
     public static async Task<int> RunAsync(string[] args)
@@ -48,7 +50,7 @@ internal static class SkillEvaluationsCommand
                 return 0;
             }
 
-            if (args[0] is not ("prepare" or "run" or "verify")) throw new UsageException(Usage);
+            if (args[0] is not ("prepare" or "run" or "verify")) throw new UsageException($"Unknown command '{args[0]}'.");
             var options = CommandArguments.Parse(args[1..],
                 ["previous", "skill", "definitions", "eval", "runner", "model", "reasoningeffort", "outputroot", "concurrency", "timeoutseconds"], [], repeatable: ["eval"]);
             var previous = args[0] == "verify" ? options.Required("previous") : null;
@@ -89,6 +91,7 @@ internal static class SkillEvaluationsCommand
         catch (Exception error)
         {
             await Console.Error.WriteLineAsync(error.Message);
+            if (error is UsageException) await Console.Error.WriteLineAsync("For the options, run: skill-evaluations --help");
             return error is ArgumentException ? 2 : 1;
         }
         finally { Console.CancelKeyPress -= cancel; }

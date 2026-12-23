@@ -278,6 +278,10 @@ internal sealed class Options
           --timeout-seconds     Timeout for child processes and HTTP lookups (default: 300).
           --progress-file <p>   Write atomic JSON progress snapshots to <p>.
           -h, --help            Show this help.
+
+        Exit codes: 0 success, 64 invalid arguments, 65 inspection error, 66 verification failed,
+          67 risky static assets, 68 publish error, 69 dependency resolution failed, 70 self-test failed,
+          71 unexpected error.
         """);
     }
 }

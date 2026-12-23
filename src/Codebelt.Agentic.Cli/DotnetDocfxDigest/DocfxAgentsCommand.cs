@@ -320,7 +320,7 @@ internal static class DocfxAgentsCommand
                         break;
                     }
 
-                    error = $"Unknown argument: {arg}";
+                    error = $"Unknown argument: {arg}\nFor the options, run: docfx-agents --help";
                     return false;
             }
 
