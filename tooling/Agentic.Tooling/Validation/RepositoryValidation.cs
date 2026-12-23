@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Xml;
+using System.Xml.Linq;
 using Agentic.Tooling.Diagnostics;
 using Agentic.Tooling.Execution;
 
@@ -216,7 +217,7 @@ internal static class RepositoryValidation
     /// Requires at least one <c>*opencover*.xml</c> report under <paramref name="resultsDirectory"/> and measured code in
     /// each of them. CI uploads the files with that name as the coverage that SonarCloud and Codecov import.
     /// </summary>
-    internal static void RequireOpenCoverReports(string resultsDirectory)
+    internal static void RequireOpenCoverReports(string resultsDirectory, bool requireTooling = false)
     {
         var reports = Directory.Exists(resultsDirectory)
             ? Directory.GetFiles(resultsDirectory, "*opencover*.xml", SearchOption.AllDirectories)
@@ -228,25 +229,32 @@ internal static class RepositoryValidation
 
         foreach (var report in reports)
         {
-            if (!HasSequencePoints(report))
+            try
             {
-                throw new InvalidDataException($"'{report}' is empty or not an OpenCover report with sequence points. Check that coverlet instrumented the production assemblies and look for coverlet errors in the test output.");
-            }
-        }
-    }
+                using var reader = XmlReader.Create(report);
+                var modules = XDocument.Load(reader).Element("CoverageSession")?.Element("Modules");
+                RequireHits("agentic");
+                if (requireTooling)
+                {
+                    RequireHits("agentic-tooling");
+                }
 
-    private static bool HasSequencePoints(string report)
-    {
-        try
-        {
-            using var reader = XmlReader.Create(report);
-            return reader.MoveToContent() == XmlNodeType.Element
-                && reader.LocalName == "CoverageSession"
-                && reader.ReadToFollowing("SequencePoint");
-        }
-        catch (XmlException)
-        {
-            return false;
+                void RequireHits(string assembly)
+                {
+                    var points = modules?.Elements("Module")
+                        .Where(module => (string?)module.Element("ModuleName") == assembly)
+                        .Elements("Classes").Elements("Class").Elements("Methods").Elements("Method")
+                        .Elements("SequencePoints").Elements("SequencePoint");
+                    if (points?.Any(point => long.TryParse((string?)point.Attribute("vc"), out var visits) && visits > 0) != true)
+                    {
+                        throw new InvalidDataException($"'{report}' has no visited OpenCover sequence points for '{assembly}'. Check Coverlet instrumentation in the test output.");
+                    }
+                }
+            }
+            catch (XmlException exception)
+            {
+                throw new InvalidDataException($"'{report}' is not well-formed OpenCover XML.", exception);
+            }
         }
     }
 
@@ -305,7 +313,7 @@ internal static class RepositoryValidation
                 diagnostics, cancellationToken).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(resultsDirectory))
             {
-                RequireOpenCoverReports(Path.GetFullPath(resultsDirectory, testDirectory));
+                RequireOpenCoverReports(Path.GetFullPath(resultsDirectory, testDirectory), requireTooling: project == "Agentic.Tooling.Tests");
             }
         }
         finally

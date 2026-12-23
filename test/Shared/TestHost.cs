@@ -10,7 +10,21 @@ namespace Agentic.Tooling.Tests;
 /// </summary>
 internal static class TestHost
 {
-    public static async Task<int> Main(string[] args)
+    public static Task<int> Main(string[] args)
+    {
+        // Coverlet excludes assemblies already loaded by the MTP controller. Keep production helpers
+        // in RunHostAsync so the controller can instrument them before it launches the test process.
+        // MTP 2.5.3 adds --internal-testhostcontroller-pid only to that child. This is an internal
+        // argument. On MTP upgrades, recheck both coverage and the child's throttling and thread limits.
+        if ((args.Contains("--coverlet") || args.Contains("-coverlet")) && !args.Contains("--internal-testhostcontroller-pid"))
+        {
+            return TestPlatformTestFramework.RunAsync(args, SelfRegisteredExtensions.AddSelfRegisteredExtensions);
+        }
+
+        return RunHostAsync(args);
+    }
+
+    private static async Task<int> RunHostAsync(string[] args)
     {
         if (BackgroundThrottling.OptOutProcessTree() is { } limitation)
         {

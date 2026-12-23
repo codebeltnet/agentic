@@ -19,7 +19,11 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
     private static readonly string WorkflowPath = Path.Combine(SkillScript.RepositoryRoot, ".github", "workflows", "verify.yml");
     private static readonly string CodecovConfigPath = Path.Combine(SkillScript.RepositoryRoot, ".github", "codecov.yml");
 
-    private const string OpenCoverReport = "<CoverageSession><Modules><Module><SequencePoint vc=\"1\" /></Module></Modules></CoverageSession>";
+    private const string OpenCoverReport = """
+        <CoverageSession><Modules><Module><ModuleName>agentic</ModuleName>
+          <Classes><Class><Methods><Method><SequencePoints><SequencePoint vc="1" /></SequencePoints></Method></Methods></Class></Classes>
+        </Module></Modules></CoverageSession>
+        """;
     private const string JUnitReport = "<testsuites><testsuite><testcase name=\"passes\" /></testsuite></testsuites>";
 
     private static string Workflow => File.ReadAllText(WorkflowPath);
@@ -339,6 +343,19 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         File.WriteAllText(temp.File("run.junit.xml"), JUnitReport);
 
         RepositoryValidation.RequireOpenCoverReports(temp.Path);
+        var failure = Assert.Throws<InvalidDataException>(() => RepositoryValidation.RequireOpenCoverReports(temp.Path, requireTooling: true));
+        Assert.Contains("agentic-tooling", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("agentic", "unrelated")]
+    [InlineData("vc=\"1\"", "vc=\"0\"")]
+    [InlineData("</CoverageSession>", "")]
+    public void OpenCoverReports_ShouldRequireACompleteReportWithProductionHits(string original, string replacement)
+    {
+        using var temp = new TempDirectory();
+        File.WriteAllText(temp.File("coverage.opencover.xml"), OpenCoverReport.Replace(original, replacement, StringComparison.Ordinal));
+        Assert.Throws<InvalidDataException>(() => RepositoryValidation.RequireOpenCoverReports(temp.Path));
     }
 
     [Theory]
