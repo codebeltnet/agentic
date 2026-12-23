@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.IO.Compression;
+using System.Reflection;
 using System.Security;
 using System.Security.Cryptography;
 using System.Text;
@@ -731,7 +733,7 @@ internal static class IgnoredArtifactClassifier
     }
 
     // Pack can override the project version after build. Permit only that key change in both maps.
-    private static bool OnlyProjectVersionDiffers(string build, string intermediate)
+    private static bool OnlyProjectVersionDiffers(string build, string intermediate, string? buildVersion = null, string? publishVersion = null)
     {
         try
         {
@@ -739,7 +741,8 @@ internal static class IgnoredArtifactClassifier
                 return false;
             var first = JsonNode.Parse(File.ReadAllBytes(build));
             var second = JsonNode.Parse(File.ReadAllBytes(intermediate));
-            var prefix = Path.GetFileName(build)[..^".deps.json".Length] + "/";
+            var name = Path.GetFileName(build)[..^".deps.json".Length];
+            var prefix = name + "/";
             if (first?["libraries"] is not JsonObject libraries || second?["libraries"] is not JsonObject published
                 || first["runtimeTarget"]?["name"]?.GetValue<string>() is not { } target
                 || first["targets"]?[target] is not JsonObject entries) return false;
@@ -752,6 +755,8 @@ internal static class IgnoredArtifactClassifier
             if (oldKey is null || newKey is null || oldKey == newKey
                 || !Version.TryParse(oldKey[prefix.Length..].Split(['-', '+'], 2)[0], out _)
                 || !Version.TryParse(newKey[prefix.Length..].Split(['-', '+'], 2)[0], out _)) return false;
+            if (buildVersion is not null && (oldKey != prefix + buildVersion || newKey != prefix + publishVersion
+                || entries[oldKey]?["runtime"]?[name + ".dll"] is not JsonObject)) return false;
             foreach (var map in new[] { libraries, entries })
             {
                 if (!map.Remove(oldKey, out var value) || value is not JsonObject || map.ContainsKey(newKey)) return false;
@@ -760,6 +765,46 @@ internal static class IgnoredArtifactClassifier
             return JsonNode.DeepEquals(first, second);
         }
         catch (Exception ex) when (IsFilesystemException(ex) || ex is JsonException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    // A later build can replace bin/ while publish/ still holds the previous project version.
+    // Only the project's own assembly and its paired Windows apphost qualify, never dependencies.
+    private static bool IsVersionedProjectOutput(string path, string source, ProjectObjEvidence evidence)
+    {
+        try
+        {
+            var extension = Path.GetExtension(path);
+            if (extension is not (".dll" or ".exe") || !HasBinaryMagic(path, extension)) return false;
+            var name = Path.GetFileNameWithoutExtension(path);
+            var dll = Path.ChangeExtension(path, ".dll");
+            var deps = Path.ChangeExtension(path, ".deps.json");
+            if (!PathComparer.Equals(path, Path.Combine(Path.GetDirectoryName(source)!, "publish", Path.GetFileName(path)))
+                || !evidence.PublishSources.TryGetValue(dll, out var buildDll)
+                || !evidence.PublishSources.TryGetValue(deps, out var intermediate)
+                || !evidence.ManifestPaths.Contains(Path.Combine(Path.GetDirectoryName(intermediate)!, name + ".dll"))
+                || !FilesHaveIdenticalContent(deps, intermediate)
+                || AssemblyName.GetAssemblyName(dll).Name != name || AssemblyName.GetAssemblyName(buildDll).Name != name)
+                return false;
+
+            var current = FileVersionInfo.GetVersionInfo(buildDll);
+            var previous = FileVersionInfo.GetVersionInfo(dll);
+            if (current.ProductVersion is null || previous.ProductVersion is null
+                || !OnlyProjectVersionDiffers(Path.ChangeExtension(buildDll, ".deps.json"), deps,
+                    current.ProductVersion.Split('+')[0], previous.ProductVersion.Split('+')[0])) return false;
+
+            return extension == ".dll" || (MatchesHost(path, previous) && MatchesHost(source, current));
+
+            static bool MatchesHost(string host, FileVersionInfo assemblyInfo)
+            {
+                var info = FileVersionInfo.GetVersionInfo(host);
+                return info.OriginalFilename == Path.GetFileName(assemblyInfo.FileName)
+                    && info.ProductVersion == assemblyInfo.ProductVersion && info.ProductName == assemblyInfo.ProductName;
+            }
+        }
+        catch (Exception ex) when (IsFilesystemException(ex) || ex is BadImageFormatException or System.ComponentModel.Win32Exception)
         {
             return false;
         }
@@ -779,7 +824,7 @@ internal static class IgnoredArtifactClassifier
         {
             if (projectEvidence.PublishSources.TryGetValue(fullPath, out var source))
             {
-                return FilesHaveIdenticalContent(fullPath, source);
+                return FilesHaveIdenticalContent(fullPath, source) || IsVersionedProjectOutput(fullPath, source, projectEvidence);
             }
             if (context.Kind == ContainerKind.DotNetBin)
             {
@@ -787,6 +832,8 @@ internal static class IgnoredArtifactClassifier
                     return IsGeneratedPackage(root, fullPath, context, projectEvidence);
                 if (Path.GetRelativePath(context.ContainerRoot, fullPath).Split(Path.DirectorySeparatorChar).Contains("publish", PathComparer))
                     return false;
+                if (fileName.EndsWith(".inputs.sha256", StringComparison.Ordinal) && !projectEvidence.ManifestPaths.Contains(fullPath))
+                    return IsCopiedInputsManifest(root, fullPath, context, projectEvidence);
             }
 
             if (context.Kind == ContainerKind.DotNetObj)
@@ -816,6 +863,49 @@ internal static class IgnoredArtifactClassifier
             ContainerKind.DotNetTestResults => IsAllowedTestResultsFile(fullPath, fileName, out providesPositiveEvidence),
             _ => false
         };
+    }
+
+    // Older builds registered the intermediate in FileWrites but omitted its output copy.
+    private static bool IsCopiedInputsManifest(string root, string path, ContainerContext context, ProjectObjEvidence evidence)
+    {
+        try
+        {
+            var relative = Path.GetRelativePath(context.ContainerRoot, path);
+            var assembly = path[..^".inputs.sha256".Length] + ".dll";
+            if (relative.Split(Path.DirectorySeparatorChar) is not [var configuration, var framework, _]
+                || !evidence.ManifestPaths.Contains(assembly)
+                || !TryResolveSafeChild(root, Path.GetRelativePath(root, assembly), out _, out _) || !HasBinaryMagic(assembly, ".dll")
+                || new FileInfo(path).Length is 0 or > MaxManifestBytes) return false;
+
+            var intermediate = Path.Combine(context.ProjectDirectory!, "obj", relative);
+            if (!evidence.ManifestPaths.Contains(intermediate)
+                || !TryResolveSafeChild(root, Path.GetRelativePath(root, intermediate), out _, out _)
+                || !FilesHaveIdenticalContent(path, intermediate)) return false;
+
+            var project = Path.Combine(context.ProjectDirectory!, context.ProjectFileName!);
+            using var stream = File.OpenRead(project);
+            var projectInput = Path.GetRelativePath(root, project).Replace('\\', '/') + "=" + Convert.ToHexString(SHA256.HashData(stream));
+            using var reader = File.OpenText(path);
+            if (reader.ReadLine() != $"# configuration={configuration}"
+                || reader.ReadLine() != $"# target-framework={framework}") return false;
+
+            var foundProject = false;
+            while (reader.ReadLine() is { } line)
+            {
+                var separator = line.LastIndexOf('=');
+                if (separator <= 0 || line.Length - separator != 65 || !line[(separator + 1)..].All(char.IsAsciiHexDigit))
+                    return false;
+                var input = line[..separator];
+                if (Path.IsPathRooted(input) || input.Contains('\\') || input.Split('/').Any(part => part is "" or "." or "..")
+                    || IsProtectedSecretOrConfig(Path.GetFileName(input))) return false;
+                if (line == projectInput) foundProject = true;
+            }
+            return foundProject;
+        }
+        catch (Exception ex) when (IsFilesystemException(ex))
+        {
+            return false;
+        }
     }
 
     private static bool IsAllowedObjFile(string fullPath, string fileName, ContainerContext context, out bool providesPositiveEvidence)

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using Codebelt.Agentic.Cli.GitWorktreeMerge;
 using Codebelt.Extensions.Xunit;
 using Xunit;
@@ -59,6 +60,7 @@ public class IgnoredArtifactClassifierTest : Test
 
     [Theory]
     [InlineData("bin/Release/net10.0/notes.txt", "user notes")]
+    [InlineData("bin/Release/net10.0/notes.sha256", "private checksum")]
     [InlineData("obj/Release/net10.0/Scratch.cs", "public class Scratch {}")]
     [InlineData("bin/Release/net10.0/fake.dll", "not a PE binary")]
     [InlineData("bin/Release/net10.0/fake.pdb", "not a PDB binary")]
@@ -331,6 +333,112 @@ public class IgnoredArtifactClassifierTest : Test
             var lockedResult = IgnoredArtifactClassifier.Classify(dir.Root, ["src/App/bin/"]);
             Assert.False(lockedResult.AllDisposable);
         }
+    }
+
+    [Theory]
+    [InlineData("tooling/Agentic.Tooling", "Agentic.Tooling", "agentic-tooling")]
+    [InlineData("src/Widget", "Widget", "Widget")]
+    public void InputsCopyRequiresRecordedIntermediateAndMatchingBuildInputs(string relative, string projectName, string outputName)
+    {
+        using var dir = new TempDir();
+        var project = SeedDotNetProjectArtifacts(dir.Root, relative, projectName);
+        var bin = Path.Combine(project, "bin", "Release", "net10.0");
+        var obj = Path.Combine(project, "obj", "Release", "net10.0");
+        var list = Path.Combine(obj, $"{projectName}.csproj.FileListAbsolute.txt");
+        var dll = Path.Combine(bin, outputName + ".dll");
+        File.WriteAllBytes(dll, MinimalPeBytes);
+        File.AppendAllLines(list, [dll]);
+        var intermediate = Path.Combine(obj, outputName + ".inputs.sha256");
+        var copy = Path.Combine(bin, outputName + ".inputs.sha256");
+        var projectHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            File.ReadAllBytes(Path.Combine(project, projectName + ".csproj"))));
+        var manifest = $"# configuration=Release\n# target-framework=net10.0\n{relative}/{projectName}.csproj={projectHash}\n";
+        IgnoredClassificationResult Inspect() => IgnoredArtifactClassifier.Classify(dir.Root, [relative + "/bin/", relative + "/obj/"]);
+
+        File.WriteAllText(intermediate, manifest);
+        File.Copy(intermediate, copy);
+        Assert.False(Inspect().AllDisposable);
+        File.AppendAllLines(list, [intermediate]);
+        Assert.True(Inspect().AllDisposable);
+        File.AppendAllText(copy, "manual edit");
+        Assert.False(Inspect().AllDisposable);
+        foreach (var invalid in new[]
+        {
+            "personal notes", manifest + "notes\n", manifest.Replace("Release", "Debug", StringComparison.Ordinal),
+            manifest.Replace(projectHash, new string('0', 64), StringComparison.Ordinal), manifest + $"../outside.cs={projectHash}\n"
+        })
+        {
+            File.WriteAllText(copy, invalid);
+            File.WriteAllText(intermediate, invalid);
+            Assert.False(Inspect().AllDisposable);
+        }
+    }
+
+    [Fact]
+    public void VersionedPublishRequiresMatchingProjectAndDependencyRecords()
+    {
+        using var dir = new TempDir();
+        const string relative = "src/Codebelt.Agentic.Cli";
+        var project = SeedDotNetProjectArtifacts(dir.Root, relative, "Codebelt.Agentic.Cli");
+        var bin = Path.Combine(project, "bin", "Release", "net10.0");
+        var obj = Path.Combine(project, "obj", "Release", "net10.0");
+        var publish = Directory.CreateDirectory(Path.Combine(bin, "publish")).FullName;
+        var list = Path.Combine(obj, "Codebelt.Agentic.Cli.csproj.FileListAbsolute.txt");
+        var outputs = Path.Combine(obj, "PublishOutputs.79a8c6f636.txt");
+        var assembly = typeof(IgnoredArtifactClassifier).Assembly.Location;
+        var version = FileVersionInfo.GetVersionInfo(assembly).ProductVersion!;
+        var later = (version[0] == '1' ? "2" : "1") + version[1..];
+
+        // Exercise real assembly and apphost metadata without building another project.
+        string[] names = OperatingSystem.IsWindows() ? ["agentic.dll", "agentic.exe"] : ["agentic.dll"];
+        foreach (var name in names)
+        {
+            var image = File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(assembly)!, name));
+            File.WriteAllBytes(Path.Combine(publish, name), image);
+            foreach (var encoding in new[] { Encoding.UTF8, Encoding.Unicode })
+            {
+                var index = image.AsSpan().IndexOf(encoding.GetBytes(version));
+                if (index >= 0) encoding.GetBytes(later).CopyTo(image, index);
+            }
+            File.WriteAllBytes(Path.Combine(bin, name), image);
+            File.AppendAllLines(list, [Path.Combine(bin, name)]);
+            File.AppendAllLines(outputs, [Path.Combine(publish, name)]);
+        }
+
+        IgnoredClassificationResult Inspect() => IgnoredArtifactClassifier.Classify(dir.Root, [relative + "/bin/", relative + "/obj/"]);
+        var withoutDeps = Inspect();
+        foreach (var name in names)
+            Assert.Contains($"{relative}/bin/Release/net10.0/publish/{name}", withoutDeps.RetainedEntries);
+
+        const string deps = "agentic.deps.json";
+        static string Deps(string v) => """
+            {"runtimeTarget":{"name":"net10.0"},"targets":{"net10.0":{"agentic/VERSION":{"runtime":{"agentic.dll":{}}}}},"libraries":{"agentic/VERSION":{"type":"project"}}}
+            """.Replace("VERSION", v.Split('+')[0], StringComparison.Ordinal);
+        File.WriteAllText(Path.Combine(bin, deps), Deps(later));
+        File.WriteAllText(Path.Combine(obj, deps), Deps(version));
+        File.Copy(Path.Combine(obj, deps), Path.Combine(publish, deps));
+        File.AppendAllLines(list, [Path.Combine(bin, deps)]);
+        File.AppendAllLines(outputs, [Path.Combine(publish, deps)]);
+        var intermediate = Path.Combine(obj, "agentic.dll");
+        File.Copy(Path.Combine(bin, "agentic.dll"), intermediate);
+        Assert.Contains($"{relative}/bin/Release/net10.0/publish/agentic.dll", Inspect().RetainedEntries);
+        File.AppendAllLines(list, [intermediate]);
+        var clean = Inspect();
+        Assert.True(clean.AllDisposable, string.Join(", ", clean.RetainedEntries));
+
+        File.WriteAllText(Path.Combine(publish, deps), Deps(later));
+        Assert.False(Inspect().AllDisposable);
+        File.WriteAllText(Path.Combine(publish, deps), Deps(version));
+        if (OperatingSystem.IsWindows())
+        {
+            File.Copy(Environment.ProcessPath!, Path.Combine(publish, "agentic.exe"), true);
+            Assert.Contains($"{relative}/bin/Release/net10.0/publish/agentic.exe", Inspect().RetainedEntries);
+        }
+        var dll = Path.Combine(publish, "agentic.dll");
+        File.Copy(typeof(IgnoredArtifactClassifierTest).Assembly.Location, dll, true);
+        Assert.Contains($"{relative}/bin/Release/net10.0/publish/agentic.dll", Inspect().RetainedEntries);
+        File.WriteAllBytes(dll, MinimalPeBytes);
+        Assert.Contains($"{relative}/bin/Release/net10.0/publish/agentic.dll", Inspect().RetainedEntries);
     }
 
     [Fact]
