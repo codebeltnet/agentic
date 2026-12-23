@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Added `agentic version`, `agentic update [--check]` and `agentic doctor [--json] [--offline]`, which report the running version and its origin, compare it with the configured NuGet sources and diagnose SDK, version pin and source problems without changing anything,
+- Added `agentic help <command>`, a purpose line and examples to every command's help, and suggestions for mistyped commands and misplaced `dnx` options,
+- Added shared recovery guidance to every skill's `references/sdk-launcher.md` for a CLI that is older than the skill, with `AgenticCliRecoveryTest` reproducing a stale cached package on .NET 10 and .NET 11.
+
+### Changed
+
+- Changed `agentic`, `agentic help` and `agentic --help` to print grouped commands with descriptions, usage, `dnx` examples and version guidance to `stdout` instead of a `capabilities:` list to `stderr`; the exit code stays `0`, an unknown command still prints that list to `stderr` with exit code `2`, and each command's own help keeps its stream,
+- Changed `nuget-tp` to reject an argument that starts with `-` as unexpected instead of reading it as a directory that does not exist; the exit code stays `2`, and `nuget-tp -h` now prints help with exit code `0`,
+- Changed `worktree-state` to reject an unknown subcommand by name before it reports progress; the exit code stays `2`,
+- Changed `git-visual-squash-summary`, `git-visual-commits` and `git-nuget-tp` to recover an outdated CLI before reporting a blocker or falling back to a manual check.
+
+### Fixed
+
+- Fixed skills staying blocked by a cached `Codebelt.Agentic.Cli` that lacks a command they need, which versionless `dnx` on .NET 11 keeps running when NuGet does not answer within 100 ms.
+
 ## [0.17.2] - 2026-12-23
 
 This patch release adds fail-closed `.NET` build artifact classification and evidence-based shallow-history verification to `worktree-state cleanup-check`, consolidates repository validation around single-pass preparation and parameterized xUnit v3 tests, expands CI OpenCover reporting across Linux, Windows, and ARM64 through shared `jobs-dotnet-test` and `jobs-codecov` workflows, tightens skill size-budget and progressive-disclosure guidance, pins transitive `YamlDotNet` to `18.1.2` for `GHSA-r5w3-c3gf-w53h`, and fixes Windows console-host, DocFX heartbeat-timer, cancellation-handler, and scaffold stderr reporting issues.
