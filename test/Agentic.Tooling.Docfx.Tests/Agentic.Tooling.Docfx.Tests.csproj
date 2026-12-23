@@ -32,10 +32,11 @@
     <Compile Include="../Shared/NativeGit.cs" Link="NativeGit.cs" />
     <Compile Include="../Shared/TestHost.cs" Link="TestHost.cs" />
     <Compile Include="../Shared/TestHostTest.cs" Link="TestHostTest.cs" />
-    <Compile Include="../../tooling/Agentic.Tooling/Execution/ResourceBudget.cs" Link="ResourceBudget.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Agentic.Tooling.FakeProcess/Agentic.Tooling.FakeProcess.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../tooling/Agentic.Tooling/Agentic.Tooling.csproj" Condition="'$(SkipToolingHostBuild)' != 'true'" />
+    <ProjectReference Include="../../tooling/Agentic.Tooling/Agentic.Tooling.csproj" Targets="GetTargetPath" Condition="'$(SkipToolingHostBuild)' == 'true'" />
     <ProjectReference Include="../../src/Codebelt.Agentic.Cli/Codebelt.Agentic.Cli.csproj" />
     <Using Include="Codebelt.Agentic.Cli.DotnetDocfxDigest" />
     <Using Include="Agentic.Tooling.Docfx.Tests" />

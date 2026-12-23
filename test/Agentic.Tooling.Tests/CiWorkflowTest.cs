@@ -19,10 +19,14 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
     private static readonly string WorkflowPath = Path.Combine(SkillScript.RepositoryRoot, ".github", "workflows", "verify.yml");
     private static readonly string CodecovConfigPath = Path.Combine(SkillScript.RepositoryRoot, ".github", "codecov.yml");
 
-    private const string OpenCoverReport = """
-        <CoverageSession><Modules><Module><ModuleName>agentic</ModuleName>
-          <Classes><Class><Methods><Method><SequencePoints><SequencePoint vc="1" /></SequencePoints></Method></Methods></Class></Classes>
-        </Module></Modules></CoverageSession>
+    private const string VisitedClass = """
+        <Classes><Class><Methods><Method><SequencePoints><SequencePoint vc="1" /></SequencePoints></Method></Methods></Class></Classes>
+        """;
+    private const string OpenCoverReport = $"""
+        <CoverageSession><Modules>
+          <Module><ModuleName>agentic</ModuleName>{VisitedClass}</Module>
+          <Module><ModuleName>agentic-tooling</ModuleName>{VisitedClass}</Module>
+        </Modules></CoverageSession>
         """;
     private const string JUnitReport = "<testsuites><testsuite><testcase name=\"passes\" /></testsuite></testsuites>";
 
@@ -343,12 +347,11 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         File.WriteAllText(temp.File("run.junit.xml"), JUnitReport);
 
         RepositoryValidation.RequireOpenCoverReports(temp.Path);
-        var failure = Assert.Throws<InvalidDataException>(() => RepositoryValidation.RequireOpenCoverReports(temp.Path, requireTooling: true));
-        Assert.Contains("agentic-tooling", failure.Message, StringComparison.Ordinal);
     }
 
     [Theory]
-    [InlineData("agentic", "unrelated")]
+    [InlineData(">agentic<", ">unrelated<")]
+    [InlineData("agentic-tooling", "unrelated")]
     [InlineData("vc=\"1\"", "vc=\"0\"")]
     [InlineData("</CoverageSession>", "")]
     public void OpenCoverReports_ShouldRequireACompleteReportWithProductionHits(string original, string replacement)

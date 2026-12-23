@@ -217,7 +217,7 @@ internal static class RepositoryValidation
     /// Requires at least one <c>*opencover*.xml</c> report under <paramref name="resultsDirectory"/> and measured code in
     /// each of them. CI uploads the files with that name as the coverage that SonarCloud and Codecov import.
     /// </summary>
-    internal static void RequireOpenCoverReports(string resultsDirectory, bool requireTooling = false)
+    internal static void RequireOpenCoverReports(string resultsDirectory)
     {
         var reports = Directory.Exists(resultsDirectory)
             ? Directory.GetFiles(resultsDirectory, "*opencover*.xml", SearchOption.AllDirectories)
@@ -234,10 +234,7 @@ internal static class RepositoryValidation
                 using var reader = XmlReader.Create(report);
                 var modules = XDocument.Load(reader).Element("CoverageSession")?.Element("Modules");
                 RequireHits("agentic");
-                if (requireTooling)
-                {
-                    RequireHits("agentic-tooling");
-                }
+                RequireHits("agentic-tooling");
 
                 void RequireHits(string assembly)
                 {
@@ -313,7 +310,7 @@ internal static class RepositoryValidation
                 diagnostics, cancellationToken).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(resultsDirectory))
             {
-                RequireOpenCoverReports(Path.GetFullPath(resultsDirectory, testDirectory), requireTooling: project == "Agentic.Tooling.Tests");
+                RequireOpenCoverReports(Path.GetFullPath(resultsDirectory, testDirectory));
             }
         }
         finally
