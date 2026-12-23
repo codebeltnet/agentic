@@ -6,7 +6,7 @@ The tool targets .NET 10 and rolls forward to newer major runtimes, so it also r
 
 ## Why use it
 
-- **Nothing to install**: skills run one version-pinned package on demand with `dnx`; no global or local tool is registered and no `PATH` entry is added.
+- **Nothing to install**: skills run the package on demand with `dnx`; no global or local tool is registered and no `PATH` entry is added.
 - **One command, many capabilities**: every capability keeps the command line, stdout result, stderr progress and exit codes of the skill step it implements.
 - **Machine-readable results**: stdout carries only the result (JSON or a path); progress, heartbeats and diagnostics go to stderr.
 - **Explicit failure**: each capability exits non-zero with an actionable diagnostic when a precondition, validation or external tool fails.
@@ -38,15 +38,60 @@ The tool targets .NET 10 and rolls forward to newer major runtimes, so it also r
 
 ## Getting started
 
-Run a capability with `dnx`, pinning the version:
+With the .NET 10 SDK or newer, run the tool without installing it:
 
 ```shell
-dnx Codebelt.Agentic.Cli@<version> --yes -- validate-commit subject --subject '✨ add a subject to validate'
+dnx Codebelt.Agentic.Cli --yes -- --help
+dnx Codebelt.Agentic.Cli --yes -- validate-commit --help
+dnx Codebelt.Agentic.Cli --yes -- validate-commit subject --subject '✨ add a subject to validate'
 ```
 
-The `--` keeps capability options away from `dnx`. The first run downloads the package through your NuGet configuration; later runs reuse it. `dotnet dnx` and `dotnet tool exec` take the same arguments where the standalone `dnx` command is not available, such as Git Bash on Windows, but they follow a repository `global.json` that may select an SDK older than 10.
+Options before `--` belong to `dnx`, options after it to the tool. `--yes` lets `dnx` download the package without asking; some .NET 10 SDKs stop without it in scripts. The package comes through your NuGet configuration, including its credentials and source mapping.
 
-List the capabilities with `dnx Codebelt.Agentic.Cli@<version> --yes -- --help`.
+Where the standalone `dnx` command is not available, such as Git Bash on Windows, `dotnet dnx` takes the same arguments, but it follows a repository `global.json` that may select an SDK older than 10.
+
+## Versions and updates
+
+```shell
+dnx Codebelt.Agentic.Cli --yes -- --version         # the version that runs, for scripts
+dnx Codebelt.Agentic.Cli --yes -- version           # the same with its origin and runtime
+dnx Codebelt.Agentic.Cli --yes -- update --check    # compare with your NuGet sources
+```
+
+Keep the `--` before `--version`. Without it, `dnx` reads `--version` as its own option, which selects a package version and needs a value.
+
+| To run | Use |
+| --- | --- |
+| The version `dnx` picks | `dnx Codebelt.Agentic.Cli --yes -- <command>` |
+| The newest stable version | `dnx Codebelt.Agentic.Cli --no-http-cache --yes -- <command>` |
+| Exactly one version | `dnx Codebelt.Agentic.Cli@<version> --yes -- <command>` |
+
+Without a version, the .NET 10 SDK asks your sources on every run. The .NET 11 SDK waits only briefly and then runs the newest version it already downloaded, so it can stay on an older one. Run the newest-version command once and later runs use what it downloaded. `latest` is not a NuGet version, so `@latest` fails.
+
+A version pinned in `.config/dotnet-tools.json` wins over both versionless forms. Move the pin with `dotnet tool update Codebelt.Agentic.Cli`.
+
+A global tool is a separate installation that never changes what `dnx` runs:
+
+```shell
+dotnet tool install --global Codebelt.Agentic.Cli
+agentic --help
+dotnet tool update --global Codebelt.Agentic.Cli
+```
+
+`agentic update` never installs anything. It prints the command that fits how the tool was started.
+
+## Troubleshooting
+
+```shell
+dnx Codebelt.Agentic.Cli --yes -- doctor            # version, SDK, pin, sources and available update
+dnx Codebelt.Agentic.Cli --yes -- doctor --json     # the same for scripts and agents
+```
+
+`doctor` changes nothing and names your sources without their addresses. `--offline` skips them.
+
+- **Unknown command or option**: the version is older than the skill or guide you follow. Run the newest-version command above.
+- **No newer version arrives**: `doctor` shows a pin or a source that cannot be read. An internal feed may not have the release yet.
+- **The download fails**: check `dotnet nuget list source` and sign in to private sources.
 
 ## Documentation
 

@@ -15,6 +15,8 @@ internal static class ValidateWorkflowsCommand
     private const string Usage = """
         validate-workflows [--repo-root <path>] [--path <file-or-dir>]... [--json]
         Common: [--progress-file <path>] [--heartbeat-seconds <n>] [--quiet] [--no-heartbeat]
+        Checks .github/workflows below --repo-root (default: the current directory), or only the files and directories in --path.
+        Exit codes: 0 all conventions met, 1 violations found, 2 usage error or no workflow found.
         """;
 
     private static readonly JsonSerializerOptions CompactJson = new()

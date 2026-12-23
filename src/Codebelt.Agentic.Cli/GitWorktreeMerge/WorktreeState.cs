@@ -19,7 +19,15 @@ internal static class WorktreeState
         "rebase-merge", "sequencer", "BISECT_START", "index.lock", "HEAD.lock"
     ];
 
-    private const string Usage = "inspect <target-directory> [<source> ...] [--progress-file <path>] [--heartbeat-seconds <n>] [--quiet] [--no-heartbeat] | cleanup-check <target-directory> <target-ref> <validated-target-oid> <source-ref> <integrated-source-oid> <source-path-or-> <default-ref> [<protected-ref> ...] [--progress-file <path>] [--heartbeat-seconds <n>] [--quiet] [--no-heartbeat]";
+    private const string Usage = """
+        worktree-state inspect <target-directory> [<source> ...]
+        worktree-state cleanup-check <target-directory> <target-ref> <validated-target-oid> <source-ref> <integrated-source-oid>
+                                     <source-path-or-> <default-ref> [<protected-ref> ...]
+        Common: [--progress-file <path>] [--heartbeat-seconds <n>] [--quiet] [--no-heartbeat]
+        inspect lists the worktrees, or only the named branches, paths or worktrees. cleanup-check decides whether a source can be
+        removed; pass - as its path for a branch without a worktree. Both only read, and print JSON on stdout.
+        Exit codes: 0 inspected or safe to remove, 1 cleanup is blocked, 2 usage error or failed inspection.
+        """;
 
     public static async Task<int> RunAsync(string[] arguments)
     {
@@ -34,6 +42,7 @@ internal static class WorktreeState
         try
         {
             options = CommandArguments.Parse(arguments, CommandArguments.ObservabilityValues, CommandArguments.ObservabilitySwitches, positional: true);
+            if (options.Positional is [var name, ..] && name is not ("inspect" or "cleanup-check" or "help")) throw new UsageException($"Unknown command '{name}'.");
             progressPath = options.ProgressTarget();
         }
         catch (UsageException exception)
@@ -53,7 +62,7 @@ internal static class WorktreeState
 
         var totalUnits = command == "inspect" && args.Length >= 2 ? 1 + (args.Length - 2) : 1;
         var completedUnits = 0;
-        using var progress = ProgressWriter.Begin("worktree-state", command is "inspect" or "cleanup-check" ? $"{command} Git worktree state" : "verify arguments",
+        using var progress = ProgressWriter.Begin("worktree-state", $"{command} Git worktree state",
             progressPath, $"worktree-state:{command}", options.HeartbeatInterval, options.Quiet, options.NoHeartbeat);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         ConsoleCancelEventHandler cancel = (_, eventArgs) => { eventArgs.Cancel = true; cancellation.Cancel(); };

@@ -57,7 +57,7 @@ After selecting the emoji, run the bundled deterministic validator before showin
 dnx Codebelt.Agentic.Cli --yes -- validate-commit subject --subject '<subject>'
 ```
 
-Add `--prefix-mode Required` only when the user explicitly requested the conventional-prefix combo. The validator requires .NET 10+ SDK, prints JSON on stdout and problems on stderr, and must exit successfully; if it fails, fix the subject and rerun it. Never show, commit, or preserve an invalid subject. `yolo` and `auto` do not bypass the full-read or subject-validation locks.
+Add `--prefix-mode Required` only when the user explicitly requested the conventional-prefix combo. The validator requires .NET 10+ SDK, prints JSON on stdout and problems on stderr, and must exit successfully; if it reports a problem with the subject, fix the subject and rerun it. Never show, commit, or preserve an invalid subject. `yolo` and `auto` do not bypass the full-read or subject-validation locks.
 
 The validator checks structure (one Unicode emoji sequence, one ASCII space, lowercase description start, opt-in prefix contract, 70-character maximum) without restricting emojis to the bundled tables; semantic selection still comes from the reference and the actual diff.
 

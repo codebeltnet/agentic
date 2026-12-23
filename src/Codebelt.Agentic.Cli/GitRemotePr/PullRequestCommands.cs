@@ -17,6 +17,8 @@ internal static class PullRequestApp
         git-remote-pr execute --plan-file <path> --approval-id <APR-...>
         Common: [--timeout-seconds <n>] [--progress-file <path>] [--heartbeat-seconds <n>] [--quiet] [--no-heartbeat]
         PowerShell-style names such as -OutputDirectory are accepted too.
+        prepare and plan only read from GitHub. execute pushes and writes the pull request, and needs the approval ID that plan printed.
+        Exit codes: 0 finished, 1 failed or usage error.
         """;
 
     private static readonly Dictionary<string, string[]> Known = new(StringComparer.Ordinal)
@@ -58,6 +60,7 @@ internal static class PullRequestApp
         catch (ArgumentException exception)
         {
             WriteFailure(exception.Message);
+            await Console.Error.WriteLineAsync("For the options, run: git-remote-pr --help");
             return 1;
         }
 

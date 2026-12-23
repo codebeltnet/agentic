@@ -36,7 +36,14 @@ With `git commit` or `git bot commit`, `yolo` gives the agent approval to commit
 
 To try another workflow, pick a skill from the [catalog](#available-skills) and use its name after `--skill`.
 
-**Requirements**: The installer uses `npx` from Node.js. Skills that run [Codebelt.Agentic.Cli](https://www.nuget.org/packages/Codebelt.Agentic.Cli) need the [.NET 10 SDK](https://dotnet.microsoft.com/download) or newer. The first run downloads the tool from NuGet.
+**Requirements**: The installer uses `npx` from Node.js. Skills that run [Codebelt.Agentic.Cli](https://www.nuget.org/packages/Codebelt.Agentic.Cli) need the [.NET 10 SDK](https://dotnet.microsoft.com/download) or newer. The first run downloads the tool from NuGet; there is nothing to install or update by hand.
+
+To see what the tool can do, or to check its version, SDK and package sources:
+
+```shell
+dnx Codebelt.Agentic.Cli --yes -- --help
+dnx Codebelt.Agentic.Cli --yes -- doctor
+```
 
 <details>
 <summary>Installation scope and troubleshooting</summary>
@@ -45,6 +52,7 @@ Choose a project install to share conventions with a team, or a global install f
 
 - **Missing files?** Compare the installed folder with the [source](skills), including hidden files and reference documents. Restore missing files before using the skill.
 - **Package resolution failed?** Check your NuGet sources and any version pinned in `.config/dotnet-tools.json`. On .NET 10, let the first invocation finish before starting others. .NET 11 can reuse an acquired package offline.
+- **A skill reports an unknown command or option?** The downloaded tool is older than the skill, and .NET 11 keeps using a downloaded version when NuGet answers slowly. Skills recover from this themselves. To do it by hand, download the newest version once: `dnx Codebelt.Agentic.Cli --no-http-cache --yes -- --version`. The [package guide](https://www.nuget.org/packages/Codebelt.Agentic.Cli#readme-body-tab) covers versions, pins and global installs.
 - **Running on Windows?** Follow the skill’s SDK launcher instructions to preserve arguments and exit codes.
 
 </details>

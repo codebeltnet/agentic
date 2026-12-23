@@ -197,7 +197,7 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
     public void LauncherGuidance_ShouldCoverReferenceOnlyConsumersOnce()
     {
         const string pointer = "See `" + Packaging.AgenticCliVersion.LauncherReferencePath + "` first.";
-        const string reference = Packaging.AgenticCliVersion.LauncherReference;
+        var reference = Packaging.AgenticCliVersion.LauncherReference;
         const string referencePath = Packaging.AgenticCliVersion.LauncherReferencePath;
         const string command = Packaging.AgenticCliVersion.CommandPrefix + " digest";
         var violations = RepositoryPoliciesValidation.FindMissingLauncherGuidance([
@@ -260,6 +260,21 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
         ]);
 
         Assert.Equal(["skills/b/SKILL.md:2", "skills/c/SKILL.md:1", "skills/d/SKILL.md:1", "skills/f/scripts/App.cs:1", "skills/g/SKILL.md:1"], misaligned);
+    }
+
+    [Fact]
+    public void FindMisalignedToolReferences_ShouldAllowTheRefreshFormOnlyOutsideOrdinarySkillSteps()
+    {
+        const string refresh = "dnx Codebelt.Agentic.Cli " + Packaging.AgenticCliVersion.RefreshOption + " --yes -- version";
+
+        var misaligned = RepositoryPoliciesValidation.FindMisalignedToolReferences(
+        [
+            ("README.md", refresh),
+            ("skills/a/" + Packaging.AgenticCliVersion.LauncherReferencePath, refresh),
+            ("skills/a/SKILL.md", refresh),
+        ]);
+
+        Assert.Equal(["skills/a/SKILL.md:1"], misaligned);
     }
 
     [Fact]

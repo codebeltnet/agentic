@@ -226,6 +226,7 @@ internal static partial class RepositoryPoliciesValidation
     {
         const string package = Packaging.AgenticCliVersion.PackageId;
         const string expected = $"{Packaging.AgenticCliVersion.CommandPrefix} ";
+        const string refresh = $"dnx {package} {Packaging.AgenticCliVersion.RefreshOption} --yes -- ";
         var misaligned = new List<string>();
         foreach (var (path, content) in documents)
         {
@@ -258,7 +259,10 @@ internal static partial class RepositoryPoliciesValidation
                     continue;
                 }
 
-                var aligned = string.CompareOrdinal(content, dnxStart, expected, 0, expected.Length) == 0
+                // The refresh form asks every source again, so no skill may document it as its normal command.
+                var mayRefresh = !inSkills || path.EndsWith("/" + Packaging.AgenticCliVersion.LauncherReferencePath, StringComparison.Ordinal);
+                var aligned = (string.CompareOrdinal(content, dnxStart, expected, 0, expected.Length) == 0
+                        || (mayRefresh && string.CompareOrdinal(content, dnxStart, refresh, 0, refresh.Length) == 0))
                     && !content.AsSpan(0, dnxStart).EndsWith("dotnet ", StringComparison.Ordinal);
                 if (!aligned)
                 {
