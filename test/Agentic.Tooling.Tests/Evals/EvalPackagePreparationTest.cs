@@ -30,14 +30,34 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         private EvalPreparationCommand.AgenticCliPackage? cached;
         private string? cachedPackagePath;
 
+        /// <summary>The shared CLI build output around the one pack of this class, whichever test triggers it.</summary>
+        internal IReadOnlyList<string> SharedBuildBeforePack { get; private set; } = [];
+
+        internal IReadOnlyList<string> SharedBuildAfterPack { get; private set; } = [];
+
+        /// <summary>
+        /// Path, write time and content hash of what other tests run and prepared validation verifies: the CLI output
+        /// directory, its compiled intermediate and its restore result. Leaves out <c>publish/</c> and the nuspec, the
+        /// staging of the <c>--no-build</c> pack that <see cref="AgenticCliPackageTest"/> may run at the same time.
+        /// </summary>
+        private static List<string> SharedBuild()
+        {
+            var output = new DirectoryInfo(Path.GetDirectoryName(AgenticCli.Assembly)!);
+            var intermediate = Path.Combine(output.Parent!.Parent!.Parent!.FullName, "obj");
+            return output.EnumerateFiles()
+                .Append(new FileInfo(Path.Combine(intermediate, output.Parent.Name, output.Name, "agentic.dll")))
+                .Append(new FileInfo(Path.Combine(intermediate, "project.assets.json")))
+                .Select(file => $"{file.FullName} {file.LastWriteTimeUtc:O} {EvalPaths.Sha256Hex(File.ReadAllBytes(file.FullName))}")
+                .Order(StringComparer.Ordinal).ToList();
+        }
+
         internal async Task<EvalPreparationCommand.AgenticCliPackage?> ResolveAsync(
             string repoRoot, string skillDirectory, string? explicitVersion, CancellationToken cancellationToken)
         {
             if (!string.Equals(Path.GetFullPath(repoRoot), Path.GetFullPath(RepoRoot), StringComparison.OrdinalIgnoreCase) ||
                 explicitVersion != PackageVersion)
             {
-                return await RepositoryCliPack.RunAsync(
-                    () => RepositoryEvalPackage.PackAgenticCliAsync(repoRoot, skillDirectory, explicitVersion, cancellationToken), cancellationToken).ConfigureAwait(false);
+                return await RepositoryEvalPackage.PackAgenticCliAsync(repoRoot, skillDirectory, explicitVersion, cancellationToken).ConfigureAwait(false);
             }
 
             // Preserve the exact skill-uses-CLI check for non-CLI skills without packing.
@@ -55,8 +75,9 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
             {
                 if (cachedPackagePath is null)
                 {
-                    cached = await RepositoryCliPack.RunAsync(
-                        () => RepositoryEvalPackage.PackAgenticCliAsync(repoRoot, skillDirectory, explicitVersion, cancellationToken), cancellationToken).ConfigureAwait(false);
+                    SharedBuildBeforePack = SharedBuild();
+                    cached = await RepositoryEvalPackage.PackAgenticCliAsync(repoRoot, skillDirectory, explicitVersion, cancellationToken).ConfigureAwait(false);
+                    SharedBuildAfterPack = SharedBuild();
                     var feedDir = Directory.CreateTempSubdirectory("agentic-eval-cli-cache-").FullName;
                     var dummyHome = Path.Combine(feedDir, "stage");
                     cached!.Stage(dummyHome);
@@ -366,6 +387,16 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         var run = await SkillScript.RunAsync("dotnet", ["dnx", "Codebelt.Agentic.Cli", "--yes", "--", "--version"], Path.Combine(eval, "with_skill", "repo"), platformHome, ct);
         Assert.True(run.ExitCode == 0, run.Stderr);
         Assert.Equal(PackageVersion, run.Stdout.Trim());
+    }
+
+    [Fact]
+    public async Task PackAgenticCli_ShouldLeaveTheSharedCliBuildUnchangedWhenItPacksAnotherVersion()
+    {
+        using var package = await repoCli.ResolveAsync(RepoRoot, Path.Combine(RepoRoot, "skills", "git-visual-commits"), PackageVersion, TestContext.Current.CancellationToken);
+
+        Assert.NotNull(package);
+        Assert.Contains(repoCli.SharedBuildBeforePack, entry => entry.StartsWith(AgenticCli.Assembly, StringComparison.Ordinal));
+        Assert.Equal(repoCli.SharedBuildBeforePack, repoCli.SharedBuildAfterPack);
     }
 
     [Fact]

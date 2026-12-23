@@ -48,8 +48,11 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
 
             // Initial setup: 0.0.2 unpublished, nothing cached. The interim package is packed, acquired and runs via versionless dnx.
             Assert.False((await Ensure(verifyOnly: true)).Ready);
+            var checkoutBuild = Path.Combine(repository, "src", "Codebelt.Agentic.Cli", "bin", "Release", "net10.0", "agentic.dll");
+            var checkoutBuildHash = ContributorPackage.Sha512(checkoutBuild);
             var first = await Ensure();
             Assert.True(first.Ready, first.Summary);
+            Assert.Equal(checkoutBuildHash, ContributorPackage.Sha512(checkoutBuild));
             var firstBuild = $"{Version}+local.{ContributorPackage.Fingerprint(repository)}";
             Assert.Equal(firstBuild, await RunVersionlessAsync(packages, [official, options.Feed]));
 
