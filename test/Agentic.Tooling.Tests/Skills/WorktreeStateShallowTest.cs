@@ -15,7 +15,7 @@ public class WorktreeStateShallowTest : Test
     }
 
     [Fact]
-    public async Task ShallowRepositoryWithIdenticalTips_ShouldPassGateAndPreserveReflogAndDirtSafeguards()
+    public async Task ShallowRepositoryWithIdenticalTips_ShouldPassGateAndPreserveDirtSafeguards()
     {
         using var f = await ShallowFixture.CreateAsync();
         var source = await f.Add("agent/housekeeping", "housekeeping");
@@ -24,26 +24,14 @@ public class WorktreeStateShallowTest : Test
         var tip = await f.Ref("agent/housekeeping");
         Assert.Equal(tip, await f.Ref("delivery"));
 
-        // Identical tips must NOT bypass dirty/ignored or reflog safeguards.
-        var secret = Path.Combine(source, "ignored.local");
-        File.WriteAllText(secret, "keep this");
+        // Identical tips must NOT bypass dirty safeguards.
+        var draft = Path.Combine(source, "draft.txt");
+        File.WriteAllText(draft, "keep this");
         await f.Gate("agent/housekeeping", source, tip, "source-state-unverified-or-dirty");
-        Assert.True(File.Exists(secret));
-        File.Delete(secret);
+        Assert.True(File.Exists(draft));
+        File.Delete(draft);
 
-        // Worktree-local reflog-only commit must still block even when source and target tips are identical.
-        await f.Git(source, "switch", "--detach");
-        await f.Change(source, "orphan-worktree.txt", "only in HEAD reflog");
-        var orphan = (await f.Git(source, "rev-parse", "HEAD")).Line;
-        await f.Git(source, "switch", "agent/housekeeping");
-        await f.Gate("agent/housekeeping", source, tip, "unreferenced-worktree-history");
-
-        // Branch-only reflog-only commit must still block even when source and target tips are identical.
-        await f.Git(f.Target, "update-ref", "--create-reflog", "refs/heads/agent/reflog-only", orphan);
-        await f.Git(f.Target, "update-ref", "refs/heads/agent/reflog-only", tip, orphan);
-        await f.Gate("agent/reflog-only", "-", tip, "unreferenced-source-branch-history");
-
-        // A clean worktree at the identical tip with no unreferenced history should pass and be removable.
+        // A clean worktree at the identical tip should pass and be removable.
         var clean = await f.Add("agent/clean-identical", "clean-identical");
         await f.Gate("agent/clean-identical", clean, tip);
         await f.Git(f.Target, "worktree", "remove", "--", clean);

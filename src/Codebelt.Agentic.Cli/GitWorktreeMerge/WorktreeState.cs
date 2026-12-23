@@ -12,9 +12,10 @@ internal static class WorktreeState
     private const string Heads = "refs/heads/";
     private static readonly StringComparer Paths = OperatingSystem.IsWindows()
         ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+    // AUTO_MERGE and REBASE_HEAD are excluded because Git leaves them behind after a completed rebase.
     private static readonly string[] OperationMarkers =
     [
-        "MERGE_HEAD", "MERGE_AUTOSTASH", "AUTO_MERGE", "SQUASH_MSG", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "rebase-apply",
+        "MERGE_HEAD", "MERGE_AUTOSTASH", "SQUASH_MSG", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply",
         "rebase-merge", "sequencer", "BISECT_START", "index.lock", "HEAD.lock"
     ];
 
@@ -70,9 +71,8 @@ internal static class WorktreeState
 
             if (command == "cleanup-check" && args.Length >= 8)
             {
-                var retained = new List<string>();
-                var blockers = await CleanupBlockersAsync(args, retained, cancellation.Token);
-                await WriteAsync(new CleanupResult(blockers.Count == 0, blockers, retained), ResultJson.Default.CleanupResult);
+                var blockers = await CleanupBlockersAsync(args, cancellation.Token);
+                await WriteAsync(new CleanupResult(blockers.Count == 0, blockers), ResultJson.Default.CleanupResult);
                 var message = blockers.Count == 0
                     ? "Git cleanup checks passed"
                     : $"Git cleanup checks found {blockers.Count} blocker(s)";
@@ -112,7 +112,7 @@ internal static class WorktreeState
     private static async Task<Inspection> InspectAsync(string directory, string[] selectors, Action<string, bool> reportStep, CancellationToken token)
     {
         var repository = await OpenAsync(directory, token);
-        var target = await ReadStateAsync(repository, repository.Target, includeIgnored: false, token);
+        var target = await ReadStateAsync(repository, repository.Target, token);
         reportStep(selectors.Length > 0 ? $"inspecting {selectors.Length} source(s)" : "verifying inventory", true);
         var results = new SourceResult[selectors.Length];
         await Parallel.ForEachAsync(Enumerable.Range(0, selectors.Length),
@@ -146,7 +146,7 @@ internal static class WorktreeState
                 }
 
                 var tree = attached.SingleOrDefault();
-                var state = tree is null ? null : await ReadStateAsync(repository, tree, includeIgnored: false, stop);
+                var state = tree is null ? null : await ReadStateAsync(repository, tree, stop);
                 var tip = branch?.Tip ?? tree?.Tip;
                 Comparison? comparison = null;
                 if (IsOid(tip) && IsOid(repository.Target.Tip))
@@ -163,7 +163,7 @@ internal static class WorktreeState
             repository.DefaultCandidates, repository.Worktrees, repository.Branches, results);
     }
 
-    private static async Task<List<string>> CleanupBlockersAsync(string[] args, List<string> retained, CancellationToken token)
+    private static async Task<List<string>> CleanupBlockersAsync(string[] args, CancellationToken token)
     {
         var protectedRefs = args[7..];
         if (!IsOid(args[3]) || !IsOid(args[5]) || !args[2].StartsWith(Heads, StringComparison.Ordinal)
@@ -187,11 +187,9 @@ internal static class WorktreeState
         if (source?.Tip != args[5]) blockers.Add("integrated-source-changed-or-missing");
         if (args[4] == args[2] || protectedBranches.Contains(args[4])) blockers.Add("protected-source");
 
-        var targetState = await ReadStateAsync(repository, target, includeIgnored: false, token);
+        var targetState = await ReadStateAsync(repository, target, token);
         if (!targetState.Clean) blockers.Add("target-state-unverified-or-dirty");
         var attached = repository.Worktrees.Where(tree => tree.Branch == args[4]).ToArray();
-        Worktree? checkedSourceTree = null;
-        string? checkedIgnoredFingerprint = null;
         if (args[6] == "-")
         {
             if (attached.Length != 0) blockers.Add("source-still-checked-out");
@@ -206,84 +204,28 @@ internal static class WorktreeState
             else
             {
                 var tree = attached[0];
-                checkedSourceTree = tree;
                 if (tree.Primary || Paths.Equals(tree.Path, target.Path)) blockers.Add("protected-worktree");
                 if (tree.Locked is not null || tree.Prunable is not null) blockers.Add("locked-or-prunable-worktree");
                 if (repository.Worktrees.Any(other => IsNested(tree.Path, other.Path))) blockers.Add("nested-registered-worktree");
-                var state = await ReadStateAsync(repository, tree, includeIgnored: true, token);
-                var (sourceClean, fingerprint) = EvaluateSourceState(tree.Path, state, retained);
-                checkedIgnoredFingerprint = fingerprint;
-                if (!sourceClean) blockers.Add("source-state-unverified-or-dirty");
+                var state = await ReadStateAsync(repository, tree, token);
+                if (!state.Clean) blockers.Add("source-state-unverified-or-dirty");
                 if (state.HasGitlinks) blockers.Add("source-has-submodules");
-                if (state.Available && await HasUnreferencedHistoryAsync(tree.Path, token)) blockers.Add("unreferenced-worktree-history");
+                if (state.Available && await HasPrivateRefsAsync(tree.Path, token)) blockers.Add("private-worktree-refs");
             }
         }
 
         if (source?.Tip == args[5] && IsOid(target.Tip))
         {
-            if (!string.Equals(source.Tip, target.Tip, StringComparison.Ordinal))
+            var ancestry = await Git.RunAsync(target.Path, token, ["merge-base", "--is-ancestor", source.Tip, target.Tip!], allowOne: true);
+            if (ancestry.Code == 1)
             {
-                var ancestry = await Git.RunAsync(target.Path, token, ["merge-base", "--is-ancestor", source.Tip, target.Tip!], allowOne: true);
-                if (ancestry.Code == 1)
-                {
-                    blockers.Add("source-ancestry-unproven");
-                    if (repository.Shallow)
-                    {
-                        var mergeBases = await Git.RunAsync(target.Path, token, ["merge-base", "--all", target.Tip!, source.Tip], allowOne: true);
-                        if (mergeBases.Code == 1 || string.IsNullOrWhiteSpace(mergeBases.Output))
-                        {
-                            blockers.Add("shallow-history");
-                        }
-                    }
-                }
+                blockers.Add("source-ancestry-unproven");
+                if (repository.Shallow) blockers.Add("shallow-history"); // The missing history may hold the proof.
             }
-
-            if (await HasUnreferencedReflogAsync(target.Path, source.Name, token)) blockers.Add("unreferenced-source-branch-history");
         }
 
         await VerifyInventoryAsync(repository, token);
-        if (blockers.Count == 0 && checkedSourceTree is not null)
-        {
-            var recheckedState = await ReadStateAsync(repository, checkedSourceTree, includeIgnored: true, token);
-            var (recheckedClean, recheckedFingerprint) = EvaluateSourceState(checkedSourceTree.Path, recheckedState, retained);
-            if (!recheckedClean || recheckedState.HasGitlinks
-                || !string.Equals(recheckedFingerprint, checkedIgnoredFingerprint, StringComparison.Ordinal))
-            {
-                blockers.Add("source-state-unverified-or-dirty");
-            }
-        }
-
         return blockers;
-    }
-
-    private static (bool Clean, string Fingerprint) EvaluateSourceState(string treePath, WorktreeStatus state, List<string> retained)
-    {
-        if (!state.Available || state.Operations.Length > 0 || state.HasHiddenIndexEntries)
-        {
-            return (false, string.Empty);
-        }
-
-        if (state.Status.Length == 0)
-        {
-            return (true, string.Empty);
-        }
-
-        var ignoredPaths = new List<string>();
-        foreach (var entry in state.Status)
-        {
-            if (entry.StartsWith("! ", StringComparison.Ordinal))
-            {
-                ignoredPaths.Add(entry[2..]);
-            }
-            else
-            {
-                return (false, string.Empty);
-            }
-        }
-
-        var classification = IgnoredArtifactClassifier.Classify(treePath, ignoredPaths);
-        retained.AddRange(classification.RetainedEntries.Order(StringComparer.Ordinal));
-        return (classification.AllDisposable, classification.Fingerprint);
     }
 
     private static async Task<Repository> OpenAsync(string directory, CancellationToken token)
@@ -322,7 +264,7 @@ internal static class WorktreeState
         return new(common, shallow, root, trees[targetIndex], trees, branches, defaults, inventory, refs);
     }
 
-    private static async Task<WorktreeStatus> ReadStateAsync(Repository repository, Worktree tree, bool includeIgnored, CancellationToken token)
+    private static async Task<WorktreeStatus> ReadStateAsync(Repository repository, Worktree tree, CancellationToken token)
     {
         if (tree.Bare || tree.Prunable is not null || !Directory.Exists(tree.Path)) return new(false, [], [], false, false);
 
@@ -333,9 +275,8 @@ internal static class WorktreeState
         if (!Paths.Equals(common, repository.CommonDirectory) || !Paths.Equals(root, tree.Path)) return new(false, [], [], false, false);
 
         var admin = (await Git.RunAsync(tree.Path, token, ["rev-parse", "--absolute-git-dir"])).Line;
-        string[] statusArgs = ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignore-submodules=none"];
-        if (includeIgnored) statusArgs = [.. statusArgs, "--ignored=traditional"];
-        var status = (await Git.RunAsync(tree.Path, token, statusArgs)).Output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        var status = (await Git.RunAsync(tree.Path, token,
+            ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignore-submodules=none"])).Output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
         var head = status.FirstOrDefault(record => record.StartsWith("# branch.oid ", StringComparison.Ordinal))?[13..];
         var branch = status.FirstOrDefault(record => record.StartsWith("# branch.head ", StringComparison.Ordinal))?[14..];
         var fullBranch = branch is null or "(detached)" ? null : Heads + branch;
@@ -368,27 +309,8 @@ internal static class WorktreeState
         return new(mergeBases, targetOnly, sourceOnly, mergeBases.Contains(source, StringComparer.Ordinal));
     }
 
-    private static async Task<bool> HasUnreferencedHistoryAsync(string path, CancellationToken token)
-    {
-        var privateRefs = await Git.RunAsync(path, token, ["for-each-ref", "--count=1", "refs/bisect/", "refs/rewritten/", "refs/worktree/"]);
-        if (privateRefs.Output.Length != 0) return true;
-        var headReflog = await Git.RunAsync(path, token, ["reflog", "show", "--format=%H", "HEAD"]);
-        var previousHead = await Git.RunAsync(path, token, ["rev-parse", "--verify", "--quiet", "ORIG_HEAD^{commit}"], allowOne: true);
-        return await HasUnreferencedCommitsAsync(path, headReflog.Output + previousHead.Output, token);
-    }
-
-    private static async Task<bool> HasUnreferencedReflogAsync(string path, string reference, CancellationToken token)
-    {
-        var reflog = await Git.RunAsync(path, token, ["reflog", "show", "--format=%H", reference]);
-        return await HasUnreferencedCommitsAsync(path, reflog.Output, token);
-    }
-
-    private static async Task<bool> HasUnreferencedCommitsAsync(string path, string commits, CancellationToken token)
-    {
-        if (commits.Length == 0) return false;
-        var missing = await Git.RunAsync(path, token, ["rev-list", "--max-count=1", "--stdin", "--not", "--branches", "--tags", "--remotes"], input: commits);
-        return missing.Output.Length != 0;
-    }
+    private static async Task<bool> HasPrivateRefsAsync(string path, CancellationToken token) => (await Git.RunAsync(path, token,
+        ["for-each-ref", "--count=1", "refs/bisect/", "refs/rewritten/", "refs/worktree/"])).Output.Length != 0;
 
     private static async Task VerifyInventoryAsync(Repository repository, CancellationToken token)
     {
@@ -447,7 +369,7 @@ internal static class WorktreeState
 
     internal sealed record Inspection(string CommonDirectory, bool Shallow, Worktree Target, WorktreeStatus TargetState,
         string[] DefaultCandidates, Worktree[] Worktrees, Branch[] Branches, SourceResult[] Sources);
-    internal sealed record CleanupResult(bool GitEligible, List<string> Blockers, List<string> RetainedIgnoredPaths);
+    internal sealed record CleanupResult(bool GitEligible, List<string> Blockers);
     internal sealed record ErrorResult(string Error);
     internal sealed record Worktree(string Path, string? Tip, string? Branch, bool Primary, bool Bare, string? Locked, string? Prunable, string? Id = null);
     internal sealed record Branch(string Name, string Tip, string? Upstream);

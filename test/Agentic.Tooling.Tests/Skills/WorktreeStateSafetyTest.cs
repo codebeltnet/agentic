@@ -6,7 +6,7 @@ using static Agentic.Tooling.Tests.Skills.WorktreeStateFixture;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>
-/// The worktree-state verifier refuses unsafe cleanup (dirty sources, private history, ambiguity, protected refs, locks) and
+/// The worktree-state verifier refuses unsafe cleanup (dirty sources, private refs, ambiguity, protected refs, locks) and
 /// keeps its machine contract: lossless paths, distinct exit codes, JSON on stdout and progress on stderr and in a file.
 /// </summary>
 [Trait("Category", "Integration")]
@@ -17,7 +17,7 @@ public class WorktreeStateSafetyTest : Test
     }
 
     [Fact]
-    public async Task DirtyAndPrivateHistory_ShouldBlockCleanupForEveryUnverifiedSourceState()
+    public async Task DirtyStateAndPrivateRefs_ShouldBlockCleanupForEveryUnverifiedSourceState()
     {
         using var f = await CreateAsync();
         var source = await f.Add("agent/dirty", "dirty");
@@ -28,7 +28,6 @@ public class WorktreeStateSafetyTest : Test
         await f.Git(source, "add", "--", "proposal.txt");
         File.WriteAllText(Path.Combine(source, "proposal.txt"), "worktree change");
         File.WriteAllText(Path.Combine(source, "draft.txt"), "untracked");
-        File.WriteAllText(Path.Combine(source, "ignored.local"), "ignored valuable data");
         var delivery = Source(await f.Inspect("agent/dirty"));
         var status = delivery.GetProperty("state").GetProperty("status");
         Assert.True(InTarget(delivery), "the source is reachable");
@@ -38,23 +37,13 @@ public class WorktreeStateSafetyTest : Test
         await f.Gate("agent/dirty", source, tip, "source-state-unverified-or-dirty");
         await f.Git(source, "restore", "--source=HEAD", "--staged", "--worktree", "proposal.txt");
         File.Delete(Path.Combine(source, "draft.txt"));
-        await f.Gate("agent/dirty", source, tip, "source-state-unverified-or-dirty");
-        File.Delete(Path.Combine(source, "ignored.local"));
         await f.Git(source, "update-index", "--assume-unchanged", "proposal.txt");
         Assert.True(Source(await f.Inspect("agent/dirty")).GetProperty("state").GetProperty("hasHiddenIndexEntries").GetBoolean(), "hidden index flags are detected");
         await f.Gate("agent/dirty", source, tip, "source-state-unverified-or-dirty");
         await f.Git(source, "update-index", "--no-assume-unchanged", "proposal.txt");
-        await f.Git(source, "switch", "--detach");
-        await f.Change(source, "orphan.txt", "only in the worktree HEAD reflog");
-        var orphan = (await f.Git(source, "rev-parse", "HEAD")).Line;
-        await f.Git(source, "switch", "agent/dirty");
-        await f.Gate("agent/dirty", source, tip, "unreferenced-worktree-history");
-        await f.Git(f.Target, "update-ref", "--create-reflog", "refs/heads/branch-only", orphan);
-        await f.Git(f.Target, "update-ref", "refs/heads/branch-only", tip, orphan);
-        await f.Gate("branch-only", "-", tip, "unreferenced-source-branch-history");
-        var privateHead = await f.Add("agent/private-head", "private-head");
-        await f.Git(privateHead, "update-ref", "ORIG_HEAD", orphan);
-        await f.Gate("agent/private-head", privateHead, tip, "unreferenced-worktree-history");
+        await f.Git(source, "update-ref", "refs/worktree/keep", tip);
+        await f.Gate("agent/dirty", source, tip, "private-worktree-refs");
+        await f.Git(source, "update-ref", "-d", "refs/worktree/keep");
         await f.Git(source, "bisect", "start");
         Assert.True(Has(Source(await f.Inspect("agent/dirty")).GetProperty("state").GetProperty("operations"), "BISECT_START"), "non-merge Git operation is distinguished");
         await f.Gate("agent/dirty", source, tip, "source-state-unverified-or-dirty");
