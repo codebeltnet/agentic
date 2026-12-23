@@ -245,82 +245,6 @@ public class ValidateLocalCommandTest : Test
         Assert.Contains(inner.GetProperty("Details").EnumerateArray(), d => d.GetString()!.Contains("inner check timed out", StringComparison.Ordinal));
     }
 
-    [Theory]
-    [InlineData(1)]
-    [InlineData(2)]
-    [InlineData(4)]
-    [InlineData(8)]
-    [InlineData(12)]
-    [InlineData(16)]
-    [InlineData(24)]
-    [InlineData(32)]
-    [InlineData(48)]
-    [InlineData(64)]
-    [InlineData(96)]
-    [InlineData(128)]
-    public void ResourceBudget_ShouldRespectHardwareBoundsAndAvoidOversubscriptionAcrossProfiles(int processors)
-    {
-        foreach (var suites in new[] { 1, 2, 3, 5, 10 })
-        {
-            var defaultMax = ResourceBudget.DefaultConcurrency(processors);
-            Assert.True(defaultMax >= 1, $"default concurrency must be positive for {processors} processors");
-
-            var (concurrency, threadsPerSuite) = ResourceBudget.For(processors, 128L << 30, defaultMax, suites);
-            Assert.InRange(concurrency, 1, Math.Min(defaultMax, suites));
-            Assert.True(threadsPerSuite >= 1);
-            Assert.True(threadsPerSuite <= Math.Max(1, processors / ResourceBudget.ProcessorsPerTestWorker),
-                $"per-suite test workers ({threadsPerSuite}) exceeded nested-work headroom on {processors} processors with {suites} suites");
-            if (processors < 2 * ResourceBudget.ProcessorsPerSuiteFloor)
-            {
-                Assert.Equal(1, concurrency);
-            }
-        }
-    }
-
-    [Fact]
-    public void ResourceBudget_ShouldScaleMonotonicallyWithoutFixedThreadCeilings()
-    {
-        int[] processorProfiles = [1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128];
-        var previousThreads = 0;
-        foreach (var processors in processorProfiles)
-        {
-            var (_, threadsPerSuite) = ResourceBudget.For(processors, 256L << 30, ResourceBudget.DefaultConcurrency(processors), 5);
-            Assert.True(threadsPerSuite >= previousThreads, $"test threads regressed from {previousThreads} to {threadsPerSuite} at {processors} processors");
-            previousThreads = threadsPerSuite;
-        }
-
-        var (_, highThreads) = ResourceBudget.For(128, 256L << 30, ResourceBudget.DefaultConcurrency(128), 5);
-        Assert.True(highThreads > 32, "high-core hosts must scale beyond fixed low ceilings");
-
-        // Capable mid-size hosts (12, 16, 20 LPs) keep 2 suite slots (1 heavyweight + lightweight overlap) with adaptive xUnit threads.
-        foreach (var midProcessors in new[] { 12, 16, 20 })
-        {
-            var (midConcurrency, midThreads) = ResourceBudget.For(midProcessors, 64L << 30, ResourceBudget.DefaultConcurrency(midProcessors), 5);
-            Assert.Equal(2, midConcurrency);
-            Assert.True(midThreads >= 4);
-        }
-
-        Assert.Equal((2, 8), ResourceBudget.For(24, 128L << 30, ResourceBudget.DefaultConcurrency(24), 5));
-    }
-
-    [Fact]
-    public void ResourceBudget_ShouldRespectMemoryConstraints()
-    {
-        long[] memoryProfilesGiB = [1, 2, 4, 8, 64];
-        var previousConcurrency = 0;
-        var previousThreads = 0;
-        foreach (var memoryGiB in memoryProfilesGiB)
-        {
-            var (concurrency, threadsPerSuite) = ResourceBudget.For(64, memoryGiB << 30, maxConcurrency: 16, suites: 5);
-            Assert.True(concurrency >= previousConcurrency);
-            Assert.True(threadsPerSuite >= previousThreads);
-            Assert.True(concurrency <= Math.Max(1, (int)((memoryGiB << 30) / ResourceBudget.MemoryPerSuiteBytes)));
-            Assert.True(threadsPerSuite <= Math.Max(1, (int)((memoryGiB << 30) / ResourceBudget.MemoryPerTestWorkerBytes)));
-            previousConcurrency = concurrency;
-            previousThreads = threadsPerSuite;
-        }
-    }
-
     [Fact]
     public async Task RunAsync_ShouldNeverOverlapHeavyweightSuitesWhileAllowingLightweightOverlap()
     {
@@ -353,11 +277,23 @@ public class ValidateLocalCommandTest : Test
         var (exitCode, _, stderr) = await fixture.RunAsync(maxConcurrency: 8, processors: 8);
 
         Assert.Equal(0, exitCode);
-        Assert.Contains("concurrency: 2 | test threads per suite: 2", stderr, StringComparison.Ordinal);
+        Assert.Contains("concurrency: 2 | test threads per suite: 3", stderr, StringComparison.Ordinal);
         var threadBudgets = Directory.GetFiles(fixture.Workspace.File("repo"), "threads-*").Select(File.ReadAllText).ToArray();
-        Assert.Equal(["2", "2", "2"], threadBudgets);
+        Assert.Equal(["3", "3", "3"], threadBudgets);
         var observedDotnetProcs = Directory.GetFiles(fixture.Workspace.File("repo"), "dotnet-procs-*").Select(File.ReadAllText).ToArray();
         Assert.Equal([expectedDotnetProcs, expectedDotnetProcs, expectedDotnetProcs], observedDotnetProcs);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldPassTheCallersTestThreadsToEverySuiteInsteadOfTheHostBudget()
+    {
+        using var fixture = new Fixture(("p1", "TestThreads"), ("p2", "TestThreads"));
+
+        var (exitCode, _, stderr) = await fixture.RunAsync(processors: 8, testThreads: 5);
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("test threads per suite: 5", stderr, StringComparison.Ordinal);
+        Assert.Equal(["5", "5"], Directory.GetFiles(fixture.Workspace.File("repo"), "threads-*").Select(File.ReadAllText));
     }
 
     [Fact]
@@ -824,7 +760,7 @@ public class ValidateLocalCommandTest : Test
 
         public async Task<(int ExitCode, string Stdout, string Stderr)> RunAsync(
             int maxConcurrency = 4, int timeoutSeconds = 60, int deadlineSeconds = 0, int heartbeatSeconds = 10, string? progressFile = null,
-            CancellationTokenSource? cancellation = null, IReadOnlyList<string>? launcher = null, string? outputRoot = null, bool defaultLauncher = false, int processors = 64,
+            CancellationTokenSource? cancellation = null, IReadOnlyList<string>? launcher = null, string? outputRoot = null, bool defaultLauncher = false, int processors = 64, int? testThreads = null,
             Func<string, IReadOnlyList<SuiteEntry>, string, int, Diagnostics.ProgressWriter, CancellationToken, Task<PreparationResult?>>? prepareAsync = null)
         {
             var stdout = new StringWriter();
@@ -837,6 +773,7 @@ public class ValidateLocalCommandTest : Test
                 ProgressFile = progressFile,
                 MaxConcurrency = maxConcurrency,
                 Processors = processors,
+                TestThreads = testThreads,
                 AvailableMemoryBytes = 64L << 30,
                 TimeoutSeconds = timeoutSeconds,
                 DeadlineSeconds = deadlineSeconds,

@@ -15,7 +15,7 @@ internal sealed class RunParallelOptions
 
     public required string OutputDirectory { get; init; }
 
-    public int MaxConcurrency { get; init; } = Environment.ProcessorCount;
+    public int MaxConcurrency { get; init; } = ResourceBudget.HostWorkers;
 
     public int TimeoutSeconds { get; init; } = 600;
 

@@ -17,7 +17,7 @@ internal sealed record SuiteEntry(string Name, string Suite)
         if (maxTestThreads is { } threads and > 0)
         {
             environment ??= new Dictionary<string, string>(StringComparer.Ordinal);
-            environment[RepositoryValidation.MaxTestThreadsEnvironmentVariable] = threads.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            environment[ResourceBudget.MaxTestThreadsEnvironmentVariable] = threads.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
         if (!string.IsNullOrWhiteSpace(preparedArtifactsPath))

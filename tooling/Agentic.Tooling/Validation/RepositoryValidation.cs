@@ -7,8 +7,6 @@ namespace Agentic.Tooling.Validation;
 
 internal static class RepositoryValidation
 {
-    internal const string MaxTestThreadsEnvironmentVariable = "AGENTIC_MAX_TEST_THREADS";
-
     /// <summary>
     /// The external tools the Docfx suite drives, each with how to provide it, missing from <paramref name="searchPath"/>
     /// (this process's <c>PATH</c> when <see langword="null"/>).
@@ -176,11 +174,6 @@ internal static class RepositoryValidation
         };
     }
 
-    internal static int? ResolveMaxTestThreads(string? rawValue) =>
-        int.TryParse(rawValue, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var threads) && threads > 0
-            ? threads
-            : null;
-
     /// <summary>The <c>dotnet test</c> arguments that write an OpenCover report under <paramref name="resultsDirectory"/>; none when it is not set.</summary>
     internal static IReadOnlyList<string> CoverageArguments(string? resultsDirectory) =>
         TestPlatformArguments(resultsDirectory, maxTestThreads: null);
@@ -264,13 +257,13 @@ internal static class RepositoryValidation
         var version = (await Packaging.AgenticCliVersion.ResolveAsync(root, explicitVersion, cancellationToken: cancellationToken).ConfigureAwait(false)).Version;
         var prepared = PreparedValidationArtifacts.TryLoadForCurrentRun(root, version);
         var reusePreparedBuild = prepared is not null && prepared.CanReuseTestProject(project);
-        var maxTestThreads = ResolveMaxTestThreads(Environment.GetEnvironmentVariable(MaxTestThreadsEnvironmentVariable));
+        var maxTestThreads = ResourceBudget.HostTestThreads;
         var cliHome = Directory.CreateTempSubdirectory("agentic-dotnet-home-");
         var environment = new Dictionary<string, string>(CreateIsolatedDotNetEnvironment(cliHome.FullName), StringComparer.Ordinal)
         {
             // Do not leak the outer validate-local manifest or thread budget into nested tests that invoke validate-repository on fixtures.
             [PreparedValidationArtifacts.EnvironmentVariable] = string.Empty,
-            [MaxTestThreadsEnvironmentVariable] = string.Empty,
+            [ResourceBudget.MaxTestThreadsEnvironmentVariable] = string.Empty,
             ["MSBUILDDISABLENODEREUSE"] = "1",
             ["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0",
         };
@@ -282,18 +275,14 @@ internal static class RepositoryValidation
         var testDirectory = Path.GetFullPath(Path.Combine(root, "test"));
         var resultsDirectory = Environment.GetEnvironmentVariable("AGENTIC_TEST_RESULTS");
         var platformArguments = TestPlatformArguments(resultsDirectory, maxTestThreads);
-        string[] arguments = reusePreparedBuild
-            ? ["test", "--project", project, "--configuration", "Release", "--no-build", .. platformArguments]
-            : ["test", "--project", project, "--configuration", "Release", $"-p:MinVerVersionOverride={version}", .. platformArguments];
+        string[] arguments = ["test", "--project", project, "--configuration", "Release", reusePreparedBuild ? "--no-build" : $"-p:MinVerVersionOverride={version}", .. platformArguments];
+
         if (reusePreparedBuild)
         {
             diagnostics.WriteLine($"Reusing prepared Release build for {project} (version {version}, --no-build).");
         }
 
-        if (maxTestThreads is { } threads)
-        {
-            diagnostics.WriteLine($"Delegating xUnit collection parallelism for {project} via --max-threads {threads} (native ProcessorCount: {Environment.ProcessorCount}).");
-        }
+        diagnostics.WriteLine($"Delegating xUnit collection parallelism for {project} via --max-threads {maxTestThreads} (native ProcessorCount: {Environment.ProcessorCount}).");
 
         try
         {

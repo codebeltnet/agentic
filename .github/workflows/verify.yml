@@ -156,6 +156,7 @@ jobs:
         --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentTest
         --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentOverrideTest
         --filter-class Agentic.Tooling.Tests.WindowsOwnedProcessTest
+        --filter-class Agentic.Tooling.Tests.ResourceGovernanceTest
         --filter-class Agentic.Tooling.Tests.HostEnvironmentIntegrityTest
         --filter-class Agentic.Tooling.Tests.AgenticCliPackageTest
 
