@@ -76,6 +76,11 @@ internal static class Program
     public static async Task<int> Main(string[] args)
     {
         if (Path.GetFileName(typeof(Agentic.Evals.EvalRunnerCli).Assembly.Location) == "eval-runner.dll") return await Agentic.Evals.EvalRunnerCli.RunAsync(args);
+        if (BackgroundThrottling.OptOutProcessTree() is { } limitation)
+        {
+            await Console.Error.WriteLineAsync($"[WARN] agentic-tooling | {limitation}").ConfigureAwait(false);
+        }
+
         using var cancellation = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) =>
         {
@@ -495,6 +500,7 @@ internal static class Program
         var options = new ValidateLocalOptions
         {
             MaxConcurrency = Integer(arguments, "--max-concurrency", ResourceBudget.DefaultConcurrency(Environment.ProcessorCount), 1, 128),
+            TestThreads = ResourceBudget.RequestedTestThreads(),
             TimeoutSeconds = Integer(arguments, "--timeout-seconds", 900, 0, 86400),
             DeadlineSeconds = Integer(arguments, "--deadline-seconds", 0, 0, 86400),
             OutputRoot = arguments.Optional("--output-root"),
@@ -519,7 +525,7 @@ internal static class Program
         {
             ItemsPath = Path.GetFullPath(arguments.Required("--items")),
             OutputDirectory = Path.GetFullPath(arguments.Required("--out")),
-            MaxConcurrency = Integer(arguments, "--max-concurrency", Environment.ProcessorCount, 1, 128),
+            MaxConcurrency = Integer(arguments, "--max-concurrency", ResourceBudget.HostWorkers, 1, 128),
             TimeoutSeconds = Integer(arguments, "--timeout-seconds", 600, 0, 86400),
             Label = arguments.Optional("--label") ?? "run-parallel",
             ProgressFile = arguments.Optional("--progress-file"),

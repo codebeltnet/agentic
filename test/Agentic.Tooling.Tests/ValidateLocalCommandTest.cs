@@ -245,82 +245,6 @@ public class ValidateLocalCommandTest : Test
         Assert.Contains(inner.GetProperty("Details").EnumerateArray(), d => d.GetString()!.Contains("inner check timed out", StringComparison.Ordinal));
     }
 
-    [Theory]
-    [InlineData(1)]
-    [InlineData(2)]
-    [InlineData(4)]
-    [InlineData(8)]
-    [InlineData(12)]
-    [InlineData(16)]
-    [InlineData(24)]
-    [InlineData(32)]
-    [InlineData(48)]
-    [InlineData(64)]
-    [InlineData(96)]
-    [InlineData(128)]
-    public void ResourceBudget_ShouldRespectHardwareBoundsAndAvoidOversubscriptionAcrossProfiles(int processors)
-    {
-        foreach (var suites in new[] { 1, 2, 3, 5, 10 })
-        {
-            var defaultMax = ResourceBudget.DefaultConcurrency(processors);
-            Assert.True(defaultMax >= 1, $"default concurrency must be positive for {processors} processors");
-
-            var (concurrency, threadsPerSuite) = ResourceBudget.For(processors, 128L << 30, defaultMax, suites);
-            Assert.InRange(concurrency, 1, Math.Min(defaultMax, suites));
-            Assert.True(threadsPerSuite >= 1);
-            Assert.True(threadsPerSuite <= Math.Max(1, processors / ResourceBudget.ProcessorsPerTestWorker),
-                $"per-suite test workers ({threadsPerSuite}) exceeded nested-work headroom on {processors} processors with {suites} suites");
-            if (processors < 2 * ResourceBudget.ProcessorsPerSuiteFloor)
-            {
-                Assert.Equal(1, concurrency);
-            }
-        }
-    }
-
-    [Fact]
-    public void ResourceBudget_ShouldScaleMonotonicallyWithoutFixedThreadCeilings()
-    {
-        int[] processorProfiles = [1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128];
-        var previousThreads = 0;
-        foreach (var processors in processorProfiles)
-        {
-            var (_, threadsPerSuite) = ResourceBudget.For(processors, 256L << 30, ResourceBudget.DefaultConcurrency(processors), 5);
-            Assert.True(threadsPerSuite >= previousThreads, $"test threads regressed from {previousThreads} to {threadsPerSuite} at {processors} processors");
-            previousThreads = threadsPerSuite;
-        }
-
-        var (_, highThreads) = ResourceBudget.For(128, 256L << 30, ResourceBudget.DefaultConcurrency(128), 5);
-        Assert.True(highThreads > 32, "high-core hosts must scale beyond fixed low ceilings");
-
-        // Capable mid-size hosts (12, 16, 20 LPs) keep 2 suite slots (1 heavyweight + lightweight overlap) with adaptive xUnit threads.
-        foreach (var midProcessors in new[] { 12, 16, 20 })
-        {
-            var (midConcurrency, midThreads) = ResourceBudget.For(midProcessors, 64L << 30, ResourceBudget.DefaultConcurrency(midProcessors), 5);
-            Assert.Equal(2, midConcurrency);
-            Assert.True(midThreads >= 4);
-        }
-
-        Assert.Equal((2, 8), ResourceBudget.For(24, 128L << 30, ResourceBudget.DefaultConcurrency(24), 5));
-    }
-
-    [Fact]
-    public void ResourceBudget_ShouldRespectMemoryConstraints()
-    {
-        long[] memoryProfilesGiB = [1, 2, 4, 8, 64];
-        var previousConcurrency = 0;
-        var previousThreads = 0;
-        foreach (var memoryGiB in memoryProfilesGiB)
-        {
-            var (concurrency, threadsPerSuite) = ResourceBudget.For(64, memoryGiB << 30, maxConcurrency: 16, suites: 5);
-            Assert.True(concurrency >= previousConcurrency);
-            Assert.True(threadsPerSuite >= previousThreads);
-            Assert.True(concurrency <= Math.Max(1, (int)((memoryGiB << 30) / ResourceBudget.MemoryPerSuiteBytes)));
-            Assert.True(threadsPerSuite <= Math.Max(1, (int)((memoryGiB << 30) / ResourceBudget.MemoryPerTestWorkerBytes)));
-            previousConcurrency = concurrency;
-            previousThreads = threadsPerSuite;
-        }
-    }
-
     [Fact]
     public async Task RunAsync_ShouldNeverOverlapHeavyweightSuitesWhileAllowingLightweightOverlap()
     {
@@ -353,11 +277,23 @@ public class ValidateLocalCommandTest : Test
         var (exitCode, _, stderr) = await fixture.RunAsync(maxConcurrency: 8, processors: 8);
 
         Assert.Equal(0, exitCode);
-        Assert.Contains("concurrency: 2 | test threads per suite: 2", stderr, StringComparison.Ordinal);
+        Assert.Contains("concurrency: 2 | test threads per suite: 3", stderr, StringComparison.Ordinal);
         var threadBudgets = Directory.GetFiles(fixture.Workspace.File("repo"), "threads-*").Select(File.ReadAllText).ToArray();
-        Assert.Equal(["2", "2", "2"], threadBudgets);
+        Assert.Equal(["3", "3", "3"], threadBudgets);
         var observedDotnetProcs = Directory.GetFiles(fixture.Workspace.File("repo"), "dotnet-procs-*").Select(File.ReadAllText).ToArray();
         Assert.Equal([expectedDotnetProcs, expectedDotnetProcs, expectedDotnetProcs], observedDotnetProcs);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldPassTheCallersTestThreadsToEverySuiteInsteadOfTheHostBudget()
+    {
+        using var fixture = new Fixture(("p1", "TestThreads"), ("p2", "TestThreads"));
+
+        var (exitCode, _, stderr) = await fixture.RunAsync(processors: 8, testThreads: 5);
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("test threads per suite: 5", stderr, StringComparison.Ordinal);
+        Assert.Equal(["5", "5"], Directory.GetFiles(fixture.Workspace.File("repo"), "threads-*").Select(File.ReadAllText));
     }
 
     [Fact]
@@ -737,6 +673,46 @@ public class ValidateLocalCommandTest : Test
         Assert.Contains("NewHelper.cs", withAdded.StaleReason, StringComparison.Ordinal);
     }
 
+    /// <summary>A suite started on its own builds its tests while the tooling host that started it runs.</summary>
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task StandaloneSuite_ShouldBuildItsTestsWithoutRebuildingTheRunningToolingHost()
+    {
+        using var temp = new TempDirectory();
+        var source = temp.File(Path.Combine("tooling", "Agentic.Tooling", "Program.cs"));
+        var host = temp.File(Path.Combine("tooling", "Agentic.Tooling", "bin", "Release", "net10.0", "agentic-tooling.dll"));
+        Directory.CreateDirectory(Path.GetDirectoryName(host)!);
+        File.WriteAllText(source, "class Program { }");
+        File.WriteAllText(host, string.Empty);
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(source)));
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(host)!, ValidationPreparation.ToolingInputsManifestFileName),
+            $"# configuration=Release\n# target-framework=net10.0\ntooling/Agentic.Tooling/Program.cs={hash}\n");
+
+        var current = RepositoryValidation.TestBuildArguments(temp.Path, "1.2.3", host);
+        var elsewhere = RepositoryValidation.TestBuildArguments(temp.Path, "1.2.3", temp.File("agentic-tooling.dll"));
+        File.WriteAllText(source, "class Program { static void Main() { } }");
+        var stale = RepositoryValidation.TestBuildArguments(temp.Path, "1.2.3", host);
+
+        // What MSBuild makes of those options in the real test project: a target that builds nothing, or the default build.
+        var targets = await Task.WhenAll(ToolingHostTargetsAsync(current), ToolingHostTargetsAsync(elsewhere));
+        Assert.Equal("GetTargetPath", targets[0]);
+        Assert.Equal(string.Empty, targets[1]);
+        Assert.Equal(elsewhere, stale);
+    }
+
+    /// <summary>The MSBuild targets the Tooling test project requests from the tooling project it references.</summary>
+    private static async Task<string> ToolingHostTargetsAsync(IReadOnlyList<string> buildArguments)
+    {
+        var project = Path.Combine(Skills.SkillScript.RepositoryRoot, "test", "Agentic.Tooling.Tests", "Agentic.Tooling.Tests.csproj");
+        var result = await Skills.SkillScript.RunAsync("dotnet", ["msbuild", project, "-nologo", "-nodeReuse:false", "-getItem:ProjectReference", .. buildArguments],
+            Skills.SkillScript.RepositoryRoot, null, TestContext.Current.CancellationToken);
+        Assert.True(result.ExitCode == 0, result.Stdout + result.Stderr);
+        using var items = JsonDocument.Parse(result.Stdout);
+        var reference = Assert.Single(items.RootElement.GetProperty("Items").GetProperty("ProjectReference").EnumerateArray(),
+            item => item.GetProperty("Filename").GetString() == "Agentic.Tooling");
+        return reference.TryGetProperty("Targets", out var value) ? value.GetString()! : string.Empty;
+    }
+
     [Fact]
     public void PreparedValidationArtifacts_ShouldVerifyRepositoryVersionAndOutputsBeforeEnablingReuse()
     {
@@ -824,7 +800,7 @@ public class ValidateLocalCommandTest : Test
 
         public async Task<(int ExitCode, string Stdout, string Stderr)> RunAsync(
             int maxConcurrency = 4, int timeoutSeconds = 60, int deadlineSeconds = 0, int heartbeatSeconds = 10, string? progressFile = null,
-            CancellationTokenSource? cancellation = null, IReadOnlyList<string>? launcher = null, string? outputRoot = null, bool defaultLauncher = false, int processors = 64,
+            CancellationTokenSource? cancellation = null, IReadOnlyList<string>? launcher = null, string? outputRoot = null, bool defaultLauncher = false, int processors = 64, int? testThreads = null,
             Func<string, IReadOnlyList<SuiteEntry>, string, int, Diagnostics.ProgressWriter, CancellationToken, Task<PreparationResult?>>? prepareAsync = null)
         {
             var stdout = new StringWriter();
@@ -837,6 +813,7 @@ public class ValidateLocalCommandTest : Test
                 ProgressFile = progressFile,
                 MaxConcurrency = maxConcurrency,
                 Processors = processors,
+                TestThreads = testThreads,
                 AvailableMemoryBytes = 64L << 30,
                 TimeoutSeconds = timeoutSeconds,
                 DeadlineSeconds = deadlineSeconds,

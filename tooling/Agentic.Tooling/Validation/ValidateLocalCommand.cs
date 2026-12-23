@@ -16,6 +16,9 @@ internal sealed class ValidateLocalOptions
 
     public long AvailableMemoryBytes { get; init; } = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
 
+    /// <summary>The caller's test threads per suite; <see langword="null"/> derives them from the host.</summary>
+    public int? TestThreads { get; init; }
+
     public int TimeoutSeconds { get; init; } = 900;
 
     public int DeadlineSeconds { get; init; }
@@ -109,7 +112,8 @@ internal static class ValidateLocalCommand
 
         var logRoot = Path.Combine(outputRoot, DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(logRoot);
-        var (activeLimit, testThreadsPerSuite) = ResourceBudget.For(options.Processors, options.AvailableMemoryBytes, options.MaxConcurrency, matrix.Count);
+        var activeLimit = ResourceBudget.Suites(options.Processors, options.AvailableMemoryBytes, options.MaxConcurrency, matrix.Count);
+        var testThreadsPerSuite = options.TestThreads ?? ResourceBudget.Workers(options.Processors, options.AvailableMemoryBytes);
         var progress = new ProgressWriter(stderr, "validate-local", options.Quiet, !options.NoHeartbeat, TimeSpan.FromSeconds(options.HeartbeatSeconds));
         var progressFile = new ProgressFile(options.ProgressFile ?? Path.Combine(outputRoot, "progress.json"), "validate-local", progress.HeartbeatInterval, progress.Warning);
         var run = new MatrixRun(matrix, repositoryRoot, logRoot, options.TimeoutSeconds, options.SuiteLauncher ?? SuiteEntry.DefaultLauncher, testThreadsPerSuite, progress, progressFile);
@@ -526,65 +530,5 @@ internal static class AtomicFile
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         File.WriteAllText(temporary, content, new UTF8Encoding(false));
         File.Move(temporary, path, overwrite: true);
-    }
-}
-
-/// <summary>
-/// Coordinates suite concurrency and per-suite xUnit collection parallelism from the host's effective processor
-/// capacity (<see cref="Environment.ProcessorCount"/>), total available memory capacity
-/// (<see cref="GCMemoryInfo.TotalAvailableMemoryBytes"/>, not instantaneous free RAM) and active suite count,
-/// without altering native .NET processor visibility.
-/// </summary>
-internal static class ResourceBudget
-{
-    /// <summary>Minimum logical-processor capacity reserved per concurrent suite, matching a 4-vCPU CI runner.</summary>
-    public const int ProcessorsPerSuiteFloor = 4;
-
-    /// <summary>
-    /// Processor capacity budgeted per concurrent suite before scaling beyond two concurrent suites, keeping the two
-    /// long xUnit hosts well-fed while reserving headroom for nested child processes.
-    /// </summary>
-    public const int DefaultProcessorsPerSuite = 3 * ProcessorsPerSuiteFloor;
-
-    /// <summary>
-    /// Effective logical-processor capacity budgeted per active xUnit test worker thread, accounting for nested child
-    /// processes (SDK, Git, PowerShell, DocFX, MSBuild) and headroom for competing workloads without fixed thread ceilings.
-    /// Because heavyweight xUnit suites run one at a time, the active test suite owns this coordinated worker budget.
-    /// </summary>
-    public const int ProcessorsPerTestWorker = 3;
-
-    /// <summary>Minimum total available memory capacity budgeted per concurrent suite host (~2.1-2.6 GiB observed peak per heavy test suite).</summary>
-    public const long MemoryPerSuiteBytes = 2L * 1024 * 1024 * 1024;
-
-    /// <summary>Minimum total available memory capacity budgeted per concurrent xUnit test worker thread (~420 MiB observed per active worker).</summary>
-    public const long MemoryPerTestWorkerBytes = 512L * 1024 * 1024;
-
-    /// <summary>
-    /// Default concurrent suite limit for a host: 1 suite on hosts below two CI floors (&lt;8 LPs), 2 suites on
-    /// capable hosts (8-35 LPs) so lightweight suites overlap with the active heavyweight suite, scaling linearly above that.
-    /// </summary>
-    public static int DefaultConcurrency(int processors)
-    {
-        var effectiveProcessors = Math.Max(1, processors);
-        var byFloor = Math.Max(1, effectiveProcessors / ProcessorsPerSuiteFloor);
-        return Math.Min(byFloor, Math.Max(2, effectiveProcessors / DefaultProcessorsPerSuite));
-    }
-
-    public static (int Concurrency, int TestThreadsPerSuite) For(int processors, long availableMemoryBytes, int maxConcurrency, int suites)
-    {
-        var effectiveProcessors = Math.Max(1, processors);
-        var effectiveMemory = Math.Max(0, availableMemoryBytes);
-        var requestedConcurrency = Math.Max(1, maxConcurrency);
-        var activeSuites = Math.Max(1, suites);
-
-        var byProcessorSuites = Math.Max(1, effectiveProcessors / ProcessorsPerSuiteFloor);
-        var byMemorySuites = Math.Max(1, (int)Math.Min(int.MaxValue, effectiveMemory / MemoryPerSuiteBytes));
-        var concurrency = Math.Max(1, Math.Min(Math.Min(requestedConcurrency, activeSuites), Math.Min(byProcessorSuites, byMemorySuites)));
-
-        var byProcessorWorkers = Math.Max(1, effectiveProcessors / ProcessorsPerTestWorker);
-        var byMemoryWorkers = Math.Max(1, (int)Math.Min(int.MaxValue, effectiveMemory / MemoryPerTestWorkerBytes));
-        var testThreadsPerSuite = Math.Max(1, Math.Min(byProcessorWorkers, byMemoryWorkers));
-
-        return (concurrency, testThreadsPerSuite);
     }
 }

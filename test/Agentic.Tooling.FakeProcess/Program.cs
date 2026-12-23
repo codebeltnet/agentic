@@ -13,6 +13,12 @@ using System.Diagnostics;
 //                      fails when FAKE_DOTNET_MODE is FailAll, FailPackageVersion with FAKE_DOTNET_FAIL_PKG and
 //                      FAKE_DOTNET_FAIL_VER, or FailCombination with FAKE_DOTNET_FAIL_COMBO)
 //   Copied to an executable named docker, it stands in for the Docker CLI instead; see FakeDocker.
+//   With FAKE_PROCESS_HOLD=<dir> it ignores its arguments and stands in for a program such as dotnet or git; see HeldProgram.
+if (Environment.GetEnvironmentVariable("FAKE_PROCESS_HOLD") is { Length: > 0 } hold)
+{
+    return HeldProgram.Run(hold, args);
+}
+
 if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "docker")
 {
     return FakeDocker.Run(args);
@@ -149,6 +155,37 @@ internal static class PidFile
         var temporary = path + ".tmp";
         File.WriteAllText(temporary, pid.ToString(System.Globalization.CultureInfo.InvariantCulture));
         File.Move(temporary, path, overwrite: true);
+    }
+}
+
+/// <summary>
+/// Lets a test inspect the program that runs this one: it writes &lt;name&gt;.pid to a directory and fails once that
+/// directory contains <c>release</c>. It leaves a server behind, as a build does, which writes server.pid and ends with the
+/// directory. Neither outlives a minute.
+/// </summary>
+internal static class HeldProgram
+{
+    public static int Run(string directory, string[] args)
+    {
+        var isServer = args is ["server"];
+        if (!isServer && !File.Exists(Path.Combine(directory, "server.pid")))
+        {
+            // Through the shell, so that the server does not inherit, and hold open, the output of this process.
+            Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "server") { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden })!.Dispose();
+        }
+
+        PidFile.Write(Path.Combine(directory, (isServer ? "server" : Path.GetFileNameWithoutExtension(Environment.ProcessPath)) + ".pid"), Environment.ProcessId);
+        for (var held = Stopwatch.StartNew(); held.Elapsed < TimeSpan.FromMinutes(1) && Directory.Exists(directory);)
+        {
+            if (!isServer && File.Exists(Path.Combine(directory, "release")))
+            {
+                break;
+            }
+
+            Thread.Sleep(50);
+        }
+
+        return 1;
     }
 }
 

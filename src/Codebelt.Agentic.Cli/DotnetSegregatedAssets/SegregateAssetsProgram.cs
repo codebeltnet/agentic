@@ -1736,6 +1736,7 @@ internal static class Commands
             if (publishDir is null && options.RunPublish)
             {
                 reporter?.Progress($"publishing {selected} (Release)");
+                BackgroundThrottling.OptOutProcessTree();
                 tempDir = Path.Combine(Path.GetTempPath(), $"segregated-verify-{Guid.NewGuid():N}");
                 Directory.CreateDirectory(tempDir);
                 var (code, output) = await RunDotnetPublishAsync(projectPath, tempDir, TimeSpan.FromSeconds(options.TimeoutSeconds), cancellationToken);
