@@ -142,7 +142,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         await File.WriteAllTextAsync(full, FullCatalog, ct);
         await File.WriteAllTextAsync(paid, PaidCatalog, ct);
         var root = temp.File("package");
-        var options = new EvalPreparationOptions { RepositoryRoot = RepoRoot, Skill = Skill, Evals = [1], OutputRoot = root, ModelCatalogPath = full, SkillCreatorPath = PlaceholderSkillCreator(temp) };
+        var options = new EvalPreparationOptions { RepositoryRoot = RepoRoot, Skill = Skill, Evals = [1], OutputRoot = root, ModelCatalogPath = full, SkillCreatorPath = PlaceholderSkillCreator(temp), HumanRequest = "Compare Codex at xhigh, OpenCode with provider-paid/Paid.Model and Sonnet at low effort" };
         var referenceModel = Text(ClaudeReference["model"]);
         var referenceEffort = Text(ClaudeReference["reasoning_effort"]);
         var (prepared, expected) = selection switch
@@ -250,8 +250,8 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         var packages = new Dictionary<string, EvalPreparationOptions>(StringComparer.Ordinal)
         {
             ["reference"] = new() { RepositoryRoot = RepoRoot, Skill = Skill, OutputRoot = temp.File("reference"), CodebeltReference = true, ModelCatalogPath = catalog, SkillCreatorPath = skillCreator },
-            ["codex"] = new() { RepositoryRoot = RepoRoot, Skill = Skill, Evals = [1], OutputRoot = temp.File("codex"), Runner = "codex", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator },
-            ["opencode"] = new() { RepositoryRoot = RepoRoot, Skill = Skill, Evals = [1], OutputRoot = temp.File("opencode"), Runner = "opencode", Model = "provider-paid/Paid.Model", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator },
+            ["codex"] = new() { RepositoryRoot = RepoRoot, Skill = Skill, Evals = [1], OutputRoot = temp.File("codex"), Runner = "codex", HumanRequest = "use Codex", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator },
+            ["opencode"] = new() { RepositoryRoot = RepoRoot, Skill = Skill, Evals = [1], OutputRoot = temp.File("opencode"), Runner = "opencode", Model = "provider-paid/Paid.Model", HumanRequest = "use OpenCode with provider-paid/Paid.Model", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator },
         };
         foreach (var (name, options) in packages)
         {
@@ -296,7 +296,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
             var clean = temp.File($"clean-{evalId}");
             var (cleanExit, _, cleanErr) = await PrepareAsync(new EvalPreparationOptions
             {
-                RepositoryRoot = RepoRoot, Version = PackageVersion, Skill = docfx, Evals = [evalId], OutputRoot = clean, Runner = "codex", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator,
+                RepositoryRoot = RepoRoot, Version = PackageVersion, Skill = docfx, Evals = [evalId], OutputRoot = clean, Runner = "codex", HumanRequest = "use Codex", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator,
             }, ct);
             Assert.True(cleanExit == 0, cleanErr);
             AssertArchitectureArms(Path.Combine(clean, "iteration-1"), [evalId], fixtureSource);
@@ -329,7 +329,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         var changed = temp.File("changed");
         var (changedExit, changedOut, changedErr) = await PrepareAsync(new EvalPreparationOptions
         {
-            RepositoryRoot = controlled, WorkingDirectory = controlled, Changed = true, BaseRef = "HEAD", OutputRoot = changed, Runner = "codex", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator,
+            RepositoryRoot = controlled, WorkingDirectory = controlled, Changed = true, BaseRef = "HEAD", OutputRoot = changed, Runner = "codex", HumanRequest = "use Codex", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator,
         }, ct);
 
         Assert.True(changedExit == 0, changedErr);
@@ -352,7 +352,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         var invalid = temp.File("invalid");
         var (invalidExit, invalidOut, invalidErr) = await PrepareAsync(new EvalPreparationOptions
         {
-            RepositoryRoot = controlled, Skill = docfx, OutputRoot = invalid, Runner = "codex", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator,
+            RepositoryRoot = controlled, Skill = docfx, OutputRoot = invalid, Runner = "codex", HumanRequest = "use Codex", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator,
         }, ct);
         Assert.NotEqual(0, invalidExit);
         Assert.Contains("Fixture 'references/scripts.md' must live under evals/files/", invalidOut + invalidErr, StringComparison.Ordinal);
@@ -368,7 +368,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         await File.WriteAllTextAsync(catalog, FullCatalog, ct);
         var (exitCode, _, stderr) = await PrepareAsync(new EvalPreparationOptions
         {
-            RepositoryRoot = RepoRoot, Version = PackageVersion, Skill = "git-visual-commits", Evals = [1], OutputRoot = temp.File("package"), Runner = "codex", ModelCatalogPath = catalog, SkillCreatorPath = PlaceholderSkillCreator(temp),
+            RepositoryRoot = RepoRoot, Version = PackageVersion, Skill = "git-visual-commits", Evals = [1], OutputRoot = temp.File("package"), Runner = "codex", HumanRequest = "use Codex", ModelCatalogPath = catalog, SkillCreatorPath = PlaceholderSkillCreator(temp),
         }, ct);
         Assert.True(exitCode == 0, stderr);
         var eval = Directory.GetDirectories(temp.File("package/iteration-1"), "eval-*").Single();
@@ -411,7 +411,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         {
             var (exitCode, _, stderr) = await PrepareAsync(new EvalPreparationOptions
             {
-                RepositoryRoot = RepoRoot, Skill = Skill, Evals = [1], OutputRoot = botRoot, Runner = "codex", ModelCatalogPath = catalog, SkillCreatorPath = PlaceholderSkillCreator(temp),
+                RepositoryRoot = RepoRoot, Skill = Skill, Evals = [1], OutputRoot = botRoot, Runner = "codex", HumanRequest = "use Codex", ModelCatalogPath = catalog, SkillCreatorPath = PlaceholderSkillCreator(temp),
             }, ct);
 
             Assert.True(exitCode == 0, stderr);
@@ -489,6 +489,8 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         await RunStepAsync("fanout", "--iteration", iteration);
         Assert.True(File.Exists(Path.Combine(iteration, "execution-freeze.json")));
         await RunStepAsync("bridge", "--iteration", iteration, "--require-complete", "--require-parallel-dispatch");
+        // The fixture runner has no model to grade with, so this package takes the human-supplied grading path.
+        Assert.Equal($"dotnet \"{cli}\" grade --iteration \"{iteration}\"", commands.Dequeue());
         await RunStepAsync("grading", "skeleton");
 
         var grading = new JsonArray();

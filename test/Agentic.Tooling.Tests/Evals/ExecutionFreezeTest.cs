@@ -130,7 +130,7 @@ public sealed class ExecutionFreezeTest(ITestOutputHelper output) : Test(output)
         try
         {
             var evidence = new JsonObject();
-            Agentic.Tooling.Evals.AutomatedEvaluation.StageGraderEvidence(package.Root, record, graderWork.FullName, evidence);
+            EvalGrader.StageGraderEvidence(package.Root, record, graderWork.FullName, evidence);
 
             var stagedEvents = Path.Combine(graderWork.FullName, "events.jsonl");
             var stagedOutput = Path.Combine(graderWork.FullName, "outputs", "docs", "output.md");

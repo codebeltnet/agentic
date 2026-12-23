@@ -659,6 +659,7 @@ public sealed class CodexRunnerConformanceTest(RunnerToolsFixture tools, ITestOu
                 ["timeout_seconds"] = 30,
                 ["concurrency"] = 1,
             });
+            TestRun.AuthorizeProfile(Profile);
             if (auth == Auth.Subscription)
             {
                 File.WriteAllText(Path.Combine(SubscriptionHome, "auth.json"), """{"canary":"not-logged"}""", Utf8);

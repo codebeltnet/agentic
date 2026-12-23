@@ -826,6 +826,65 @@ internal static partial class RunnerContracts
         }
     }
 
+    public static JsonObject BuildRunManifest(
+        string skillName,
+        string candidateSkillName,
+        int iterationNumber,
+        int evalId,
+        string evalName,
+        string configuration,
+        List<string> repoFiles,
+        string fixtureHash,
+        string? skillHash,
+        bool gitWorkspace,
+        string skillExposure,
+        string interactionFile,
+        string interactionHash,
+        string candidateRoot,
+        JsonObject? prerequisites)
+    {
+        var isWithSkill = configuration == "with_skill";
+        var effectiveCandidate = string.IsNullOrWhiteSpace(candidateSkillName) ? skillName : candidateSkillName;
+        var manifest = new JsonObject
+        {
+            ["schema"] = EvalSchemas.Run,
+            ["evalId"] = evalId,
+            ["evalName"] = evalName,
+            ["candidateSkillName"] = effectiveCandidate,
+            ["skillName"] = isWithSkill ? effectiveCandidate : null,
+            ["iteration"] = iterationNumber,
+            ["mode"] = configuration,
+            ["promptFile"] = "prompt.md",
+            ["workingDirectory"] = "repo",
+            ["homeDirectory"] = "home",
+            ["skillDirectory"] = isWithSkill ? candidateRoot : null,
+            ["freshContextRequired"] = true,
+            ["filesystemIsolationRequired"] = true,
+            ["isolatedHomeRequired"] = true,
+            ["gitWorkspace"] = gitWorkspace,
+            ["inputFiles"] = new JsonArray(repoFiles.Select(file => (JsonNode?)file).ToArray()),
+            ["fixtureHash"] = fixtureHash,
+            ["skillHash"] = isWithSkill ? skillHash : null,
+            ["skillExposure"] = isWithSkill ? skillExposure : "none",
+            ["contract"] = new JsonObject
+            {
+                ["sandboxRoot"] = ".",
+                ["workingDirectory"] = "repo",
+                ["homeDirectory"] = "home",
+                ["mustNotReadOutsideSandbox"] = true,
+                ["mustNotExposeGlobalSkillsOrConfig"] = true,
+            },
+        };
+        if (prerequisites is not null) manifest["prerequisites"] = prerequisites.DeepClone();
+        if (!string.IsNullOrWhiteSpace(interactionFile))
+        {
+            manifest["interactionFile"] = interactionFile;
+            manifest["interactionHash"] = interactionHash;
+        }
+
+        return manifest;
+    }
+
     public static ResolvedExecutionProfile ResolveExecutionProfile(string profilePath)
     {
         var resolvedPath = Path.GetFullPath(profilePath);

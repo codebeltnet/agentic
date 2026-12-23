@@ -50,6 +50,18 @@ Eval workspaces, temporary Git repositories, test branches, throwaway commits an
 
 After focused deterministic validation of a new skill or a substantive behavior change, automatically invoke [skill-evaluations](skills/skill-evaluations/SKILL.md), and route direct evaluation requests there. The implementing agent owns completion and reports the outcome, using the same distributed CLI as consumers. CI, hooks, deterministic validators, tests and package preparation stay model-free; regression tests use fixture runners. A fresh evaluator given an authorized package follows its `RUN-THIS.prompt.md`; the delegated authorization covers the workers and finalization.
 
+### Evaluation model selection
+
+The repository reference profile (`src/Codebelt.Agentic.Cli/Evals/Resources/eval-runners/claude/reference.json`) is a financial and operational boundary. Only the human may choose another evaluation runner, model or reasoning effort, for any provider.
+
+- Always use the reference unless the human explicitly requests an alternative for that batch. A request covers later batches only when the human says so.
+- Never upgrade, downgrade, substitute or inherit the host agent's model, whatever the complexity, quality, availability, rate limits, timeouts, failures or earlier results.
+- Authorization to evaluate, `yolo`, `auto`, the automatic evaluation above and delegated or lifecycle grants never include model selection.
+- `--human-request` carries the one whole sentence in which the human directly instructs the alternative, and nothing else. A question, condition, prohibition or passing mention is not a request. Never write, trim or paraphrase it yourself.
+- If the reference cannot complete an evaluation, report the concrete blocker and stop.
+
+This binds workers, graders, comparisons, retries, reruns, portable packages and delegates, and any other tool that evaluates a skill, including the scripts of `skill-creator`.
+
 ## Validation gates
 
 - Every repo-managed skill keeps `skills/<name>/evals/evals.json`. See [Validation and evals](CODING_STANDARDS.md#validation-and-evals).
