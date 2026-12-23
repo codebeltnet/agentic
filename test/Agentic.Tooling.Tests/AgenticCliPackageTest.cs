@@ -509,15 +509,16 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
 
             var configuration = new DirectoryInfo(Path.GetDirectoryName(AgenticCli.Assembly)!).Parent!.Name;
             var project = Path.Combine(SkillScript.RepositoryRoot, Packaging.AgenticCliVersion.Project);
-            // MinVer owns the package version, so each version is packed through its override.
+            // MinVer owns the package version, so each version is packed through its override. This fixture is the only
+            // packer of the shared build, and --no-build never rewrites the assemblies that other tests run.
             var packs = string.IsNullOrEmpty(release) ? new[] { Version, PrereleaseVersion } : [PrereleaseVersion];
             foreach (var packVersion in packs)
             {
                 var log = new StringBuilder();
-                var pack = await RepositoryCliPack.RunAsync(() => ChildProcess.RunAsync(
+                var pack = await ChildProcess.RunAsync(
                     new ChildProcessRequest("dotnet", ["pack", project, "-c", configuration, "--no-build", "-o", Feed, "--nologo", $"-p:MinVerVersionOverride={packVersion}"],
                         Feed, new Dictionary<string, string> { ["MSBUILDDISABLENODEREUSE"] = "1", ["DOTNET_NOLOGO"] = "1" }, TimeSpan.FromMinutes(2)),
-                    (line, _) => { lock (log) { log.AppendLine(line); } }, onStarted: null, CancellationToken.None), CancellationToken.None);
+                    (line, _) => { lock (log) { log.AppendLine(line); } }, onStarted: null, CancellationToken.None);
                 if (pack.ExitCode != 0) throw new InvalidOperationException($"dotnet pack failed:\n{log}");
             }
         }
