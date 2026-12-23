@@ -176,9 +176,9 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
             .ToList();
         Assert.NotEmpty(documented);
 
-        // The bare command lists what the package dispatches; it also makes the one cold acquisition before the rest run.
-        var usage = await consumer.RunAsync([PackageId, "--yes", "--"]);
-        Assert.Equal(0, usage.ExitCode);
+        // An unknown command lists the capabilities; it also makes the one cold acquisition before the rest run.
+        var usage = await consumer.RunAsync([PackageId, "--yes", "--", "no-such-capability"]);
+        Assert.Equal(2, usage.ExitCode);
         var dispatched = usage.Stderr.Split('\n').Single(line => line.TrimStart().StartsWith("capabilities: ", StringComparison.Ordinal))
             .Trim()["capabilities: ".Length..].Split(", ");
 
@@ -194,7 +194,7 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
             }
         });
 
-        Assert.All(runs, run => Assert.True(run.Result.ExitCode == 0 && !run.Result.Stderr.Contains("usage: agentic <capability>", StringComparison.Ordinal),
+        Assert.All(runs, run => Assert.True(run.Result.ExitCode == 0 && !run.Result.Stderr.Contains("capabilities: ", StringComparison.Ordinal),
             $"{run.Invocation} --help: exit {run.Result.ExitCode}\n{run.Result.Stderr}"));
         Assert.Equal(dispatched.Order(StringComparer.Ordinal), documented.Select(invocation => invocation[(invocation.LastIndexOf(' ') + 1)..]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
     }
