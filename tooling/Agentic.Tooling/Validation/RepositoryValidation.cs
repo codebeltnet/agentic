@@ -267,6 +267,11 @@ internal static class RepositoryValidation
             : [versionOverride];
     }
 
+    // Keep the target framework parent for artifact discovery. A previous run's files must
+    // neither satisfy the current run's coverage requirement nor invalidate its reports.
+    internal static string? TestRunDirectory(string? resultsRoot, string project) =>
+        string.IsNullOrWhiteSpace(resultsRoot) ? null : Path.Combine(resultsRoot, $"{project}-{Guid.NewGuid():N}");
+
     private static async Task RunTestsAsync(string root, string project, string? explicitVersion, TextWriter diagnostics, TimeSpan timeout, CancellationToken cancellationToken)
     {
         // Validation builds the tool at the authoritative intended version, as a pack before its tag does, so tests
@@ -290,7 +295,7 @@ internal static class RepositoryValidation
         }
 
         var testDirectory = Path.GetFullPath(Path.Combine(root, "test"));
-        var resultsDirectory = Environment.GetEnvironmentVariable("AGENTIC_TEST_RESULTS");
+        var resultsDirectory = TestRunDirectory(Environment.GetEnvironmentVariable("AGENTIC_TEST_RESULTS"), project);
         var platformArguments = TestPlatformArguments(resultsDirectory, maxTestThreads);
         string[] arguments = ["test", "--project", project, "--configuration", "Release", .. reusePreparedBuild ? ["--no-build"] : TestBuildArguments(root, version), .. platformArguments];
 

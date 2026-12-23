@@ -340,6 +340,24 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
     }
 
     [Fact]
+    public void OpenCoverReports_ShouldOnlyCountReportsFromTheCurrentRun()
+    {
+        using var temp = new TempDirectory();
+        const string project = "Agentic.Tooling.Tests";
+        var previous = Directory.CreateDirectory(RepositoryValidation.TestRunDirectory(temp.Path, project)!);
+        var report = Path.Combine(previous.FullName, "coverage.opencover.xml");
+        File.WriteAllText(report, OpenCoverReport);
+
+        var current = Directory.CreateDirectory(RepositoryValidation.TestRunDirectory(temp.Path, project)!);
+        Assert.Equal(temp.Path, current.Parent!.FullName);
+        Assert.Throws<InvalidDataException>(() => RepositoryValidation.RequireOpenCoverReports(current.FullName));
+
+        File.WriteAllText(report, "<CoverageSession><Modules /></CoverageSession>");
+        File.WriteAllText(Path.Combine(current.FullName, "coverage.opencover.xml"), OpenCoverReport);
+        RepositoryValidation.RequireOpenCoverReports(current.FullName);
+    }
+
+    [Fact]
     public void OpenCoverReports_ShouldBeAcceptedBesideTestExecutionReports()
     {
         using var temp = new TempDirectory();
