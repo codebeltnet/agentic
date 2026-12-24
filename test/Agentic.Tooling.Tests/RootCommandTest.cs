@@ -42,7 +42,7 @@ public sealed class RootCommandTest(ITestOutputHelper output) : Test(output)
     [Fact]
     public void Help_ShouldListEveryCommandWithItsSummary()
     {
-        var help = RootCommand.Help("1.2.3");
+        var help = RootCommand.Help("1.2.3", "dnx tool --");
 
         Assert.All(CommandCatalog.All, command =>
         {
@@ -52,6 +52,8 @@ public sealed class RootCommandTest(ITestOutputHelper output) : Test(output)
         });
         Assert.Equal(CommandCatalog.All.Count, CommandCatalog.All.Select(command => command.Name).Distinct(StringComparer.Ordinal).Count());
         Assert.Contains("1.2.3", help, StringComparison.Ordinal);
+        Assert.Contains("dnx tool -- update --check", help, StringComparison.Ordinal);
+        Assert.Contains("dnx tool -- doctor", help, StringComparison.Ordinal);
         Assert.All(help.Split('\n'), line => Assert.True(line.TrimEnd('\r').Length <= 120, line));
     }
 

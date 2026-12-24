@@ -10,8 +10,8 @@ using Codebelt.Agentic.Cli.DotnetNugetUpdate;
 
 namespace Codebelt.Agentic.Cli.Installation;
 
-/// <summary>What <c>doctor</c> established about the environment. A <see langword="null"/> lookup was not requested.</summary>
-internal sealed record DoctorFacts(ToolInstallation Installation, ManifestPin? Pin, IReadOnlyList<InstalledSdk> Sdks, string? SelectedSdk, PackageLookup? Lookup);
+/// <summary>What <c>doctor</c> established about the environment. A <see langword="null"/> lookup was not requested; <see langword="null"/> cached versions could not be listed.</summary>
+internal sealed record DoctorFacts(ToolInstallation Installation, IReadOnlyList<string>? CachedVersions, ManifestPin? Pin, IReadOnlyList<InstalledSdk> Sdks, string? SelectedSdk, PackageLookup? Lookup);
 
 /// <summary>One finding: <c>ok</c>, <c>warning</c> (works, but worth knowing) or <c>problem</c>, with the action that resolves it.</summary>
 internal sealed record DoctorCheck(string Name, string Status, string Detail, string? Action = null);
@@ -60,7 +60,7 @@ internal static class DoctorCommand
         var selected = DotnetHost.SelectedSdkAsync(CancellationToken.None);
         var sdks = await DotnetHost.ListSdksAsync(CancellationToken.None);
         var lookup = offline ? null : await DotnetHost.FindPackageAsync(sdks, timeout, CancellationToken.None);
-        var facts = new DoctorFacts(ToolInstallation.Current, ManifestPin.Find(Environment.CurrentDirectory), sdks, await selected, lookup);
+        var facts = new DoctorFacts(ToolInstallation.Current, ToolInstallation.Current.ReadCachedVersions(), ManifestPin.Find(Environment.CurrentDirectory), sdks, await selected, lookup);
         var checks = Check(facts);
         var healthy = checks.All(check => check.Status != "problem");
         await Console.Out.WriteLineAsync(options.Has("json") ? ToJson(facts, checks) : ToText(facts, checks));
@@ -71,7 +71,7 @@ internal static class DoctorCommand
 
     internal static IReadOnlyList<DoctorCheck> Check(DoctorFacts facts)
     {
-        var (installation, pin, sdks, selected, lookup) = facts;
+        var (installation, cached, pin, sdks, selected, lookup) = facts;
         var checks = new List<DoctorCheck> { new("version", "ok", $"{installation.Version}, from the {installation.Description}") };
 
         if (sdks.Count == 0 || sdks[^1].Major < DotnetHost.MinimumDnxMajor)
@@ -90,9 +90,13 @@ internal static class DoctorCommand
         }
 
         checks.Add(PinCheck(pin, lookup?.LatestStable));
-        if (installation.CachedVersions.Count > 0)
+        if (cached is null)
         {
-            checks.Add(new("cache", "ok", $"dnx has downloaded {string.Join(", ", installation.CachedVersions)}"));
+            checks.Add(new("cache", "warning", "The versions dnx has downloaded are unknown, because the NuGet package cache cannot be listed."));
+        }
+        else if (cached.Count > 0)
+        {
+            checks.Add(new("cache", "ok", $"dnx has downloaded {string.Join(", ", cached)}"));
         }
 
         if (lookup is null) return checks;
@@ -106,8 +110,11 @@ internal static class DoctorCommand
         checks.Add(unreadable.Count > 0
             ? new("sources", "warning", $"Unreachable or in need of authentication: {string.Join(", ", unreadable)}", "Check the sources with 'dotnet nuget list source'")
             : new("sources", "ok", $"Read {string.Join(", ", lookup.Sources.Select(source => source.Name))}"));
+        if (lookup.IsSourceMapped) checks.Add(new("mapping", "warning", $"{UpdateCommand.SourceMappingLimit} Found: {lookup.Offers()}.", "Check packageSourceMapping in the NuGet configuration"));
+        var availability = lookup.IsSourceMapped ? "may be available" : "is available";
+        var remedy = UpdateCommand.Remedy(installation, pin) is [.., var command] ? command.Trim() : null;
         checks.Add(NuGetVersion.Compare(lookup.LatestStable, installation.Version) > 0
-            ? new("update", "warning", $"{lookup.LatestStable} is available", UpdateCommand.Remedy(installation, pin)[^1].Trim())
+            ? new("update", "warning", $"{lookup.LatestStable} {availability}", remedy)
             : new("update", "ok", $"No newer stable version than {installation.Version}"));
         return checks;
     }
@@ -115,8 +122,8 @@ internal static class DoctorCommand
     private static DoctorCheck PinCheck(ManifestPin? pin, string? latest)
     {
         if (pin is null) return new("pin", "ok", "No tool manifest pins a version here");
-        var behind = latest is not null && NuGetVersion.IsLiteral(pin.Version) && NuGetVersion.Compare(latest, pin.Version) > 0;
-        return behind
+        if (pin.Version is null) return new("pin", "problem", UpdateCommand.RejectedManifest(pin), "Correct the file; 'dotnet tool list' names the error");
+        return pin.IsBehind(latest)
             ? new("pin", "warning", $"{pin.ManifestPath} pins {pin.Version}; {latest} is available. dnx runs the pinned version here.", $"dotnet tool update {ToolInstallation.PackageId}")
             : new("pin", "ok", $"{pin.ManifestPath} pins {pin.Version}, which dnx runs here");
     }
@@ -142,7 +149,7 @@ internal static class DoctorCommand
         sdks = facts.Sdks.Select(sdk => sdk.Version),
         selectedSdk = facts.SelectedSdk,
         pin = facts.Pin is { } pin ? new { manifest = pin.ManifestPath, version = pin.Version } : null,
-        cachedVersions = facts.Installation.CachedVersions,
+        cachedVersions = facts.CachedVersions,
         latestStable = facts.Lookup?.LatestStable,
         sources = facts.Lookup?.Sources.Select(source => new { name = source.Name, readable = source.Readable, latestStable = source.LatestStable }),
         capabilities = CommandCatalog.All.Where(command => command.IsCapability).Select(command => command.Name).Order(StringComparer.Ordinal),

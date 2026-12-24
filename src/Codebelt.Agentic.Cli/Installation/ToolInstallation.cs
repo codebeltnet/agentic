@@ -16,8 +16,11 @@ internal enum ToolOrigin
     Unpackaged,
 }
 
-/// <summary>The running copy: its version, its origin and the versions that lie beside it in the NuGet package cache.</summary>
-internal sealed record ToolInstallation(string Version, ToolOrigin Origin, string? ToolDirectory, IReadOnlyList<string> CachedVersions)
+/// <summary>
+/// The running copy: its version, its origin, the directory of an installed tool, and for a copy in the NuGet package cache
+/// the directory that holds each downloaded version.
+/// </summary>
+internal sealed record ToolInstallation(string Version, ToolOrigin Origin, string? ToolDirectory = null, string? PackageDirectory = null)
 {
     public const string PackageId = "Codebelt.Agentic.Cli";
     public const string DnxInvocation = $"dnx {PackageId} --yes --";
@@ -30,8 +33,33 @@ internal sealed record ToolInstallation(string Version, ToolOrigin Origin, strin
     /// <summary>A build that a contributor's install sync packed from a checkout; it stamps <c>+local.&lt;fingerprint&gt;</c>.</summary>
     public bool IsContributorBuild => Version.Contains("+local.", StringComparison.Ordinal);
 
-    /// <summary>The prefix that runs this copy's commands again from the same shell.</summary>
-    public string Invocation => Origin == ToolOrigin.PackageCache ? DnxInvocation : "agentic";
+    /// <summary>
+    /// The prefix that runs this copy's commands again from the same shell. A <c>--tool-path</c> directory need not be on
+    /// PATH, so it is named; quotes only where a space needs them, because PowerShell does not run a quoted path as is.
+    /// </summary>
+    public string Invocation => Origin switch
+    {
+        ToolOrigin.PackageCache => DnxInvocation,
+        ToolOrigin.ToolPath when Path.Combine(ToolDirectory!, "agentic") is var path => path.Contains(' ', StringComparison.Ordinal) ? $"\"{path}\"" : path,
+        _ => "agentic",
+    };
+
+    /// <summary>
+    /// The versions in the NuGet package cache, or <see langword="null"/> when it cannot be listed. Read on demand, so that
+    /// reporting the running version never depends on it.
+    /// </summary>
+    public IReadOnlyList<string>? ReadCachedVersions()
+    {
+        if (PackageDirectory is null) return [];
+        try
+        {
+            return NuGetVersion.Sort(Directory.EnumerateDirectories(PackageDirectory).Select(path => Path.GetFileName(path)));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 
     public string Description => Origin switch
     {
@@ -52,51 +80,83 @@ internal sealed record ToolInstallation(string Version, ToolOrigin Origin, strin
                 if (store is not { Name: ".store", Parent: { } tools }) continue;
                 var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
                 var isGlobal = tools.FullName.Equals(Path.GetFullPath(globalToolDirectory), comparison);
-                return new(version, isGlobal ? ToolOrigin.GlobalTool : ToolOrigin.ToolPath, tools.FullName, []);
+                return new(version, isGlobal ? ToolOrigin.GlobalTool : ToolOrigin.ToolPath, tools.FullName);
             }
 
-            return new(version, ToolOrigin.PackageCache, null, NuGetVersion.Sort(parent.Exists ? parent.EnumerateDirectories().Select(entry => entry.Name) : []));
+            return new(version, ToolOrigin.PackageCache, PackageDirectory: parent.FullName);
         }
 
-        return new(version, ToolOrigin.Unpackaged, null, []);
+        return new(version, ToolOrigin.Unpackaged);
     }
 }
 
-/// <summary>A version that a tool manifest pins. Versionless <c>dnx</c> and <c>dotnet tool run</c> both honor it.</summary>
-internal sealed record ManifestPin(string ManifestPath, string Version)
+/// <summary>
+/// A version that a tool manifest pins. Versionless <c>dnx</c> and <c>dotnet tool run</c> both honor it. Without a
+/// <paramref name="Version"/> the manifest is one the SDK rejects, so both fail instead of looking further.
+/// </summary>
+internal sealed record ManifestPin(string ManifestPath, string? Version)
 {
+    public bool IsBehind(string? latest) => latest is not null && Version is not null && NuGetVersion.Compare(latest, Version) > 0;
+
     /// <summary>
     /// The pin that applies in <paramref name="directory"/>: the nearest manifest upward that lists the package, up to and
-    /// including the first one marked <c>isRoot</c>, as the SDK searches. An unreadable manifest is skipped.
+    /// including the first one marked <c>isRoot</c>, as the SDK searches. A manifest the SDK rejects ends the search.
     /// </summary>
     public static ManifestPin? Find(string directory)
     {
-        for (var current = new DirectoryInfo(Path.GetFullPath(directory)); current is not null; current = current.Parent)
+        var allowInRoot = AllowsManifestInRoot(Environment.GetEnvironmentVariable("DOTNET_TOOLS_ALLOW_MANIFEST_IN_ROOT"), OperatingSystem.IsWindows());
+        foreach (var path in Candidates(directory, allowInRoot).Where(File.Exists))
         {
-            foreach (var path in new[] { Path.Combine(current.FullName, ".config", "dotnet-tools.json"), Path.Combine(current.FullName, "dotnet-tools.json") })
+            try
             {
-                if (!File.Exists(path)) continue;
-                try
-                {
-                    using var manifest = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-                    var root = manifest.RootElement;
-                    if (root.TryGetProperty("tools", out var tools) && tools.ValueKind == JsonValueKind.Object)
-                    {
-                        foreach (var tool in tools.EnumerateObject().Where(tool => tool.Name.Equals(ToolInstallation.PackageId, StringComparison.OrdinalIgnoreCase)))
-                        {
-                            if (tool.Value.TryGetProperty("version", out var version) && version.GetString() is { } pinned) return new(path, pinned);
-                        }
-                    }
-
-                    if (root.TryGetProperty("isRoot", out var isRoot) && isRoot.ValueKind == JsonValueKind.True) return null;
-                }
-                catch (Exception exception) when (exception is JsonException or InvalidOperationException or IOException or UnauthorizedAccessException)
-                {
-                    // dnx reports an invalid manifest itself, so there is no pin to describe here.
-                }
+                var (version, isRoot) = Read(path);
+                if (version is not null) return new(path, version);
+                if (isRoot) return null;
+            }
+            catch (Exception exception) when (exception is JsonException or FormatException or InvalidOperationException or IOException or UnauthorizedAccessException)
+            {
+                return new(path, null);
             }
         }
 
         return null;
+    }
+
+    /// <summary>The manifest paths the SDK tries, nearest first.</summary>
+    internal static IEnumerable<string> Candidates(string directory, bool allowInRoot)
+    {
+        for (var current = new DirectoryInfo(Path.GetFullPath(directory)); current is not null && (current.Parent is not null || allowInRoot); current = current.Parent)
+        {
+            yield return Path.Combine(current.FullName, ".config", "dotnet-tools.json");
+            yield return Path.Combine(current.FullName, "dotnet-tools.json");
+        }
+    }
+
+    /// <summary>Any user can write to a Windows drive root, so the SDK ignores a manifest there unless the variable allows it.</summary>
+    internal static bool AllowsManifestInRoot(string? variable, bool isWindows) => string.IsNullOrWhiteSpace(variable)
+        ? !isWindows
+        : variable == "1" || variable.Equals("true", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Reads what the pin needs and throws for a manifest that the SDK rejects as a whole.</summary>
+    private static (string? Version, bool IsRoot) Read(string path)
+    {
+        using var manifest = JsonDocument.Parse(File.ReadAllText(path));
+        var root = manifest.RootElement;
+        string? pinned = null;
+        if (root.TryGetProperty("tools", out var tools))
+        {
+            foreach (var tool in tools.EnumerateObject())
+            {
+                var version = tool.Value.TryGetProperty("version", out var value) ? value.GetString() : null;
+                if (version is null || !NuGetVersion.IsLiteral(version) || !tool.Value.TryGetProperty("commands", out var commands) || commands.GetArrayLength() == 0)
+                {
+                    throw new FormatException($"The entry '{tool.Name}' needs a version and a command.");
+                }
+
+                if (tool.Name.Equals(ToolInstallation.PackageId, StringComparison.OrdinalIgnoreCase)) pinned = version;
+            }
+        }
+
+        return root.TryGetProperty("isRoot", out var isRoot) ? (pinned, isRoot.GetBoolean()) : throw new FormatException("isRoot is missing.");
     }
 }

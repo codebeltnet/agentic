@@ -29,8 +29,50 @@ public sealed class ToolInstallationTest(ITestOutputHelper output) : Test(output
         var installation = ToolInstallation.Locate(directory + Path.DirectorySeparatorChar, "1.0.0", temp.File("home/.dotnet/tools"));
 
         Assert.Equal(expected, installation.Origin);
-        Assert.Equal(installation.Origin == ToolOrigin.PackageCache ? ["0.9.0", "1.0.0"] : [], installation.CachedVersions);
+        Assert.Equal(installation.Origin == ToolOrigin.PackageCache ? ["0.9.0", "1.0.0"] : [], installation.ReadCachedVersions());
         Assert.Equal(installation.Origin == ToolOrigin.PackageCache, installation.Invocation.StartsWith("dnx ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ReadCachedVersions_ShouldLeaveTheRunningVersionKnownWhenTheCacheCannotBeListed()
+    {
+        // A file in place of the directory fails to list on every platform, as a cache without list permission does.
+        using var temp = new TempDirectory();
+        var installation = ToolInstallation.Locate(Path.Combine(temp.Path, Package), "1.0.0", temp.File("tools"));
+        File.WriteAllText(temp.File("codebelt.agentic.cli"), string.Empty);
+
+        var facts = Facts(installation) with { CachedVersions = installation.ReadCachedVersions() };
+
+        Assert.Equal("1.0.0", installation.Version);
+        Assert.Null(facts.CachedVersions);
+        Assert.Equal("warning", DoctorCommand.Check(facts).Single(check => check.Name == "cache").Status);
+    }
+
+    [Theory]
+    [InlineData("tools", false)]
+    [InlineData("my tools", true)]
+    public void Invocation_ShouldNameTheExecutableOfAToolPathInstallation(string directory, bool quoted)
+    {
+        var invocation = new ToolInstallation("1.0.0", ToolOrigin.ToolPath, directory).Invocation;
+
+        Assert.Equal(Path.Combine(directory, "agentic"), invocation.Trim('"'));
+        Assert.Equal(quoted, invocation.StartsWith('"'));
+    }
+
+    [Theory]
+    [InlineData(null, true, false)]
+    [InlineData(null, false, true)]
+    [InlineData("1", true, true)]
+    [InlineData("TRUE", true, true)]
+    [InlineData("0", false, false)]
+    public void Candidates_ShouldIncludeTheFilesystemRootOnlyWhereTheSdkDoes(string? variable, bool isWindows, bool expected)
+    {
+        var root = Path.GetPathRoot(Path.GetTempPath())!;
+
+        var candidates = ManifestPin.Candidates(Path.Combine(root, "repo"), ManifestPin.AllowsManifestInRoot(variable, isWindows)).ToArray();
+
+        Assert.Equal(Path.Combine(root, "repo", ".config", "dotnet-tools.json"), candidates[0]);
+        Assert.Equal(expected, candidates.Contains(Path.Combine(root, "dotnet-tools.json")));
     }
 
     [Fact]
@@ -44,20 +86,25 @@ public sealed class ToolInstallationTest(ITestOutputHelper output) : Test(output
             File.WriteAllText(Path.Combine(temp.Path, directory, ".config", "dotnet-tools.json"), content);
         }
 
-        Manifest(".", """{ "isRoot": true, "tools": { "Codebelt.Agentic.CLI": { "version": "0.1.0" } } }""");
+        Manifest(".", """{ "isRoot": true, "tools": { "Codebelt.Agentic.CLI": { "version": "0.1.0", "commands": ["agentic"] } } }""");
         Assert.Equal("0.1.0", ManifestPin.Find(inner)!.Version);
 
-        Manifest("repo/src", """{ "isRoot": false, "tools": { "other": { "version": "9.0.0" } } }""");
+        Manifest("repo/src", """{ "isRoot": false, "tools": { "other": { "version": "9.0.0", "commands": ["other"] } } }""");
         Assert.Equal("0.1.0", ManifestPin.Find(inner)!.Version);
 
-        Manifest("repo", """{ "isRoot": true, "tools": { "codebelt.agentic.cli": { "version": "0.2.0" } } }""");
+        Manifest("repo", """{ "isRoot": true, "tools": { "codebelt.agentic.cli": { "version": "0.2.0", "commands": ["agentic"] } } }""");
         Assert.Equal("0.2.0", ManifestPin.Find(inner)!.Version);
 
         Manifest("repo", """{ "isRoot": true, "tools": {} }""");
         Assert.Null(ManifestPin.Find(inner));
 
-        Manifest("repo", "{ not json");
-        Assert.Equal("0.1.0", ManifestPin.Find(inner)!.Version);
+        // The SDK stops at a manifest it rejects, so the parent pin does not apply.
+        foreach (var rejected in new[] { "{ not json", """{ "tools": {} }""", """{ "isRoot": false, "tools": { "codebelt.agentic.cli": { "commands": ["agentic"] } } }""" })
+        {
+            Manifest("repo", rejected);
+            var pin = ManifestPin.Find(inner)!;
+            Assert.Equal((Path.GetFullPath(temp.File("repo/.config/dotnet-tools.json")), null), (pin.ManifestPath, pin.Version));
+        }
     }
 
     [Fact]
@@ -72,7 +119,7 @@ public sealed class ToolInstallationTest(ITestOutputHelper output) : Test(output
         Assert.Equal("0.10.0", lookup.LatestStable);
         Assert.Equal(["corp"], lookup.UnreadableSources());
         var report = string.Join('\n', UpdateCommand.Report(Installed(ToolOrigin.PackageCache), null, lookup));
-        var facts = new DoctorFacts(Installed(ToolOrigin.PackageCache), null, Sdks, "11.0.101", lookup);
+        var facts = Facts(Installed(ToolOrigin.PackageCache), lookup: lookup);
         Assert.DoesNotContain("corp.example", report + DoctorCommand.ToJson(facts, DoctorCommand.Check(facts)), StringComparison.Ordinal);
     }
 
@@ -100,6 +147,31 @@ public sealed class ToolInstallationTest(ITestOutputHelper output) : Test(output
         Assert.Equal(command, report[^1].Trim());
     }
 
+    [Fact]
+    public void Report_ShouldMoveAnOutdatedPinWithoutUpdatingACurrentGlobalTool()
+    {
+        var installation = Installed(ToolOrigin.GlobalTool) with { Version = "1.1.0" };
+
+        var report = UpdateCommand.Report(installation, new ManifestPin("dotnet-tools.json", "1.0.0"), Offers("1.1.0"));
+
+        Assert.Equal("dotnet tool update Codebelt.Agentic.Cli", report[^1].Trim());
+        Assert.DoesNotContain(report, line => line.Contains("--global", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Report_ShouldNotPromiseAVersionThatSourceMappingMayWithhold()
+    {
+        var lookup = new PackageLookup([new("corp", true, "1.0.0"), new("nuget.org", true, "2.0.0")]) { IsSourceMapped = true };
+        var installation = Installed(ToolOrigin.PackageCache);
+
+        var report = UpdateCommand.Report(installation, null, lookup);
+        var checks = DoctorCommand.Check(Facts(installation, lookup: lookup));
+
+        Assert.Contains(report, line => line.Contains("1.0.0 on corp, 2.0.0 on nuget.org", StringComparison.Ordinal));
+        Assert.DoesNotContain(report, line => line.Contains("is available", StringComparison.Ordinal));
+        Assert.Equal("warning", checks.Single(check => check.Name == "mapping").Status);
+    }
+
     [Theory]
     [InlineData("1.0.0", "1.0.0")]
     [InlineData("1.0.0+local.abc", "1.0.0")]
@@ -113,10 +185,10 @@ public sealed class ToolInstallationTest(ITestOutputHelper output) : Test(output
     }
 
     [Fact]
-    public void Check_ShouldCallOnlyAMissingSdkAProblem()
+    public void Check_ShouldCallOnlyWhatStopsDnxAProblem()
     {
         string Status(string name, IReadOnlyList<InstalledSdk> sdks, string? selected, ManifestPin? pin = null, PackageLookup? lookup = null) =>
-            DoctorCommand.Check(new(Installed(ToolOrigin.PackageCache), pin, sdks, selected, lookup)).Single(check => check.Name == name).Status;
+            DoctorCommand.Check(new(Installed(ToolOrigin.PackageCache), [], pin, sdks, selected, lookup)).Single(check => check.Name == name).Status;
 
         Assert.Equal("problem", Status("sdk", [], null));
         Assert.Equal("problem", Status("sdk", [new("9.0.300", "9")], "9.0.300"));
@@ -125,6 +197,7 @@ public sealed class ToolInstallationTest(ITestOutputHelper output) : Test(output
         Assert.Equal("ok", Status("sdk", Sdks, "11.0.101"));
         Assert.Equal("warning", Status("pin", Sdks, "11.0.101", new("m", "0.9.0"), Offers("1.0.0")));
         Assert.Equal("ok", Status("pin", Sdks, "11.0.101", new("m", "1.0.0"), Offers("1.0.0")));
+        Assert.Equal("problem", Status("pin", Sdks, "11.0.101", new("m", null)));
         Assert.Equal("warning", Status("update", Sdks, "11.0.101", lookup: Offers("1.1.0")));
         Assert.Equal("warning", Status("sources", Sdks, "11.0.101", lookup: new PackageLookup([], "offline")));
     }
@@ -132,7 +205,7 @@ public sealed class ToolInstallationTest(ITestOutputHelper output) : Test(output
     [Fact]
     public void ToJson_ShouldKeepItsDocumentedShape()
     {
-        var facts = new DoctorFacts(Installed(ToolOrigin.PackageCache), null, Sdks, "11.0.101", null);
+        var facts = Facts(Installed(ToolOrigin.PackageCache));
 
         var json = JsonNode.Parse(DoctorCommand.ToJson(facts, DoctorCommand.Check(facts)))!.AsObject();
 
@@ -151,7 +224,9 @@ public sealed class ToolInstallationTest(ITestOutputHelper output) : Test(output
         Assert.Equal(11, sdks[1].Major);
     }
 
-    private static ToolInstallation Installed(ToolOrigin origin) => new("1.0.0", origin, "tools dir", ["1.0.0"]);
+    private static ToolInstallation Installed(ToolOrigin origin) => new("1.0.0", origin, "tools dir");
+
+    private static DoctorFacts Facts(ToolInstallation installation, PackageLookup? lookup = null) => new(installation, ["1.0.0"], null, Sdks, "11.0.101", lookup);
 
     private static PackageLookup Offers(string version) => new([new SourceStatus("nuget.org", true, version)]);
 }

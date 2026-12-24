@@ -65,37 +65,42 @@ internal static class UpdateCommand
         }
 
         lines.Add($"Newest stable version: {latest}");
+        if (lookup.IsSourceMapped) lines.Add($"{SourceMappingLimit} Found: {lookup.Offers()}.");
         var unreadable = lookup.UnreadableSources();
         if (unreadable.Count > 0) lines.Add($"Not read: {string.Join(", ", unreadable)}. A newer version there would not show here.");
         if (installation.IsContributorBuild) lines.Add("This is a contributor build. The install sync of its Agentic checkout manages it.");
         var difference = NuGetVersion.Compare(latest, installation.Version);
         lines.Add(difference switch
         {
-            > 0 => "A newer version is available.",
+            > 0 => lookup.IsSourceMapped ? "A newer version may be available." : "A newer version is available.",
             0 => "This is the newest stable version.",
             _ => "The running version is newer than any stable version on your sources.",
         });
-        var pinIsBehind = pin is not null && NuGetVersion.IsLiteral(pin.Version) && NuGetVersion.Compare(latest, pin.Version) > 0;
-        if (difference > 0 || pinIsBehind)
-        {
-            lines.Add(string.Empty);
-            lines.AddRange(Remedy(installation, pin));
-        }
-
+        if (pin is { Version: null }) lines.Add(RejectedManifest(pin));
+        IReadOnlyList<string> remedy = [.. pin is not null && pin.IsBehind(latest) ? PinRemedy(pin) : [], .. difference > 0 ? Remedy(installation, pin) : []];
+        if (remedy.Count > 0) lines.AddRange([string.Empty, .. remedy]);
         return lines;
     }
 
-    /// <summary>The commands that get the newest version for how this copy was started.</summary>
+    /// <summary><c>dotnet package search</c> asks every enabled source, whatever source the package is mapped to.</summary>
+    internal const string SourceMappingLimit = "NuGet package source mapping is configured here. It may keep dnx and dotnet tool from using a source that this search read.";
+
+    internal static string RejectedManifest(ManifestPin pin) => $"{pin.ManifestPath} is not a valid tool manifest, so dnx without a version fails here.";
+
+    /// <summary>The commands that move an outdated pin, which no update of an installed tool does.</summary>
+    internal static IReadOnlyList<string> PinRemedy(ManifestPin pin) =>
+    [
+        $"{pin.ManifestPath} pins {pin.Version}, so dnx runs that version here.",
+        "To move the pin for everyone who uses this repository:",
+        $"  dotnet tool update {ToolInstallation.PackageId}",
+    ];
+
+    /// <summary>The commands that get the newest version for how this copy was started; none where a manifest decides what dnx runs.</summary>
     internal static IReadOnlyList<string> Remedy(ToolInstallation installation, ManifestPin? pin) => installation.Origin switch
     {
         ToolOrigin.GlobalTool => ["Update the global tool:", $"  dotnet tool update --global {ToolInstallation.PackageId}"],
         ToolOrigin.ToolPath => ["Update the installed tool:", $"  dotnet tool update --tool-path \"{installation.ToolDirectory}\" {ToolInstallation.PackageId}"],
-        _ when pin is not null =>
-        [
-            $"{pin.ManifestPath} pins {pin.Version}, so dnx runs that version here.",
-            "To move the pin for everyone who uses this repository:",
-            $"  dotnet tool update {ToolInstallation.PackageId}",
-        ],
+        _ when pin is not null => [],
         _ =>
         [
             "Nothing is installed when dnx runs the tool. Download the newest version once, and later dnx calls use it:",

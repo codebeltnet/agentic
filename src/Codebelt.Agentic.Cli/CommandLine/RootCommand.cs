@@ -18,7 +18,7 @@ internal static class RootCommand
         switch (args)
         {
             case [] or ["help" or "--help" or "-h"] or ["help", "help" or "--help" or "-h"]:
-                await Console.Out.WriteLineAsync(Help(ToolInstallation.Current.Version));
+                await Console.Out.WriteLineAsync(Help(ToolInstallation.Current.Version, ToolInstallation.Current.Invocation));
                 return 0;
             case ["--version"]:
                 await Console.Out.WriteLineAsync(ToolInstallation.Current.Version);
@@ -88,7 +88,7 @@ internal static class RootCommand
         return 2;
     }
 
-    internal static string Help(string version)
+    internal static string Help(string version, string invocation)
     {
         var width = CommandCatalog.All.Max(command => command.Name.Length) + 2;
         var help = new StringBuilder();
@@ -130,8 +130,8 @@ internal static class RootCommand
             Install it as a global tool instead (separate from what dnx runs):
               dotnet tool install --global {ToolInstallation.PackageId}
 
-            Check for updates: agentic update --check
-            Diagnose problems: agentic doctor
+            Check for updates: {invocation} update --check
+            Diagnose problems: {invocation} doctor
             Documentation:     {Documentation}
             """);
         return help.ToString().ReplaceLineEndings();

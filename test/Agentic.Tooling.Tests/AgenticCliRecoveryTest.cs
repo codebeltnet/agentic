@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Net;
+using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using Agentic.Tooling.Packaging;
 using Codebelt.Extensions.Xunit;
@@ -20,10 +22,6 @@ public sealed class AgenticCliRecoveryTest(ITestOutputHelper output, PackedTool 
     private const string NewerVersion = "98.0.0";
     private static readonly string[] Summary = ["validate-commit", "summary", "--line", "📝 clarify docs"];
 
-    // From .NET 11 a versionless dnx gives the feeds 100 ms before it runs a cached package. One millisecond makes the
-    // feed lose every time, as nuget.org did in the reported incident, without a slow server.
-    private static readonly Dictionary<string, string> SlowFeed = new() { ["DNX_FEED_TIMEOUT_MILLISECONDS"] = "1" };
-
     [Theory]
     [InlineData(Launcher.BashLauncher)]
     [InlineData(Launcher.PowerShellLauncher)]
@@ -34,13 +32,18 @@ public sealed class AgenticCliRecoveryTest(ITestOutputHelper output, PackedTool 
         using var consumer = new Consumer(tool, launcher);
         Assert.Equal(StaleVersion, (await Run(consumer, ["--version"], stale.Path)).Stdout.Trim());
 
-        var incident = await Run(consumer, Summary);
+        // From .NET 11 a versionless dnx gives the feeds 100 ms before it runs a cached package. A feed that accepts the
+        // connection and never answers loses that race every time, as nuget.org did in the reported incident.
+        using var silent = new TcpListener(IPAddress.Loopback, 0);
+        silent.Start();
+        var slowFeed = $"http://127.0.0.1:{((IPEndPoint)silent.LocalEndpoint).Port}/v3/index.json";
+        var incident = await Run(consumer, Summary, consumer.SdkMajor >= 11 ? slowFeed : null);
         var recovered = await Refresh(consumer, Summary);
         var later = await Run(consumer, Summary);
 
         if (consumer.SdkMajor >= 11)
         {
-            // The feed offers a CLI with the command, but the cached package keeps winning.
+            // The feed cannot offer its CLI with the command in time, so the cached package keeps winning.
             Assert.Equal(1, incident.ExitCode);
             Assert.Contains("Unknown command 'summary'", incident.Stderr, StringComparison.Ordinal);
         }
@@ -113,10 +116,14 @@ public sealed class AgenticCliRecoveryTest(ITestOutputHelper output, PackedTool 
         using var consumer = new Consumer(tool, Launcher.Dnx);
         var doctor = await consumer.DnxPinnedAsync(tool.Version, ["doctor", "--json", "--offline"]);
         var update = await consumer.DnxPinnedAsync(tool.Version, ["update", "--check"], newer.Path);
-        Pin(consumer, StaleVersion);
+        var manifest = Pin(consumer, StaleVersion);
         var pinned = await consumer.DnxPinnedAsync(tool.Version, ["doctor", "--json"], newer.Path);
         var secret = Path.Combine(consumer.Root, "secret-share");
         var unreadable = await consumer.DnxPinnedAsync(tool.Version, ["update"], secret);
+        var mapped = await consumer.DnxPinnedAsync(tool.Version, ["update"], newer.Path, mapping: "Codebelt.*");
+        File.WriteAllText(manifest, "{ not json");
+        var rejected = await consumer.DnxPinnedAsync(tool.Version, ["doctor", "--json", "--offline"]);
+        var versionless = await consumer.DnxAsync(["--version"]);
 
         if (consumer.SdkMajor >= 11)
         {
@@ -129,6 +136,8 @@ public sealed class AgenticCliRecoveryTest(ITestOutputHelper output, PackedTool 
             Assert.Equal(1, unreadable.ExitCode);
             Assert.Contains("local", unreadable.Stdout, StringComparison.Ordinal);
             Assert.DoesNotContain("secret-share", unreadable.Stdout + unreadable.Stderr, StringComparison.Ordinal);
+            Assert.Contains("source mapping", mapped.Stdout, StringComparison.Ordinal);
+            Assert.DoesNotContain("source mapping", update.Stdout, StringComparison.Ordinal);
         }
 
         Assert.True(doctor.ExitCode == 0, doctor.Stderr + doctor.Stdout);
@@ -136,14 +145,17 @@ public sealed class AgenticCliRecoveryTest(ITestOutputHelper output, PackedTool 
         Assert.Equal(tool.Version, offline["version"]!.GetValue<string>());
         Assert.Equal("PackageCache", offline["origin"]!.GetValue<string>());
         Assert.Null(offline["latestStable"]);
+        Assert.Equal(1, rejected.ExitCode);
+        Assert.Contains(JsonNode.Parse(rejected.Stdout)!["checks"]!.AsArray(), check => check!["name"]!.GetValue<string>() == "pin" && check["status"]!.GetValue<string>() == "problem");
+        Assert.NotEqual(0, versionless.ExitCode);
         Assert.Equal([tool.Version], Cached(consumer));
     }
 
     private static Task<DnxResult> Run(Consumer consumer, string[] arguments, string? source = null) =>
-        consumer.RunAsync([AgenticCliVersion.PackageId, "--yes", "--", .. arguments], source, overrides: SlowFeed);
+        consumer.RunAsync([AgenticCliVersion.PackageId, "--yes", "--", .. arguments], source);
 
     private static Task<DnxResult> Refresh(Consumer consumer, string[] arguments, string? source = null) =>
-        consumer.RunAsync([AgenticCliVersion.PackageId, AgenticCliVersion.RefreshOption, "--yes", "--", .. arguments], source, overrides: SlowFeed);
+        consumer.RunAsync([AgenticCliVersion.PackageId, AgenticCliVersion.RefreshOption, "--yes", "--", .. arguments], source);
 
     private static string[] Cached(Consumer consumer) =>
         [.. Directory.GetDirectories(Path.Combine(consumer.Packages, AgenticCliVersion.PackageId.ToLowerInvariant())).Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal)];

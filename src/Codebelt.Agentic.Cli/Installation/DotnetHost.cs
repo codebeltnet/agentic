@@ -17,6 +17,12 @@ internal sealed record SourceStatus(string Name, bool Readable, string? LatestSt
 /// <summary>What the enabled sources offer. <paramref name="Failure"/> explains why no source could be asked at all.</summary>
 internal sealed record PackageLookup(IReadOnlyList<SourceStatus> Sources, string? Failure = null)
 {
+    /// <summary>Whether the NuGet configuration maps packages to sources, which the search does not apply.</summary>
+    public bool IsSourceMapped { get; init; }
+
+    /// <summary>The newest stable version on each source that has one.</summary>
+    public string Offers() => string.Join(", ", Sources.Where(source => source.LatestStable is not null).Select(source => $"{source.LatestStable} on {source.Name}"));
+
     public string? LatestStable => NuGetVersion.Sort(Sources.Select(source => source.LatestStable).OfType<string>()).LastOrDefault();
 
     public IReadOnlyList<string> UnreadableSources() => [.. Sources.Where(source => !source.Readable).Select(source => source.Name)];
@@ -80,10 +86,12 @@ internal static class DotnetHost
     public static async Task<PackageLookup> FindPackageAsync(IReadOnlyList<InstalledSdk> sdks, TimeSpan timeout, CancellationToken cancellationToken)
     {
         if (sdks is not [.., var newest] || newest.Major < MinimumDnxMajor) return new([], $".NET SDK {MinimumDnxMajor} or newer is not installed");
+        var configuration = RunAsync(["exec", newest.Driver, "nuget", "config", "get", "all"], timeout, cancellationToken);
         var (exitCode, output) = await RunAsync(["exec", newest.Driver, "package", "search", ToolInstallation.PackageId, "--exact-match", "--format", "json"], timeout, cancellationToken).ConfigureAwait(false);
+        var isSourceMapped = (await configuration.ConfigureAwait(false)).Output.Split('\n').Contains("packageSourceMapping:");
         return exitCode switch
         {
-            0 => PackageLookup.Parse(output),
+            0 => PackageLookup.Parse(output) with { IsSourceMapped = isSourceMapped },
             null => new([], $"the package sources did not answer within {timeout.TotalSeconds:0} seconds"),
             _ => new([], "the .NET SDK could not search the configured package sources; 'dotnet nuget list source' shows whether the NuGet configuration is valid"),
         };
