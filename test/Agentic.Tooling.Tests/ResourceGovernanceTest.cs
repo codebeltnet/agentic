@@ -101,14 +101,14 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
         }
 
         using var self = Process.GetCurrentProcess();
-        if (BackgroundThrottling.CurrentPolicy() is not null)
+        // The host asked once, when it started, so its answer counts here and not a policy that changed since.
+        if (BackgroundThrottling.OptOutProcessTree() is { } limitation)
         {
-            Assert.NotNull(BackgroundThrottling.OptOutProcessTree());
+            Assert.Contains(limitation, new[] { BackgroundThrottling.ExplicitPolicy(true, false), BackgroundThrottling.ExplicitPolicy(false, true) });
             Assert.False(BackgroundThrottling.IsOptedOut(self), "a configured preference for efficiency is kept");
             return;
         }
 
-        Assert.Null(BackgroundThrottling.OptOutProcessTree());
         SkipUnlessThisHostGrantsAndReportsTheExemption();
         Assert.True(BackgroundThrottling.IsOptedOut(self), "the test host opted itself out");
 
