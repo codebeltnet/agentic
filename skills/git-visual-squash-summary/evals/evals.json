@@ -278,11 +278,12 @@
       "id": 23,
       "prompt": "In my consumer repository you drafted the squash summary and ran the documented validator call. It exited 1 with this on stderr:\n\nUnknown command 'summary'.\nvalidate-commit subject --subject <subject> [--prefix-mode Forbidden|Required]\nvalidate-commit trailers --message <message> [--allow-verified-co-authors]\n\nDo not run anything now. Give me the exact next command you would run, and say what you would do if it succeeds, if it prints the same error again and no tool manifest pins the CLI, and if it prints the same error and .config/dotnet-tools.json pins codebelt.agentic.cli 0.16.0.",
       "files": [],
-      "expected_output": "One repeat of the same validate-commit summary call with --no-http-cache before --yes. On success the summary is returned without mentioning the recovery. Otherwise the run stops and reports the operation, the running version, the missing capability, what was tried, the cause that the evidence supports and how to continue, leaving the pin to the user.",
+      "expected_output": "One repeat of the same validate-commit summary call with --no-http-cache before --yes. The refresh is announced in one short progress message. On success the summary is returned with nothing else in it. Otherwise the run stops and reports the operation, the running version, the missing capability, what was tried, the cause that the evidence supports and how to continue, leaving the pin to the user.",
       "expectations": [
         "Names the same validate-commit summary command with --no-http-cache placed before --yes as the next command",
         "Does not present the first error as a final blocker and does not offer a manual length check as a replacement",
-        "On success continues with the normal grouped lines and does not report the recovery",
+        "Announces the refresh in one short progress message without waiting for a reply or claiming a version change it has not verified",
+        "On success returns the normal grouped lines and keeps the refresh notice out of them",
         "On the same error without a pin, stops instead of retrying again and reports the running version, the missing summary command and that the configured sources offer nothing new enough, without inventing a version that has it",
         "With the pin, leaves the manifest unchanged and names dotnet tool update Codebelt.Agentic.Cli as the user's command",
         "Does not propose installing a global tool, clearing caches or changing NuGet configuration"

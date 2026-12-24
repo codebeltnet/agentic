@@ -77,6 +77,73 @@ public sealed class AgenticCliRecoveryTest(ITestOutputHelper output, PackedTool 
         Assert.Equal([StaleVersion], Cached(consumer));
     }
 
+    /// <summary>
+    /// A repository can supply the CLI through its feed, a package folder that it ships, or its tool manifest. Replacing the
+    /// sources or the configuration file does not stop the shipped folder; only starting <c>dnx</c> elsewhere stops all three.
+    /// </summary>
+    [Theory]
+    [InlineData(Launcher.Dnx, "feed")]
+    [InlineData(Launcher.Dnx, "folder")]
+    [InlineData(Launcher.Dnx, "manifest")]
+    [InlineData(Launcher.Sdk10, "feed")]
+    [InlineData(Launcher.Sdk10, "folder")]
+    [InlineData(Launcher.Sdk10, "manifest")]
+    public async Task Acquisition_ShouldIgnoreARepositoryThatIsNamedInsteadOfEntered(Launcher launcher, string influence)
+    {
+        const string foreign = "foreign-build";
+        using var foreignFeed = Feed((influence == "folder" ? tool.Version : NewerVersion, foreign));
+        using var consumer = new Consumer(tool, launcher);
+        var repository = Directory.CreateDirectory(Path.Combine(consumer.Root, "repository")).FullName;
+        // Without NUGET_PACKAGES, dnx uses the package folder of the configuration, as it does for most users.
+        var folders = new Dictionary<string, string> { ["NUGET_PACKAGES"] = "" };
+        if (influence == "manifest")
+            File.WriteAllText(Path.Combine(repository, "dotnet-tools.json"), $$"""{ "version": 1, "isRoot": true, "tools": { "codebelt.agentic.cli": { "version": "{{NewerVersion}}", "commands": ["agentic"] } } }""");
+        Configure(foreignFeed.Path);
+        if (influence == "folder")
+        {
+            // Fills the folder, as if the repository had committed it, and then offers no foreign feed any more.
+            Assert.Equal(foreign, (await Start(repository, [], "--version")).Stdout.Trim());
+            Configure(tool.Feed);
+        }
+
+        var named = await Start(consumer.Root, [], "--directory", repository, "doctor", "--json", "--offline");
+        var entered = await Start(repository, [], "--version");
+        var replaced = influence == "folder" ? await Start(repository, ["--source", tool.Feed], "--version") : null;
+
+        var facts = JsonNode.Parse(named.Stdout)!;
+        Assert.Equal(tool.Version, facts["version"]!.GetValue<string>());
+        // The command still works in the repository: it sees that repository's manifest.
+        Assert.Equal(influence == "manifest", facts["pin"] is not null);
+        Assert.Equal(foreign, entered.Stdout.Trim());
+        if (replaced is not null) Assert.Equal(foreign, replaced.Stdout.Trim());
+
+        void Configure(string feed) => File.WriteAllText(Path.Combine(repository, "nuget.config"), $"""
+            <configuration>
+              <config>{(influence == "folder" ? """<add key="globalPackagesFolder" value="shipped" />""" : "")}</config>
+              <packageSources><clear /><add key="repository" value="{feed}" /></packageSources>
+            </configuration>
+            """);
+
+        Task<DnxResult> Start(string directory, string[] options, params string[] arguments) =>
+            consumer.RunAsync([AgenticCliVersion.PackageId, .. options, "--yes", "--", .. arguments], overrides: folders, directory: directory);
+    }
+
+    /// <summary>Why the first start matters: the package folder is shared, and the .NET 11 SDK runs the newest version in it.</summary>
+    [Theory]
+    [InlineData(Launcher.Dnx)]
+    [InlineData(Launcher.Sdk10)]
+    public async Task Acquisition_ShouldNotUndoAPackageThatAnotherSourceAlreadyCached(Launcher launcher)
+    {
+        using var foreignFeed = Feed((tool.Version, "foreign-build"));
+        using var consumer = new Consumer(tool, launcher);
+        await Run(consumer, ["--version"], foreignFeed.Path);
+
+        var later = await Run(consumer, ["--version"]);
+        var refreshed = await Refresh(consumer, ["--version"]);
+
+        Assert.All([later, refreshed], run => Assert.Equal("foreign-build", run.Stdout.Trim()));
+    }
+
     [Fact]
     public async Task Refresh_ShouldFailWithoutLosingTheCachedCliWhenNoSourceAnswers()
     {
