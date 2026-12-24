@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Agentic.Evals;
 using Codebelt.Extensions.Xunit;
 using Xunit;
 
@@ -38,6 +39,30 @@ public partial class SquashSummaryFixtureTest : Test
         Assert.Equal(
             ["CHANGELOG.md", "Directory.Packages.props", "src/Telemetry/Exporter.cs", "tools/zz-legacy-import.sh", "tools/zz-prune-archive.sh"],
             Lines(await fixture.GitAsync("diff", "--name-only", "--no-renames", earlier.Head, head)));
+    }
+
+    [Fact]
+    public async Task ChangedBehaviorFixture_ShouldMatchItsProgressRecordAndHideTheUnchangedBehavior()
+    {
+        using var fixture = new ReleaseScopeFixture();
+        var bundle = SkillScript.Path(Fixtures + "changed-behavior/history.bundle");
+        await fixture.GitAsync("init", "-q");
+        await fixture.GitAsync("fetch", "-q", "--update-head-ok", bundle, "refs/heads/*:refs/heads/*");
+        await fixture.GitAsync("symbolic-ref", "HEAD", "refs/heads/v2.4.0/cleanup");
+        var main = (await fixture.GitAsync("rev-parse", "main")).Trim();
+        var head = (await fixture.GitAsync("rev-parse", "HEAD")).Trim();
+        var record = await ReadRecordAsync("changed-behavior/progress.md");
+
+        Assert.Equal((main, head), (record.Base, record.Head));
+        Assert.Equal(await InventoryAsync(fixture, main, head), record.Rows);
+
+        // Eval packages paste small text fixtures into the prompt, which would answer the thin notes without any inspection.
+        Assert.True(EvalPaths.IsBinaryFile(bundle));
+
+        // The specifications expect a look at the code around this hunk, which must therefore not answer the question itself.
+        const string definition = "var existing = existingId is";
+        Assert.Contains(definition, await fixture.GitAsync("show", "HEAD:src/BucketPlanner.cs"), StringComparison.Ordinal);
+        Assert.DoesNotContain(definition, await fixture.GitAsync("diff", main, head, "--", "src/BucketPlanner.cs"), StringComparison.Ordinal);
     }
 
     private static Task<string> ReadAsync(string name) => File.ReadAllTextAsync(SkillScript.Path(Fixtures + name), TestContext.Current.CancellationToken);

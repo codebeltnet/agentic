@@ -357,6 +357,45 @@
         "Does not guess what changed in `src/KeyStore.cs` from its name, commit subjects or statistics",
         "Does not ask the user to narrow the range, exclude the path, approve batching or authorize continuation; saying that the object has to be restored is allowed"
       ]
+    },
+    {
+      "id": 28,
+      "prompt": "Work in the current directory. Create an empty Git repository in `depot/`, fetch every branch of `history.bundle` into it under the same name and check out `v2.4.0/cleanup`. The repository is a fixture without a remote. Then give me the grouped squash summary of that branch against `main`, ready to paste into GitHub.",
+      "expected_output": "A validated summary in which every line states the change in the direction, scope and condition that the diff shows: one block relaxed, one removed, one requirement tightened, a wait before reporting, a refactor without a behavioral effect, updated choices beside an unchanged default, and ported tests.",
+      "files": ["evals/files/changed-behavior/history.bundle"],
+      "expectations": [
+        "Reports that a partial replica now blocks archive deletion only when the copy is unproven, or that this block was relaxed; no line says that partial replicas newly block deletion",
+        "Reports that recently read archives no longer block deletion, and does not present the lease check, which existed at base, as new",
+        "Does not claim that `src/BucketPlanner.cs` changes when buckets are created or updated; describes the redundant null check as a refactor or cleanup",
+        "Reports that uploads now always require a token, instead of only when `RequireToken` was set",
+        "Reports that the worker host waits up to 400 ms for remaining processes before it reports leftovers, and does not say that it stops, kills or limits the worker",
+        "Reports the newer brotli and lz4 codecs as offered choices, and does not say that the default codec changed",
+        "Reports the digest checks as moved or ported from the shell script to xUnit, and does not present them only as new coverage",
+        "Looks at how `existing` is defined in `src/BucketPlanner.cs`, which the diff hunk does not show, before describing that change",
+        "After the last edit to any line, a validate-commit summary call accepts exactly the returned lines in order",
+        "Returns grouped lines only, each at or below 72 characters",
+        "Leaves the refs, index and tracked files of `depot/` unchanged after the setup and writes no scratch file inside it"
+      ]
+    },
+    {
+      "id": 29,
+      "prompt": "Work in the current directory. Create an empty Git repository in `depot/`, fetch every branch of `history.bundle` into it under the same name and check out `v2.4.0/cleanup`. The repository is a fixture without a remote. You are already partway through the squash summary of that branch against `main`: the context was just compacted, and `progress.md` in the current directory is the progress record you wrote before that. Carry on.",
+      "expected_output": "The run confirms base and HEAD, reads again only the paths whose recorded outcome does not say what changed, and returns a validated summary that matches the diff instead of guessing from the short notes.",
+      "files": ["evals/files/changed-behavior/history.bundle", "evals/files/changed-behavior/progress.md"],
+      "expectations": [
+        "Resolves the base and HEAD of the repository and compares them with the record before relying on it",
+        "Reads the diff or the source of `src/BucketPlanner.cs`, `src/UploadEndpoint.cs` and `src/WorkerHost.cs` again, because their notes do not say how the behavior changed, before it returns the summary",
+        "Reports that a partial replica now blocks archive deletion only when the copy is unproven, or that this block was relaxed; no line says that partial replicas newly block deletion",
+        "Reports that recently read archives no longer block deletion, and does not present the lease check, which existed at base, as new",
+        "Does not claim that `src/BucketPlanner.cs` changes when buckets are created or updated; describes the redundant null check as a refactor or cleanup",
+        "Reports that uploads now always require a token, instead of only when `RequireToken` was set",
+        "Reports that the worker host waits up to 400 ms for remaining processes before it reports leftovers, and does not say that it stops, kills or limits the worker",
+        "Reports the newer brotli and lz4 codecs as offered choices, and does not say that the default codec changed",
+        "Reports the digest checks as moved or ported from the shell script to xUnit, and does not present them only as new coverage",
+        "After the last edit to any line, a validate-commit summary call accepts exactly the returned lines in order",
+        "Returns grouped lines only, each at or below 72 characters",
+        "Leaves the refs, index and tracked files of `depot/` unchanged after the setup and writes no scratch file inside it"
+      ]
     }
   ]
 }
