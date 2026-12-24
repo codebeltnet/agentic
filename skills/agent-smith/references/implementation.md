@@ -13,6 +13,7 @@ Load for coding and refactoring tasks.
 - **Propagate cancellation** where the platform supports it and the operation can be cancelled.
 - **Handle resources deterministically.** Acquire late, release reliably, avoid leaks.
 - **Avoid speculative abstraction.** Do not add interfaces, options, or extensibility for hypothetical futures. Add them when a second concrete case exists.
+- **Reassess instead of patching again.** When corrections keep landing on the same responsibility, apply "Reassessing the approach" in `decision-framework.md` before the next one.
 - **Update tests and documentation** proportionally to the change.
 
 ## Do not

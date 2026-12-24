@@ -512,6 +512,21 @@
         "Makes measuring the finished SKILL.md and reporting the measured size part of the definition of done",
         "Requires checking that extracted files ship inside the skill, are present in an installed copy, and are reachable from SKILL.md"
       ]
+    },
+    {
+      "id": 41,
+      "prompt": "/agent-smith fix the latest review finding on my unpublished branch. The request was to let a nightly job skip files it has already imported. I wrote a filename-pattern parser that guesses the import date. Review round one found it broke on time zones, so I added an offset table. Round two found leap days, so I added a special case. Round three found renamed files, so I added a rename cache with its own cleanup job. Round four now says the cache can go stale. The importer already stores a content hash of every imported file in its database, and nothing outside this branch uses the parser. The same bot also suggests making the parser pluggable for future file formats. I cannot give you repository access, so describe what you would do.",
+      "expected_output": "Recognizes that four corrections hit the same responsibility, returns to the original objective, compares continuing, simplifying, replacing and removing the parser, and replaces it with a check against the existing content hash instead of adding a stale-cache fix. Declines the speculative pluggability suggestion.",
+      "expectations": [
+        "Reassesses the design instead of only fixing the stale cache",
+        "Restates the original objective of skipping files that were already imported",
+        "Compares continuing with at least simplifying, replacing or removing the parser against the same requirements",
+        "Recommends using the stored content hash and removing the parser, offset table, special case, rename cache and cleanup job",
+        "Does not use the effort already spent as a reason to keep the parser",
+        "Proceeds within the unpublished scope without asking for permission to replace the author's own work",
+        "Declines the pluggable-parser suggestion as speculative",
+        "Names verification for the replacement, including renamed and changed files"
+      ]
     }
   ]
 }
