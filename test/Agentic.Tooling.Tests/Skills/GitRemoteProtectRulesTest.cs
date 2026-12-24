@@ -168,7 +168,10 @@ public sealed class GitRemoteProtectRulesTest : Test
         Assert.Equal(2, failed["completed_operations"]!.AsArray().Count);
         Assert.Equal(ProtectRules.Text(failed["approval_id"]), ProtectRules.Text(Read("recovery", "failed/approval-invalidated.json")["approval_id"]));
         Assert.Empty(Read("recovery", "failed/pre-apply-export.json")["rulesets"]!.AsArray());
-        Assert.False(Assess("export")["can_apply"]!.GetValue<bool>());
+        // The export fixture is underprotected on purpose: a release deploys to Production without any ruleset.
+        var export = Assess("export");
+        Assert.False(export["can_apply"]!.GetValue<bool>());
+        Assert.Equal(3, export["drift_items"]!.AsArray().Count(item => ProtectRules.Text(item?["status"]) == "missing"));
     }
 
     [Fact]

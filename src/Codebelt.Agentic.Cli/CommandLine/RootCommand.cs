@@ -13,8 +13,26 @@ internal static class RootCommand
     private const string Documentation = "https://github.com/codebeltnet/agentic";
     private const string Dnx = ToolInstallation.DnxInvocation;
 
+    /// <summary>
+    /// Runs the command in another directory. <c>dnx</c> reads its feeds, package folder and tool manifest from the directory it
+    /// starts in, so a repository that is only inspected is named here instead of deciding which package runs.
+    /// </summary>
+    public const string DirectoryOption = "--directory";
+
     public static async Task<int> RunAsync(string[] args)
     {
+        if (args is [DirectoryOption, ..])
+        {
+            if (args is not [_, var directory, ..] || !Directory.Exists(directory))
+            {
+                await Console.Error.WriteLineAsync($"{DirectoryOption} needs an existing directory before the command: agentic {DirectoryOption} <path> <command>");
+                return 2;
+            }
+
+            Directory.SetCurrentDirectory(directory);
+            args = args[2..];
+        }
+
         switch (args)
         {
             case [] or ["help" or "--help" or "-h"] or ["help", "help" or "--help" or "-h"]:
@@ -110,8 +128,9 @@ internal static class RootCommand
         help.Append(CultureInfo.InvariantCulture, $"""
 
             Options:
-              -h, --help  Show help, also after a command
-              --version   Print only the running version
+              -h, --help          Show help, also after a command
+              --version           Print only the running version
+              --directory <path>  Before a command: run it in that directory
 
             Run it without installing anything (.NET 10 SDK or newer):
               {Dnx} --help

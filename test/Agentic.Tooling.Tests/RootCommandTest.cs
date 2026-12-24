@@ -129,6 +129,39 @@ public sealed class RootCommandTest(ITestOutputHelper output) : Test(output)
 
     [Fact]
     [Trait("Category", "Integration")]
+    public async Task Directory_ShouldRunTheCommandAsIfStartedThere()
+    {
+        using var temp = new TempDirectory();
+        var repository = Directory.CreateDirectory(temp.File("repository")).FullName;
+        Directory.CreateDirectory(Path.Combine(repository, ".github", "workflows"));
+
+        var there = await RunAsync(repository, "doctor --json --offline");
+        File.WriteAllText(Path.Combine(repository, "dotnet-tools.json"), """{ "version": 1, "isRoot": true, "tools": { "codebelt.agentic.cli": { "version": "0.1.0", "commands": ["agentic"] } } }""");
+        var absolute = await RunAsync(temp.Path, $"--directory {repository} doctor --json --offline");
+        var relative = await RunAsync(temp.Path, "--directory repository doctor --json --offline");
+
+        Assert.Null(System.Text.Json.Nodes.JsonNode.Parse(there.Stdout)!["pin"]);
+        Assert.All([absolute, relative], run => Assert.Equal("0.1.0", System.Text.Json.Nodes.JsonNode.Parse(run.Stdout)!["pin"]!["version"]!.GetValue<string>()));
+    }
+
+    [Theory]
+    [Trait("Category", "Integration")]
+    [InlineData("--directory")]
+    [InlineData("--directory missing doctor")]
+    public async Task Directory_ShouldRejectWhatIsNoDirectoryBeforeAnyWork(string line)
+    {
+        using var temp = new TempDirectory();
+        var run = await RunAsync(temp.Path, line);
+
+        Assert.Equal((2, string.Empty), (run.ExitCode, run.Stdout));
+        Assert.Contains("--directory", run.Stderr, StringComparison.Ordinal);
+        // "Unknown option" would tell a skill that the CLI is too old.
+        Assert.DoesNotContain("Unknown", run.Stderr, StringComparison.Ordinal);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(temp.Path));
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
     public async Task CommandHelp_ShouldBeTheSameForEverySpelling()
     {
         using var temp = new TempDirectory();

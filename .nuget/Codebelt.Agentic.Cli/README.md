@@ -50,6 +50,12 @@ Options before `--` belong to `dnx`, options after it to the tool. `--yes` lets 
 
 Where the standalone `dnx` command is not available, such as Git Bash on Windows, `dotnet dnx` takes the same arguments, but it follows a repository `global.json` that may select an SDK older than 10.
 
+`dnx` chooses the package by the directory it starts in: `nuget.config`, the tool manifest and `global.json` there apply. To inspect a repository that you do not trust with that choice, start from another directory, such as your home directory, and name the repository:
+
+```shell
+dnx Codebelt.Agentic.Cli --yes -- --directory /path/to/repository <command>
+```
+
 ## Versions and updates
 
 ```shell

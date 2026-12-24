@@ -177,6 +177,39 @@ public sealed class DotnetTestCommandLineTest(ITestOutputHelper output) : Test(o
         Assert.Contains("NU_TEST_RESTORE_FAILURE", run.Stderr, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("--package-id", "Evil\" /><Import Project=\"x")]
+    [InlineData("--package-id", "../other")]
+    [InlineData("--package-id", "$(Evil)")]
+    [InlineData("--xunit-anchor-package-id", "../other")]
+    public async Task ResolvePackages_ShouldRejectAnInvalidPackageIdBeforeAnyLookupOrRestore(string option, string id)
+    {
+        await using var resolver = new Resolver();
+
+        var run = await resolver.RunAsync(["Stable.Package"], 1, [option, id]);
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains("is not a valid NuGet package id", run.Stderr, StringComparison.Ordinal);
+        Assert.Empty(resolver.Restores());
+        Assert.Empty(resolver.Feed.Requests);
+    }
+
+    [Fact]
+    public async Task ResolvePackages_ShouldNotServeAResultCachedFromAnotherSource()
+    {
+        await using var first = new Resolver();
+        await using var second = new Resolver();
+        first.Feed.Package("shared.package", "5.0.0");
+        second.Feed.Package("shared.package", "4.0.0");
+        var cache = first.Workspace.File("resolver-cache");
+
+        var before = await first.RunAsync(["Shared.Package"], 1, ["--cache-directory", cache]);
+        var after = await second.RunAsync(["Shared.Package"], 1, ["--cache-directory", cache]);
+
+        Assert.Equal("5.0.0", Packages(before)["Shared.Package"].GetProperty("version").GetString());
+        Assert.Equal("4.0.0", Packages(after)["Shared.Package"].GetProperty("version").GetString());
+    }
+
     [Fact]
     public async Task ResolvePackages_ShouldReuseItsCacheWithoutFeedLookupsOrRestores()
     {

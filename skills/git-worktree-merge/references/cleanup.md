@@ -12,7 +12,7 @@ Remove a source only when all of these hold. Otherwise retain it and report the 
 - **Not in use:** no session, task, or person is known to be using it. Consult the host's session evidence when available. When activity is reported or explicitly in doubt, retain it.
 - **Not protected:** not the primary or target worktree, a protected or default branch, a locked or prunable worktree, or one containing submodules or another registered worktree.
 
-Ignored files are outside this decision and are deleted with the worktree. Do not inspect, classify, or report them as blockers.
+Ignored files are outside this decision: they never block removal, and Git deletes them with the worktree. That loss is permanent, because no commit holds them, so make it visible. List what goes with `git -C <source-path> ls-files --others --ignored --exclude-standard --directory` and name the entries in the progress update before removal, shortening a long list to its top-level entries and a count. Do not open, classify, or ask about them. When the user asked to keep ignored files, retain the worktree.
 
 The verifier covers the Git conditions for ancestry-preserving integration. It reads local state only and cannot see sessions, validation results, or squash equivalence. Pass the confirmed default and any other protected local refs, and `-` as the source path for a branch that is not checked out. Exit `0` means eligible, `1` lists blockers, and `2` means inspection failed, which is inconclusive.
 
@@ -24,7 +24,7 @@ Without the verifier, establish the same conditions with the Git commands in [di
 
 ## Remove
 
-1. Run the check immediately before removal.
+1. List the ignored files that will be deleted, then run the check immediately before removal.
 2. For a managed workspace, use the manager's documented, non-cascading action that preserves conversation history. If it refuses or is unavailable, retain the workspace rather than bypassing it with Git. Otherwise run `git worktree remove -- <absolute-path>`.
 3. Run the check again with `-` as the source path, then run `git branch -d -- <branch>` from the validated target. Git may compare against the branch's upstream instead of the target, so a refusal is possible after a proven merge.
 4. Confirm the worktree registration, directory, and branch are gone.

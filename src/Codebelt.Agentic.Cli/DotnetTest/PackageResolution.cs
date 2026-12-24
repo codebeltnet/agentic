@@ -9,6 +9,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Agentic.Tooling.Execution;
+using Agentic.Tooling.Versioning;
 
 namespace Codebelt.Agentic.Cli.DotnetTest;
 
@@ -56,6 +57,10 @@ internal static class PackageResolution
             : ["Microsoft.NET.Test.Sdk", "xunit.v3", "xunit.v3.runner.console", "xunit.runner.visualstudio", codebeltPackage];
 
         var anchorPackageId = string.IsNullOrWhiteSpace(xunitAnchorPackageId) ? codebeltPackage : xunitAnchorPackageId;
+        // An id becomes part of a project file and of feed URLs.
+        if (packageIds.Append(anchorPackageId).FirstOrDefault(id => !PackageIdentifier.IsValid(id)) is { } invalidId)
+            throw new ArgumentException($"'{invalidId}' is not a valid NuGet package id.");
+
         var hasAnchored = packageIds.Any(id => XunitPackageRegex.IsMatch(id));
 
         using var handler = new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All };
@@ -76,7 +81,7 @@ internal static class PackageResolution
         var anchorKey = anchor is null ? string.Empty : $"{anchor.PackageId}/{anchor.Version}";
         var cacheKey = string.IsNullOrWhiteSpace(cacheDirectory)
             ? null
-            : ComputeCacheKey(role, targetFrameworks, packageIds, maximumCandidates, anchorKey);
+            : ComputeCacheKey(role, targetFrameworks, packageIds, maximumCandidates, anchorKey, serviceIndexUrl);
         var cachePath = cacheKey is null ? null : Path.Combine(cacheDirectory!, cacheKey + ".json");
 
         if (cachePath is not null && File.Exists(cachePath))
@@ -286,22 +291,13 @@ internal static class PackageResolution
         CancellationToken token)
     {
         var projectPath = Path.Combine(workspace, "compatibility.csproj");
-        var frameworkElement = frameworks.Count == 1
-            ? $"<TargetFramework>{frameworks[0]}</TargetFramework>"
-            : $"<TargetFrameworks>{string.Join(';', frameworks)}</TargetFrameworks>";
-        var refs = string.Join(Environment.NewLine, packages.Select(p => $"    <PackageReference Include=\"{p.PackageId}\" Version=\"{p.Version}\" />"));
-        var xml = $"""
-            <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup>
-                {frameworkElement}
-                <RestorePackagesPath>{Path.Combine(workspace, "packages")}</RestorePackagesPath>
-              </PropertyGroup>
-              <ItemGroup>
-            {refs}
-              </ItemGroup>
-            </Project>
-            """;
-        await File.WriteAllTextAsync(projectPath, xml, Utf8NoBom, token);
+        var project = new XElement("Project", new XAttribute("Sdk", "Microsoft.NET.Sdk"),
+            new XElement("PropertyGroup",
+                new XElement(frameworks.Count == 1 ? "TargetFramework" : "TargetFrameworks", string.Join(';', frameworks)),
+                new XElement("RestorePackagesPath", Path.Combine(workspace, "packages"))),
+            new XElement("ItemGroup", packages.Select(p =>
+                new XElement("PackageReference", new XAttribute("Include", p.PackageId), new XAttribute("Version", p.Version)))));
+        await File.WriteAllTextAsync(projectPath, project.ToString(), Utf8NoBom, token);
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
         linked.CancelAfter(timeout);
@@ -464,7 +460,7 @@ internal static class PackageResolution
         }
     }
 
-    private static string ComputeCacheKey(string role, IReadOnlyList<string> frameworks, IReadOnlyList<string> packages, int limit, string anchor)
+    private static string ComputeCacheKey(string role, IReadOnlyList<string> frameworks, IReadOnlyList<string> packages, int limit, string anchor, string source)
     {
         var seed = JsonSerializer.Serialize(new
         {
@@ -473,6 +469,7 @@ internal static class PackageResolution
             packageIds = packages.OrderBy(p => p, StringComparer.Ordinal).ToArray(),
             maximumCandidates = limit,
             xunitAnchor = anchor,
+            source,
         });
         return Convert.ToHexString(SHA256.HashData(Utf8NoBom.GetBytes(seed))).ToLowerInvariant();
     }
