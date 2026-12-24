@@ -184,16 +184,12 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
             .Trim()["capabilities: ".Length..].Split(", ");
 
         // Each documented command line, word for word up to its capability, reaches that capability in the package.
-        // Bound nested fanout so concurrent test collections do not multiply SDK child processes across the host.
+        // One at a time: this test already occupies one worker of the shared budget.
         var runs = new List<(string Invocation, DnxResult Result)>();
-        await Parallel.ForEachAsync(documented, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 8, 1, 2), CancellationToken = TestContext.Current.CancellationToken }, async (invocation, _) =>
+        foreach (var invocation in documented)
         {
-            var result = await consumer.RunAsync([.. invocation.Split(' ')[1..], "--help"]);
-            lock (runs)
-            {
-                runs.Add((invocation, result));
-            }
-        });
+            runs.Add((invocation, await consumer.RunAsync([.. invocation.Split(' ')[1..], "--help"])));
+        }
 
         Assert.All(runs, run => Assert.True(run.Result.ExitCode == 0 && !run.Result.Stderr.Contains("capabilities: ", StringComparison.Ordinal),
             $"{run.Invocation} --help: exit {run.Result.ExitCode}\n{run.Result.Stderr}"));

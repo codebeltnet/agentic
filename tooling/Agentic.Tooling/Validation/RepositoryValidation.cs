@@ -45,7 +45,7 @@ internal static class RepositoryValidation
         }
     }
 
-    public static async Task<int> RunAsync(string root, string suite, string? gitRef, TextWriter output, TextWriter diagnostics, CancellationToken cancellationToken, ProgressWriter? progress = null, string? explicitVersion = null)
+    public static async Task<int> RunAsync(string root, string suite, string? gitRef, TextWriter output, TextWriter diagnostics, CancellationToken cancellationToken, ProgressWriter? progress = null, string? explicitVersion = null, int? testThreads = null)
     {
         progress ??= new ProgressWriter(diagnostics, "validate-repository", quiet: false, heartbeats: true, ProgressWriter.DefaultHeartbeatInterval);
         progress.Start(string.IsNullOrWhiteSpace(gitRef) ? suite : $"{suite} ({gitRef})");
@@ -88,7 +88,7 @@ internal static class RepositoryValidation
                     }
                 }).ConfigureAwait(false);
                 await CheckAsync(".NET tooling and skill characterization tests pass",
-                    () => RunTestsAsync(root, "Agentic.Tooling.Tests", explicitVersion, diagnostics, TimeSpan.FromMinutes(12), cancellationToken)).ConfigureAwait(false);
+                    () => RunTestsAsync(root, "Agentic.Tooling.Tests", explicitVersion, testThreads, diagnostics, TimeSpan.FromMinutes(12), cancellationToken)).ConfigureAwait(false);
             }
             else if (suite == "Docfx")
             {
@@ -100,7 +100,7 @@ internal static class RepositoryValidation
                 if (missing.Count == 0)
                 {
                     await CheckAsync("DocFX xUnit unit, reporting, integration, quality, and run-action tests pass",
-                        () => RunTestsAsync(root, "Agentic.Tooling.Docfx.Tests", explicitVersion, diagnostics, TimeSpan.FromMinutes(15), cancellationToken)).ConfigureAwait(false);
+                        () => RunTestsAsync(root, "Agentic.Tooling.Docfx.Tests", explicitVersion, testThreads, diagnostics, TimeSpan.FromMinutes(15), cancellationToken)).ConfigureAwait(false);
                 }
             }
             else
@@ -272,14 +272,14 @@ internal static class RepositoryValidation
     internal static string? TestRunDirectory(string? resultsRoot, string project) =>
         string.IsNullOrWhiteSpace(resultsRoot) ? null : Path.Combine(resultsRoot, $"{project}-{Guid.NewGuid():N}");
 
-    private static async Task RunTestsAsync(string root, string project, string? explicitVersion, TextWriter diagnostics, TimeSpan timeout, CancellationToken cancellationToken)
+    private static async Task RunTestsAsync(string root, string project, string? explicitVersion, int? testThreads, TextWriter diagnostics, TimeSpan timeout, CancellationToken cancellationToken)
     {
         // Validation builds the tool at the authoritative intended version, as a pack before its tag does, so tests
         // that run the packed tool exercise the intended stable version.
         var version = (await Packaging.AgenticCliVersion.ResolveAsync(root, explicitVersion, cancellationToken: cancellationToken).ConfigureAwait(false)).Version;
         var prepared = PreparedValidationArtifacts.TryLoadForCurrentRun(root, version);
         var reusePreparedBuild = prepared is not null && prepared.CanReuseTestProject(project);
-        var maxTestThreads = ResourceBudget.HostTestThreads;
+        var maxTestThreads = testThreads ?? ResourceBudget.HostTestThreads;
         var cliHome = Directory.CreateTempSubdirectory("agentic-dotnet-home-");
         var environment = new Dictionary<string, string>(CreateIsolatedDotNetEnvironment(cliHome.FullName), StringComparer.Ordinal)
         {

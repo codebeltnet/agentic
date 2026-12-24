@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Agentic.Evals;
+using Agentic.Tooling.Execution;
 using Agentic.Tooling.Tests.Skills;
 using Codebelt.Extensions.Xunit;
 using Xunit;
@@ -351,8 +352,8 @@ public sealed class CodexRunnerConformanceTest(RunnerToolsFixture tools, ITestOu
         ];
 
         using var scope = new Scope(tools, Auth.Subscription);
-        // The scenarios share no mutable state, so they run concurrently, bounded by the processor count.
-        using var gate = new SemaphoreSlim(Math.Clamp(Environment.ProcessorCount, 2, 8));
+        // The scenarios share no mutable state, so they run concurrently, bounded by the shared worker budget.
+        using var gate = new SemaphoreSlim(ResourceBudget.HostWorkers);
         var runs = scenarios.ToDictionary(s => s.Name, s => scope.CreateRun(s.Name, s.Configuration, s.Marker));
         var executed = await Task.WhenAll(scenarios.Select(async s =>
         {

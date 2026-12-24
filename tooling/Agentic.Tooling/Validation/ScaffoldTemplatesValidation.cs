@@ -611,7 +611,7 @@ internal static partial class ScaffoldTemplatesValidation
             var environment = RepositoryValidation.CreateIsolatedDotNetEnvironment(cliHome.FullName);
             var failures = new ConcurrentQueue<string>();
             var gate = new Lock();
-            var parallelism = Math.Max(1, Math.Min(requests.Count, Math.Min(4, Environment.ProcessorCount)));
+            var parallelism = Math.Clamp(requests.Count, 1, Math.Min(4, ResourceBudget.HostWorkers));
             diagnostics.WriteLine($"[RUN] app smoke builds: {requests.Count} work item(s), {parallelism} worker(s)");
 
             await Parallel.ForEachAsync(requests, new ParallelOptions

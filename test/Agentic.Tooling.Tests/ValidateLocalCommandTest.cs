@@ -297,6 +297,13 @@ public class ValidateLocalCommandTest : Test
     }
 
     [Fact]
+    public void ParseValidateLocal_ShouldAcceptTheDocumentedThreadOverride()
+    {
+        Assert.Equal(6, Program.ParseValidateLocal(["--max-threads", "6"]).TestThreads);
+        Assert.Throws<ArgumentException>(() => Program.ParseValidateLocal(["--max-threads", "0"]));
+    }
+
+    [Fact]
     public void RepositoryValidation_TestPlatformArguments_ShouldCombineCoverletAndMaxThreadsBehindOneSeparator()
     {
         Assert.Empty(RepositoryValidation.TestPlatformArguments(null, null));
