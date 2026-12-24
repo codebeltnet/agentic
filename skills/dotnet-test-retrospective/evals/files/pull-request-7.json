@@ -1,0 +1,10 @@
+{
+  "number": 7,
+  "title": "Correct Interval.Contains",
+  "state": "OPEN",
+  "baseRefName": "main",
+  "baseRefOid": "fc087235a9590d3e3b46bec0195bfaba64526138",
+  "headRefName": "fix/interval",
+  "headRefOid": "a0b7835fda71b565e1ebb78e5262df18fae4be5d",
+  "body": "Fixes a bug where `Interval.Contains` returned true for the end of the interval, although the end is documented as excluded. Adds `Interval.Overlaps`. Includes a regression test."
+}
