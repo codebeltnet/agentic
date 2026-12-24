@@ -56,6 +56,7 @@ internal static class UpdateCommand
     internal static IReadOnlyList<string> Report(ToolInstallation installation, ManifestPin? pin, PackageLookup lookup)
     {
         var lines = new List<string> { $"Running version: {installation.Version} ({installation.Description})" };
+        if (pin is { Version: null }) lines.Add(RejectedManifest(pin));
         if (lookup.LatestStable is not { } latest)
         {
             lines.Add($"Newest stable version: unknown, because {Unknown(lookup)}.");
@@ -76,7 +77,6 @@ internal static class UpdateCommand
             0 => "This is the newest stable version.",
             _ => "The running version is newer than any stable version on your sources.",
         });
-        if (pin is { Version: null }) lines.Add(RejectedManifest(pin));
         IReadOnlyList<string> remedy = [.. pin is not null && pin.IsBehind(latest) ? PinRemedy(pin) : [], .. difference > 0 ? Remedy(installation, pin) : []];
         if (remedy.Count > 0) lines.AddRange([string.Empty, .. remedy]);
         return lines;

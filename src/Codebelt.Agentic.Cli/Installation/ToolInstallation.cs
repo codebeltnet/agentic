@@ -35,14 +35,20 @@ internal sealed record ToolInstallation(string Version, ToolOrigin Origin, strin
 
     /// <summary>
     /// The prefix that runs this copy's commands again from the same shell. A <c>--tool-path</c> directory need not be on
-    /// PATH, so it is named; quotes only where a space needs them, because PowerShell does not run a quoted path as is.
+    /// PATH, so it is named. A path with a space needs quotes, and on Windows the call operator of PowerShell in front of them.
     /// </summary>
     public string Invocation => Origin switch
     {
         ToolOrigin.PackageCache => DnxInvocation,
-        ToolOrigin.ToolPath when Path.Combine(ToolDirectory!, "agentic") is var path => path.Contains(' ', StringComparison.Ordinal) ? $"\"{path}\"" : path,
+        ToolOrigin.ToolPath => Quote(Path.Combine(ToolDirectory!, "agentic")),
         _ => "agentic",
     };
+
+    private static string Quote(string path)
+    {
+        if (!path.Contains(' ', StringComparison.Ordinal)) return path;
+        return OperatingSystem.IsWindows() ? $"& \"{path}\"" : $"\"{path}\"";
+    }
 
     /// <summary>
     /// The versions in the NuGet package cache, or <see langword="null"/> when it cannot be listed. Read on demand, so that

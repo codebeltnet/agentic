@@ -55,8 +55,9 @@ public sealed class ToolInstallationTest(ITestOutputHelper output) : Test(output
     {
         var invocation = new ToolInstallation("1.0.0", ToolOrigin.ToolPath, directory).Invocation;
 
-        Assert.Equal(Path.Combine(directory, "agentic"), invocation.Trim('"'));
-        Assert.Equal(quoted, invocation.StartsWith('"'));
+        var path = Path.Combine(directory, "agentic");
+        var callOperator = OperatingSystem.IsWindows() ? "& " : string.Empty;
+        Assert.Equal(quoted ? $"{callOperator}\"{path}\"" : path, invocation);
     }
 
     [Theory]
@@ -145,6 +146,16 @@ public sealed class ToolInstallationTest(ITestOutputHelper output) : Test(output
         var report = UpdateCommand.Report(Installed((ToolOrigin)origin), pinned ? new ManifestPin("dotnet-tools.json", "1.0.0") : null, Offers("1.1.0"));
 
         Assert.Equal(command, report[^1].Trim());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Report_ShouldNameARejectedManifestWhetherOrNotTheSourcesAnswer(bool sourcesAnswer)
+    {
+        var report = UpdateCommand.Report(Installed(ToolOrigin.PackageCache), new ManifestPin("dotnet-tools.json", null), sourcesAnswer ? Offers("1.1.0") : new PackageLookup([], "offline"));
+
+        Assert.Contains(report, line => line.StartsWith("dotnet-tools.json is not a valid tool manifest", StringComparison.Ordinal));
     }
 
     [Fact]
