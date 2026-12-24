@@ -15,7 +15,7 @@ Repository-level rules for AI agents developing and maintaining Agentic itself; 
 | group commits in this repository | [Commit discipline](CODING_STANDARDS.md#commit-discipline) |
 | run or change the install sync | [Install sync](CODING_STANDARDS.md#install-sync) |
 | run long operations or report progress | [Reporting](CODING_STANDARDS.md#reporting) |
-| plan, implement or review a change | [Engineering behavior](CODING_STANDARDS.md#engineering-behavior) |
+| plan, implement or review a change, act on review findings, or correct the same area repeatedly | [Engineering behavior](CODING_STANDARDS.md#engineering-behavior) |
 
 ## Skill Routing
 
@@ -25,7 +25,7 @@ When the user asks to commit or stage changes, write, suggest, or review a commi
 
 ### PR Skill Routing
 
-When the user asks to create, open, make, or refresh a GitHub pull request, invoke `git-remote-pr` before remote PR operations. It previews the title, body and exact mutations of the complete committed `base...head` changeset and regenerates existing descriptions from it. `git push` and PR writes need explicit approval of that plan's APR ID; `yolo` or `auto` in the same request skips only the wait, continuing with the just-presented plan. Bare `yolo` or `auto` does not invoke it. Dirty worktrees are never auto-committed, and approval never covers force pushes or history rewriting. Commits stay with `git-visual-commits`, release notes with `git-remote-release`. `/git-remote-pr` forces selection.
+When the user asks to create, open, make, or refresh a GitHub pull request, or to edit the title or description of an open one, invoke `git-remote-pr` before remote PR operations. It previews the title, body and exact mutations of the complete committed `base...head` changeset. For an open pull request it pushes only when the request includes pushing and writes only the fields that the request names, under [Human Ownership and Delegated Authority](#human-ownership-and-delegated-authority). `git push` and PR writes need explicit approval of that plan's APR ID; `yolo` or `auto` in the same request skips only the wait, continuing with the just-presented plan. Bare `yolo` or `auto` does not invoke it. Dirty worktrees are never auto-committed, and approval never covers force pushes or history rewriting. Commits stay with `git-visual-commits`, release notes with `git-remote-release`. `/git-remote-pr` forces selection.
 
 ### Worktree Merge Skill Routing
 
@@ -76,6 +76,20 @@ This binds workers, graders, comparisons, retries, reruns, portable packages and
 ## Git Identity
 
 Never set or override `git user.name`, `git user.email`, or `alias.bot` in the **local** git config of this repository or any worktree. Always use the global config. Local overrides silently shadow global settings and produce commits with the wrong author.
+
+## Human Ownership and Delegated Authority
+
+Authority covers the operation the human authorized and nothing inferred from convenience, technical capability, related responsibilities or good intentions. Implementation, operational, editorial and publication authority are separate: a grant in one is not a grant in another. `yolo`, `auto`, delegation and similar autonomy modes remove intermediate approvals only within the authorized operation; they never widen its scope or transfer ownership.
+
+**Existing editorial content is human-controlled**, whoever wrote it, because the human may have reviewed, accepted or changed it since. Preserve it unless the human's request names the field or the edit:
+
+- titles and descriptions of existing pull requests, issues and releases
+- human-authored comments and review responses
+- labels, milestones, assignees, reviewer assignments and other externally visible metadata
+
+Authorization to implement, commit, push, synchronize branches, repair CI, address review findings or reach merge readiness, or to refresh, update, synchronize, fix or prepare a pull request for merge, leaves its title and description as they are. Such generic pull request instructions do not authorize a push either; that needs an explicit instruction or an authorized delivery workflow. Authority over the title does not cover the description, or the reverse; a request to regenerate both covers both. When they become inaccurate or incomplete, report the discrepancy and recommend a correction without applying it; an optional editorial improvement never blocks the task. An authorized edit follows the skill that owns the workflow and preserves unrelated human-authored content unless a complete replacement is explicitly requested. An authorized request to create a pull request includes its initial title and description.
+
+Continue all independently authorized work without interruption, and ask only when an unresolved authorization decision materially prevents completion.
 
 ## Git Operations Safeguards
 

@@ -464,17 +464,17 @@ Interim progress updates should describe user-relevant progress, evidence, block
 
 Read before planning, implementing or reviewing a code change.
 
-Behavioral guidelines to reduce common LLM coding mistakes. Merge with project-specific instructions as needed.
+Exercise independent engineering judgment: deliver the smallest coherent solution that fully satisfies the demonstrated requirements, preserves established contracts and provides appropriate evidence of correctness.
 
 ### 1. Think Before Coding
 
 **Don't assume. Don't hide confusion. Surface tradeoffs.**
 
-Before implementing:
-- State your assumptions explicitly. If uncertain, ask.
-- If multiple interpretations exist, present them - don't pick silently.
+Before substantive implementation:
+- Establish the original objective, constraints and completion criteria. They stay authoritative throughout the task.
+- State your assumptions explicitly.
+- Resolve routine engineering decisions autonomously. Ask when a material decision changes intended behavior, authorized scope, published compatibility, accepted risk or operational commitments, or when the objective itself is unclear; present the interpretations instead of picking one silently.
 - If a simpler approach exists, say so. Push back when warranted.
-- If something is unclear, stop. Name what's confusing. Ask.
 - When the root cause is uncertain, do not present hypotheses as facts. State the uncertainty explicitly and ask whether to investigate before applying a fix.
 
 ### 2. Simplicity First
@@ -485,6 +485,8 @@ Before implementing:
 - No abstractions for single-use code.
 - No "flexibility" or "configurability" that wasn't requested.
 - No error handling for impossible scenarios.
+- Added complexity must address a concrete requirement, credible failure mode or demonstrated limitation. Name the benefit and weigh the ongoing maintenance cost.
+- Prefer existing capabilities and established conventions when they adequately satisfy the requirement.
 - If you write 200 lines and it could be 50, rewrite it.
 
 Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
@@ -522,3 +524,25 @@ For multi-step tasks, state a brief plan:
 ```
 
 Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
+
+Stop when the original objective is satisfied, required verification has succeeded and further work would be primarily speculative. Report material trade-offs and relevant deferred observations concisely; routine decisions need no extra documentation or approval.
+
+### 5. Reassess the Approach
+
+**Previous effort is not a reason to keep an inferior design.**
+
+Reassess when:
+- Repeated corrections target the same underlying responsibility, or review findings repeatedly concern the same design.
+- Resolving one edge case creates another.
+- Exceptions, heuristics or special cases accumulate.
+- Implementation complexity creates additional supporting complexity.
+- An original assumption proves incorrect.
+- The solution begins addressing a broader problem than requested.
+
+Return to the original objective and ask whether you would independently choose the current design given everything now known. Compare continuing, simplifying, replacing and removing it against the same requirements, compatibility constraints, risks and maintenance costs.
+
+You may simplify or replace your own unpublished work within the established scope without asking. Preserve required behavior, published contracts, unrelated changes and appropriate verification.
+
+### 6. Assess Review Findings
+
+Automated review findings are evidence that requires independent engineering assessment. Correct confirmed defects. Do not manufacture requirements to satisfy speculative observations or improve review scores.
