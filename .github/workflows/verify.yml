@@ -153,7 +153,8 @@ jobs:
             ${{ runner.temp }}/TestResults/**/*.trx
             ${{ runner.temp }}/TestResults/**/*.junit.xml
 
-  # Windows process ownership, host environment integrity, dnx package and contributor package regression tests.
+  # Windows process ownership, host environment integrity, cache ACL, dnx package and contributor package regression tests.
+  # The Linux suites fail when they skip a test whose class is not selected here.
   validate-windows:
     name: Validate (windows-process-ownership)
     needs: init
@@ -180,6 +181,7 @@ jobs:
         --filter-class Agentic.Tooling.Tests.ResourceGovernanceTest
         --filter-class Agentic.Tooling.Tests.HostEnvironmentIntegrityTest
         --filter-class Agentic.Tooling.Tests.AgenticCliPackageTest
+        --filter-class Agentic.Tooling.Tests.Skills.CsrunEngineCacheTest
 
   validate-arm64:
     name: Validate (linux-arm64)

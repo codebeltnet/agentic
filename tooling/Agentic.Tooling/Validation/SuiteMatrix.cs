@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Agentic.Tooling.Execution;
+using YamlDotNet.RepresentationModel;
 
 namespace Agentic.Tooling.Validation;
 
@@ -68,6 +69,35 @@ internal static partial class SuiteMatrix
         }
 
         return entries;
+    }
+
+    /// <summary>The test classes of <paramref name="project"/> that the Windows CI job selects; none when it runs another project.</summary>
+    public static IReadOnlyCollection<string> WindowsTestClasses(string workflowPath, string project)
+    {
+        var workflow = new YamlStream();
+        using (var reader = File.OpenText(workflowPath))
+        {
+            workflow.Load(reader);
+        }
+
+        YamlNode? node = workflow.Documents[0].RootNode;
+        foreach (var key in new[] { "jobs", "validate-windows", "with" })
+        {
+            node = Child(node, key);
+        }
+
+        if (Path.GetFileNameWithoutExtension(Text(node, "projects")) != project)
+        {
+            return [];
+        }
+
+        var arguments = Text(node, "test-arguments").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        return arguments.Zip(arguments.Skip(1)).Where(pair => pair.First == "--filter-class").Select(pair => pair.Second).ToHashSet(StringComparer.Ordinal);
+
+        static YamlNode? Child(YamlNode? parent, string key) =>
+            parent is YamlMappingNode map && map.Children.TryGetValue(new YamlScalarNode(key), out var child) ? child : null;
+
+        static string Text(YamlNode? parent, string key) => (Child(parent, key) as YamlScalarNode)?.Value ?? string.Empty;
     }
 
     [GeneratedRegex(@"\{ name: (?<name>[\w-]+), suite: (?<suite>\w+) \}")]
