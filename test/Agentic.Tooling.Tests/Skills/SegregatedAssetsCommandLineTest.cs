@@ -10,6 +10,7 @@ namespace Agentic.Tooling.Tests.Skills;
 /// its self-test, inspection, planning and publish verification against small fixture applications, with stdout kept
 /// for JSON and progress on stderr.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class SegregatedAssetsCommandLineTest(ITestOutputHelper output) : Test(output)
 {
     private const string Tool = "segregate-assets";

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Codebelt.Extensions.Xunit;
@@ -8,8 +9,10 @@ namespace Agentic.Tooling.Tests.Skills;
 /// <summary>
 /// Black-box tests of the distributed <c>remote-test</c> capability, offline:
 /// release metadata and the multi-SDK runner tags come from fixture files, so environment derivation, selection,
-/// compatibility and the plan's Docker arguments are deterministic. Nothing here pulls an image or starts a container.
+/// compatibility and the plan's Docker arguments are deterministic. Nothing here pulls an image or starts a container;
+/// a full <c>run</c> finds a stand-in <c>docker</c> on its <c>PATH</c>.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class RemoteTestingCommandLineTest(ITestOutputHelper output) : Test(output)
 {
     private const string Tool = "remote-test";
@@ -191,6 +194,53 @@ public sealed class RemoteTestingCommandLineTest(ITestOutputHelper output) : Tes
         Assert.Equal(2, inCache.ExitCode);
     }
 
+    [Theory]
+    [InlineData("", 0, 0, false)]
+    [InlineData("Error: No such container", 0, 0, false)]
+    [InlineData("Error: cannot remove container: device or resource busy", 0, 13, true)]
+    [InlineData("Error: cannot remove container: device or resource busy", 1, 1, true)]
+    public async Task Run_ShouldReportAContainerItCouldNotRemoveWithoutHidingFailedTests(string removalError, int failedTests, int expected, bool leftover)
+    {
+        using var workspace = new TempDirectory();
+        Write(workspace, "repo/testenvironments.json", """{ "version": "1", "environments": [ { "name": "ci", "type": "docker", "dockerImage": "example/sdk:10.0" } ] }""");
+        Write(workspace, "repo/test/Foo/Foo.csproj", "<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
+        var environment = new Dictionary<string, string>
+        {
+            ["PATH"] = InstallFakeDocker(workspace) + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"),
+            ["FAKE_DOCKER_RM_ERROR"] = removalError,
+            ["FAKE_DOCKER_FAILED_TESTS"] = failedTests.ToString(CultureInfo.InvariantCulture),
+        };
+
+        var run = await RunAsync(environment, "run", "--repo-root", workspace.File("repo"), "--cache-root", workspace.File("cache"), "--offline", "--json");
+
+        Assert.True(expected == run.ExitCode, $"exit {run.ExitCode}: {run.Stdout} {run.Stderr}");
+        var cleanup = Json(run).GetProperty("cleanup");
+        Assert.Equal(!leftover, cleanup.GetProperty("containerRemoved").GetBoolean());
+        Assert.True(cleanup.GetProperty("workspaceRemoved").GetBoolean());
+        var leftovers = cleanup.GetProperty("leftovers").EnumerateArray().Select(e => e.GetString()!).ToList();
+        if (leftover)
+        {
+            Assert.StartsWith("container:dotnet-remote-testing-", Assert.Single(leftovers), StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Empty(leftovers);
+        }
+    }
+
+    // The fake process acts as Docker under that name. It is copied, not wrapped in a script, because a Windows batch
+    // file cannot carry the multi-line container command.
+    private static string InstallFakeDocker(TempDirectory workspace)
+    {
+        var bin = Directory.CreateDirectory(workspace.File("bin")).FullName;
+        foreach (var file in Directory.EnumerateFiles(Path.GetDirectoryName(FakeProcess.Executable)!))
+        {
+            File.Copy(file, Path.Combine(bin, file == FakeProcess.Executable ? "docker" + Path.GetExtension(file) : Path.GetFileName(file)));
+        }
+
+        return bin;
+    }
+
     private static string Write(TempDirectory workspace, string relative, string text)
     {
         var path = workspace.File(relative);
@@ -202,9 +252,11 @@ public sealed class RemoteTestingCommandLineTest(ITestOutputHelper output) : Tes
     // stdout carries one JSON document, possibly after a line of text.
     private static JsonElement Json(SkillScriptResult result) => JsonDocument.Parse(result.Stdout[result.Stdout.IndexOf('{')..]).RootElement;
 
-    private static async Task<SkillScriptResult> RunAsync(params string[] arguments)
+    private static Task<SkillScriptResult> RunAsync(params string[] arguments) => RunAsync(null, arguments);
+
+    private static async Task<SkillScriptResult> RunAsync(Dictionary<string, string>? environment, params string[] arguments)
     {
         var assembly = AgenticCli.Command(Tool);
-        return await SkillScript.RunAsync("dotnet", [.. assembly, .. arguments], SkillScript.Path("skills/dotnet-remote-testing"), null, TestContext.Current.CancellationToken);
+        return await SkillScript.RunAsync("dotnet", [.. assembly, .. arguments], SkillScript.Path("skills/dotnet-remote-testing"), environment, TestContext.Current.CancellationToken);
     }
 }

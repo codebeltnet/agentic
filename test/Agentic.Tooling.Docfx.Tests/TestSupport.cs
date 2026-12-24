@@ -324,29 +324,6 @@ internal static class DocfxEnvironment
 
     public static string DotnetPath { get; } = FindOnPath("dotnet") ?? "dotnet";
 
-    [ModuleInitializer]
-    internal static void PreferNativeGitOnWindows()
-    {
-        if (!OperatingSystem.IsWindows() || FindOnPath("git") is not { } git)
-        {
-            return;
-        }
-
-        var directory = new FileInfo(git).Directory;
-        if (directory?.Parent is not { } installation || !directory.Name.Equals("cmd", StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
-        // Only the test host changes PATH. Child tests and validator CLI invocations inherit it.
-        var nativeGit = new[] { "ucrt64", "mingw64" }.Select(flavor => Path.Combine(installation.FullName, flavor, "bin"))
-            .FirstOrDefault(bin => File.Exists(Path.Combine(bin, "git.exe")));
-        if (nativeGit is not null)
-        {
-            Environment.SetEnvironmentVariable("PATH", nativeGit + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"));
-        }
-    }
-
     public static string? FindOnPath(string command)
     {
         var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;

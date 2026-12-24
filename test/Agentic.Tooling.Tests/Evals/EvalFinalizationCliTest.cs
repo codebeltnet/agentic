@@ -13,6 +13,7 @@ namespace Agentic.Tooling.Tests.Evals;
 /// heartbeats and exactly one terminal line on stderr, mirrors them into a progress snapshot, and keeps stdout for the
 /// JSON result alone.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed partial class EvalFinalizationCliTest(ITestOutputHelper output) : Test(output)
 {
     [Fact]

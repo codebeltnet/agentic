@@ -23,7 +23,7 @@ A response from this skill is one of exactly four things:
 1. The grouped summary lines. This is the normal case and covers nearly every invocation.
 2. `No branch changes to summarize.` when every safe base-branch comparison is genuinely empty.
 3. One direct question naming the missing base branch or range, asked only after every Step 1 fallback has failed.
-4. A concise blocker identifying inaccessible diff evidence when complete inspection is impossible.
+4. A concise blocker identifying inaccessible diff evidence when complete inspection is impossible, or the CLI report from `references/sdk-launcher.md` when its recovery did not help.
 
 Anything else, such as restating these instructions, announcing a plan, or offering to generate the summary that was just requested, is a failed invocation. When a drafted sentence starts with "I will" or "Would you like", replace it with the next `git` command.
 
@@ -173,7 +173,7 @@ Pass each drafted line as its own `--line` argument, in output order:
 dnx Codebelt.Agentic.Cli --yes -- validate-commit summary --line '<line 1>' --line '<line 2>'
 ```
 
-Add `--prefix-mode Required` only when the user explicitly requested the conventional-prefix combo. The validator checks each line's shape: one Unicode emoji sequence, one ASCII space, a lowercase start or leading case-sensitive identifier, the opt-in prefix contract, and at most 72 characters. It prints a JSON result on stdout and each problem as `Line <n>: ...` on stderr. Correct every reported line and validate the whole revised draft again in one call. If the validator cannot run, return only a concise blocker that names the failure: a manual check never replaces it. The validator checks structure, not meaning; emoji meaning still comes from the reference.
+Add `--prefix-mode Required` only when the user explicitly requested the conventional-prefix combo. The validator checks each line's shape: one Unicode emoji sequence, one ASCII space, a lowercase start or leading case-sensitive identifier, the opt-in prefix contract, and at most 72 characters. It prints a JSON result on stdout and each problem as `Line <n>: ...` on stderr. Correct every reported line and validate the whole revised draft again in one call. If the CLI rejects `summary` or an option above as unknown, it is older than this skill: recover as the launcher reference describes and continue. If the validator still cannot run, return only the report that reference asks for: a manual check never replaces it. The validator checks structure, not meaning; emoji meaning still comes from the reference.
 
 Then reconcile the validated lines against the coverage inventory. Every changed path and each distinct surviving outcome must map to an accurate output line. An umbrella such as "update tooling" does not cover unnamed independent tool changes. Check the reverse mapping too: every claim needs inspected diff evidence. If evidence remains inaccessible, return the blocker instead of a partial summary.
 

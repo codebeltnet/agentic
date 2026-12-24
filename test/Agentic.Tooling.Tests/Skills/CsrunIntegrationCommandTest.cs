@@ -12,6 +12,7 @@ namespace Agentic.Tooling.Tests.Skills;
 /// observation rules and the Markdown repair region. The engine runs themselves need a trusted engine or Docker images
 /// and stay an explicit maintainer integration.
 /// </summary>
+[Trait("Category", "Integration")]
 public class CsrunIntegrationCommandTest : Test
 {
     public CsrunIntegrationCommandTest(ITestOutputHelper output) : base(output)

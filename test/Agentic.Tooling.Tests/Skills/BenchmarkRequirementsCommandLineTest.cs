@@ -8,6 +8,7 @@ namespace Agentic.Tooling.Tests.Skills;
 /// Black-box tests of the distributed, read-only <c>check-benchmark-requirements</c> capability
 /// harness detector against a fixture repository with a centrally configured benchmark runner and an existing report.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class BenchmarkRequirementsCommandLineTest(ITestOutputHelper output) : Test(output)
 {
     private const string Tool = "check-benchmark-requirements";

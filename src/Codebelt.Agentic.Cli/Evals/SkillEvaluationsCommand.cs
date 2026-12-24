@@ -14,7 +14,14 @@ internal static class SkillEvaluationsCommand
         agentic skill-evaluations verify --previous <iteration> --skill <name|directory> [same selection options]
         agentic skill-evaluations prepare|run --skill <name|directory> [--definitions <json>] [--eval <id>]...
             [--runner claude|codex|opencode] [--model <id>] [--reasoning-effort <effort>]
+            [--authorized-profile <runner>/<model>/<effort|default> --human-request <text>]
             [--output-root <external-directory>] [--concurrency <count>] [--timeout-seconds <seconds>]
+        Without profile options, the repository reference profile runs. Any other runner, model or effort needs
+        --authorized-profile with exactly the profile the human asked for, such as codex/gpt-6-luna/high, and
+        --human-request with the human's own sentence. The first must equal the selected profile. The second is
+        recorded for audit and cannot prove consent. Never write it on the human's behalf or add other content.
+        run starts model sessions that cost usage. discover, models, prepare and verify run no evaluation.
+        Exit codes: 0 finished, 1 failed or incomplete, 2 usage error.
         """;
 
     public static async Task<int> RunAsync(string[] args)
@@ -48,9 +55,9 @@ internal static class SkillEvaluationsCommand
                 return 0;
             }
 
-            if (args[0] is not ("prepare" or "run" or "verify")) throw new UsageException(Usage);
+            if (args[0] is not ("prepare" or "run" or "verify")) throw new UsageException($"Unknown command '{args[0]}'.");
             var options = CommandArguments.Parse(args[1..],
-                ["previous", "skill", "definitions", "eval", "runner", "model", "reasoningeffort", "outputroot", "concurrency", "timeoutseconds"], [], repeatable: ["eval"]);
+                ["previous", "skill", "definitions", "eval", "runner", "model", "reasoningeffort", "authorizedprofile", "humanrequest", "outputroot", "concurrency", "timeoutseconds"], [], repeatable: ["eval"]);
             var previous = args[0] == "verify" ? options.Required("previous") : null;
             if (previous == null && options.Single("previous") != null) throw new UsageException("--previous requires verify.");
             var directory = Resolve(root, options.Required("skill"));
@@ -75,6 +82,7 @@ internal static class SkillEvaluationsCommand
                 RepositoryRoot = root, SkillDirectory = directory, Skill = Name(directory), Definitions = definitions,
                 OutputRoot = output, Iteration = 1, Runner = options.Single("runner") ?? "claude",
                 Model = options.Single("model"), ReasoningEffort = options.Single("reasoningeffort"),
+                AuthorizedProfile = options.Single("authorizedprofile"), HumanRequest = options.Single("humanrequest"),
                 Evals = options.All("eval").Select(int.Parse).ToArray(),
                 Concurrency = options.Number("concurrency", 16, 1, 256), ConcurrencyExplicit = options.Single("concurrency") != null,
                 TimeoutSeconds = options.Number("timeoutseconds", 900, 1, 86400),
@@ -84,11 +92,14 @@ internal static class SkillEvaluationsCommand
             if (status != 0) return status;
             if (previous != null) return AutomatedEvaluation.Verify(Path.Combine(output, "iteration-1"), previous);
             if (!execute) return 0;
-            return await AutomatedEvaluation.RunAsync(Path.Combine(output, "iteration-1"), token);
+            status = await AutomatedEvaluation.RunAsync(Path.Combine(output, "iteration-1"), token);
+            if (status != 0) await Console.Error.WriteLineAsync($"The evaluation is incomplete. {EvalProfilePolicy.StopGuidance}");
+            return status;
         }
         catch (Exception error)
         {
             await Console.Error.WriteLineAsync(error.Message);
+            if (error is UsageException) await Console.Error.WriteLineAsync("For the options, run: skill-evaluations --help");
             return error is ArgumentException ? 2 : 1;
         }
         finally { Console.CancelKeyPress -= cancel; }

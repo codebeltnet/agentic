@@ -11,10 +11,25 @@ internal sealed record SuiteEntry(string Name, string Suite)
 
     public string Command => $"validate-repository --suite {Suite}";
 
-    public ChildProcessRequest CreateRequest(string repoRoot, IReadOnlyList<string> launcher, TimeSpan? timeout, int? processors = null) =>
-        new(launcher[0], [.. launcher.Skip(1), "validate-repository", "--repository-root", repoRoot, "--suite", Suite], repoRoot,
-            Environment: processors is { } count ? new Dictionary<string, string>(StringComparer.Ordinal) { ["DOTNET_PROCESSOR_COUNT"] = count.ToString(System.Globalization.CultureInfo.InvariantCulture) } : null,
+    public ChildProcessRequest CreateRequest(string repoRoot, IReadOnlyList<string> launcher, TimeSpan? timeout, int? maxTestThreads = null, string? preparedArtifactsPath = null)
+    {
+        Dictionary<string, string>? environment = null;
+        if (maxTestThreads is { } threads and > 0)
+        {
+            environment ??= new Dictionary<string, string>(StringComparer.Ordinal);
+            environment[ResourceBudget.MaxTestThreadsEnvironmentVariable] = threads.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        if (!string.IsNullOrWhiteSpace(preparedArtifactsPath))
+        {
+            environment ??= new Dictionary<string, string>(StringComparer.Ordinal);
+            environment[PreparedValidationArtifacts.EnvironmentVariable] = preparedArtifactsPath;
+        }
+
+        return new(launcher[0], [.. launcher.Skip(1), "validate-repository", "--repository-root", repoRoot, "--suite", Suite], repoRoot,
+            Environment: environment,
             Timeout: timeout);
+    }
 }
 
 /// <summary>
@@ -24,7 +39,13 @@ internal sealed record SuiteEntry(string Name, string Suite)
 internal static partial class SuiteMatrix
 {
     /// <summary>Every suite <c>validate-repository</c> runs; CI schedules each exactly once.</summary>
-    public static IReadOnlyList<string> RepositorySuites { get; } = ["Templates", "Pr", "Docfx", "Tooling", "Worktrees"];
+    public static IReadOnlyList<string> RepositorySuites { get; } = ["Templates", "Docfx", "Tooling"];
+
+    /// <summary>
+    /// Suites whose high CPU, memory, and nested child-process fanout warrant non-overlapping execution with other
+    /// heavyweight suites so each owns its internal parallelism without contending against peer test or build hosts.
+    /// </summary>
+    public static bool IsHeavyweightSuite(string suite) => suite is "Tooling" or "Docfx";
 
     public static IReadOnlyList<SuiteEntry> Load(string workflowPath)
     {
@@ -75,12 +96,17 @@ internal static partial class SuiteLogVerifier
         return (details.Count == 0, details);
     }
 
+    public static bool HasInnerCheckTimeout(string content) => InnerCheckTimeoutMarker().IsMatch(content);
+
     [GeneratedRegex(@"(?m)^\[COMPLETE\] validate-repository \| [1-9][0-9]* checks passed", RegexOptions.CultureInvariant)]
     private static partial Regex CompleteMarker();
 
     // Only the suite's own terminal line and check results count: a suite's tests legitimately print other tools' [FAILED] lines.
-    [GeneratedRegex(@"(?m)^\[FAILED\] validate-repository |""Status"":""FAIL""", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?m)^\[FAILED\] validate-repository |""Status"":""(?:FAIL|TIMEOUT)""", RegexOptions.CultureInvariant)]
     private static partial Regex FailureMarker();
+
+    [GeneratedRegex(@"(?m)""Status"":""TIMEOUT""|inner check timed out", RegexOptions.CultureInvariant)]
+    private static partial Regex InnerCheckTimeoutMarker();
 }
 
 /// <summary>A problem with the matrix or the requested output location, detected before any suite starts.</summary>

@@ -3,31 +3,146 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Codebelt.Extensions.Xunit;
 using Xunit;
+using static Agentic.Tooling.Docfx.Tests.ConsumerApiScenario;
 
 namespace Agentic.Tooling.Docfx.Tests;
 
 /// <summary>
-/// End-to-end Cuemon-shaped multi-project consumer API discovery, indirect target usage,
-/// public factories/builders, companion packages inside and outside <c>docfx.json</c>,
-/// preserved placeholder rejections, and behavioral ledger candidate assessment (Parts 1-3).
+/// The Cuemon-shaped multi-project repository of the consumer API scenarios. Every scenario class owns one, so they can run in parallel.
 /// </summary>
-public sealed partial class ConsumerApiEndToEndTest(ITestOutputHelper output) : Test(output)
+internal sealed class ConsumerApiScenario : IDisposable
 {
-    [GeneratedRegex(@"^src/Demo\.Extensions\.AspNetCore\.Mvc/Filters/FilterCollectionExtensions\.cs:\d+$")]
-    private static partial Regex FilterExtLocationRegex();
+    public const string stfUid = "Demo.AspNetCore.Mvc.Filters.Diagnostics.ServerTimingFilter";
+    public const string auditUid = "Demo.AspNetCore.Mvc.Filters.AuditFilter";
+    public const string widgetUid = "Demo.AspNetCore.Mvc.Widgets.Widget";
+    public const string pipelineUid = "Demo.AspNetCore.Mvc.Widgets.Pipeline`1";
 
-    [GeneratedRegex(@"^1 target\(s\), (\d+) project\(s\), (\d+) file\(s\) parsed")]
-    private static partial Regex DiscoveryDetailRegex();
+    public const string brokenUnrelatedMd = """
+        ---
+        uid: Demo.Unrelated.BrokenUnrelated
+        example:
+        - *content
+        ---
+        Intentionally broken unrelated example to prove scoped runs do not compile out-of-scope projects.
 
-    [Fact]
-    public async Task ConsumerApiDiscoveryIndirectUsageAndAssessment_ShouldEnforceAllEndToEndContractsAsync()
+        ```csharp
+        // Program.cs
+        using Demo.Unrelated;
+
+        var b = new BrokenUnrelated();
+        THIS_DOES_NOT_COMPILE(b.Tag);
+        ```
+        """;
+
+    public const string idiomaticStfMd = """
+        ---
+        uid: Demo.AspNetCore.Mvc.Filters.Diagnostics.ServerTimingFilter
+        example:
+        - *content
+        ---
+        The following standalone program configures `ServerTiming` services and registers the MVC filter using the established `AddServerTiming` extensions and prints the registered filter count.
+
+        ```csharp
+        // Program.cs
+        using System;
+        using Demo.Extensions.AspNetCore.Diagnostics;
+        using Demo.Extensions.AspNetCore.Mvc.Filters;
+        using Microsoft.AspNetCore.Mvc;
+        using Microsoft.Extensions.DependencyInjection;
+
+        var services = new ServiceCollection();
+        services.AddServerTiming(options => { options.UseTimeMeasureProfiler = true; });
+        var mvcOptions = new MvcOptions();
+        mvcOptions.Filters.AddServerTiming();
+        Console.WriteLine($"Filters={mvcOptions.Filters.Count}");
+        ```
+        """;
+
+    public const string mvcCallbackMd = """
+        ---
+        uid: Demo.AspNetCore.Mvc.Filters.Diagnostics.ServerTimingFilter
+        example:
+        - *content
+        ---
+        The following program registers the timing filter with MVC and resolves the configured options to report the filter count.
+
+        ```csharp
+        // Program.cs
+        using System;
+        using Demo.Extensions.AspNetCore.Mvc.Filters;
+        using Microsoft.AspNetCore.Builder;
+        using Microsoft.AspNetCore.Mvc;
+        using Microsoft.Extensions.DependencyInjection;
+        using Microsoft.Extensions.Options;
+
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddControllers(options => { options.Filters.AddServerTiming(); });
+        await using var app = builder.Build();
+        var mvcOptions = app.Services.GetRequiredService<IOptions<MvcOptions>>().Value;
+        Console.WriteLine($"Filters={mvcOptions.Filters.Count}");
+        ```
+        """;
+
+    public const string outsideCompanionMd = """
+        ---
+        uid: Demo.AspNetCore.Mvc.Filters.Diagnostics.ServerTimingFilter
+        example:
+        - *content
+        ---
+        The following standalone program registers the timing filter through the companion extension package outside docfx metadata inputs and prints the filter count.
+
+        ```csharp
+        // Program.cs
+        using System;
+        using Demo.CompanionOutsideDocfx;
+        using Microsoft.AspNetCore.Mvc;
+
+        var mvcOptions = new MvcOptions();
+        mvcOptions.Filters.AddCompanionTiming();
+        Console.WriteLine($"Filters={mvcOptions.Filters.Count}");
+        ```
+        """;
+
+    private readonly TempDirectory repoDir = new();
+
+    internal TempDirectory Ledgers { get; } = new();
+
+    public string Root => repoDir.Path;
+
+    public string ServerTimingPage { get; private set; } = string.Empty;
+
+    public string WidgetPage { get; private set; } = string.Empty;
+
+    public string UnrelatedPage { get; private set; } = string.Empty;
+
+    public string Combine(params string[] segments) => repoDir.Combine(segments);
+
+    public static async Task<ConsumerApiScenario> CreateAsync(CancellationToken ct)
     {
         DocfxEnvironment.RequireDocfxCli();
-        var ct = TestContext.Current.CancellationToken;
-        using var repoDir = new TempDirectory();
-        using var ledgerDir = new TempDirectory();
-        var repo = repoDir.Path;
+        var repository = new ConsumerApiScenario();
+        try
+        {
+            repository.WriteSources();
+            await DocfxEnvironment.RunAgentsAsync(repository.Root, ct);
+            await DocfxEnvironment.InitGitRepoAsync(repository.Root, ct);
+            return repository;
+        }
+        catch
+        {
+            repository.Dispose();
+            throw;
+        }
+    }
 
+    public void Dispose()
+    {
+        repoDir.Dispose();
+        Ledgers.Dispose();
+    }
+
+    private void WriteSources()
+    {
         repoDir.Write("Directory.Packages.props", """
             <Project>
               <PropertyGroup>
@@ -639,7 +754,7 @@ public sealed partial class ConsumerApiEndToEndTest(ITestOutputHelper output) : 
             Console.WriteLine($"Filters={mvcOptions.Filters.Count}");
             ```
             """;
-        var stfPage = repoDir.Write(".docfx/api/types/Demo.AspNetCore.Mvc.Filters.Diagnostics.ServerTimingFilter.md", manualStfMd);
+        ServerTimingPage = repoDir.Write(".docfx/api/types/Demo.AspNetCore.Mvc.Filters.Diagnostics.ServerTimingFilter.md", manualStfMd);
 
         repoDir.Write(".docfx/api/types/Demo.AspNetCore.Mvc.Filters.AuditFilter.md", """
             ---
@@ -676,31 +791,32 @@ public sealed partial class ConsumerApiEndToEndTest(ITestOutputHelper output) : 
             Console.WriteLine($"Name={item.Name}");
             ```
             """;
-        var widgetPage = repoDir.Write(".docfx/api/types/Demo.AspNetCore.Mvc.Widgets.Widget.md", goodWidgetMd);
+        WidgetPage = repoDir.Write(".docfx/api/types/Demo.AspNetCore.Mvc.Widgets.Widget.md", goodWidgetMd);
 
-        const string brokenUnrelatedMd = """
-            ---
-            uid: Demo.Unrelated.BrokenUnrelated
-            example:
-            - *content
-            ---
-            Intentionally broken unrelated example to prove scoped runs do not compile out-of-scope projects.
+        UnrelatedPage = repoDir.Write(".docfx/api/types/Demo.Unrelated.BrokenUnrelated.md", brokenUnrelatedMd);
+    }
+}
 
-            ```csharp
-            // Program.cs
-            using Demo.Unrelated;
+/// <summary>Scoped consumer API discovery, and recognition of direct and callback-based target usage.</summary>
+public sealed partial class ConsumerApiReachableUsageTest(ITestOutputHelper output) : Test(output)
+{
+    [GeneratedRegex(@"^src/Demo\.Extensions\.AspNetCore\.Mvc/Filters/FilterCollectionExtensions\.cs:\d+$")]
+    private static partial Regex FilterExtLocationRegex();
 
-            var b = new BrokenUnrelated();
-            THIS_DOES_NOT_COMPILE(b.Tag);
-            ```
-            """;
-        var unrelatedPage = repoDir.Write(".docfx/api/types/Demo.Unrelated.BrokenUnrelated.md", brokenUnrelatedMd);
+    [GeneratedRegex(@"^1 target\(s\), (\d+) project\(s\), (\d+) file\(s\) parsed")]
+    private static partial Regex DiscoveryDetailRegex();
 
-        await DocfxEnvironment.RunAgentsAsync(repo, ct);
-        await DocfxEnvironment.InitGitRepoAsync(repo, ct);
+    [Fact]
+    public async Task DiscoveryAndCallbacks_ShouldRecognizeReachableConsumerUsageAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var repository = await ConsumerApiScenario.CreateAsync(ct);
+        var repo = repository.Root;
+        var ledgerDir = repository.Ledgers;
+        var stfPage = repository.ServerTimingPage;
+        var unrelatedPage = repository.UnrelatedPage;
 
         // 1A. Scoped discovery on ServerTimingFilter (fast path: dotnet=0, msbuild=0)
-        const string stfUid = "Demo.AspNetCore.Mvc.Filters.Diagnostics.ServerTimingFilter";
         var stfQueue = ledgerDir.Combine("stf-queue.md");
         var stfFast = DocfxInProcess.Run(repo, "--uid", stfUid, "--assessment-queue", stfQueue);
         Assert.Equal(0, stfFast.ExitCode);
@@ -755,32 +871,6 @@ public sealed partial class ConsumerApiEndToEndTest(ITestOutputHelper output) : 
         Assert.Contains("FilterCollectionExtensions.AddServerTiming", stfQueueText, StringComparison.Ordinal);
 
         // 1B. Indirect target usage: valid companion calls, MVC callback, outside companion, negative & positive cases
-        const string idiomaticStfMd = """
-            ---
-            uid: Demo.AspNetCore.Mvc.Filters.Diagnostics.ServerTimingFilter
-            example:
-            - *content
-            ---
-            The following standalone program configures `ServerTiming` services and registers the MVC filter using the established `AddServerTiming` extensions and prints the registered filter count.
-
-            ```csharp
-            // Program.cs
-            using System;
-            using Demo.Extensions.AspNetCore.Diagnostics;
-            using Demo.Extensions.AspNetCore.Mvc.Filters;
-            using Microsoft.AspNetCore.Mvc;
-            using Microsoft.Extensions.DependencyInjection;
-
-            var services = new ServiceCollection();
-            services.AddServerTiming(options => { options.UseTimeMeasureProfiler = true; });
-            var mvcOptions = new MvcOptions();
-            mvcOptions.Filters.AddServerTiming();
-            Console.WriteLine($"Filters={mvcOptions.Filters.Count}");
-            ```
-            """;
-        const string auditUid = "Demo.AspNetCore.Mvc.Filters.AuditFilter";
-        const string widgetUid = "Demo.AspNetCore.Mvc.Widgets.Widget";
-        const string pipelineUid = "Demo.AspNetCore.Mvc.Widgets.Pipeline`1";
         await File.WriteAllTextAsync(stfPage, idiomaticStfMd, new UTF8Encoding(false), ct);
         // Build the 6-project API model once and compile all four representative consumer examples in a single batch.
         var batchRes = DocfxInProcess.Run(
@@ -819,30 +909,6 @@ public sealed partial class ConsumerApiEndToEndTest(ITestOutputHelper output) : 
             Assert.DoesNotContain(forb, widgetCandNames);
         }
 
-        const string mvcCallbackMd = """
-            ---
-            uid: Demo.AspNetCore.Mvc.Filters.Diagnostics.ServerTimingFilter
-            example:
-            - *content
-            ---
-            The following program registers the timing filter with MVC and resolves the configured options to report the filter count.
-
-            ```csharp
-            // Program.cs
-            using System;
-            using Demo.Extensions.AspNetCore.Mvc.Filters;
-            using Microsoft.AspNetCore.Builder;
-            using Microsoft.AspNetCore.Mvc;
-            using Microsoft.Extensions.DependencyInjection;
-            using Microsoft.Extensions.Options;
-
-            var builder = WebApplication.CreateBuilder();
-            builder.Services.AddControllers(options => { options.Filters.AddServerTiming(); });
-            await using var app = builder.Build();
-            var mvcOptions = app.Services.GetRequiredService<IOptions<MvcOptions>>().Value;
-            Console.WriteLine($"Filters={mvcOptions.Filters.Count}");
-            ```
-            """;
         await File.WriteAllTextAsync(stfPage, mvcCallbackMd, new UTF8Encoding(false), ct);
         try
         {
@@ -915,29 +981,22 @@ public sealed partial class ConsumerApiEndToEndTest(ITestOutputHelper output) : 
             await File.WriteAllTextAsync(stfPage, mvcCallbackMd.Replace(controllerReg, replacement, StringComparison.Ordinal), new UTF8Encoding(false), ct);
             DocfxReportAssert.HasError(DocfxInProcess.Run(repo, "--uid", stfUid).Report, "EXAMPLE_TARGET_NOT_USED", name);
         }
+    }
+}
 
-        // Companion package outside docfx.json also passes & compiles
-        const string outsideCompanionMd = """
-            ---
-            uid: Demo.AspNetCore.Mvc.Filters.Diagnostics.ServerTimingFilter
-            example:
-            - *content
-            ---
-            The following standalone program registers the timing filter through the companion extension package outside docfx metadata inputs and prints the filter count.
+/// <summary>Indirect target usage through companion packages, with the rejected and accepted usage shapes.</summary>
+public sealed class ConsumerApiIndirectUsageTest(ITestOutputHelper output) : Test(output)
+{
+    [Fact]
+    public async Task IndirectUsage_ShouldAcceptOnlyReachableCompanionCallsAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var repository = await ConsumerApiScenario.CreateAsync(ct);
+        var repo = repository.Root;
+        var stfPage = repository.ServerTimingPage;
 
-            ```csharp
-            // Program.cs
-            using System;
-            using Demo.CompanionOutsideDocfx;
-            using Microsoft.AspNetCore.Mvc;
-
-            var mvcOptions = new MvcOptions();
-            mvcOptions.Filters.AddCompanionTiming();
-            Console.WriteLine($"Filters={mvcOptions.Filters.Count}");
-            ```
-            """;
         await File.WriteAllTextAsync(stfPage, outsideCompanionMd, new UTF8Encoding(false), ct);
-        var stfOutside = DocfxInProcess.Run(repo, "--uid", stfUid, "--validate-samples");
+        var stfOutside = DocfxInProcess.Run(repo, "--uid", stfUid, "--build-api-model", "--validate-samples");
         DocfxReportAssert.NoError(stfOutside.Report, "EXAMPLE_TARGET_NOT_USED");
         DocfxReportAssert.NoError(stfOutside.Report, "SAMPLE_COMPILE_FAILED");
         Assert.Equal(0, stfOutside.ExitCode);
@@ -974,6 +1033,19 @@ public sealed partial class ConsumerApiEndToEndTest(ITestOutputHelper output) : 
             await File.WriteAllTextAsync(stfPage, $"---\nuid: {stfUid}\nexample:\n- *content\n---\nThe following example tests positive indirect recognition for {name} and prints output.\n\n```csharp\n{code}\n```\n", new UTF8Encoding(false), ct);
             DocfxReportAssert.NoError(DocfxInProcess.Run(repo, "--uid", stfUid).Report, "EXAMPLE_TARGET_NOT_USED", name);
         }
+    }
+}
+
+/// <summary>Factory and builder usage of a documented type, non-candidate exclusions and preserved placeholder rejections.</summary>
+public sealed class ConsumerApiFactoryUsageTest(ITestOutputHelper output) : Test(output)
+{
+    [Fact]
+    public async Task FactoryUsage_ShouldRequireAConsumedResultAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var repository = await ConsumerApiScenario.CreateAsync(ct);
+        var repo = repository.Root;
+        var widgetPage = repository.WidgetPage;
 
         // 2. Non-candidate exclusions (exception & enum) and async static-import factory call
         var exDisc = DocfxInProcess.Run(repo, "--uid", "Demo.AspNetCore.Mvc.Widgets.WidgetException").Report;
@@ -998,7 +1070,7 @@ public sealed partial class ConsumerApiEndToEndTest(ITestOutputHelper output) : 
             Console.WriteLine($"Name={item.Name}");
             ```
             """, new UTF8Encoding(false), ct);
-        var asyncWidgetRes = DocfxInProcess.Run(repo, "--uid", widgetUid, "--validate-samples");
+        var asyncWidgetRes = DocfxInProcess.Run(repo, "--uid", widgetUid, "--build-api-model", "--validate-samples");
         DocfxReportAssert.NoError(asyncWidgetRes.Report, "EXAMPLE_TARGET_NOT_USED");
         Assert.Equal(0, asyncWidgetRes.ExitCode);
         Assert.Equal(1, DocfxReportAssert.Summary(asyncWidgetRes.Report)["samplesCompiled"]!.GetValue<int>());
@@ -1030,11 +1102,21 @@ public sealed partial class ConsumerApiEndToEndTest(ITestOutputHelper output) : 
 
         await File.WriteAllTextAsync(widgetPage, "---\nuid: Demo.AspNetCore.Mvc.Widgets.Widget\nexample:\n- *content\n---\nThe following class parks a widget in a default holder property.\n\n```csharp\nusing Demo.AspNetCore.Mvc.Widgets;\nnamespace Samples;\npublic sealed class HolderSample\n{\n    public Widget Current { get; } = default!;\n    public string DescribeName() => Current.Name;\n}\n```\n", new UTF8Encoding(false), ct);
         DocfxReportAssert.HasError(DocfxInProcess.Run(repo, "--uid", widgetUid).Report, "EXAMPLE_DEFAULT_PLACEHOLDER");
+    }
+}
 
-        await File.WriteAllTextAsync(widgetPage, goodWidgetMd, new UTF8Encoding(false), ct);
+/// <summary>Behavioral ledger assessment of consumer API candidates.</summary>
+public sealed class ConsumerApiLedgerAssessmentTest(ITestOutputHelper output) : Test(output)
+{
+    [Fact]
+    public async Task LedgerAssessment_ShouldRequireACandidateRationaleAndRejectStaleEvidenceAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var repository = await ConsumerApiScenario.CreateAsync(ct);
+        var repo = repository.Root;
+        var ledgerDir = repository.Ledgers;
+        var stfPage = repository.ServerTimingPage;
 
-        // 3. Behavioral ledger candidate assessment & intentional lower-level rationale
-        await File.WriteAllTextAsync(stfPage, manualStfMd, new UTF8Encoding(false), ct);
         var stfLedger = ledgerDir.Combine("stf-ledger.json");
         var evidenceLog = ledgerDir.Write("stf-evidence.log", "Filters=1\n");
 
@@ -1153,7 +1235,7 @@ public sealed partial class ConsumerApiEndToEndTest(ITestOutputHelper output) : 
         Assert.Equal("scoped-passed", DocfxReportAssert.Summary(idiomaticFinal.Report)["completionState"]!.GetValue<string>());
 
         // 3f. Stale consumerApiCandidatesSha256 invalidates review and re-init resets disposition while preserving findings
-        var extraExtFile = repoDir.Combine("src", "Demo.Extensions.AspNetCore.Mvc", "Filters", "ExtraFilterExtensions.cs");
+        var extraExtFile = repository.Combine("src", "Demo.Extensions.AspNetCore.Mvc", "Filters", "ExtraFilterExtensions.cs");
         try
         {
             await File.WriteAllTextAsync(extraExtFile, """

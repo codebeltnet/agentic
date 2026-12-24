@@ -11,6 +11,7 @@ namespace Agentic.Tooling.Tests.Skills;
 /// one <c>pwsh</c> process parses every generated block with the PowerShell parser (nothing in a block is executed) and runs
 /// the generated <c>Assert-CsrunTestOutput</c> function against summary samples.
 /// </summary>
+[Trait("Category", "Integration")]
 public class CsrunPowerShellWrapperTest : Test
 {
     private const string Header = "Test run summary: Passed! - C:\\work\\Sample.dll (net10.0|x64)";

@@ -7,6 +7,7 @@ using Xunit;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>git-remote-pr preparation against a real repository, bare remote and fake GitHub CLI: publication and tracking, tracking problems, resolution and preconditions.</summary>
+[Trait("Category", "Integration")]
 public class GitRemotePrPreparationTest : Test
 {
     public GitRemotePrPreparationTest(ITestOutputHelper output) : base(output)

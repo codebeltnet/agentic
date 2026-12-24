@@ -50,6 +50,7 @@ internal sealed class OwnedProcessHandle : IDisposable
     public StreamReader StandardOutput => _windows is not null ? _windows.StandardOutput : _unix!.StandardOutput;
     public StreamReader StandardError => _windows is not null ? _windows.StandardError : _unix!.StandardError;
     public bool WaitForExit(int milliseconds) => _windows is not null ? _windows.WaitForExit(milliseconds) : _unix!.WaitForExit(milliseconds);
+    public Task WaitForExitAsync(CancellationToken cancellationToken) => _windows is not null ? _windows.WaitForExitAsync(cancellationToken) : _unix!.WaitForExitAsync(cancellationToken);
 
     public void StopOwned(int graceMilliseconds = 5000)
     {

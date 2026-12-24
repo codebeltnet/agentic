@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Agentic.Evals;
+using Agentic.Tooling.Execution;
 using Agentic.Tooling.Tests.Skills;
 using Codebelt.Extensions.Xunit;
 using Xunit;
@@ -14,6 +15,7 @@ namespace Agentic.Tooling.Tests.Evals;
 /// home that selects one recorded harness behavior. No test starts the real Codex CLI, authenticates or reaches a model:
 /// passing proves protocol conformance only.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class CodexRunnerConformanceTest(RunnerToolsFixture tools, ITestOutputHelper output) : Test(output), IClassFixture<RunnerToolsFixture>
 {
     private const string Model = "gpt-6-luna";
@@ -350,8 +352,8 @@ public sealed class CodexRunnerConformanceTest(RunnerToolsFixture tools, ITestOu
         ];
 
         using var scope = new Scope(tools, Auth.Subscription);
-        // The scenarios share no mutable state, so they run concurrently, bounded by the processor count.
-        using var gate = new SemaphoreSlim(Math.Clamp(Environment.ProcessorCount, 2, 8));
+        // The scenarios share no mutable state, so they run concurrently, bounded by the shared worker budget.
+        using var gate = new SemaphoreSlim(ResourceBudget.HostWorkers);
         var runs = scenarios.ToDictionary(s => s.Name, s => scope.CreateRun(s.Name, s.Configuration, s.Marker));
         var executed = await Task.WhenAll(scenarios.Select(async s =>
         {
@@ -658,6 +660,7 @@ public sealed class CodexRunnerConformanceTest(RunnerToolsFixture tools, ITestOu
                 ["timeout_seconds"] = 30,
                 ["concurrency"] = 1,
             });
+            TestRun.AuthorizeProfile(Profile);
             if (auth == Auth.Subscription)
             {
                 File.WriteAllText(Path.Combine(SubscriptionHome, "auth.json"), """{"canary":"not-logged"}""", Utf8);

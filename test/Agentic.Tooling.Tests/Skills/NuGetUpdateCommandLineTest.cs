@@ -8,6 +8,7 @@ using static Agentic.Tooling.Tests.Skills.NuGetUpdateFixture;
 namespace Agentic.Tooling.Tests.Skills;
 
 /// <summary>The dotnet-nuget-update tool's command line: feed sources without secrets, progress on stderr and in a file, overlap refusal and exit codes.</summary>
+[Trait("Category", "Integration")]
 public class NuGetUpdateCommandLineTest : Test
 {
     public NuGetUpdateCommandLineTest(ITestOutputHelper output) : base(output)

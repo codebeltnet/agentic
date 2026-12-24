@@ -12,6 +12,24 @@ using System.Diagnostics;
 //   restore <project> (stands in for `dotnet restore`: logs the project's sorted id=version set to FAKE_DOTNET_LOG and
 //                      fails when FAKE_DOTNET_MODE is FailAll, FailPackageVersion with FAKE_DOTNET_FAIL_PKG and
 //                      FAKE_DOTNET_FAIL_VER, or FailCombination with FAKE_DOTNET_FAIL_COMBO)
+//   Copied to an executable named docker, it stands in for the Docker CLI instead; see FakeDocker.
+//   With FAKE_PROCESS_HOLD=<dir> it ignores its arguments and stands in for a program such as dotnet or git; see HeldProgram.
+if (Environment.GetEnvironmentVariable("FAKE_PROCESS_HOLD") is { Length: > 0 } hold)
+{
+    return HeldProgram.Run(hold, args);
+}
+
+if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "docker")
+{
+    return FakeDocker.Run(args);
+}
+
+// Packed as Codebelt.Agentic.Cli with this marker, it stands in for another version of the tool; see FakeAgentic.
+if (File.Exists(FakeAgentic.Marker))
+{
+    return FakeAgentic.Run(args);
+}
+
 if (args is ["restore", var restoredProject, ..])
 {
     return FakeRestore.Run(restoredProject);
@@ -140,6 +158,37 @@ internal static class PidFile
     }
 }
 
+/// <summary>
+/// Lets a test inspect the program that runs this one: it writes &lt;name&gt;.pid to a directory and fails once that
+/// directory contains <c>release</c>. It leaves a server behind, as a build does, which writes server.pid and ends with the
+/// directory. Neither outlives a minute.
+/// </summary>
+internal static class HeldProgram
+{
+    public static int Run(string directory, string[] args)
+    {
+        var isServer = args is ["server"];
+        if (!isServer && !File.Exists(Path.Combine(directory, "server.pid")))
+        {
+            // Through the shell, so that the server does not inherit, and hold open, the output of this process.
+            Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "server") { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden })!.Dispose();
+        }
+
+        PidFile.Write(Path.Combine(directory, (isServer ? "server" : Path.GetFileNameWithoutExtension(Environment.ProcessPath)) + ".pid"), Environment.ProcessId);
+        for (var held = Stopwatch.StartNew(); held.Elapsed < TimeSpan.FromMinutes(1) && Directory.Exists(directory);)
+        {
+            if (!isServer && File.Exists(Path.Combine(directory, "release")))
+            {
+                break;
+            }
+
+            Thread.Sleep(50);
+        }
+
+        return 1;
+    }
+}
+
 internal static class FakeRestore
 {
     public static int Run(string project)
@@ -165,5 +214,36 @@ internal static class FakeRestore
         };
         Console.Out.WriteLine(failure ?? "restore succeeded");
         return failure is null ? 0 : 1;
+    }
+}
+
+// A daemon that has every image and whose container completes all phases: `run` writes one TRX to the /results mount.
+// FAKE_DOCKER_FAILED_TESTS is the number of failing tests, and `rm` fails with FAKE_DOCKER_RM_ERROR when that is set.
+internal static class FakeDocker
+{
+    public static int Run(string[] args)
+    {
+        switch (args[0])
+        {
+            case "run":
+                var failed = int.Parse(Environment.GetEnvironmentVariable("FAKE_DOCKER_FAILED_TESTS") ?? "0", System.Globalization.CultureInfo.InvariantCulture);
+                const string Source = "type=bind,source=";
+                const string Target = ",target=/results";
+                var results = args.Single(argument => argument.StartsWith(Source, StringComparison.Ordinal) && argument.EndsWith(Target, StringComparison.Ordinal))[Source.Length..^Target.Length];
+                File.WriteAllText(Path.Combine(results, "fake.trx"), $"""
+                    <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+                      <ResultSummary><Counters total="2" passed="{2 - failed}" failed="{failed}" /></ResultSummary>
+                    </TestRun>
+                    """);
+                var test = failed > 0 ? 1 : 0;
+                Console.Out.WriteLine($"##RT_PHASE_END:restore:0##\n##RT_PHASE_END:build:0##\n##RT_PHASE_END:test:{test}##");
+                return test;
+            case "rm" when Environment.GetEnvironmentVariable("FAKE_DOCKER_RM_ERROR") is { Length: > 0 } error:
+                Console.Error.WriteLine(error);
+                return 1;
+            default:
+                Console.Out.WriteLine("fake");
+                return 0;
+        }
     }
 }

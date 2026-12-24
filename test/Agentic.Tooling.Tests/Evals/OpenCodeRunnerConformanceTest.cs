@@ -13,6 +13,7 @@ namespace Agentic.Tooling.Tests.Evals;
 /// all of them out of reach. Every scenario is a marker file in the arm's home. No test starts the real OpenCode CLI,
 /// authenticates or reaches a model: passing proves protocol conformance only.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class OpenCodeRunnerConformanceTest(RunnerToolsFixture tools, ITestOutputHelper output) : Test(output), IClassFixture<RunnerToolsFixture>
 {
     private const string Model = "opencode/muse-spark-1.2-contributor-free";

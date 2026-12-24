@@ -30,6 +30,12 @@ internal sealed record EvalPreparationOptions
     public bool CodebeltReference { get; init; }
     public string? ModelCatalogPath { get; init; }
     public string? ReasoningEffort { get; init; }
+
+    /// <summary>The profile the human authorized as <c>runner/model/effort</c>; it must equal the selected one.</summary>
+    public string? AuthorizedProfile { get; init; }
+
+    /// <summary>The human's own words that ask for that profile; recorded in the manifest and never interpreted.</summary>
+    public string? HumanRequest { get; init; }
     public string ConfigurationProfile { get; init; } = "isolated-default";
     public string ToolProfile { get; init; } = "default";
     public int TimeoutSeconds { get; init; } = 900;
@@ -279,6 +285,7 @@ internal static partial class EvalPreparationCommand
         sb.AppendLine(CultureInfo.InvariantCulture, $"Profile: {profilePath}");
         sb.AppendLine(CultureInfo.InvariantCulture, $"Selected runner: {selection.Runner}");
         sb.AppendLine(CultureInfo.InvariantCulture, $"Selected model: {selection.Model}");
+        sb.AppendLine("This profile is fixed for every worker, grader, retry and rerun. Never edit it, substitute your own model or prepare a package with another one. If the profile cannot finish, report the blocker and stop; only the human can choose another.");
         sb.AppendLine("Run the commands below from any shell. Use .NET 10 or newer and Python 3 for reporting. The package tools are prebuilt. Each command prints one JSON document on stdout and reports progress on stderr.");
         sb.AppendLine();
         sb.AppendLine("## Phase 1 — blind execution");
@@ -300,12 +307,14 @@ internal static partial class EvalPreparationCommand
         sb.AppendLine();
         sb.AppendLine("Only after Phase 1 returns a successful terminal JSON summary, invoke the deterministic manifest bridge to validate the freeze and populate the canonical result paths before grading:");
         sb.AppendLine(CultureInfo.InvariantCulture, $"{cli} bridge --iteration \"{iterationDirectory}\" --require-complete --require-parallel-dispatch");
-        sb.AppendLine("Only if that bridge succeeds, reveal the grading key in `eval-metadata.json` to the Grader. The Grader may author exactly one package-root `grading.json` with schema `codebeltnet/agentic/eval-grading/1`; each entry contains only `eval_id`, `eval_name`, `configuration`, `assertion_index`, `assertion`, `passed`, and `evidence`. It must not edit raw execution results, canonical non-grading fields, hashes, paths, telemetry, or orchestration state.");
+        sb.AppendLine("Only if that bridge succeeds, grade every arm. This command starts one fresh session per arm on the selected runner and model and writes `grading.json`:");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"{cli} grade --iteration \"{iterationDirectory}\"");
+        sb.AppendLine("Never grade in your own context or on another model. If the command fails, report the blocker and stop. A human may supply the grading instead: exactly one package-root `grading.json` with schema `codebeltnet/agentic/eval-grading/1`; each entry contains only `eval_id`, `eval_name`, `configuration`, `assertion_index`, `assertion`, `passed`, and `evidence`. Grading must not edit raw execution results, canonical non-grading fields, hashes, paths, telemetry, or orchestration state.");
         sb.AppendLine("To display the authoritative top-level grading skeleton, run:");
         sb.AppendLine(CultureInfo.InvariantCulture, $"{cli} grading skeleton");
-        sb.AppendLine("Write `grading.json`, then validate it before finalization:");
+        sb.AppendLine("Validate `grading.json` before finalization:");
         sb.AppendLine(CultureInfo.InvariantCulture, $"{cli} grading validate --iteration \"{iterationDirectory}\" --grading \"grading.json\"");
-        sb.AppendLine("Grading validation is retryable; finalization is not. If validation fails, correct `grading.json` and rerun the validation command as many times as required. Do not invoke `grading apply` separately; the finalizer applies grading deterministically after revalidating it. Invoke finalization exactly once, and only after grading validation succeeds:");
+        sb.AppendLine("Grading validation is retryable; finalization is not. If a human-supplied `grading.json` fails validation, have it corrected and rerun the validation command as many times as required. Do not invoke `grading apply` separately; the finalizer applies grading deterministically after revalidating it. Invoke finalization exactly once, and only after grading validation succeeds:");
         sb.AppendLine(CultureInfo.InvariantCulture, $"{cli} finalize --iteration \"{iterationDirectory}\"");
         sb.AppendLine("The finalizer revalidates the manifest, profile, terminal orchestration/concurrency evidence, immutable freeze, raw artifacts, bridge, canonical results, and grading; it then generates and verifies all required reports. Return its machine-readable JSON summary and artifact paths with the verified paired comparison. A non-zero exit, missing artifact, integrity error, or report error means the evaluation is incomplete. Never repair, re-freeze, re-bridge a changed raw result, or report prose success.");
         sb.AppendLine();
@@ -431,6 +440,9 @@ internal static partial class EvalPreparationCommand
         }
 
         var selection = await ResolveExecutionSelectionAsync(options, repoRoot, cancellationToken).ConfigureAwait(false);
+        var reasoningEffort = string.IsNullOrWhiteSpace(options.ReasoningEffort) ? selection.DefaultReasoningEffort : options.ReasoningEffort;
+        var evalProfile = new EvalProfile(selection.Runner, selection.Model, reasoningEffort);
+        EvalProfilePolicy.AssertAuthorized(evalProfile, options.AuthorizedProfile, options.HumanRequest);
         var effectiveConcurrency = ResolveEffectiveConcurrency(selection.Runner, options.Concurrency, options.ConcurrencyExplicit);
 
         var cwd = string.IsNullOrWhiteSpace(options.WorkingDirectory) ? Environment.CurrentDirectory : options.WorkingDirectory;
@@ -474,6 +486,9 @@ internal static partial class EvalPreparationCommand
         }
 
         Directory.CreateDirectory(iterationDirectory);
+        // The SDK uses the nearest global.json above the working directory. An empty one keeps the SDK pin and the test
+        // runner of the repository that holds this package away from every arm; a fixture's own global.json still wins.
+        EvalPaths.WriteUtf8Lf(Path.Combine(iterationDirectory, "global.json"), "{}\n");
         CopyReportTool(iterationDirectory);
         var skillCreatorSource = ResolveSkillCreatorSourcePath(options.SkillCreatorPath);
         CopySkillCreatorEvalTools(iterationDirectory, skillCreatorSource);
@@ -487,20 +502,6 @@ internal static partial class EvalPreparationCommand
             ["sha256"] = runnerToolsIntegrity.Sha256,
             ["file_count"] = runnerToolsIntegrity.FileCount,
         };
-
-        string? reasoningEffort;
-        if (!string.IsNullOrWhiteSpace(options.ReasoningEffort))
-        {
-            reasoningEffort = options.ReasoningEffort;
-        }
-        else if (!string.IsNullOrWhiteSpace(selection.DefaultReasoningEffort))
-        {
-            reasoningEffort = selection.DefaultReasoningEffort;
-        }
-        else
-        {
-            reasoningEffort = null;
-        }
 
         var profile = new JsonObject
         {
@@ -669,8 +670,8 @@ internal static partial class EvalPreparationCommand
                 }
             }
 
-            var withRunManifest = BuildRunManifest(skill, candidateSkillName, iterationNumber, evalId, evalName, "with_skill", repoFiles, fixtureHash, skillHash, wantsGit, options.SkillExposure, interactionFile, interactionHash, candidateRoot, stagedPrerequisites);
-            var withoutRunManifest = BuildRunManifest(skill, candidateSkillName, iterationNumber, evalId, evalName, "without_skill", repoFiles, fixtureHash, null, wantsGit, options.SkillExposure, interactionFile, interactionHash, candidateRoot, stagedPrerequisites);
+            var withRunManifest = RunnerContracts.BuildRunManifest(skill, candidateSkillName, iterationNumber, evalId, evalName, "with_skill", repoFiles, fixtureHash, skillHash, wantsGit, options.SkillExposure, interactionFile, interactionHash, candidateRoot, stagedPrerequisites);
+            var withoutRunManifest = RunnerContracts.BuildRunManifest(skill, candidateSkillName, iterationNumber, evalId, evalName, "without_skill", repoFiles, fixtureHash, null, wantsGit, options.SkillExposure, interactionFile, interactionHash, candidateRoot, stagedPrerequisites);
             EvalPaths.WriteJsonFile(Path.Combine(evalDirectory, "with_skill", "run.json"), withRunManifest);
             EvalPaths.WriteJsonFile(Path.Combine(evalDirectory, "without_skill", "run.json"), withoutRunManifest);
 
@@ -804,7 +805,10 @@ internal static partial class EvalPreparationCommand
                 ["harness"] = selection.Harness,
                 ["runner"] = selection.Runner,
                 ["model"] = selection.Model,
+                ["reasoning_effort"] = reasoningEffort,
                 ["preset"] = selection.Preset,
+                ["authorized_profile"] = options.AuthorizedProfile,
+                ["human_request"] = options.HumanRequest,
             },
             ["runner_prompt"] = "RUN-THIS.prompt.md",
             ["execution_profile"] = "execution-profile.json",
@@ -875,6 +879,11 @@ internal static partial class EvalPreparationCommand
         await stdout.WriteLineAsync($"  Harness: {selection.Harness}").ConfigureAwait(false);
         await stdout.WriteLineAsync($"  Runner:  {selection.Runner}").ConfigureAwait(false);
         await stdout.WriteLineAsync($"  Model:   {selection.Model}").ConfigureAwait(false);
+        if (options.HumanRequest is not null)
+        {
+            await stdout.WriteLineAsync($"  Requested by the human, as stated by the caller: {options.HumanRequest}").ConfigureAwait(false);
+        }
+
         await stdout.WriteLineAsync($"  Timeout: {options.TimeoutSeconds} seconds").ConfigureAwait(false);
         await stdout.WriteLineAsync($"  Concurrency: {effectiveConcurrency.Value} ({effectiveConcurrency.Source})").ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(selection.Preset))
@@ -1208,8 +1217,6 @@ internal static partial class EvalPreparationCommand
 
     private static async Task<ExecutionSelection> ResolveExecutionSelectionAsync(EvalPreparationOptions options, string repoRoot, CancellationToken cancellationToken)
     {
-        const string codexDefaultModel = "gpt-6-luna";
-
         var supportedRunners = NativeEvalRunners.SelectableNames;
         var supportedText = supportedRunners.Count > 0 ? string.Join(", ", supportedRunners) : "(none found)";
 
@@ -1225,30 +1232,12 @@ internal static partial class EvalPreparationCommand
             throw new InvalidOperationException("Runner/model selection requires --runner when --model is supplied.");
         }
 
-        string? referenceEffort = null;
-        if (!hasRunner || string.Equals(options.Runner, "claude", StringComparison.OrdinalIgnoreCase))
+        if (!hasModel && (!hasRunner || string.Equals(options.Runner, "claude", StringComparison.OrdinalIgnoreCase)))
         {
-            var referencePath = Path.Combine(Resources, "eval-runners", "claude", "reference.json");
-            if (!File.Exists(referencePath))
-            {
-                throw new InvalidOperationException($"Codebelt Reference configuration '{referencePath}' is missing.");
-            }
-
-            var reference = EvalPaths.ReadJsonNode(referencePath).AsObject();
-            referenceEffort = reference["reasoning_effort"]?.GetValue<string>();
-            if (!hasModel)
-            {
-                var runner = reference["runner"]?.GetValue<string>() ?? string.Empty;
-                var model = reference["model"]?.GetValue<string>() ?? string.Empty;
-                var presetName = reference["preset"]?.GetValue<string>() ?? string.Empty;
-                if (runner != "claude" || !supportedRunners.Contains(runner) || string.IsNullOrWhiteSpace(model))
-                {
-                    throw new InvalidOperationException($"Invalid or unavailable Claude reference profile in '{referencePath}'.");
-                }
-
-                await ConfirmHarnessModelAsync(repoRoot, runner, model, options.ModelCatalogPath, cancellationToken).ConfigureAwait(false);
-                return new ExecutionSelection(runner, model, GetHarnessName(runner), presetName, referenceEffort);
-            }
+            var reference = EvalProfilePolicy.Reference;
+            await ConfirmHarnessModelAsync(repoRoot, reference.Runner, reference.Model, options.ModelCatalogPath, cancellationToken).ConfigureAwait(false);
+            var presetName = EvalPaths.ReadJsonNode(ClaudeEvalRunner.ReferencePath)["preset"]?.GetValue<string>() ?? string.Empty;
+            return new ExecutionSelection(reference.Runner, reference.Model, GetHarnessName(reference.Runner), presetName, reference.ReasoningEffort);
         }
 
         var resolvedRunner = supportedRunners.FirstOrDefault(r => string.Equals(r, options.Runner, StringComparison.OrdinalIgnoreCase));
@@ -1257,6 +1246,7 @@ internal static partial class EvalPreparationCommand
             throw new InvalidOperationException($"Unsupported runner '{options.Runner}'. Supported runner IDs: {supportedText}.");
         }
 
+        var defaults = EvalProfilePolicy.DefaultFor(resolvedRunner);
         var resolvedModel = hasModel ? options.Model! : null;
         var preset = "Custom";
         if (!hasModel)
@@ -1264,24 +1254,18 @@ internal static partial class EvalPreparationCommand
             switch (resolvedRunner)
             {
                 case "codex":
-                    resolvedModel = codexDefaultModel;
+                    resolvedModel = defaults!.Model;
                     preset = "Codex default";
                     break;
                 case "opencode":
-                    throw new InvalidOperationException("OpenCode requires an explicit --model selector from the discovered provider/model catalog.");
+                    throw new InvalidOperationException("OpenCode requires an explicit --model selector from the discovered provider/model catalog. Ask the human which one.");
                 default:
                     throw new InvalidOperationException($"Runner '{resolvedRunner}' has no repository-defined default model. Pass --model.");
             }
         }
 
         await ConfirmHarnessModelAsync(repoRoot, resolvedRunner, resolvedModel!, options.ModelCatalogPath, cancellationToken).ConfigureAwait(false);
-        var defaultEffort = resolvedRunner switch
-        {
-            "claude" => referenceEffort,
-            "codex" => "high",
-            _ => null,
-        };
-        return new ExecutionSelection(resolvedRunner, resolvedModel!, GetHarnessName(resolvedRunner), preset, defaultEffort);
+        return new ExecutionSelection(resolvedRunner, resolvedModel!, GetHarnessName(resolvedRunner), preset, defaults?.ReasoningEffort);
     }
 
     private static async Task ConfirmHarnessModelAsync(
@@ -1303,7 +1287,7 @@ internal static partial class EvalPreparationCommand
         }
         catch (Exception ex)
         {
-            throw new InvalidOperationException($"Runner '{runner}' model '{model}' could not be verified against current harness discovery. {ex.Message}", ex);
+            throw new InvalidOperationException($"Runner '{runner}' model '{model}' could not be verified against current harness discovery. {ex.Message} {EvalProfilePolicy.StopGuidance}", ex);
         }
     }
 
@@ -1603,65 +1587,6 @@ internal static partial class EvalPreparationCommand
             ["mode"] = "scripted",
             ["turns"] = normalized,
         };
-    }
-
-    internal static JsonObject BuildRunManifest(
-        string skillName,
-        string candidateSkillName,
-        int iterationNumber,
-        int evalId,
-        string evalName,
-        string configuration,
-        List<string> repoFiles,
-        string fixtureHash,
-        string? skillHash,
-        bool gitWorkspace,
-        string skillExposure,
-        string interactionFile,
-        string interactionHash,
-        string candidateRoot,
-        JsonObject? prerequisites)
-    {
-        var isWithSkill = configuration == "with_skill";
-        var effectiveCandidate = string.IsNullOrWhiteSpace(candidateSkillName) ? skillName : candidateSkillName;
-        var manifest = new JsonObject
-        {
-            ["schema"] = EvalSchemas.Run,
-            ["evalId"] = evalId,
-            ["evalName"] = evalName,
-            ["candidateSkillName"] = effectiveCandidate,
-            ["skillName"] = isWithSkill ? effectiveCandidate : null,
-            ["iteration"] = iterationNumber,
-            ["mode"] = configuration,
-            ["promptFile"] = "prompt.md",
-            ["workingDirectory"] = "repo",
-            ["homeDirectory"] = "home",
-            ["skillDirectory"] = isWithSkill ? candidateRoot : null,
-            ["freshContextRequired"] = true,
-            ["filesystemIsolationRequired"] = true,
-            ["isolatedHomeRequired"] = true,
-            ["gitWorkspace"] = gitWorkspace,
-            ["inputFiles"] = ToJsonArray(repoFiles),
-            ["fixtureHash"] = fixtureHash,
-            ["skillHash"] = isWithSkill ? skillHash : null,
-            ["skillExposure"] = isWithSkill ? skillExposure : "none",
-            ["contract"] = new JsonObject
-            {
-                ["sandboxRoot"] = ".",
-                ["workingDirectory"] = "repo",
-                ["homeDirectory"] = "home",
-                ["mustNotReadOutsideSandbox"] = true,
-                ["mustNotExposeGlobalSkillsOrConfig"] = true,
-            },
-        };
-        if (prerequisites is not null) manifest["prerequisites"] = prerequisites.DeepClone();
-        if (!string.IsNullOrWhiteSpace(interactionFile))
-        {
-            manifest["interactionFile"] = interactionFile;
-            manifest["interactionHash"] = interactionHash;
-        }
-
-        return manifest;
     }
 
     private static JsonObject BuildResultStub(string skillName, int iterationNumber, int evalId, string evalName, string configuration, List<string> assertions)
@@ -2099,8 +2024,8 @@ internal static partial class EvalPreparationCommand
         sb.AppendLine();
         sb.AppendLine(CultureInfo.InvariantCulture, $"1. Read `execution-profile.json` and the selected runner descriptor. If `runner` or `model` is missing or unsupported, fail clearly instead of guessing. For `delegation.dispatch_owner=runner`, invoke {cli} `fanout --iteration` exactly once with the caller shell/tool timeout set to at least the package-computed Phase 1 allowance. It performs all preflight, native dispatch, concurrency, terminal registration, timeout handling, and raw-evidence freezing. For `delegation.dispatch_owner=orchestrator`, use only the descriptor-declared native worker mechanism, then invoke {cli} `freeze --iteration` after every arm is terminal.");
         sb.AppendLine("2. A caller/tool timeout or interrupted conversation does not authorize rerunning Phase 1. Do not execute an arm in the parent context, create a second worker for a runner-owned arm, expose grading material during execution, or author/repair raw evidence. If Phase 1 reports incompatible or Phase 1/freezing fails, stop: the evaluation is incomplete and a fresh package/code fix is required. Never patch package-local runner code, delete orchestration state, delete execution results, delete or replace `execution-freeze.json`, rerun Phase 1, or manually broaden a capability check.");
-        sb.AppendLine(CultureInfo.InvariantCulture, $"3. After the freeze succeeds, invoke {cli} `bridge --iteration` with `--require-complete --require-parallel-dispatch` and add `--require-native-delegation` when the selected descriptor has `dispatch_owner=runner`. Only after that deterministic bridge succeeds, give the grading key to the Grader. The Grader writes only the package-root `grading.json` grading-only artifact. It must not modify execution results, canonical non-grading fields, hashes, paths, telemetry, or orchestration state.");
-        sb.AppendLine(CultureInfo.InvariantCulture, $"4. To display the authoritative grading skeleton, invoke {cli} `grading skeleton`. After writing `grading.json`, invoke {cli} `grading validate --iteration \"{iterationDirectory}\" --grading grading.json` before finalization. Grading validation is retryable; finalization is not. Correct and rerun validation until it succeeds.");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"3. After the freeze succeeds, invoke {cli} `bridge --iteration` with `--require-complete --require-parallel-dispatch` and add `--require-native-delegation` when the selected descriptor has `dispatch_owner=runner`. Only after that deterministic bridge succeeds, invoke {cli} `grade --iteration`, which grades every arm in a fresh session of the selected runner and model and writes only the package-root `grading.json`. A human may supply that file instead. Grading must not modify execution results, canonical non-grading fields, hashes, paths, telemetry, or orchestration state.");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"4. To display the authoritative grading skeleton, invoke {cli} `grading skeleton`. Then invoke {cli} `grading validate --iteration \"{iterationDirectory}\" --grading grading.json` before finalization. Grading validation is retryable; finalization is not. Have a rejected human-supplied file corrected, then validate again.");
         sb.AppendLine(CultureInfo.InvariantCulture, $"5. Invoke {cli} `finalize --iteration` exactly once, only after grading validation succeeds. It applies grading through the deterministic grading boundary, validates the frozen evidence, idempotent bridge, complete grading, and report outputs. Return its machine-readable summary with the verified paired comparison.");
         sb.AppendLine();
         sb.AppendLine("`RUN-THIS.prompt.md` is the external Eval Orchestrator handoff. It never executes an eval arm in its own model context. Same-session scripted interactions are allowed only when the selected runner proves that capability; paired runs receive identical deterministic turns. The package is complete only when the finalizer exits successfully.");
@@ -2111,7 +2036,7 @@ internal static partial class EvalPreparationCommand
         sb.AppendLine();
         sb.AppendLine("## Report artifacts");
         sb.AppendLine();
-        sb.AppendLine("The package bridge writes each `results/*.result.json` from the runner-produced execution result at its exact manifest-declared path. The external Grader authors only the package-root grading artifact; the deterministic application helper projects it onto canonical results without changing any other field:");
+        sb.AppendLine("The package bridge writes each `results/*.result.json` from the runner-produced execution result at its exact manifest-declared path. Grading produces only the package-root grading artifact; the deterministic application helper projects it onto canonical results without changing any other field:");
         sb.AppendLine();
         sb.AppendLine("- `model`, `harness` - what actually ran it, as specifically as you know");
         sb.AppendLine("- `executed_utc` - when");

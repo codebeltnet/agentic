@@ -442,7 +442,7 @@ internal sealed partial class DocfxRunActionGenerator
                         break;
                     }
 
-                    return (o, Fail($"Unknown argument: {arg}"));
+                    return (o, Fail($"Unknown argument: {arg}\nFor the options, run: docfx --help"));
             }
 
             i++;

@@ -42,6 +42,9 @@ internal static class ChildProcess
 
     private static readonly TimeSpan DrainGrace = TimeSpan.FromSeconds(10);
 
+    // The root's own console host is in its job and ends up to about 20 ms after it; only what outlives this is a descendant.
+    private static readonly TimeSpan ConsoleHostGrace = TimeSpan.FromMilliseconds(250);
+
     /// <summary>
     /// Starts the process, invokes <paramref name="onLine"/> for every output line (second argument true for stderr,
     /// possibly from two threads at once), and returns when the tree has ended and both pipes are drained or the drain
@@ -116,6 +119,15 @@ internal static class ChildProcess
 
         var elapsed = clock.Elapsed;
         var lingering = !await DrainAsync(stdoutPump, stderrPump).ConfigureAwait(false);
+        if (!process.HasDrainedPromptly())
+        {
+            var teardown = Stopwatch.StartNew();
+            while (process.QueryAccounting().ActiveProcesses > 0 && teardown.Elapsed < ConsoleHostGrace)
+            {
+                await Task.Delay(20, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+
         var accounting = process.QueryAccounting();
         lingering |= accounting.ActiveProcesses > 0;
         return new ChildProcessOutcome(

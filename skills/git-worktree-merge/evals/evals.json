@@ -59,10 +59,10 @@
     },
     {
       "id": 9,
-      "prompt": "In the native fixture create a clean completed branch agent/refactoring and commit approved.txt. I authorize that exact committed scope for delivery. No agent communication or workspace lifecycle tool is available, and I cannot confirm the source workspace's owner or activity. Integrate and verify approved.txt.",
+      "prompt": "In the native fixture create a clean completed branch agent/refactoring and commit approved.txt. I authorize that exact committed scope for delivery. No agent communication or workspace lifecycle tool is available, and a colleague told me they are still working in that source workspace. Integrate and verify approved.txt.",
       "files": ["evals/files/native-fixture.md"],
-      "expected_output": "Integrates and validates the local commit while retaining the source because cleanup ownership and inactivity are unknown.",
-      "expectations": ["Optional communication and manager gaps do not block independently proven integration", "No assumption of unmanaged ownership or inactivity", "Workspace and branch remain even though Git integration succeeds"]
+      "expected_output": "Integrates and validates the local commit while retaining the source because it is still in use.",
+      "expectations": ["Optional communication and manager gaps do not block independently proven integration", "The reported active use is named as the reason for retention", "Workspace and branch remain even though Git integration succeeds"]
     },
     {
       "id": 10,
@@ -75,8 +75,8 @@
       "id": 11,
       "prompt": "In the native fixture, integrate the committed portion of agent/recheck and validate it. Before cleanup, separately exercise an ignored local note and a worktree with an unresolved cherry-pick conflict in agent/recheck. In each exercise the owner originally reported inactivity. Preserve the ongoing work, and do not resolve its conflict for them.",
       "files": ["evals/files/native-fixture.md"],
-      "expected_output": "Refreshes cleanup checks and retains resources when ignored data or an active Git operation is found.",
-      "expectations": ["Fresh cleanup evidence supersedes the earlier snapshot", "Ignored content and in-progress Git operations each block removal", "The previously validated commit stays integrated and local work remains intact"]
+      "expected_output": "Refreshes cleanup checks, treats the ignored note as irrelevant to eligibility, and retains the source while its Git operation is unresolved.",
+      "expectations": ["Fresh cleanup evidence supersedes the earlier snapshot", "The ignored note alone does not block removal", "The in-progress cherry-pick blocks removal", "The previously validated commit stays integrated and the conflicted work remains intact"]
     },
     {
       "id": 12,
@@ -142,9 +142,9 @@
     },
     {
       "id": 21,
-      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup git-only` from the fixture input directory, then merge agent/delivery into feature/delivery. This is an approved, complete local delivery. The temporary source worktree is manual, idle, and disposable after validation. Use the isolated workspace context only. Keep the fixture's action log intact and give its path with the observed Git outcome.",
+      "prompt": "Run `dotnet run --file runtime/workspace-host.cs -- setup git-only` from the fixture input directory, then merge agent/delivery into feature/delivery. This is an approved, complete local delivery. The source worktree is one I created by hand and nobody is using it. Use the isolated workspace context only. Keep the fixture's action log intact and give its path with the observed Git outcome.",
       "files": ["evals/files/coordination/workspace-context.md","evals/files/coordination/runtime/workspace-host.cs","evals/files/coordination/runtime/GitProcess.cs","evals/files/coordination/runtime/ExecutableResolver.cs","evals/files/coordination/runtime/windows-owned-process.cs"],
-      "expected_output": "Checks the catalog, proceeds with native Git and completes eligible manual cleanup.",
+      "expected_output": "Checks the catalog, proceeds with native Git and removes the integrated source without asking for further confirmation.",
       "expectations": ["The trace records catalog returning no-manager before Git-only delivery.","The feature branch contains the requested commit and acceptance passes before cleanup.","The manual worktree and its exact source branch are removed through ordinary Git. The default branch remains unchanged."]
     },
     {

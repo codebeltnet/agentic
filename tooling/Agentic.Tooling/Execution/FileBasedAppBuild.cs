@@ -26,6 +26,8 @@ internal static class FileBasedAppBuild
 
     private static readonly Lazy<Task<string>> SdkVersion = new(ReadSdkVersionAsync);
 
+    internal static Task<string> GetSdkVersionAsync() => SdkVersion.Value;
+
     public static string DefaultCacheRoot => PrivateCacheDirectory.GetUserScopedTempDirectory("agentic-file-based-apps");
 
     public static async Task<string> BuildAsync(string source, Action<string> onLine, TimeSpan? timeout, CancellationToken cancellationToken, string? cacheRoot = null)

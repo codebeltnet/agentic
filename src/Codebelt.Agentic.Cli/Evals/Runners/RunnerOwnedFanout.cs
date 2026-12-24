@@ -119,7 +119,7 @@ internal static class RunnerOwnedFanout
             progress.Progress($"preflight started for {records.Count} arms");
             var incompatibleCount = 0;
             var checks = await RunOrderedAsync(records.Count, identity.Profile.Concurrency,
-                (index, stop) => Task.FromResult(InvokePreflight(identity, records[index], progressPath, stop)),
+                (index, stop) => InvokePreflightAsync(identity, records[index], progressPath, stop),
                 cancellationToken).ConfigureAwait(false);
             for (var index = 0; index < records.Count; index++)
             {
@@ -176,7 +176,7 @@ internal static class RunnerOwnedFanout
                 }
 
                 progress.Progress($"execute {completedCount}/{records.Count} terminal, {failedCount} unsuccessful, {running.Count} active");
-                var index = RunnerChildProcess.WaitAny(running, cancellationToken: cancellationToken);
+                var index = await RunnerChildProcess.WaitAnyAsync(running, cancellationToken).ConfigureAwait(false);
                 terminal = running[index];
                 running.RemoveAt(index);
                 var exitCode = terminal.Complete();
@@ -272,7 +272,7 @@ internal static class RunnerOwnedFanout
         }
     }
 
-    private static PreflightSummary.PreflightInvocation InvokePreflight(
+    private static async Task<PreflightSummary.PreflightInvocation> InvokePreflightAsync(
         PackageRunnerIdentity identity, ManifestRunRecord record, string progressPath, CancellationToken cancellationToken)
     {
         var prefix = Path.Combine(Path.GetTempPath(), $"agentic-runner-preflight-{Guid.NewGuid():N}");
@@ -282,9 +282,9 @@ internal static class RunnerOwnedFanout
         {
             using var child = StartChild(identity, record, "preflight", stdout, stderr,
                 progressPath, EvalSchemas.PreflightTimeoutSeconds);
-            _ = RunnerChildProcess.WaitAny([child], cancellationToken: cancellationToken);
+            _ = await RunnerChildProcess.WaitAnyAsync([child], cancellationToken).ConfigureAwait(false);
             var exitCode = child.Complete();
-            var output = File.ReadAllText(stdout, EvalPaths.Utf8NoBom);
+            var output = await File.ReadAllTextAsync(stdout, EvalPaths.Utf8NoBom, cancellationToken).ConfigureAwait(false);
             JsonObject? result = null;
             string? parseError = null;
             if (!string.IsNullOrWhiteSpace(output) && child.CleanupFailures.Count == 0)

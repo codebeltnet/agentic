@@ -14,7 +14,7 @@ internal static class Program
           agentic-tooling measure --workloads <file> --repo-root <dir> --out <dir> [--runs <n>] [--only <name>]...
                                   [--progress-file <file>] [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
           agentic-tooling summarize --runs-file <runs.jsonl> [--json]
-          agentic-tooling validate-local [--max-concurrency <n>] [--timeout-seconds <n>] [--deadline-seconds <n>] [--output-root <dir>]
+          agentic-tooling validate-local [--max-concurrency <n>] [--max-threads <n>] [--timeout-seconds <n>] [--deadline-seconds <n>] [--output-root <dir>]
                                          [--workflow-path <file>] [--repository-root <dir>] [--suite-launcher <token>]... [--progress-file <file>] [--list-suites] [--json]
                                          [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
           agentic-tooling run-parallel --items <file> --out <dir> [--max-concurrency <n>] [--timeout-seconds <n>] [--label <text>]
@@ -26,11 +26,7 @@ internal static class Program
           agentic-tooling stamp-launcher-guidance [--repository-root <dir>]
           agentic-tooling verify-tooling-language [--repository-root <dir>]
           agentic-tooling run-ci-suite [--repository-root <dir>] --name <matrix-entry> [observability]
-          agentic-tooling validate-repository [--repository-root <dir>] --suite <Templates|Worktrees|Tooling|Docfx|Pr> [--ref <ref>] [--version <version>] [observability]
-          agentic-tooling validate-agent-smith [--repository-root <dir>] [--ref <ref>]
-          agentic-tooling validate-agent-smith-ref [--repository-root <dir>]
-          agentic-tooling validate-scaffold-mtp [--repository-root <dir>] [--scope <All|App|Library>]
-          agentic-tooling run-template-regressions [--repository-root <dir>]
+          agentic-tooling validate-repository [--repository-root <dir>] --suite <Templates|Tooling|Docfx> [--max-threads <n>] [--ref <ref>] [--version <version>] [observability]
           agentic-tooling eval-models [--repository-root <dir>] [--runner <claude|codex|opencode>] [--catalog-path <file>] [--require-model <id>] [--refresh] [observability]
           agentic-tooling prepare-evals [--repository-root <dir>] [--working-directory <dir>] (--skill <name> | --changed | --collect-results <dir>) [options] [observability]
           agentic-tooling eval-stage-prerequisites [--repository-root <dir>] --run-root <dir> --candidate-name <name> --requirements-json <json> [observability]
@@ -67,7 +63,7 @@ internal static class Program
                     Exit 0 only when every item passed; 1 when one failed or timed out; 2 for an invalid item file.
         stamp-launcher-guidance
                     Writes AgenticCliVersion.LauncherReference to references/sdk-launcher.md in every skill that runs
-                    Codebelt.Agentic.Cli, and prints each file it changed. SKILL.md keeps only AgenticCliVersion.LauncherPointer;
+                    Codebelt.Agentic.Cli, and prints each file it changed. SKILL.md points to that reference;
                     the Templates suite rejects a stale or missing reference.
         csrun-integration
                     Optional maintainer integration for dotnet-csrun: runs the focused fixtures through a trusted local csrun.ps1
@@ -80,6 +76,11 @@ internal static class Program
     public static async Task<int> Main(string[] args)
     {
         if (Path.GetFileName(typeof(Agentic.Evals.EvalRunnerCli).Assembly.Location) == "eval-runner.dll") return await Agentic.Evals.EvalRunnerCli.RunAsync(args);
+        if (BackgroundThrottling.OptOutProcessTree() is { } limitation)
+        {
+            await Console.Error.WriteLineAsync($"[WARN] agentic-tooling | {limitation}").ConfigureAwait(false);
+        }
+
         using var cancellation = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) =>
         {
@@ -103,10 +104,6 @@ internal static class Program
                 "verify-tooling-language" => await VerifyToolingLanguageAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "run-ci-suite" => await RunCiSuiteAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "validate-repository" => await ValidateRepositoryAsync(args[1..], cancellation.Token).ConfigureAwait(false),
-                "validate-agent-smith" => await ValidateAgentSmithAsync(args[1..], cancellation.Token).ConfigureAwait(false),
-                "validate-agent-smith-ref" => await ValidateAgentSmithRefAsync(args[1..], cancellation.Token).ConfigureAwait(false),
-                "validate-scaffold-mtp" => await ValidateScaffoldMtpAsync(args[1..], cancellation.Token).ConfigureAwait(false),
-                "run-template-regressions" => await RunTemplateRegressionsAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "eval-models" => await EvalModelsAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "prepare-evals" => await PrepareEvalsAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "eval-stage-prerequisites" => await EvalStagePrerequisitesAsync(args[1..], cancellation.Token).ConfigureAwait(false),
@@ -274,9 +271,10 @@ internal static class Program
         var suite = arguments.Required("--suite");
         var reference = arguments.Optional("--ref");
         var explicitVersion = arguments.Optional("--version");
+        var testThreads = TestThreads(arguments);
         var progress = CommandProgress(arguments, "validate-repository");
         arguments.EnsureConsumed();
-        return RepositoryValidation.RunAsync(root, suite, reference, Console.Out, Console.Error, cancellationToken, progress, explicitVersion);
+        return RepositoryValidation.RunAsync(root, suite, reference, Console.Out, Console.Error, cancellationToken, progress, explicitVersion, testThreads);
     }
 
     private static async Task<int> CsrunIntegrationAsync(string[] args, CancellationToken cancellationToken)
@@ -295,41 +293,6 @@ internal static class Program
         {
             progress.EndIfUnfinished(cancellationToken);
         }
-    }
-
-    private static Task<int> ValidateAgentSmithAsync(string[] args, CancellationToken cancellationToken)
-    {
-        var arguments = new ArgumentReader(args);
-        var root = arguments.RepositoryRoot();
-        var reference = arguments.Optional("--ref");
-        var builtCli = arguments.Optional("--built-cli");
-        arguments.EnsureConsumed();
-        return AgentSmithValidation.RunAsync(root, reference, Console.Out, Console.Error, cancellationToken, builtCli);
-    }
-
-    private static Task<int> ValidateAgentSmithRefAsync(string[] args, CancellationToken cancellationToken)
-    {
-        var arguments = new ArgumentReader(args);
-        var root = arguments.RepositoryRoot();
-        arguments.EnsureConsumed();
-        return AgentSmithValidation.RunRefIsolationAsync(root, Console.Out, Console.Error, cancellationToken);
-    }
-
-    private static Task<int> ValidateScaffoldMtpAsync(string[] args, CancellationToken cancellationToken)
-    {
-        var arguments = new ArgumentReader(args);
-        var root = arguments.RepositoryRoot();
-        var scope = arguments.Optional("--scope") ?? "All";
-        arguments.EnsureConsumed();
-        return ScaffoldMtpValidation.RunAsync(root, scope, Console.Out, Console.Error, cancellationToken);
-    }
-
-    private static Task<int> RunTemplateRegressionsAsync(string[] args, CancellationToken cancellationToken)
-    {
-        var arguments = new ArgumentReader(args);
-        var root = arguments.RepositoryRoot();
-        arguments.EnsureConsumed();
-        return TemplateRegressionBatch.RunAsync(root, Console.Out, Console.Error, cancellationToken);
     }
 
     private static Task<int> EvalModelsAsync(string[] args, CancellationToken cancellationToken)
@@ -379,6 +342,8 @@ internal static class Program
         var codebeltReference = arguments.Flag("--codebelt-reference");
         var modelCatalogPath = arguments.Optional("--model-catalog-path");
         var reasoningEffort = arguments.Optional("--reasoning-effort");
+        var authorizedProfile = arguments.Optional("--authorized-profile");
+        var humanRequest = arguments.Optional("--human-request");
         var configurationProfile = arguments.Optional("--configuration-profile") ?? "isolated-default";
         var toolProfile = arguments.Optional("--tool-profile") ?? "default";
         var timeoutSeconds = Integer(arguments, "--timeout-seconds", 900, 1, 86400);
@@ -400,7 +365,7 @@ internal static class Program
 
         var options = new EvalPreparationOptions
         {
-            PackageFactory = EvalPreparationCommand.PackAgenticCliAsync,
+            PackageFactory = RepositoryEvalPackage.PackAgenticCliAsync,
             RepositoryRoot = root,
             WorkingDirectory = workingDirectory,
             Skill = skill,
@@ -417,6 +382,8 @@ internal static class Program
             CodebeltReference = codebeltReference,
             ModelCatalogPath = modelCatalogPath,
             ReasoningEffort = reasoningEffort,
+            AuthorizedProfile = authorizedProfile,
+            HumanRequest = humanRequest,
             ConfigurationProfile = configurationProfile,
             ToolProfile = toolProfile,
             TimeoutSeconds = timeoutSeconds,
@@ -532,12 +499,13 @@ internal static class Program
         return options;
     }
 
-    private static ValidateLocalOptions ParseValidateLocal(string[] args)
+    internal static ValidateLocalOptions ParseValidateLocal(string[] args)
     {
         var arguments = new ArgumentReader(args);
         var options = new ValidateLocalOptions
         {
             MaxConcurrency = Integer(arguments, "--max-concurrency", ResourceBudget.DefaultConcurrency(Environment.ProcessorCount), 1, 128),
+            TestThreads = TestThreads(arguments),
             TimeoutSeconds = Integer(arguments, "--timeout-seconds", 900, 0, 86400),
             DeadlineSeconds = Integer(arguments, "--deadline-seconds", 0, 0, 86400),
             OutputRoot = arguments.Optional("--output-root"),
@@ -555,6 +523,10 @@ internal static class Program
         return options;
     }
 
+    /// <summary>The caller's test thread limit: <c>--max-threads</c>, or else the environment variable.</summary>
+    private static int? TestThreads(ArgumentReader arguments) =>
+        arguments.Optional("--max-threads") is null ? ResourceBudget.RequestedTestThreads() : Integer(arguments, "--max-threads", 1, 1, 1024);
+
     private static RunParallelOptions ParseRunParallel(string[] args)
     {
         var arguments = new ArgumentReader(args);
@@ -562,7 +534,7 @@ internal static class Program
         {
             ItemsPath = Path.GetFullPath(arguments.Required("--items")),
             OutputDirectory = Path.GetFullPath(arguments.Required("--out")),
-            MaxConcurrency = Integer(arguments, "--max-concurrency", Environment.ProcessorCount, 1, 128),
+            MaxConcurrency = Integer(arguments, "--max-concurrency", ResourceBudget.HostWorkers, 1, 128),
             TimeoutSeconds = Integer(arguments, "--timeout-seconds", 600, 0, 86400),
             Label = arguments.Optional("--label") ?? "run-parallel",
             ProgressFile = arguments.Optional("--progress-file"),

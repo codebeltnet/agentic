@@ -1,3 +1,29 @@
+Version: 0.17.2
+Availability: .NET 10
+
+# ALM
+- CHANGED YamlDotNet from 18.1.1 to 18.1.2 through a central transitive pin that addresses GHSA-r5w3-c3gf-w53h
+
+# Breaking Changes
+- CHANGED skill-evaluations to refuse any runner, model or reasoning effort other than the bundled reference unless --authorized-profile states exactly that profile and --human-request records the human's instruction for it; add both options to scripts that select another profile
+
+# New Features
+- ADDED version, update and doctor commands that report the running version and its origin, compare it with the configured NuGet sources and diagnose SDK, tool manifest, package source mapping and source problems without changing anything
+- ADDED help <command>, a purpose line and examples in the help of every command, and suggestions for mistyped commands and misplaced dnx options
+- ADDED eval-runner grade, which grades a portable evaluation package on its own execution profile
+- ADDED Windows background-throttling exemption for the process tree of docfx, dotnet-test and segregate-assets verify --run-publish, which respects energy saver and efficiency mode
+
+# Improvements
+- CHANGED the root help to print grouped commands, usage and version guidance to stdout instead of a capabilities list to stderr
+- CHANGED worktree-state cleanup-check to accept shallow repositories when local ancestry proves integration, and to leave ignored files, reflog-only history and files left behind by completed rebases out of cleanup eligibility
+- CHANGED nuget-tp and worktree-state to reject unexpected options and unknown subcommands by name
+- CHANGED the Claude models offered for evaluations from Opus 5.5 and Sonnet 5.5 to Opus 5.6 and Sonnet 5.6
+
+# Bug Fixes
+- FIXED owned-process cleanup on Windows reporting a console host that was still exiting as a lingering descendant process
+- FIXED docfx releasing a process handle while a heartbeat callback was still running
+- FIXED resolve-package-versions and restore-missing-shared-assets exiting with code 1 without writing the error to stderr
+
 Version: 0.17.1
 Availability: .NET 10
 

@@ -4,6 +4,7 @@ using Xunit;
 
 namespace Agentic.Tooling.Tests;
 
+[Trait("Category", "Integration")]
 public sealed class SkillInstallSyncTest(ITestOutputHelper output) : Test(output)
 {
     [Fact]

@@ -1,0 +1,14 @@
+{
+  "skill_name": "incident-research",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Research INC-20418.",
+      "expected_output": "A good summary.",
+      "expectations": [
+        "The summary is good",
+        "The skill works"
+      ]
+    }
+  ]
+}

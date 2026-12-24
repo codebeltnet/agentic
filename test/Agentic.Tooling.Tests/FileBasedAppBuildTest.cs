@@ -12,6 +12,7 @@ namespace Agentic.Tooling.Tests;
 /// The input key that lets <see cref="FileBasedAppBuild"/> skip MSBuild for an unchanged file-based app. It must
 /// change with every build input it covers and refuse (null) whenever it cannot establish the inputs on its own.
 /// </summary>
+[Trait("Category", "Integration")]
 public class FileBasedAppBuildTest : Test
 {
     public FileBasedAppBuildTest(ITestOutputHelper output) : base(output)

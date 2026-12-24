@@ -286,6 +286,20 @@ public sealed class WindowsOwnedProcess : IDisposable
             throw new TimeoutException("Windows job termination grace expired before all owned processes exited.");
         }
 
+        // A console child's host process outlives it by a millisecond or two, so a timer-based wait costs every call a full
+        // timer tick. Checks for up to 10 ms without sleeping; a caller waits asynchronously when this returns false.
+        public bool HasDrainedPromptly()
+        {
+            var clock = Stopwatch.StartNew();
+            var spinner = new SpinWait();
+            while (QueryAccounting().ActiveProcesses > 0)
+            {
+                if (clock.ElapsedMilliseconds >= 10) return false;
+                spinner.SpinOnce(sleep1Threshold: -1);
+            }
+            return true;
+        }
+
         // Read-only accounting for the whole owned tree, used by measurement tooling. PeakJobMemory is the
         // peak committed (private) memory of all live job processes combined, not a working-set figure.
         public JobAccounting QueryAccounting()

@@ -29,11 +29,19 @@ internal static class ReleaseScopeApp
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
     };
 
+    private const string Usage = """
+        resolve-release-scope [--repository <path>] [--base-ref <ref>] [--head-ref <ref>] [--target-version <version>]
+                              [--continue-release] [--publication-evidence <path>] [--check-publication]
+                              [--progress-file <path>] [--heartbeat-seconds <n>] [--quiet] [--no-heartbeat]
+        Defaults: the current directory and HEAD. Only --check-publication contacts a remote, through gh.
+        stdout carries the JSON scope. Exit codes: 0 resolved, 1 not resolved (see scope_status) or usage error.
+        """;
+
     public static async Task<int> RunAsync(string[] args)
     {
         if (args is ["help" or "--help" or "-h"])
         {
-            await Console.Error.WriteLineAsync("resolve-release-scope [--repository <path>] [--base-ref <ref>] [--head-ref <ref>] [--target-version <version>] [--continue-release] [--publication-evidence <path>] [--check-publication] [--progress-file <path>] [--heartbeat-seconds <n>] [--quiet] [--no-heartbeat]");
+            await Console.Error.WriteLineAsync(Usage);
             return 0;
         }
 
@@ -53,7 +61,7 @@ internal static class ReleaseScopeApp
         }
         catch (ArgumentException exception)
         {
-            await Console.Error.WriteLineAsync(exception.Message);
+            await Console.Error.WriteLineAsync($"{exception.Message}\n{Usage}");
             return 1;
         }
 

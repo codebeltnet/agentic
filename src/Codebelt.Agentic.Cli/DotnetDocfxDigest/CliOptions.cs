@@ -343,7 +343,7 @@ internal static class DocfxCliOptions
                         options.WriteOverwriteRequestPath = v14;
                         break;
                     }
-                    error = $"Unknown argument: {arg}";
+                    error = $"Unknown argument: {arg}\nFor the options, run: docfx --help";
                     return false;
             }
         }

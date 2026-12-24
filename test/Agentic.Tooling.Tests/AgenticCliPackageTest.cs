@@ -19,11 +19,12 @@ namespace Agentic.Tooling.Tests;
 /// CI and release operations. The package is the one this build packs, or, when <c>AGENTIC_CLI_PACKAGE_SOURCE</c>
 /// names a directory, the release artifact found there. Each case isolates the NuGet global packages folder, HTTP cache,
 /// user-level NuGet configuration and the .NET CLI home, so nothing reaches the host's caches, configuration or tool
-/// registrations. Its concurrent SDK processes run alone, after the parallel tests, so they neither crowd out the
-/// readiness deadlines of other tests nor time their own cancellation under that load.
+/// registrations. Each test owns an isolated temporary consumer directory and cache, so this class can run in parallel
+/// with other test collections. <see cref="AgenticCliRecoveryTest"/> shares its packed tool through <see cref="PackedToolCollection"/>.
 /// </summary>
-[Collection(ProcessTimingCollection.Name)]
-public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, AgenticCliPackageTest.PackedTool tool) : Test(output), IClassFixture<AgenticCliPackageTest.PackedTool>
+[Trait("Category", "Integration")]
+[Collection(nameof(PackedToolCollection))]
+public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, AgenticCliPackageTest.PackedTool tool) : Test(output)
 {
     private const string PackageId = "Codebelt.Agentic.Cli";
     private const string PrereleaseVersion = "99.0.0-alpha.1";
@@ -82,7 +83,7 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
             "--skill", skill, "--definitions", "cases.json", "--eval", "7"];
         var reusable = await consumer.RunAsync(verify, overrides: environment);
         Assert.True(reusable.ExitCode == 0, reusable.Stderr);
-        var different = await consumer.RunAsync([.. verify, "--reasoning-effort", "high"], overrides: environment);
+        var different = await consumer.RunAsync([.. verify, "--reasoning-effort", "high", "--authorized-profile", Agentic.Evals.EvalProfilePolicy.Reference with { ReasoningEffort = "high" } + "", "--human-request", "use high effort"], overrides: environment);
         Assert.NotEqual(0, different.ExitCode);
         File.AppendAllText(Path.Combine(iteration, "report.html"), "changed");
         var changed = await consumer.RunAsync(verify, overrides: environment);
@@ -176,24 +177,21 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
             .ToList();
         Assert.NotEmpty(documented);
 
-        // The bare command lists what the package dispatches; it also makes the one cold acquisition before the rest run.
-        var usage = await consumer.RunAsync([PackageId, "--yes", "--"]);
-        Assert.Equal(0, usage.ExitCode);
+        // An unknown command lists the capabilities; it also makes the one cold acquisition before the rest run.
+        var usage = await consumer.RunAsync([PackageId, "--yes", "--", "no-such-capability"]);
+        Assert.Equal(2, usage.ExitCode);
         var dispatched = usage.Stderr.Split('\n').Single(line => line.TrimStart().StartsWith("capabilities: ", StringComparison.Ordinal))
             .Trim()["capabilities: ".Length..].Split(", ");
 
         // Each documented command line, word for word up to its capability, reaches that capability in the package.
+        // One at a time: this test already occupies one worker of the shared budget.
         var runs = new List<(string Invocation, DnxResult Result)>();
-        await Parallel.ForEachAsync(documented, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = TestContext.Current.CancellationToken }, async (invocation, _) =>
+        foreach (var invocation in documented)
         {
-            var result = await consumer.RunAsync([.. invocation.Split(' ')[1..], "--help"]);
-            lock (runs)
-            {
-                runs.Add((invocation, result));
-            }
-        });
+            runs.Add((invocation, await consumer.RunAsync([.. invocation.Split(' ')[1..], "--help"])));
+        }
 
-        Assert.All(runs, run => Assert.True(run.Result.ExitCode == 0 && !run.Result.Stderr.Contains("usage: agentic <capability>", StringComparison.Ordinal),
+        Assert.All(runs, run => Assert.True(run.Result.ExitCode == 0 && !run.Result.Stderr.Contains("capabilities: ", StringComparison.Ordinal),
             $"{run.Invocation} --help: exit {run.Result.ExitCode}\n{run.Result.Stderr}"));
         Assert.Equal(dispatched.Order(StringComparer.Ordinal), documented.Select(invocation => invocation[(invocation.LastIndexOf(' ') + 1)..]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
     }
@@ -508,7 +506,8 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
 
             var configuration = new DirectoryInfo(Path.GetDirectoryName(AgenticCli.Assembly)!).Parent!.Name;
             var project = Path.Combine(SkillScript.RepositoryRoot, Packaging.AgenticCliVersion.Project);
-            // MinVer owns the package version, so each version is packed through its override.
+            // MinVer owns the package version, so each version is packed through its override. This fixture is the only
+            // packer of the shared build, and --no-build never rewrites the assemblies that other tests run.
             var packs = string.IsNullOrEmpty(release) ? new[] { Version, PrereleaseVersion } : [PrereleaseVersion];
             foreach (var packVersion in packs)
             {
@@ -528,10 +527,10 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         }
     }
 
-    private sealed record DnxResult(int? ExitCode, string Stdout, string Stderr, TimeSpan Elapsed, bool TimedOut, bool Cancelled, bool LingeringProcesses);
+    internal sealed record DnxResult(int? ExitCode, string Stdout, string Stderr, TimeSpan Elapsed, bool TimedOut, bool Cancelled, bool LingeringProcesses);
 
     /// <summary>A consumer directory outside the repository, with its own nuget.config and fully isolated caches.</summary>
-    private sealed class Consumer : IDisposable
+    internal sealed class Consumer : IDisposable
     {
         private readonly TempDirectory root = new();
         private readonly PackedTool tool;
@@ -647,3 +646,7 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
         public void Dispose() => root.Dispose();
     }
 }
+
+/// <summary>Shares one packed tool between the classes that run it, because packs of the same project cannot overlap.</summary>
+[CollectionDefinition(nameof(PackedToolCollection))]
+public sealed class PackedToolCollection : ICollectionFixture<AgenticCliPackageTest.PackedTool>;

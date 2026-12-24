@@ -13,6 +13,7 @@ namespace Agentic.Tooling.Tests;
 /// both supported runtimes: the test host (.NET 10, or .NET 11 where it rolls forward), and the built tool rolled forward
 /// to the latest major runtime.
 /// </summary>
+[Trait("Category", "Integration")]
 public class WindowsOwnedProcessTest : Test
 {
     public WindowsOwnedProcessTest(ITestOutputHelper output) : base(output)
@@ -48,6 +49,28 @@ public class WindowsOwnedProcessTest : Test
 
         Assert.Equal(0, process.ExitCode);
         Assert.Contains("owned child", output);
+    }
+
+    [Fact]
+    public async Task HasDrainedPromptly_ShouldReportASurvivingDescendantUntilTheTreeHasEnded()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "WindowsOwnedProcess runs only on Windows.");
+        var ct = TestContext.Current.CancellationToken;
+        using var workspace = new TempDirectory();
+        var startInfo = new System.Diagnostics.ProcessStartInfo(FakeProcess.Executable)
+        {
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+        };
+        foreach (var argument in new[] { "--spawn-sleeper-pid", workspace.File("descendant.pid"), "60000" }) startInfo.ArgumentList.Add(argument);
+
+        using var process = new WindowsOwnedProcess { StartInfo = startInfo };
+        process.Start();
+        await process.WaitForExitAsync(ct);
+
+        Assert.False(process.HasDrainedPromptly(), "a descendant that outlives the root is never reported as ended");
+        process.StopOwnedProcesses(10000);
+        Assert.True(process.HasDrainedPromptly(), "the terminated tree has ended");
+        Assert.Equal(0u, process.QueryAccounting().ActiveProcesses);
     }
 
     [Fact]

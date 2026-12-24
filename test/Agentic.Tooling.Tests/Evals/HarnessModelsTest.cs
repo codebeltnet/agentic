@@ -13,6 +13,7 @@ namespace Agentic.Tooling.Tests.Evals;
 /// covering Claude, Codex, OpenCode v1, OpenCode v2 (+ #variant), availability metadata, and probe isolation.
 /// Uses fake local shims and fixtures only; never invokes a real AI CLI or model API.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class HarnessModelsTest(ITestOutputHelper output) : Test(output)
 {
     private static readonly string RepoRoot = SkillScript.RepositoryRoot;

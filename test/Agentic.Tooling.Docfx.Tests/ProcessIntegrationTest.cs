@@ -82,6 +82,57 @@ public sealed class ProcessExecutionIntegrationTest(ITestOutputHelper output) : 
     }
 
     [Fact]
+    public void Run_ShouldWaitForARunningHeartbeatBeforeItReturns()
+    {
+        using var stderr = new SlowHeartbeatWriter();
+        var runner = new DocfxProcessRunner([ProcessPermission.Git], TimeSpan.FromSeconds(30), quietProgress: false) { HeartbeatInterval = TimeSpan.FromMilliseconds(100) };
+        ProcessResult result;
+        using (DocfxOutput.Capture(null, stderr))
+        {
+            // The first heartbeat is still writing when the process exits.
+            result = runner.Run(FakeProcess.Executable, $"--wait-file \"{stderr.StartedFile}\"", Path.GetTempPath(),
+                permission: ProcessPermission.Git, cancellationToken: TestContext.Current.CancellationToken,
+                progress: new ProcessProgress("Integration", "heartbeat"));
+        }
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.True(stderr.Started > 0, "no heartbeat ran");
+        Assert.Equal(stderr.Started, stderr.Finished);
+    }
+
+    private sealed class SlowHeartbeatWriter : StringWriter
+    {
+        private readonly TempDirectory temp = new();
+        private int started;
+        private int finished;
+
+        public string StartedFile => temp.Combine("heartbeat-started");
+
+        public int Started => Volatile.Read(ref started);
+
+        public int Finished => Volatile.Read(ref finished);
+
+        public override void WriteLine(string? value)
+        {
+            if (value?.Contains("last output", StringComparison.Ordinal) != true || value.Contains('\u2713'))
+            {
+                return;
+            }
+
+            Interlocked.Increment(ref started);
+            File.WriteAllText(StartedFile, string.Empty);
+            Thread.Sleep(TimeSpan.FromSeconds(1));
+            Interlocked.Increment(ref finished);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            temp.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
+    [Fact]
     public void RunMsBuild_ShouldInvokeDotnetAndCountLaunch()
     {
         var runner = new DocfxProcessRunner([ProcessPermission.MsBuildEval], TimeSpan.FromSeconds(30), quietProgress: true);

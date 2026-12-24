@@ -7,6 +7,18 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
+var releaseState = Environment.GetEnvironmentVariable("RELEASE_TEST_STATE");
+if (!string.IsNullOrEmpty(releaseState))
+{
+    return ReleaseFakeHandler.Run(releaseState, args);
+}
+
+var commitState = Environment.GetEnvironmentVariable("COMMIT_TEST_STATE");
+if (!string.IsNullOrEmpty(commitState))
+{
+    return CommitFakeHandler.Run(commitState, args);
+}
+
 var protectState = Environment.GetEnvironmentVariable("PROTECT_TEST_STATE");
 if (!string.IsNullOrEmpty(protectState))
 {

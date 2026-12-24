@@ -334,14 +334,7 @@ internal sealed class RunnerChildProcess : IDisposable
                         break;
                     }
 
-                    try
-                    {
-                        HeartbeatTick();
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException or InvalidOperationException)
-                    {
-                        // Heartbeat logging is best-effort and must not abort waiting for the child process.
-                    }
+                    TryHeartbeat();
                 }
             }
         }
@@ -453,31 +446,27 @@ internal sealed class RunnerChildProcess : IDisposable
         return exitCode;
     }
 
-    public static int WaitAny(
-        IReadOnlyList<RunnerChildProcess> running, int pollMilliseconds = 25, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Waits until a child exits or passes its deadline and returns its index, or -1 without children. Sleeps between the
+    /// events that need attention: an exit, a deadline or a due heartbeat.
+    /// </summary>
+    public static async Task<int> WaitAnyAsync(
+        IReadOnlyList<RunnerChildProcess> running, CancellationToken cancellationToken = default)
     {
         if (running.Count == 0)
         {
             return -1;
         }
 
-        var clampedPoll = Math.Clamp(pollMilliseconds, 1, 250);
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
             foreach (var child in running)
             {
-                try
-                {
-                    child.HeartbeatTick();
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException or InvalidOperationException)
-                {
-                    // Heartbeat logging is best-effort and must not interrupt the fan-out wait loop.
-                }
+                child.TryHeartbeat();
             }
 
-            DateTime? earliestDeadline = null;
+            var now = DateTime.UtcNow;
             for (var i = 0; i < running.Count; i++)
             {
                 var child = running[i];
@@ -486,22 +475,48 @@ internal sealed class RunnerChildProcess : IDisposable
                     return i;
                 }
 
-                if (DateTime.UtcNow >= child.DeadlineUtc)
+                if (now >= child.DeadlineUtc)
                 {
                     child.WatchdogExpired = true;
                     return i;
                 }
-
-                if (earliestDeadline is null || child.DeadlineUtc < earliestDeadline)
-                {
-                    earliestDeadline = child.DeadlineUtc;
-                }
             }
 
-            var sleepMs = earliestDeadline is { } d
-                ? (int)Math.Clamp((d - DateTime.UtcNow).TotalMilliseconds, 1, clampedPoll)
-                : clampedPoll;
-            Thread.Sleep(sleepMs);
+            var untilWakeup = running.Min(child => child.NextWakeupUtc) - DateTime.UtcNow;
+            var delay = TimeSpan.FromMilliseconds(Math.Clamp(untilWakeup.TotalMilliseconds, 1, 5000));
+            using var cycle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            Task[] waiters = [.. running.Select(child => child.Process.WaitForExitAsync(cycle.Token)), Task.Delay(delay, cycle.Token)];
+            await Task.WhenAny(waiters).ConfigureAwait(false);
+
+            // The first waiter ends the cycle. The others are cancelled, not failed: the loop inspects every child again.
+            await cycle.CancelAsync().ConfigureAwait(false);
+            await Task.WhenAll(waiters).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    private DateTime NextWakeupUtc
+    {
+        get
+        {
+            if (!ProgressEnabled || HeartbeatSeconds <= 0)
+            {
+                return DeadlineUtc;
+            }
+
+            var heartbeat = LastHeartbeatUtc.AddSeconds(HeartbeatSeconds);
+            return heartbeat < DeadlineUtc ? heartbeat : DeadlineUtc;
+        }
+    }
+
+    private void TryHeartbeat()
+    {
+        try
+        {
+            HeartbeatTick();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException or InvalidOperationException)
+        {
+            // Heartbeat logging is best-effort and must not interrupt waiting for a child process.
         }
     }
 

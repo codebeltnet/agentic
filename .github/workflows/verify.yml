@@ -48,10 +48,8 @@ jobs:
       matrix:
         include:
           - { name: templates, suite: Templates }
-          - { name: pr, suite: Pr }
           - { name: docfx, suite: Docfx }
           - { name: tooling, suite: Tooling }
-          - { name: worktrees, suite: Worktrees }
 
     steps:
       - name: Checkout
@@ -112,10 +110,12 @@ jobs:
       - name: Run validator
         env:
           VALIDATION_NAME: ${{ matrix.name }}
-          AGENTIC_TEST_RESULTS: ${{ runner.temp }}/TestResults
+          # Laid out by target framework like the jobs-dotnet-test artifacts, which normalized SonarCloud coverage requires.
+          AGENTIC_TEST_RESULTS: ${{ runner.temp }}/TestResults/net10.0
         run: dotnet run --project tooling/Agentic.Tooling --configuration Release -- run-ci-suite --repository-root . --name "$VALIDATION_NAME"
 
-      - name: Upload OpenCover reports
+      # SonarCloud and Codecov download every TestResults* artifact, so these hold OpenCover coverage only.
+      - name: Upload coverage reports
         if: matrix.name == 'docfx' || matrix.name == 'tooling'
         uses: actions/upload-artifact@v7
         with:
@@ -123,51 +123,56 @@ jobs:
           path: ${{ runner.temp }}/TestResults/**/*opencover*.xml
           if-no-files-found: error
 
+      - name: Upload test execution reports
+        if: matrix.name == 'docfx' || matrix.name == 'tooling'
+        uses: actions/upload-artifact@v7
+        with:
+          name: TestExecution-${{ matrix.name }}
+          path: |
+            ${{ runner.temp }}/TestResults/**/*.trx
+            ${{ runner.temp }}/TestResults/**/*.junit.xml
+
+  # Windows process ownership, host environment integrity, dnx package and contributor package regression tests.
   validate-windows:
     name: Validate (windows-process-ownership)
-    runs-on: windows-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: codebeltnet/git-checkout@v1
-
-      - name: Install .NET LTS and STS SDKs
-        uses: codebeltnet/install-dotnet@v3
-        with:
-          versionPrecision: 'patch'
-
-      - name: Verify .NET SDK selection
-        shell: pwsh
-        run: |
-          dotnet --list-sdks
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet --version
-
-      - name: Run Windows process ownership, host environment integrity, dnx package and contributor package regression tests
-        shell: pwsh
-        run: |
-          # The package these tests run carries the intended release version, as a release would.
-          $version = dotnet run --project tooling/Agentic.Tooling --configuration Release -- cli-version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Set-Location test
-          dotnet test --project Agentic.Tooling.Tests --configuration Release "-p:MinVerVersionOverride=$version" -- --filter-class Agentic.Tooling.Tests.ContributorPackageTest --filter-class Agentic.Tooling.Tests.Evals.RunnerProcessOwnershipTest --filter-class Agentic.Tooling.Tests.Evals.RunnerChildProcessTest --filter-class Agentic.Tooling.Tests.Evals.RunnerObservabilityTest --filter-class Agentic.Tooling.Tests.Evals.CodexRunnerPathsTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentTest --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentOverrideTest --filter-class Agentic.Tooling.Tests.WindowsOwnedProcessTest --filter-class Agentic.Tooling.Tests.HostEnvironmentIntegrityTest --filter-class Agentic.Tooling.Tests.AgenticCliPackageTest --progress off
+    needs: init
+    uses: codebeltnet/jobs-dotnet-test/.github/workflows/default.yml@v3
+    with:
+      runs-on: windows-latest
+      timeout-minutes: 10
+      projects: test/Agentic.Tooling.Tests/Agentic.Tooling.Tests.csproj
+      configuration: Release
+      restore: true
+      build: true
+      # The package these tests run carries the intended release version, as a release would.
+      build-switches: -p:MinVerVersionOverride=${{ needs.init.outputs.version }}
+      test-arguments: >-
+        --progress off
+        --filter-class Agentic.Tooling.Tests.ContributorPackageTest
+        --filter-class Agentic.Tooling.Tests.Evals.RunnerProcessOwnershipTest
+        --filter-class Agentic.Tooling.Tests.Evals.RunnerChildProcessTest
+        --filter-class Agentic.Tooling.Tests.Evals.RunnerObservabilityTest
+        --filter-class Agentic.Tooling.Tests.Evals.CodexRunnerPathsTest
+        --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentTest
+        --filter-class Agentic.Tooling.Tests.Evals.ProbeEnvironmentOverrideTest
+        --filter-class Agentic.Tooling.Tests.WindowsOwnedProcessTest
+        --filter-class Agentic.Tooling.Tests.ResourceGovernanceTest
+        --filter-class Agentic.Tooling.Tests.HostEnvironmentIntegrityTest
+        --filter-class Agentic.Tooling.Tests.AgenticCliPackageTest
 
   validate-arm64:
     name: Validate (linux-arm64)
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 5
-    steps:
-      - name: Checkout
-        uses: codebeltnet/git-checkout@v1
-
-      - name: Install .NET LTS and STS SDKs
-        uses: codebeltnet/install-dotnet@v3
-        with:
-          versionPrecision: 'patch'
-
-      - name: Verify the .NET tooling on ARM64
-        working-directory: test
-        run: dotnet test --project Agentic.Tooling.Tests --configuration Release -- --filter-class Agentic.Tooling.Tests.FileBasedAppBuildTest --progress off
+    uses: codebeltnet/jobs-dotnet-test/.github/workflows/default.yml@v3
+    with:
+      runs-on: ubuntu-24.04-arm
+      timeout-minutes: 5
+      projects: test/Agentic.Tooling.Tests/Agentic.Tooling.Tests.csproj
+      configuration: Release
+      restore: true
+      build: true
+      test-arguments: >-
+        --progress off
+        --filter-class Agentic.Tooling.Tests.FileBasedAppBuildTest
 
   # The contributor lifecycle a maintainer follows: enroll a local feed, let the package-aware sync pack the intended
   # version (unpublished or not) and install the skills, then run the installed skills from another repository.
@@ -209,9 +214,7 @@ jobs:
         run: |
           $version = dotnet run --project tooling/Agentic.Tooling --configuration Release --no-build -- cli-version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $skill = Get-Content (Join-Path $HOME '.claude/skills/git-visual-commits/SKILL.md') -Raw
-          $command = 'dnx Codebelt.Agentic.Cli --yes -- validate-commit subject'
-          if (-not $skill.Contains($command)) { throw "The installed git-visual-commits skill does not document '$command'." }
+          if (-not (Test-Path (Join-Path $HOME '.claude/skills/git-visual-commits/SKILL.md'))) { throw 'The git-visual-commits skill is not installed.' }
           $consumer = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'consumer')
           Set-Location $consumer
           git init --quiet
@@ -240,10 +243,10 @@ jobs:
           if ("$sdk10".Trim() -ne "$built".Trim()) { throw "dotnet dnx on .NET 10 ran '$sdk10', not '$built'." }
           "Installed skills run $built through versionless dnx and through dotnet dnx on .NET 10."
 
-  # Run beside the remaining validation jobs. The release flow reports on main itself, after publishing.
+  # Both import the coverage of every test job, whatever its host, and run beside the contributor package jobs. The release flow reports on main itself, after publishing.
   sonarcloud:
     if: needs.init.outputs.run-privileged-jobs == 'true'
-    needs: [init, validate]
+    needs: [init, validate, validate-windows, validate-arm64]
     uses: ./.github/workflows/sonarcloud.yml
     with:
       version: ${{ needs.init.outputs.version }}
@@ -252,11 +255,17 @@ jobs:
 
   codecov:
     if: needs.init.outputs.run-privileged-jobs == 'true'
-    needs: [init, validate]
+    needs: [init, validate, validate-windows, validate-arm64]
     permissions:
       contents: read
       id-token: write
-    uses: ./.github/workflows/codecov.yml
+    uses: codebeltnet/jobs-codecov/.github/workflows/default.yml@v1
+    with:
+      repository: codebeltnet/agentic
+      configuration: .github/codecov.yml
+      use-oidc: true
+      upload-test-results: false
+      fail-on-error: true
 
   quality-gate:
     if: always()

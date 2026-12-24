@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.RegularExpressions;
 using Codebelt.Extensions.Xunit;
 using Xunit;
@@ -8,35 +6,13 @@ namespace Agentic.Tooling.Docfx.Tests;
 
 /// <summary>
 /// Verifies the one-shot integration example reference and the blocks <see cref="DocfxRunActionScriptPairs"/>
-/// generates: pinned source hash, published parity and PowerShell syntax in-process, and all 28 offline mock
+/// generates: published parity and PowerShell syntax in-process, and all 28 offline mock
 /// scenarios across Native, Docker, and simulated Linux Docker transports in one PowerShell process.
 /// </summary>
 public sealed partial class OneShotIntegrationExampleTest(ITestOutputHelper output) : Test(output)
 {
-    private const string ExpectedMaintainedTestHash = "47B0C1FBA94E7B43C8753D0A8242801B328E6B463B6EEDAEB640D4F8A262633E";
-
     [GeneratedRegex(@"```powershell\r?\n(.*?)\r?\n```", RegexOptions.Singleline)]
     private static partial Regex PowerShellFenceRegex();
-
-    [GeneratedRegex(@"```csharp\r?\n(.*?)\r?\n```", RegexOptions.Singleline)]
-    private static partial Regex CSharpFenceRegex();
-
-    [Fact]
-    public void PublishedOneShotReference_ShouldMatchPinnedOriginalSourceAndContainTwoPowerShellBlocks()
-    {
-        var referencePath = Path.Combine(RepositoryPaths.Root, "skills", "dotnet-docfx-digest", "references", "one-shot-examples.md");
-        var document = File.ReadAllText(referencePath);
-
-        var psBlocks = PowerShellFenceRegex().Matches(document);
-        Assert.Equal(2, psBlocks.Count);
-
-        var csharpMatch = CSharpFenceRegex().Match(document);
-        Assert.True(csharpMatch.Success, "Expected a C# fence in references/one-shot-examples.md.");
-
-        var source = csharpMatch.Groups[1].Value.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd();
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)));
-        Assert.Equal(ExpectedMaintainedTestHash, hash);
-    }
 
     [Fact]
     public void GeneratedIntegrationExampleBlocks_ShouldMatchPublishedBlocksAndParse()

@@ -1,13 +1,13 @@
 # Agent Guidelines
 
-Repository-level rules for AI agents working in this codebase. This file holds the safeguards that apply to every task. Task-specific standards live in [CODING_STANDARDS.md](CODING_STANDARDS.md): before an action below, read only the section it names.
+Repository-level rules for AI agents developing and maintaining Agentic itself; [distributed skills never depend on them](CODING_STANDARDS.md#independent-distribution). This file holds the safeguards that apply to every task. Task-specific standards live in [CODING_STANDARDS.md](CODING_STANDARDS.md): before an action below, read only the section it names.
 
 | Before you | Read |
 | --- | --- |
 | write or change tooling, tests, CI logic or a CLI capability | [Repository tooling](CODING_STANDARDS.md#repository-tooling) |
 | optimize anything | [Measurement](CODING_STANDARDS.md#measurement) |
 | change layout, packaging, versions or the release flow | [Product layout and lifecycle](CODING_STANDARDS.md#product-layout-and-lifecycle) |
-| create or edit a skill | [Skill authoring](CODING_STANDARDS.md#skill-authoring) |
+| create or edit a skill | [Skill authoring](CODING_STANDARDS.md#skill-authoring), then [Size and progressive disclosure](skills/agent-smith/references/skill-authoring.md#size-and-progressive-disclosure): measure `SKILL.md` and report its size |
 | change evals or choose which checks to run | [Validation and evals](CODING_STANDARDS.md#validation-and-evals) |
 | change scaffold templates | [Scaffolds](CODING_STANDARDS.md#scaffolds) |
 | make a skill collect user input | [Input UX](CODING_STANDARDS.md#input-ux) |
@@ -50,10 +50,24 @@ Eval workspaces, temporary Git repositories, test branches, throwaway commits an
 
 After focused deterministic validation of a new skill or a substantive behavior change, automatically invoke [skill-evaluations](skills/skill-evaluations/SKILL.md), and route direct evaluation requests there. The implementing agent owns completion and reports the outcome, using the same distributed CLI as consumers. CI, hooks, deterministic validators, tests and package preparation stay model-free; regression tests use fixture runners. A fresh evaluator given an authorized package follows its `RUN-THIS.prompt.md`; the delegated authorization covers the workers and finalization.
 
+### Evaluation model selection
+
+The repository reference profile (`src/Codebelt.Agentic.Cli/Evals/Resources/eval-runners/claude/reference.json`) is a financial and operational boundary. Only the human may choose another evaluation runner, model or reasoning effort, for any provider.
+
+- Always use the reference unless the human explicitly requests an alternative for that batch. A request covers later batches only when the human says so.
+- Never upgrade, downgrade, substitute or inherit the host agent's model, whatever the complexity, quality, availability, rate limits, timeouts, failures or earlier results.
+- Authorization to evaluate, `yolo`, `auto`, the automatic evaluation above and delegated or lifecycle grants never include model selection.
+- `--human-request` carries the one whole sentence in which the human directly instructs the alternative, and nothing else. A question, condition, prohibition or passing mention is not a request. Never write, trim or paraphrase it yourself.
+- `--authorized-profile` states the one complete profile that sentence asks for, as `runner/model/effort`, with `default` when no effort is selected. The CLI compares it exactly and never interprets the sentence, so reading it correctly is your responsibility. When it is ambiguous, ask the human.
+- If the reference cannot complete an evaluation, report the concrete blocker and stop.
+
+This binds workers, graders, comparisons, retries, reruns, portable packages and delegates, and any other tool that evaluates a skill, including the scripts of `skill-creator`.
+
 ## Validation gates
 
 - Every repo-managed skill keeps `skills/<name>/evals/evals.json`. See [Validation and evals](CODING_STANDARDS.md#validation-and-evals).
-- Iterate with focused checks: `dotnet run --project tooling/Agentic.Tooling -c Release -- validate-metadata`, the changed skill's validator and regression scripts, one suite (`validate-repository --suite <name>`) or one test class. Run independent checks concurrently; keep shared-file mutations sequential.
+- Validation must be proportionate to the change: prefer the smallest meaningful verification scope, reuse existing valid verification evidence, rerun only affected tests after focused corrections, and consider compute, energy efficiency, and feedback latency. Do not automatically repeat complete validation matrices; reserve full local validation for significant cross-cutting changes or explicitly justified final acceptance while preserving mandatory hosted CI quality gates.
+- Iterate with focused checks: `dotnet run --project tooling/Agentic.Tooling -c Release -- validate-metadata`, the fast unit-test loop (`dotnet run --project test/Agentic.Tooling.Tests -c Release -- --filter-not-trait Category=Integration`), one suite (`validate-repository --suite <name>`) or one test class. Run independent checks concurrently; keep shared-file mutations sequential.
 - Full local validation requires explicit human approval for that specific run. A request to create, fix, test, validate, finalize or release, including `yolo` or `auto`, does not grant it. Complete the focused checks, explain the full run's scope and cost, and wait. Without approval, state that the full matrix was not run.
 - With approval, run only `dotnet run --project tooling/Agentic.Tooling -c Release -- validate-local`. Never hand-roll process fan-out or run the suite matrix in a sequential loop; if concurrency is unavailable, report it. A timeout or a skipped check is a failure.
 - An explicit instruction to skip or stop testing overrides these gates for the session: stop started tests, run nothing more, and report the unvalidated work.
@@ -76,11 +90,13 @@ An explicit grant to execute a delegated implementation, orchestration or worktr
 
 ### Worktree Ownership and Coordination
 
-Development is human-led, and simplicity is the default. Work directly in the current worktree and branch, and parallelize safe operations inside it. Create branches or worktrees only when the maintainer explicitly requests or authorizes a worktree-based workflow; worktrees the maintainer created are theirs, so work in the one you started in. Never hand workspace coordination, integration or cleanup back to the maintainer. Before leaving a worktree workflow, report uncommitted changes, unmerged branches and remaining worktrees to their owner, and never discard changes or delete worktrees without authorization. Authorized orchestration follows the single-writer rules in [Git workflow details](CODING_STANDARDS.md#git-workflow-details); `git-worktree-merge` owns the procedure.
+Agent worktrees are short-lived, disposable execution environments; the integrated contribution is the deliverable. Once a selected source is integrated and validated, its worktree and local branch have fulfilled their purpose and are removed automatically, whoever created them.
+
+Development is human-led, and simplicity is the default. Work directly in the current worktree and branch, and parallelize safe operations inside it. Create branches or worktrees only when the maintainer explicitly requests or authorizes a worktree-based workflow; worktrees the maintainer created are theirs, so work in the one you started in. Never hand workspace coordination, integration or cleanup back to the maintainer. Before leaving a worktree workflow, report uncommitted changes, unmerged branches and remaining worktrees to their owner, and never discard changes or delete worktrees without authorization. Selection for an authorized integration is that authorization. Authorized orchestration follows the single-writer rules in [Git workflow details](CODING_STANDARDS.md#git-workflow-details); `git-worktree-merge` owns the procedure.
 
 ### Lifecycle Authorization
 
-A complete worktree merge or orchestration lifecycle is authorized by a grant naming its delivery scope, or by `yolo` or `auto` attached to an explicit lifecycle request such as `/git-worktree-merge all children auto`. It covers the scoped local operations: coordination, finalization, local commits, merges, conflict resolution, validation and safe cleanup, and may be relayed within that scope. It never bypasses review, validation, ownership, integration or cleanup gates; report an unresolved gate as a blocker. Clean up only after verifying ownership, that the worktree is inactive and clean, that integration succeeded and that validation passed. It never authorizes force deletion, discarding work, removing unrelated resources, remote interaction, protected-branch changes, PR publication, releases or deployment.
+A complete worktree merge or orchestration lifecycle is authorized by a grant naming its delivery scope, or by `yolo` or `auto` attached to an explicit lifecycle request such as `/git-worktree-merge all children auto`. It covers the scoped local operations: coordination, finalization, local commits, merges, conflict resolution, validation and safe cleanup, and may be relayed within that scope. It never bypasses review, validation, single-writer, integration or cleanup gates; report an unresolved gate as a blocker. Cleanup of the selected sources needs no ownership check or further confirmation, only the safeguards `git-worktree-merge` defines. It never authorizes force deletion, discarding work, removing unrelated resources, remote interaction, protected-branch changes, PR publication, releases or deployment.
 
 ### Remote Governance
 
@@ -96,7 +112,7 @@ Record a before and an after for every optimization, captured before the first e
 
 ## Local Install Sync
 
-Repo-managed skills live in `skills/<name>/`, the source of truth, and in `~/.claude/skills/<name>/`, `~/.agents/skills/<name>/` and `~/.gemini/antigravity-cli/skills/<name>/`. As the last action before a completion message, after the final edit, run `pwsh -NoProfile -File ./tooling/sync-skill-install.ps1 -Skill <name>` and report its output in that response. Never claim a sync from memory, an earlier turn or a partial copy. Mirror a change made in an install back into `skills/<name>/` first. A rename updates all four locations, and the folder name matches the `name:` frontmatter. See [Install sync](CODING_STANDARDS.md#install-sync).
+Repo-managed skills live in `skills/<name>/`, the source of truth, and in `~/.claude/skills/<name>/`, `~/.agents/skills/<name>/` and `~/.gemini/antigravity-cli/skills/<name>/`. As the last action before a completion message, after the final edit, run `pwsh -NoProfile -File ./tooling/sync-skill-install.ps1 -Prune -Skill <name>` and report its output in that response. The sync is a mirror: it adds, updates and deletes until each install equals `skills/<name>/`, so always pass `-Prune`; deleting install files that the repository no longer has needs no separate approval. Never claim a sync from memory, an earlier turn or a partial copy. Mirror a change made in an install back into `skills/<name>/` first. A rename updates all four locations, and the folder name matches the `name:` frontmatter. See [Install sync](CODING_STANDARDS.md#install-sync).
 
 ## README Sync
 

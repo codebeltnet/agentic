@@ -14,6 +14,7 @@ namespace Agentic.Tooling.Tests;
 /// the file-based app build step. Items are the fake child process, held by readiness files rather than sleeps, so each
 /// test observes the state it asserts instead of hoping a timer lines up.
 /// </summary>
+[Trait("Category", "Integration")]
 public class RunParallelCommandTest : Test
 {
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);

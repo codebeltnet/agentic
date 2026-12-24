@@ -11,10 +11,14 @@ namespace Agentic.Tooling.Tests;
 
 /// <summary>
 /// The contributor-local lifecycle of Codebelt.Agentic.Cli against the real dotnet pack, versionless dnx and NuGet cache
-/// behavior, isolated from the contributor's own state: a copy of the tool's sources in a real Git repository with a
-/// version-prefixed feature branch, a private feed, a private global packages folder, and a folder source standing in for
-/// nuget.org. One scenario per lifecycle flow, because each step starts from the state the previous one leaves.
+/// behavior, isolated from the contributor's own state: a minimal PackAsTool fixture with the same package identity,
+/// MinVer versioning, SourceRevisionId stamping and .nuget metadata inside a real Git repository with a version-prefixed
+/// feature branch, a private feed, a private global packages folder, and a folder source standing in for nuget.org.
+/// Real production CLI construction, embedded resources and capability execution are covered by
+/// <see cref="AgenticCliPackageTest"/> and the hosted CI contributor-package job. One scenario per lifecycle flow,
+/// because each step starts from the state the previous one leaves.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(output)
 {
     private const string PreviousVersion = "0.0.1";
@@ -25,7 +29,7 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
     {
         var cancellation = TestContext.Current.CancellationToken;
         using var temp = new TempDirectory();
-        var repository = await CopyToolSourcesAsync(temp.File("repo"), "v0.0.2/test", cancellation);
+        var repository = await CreatePackageFixtureAsync(temp.File("repo"), "v0.0.2/test", cancellation);
         var official = Directory.CreateDirectory(temp.File("nuget.org")).FullName;
         var packages = Directory.CreateDirectory(temp.File("packages")).FullName;
         var unrelated = Directory.CreateDirectory(Path.Combine(packages, "unrelated.package", "1.0.0")).FullName;
@@ -44,8 +48,11 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
 
             // Initial setup: 0.0.2 unpublished, nothing cached. The interim package is packed, acquired and runs via versionless dnx.
             Assert.False((await Ensure(verifyOnly: true)).Ready);
+            var checkoutBuild = Path.Combine(repository, "src", "Codebelt.Agentic.Cli", "bin", "Release", "net10.0", "agentic.dll");
+            var checkoutBuildHash = ContributorPackage.Sha512(checkoutBuild);
             var first = await Ensure();
             Assert.True(first.Ready, first.Summary);
+            Assert.Equal(checkoutBuildHash, ContributorPackage.Sha512(checkoutBuild));
             var firstBuild = $"{Version}+local.{ContributorPackage.Fingerprint(repository)}";
             Assert.Equal(firstBuild, await RunVersionlessAsync(packages, [official, options.Feed]));
 
@@ -125,7 +132,7 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
     {
         var cancellation = TestContext.Current.CancellationToken;
         using var temp = new TempDirectory();
-        var repository = await CopyToolSourcesAsync(temp.File("repo"), "v0.0.2/test", cancellation);
+        var repository = await CreatePackageFixtureAsync(temp.File("repo"), "v0.0.2/test", cancellation);
         var official = Directory.CreateDirectory(temp.File("nuget.org")).FullName;
         var packages = Directory.CreateDirectory(temp.File("packages")).FullName;
         var options = new ContributorPackageOptions(repository, temp.File("feed"), official, packages, GetEnvironmentVariable: _ => null);
@@ -166,7 +173,7 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
     {
         var cancellation = TestContext.Current.CancellationToken;
         using var temp = new TempDirectory();
-        var repository = await CopyToolSourcesAsync(temp.File("repo"), "v0.0.3/topic", cancellation);
+        var repository = await CreatePackageFixtureAsync(temp.File("repo"), "v0.0.3/topic", cancellation);
         var official = Directory.CreateDirectory(temp.File("nuget.org")).FullName;
         var packages = Directory.CreateDirectory(temp.File("packages")).FullName;
         var options = new ContributorPackageOptions(repository, temp.File("feed"), official, packages, GetEnvironmentVariable: _ => null);
@@ -203,7 +210,7 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
     {
         var cancellation = TestContext.Current.CancellationToken;
         using var temp = new TempDirectory();
-        var repository = await CopyToolSourcesAsync(temp.File("repo"), "v0.0.2/fix", cancellation);
+        var repository = await CreatePackageFixtureAsync(temp.File("repo"), "v0.0.2/fix", cancellation);
         var official = Directory.CreateDirectory(temp.File("nuget.org")).FullName;
         var packages = Directory.CreateDirectory(temp.File("packages")).FullName;
         var profile = Directory.CreateDirectory(Path.Combine(temp.File("profile"), ".claude")).Parent!.FullName;
@@ -278,26 +285,93 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
         }
     }
 
-    /// <summary>The tool's sources, root build settings, package metadata and one versionless skill inside a real Git repo.</summary>
-    private static async Task<string> CopyToolSourcesAsync(string destination, string branch, CancellationToken cancellationToken)
+    /// <summary>
+    /// Minimal functional PackAsTool fixture matching the Codebelt.Agentic.Cli identity, MinVer versioning,
+    /// IncludeSourceRevisionInInformationalVersion contract and .nuget metadata inside a real Git repo, without compiling
+    /// unrelated production analyzers or Roslyn/PowerShell/DocFX dependencies on every lifecycle pack.
+    /// </summary>
+    private static async Task<string> CreatePackageFixtureAsync(string destination, string branch, CancellationToken cancellationToken)
     {
         var root = SkillScript.RepositoryRoot;
-        var files = AgenticCliBuild.SourceFiles(root)
-            .Concat(Directory.EnumerateFiles(Path.Combine(root, ".nuget"), "*", SearchOption.AllDirectories))
-            .Concat(Directory.EnumerateFiles(root, "Directory.*", SearchOption.TopDirectoryOnly))
-            .Append(Path.Combine(root, ".editorconfig"));
-        foreach (var file in files)
+        Directory.CreateDirectory(destination);
+        foreach (var file in new[] { "Directory.Build.targets", "Directory.Packages.props" })
+        {
+            File.Copy(Path.Combine(root, file), Path.Combine(destination, file));
+        }
+
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(root, ".nuget"), "*", SearchOption.AllDirectories))
         {
             var relative = Path.GetRelativePath(root, file);
-            if (relative.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj"))
-            {
-                continue;
-            }
-
             var target = Path.Combine(destination, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             File.Copy(file, target);
         }
+
+        File.WriteAllText(Path.Combine(destination, "Directory.Build.props"),
+            """
+            <Project>
+              <PropertyGroup>
+                <_AgenticRoot>$(MSBuildThisFileDirectory.ToLowerInvariant().Replace('\', '/'))</_AgenticRoot>
+                <_AgenticProjectDirectory>$(MSBuildProjectDirectory.ToLowerInvariant().Replace('\', '/'))/</_AgenticProjectDirectory>
+                <IsRepositoryProject>false</IsRepositoryProject>
+                <IsRepositoryProject Condition="Exists('$(MSBuildProjectDirectory)/$(MSBuildProjectName).csproj') AND $(_AgenticProjectDirectory.StartsWith('$(_AgenticRoot)src/'))">true</IsRepositoryProject>
+                <IsSourceProject Condition="'$(IsRepositoryProject)' == 'true'">true</IsSourceProject>
+              </PropertyGroup>
+              <PropertyGroup Condition="'$(IsRepositoryProject)' == 'true'">
+                <TargetFramework>net10.0</TargetFramework>
+                <RollForward>Major</RollForward>
+                <LangVersion>latest</LangVersion>
+                <Nullable>enable</Nullable>
+                <ImplicitUsings>enable</ImplicitUsings>
+                <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+                <IsPackable>true</IsPackable>
+                <PackageIcon>icon.png</PackageIcon>
+                <PackageReadmeFile>README.md</PackageReadmeFile>
+                <PackageReleaseNotesFile>$(MSBuildThisFileDirectory).nuget/$(MSBuildProjectName)/PackageReleaseNotes.txt</PackageReleaseNotesFile>
+                <MinVerTagPrefix>v</MinVerTagPrefix>
+              </PropertyGroup>
+              <ItemGroup Condition="'$(IsSourceProject)' == 'true'">
+                <PackageReference Include="MinVer" PrivateAssets="all" />
+                <None Include="$(MSBuildThisFileDirectory).nuget/icon.png" Pack="true" Visible="false" PackagePath="icon.png" />
+                <None Include="$(MSBuildThisFileDirectory).nuget/$(MSBuildProjectName)/README.md" Pack="true" Visible="false" PackagePath="\" />
+              </ItemGroup>
+            </Project>
+            """);
+
+        var projectDir = Directory.CreateDirectory(Path.Combine(destination, "src", "Codebelt.Agentic.Cli")).FullName;
+        File.WriteAllText(Path.Combine(projectDir, "Codebelt.Agentic.Cli.csproj"),
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <OutputType>Exe</OutputType>
+                <AssemblyName>agentic</AssemblyName>
+                <RootNamespace>Codebelt.Agentic.Cli</RootNamespace>
+                <PackAsTool>true</PackAsTool>
+                <ToolCommandName>agentic</ToolCommandName>
+                <PackageId>Codebelt.Agentic.Cli</PackageId>
+              </PropertyGroup>
+            </Project>
+            """);
+        File.WriteAllText(Path.Combine(projectDir, "Program.cs"),
+            """
+            using System.Reflection;
+
+            namespace Codebelt.Agentic.Cli;
+
+            internal static class Program
+            {
+                private static int Main(string[] args)
+                {
+                    if (args is ["--version"])
+                    {
+                        Console.Out.WriteLine(typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion);
+                        return 0;
+                    }
+
+                    return 2;
+                }
+            }
+            """);
 
         var skill = Directory.CreateDirectory(Path.Combine(destination, "skills", "example")).FullName;
         File.WriteAllText(Path.Combine(skill, "SKILL.md"), "Run `dnx Codebelt.Agentic.Cli --yes -- --version`.\n");

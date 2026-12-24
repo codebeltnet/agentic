@@ -363,9 +363,11 @@ internal static class ContributorPackage
         {
             progress.Progress($"{id}: packing {expected} from {AgenticCliVersion.Project}");
             var log = new StringBuilder();
+            // A private bin and obj: the local build marker must not reach the checkout's own build, which validation reuses.
             var pack = await ChildProcess.RunAsync(
                 new ChildProcessRequest("dotnet",
-                    ["pack", Path.Combine(options.RepositoryRoot, AgenticCliVersion.Project), "-c", "Release", "-o", staging.FullName, "--nologo",
+                    ["pack", Path.Combine(options.RepositoryRoot, AgenticCliVersion.Project), "-c", "Release", "-o", staging.FullName,
+                        "--artifacts-path", Path.Combine(staging.FullName, "build"), "--nologo",
                         $"-p:MinVerVersionOverride={version}", $"-p:SourceRevisionId={LocalMarker[1..]}{fingerprint}",
                         "-p:IncludeSourceRevisionInInformationalVersion=true"],
                     options.RepositoryRoot, DotnetEnvironment(null), TimeSpan.FromMinutes(5)),
@@ -411,7 +413,14 @@ internal static class ContributorPackage
         }
         finally
         {
-            staging.Delete(recursive: true);
+            try
+            {
+                staging.Delete(recursive: true);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // A scanner or indexer can hold a build output briefly; the temp folder is the operating system's to clean.
+            }
         }
     }
 

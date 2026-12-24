@@ -121,7 +121,6 @@ public sealed class RunActionInventoryRepository : IDisposable
     public void Dispose() => _temp.Dispose();
 }
 
-[Collection(ConsoleCollection.Name)]
 public sealed class RunActionInventoryTest(RunActionInventoryRepository fixture, ITestOutputHelper output)
     : Test(output), IClassFixture<RunActionInventoryRepository>
 {

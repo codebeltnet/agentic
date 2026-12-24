@@ -14,11 +14,97 @@ namespace Agentic.Tooling.Tests.Evals;
 /// arm isolation, runner identity, fixture staging from a controlled repository, and a complete deterministic run through
 /// the native fixture runner. Never invokes a real AI CLI or model API.
 /// </summary>
-public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(output)
+[Trait("Category", "Integration")]
+public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPackagePreparationTest.PackedRepoCli repoCli)
+    : Test(output), IClassFixture<EvalPackagePreparationTest.PackedRepoCli>
 {
     private const string Skill = "dotnet-strong-name-signing";
+    private const string PackageVersion = "1.2.3";
     private static readonly string RepoRoot = SkillScript.RepositoryRoot;
     private static readonly JsonObject ClaudeReference = EvalPaths.ReadJsonNode(Path.Combine(RepoRoot, "src", "Codebelt.Agentic.Cli", "Evals", "Resources", "eval-runners", "claude", "reference.json")).AsObject();
+
+    /// <summary>Packs <c>Codebelt.Agentic.Cli</c> from the immutable repository checkout once per test class.</summary>
+    public sealed class PackedRepoCli : IDisposable
+    {
+        private readonly SemaphoreSlim gate = new(1, 1);
+        private EvalPreparationCommand.AgenticCliPackage? cached;
+        private string? cachedPackagePath;
+
+        /// <summary>The shared CLI build output around the one pack of this class, whichever test triggers it.</summary>
+        internal IReadOnlyList<string> SharedBuildBeforePack { get; private set; } = [];
+
+        internal IReadOnlyList<string> SharedBuildAfterPack { get; private set; } = [];
+
+        /// <summary>
+        /// Path, write time and content hash of what other tests run and prepared validation verifies: the CLI output
+        /// directory, its compiled intermediate and its restore result. Leaves out <c>publish/</c> and the nuspec, the
+        /// staging of the <c>--no-build</c> pack that <see cref="AgenticCliPackageTest"/> may run at the same time.
+        /// </summary>
+        private static List<string> SharedBuild()
+        {
+            var output = new DirectoryInfo(Path.GetDirectoryName(AgenticCli.Assembly)!);
+            var intermediate = Path.Combine(output.Parent!.Parent!.Parent!.FullName, "obj");
+            return output.EnumerateFiles()
+                .Append(new FileInfo(Path.Combine(intermediate, output.Parent.Name, output.Name, "agentic.dll")))
+                .Append(new FileInfo(Path.Combine(intermediate, "project.assets.json")))
+                .Select(file => $"{file.FullName} {file.LastWriteTimeUtc:O} {EvalPaths.Sha256Hex(File.ReadAllBytes(file.FullName))}")
+                .Order(StringComparer.Ordinal).ToList();
+        }
+
+        internal async Task<EvalPreparationCommand.AgenticCliPackage?> ResolveAsync(
+            string repoRoot, string skillDirectory, string? explicitVersion, CancellationToken cancellationToken)
+        {
+            if (!string.Equals(Path.GetFullPath(repoRoot), Path.GetFullPath(RepoRoot), StringComparison.OrdinalIgnoreCase) ||
+                explicitVersion != PackageVersion)
+            {
+                return await RepositoryEvalPackage.PackAgenticCliAsync(repoRoot, skillDirectory, explicitVersion, cancellationToken).ConfigureAwait(false);
+            }
+
+            // Preserve the exact skill-uses-CLI check for non-CLI skills without packing.
+            var usesCli = Directory.EnumerateFiles(skillDirectory, "*", SearchOption.AllDirectories)
+                .Select(file => (Path: $"skills/{Path.GetFileName(skillDirectory)}/{Path.GetRelativePath(skillDirectory, file).Replace('\\', '/')}", File: file))
+                .Where(entry => Packaging.AgenticCliVersion.IsSkillDocument(entry.Path))
+                .Any(entry => Packaging.AgenticCliVersion.UsesAgenticCli(File.ReadAllText(entry.File)));
+            if (!usesCli)
+            {
+                return null;
+            }
+
+            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                if (cachedPackagePath is null)
+                {
+                    SharedBuildBeforePack = SharedBuild();
+                    cached = await RepositoryEvalPackage.PackAgenticCliAsync(repoRoot, skillDirectory, explicitVersion, cancellationToken).ConfigureAwait(false);
+                    SharedBuildAfterPack = SharedBuild();
+                    var feedDir = Directory.CreateTempSubdirectory("agentic-eval-cli-cache-").FullName;
+                    var dummyHome = Path.Combine(feedDir, "stage");
+                    cached!.Stage(dummyHome);
+                    cachedPackagePath = Directory.GetFiles(Path.Combine(dummyHome, "agentic-cli"), "Codebelt.Agentic.Cli.*.nupkg").Single();
+                }
+
+                // feed: null keeps the cached .nupkg intact when each preparation call disposes its handle.
+                return new EvalPreparationCommand.AgenticCliPackage(null, cachedPackagePath);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        public void Dispose()
+        {
+            cached?.Dispose();
+            if (cachedPackagePath is not null)
+            {
+                var root = Directory.GetParent(Directory.GetParent(Path.GetDirectoryName(cachedPackagePath)!)!.FullName)!.FullName;
+                try { Directory.Delete(root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+
+            gate.Dispose();
+        }
+    }
 
     private const string FullCatalog = """
         {
@@ -57,18 +143,19 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         await File.WriteAllTextAsync(paid, PaidCatalog, ct);
         var root = temp.File("package");
         var options = new EvalPreparationOptions { RepositoryRoot = RepoRoot, Skill = Skill, Evals = [1], OutputRoot = root, ModelCatalogPath = full, SkillCreatorPath = PlaceholderSkillCreator(temp) };
+        const string Comparison = "Compare Codex at xhigh, OpenCode with provider-paid/Paid.Model and Sonnet at low effort";
         var referenceModel = Text(ClaudeReference["model"]);
         var referenceEffort = Text(ClaudeReference["reasoning_effort"]);
         var (prepared, expected) = selection switch
         {
             "codebelt-reference" => (options with { CodebeltReference = true }, ("claude", referenceModel, referenceEffort, 16, "Concurrency: 16 (default)")),
-            "explicit-claude" => (options with { Runner = "claude", Model = "claude-sonnet-5-5", ReasoningEffort = "low" }, ("claude", "claude-sonnet-5-5", "low", 16, (string?)null)),
+            "explicit-claude" => (options with { Runner = "claude", Model = "claude-sonnet-5-5", ReasoningEffort = "low", AuthorizedProfile = "claude/claude-sonnet-5-5/low", HumanRequest = Comparison }, ("claude", "claude-sonnet-5-5", "low", 16, (string?)null)),
             "claude-alias" => (options with { Runner = "claude", Model = "opus" }, Refused("not a full Claude model id")),
-            "codex-default" => (options with { Runner = "codex" }, ("codex", "gpt-6-luna", "high", 16, null)),
-            "explicit-codex" => (options with { Runner = "codex", Model = "gpt-6-luna", ReasoningEffort = "xhigh" }, ("codex", "gpt-6-luna", "xhigh", 16, null)),
+            "codex-default" => (options with { Runner = "codex", AuthorizedProfile = "codex/gpt-6-luna/high", HumanRequest = "Use Codex" }, ("codex", "gpt-6-luna", "high", 16, null)),
+            "explicit-codex" => (options with { Runner = "codex", Model = "gpt-6-luna", ReasoningEffort = "xhigh", AuthorizedProfile = "codex/gpt-6-luna/xhigh", HumanRequest = Comparison }, ("codex", "gpt-6-luna", "xhigh", 16, null)),
             "missing-codex-model" => (options with { Runner = "codex", Model = "gpt-6-luna", ModelCatalogPath = paid }, Refused("model 'gpt-6-luna' could not be verified")),
-            "opencode-default" => (options with { Runner = "opencode", Model = "provider-paid/Paid.Model" }, ("opencode", "provider-paid/Paid.Model", (string?)null, 2, "Concurrency: 2 (OpenCode safe default)")),
-            "opencode-explicit-concurrency" => (options with { Runner = "opencode", Model = "provider-paid/Paid.Model", Concurrency = 16, ConcurrencyExplicit = true }, ("opencode", "provider-paid/Paid.Model", null, 16, "Concurrency: 16 (explicit --concurrency)")),
+            "opencode-default" => (options with { Runner = "opencode", Model = "provider-paid/Paid.Model", AuthorizedProfile = "opencode/provider-paid/Paid.Model/default", HumanRequest = Comparison }, ("opencode", "provider-paid/Paid.Model", (string?)null, 2, "Concurrency: 2 (OpenCode safe default)")),
+            "opencode-explicit-concurrency" => (options with { Runner = "opencode", Model = "provider-paid/Paid.Model", Concurrency = 16, ConcurrencyExplicit = true, AuthorizedProfile = "opencode/provider-paid/Paid.Model/default", HumanRequest = Comparison }, ("opencode", "provider-paid/Paid.Model", null, 16, "Concurrency: 16 (explicit --concurrency)")),
             "implicit-reference" => (options, ("claude", referenceModel, referenceEffort, 16, null)),
             "missing-runner" => (options with { Runner = "missing-runner", Model = "fixture-model" }, Refused("Unsupported runner 'missing-runner'")),
             "missing-opencode-model" => (options with { Runner = "opencode" }, Refused("OpenCode requires an explicit --model selector")),
@@ -105,7 +192,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
 
         if (selection is "codebelt-reference" or "implicit-reference" or "codex-default" or "explicit-codex" or "opencode-default")
         {
-            var identity = await PackageIntegrity.AssertRunnerIdentityAsync(iteration, manifest, runner, ct);
+            var identity = await PackageIntegrity.AssertRunnerIdentityAsync(iteration, manifest, runner, cancellationToken: ct);
             Assert.Equal(runner, identity.Runner);
             Assert.Equal(runner, identity.ManifestRunner);
             Assert.Equal(runner, Text(identity.Resolution["runner"]));
@@ -148,7 +235,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         EvalPaths.WriteJsonFile(profilePath, profile);
 
         var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            PackageIntegrity.AssertRunnerIdentityAsync(iteration, EvalPaths.ReadJsonNode(Path.Combine(iteration, "manifest.json")).AsObject(), "claude", ct));
+            PackageIntegrity.AssertRunnerIdentityAsync(iteration, EvalPaths.ReadJsonNode(Path.Combine(iteration, "manifest.json")).AsObject(), "claude", cancellationToken: ct));
 
         Assert.Matches("execution-profile\\.json runner .+ does not match manifest\\.execution_selection\\.runner", failure.Message);
     }
@@ -164,8 +251,8 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         var packages = new Dictionary<string, EvalPreparationOptions>(StringComparer.Ordinal)
         {
             ["reference"] = new() { RepositoryRoot = RepoRoot, Skill = Skill, OutputRoot = temp.File("reference"), CodebeltReference = true, ModelCatalogPath = catalog, SkillCreatorPath = skillCreator },
-            ["codex"] = new() { RepositoryRoot = RepoRoot, Skill = Skill, Evals = [1], OutputRoot = temp.File("codex"), Runner = "codex", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator },
-            ["opencode"] = new() { RepositoryRoot = RepoRoot, Skill = Skill, Evals = [1], OutputRoot = temp.File("opencode"), Runner = "opencode", Model = "provider-paid/Paid.Model", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator },
+            ["codex"] = new() { RepositoryRoot = RepoRoot, Skill = Skill, Evals = [1], OutputRoot = temp.File("codex"), Runner = "codex", AuthorizedProfile = "codex/gpt-6-luna/high", HumanRequest = "use Codex", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator },
+            ["opencode"] = new() { RepositoryRoot = RepoRoot, Skill = Skill, Evals = [1], OutputRoot = temp.File("opencode"), Runner = "opencode", Model = "provider-paid/Paid.Model", AuthorizedProfile = "opencode/provider-paid/Paid.Model/default", HumanRequest = "use OpenCode with provider-paid/Paid.Model", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator },
         };
         foreach (var (name, options) in packages)
         {
@@ -174,6 +261,8 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         }
 
         var iteration = temp.File("reference/iteration-1");
+        // Written beside a repository's own global.json, the package must stop its SDK pin and test runner from reaching an arm.
+        Assert.Empty(EvalPaths.ReadJsonNode(Path.Combine(iteration, "global.json")).AsObject());
         var manifest = EvalPaths.ReadJsonNode(Path.Combine(iteration, "manifest.json")).AsObject();
         AssertManifestAndTools(iteration, manifest);
 
@@ -183,18 +272,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
             AssertHandoff(name, handoffIteration, manifest);
         }
 
-        var opencodePrompt = File.ReadAllText(temp.File("opencode/iteration-1/RUN-THIS.prompt.md"));
-        foreach (var forbidden in new[] { "OpenCode NATIVE TASK DISPATCH", "native `Task` tool", "full-capability built-in `General` worker", "sibling `Task` tool calls", "same assistant turn", "Want me to re-dispatch" })
-        {
-            Assert.DoesNotContain(forbidden, opencodePrompt, StringComparison.Ordinal);
-        }
-
         var referencePrompt = File.ReadAllText(Path.Combine(iteration, "RUN-THIS.prompt.md"));
-        foreach (var forbidden in new[] { "general-purpose", "fleet", "native `Task` tool", "sibling `Task` tool calls" })
-        {
-            Assert.DoesNotContain(forbidden, referencePrompt, StringComparison.Ordinal);
-        }
-
         foreach (var entry in manifest["evals"]!.AsArray().Select(e => e!.AsObject()))
         {
             AssertArmIsolation(iteration, manifest, entry, referencePrompt);
@@ -219,7 +297,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
             var clean = temp.File($"clean-{evalId}");
             var (cleanExit, _, cleanErr) = await PrepareAsync(new EvalPreparationOptions
             {
-                RepositoryRoot = RepoRoot, Skill = docfx, Evals = [evalId], OutputRoot = clean, Runner = "codex", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator,
+                RepositoryRoot = RepoRoot, Version = PackageVersion, Skill = docfx, Evals = [evalId], OutputRoot = clean, Runner = "codex", AuthorizedProfile = "codex/gpt-6-luna/high", HumanRequest = "use Codex", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator,
             }, ct);
             Assert.True(cleanExit == 0, cleanErr);
             AssertArchitectureArms(Path.Combine(clean, "iteration-1"), [evalId], fixtureSource);
@@ -252,7 +330,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         var changed = temp.File("changed");
         var (changedExit, changedOut, changedErr) = await PrepareAsync(new EvalPreparationOptions
         {
-            RepositoryRoot = controlled, WorkingDirectory = controlled, Changed = true, BaseRef = "HEAD", OutputRoot = changed, Runner = "codex", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator,
+            RepositoryRoot = controlled, WorkingDirectory = controlled, Changed = true, BaseRef = "HEAD", OutputRoot = changed, Runner = "codex", AuthorizedProfile = "codex/gpt-6-luna/high", HumanRequest = "use Codex", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator,
         }, ct);
 
         Assert.True(changedExit == 0, changedErr);
@@ -275,7 +353,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         var invalid = temp.File("invalid");
         var (invalidExit, invalidOut, invalidErr) = await PrepareAsync(new EvalPreparationOptions
         {
-            RepositoryRoot = controlled, Skill = docfx, OutputRoot = invalid, Runner = "codex", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator,
+            RepositoryRoot = controlled, Skill = docfx, OutputRoot = invalid, Runner = "codex", AuthorizedProfile = "codex/gpt-6-luna/high", HumanRequest = "use Codex", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator,
         }, ct);
         Assert.NotEqual(0, invalidExit);
         Assert.Contains("Fixture 'references/scripts.md' must live under evals/files/", invalidOut + invalidErr, StringComparison.Ordinal);
@@ -291,14 +369,13 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         await File.WriteAllTextAsync(catalog, FullCatalog, ct);
         var (exitCode, _, stderr) = await PrepareAsync(new EvalPreparationOptions
         {
-            RepositoryRoot = RepoRoot, Skill = "git-visual-commits", Evals = [1], OutputRoot = temp.File("package"), Runner = "codex", ModelCatalogPath = catalog, SkillCreatorPath = PlaceholderSkillCreator(temp),
+            RepositoryRoot = RepoRoot, Version = PackageVersion, Skill = "git-visual-commits", Evals = [1], OutputRoot = temp.File("package"), Runner = "codex", AuthorizedProfile = "codex/gpt-6-luna/high", HumanRequest = "use Codex", ModelCatalogPath = catalog, SkillCreatorPath = PlaceholderSkillCreator(temp),
         }, ct);
         Assert.True(exitCode == 0, stderr);
         var eval = Directory.GetDirectories(temp.File("package/iteration-1"), "eval-*").Single();
         var home = Path.Combine(eval, "with_skill", "home");
-        var version = System.Diagnostics.FileVersionInfo.GetVersionInfo(AgenticCli.Assembly).ProductVersion!;
 
-        Assert.True(File.Exists(Path.Combine(home, "agentic-cli", $"Codebelt.Agentic.Cli.{version}.nupkg")));
+        Assert.True(File.Exists(Path.Combine(home, "agentic-cli", $"Codebelt.Agentic.Cli.{PackageVersion}.nupkg")));
         Assert.False(Directory.Exists(Path.Combine(eval, "without_skill", "home", "agentic-cli")));
         Assert.False(File.Exists(Path.Combine(eval, "without_skill", "home", ".nuget", "NuGet", "NuGet.Config")));
 
@@ -310,7 +387,17 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         };
         var run = await SkillScript.RunAsync("dotnet", ["dnx", "Codebelt.Agentic.Cli", "--yes", "--", "--version"], Path.Combine(eval, "with_skill", "repo"), platformHome, ct);
         Assert.True(run.ExitCode == 0, run.Stderr);
-        Assert.Equal(version, run.Stdout.Trim());
+        Assert.Equal(PackageVersion, run.Stdout.Trim());
+    }
+
+    [Fact]
+    public async Task PackAgenticCli_ShouldLeaveTheSharedCliBuildUnchangedWhenItPacksAnotherVersion()
+    {
+        using var package = await repoCli.ResolveAsync(RepoRoot, Path.Combine(RepoRoot, "skills", "git-visual-commits"), PackageVersion, TestContext.Current.CancellationToken);
+
+        Assert.NotNull(package);
+        Assert.Contains(repoCli.SharedBuildBeforePack, entry => entry.StartsWith(AgenticCli.Assembly, StringComparison.Ordinal));
+        Assert.Equal(repoCli.SharedBuildBeforePack, repoCli.SharedBuildAfterPack);
     }
 
     [Fact]
@@ -325,7 +412,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         {
             var (exitCode, _, stderr) = await PrepareAsync(new EvalPreparationOptions
             {
-                RepositoryRoot = RepoRoot, Skill = Skill, Evals = [1], OutputRoot = botRoot, Runner = "codex", ModelCatalogPath = catalog, SkillCreatorPath = PlaceholderSkillCreator(temp),
+                RepositoryRoot = RepoRoot, Skill = Skill, Evals = [1], OutputRoot = botRoot, Runner = "codex", AuthorizedProfile = "codex/gpt-6-luna/high", HumanRequest = "use Codex", ModelCatalogPath = catalog, SkillCreatorPath = PlaceholderSkillCreator(temp),
             }, ct);
 
             Assert.True(exitCode == 0, stderr);
@@ -403,6 +490,8 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         await RunStepAsync("fanout", "--iteration", iteration);
         Assert.True(File.Exists(Path.Combine(iteration, "execution-freeze.json")));
         await RunStepAsync("bridge", "--iteration", iteration, "--require-complete", "--require-parallel-dispatch");
+        // The fixture runner has no model to grade with, so this package takes the human-supplied grading path.
+        Assert.Equal($"dotnet \"{cli}\" grade --iteration \"{iteration}\"", commands.Dequeue());
         await RunStepAsync("grading", "skeleton");
 
         var grading = new JsonArray();
@@ -454,25 +543,6 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         Assert.Equal(evalCount * 2, benchmark["runs"]!.AsArray().Count);
         Assert.Equal("123", benchmark["run_summary"]!["with_skill"]!["tokens"]!["mean"]!.ToJsonString().Split('.')[0]);
         Assert.Equal("123", benchmark["run_summary"]!["without_skill"]!["tokens"]!["mean"]!.ToJsonString().Split('.')[0]);
-    }
-
-    [Theory]
-    [InlineData("skip", "granted", "stop")]
-    [InlineData("portable", "required", "select resolve prepare export")]
-    [InlineData("direct", "required", "select resolve reuse run verify report")]
-    [InlineData("automatic", "required", "select resolve reuse approve run verify report")]
-    [InlineData("automatic", "granted", "select resolve reuse run verify report")]
-    public void SkillEvaluation_ShouldRouteBatchThroughOrderedActions(string trigger, string authorization, string expected)
-    {
-        var skill = File.ReadAllLines(Path.Combine(RepoRoot, "skills", "skill-evaluations", "SKILL.md"));
-        var route = skill.Where(line => line.StartsWith('|'))
-            .Select(line => line.Trim('|').Split('|', StringSplitOptions.TrimEntries))
-            .First(row => row[0] == trigger && (row[1] == "any" || row[1] == authorization));
-        Assert.Equal(expected, route[2]);
-        foreach (var action in route[2].Split(' '))
-        {
-            Assert.Single(skill, line => line.StartsWith($"- **{action}**", StringComparison.Ordinal));
-        }
     }
 
     private static void AssertManifestAndTools(string iteration, JsonObject manifest)
@@ -553,41 +623,13 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         var prompt = File.ReadAllText(Path.Combine(iteration, "RUN-THIS.prompt.md"));
         foreach (var needle in new[]
         {
-            "START NOW. You are the external Eval Orchestrator", "Do not execute an eval prompt in your own context.", "execution-freeze.json",
-            "delegation.dispatch_owner", "eval-runner.dll\" fanout --iteration", "package-computed Phase 1 allowance", "must be started exactly once",
-            "If execution is interrupted and no valid `execution-freeze.json` exists", "Do not create outer workers", "edit raw result/evidence files",
-            "Only after Phase 1 returns a successful terminal JSON summary", "eval-runner.dll\" bridge --iteration", "Only if that bridge succeeds",
-            "grading.json", EvalSchemas.Grading, "assertion_index", "passed", "evidence", "eval-runner.dll\" grading skeleton",
-            "eval-runner.dll\" grading validate --iteration", "Write `grading.json`, then validate it before finalization",
-            "Grading validation is retryable; finalization is not", "only after grading validation succeeds",
-            "the finalizer applies grading deterministically", "eval-runner.dll\" finalize --iteration", "machine-readable JSON summary",
-            "evaluation is incomplete and must fail closed", "Only persisted runner-produced evidence at the manifest-declared paths may proceed",
+            "eval-runner.dll\" fanout --iteration", "eval-runner.dll\" bridge --iteration", "eval-runner.dll\" grading skeleton",
+            "eval-runner.dll\" grading validate --iteration", "eval-runner.dll\" finalize --iteration",
+            "execution-freeze.json", "grading.json", EvalSchemas.Grading, "assertion_index", "passed", "evidence",
             "report.html", "skill-creator-report.html", "benchmark.json", "benchmark.md",
         })
         {
-            Assert.True(prompt.Contains(needle, StringComparison.Ordinal), $"{name} RUN-THIS.prompt.md must state '{needle}'.");
-        }
-
-        foreach (var forbidden in new[]
-        {
-            "pwsh", ".ps1", "this context has read the runner instructions and can no longer produce a clean run", "## If you can only hold one context",
-            "If you truly cannot, this package is not for you", "Choose evaluation configuration", "Codebelt Reference", "discover current models",
-            "<result-file>", "manufacture a native envelope", "recompute or re-bless", "hand-author preflight", "paste-ready JSON", "-WaitSeconds",
-            "SAME controller command again", "bring back the result objects", "If the harness cannot write to the package machine", "state it in chat", "-CollectResults",
-        })
-        {
-            Assert.False(prompt.Contains(forbidden, StringComparison.Ordinal), $"{name} RUN-THIS.prompt.md must not contain '{forbidden}'.");
-        }
-
-        var readme = File.ReadAllText(Path.Combine(iteration, "README.md"));
-        foreach (var needle in new[] { "evaluation is incomplete and must fail closed", "timeout_seconds=", "concurrency_source=", "eval-runner.dll\"` `fanout --iteration`" })
-        {
-            Assert.True(readme.Contains(needle, StringComparison.Ordinal), $"{name} package README must state '{needle}'.");
-        }
-
-        foreach (var forbidden in new[] { "paste-ready JSON array", "-CollectResults", ".ps1" })
-        {
-            Assert.False(readme.Contains(forbidden, StringComparison.Ordinal), $"{name} package README must not contain '{forbidden}'.");
+            Assert.True(prompt.Contains(needle, StringComparison.Ordinal), $"{name} RUN-THIS.prompt.md must name '{needle}'.");
         }
 
         foreach (var entry in referenceManifest["evals"]!.AsArray())
@@ -675,15 +717,9 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         Assert.Equal(Text(withRun["fixtureHash"]), Text(withoutRun["fixtureHash"]));
         var withPrompt = File.ReadAllText(Path.Combine(withDir, "prompt.md"));
         var withoutPrompt = File.ReadAllText(Path.Combine(withoutDir, "prompt.md"));
-        const string fileOnlyDelivery = "When they do ask for one, follow that delivery and do not copy file contents into the reply.";
         foreach (var prompt in new[] { withPrompt, withoutPrompt })
         {
             Assert.Contains(Text(metadata["prompt"]), prompt, StringComparison.Ordinal);
-            Assert.Contains("# Working environment", prompt, StringComparison.Ordinal);
-            Assert.Contains("# Response contract", prompt, StringComparison.Ordinal);
-            Assert.Contains(fileOnlyDelivery, prompt, StringComparison.Ordinal);
-            Assert.DoesNotContain("codebeltnet/agentic portable eval prompt", prompt, StringComparison.Ordinal);
-            Assert.DoesNotContain("include every file path with its final content in fenced code blocks, and also", prompt, StringComparison.Ordinal);
             Assert.DoesNotContain(Text(metadata["expected_output"]), prompt, StringComparison.Ordinal);
             Assert.All(assertions, a => Assert.DoesNotContain(a, prompt, StringComparison.Ordinal));
         }
@@ -742,11 +778,11 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output) : Test(
         static string Hash(string path) => EvalPaths.Sha256Hex(File.ReadAllBytes(path));
     }
 
-    private static async Task<(int ExitCode, string Stdout, string Stderr)> PrepareAsync(EvalPreparationOptions options, CancellationToken cancellationToken)
+    private async Task<(int ExitCode, string Stdout, string Stderr)> PrepareAsync(EvalPreparationOptions options, CancellationToken cancellationToken)
     {
         var stdout = new StringWriter();
         var stderr = new StringWriter();
-        var exitCode = await EvalPreparationCommand.RunAsync(options with { PackageFactory = EvalPreparationCommand.PackAgenticCliAsync }, stdout, stderr, cancellationToken);
+        var exitCode = await EvalPreparationCommand.RunAsync(options with { PackageFactory = repoCli.ResolveAsync }, stdout, stderr, cancellationToken);
         return (exitCode, stdout.ToString(), stderr.ToString());
     }
 

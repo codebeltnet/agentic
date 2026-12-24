@@ -5,6 +5,7 @@ using Xunit;
 
 namespace Agentic.Tooling.Tests;
 
+[Trait("Category", "Integration")]
 public class MeasuredProcessTest : Test
 {
     public MeasuredProcessTest(ITestOutputHelper output) : base(output)

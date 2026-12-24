@@ -5,6 +5,7 @@ using Xunit;
 
 namespace Agentic.Tooling.Tests;
 
+[Trait("Category", "Integration")]
 public class GitProcessTest : Test
 {
     public GitProcessTest(ITestOutputHelper output) : base(output)

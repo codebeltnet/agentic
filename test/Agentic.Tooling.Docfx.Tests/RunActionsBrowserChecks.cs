@@ -9,7 +9,7 @@ namespace Agentic.Tooling.Docfx.Tests;
 
 /// <summary>
 /// Browser checks of the run-action toolbar (<c>assets/run-actions.js</c>, exception X2) against a DocFX site rendered
-/// by <see cref="RunActionsCoreDeliveryTest"/>: aligned controls, complete clipboard payloads, keyboard and touch,
+/// by <see cref="RunActionsRenderedSiteTest"/>: aligned controls, complete clipboard payloads, keyboard and touch,
 /// preview and feedback, no navigation or downloads, fresh copies of regenerated scripts, Context7 startup and the
 /// no-JavaScript fallback. Optionally also checks a representative built xUnit site
 /// (<c>DOCFX_ACTIONS_REPRESENTATIVE_SITE</c>) and captures its toolbar (<c>DOCFX_ACTIONS_SCREENSHOT</c>).

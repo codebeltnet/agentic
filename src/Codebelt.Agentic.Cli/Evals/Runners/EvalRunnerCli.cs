@@ -16,6 +16,7 @@ internal static class EvalRunnerCli
           eval-runner runner <name> <describe|preflight|execute> [--run <path>] [--profile <path>] [--scenario <name>]
           eval-runner bridge --iteration <directory> [--require-complete] [--require-native-delegation] [--require-parallel-dispatch] [--state <relative-path>]
           eval-runner bridge-arm --run <path> --execution-result <path> --result <path> [--require-native-delegation]
+          eval-runner grade --iteration <directory>
           eval-runner grading skeleton
           eval-runner grading validate --iteration <directory> [--grading <relative-path>]
           eval-runner grading apply --iteration <directory> [--grading <relative-path>]
@@ -50,6 +51,7 @@ internal static class EvalRunnerCli
                 "bridge" => await BridgeAsync(ReadOptions(args[1..], ["--iteration", "--state"],
                     ["--require-complete", "--require-native-delegation", "--require-parallel-dispatch"])).ConfigureAwait(false),
                 "bridge-arm" => await BridgeArmAsync(ReadOptions(args[1..], ["--run", "--execution-result", "--result"], ["--require-native-delegation"])).ConfigureAwait(false),
+                "grade" => await GradeAsync(ReadOptions(args[1..], ["--iteration"], [])).ConfigureAwait(false),
                 "grading" => await GradingAsync(args[1..]).ConfigureAwait(false),
                 "finalize" => await FinalizeAsync(ReadOptions(args[1..], ["--iteration", "--grading"], [])).ConfigureAwait(false),
                 "report" => await ReportAsync(ReadOptions(args[1..], ["--iteration", "--output", "--benchmark", "--benchmark-markdown", "--skill-creator"], ["--require-complete"])).ConfigureAwait(false),
@@ -81,6 +83,43 @@ internal static class EvalRunnerCli
             Path.GetFullPath(Required(options, "--result")),
             options.ContainsKey("--require-native-delegation")).ConfigureAwait(false));
         return 0;
+    }
+
+    /// <summary>Grades the bridged package with its own profile and writes <c>grading.json</c> once; an existing file is kept.</summary>
+    private static Task<int> GradeAsync(Dictionary<string, string?> options)
+    {
+        var iteration = EvalPaths.ResolveRealPath(Required(options, "--iteration"));
+        return ObserveAsync("eval-runner grade", iteration, "grading frozen evidence", async (_, token) =>
+        {
+            var path = Path.Combine(iteration, "grading.json");
+            using var reservation = EvalGrader.Reserve(iteration);
+            var manifest = EvalResultBridge.ReadManifest(iteration);
+            PackageIntegrity.AssertRunnerToolsIntegrity(iteration, manifest);
+            var identity = await PackageIntegrity.AssertRunnerIdentityAsync(iteration, manifest, cancellationToken: token).ConfigureAwait(false);
+            await EvalResultBridge.BridgeManifestAsync(iteration, new ManifestBridgeOptions(RequireComplete: true, RequireParallelDispatch: true), token).ConfigureAwait(false);
+            var grading = await EvalGrader.GradeAsync(iteration, manifest, EvalGrader.CaptureDefinitions(iteration, manifest), token).ConfigureAwait(false);
+            SaveNewGrading(path, grading);
+            return new JsonObject { ["schema"] = "codebeltnet/agentic/eval-grade-summary/1", ["status"] = "graded", ["grading"] = path, ["runner"] = identity.Runner, ["model"] = identity.Profile.Model };
+        });
+    }
+
+    /// <summary>Publishes complete decisions, and never over ones that another run or a human saved while this run graded.</summary>
+    internal static void SaveNewGrading(string path, JsonObject grading)
+    {
+        var draft = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            EvalPaths.WriteJsonFile(draft, grading);
+            File.Move(draft, path, overwrite: false);
+        }
+        catch (IOException exception) when (File.Exists(path))
+        {
+            throw new InvalidOperationException($"'{path}' was saved while this run graded; it is kept and the decisions of this run are discarded.", exception);
+        }
+        finally
+        {
+            File.Delete(draft);
+        }
     }
 
     private static async Task<int> GradingAsync(string[] args)

@@ -21,7 +21,7 @@ on:
 permissions:
   contents: read
 
-# One analysis scope for pull requests and main. Imports the TestResults-* coverage of the validate suites in the same run.
+# One analysis scope for pull requests and main. Imports the TestResults-* coverage of every test job in the same run.
 jobs:
   sonarcloud:
     name: call-sonarcloud
@@ -34,6 +34,8 @@ jobs:
       projects: src/Codebelt.Agentic.Cli/Codebelt.Agentic.Cli.csproj
       branch: ${{ inputs.branch }}
       revision: ${{ inputs.revision }}
+      # Merges the reports of every host by repository path; raw OpenCover holds Windows paths that this Linux analysis cannot match.
+      coverage-mode: normalized
       # The shared defaults, plus scanAll=false: only what the CLI project compiles or embeds is production source,
       # not the skill templates, eval fixtures and tooling elsewhere in the repository.
       parameters: >-

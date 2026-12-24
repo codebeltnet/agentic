@@ -6,40 +6,81 @@ using Xunit;
 
 namespace Agentic.Tooling.Docfx.Tests;
 
-public sealed class QualityBoundContextReviewTest(ITestOutputHelper output) : Test(output)
+/// <summary>The repository with one bound example that the bound-context scenarios change. Every scenario class owns one, so they can run in parallel.</summary>
+internal sealed class BoundContextRepository : IDisposable
 {
-    [Fact]
-    public async Task BoundContextChangedOnlyConditionalRegionsAndMixedBatchAttribution_ShouldEnforceExactRulesAsync()
+    public const string GoodCode = "namespace Samples; internal static class Inventory { public static int Total() => 42; }";
+    public const string Bound = $"```csharp\n// docfx-context: samples/Good/Good.csproj\n// docfx-source: samples/Good/Good.cs\n{GoodCode}\n```\n";
+
+    private BoundContextRepository()
     {
-        var ct = TestContext.Current.CancellationToken;
-        using var dir = new TempDirectory();
+        var dir = Directory;
         dir.Write("AGENTS.md", QualityFixtures.Agents);
         dir.Write("src/Library/Library.csproj", QualityFixtures.ProjectCsproj);
         dir.Write("src/Library/Library.cs", "namespace Acme.Context; public sealed class InventoryTotal { public int Quantity => 42; }");
         dir.Write(".docfx/docfx.json", QualityFixtures.NewDocfxJson("src/Library/Library.csproj"));
 
-        const string goodCode = "namespace Samples; internal static class Inventory { public static int Total() => 42; }";
-        var goodProject = dir.Write("samples/Good/Good.csproj", QualityFixtures.ProjectCsproj);
-        var goodSource = dir.Write("samples/Good/Good.cs", goodCode);
-        var bound = $"```csharp\n// docfx-context: samples/Good/Good.csproj\n// docfx-source: samples/Good/Good.cs\n{goodCode}\n```\n";
-        var contextPage = dir.Write(".docfx/contexts.md", bound);
-        await DocfxEnvironment.InitGitRepoAsync(dir.Path, ct);
+        GoodProject = dir.Write("samples/Good/Good.csproj", QualityFixtures.ProjectCsproj);
+        GoodSource = dir.Write("samples/Good/Good.cs", GoodCode);
+        ContextPage = dir.Write(".docfx/contexts.md", Bound);
+    }
 
-        // 1. Source/project changed-only while Markdown stays byte-identical
-        dir.Write("samples/Good/Good.cs", goodCode.Replace("42", "99", StringComparison.Ordinal));
+    public TempDirectory Directory { get; } = new();
+
+    public string GoodProject { get; }
+
+    public string GoodSource { get; }
+
+    public string ContextPage { get; }
+
+    public static async Task<BoundContextRepository> CreateAsync(CancellationToken ct)
+    {
+        var repository = new BoundContextRepository();
+        await DocfxEnvironment.InitGitRepoAsync(repository.Directory.Path, ct);
+        return repository;
+    }
+
+    public void Dispose() => Directory.Dispose();
+}
+
+/// <summary>Editing a bound source or project is detected by <c>--changed-only</c> although the Markdown stays the same.</summary>
+public sealed class QualityBoundContextReviewTest(ITestOutputHelper output) : Test(output)
+{
+    [Fact]
+    public async Task BoundContextChangedOnly_ShouldRejectDriftedSourceAndProjectAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var repository = await BoundContextRepository.CreateAsync(ct);
+        var dir = repository.Directory;
+
+        // Source/project changed-only while Markdown stays byte-identical
+        dir.Write("samples/Good/Good.cs", BoundContextRepository.GoodCode.Replace("42", "99", StringComparison.Ordinal));
         DocfxReportAssert.HasError(DocfxInProcess.Run(dir.Path, "--changed-only").Report, "SAMPLE_CONTEXT_INVALID");
         DocfxReportAssert.HasError(DocfxInProcess.Run(dir.Path, "--changed-only", "--validate-samples").Report, "SAMPLE_CONTEXT_INVALID");
-        File.Delete(goodSource);
+        File.Delete(repository.GoodSource);
         DocfxReportAssert.HasError(DocfxInProcess.Run(dir.Path, "--changed-only").Report, "SAMPLE_CONTEXT_INVALID");
-        dir.Write("samples/Good/Good.cs", goodCode);
+        dir.Write("samples/Good/Good.cs", BoundContextRepository.GoodCode);
 
         dir.Write("samples/Good/Good.csproj", QualityFixtures.ProjectCsproj.Replace("</Project>", "<ItemGroup><Compile Remove=\"Good.cs\" /></ItemGroup></Project>", StringComparison.Ordinal));
         DocfxReportAssert.HasError(DocfxInProcess.Run(dir.Path, "--changed-only", "--validate-samples").Report, "SAMPLE_CONTEXT_INVALID");
-        File.Delete(goodProject);
+        File.Delete(repository.GoodProject);
         DocfxReportAssert.HasError(DocfxInProcess.Run(dir.Path, "--changed-only").Report, "SAMPLE_CONTEXT_INVALID");
         dir.Write("samples/Good/Good.csproj", QualityFixtures.ProjectCsproj);
+    }
+}
 
-        // 2. Conditional compilation region activity (Release, Debug, nested directives, late CoreCompile symbol)
+/// <summary>A bound excerpt inside a conditional region compiles only where that region is active.</summary>
+public sealed class QualityConditionalRegionTest(ITestOutputHelper output) : Test(output)
+{
+    [Fact]
+    public async Task ConditionalRegions_ShouldFollowConfigurationAndProjectSymbolsAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var repository = await BoundContextRepository.CreateAsync(ct);
+        var dir = repository.Directory;
+        var contextPage = repository.ContextPage;
+
+        // Conditional compilation region activity (Release, Debug, nested directives, late CoreCompile symbol)
         const string conditional = """
             namespace Samples;
             internal static class ConditionalInventory
@@ -102,10 +143,23 @@ public sealed class QualityBoundContextReviewTest(ITestOutputHelper output) : Te
         Assert.Equal(2, DocfxReportAssert.Summary(customActive)["samplesCompiled"]!.GetValue<int>());
         dir.Write("samples/Good/Good.csproj", QualityFixtures.ProjectCsproj);
         File.Delete(conditionalSource);
+    }
+}
 
-        // 3. Mixed-batch per-project failure attribution
+/// <summary>A failure in a batch of bound projects is attributed to the project and fence that caused it.</summary>
+public sealed class QualityMixedBatchAttributionTest(ITestOutputHelper output) : Test(output)
+{
+    [Fact]
+    public async Task MixedBatch_ShouldAttributeFailuresToTheirOwnProjectAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var repository = await BoundContextRepository.CreateAsync(ct);
+        var dir = repository.Directory;
+        var contextPage = repository.ContextPage;
+
+        // Mixed-batch per-project failure attribution
         const string brokenConsole = "```csharp\n// Program.cs\nusing System;\nConsole.WriteLine(UnrelatedBrokenConsole);\n```\n";
-        await File.WriteAllTextAsync(contextPage, bound + "\n" + bound + "\n" + brokenConsole, new UTF8Encoding(false), ct);
+        await File.WriteAllTextAsync(contextPage, BoundContextRepository.Bound + "\n" + BoundContextRepository.Bound + "\n" + brokenConsole, new UTF8Encoding(false), ct);
         var mixed = DocfxInProcess.Run(dir.Path, "--validate-samples").Report;
         DocfxReportAssert.NoError(mixed, "SAMPLE_CONTEXT_INVALID");
         var mixedFailures = DocfxReportAssert.ErrorObjects(mixed).Where(e => e["code"]?.GetValue<string>() == "SAMPLE_COMPILE_FAILED").ToList();
@@ -121,7 +175,7 @@ public sealed class QualityBoundContextReviewTest(ITestOutputHelper output) : Te
             dir.Write($"samples/{name}/{name}.cs", code);
             badFences.Append($"\n```csharp\n// docfx-context: samples/{name}/{name}.csproj\n// docfx-source: samples/{name}/{name}.cs\n{code}\n```\n");
         }
-        await File.WriteAllTextAsync(contextPage, bound + badFences, new UTF8Encoding(false), ct);
+        await File.WriteAllTextAsync(contextPage, BoundContextRepository.Bound + badFences, new UTF8Encoding(false), ct);
         var scopedFailures = DocfxInProcess.Run(dir.Path, "--validate-samples").Report;
         DocfxReportAssert.NoError(scopedFailures, "SAMPLE_CONTEXT_INVALID");
         var boundFailures = DocfxReportAssert.ErrorObjects(scopedFailures).Where(e => e["code"]?.GetValue<string>() == "SAMPLE_COMPILE_FAILED").ToList();
@@ -135,25 +189,35 @@ public sealed class QualityBoundContextReviewTest(ITestOutputHelper output) : Te
     }
 }
 
-public sealed partial class QualityApplicationArchitectureTest(ITestOutputHelper output) : Test(output)
+/// <summary>
+/// The worker application and its xUnit v3 test project from the example-architecture fixture, documented as a split example.
+/// Every scenario class owns one, so they can run in parallel.
+/// </summary>
+internal sealed class ExampleArchitectureScenario : IDisposable
 {
-    [GeneratedRegex(@"(?:Passed|Total):\s+3")]
-    private static partial Regex ThreePassedRegex();
+    public const string FrontMatter = "---\nuid: Codebelt.Extensions.Xunit.Hosting.ManagedApplicationFixture`1\nexample: *content\n---\n";
+    public const string Lead = "Verify that the real worker application registers its identity service. The application owns Main and service registration; the separate xUnit v3 executable test project references it and resolves the application service through the fixture.";
 
-    [GeneratedRegex(@"Failed:\s+0")]
-    private static partial Regex ZeroFailedRegex();
+    public TempDirectory Directory { get; } = new();
 
-    [GeneratedRegex(@"Failed:\s+1")]
-    private static partial Regex OneFailedRegex();
+    public string AppPath => Directory.Combine("app", "InventoryWorker", "Program.cs");
 
-    [GeneratedRegex(@"^using .*;\r?\n", RegexOptions.Multiline)]
-    private static partial Regex UsingDirectiveLineRegex();
+    public string TestPath => Directory.Combine("test", "InventoryWorker.Tests", "InventoryWorkerTest.cs");
 
-    [Fact]
-    public async Task ExampleArchitectureFixture_ShouldPassRealXunitExecutionNegativeControlsAndPreservationAsync()
+    public string TestProject => Directory.Combine("test", "InventoryWorker.Tests", "InventoryWorker.Tests.csproj");
+
+    public string AppSource { get; private set; } = string.Empty;
+
+    public string TestSource { get; private set; } = string.Empty;
+
+    public string Split { get; private set; } = string.Empty;
+
+    public string Page { get; private set; } = string.Empty;
+
+    public static async Task<ExampleArchitectureScenario> CreateAsync(CancellationToken ct)
     {
-        var ct = TestContext.Current.CancellationToken;
-        using var dir = new TempDirectory();
+        var scenario = new ExampleArchitectureScenario();
+        var dir = scenario.Directory;
         var fixtureRoot = Path.Combine(RepositoryPaths.Root, "skills", "dotnet-docfx-digest", "evals", "files", "example-architecture");
         BehavioralTestSupport.CopyDirectory(fixtureRoot, dir.Path);
 
@@ -173,19 +237,44 @@ public sealed partial class QualityApplicationArchitectureTest(ITestOutputHelper
                 content: public class ManagedApplicationFixture<TEntryPoint>
             """);
 
-        var appPath = dir.Combine("app", "InventoryWorker", "Program.cs");
-        var testPath = dir.Combine("test", "InventoryWorker.Tests", "InventoryWorkerTest.cs");
-        var testProject = dir.Combine("test", "InventoryWorker.Tests", "InventoryWorker.Tests.csproj");
-        var appSource = (await File.ReadAllTextAsync(appPath, ct)).TrimEnd();
-        var testSource = (await File.ReadAllTextAsync(testPath, ct)).TrimEnd();
+        var appSource = scenario.AppSource = (await File.ReadAllTextAsync(scenario.AppPath, ct)).TrimEnd();
+        var testSource = scenario.TestSource = (await File.ReadAllTextAsync(scenario.TestPath, ct)).TrimEnd();
 
-        const string frontMatter = "---\nuid: Codebelt.Extensions.Xunit.Hosting.ManagedApplicationFixture`1\nexample: *content\n---\n";
-        const string lead = "Verify that the real worker application registers its identity service. The application owns Main and service registration; the separate xUnit v3 executable test project references it and resolves the application service through the fixture.";
         var boundApp = $"// docfx-context: app/InventoryWorker/InventoryWorker.csproj\n// docfx-source: app/InventoryWorker/Program.cs\n{appSource}";
         var boundTest = $"// docfx-context: test/InventoryWorker.Tests/InventoryWorker.Tests.csproj\n// docfx-source: test/InventoryWorker.Tests/InventoryWorkerTest.cs\n{testSource}";
-        var split = $"{frontMatter}\n{lead}\n\nApplication project InventoryWorker, Program.cs:\n\n```csharp\n{boundApp}\n```\n\nTest project InventoryWorker.Tests, InventoryWorkerTest.cs. It uses Codebelt.Extensions.Xunit.Hosting and xunit.v3 and a ProjectReference to InventoryWorker. See the [maintained integration sample](https://github.com/codebeltnet/xunit/blob/84b13767cb9484f8f3a36a71875662edfdb3e511/test/Codebelt.Extensions.Xunit.Hosting.FunctionalTests/BootstrapperMinimalWorkerApplicationTestTest.cs) for the full setup:\n\n```csharp\n{boundTest}\n```\n";
-        var page = dir.Write(".docfx/api/types/Fixture.md", split);
+        scenario.Split = $"{FrontMatter}\n{Lead}\n\nApplication project InventoryWorker, Program.cs:\n\n```csharp\n{boundApp}\n```\n\nTest project InventoryWorker.Tests, InventoryWorkerTest.cs. It uses Codebelt.Extensions.Xunit.Hosting and xunit.v3 and a ProjectReference to InventoryWorker. See the [maintained integration sample](https://github.com/codebeltnet/xunit/blob/84b13767cb9484f8f3a36a71875662edfdb3e511/test/Codebelt.Extensions.Xunit.Hosting.FunctionalTests/BootstrapperMinimalWorkerApplicationTestTest.cs) for the full setup:\n\n```csharp\n{boundTest}\n```\n";
+        scenario.Page = dir.Write(".docfx/api/types/Fixture.md", scenario.Split);
         await DocfxEnvironment.InitGitRepoAsync(dir.Path, ct);
+        return scenario;
+    }
+
+    public void Dispose() => Directory.Dispose();
+}
+
+/// <summary>The outcome lines of the real xUnit v3 runner.</summary>
+internal static partial class RunnerOutcome
+{
+    [GeneratedRegex(@"(?:Passed|Total):\s+3")]
+    public static partial Regex ThreePassedRegex();
+
+    [GeneratedRegex(@"Failed:\s+0")]
+    public static partial Regex ZeroFailedRegex();
+
+    [GeneratedRegex(@"Failed:\s+1")]
+    public static partial Regex OneFailedRegex();
+}
+
+/// <summary>A real application and its separate test project validate, compile and run as documented.</summary>
+public sealed class QualityApplicationArchitectureTest(ITestOutputHelper output) : Test(output)
+{
+    [Fact]
+    public async Task ExampleArchitectureFixture_ShouldPassValidationAndRealXunitExecutionAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var scenario = await ExampleArchitectureScenario.CreateAsync(ct);
+        var dir = scenario.Directory;
+        var testProject = scenario.TestProject;
+        var page = scenario.Page;
 
         var beforeBytes = await File.ReadAllBytesAsync(page, ct);
         var positive = DocfxInProcess.Run(dir.Path).Report;
@@ -207,37 +296,89 @@ public sealed partial class QualityApplicationArchitectureTest(ITestOutputHelper
         // Execute real xUnit v3 runner (3 real tests)
         var execution = await BuiltDocfxApp.RunAsync(DocfxEnvironment.DotnetPath, ["run", "--project", testProject, "-c", "Release", "--disable-build-servers"], dir.Path, ct);
         var execOut = execution.StdOut + execution.StdErr;
-        Assert.True(execution.ExitCode == 0 && ThreePassedRegex().IsMatch(execOut) && ZeroFailedRegex().IsMatch(execOut), $"Real architecture test execution failed: {execOut}");
+        Assert.True(execution.ExitCode == 0 && RunnerOutcome.ThreePassedRegex().IsMatch(execOut) && RunnerOutcome.ZeroFailedRegex().IsMatch(execOut), $"Real architecture test execution failed: {execOut}");
         Assert.Equal(beforeBytes, await File.ReadAllBytesAsync(page, ct));
+    }
+}
 
-        // Registration ownership negative controls (reuse packages restored above via --no-restore)
+/// <summary>The application owns its registration: removing it fails the documented test, and a test-owned one passes.</summary>
+public sealed class QualityRegistrationOwnershipTest(ITestOutputHelper output) : Test(output)
+{
+    [Fact]
+    public async Task Registration_ShouldBelongToTheApplicationRatherThanTheTestAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var scenario = await ExampleArchitectureScenario.CreateAsync(ct);
+        var dir = scenario.Directory;
+        var appPath = scenario.AppPath;
+        var testPath = scenario.TestPath;
+        var testProject = scenario.TestProject;
+        var appSource = scenario.AppSource;
+        var testSource = scenario.TestSource;
+
+        // Registration ownership negative controls: the first run restores, the second reuses its packages
         await File.WriteAllTextAsync(appPath, appSource.Replace("builder.Services.AddSingleton(new WorkerIdentity(\"Inventory worker\"));", string.Empty, StringComparison.Ordinal), new UTF8Encoding(false), ct);
-        var missingReg = await BuiltDocfxApp.RunAsync(DocfxEnvironment.DotnetPath, ["run", "--no-restore", "--project", testProject, "-c", "Release", "--disable-build-servers"], dir.Path, ct);
+        var missingReg = await BuiltDocfxApp.RunAsync(DocfxEnvironment.DotnetPath, ["run", "--project", testProject, "-c", "Release", "--disable-build-servers"], dir.Path, ct);
         var missingOut = missingReg.StdOut + missingReg.StdErr;
-        Assert.True(missingReg.ExitCode != 0 && OneFailedRegex().IsMatch(missingOut) && missingOut.Contains("No service for type", StringComparison.Ordinal), $"Original assertion did not expose missing registration: {missingOut}");
+        Assert.True(missingReg.ExitCode != 0 && RunnerOutcome.OneFailedRegex().IsMatch(missingOut) && missingOut.Contains("No service for type", StringComparison.Ordinal), $"Original assertion did not expose missing registration: {missingOut}");
 
         const string overrideCode = "    protected override void ConfigureHost(IHostBuilder builder)\n    {\n        builder.ConfigureServices(services => services.AddSingleton(new WorkerIdentity(\"Inventory worker\")));\n    }\n\n    [Fact]";
         await File.WriteAllTextAsync(testPath, "using Microsoft.Extensions.Hosting;\n" + testSource.Replace("    [Fact]", overrideCode, StringComparison.Ordinal), new UTF8Encoding(false), ct);
         var testOwned = await BuiltDocfxApp.RunAsync(DocfxEnvironment.DotnetPath, ["run", "--no-restore", "--project", testProject, "-c", "Release", "--disable-build-servers"], dir.Path, ct);
         var ownedOut = testOwned.StdOut + testOwned.StdErr;
-        Assert.True(testOwned.ExitCode == 0 && ThreePassedRegex().IsMatch(ownedOut) && ZeroFailedRegex().IsMatch(ownedOut), $"Test-owned registration control failed: {ownedOut}");
+        Assert.True(testOwned.ExitCode == 0 && RunnerOutcome.ThreePassedRegex().IsMatch(ownedOut) && RunnerOutcome.ZeroFailedRegex().IsMatch(ownedOut), $"Test-owned registration control failed: {ownedOut}");
         await File.WriteAllTextAsync(appPath, appSource, new UTF8Encoding(false), ct);
         await File.WriteAllTextAsync(testPath, testSource, new UTF8Encoding(false), ct);
+    }
+}
+
+/// <summary>An example that merges the application into the test project is rejected, as the real compiler rejects it.</summary>
+public sealed partial class QualityMergedEntryPointTest(ITestOutputHelper output) : Test(output)
+{
+    [GeneratedRegex(@"^using .*;\r?\n", RegexOptions.Multiline)]
+    private static partial Regex UsingDirectiveLineRegex();
+
+    [Fact]
+    public async Task MergedEntryPoint_ShouldBeRejectedLikeTheRealCompilerConflictAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var scenario = await ExampleArchitectureScenario.CreateAsync(ct);
+        var dir = scenario.Directory;
+        var testPath = scenario.TestPath;
+        var testProject = scenario.TestProject;
+        var appSource = scenario.AppSource;
+        var testSource = scenario.TestSource;
+        var page = scenario.Page;
 
         // Merged entry-point negative controls + real CS0017
         var merged = "using Microsoft.Extensions.Hosting;\n" + testSource + "\n" + UsingDirectiveLineRegex().Replace(appSource, string.Empty).Replace("namespace InventoryWorker;", string.Empty, StringComparison.Ordinal);
-        await File.WriteAllTextAsync(page, $"{frontMatter}\n{lead}\n\n```csharp\n{merged}\n```", new UTF8Encoding(false), ct);
+        await File.WriteAllTextAsync(page, $"{ExampleArchitectureScenario.FrontMatter}\n{ExampleArchitectureScenario.Lead}\n\n```csharp\n{merged}\n```", new UTF8Encoding(false), ct);
         var collapsed = DocfxInProcess.Run(dir.Path).Report;
         DocfxReportAssert.HasErrorMessage(collapsed, "EXAMPLE_APPLICATION_ASSEMBLY_COLLAPSED", "Keep the real Main");
 
         var noMain = merged[..merged.IndexOf("    public static void Main", StringComparison.Ordinal)] + "}\n";
-        await File.WriteAllTextAsync(page, $"{frontMatter}\n{lead}\n\n```csharp\n{noMain}\n```", new UTF8Encoding(false), ct);
+        await File.WriteAllTextAsync(page, $"{ExampleArchitectureScenario.FrontMatter}\n{ExampleArchitectureScenario.Lead}\n\n```csharp\n{noMain}\n```", new UTF8Encoding(false), ct);
         DocfxReportAssert.HasError(DocfxInProcess.Run(dir.Path).Report, "EXAMPLE_APPLICATION_ASSEMBLY_COLLAPSED");
 
         await File.WriteAllTextAsync(testPath, merged, new UTF8Encoding(false), ct);
-        var conflict = await BuiltDocfxApp.RunAsync(DocfxEnvironment.DotnetPath, ["build", testProject, "--no-restore", "-c", "Release", "--nologo", "--disable-build-servers"], dir.Path, ct);
+        var conflict = await BuiltDocfxApp.RunAsync(DocfxEnvironment.DotnetPath, ["build", testProject, "-c", "Release", "--nologo", "--disable-build-servers"], dir.Path, ct);
         Assert.True(conflict.ExitCode != 0 && (conflict.StdOut + conflict.StdErr).Contains("CS0017", StringComparison.Ordinal), $"Merged executable did not expose CS0017: {conflict.StdOut}{conflict.StdErr}");
         await File.WriteAllTextAsync(testPath, testSource, new UTF8Encoding(false), ct);
+    }
+}
+
+/// <summary>A bound example fails when its source, project, framework, compile items or project reference no longer match.</summary>
+public sealed class QualityArchitectureBindingTest(ITestOutputHelper output) : Test(output)
+{
+    [Fact]
+    public async Task BoundExample_ShouldRejectDriftFromItsProjectAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var scenario = await ExampleArchitectureScenario.CreateAsync(ct);
+        var dir = scenario.Directory;
+        var testProject = scenario.TestProject;
+        var split = scenario.Split;
+        var page = scenario.Page;
 
         // Source drift, missing project, wrong framework, excluded file, missing ProjectReference
         await File.WriteAllTextAsync(page, split.Replace("Assert.True(WorkerProgram.MainInvoked);", "Assert.True(true);", StringComparison.Ordinal), new UTF8Encoding(false), ct);
@@ -258,6 +399,21 @@ public sealed partial class QualityApplicationArchitectureTest(ITestOutputHelper
         await File.WriteAllTextAsync(testProject, originalProject.Replace("../../app/InventoryWorker/InventoryWorker.csproj", "../../app/Missing/Missing.csproj", StringComparison.Ordinal), new UTF8Encoding(false), ct);
         DocfxReportAssert.HasError(DocfxInProcess.Run(dir.Path, "--validate-samples").Report, "SAMPLE_COMPILE_FAILED");
         await File.WriteAllTextAsync(testProject, originalProject, new UTF8Encoding(false), ct);
+    }
+}
+
+/// <summary>Every supported source shape compiles unchanged in one pass, and an invented dependency is reported.</summary>
+public sealed class QualityPreservedSourceShapesTest(ITestOutputHelper output) : Test(output)
+{
+    [Fact]
+    public async Task SourceShapes_ShouldCompileTogetherAndExposeAnInventedDependencyAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var scenario = await ExampleArchitectureScenario.CreateAsync(ct);
+        var dir = scenario.Directory;
+        var testProject = scenario.TestProject;
+        var split = scenario.Split;
+        var page = scenario.Page;
 
         // Contextualized partial excerpt + preservation of all 6 source shapes validated in a single compile pass
         const string excerpt = "        Assert.Equal(\"Inventory worker\", identity.Name);";
@@ -293,6 +449,7 @@ public sealed partial class QualityApplicationArchitectureTest(ITestOutputHelper
         Assert.Equal(7, DocfxReportAssert.Summary(preservation)["samplesCompiled"]!.GetValue<int>());
 
         // Invented dependency -> NU1101
+        var originalProject = await File.ReadAllTextAsync(testProject, ct);
         var feed = dir.Combine("empty-feed");
         Directory.CreateDirectory(feed);
         await File.WriteAllTextAsync(testProject, originalProject.Replace("</Project>", "<ItemGroup><PackageReference Include=\"Codebelt.Docfx.Nonexistent.Architecture.Dependency\" Version=\"1.0.0\" /></ItemGroup></Project>", StringComparison.Ordinal), new UTF8Encoding(false), ct);

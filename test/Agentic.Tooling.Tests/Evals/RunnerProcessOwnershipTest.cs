@@ -13,6 +13,7 @@ namespace Agentic.Tooling.Tests.Evals;
 /// builds in isolated arms leave no shared build server holding their workspace. Ported from
 /// <c>test-windows-process-ownership.ps1</c>.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class RunnerProcessOwnershipTest(ITestOutputHelper output) : Test(output)
 {
     [Fact]
@@ -44,13 +45,13 @@ public sealed class RunnerProcessOwnershipTest(ITestOutputHelper output) : Test(
     }
 
     [Fact]
-    public void Complete_ShouldReportTheActualWatchdogDeadline()
+    public async Task Complete_ShouldReportTheActualWatchdogDeadline()
     {
         using var scratch = new TempDirectory();
         using var child = RunnerChildProcess.Start(FakeProcess.Executable, ["--sleep", "60000"], scratch.Path, scratch.File("stdout"), scratch.File("stderr"),
             timeoutSeconds: 1, phase: "runner-cli");
 
-        Assert.Equal(0, RunnerChildProcess.WaitAny([child], cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal(0, await RunnerChildProcess.WaitAnyAsync([child], TestContext.Current.CancellationToken));
         Assert.Null(child.Complete());
 
         Assert.True(child.TimedOut);

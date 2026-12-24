@@ -22,8 +22,8 @@ skills/
 
 Executable tools that skills share are capabilities of one .NET tool, `Codebelt.Agentic.Cli` in `src/Codebelt.Agentic.Cli`. A skill runs one versionlessly as `dnx Codebelt.Agentic.Cli --yes -- <capability> [arguments]`, which needs the .NET 10 SDK or newer and acquires the latest stable package from NuGet on first use. Skills document `dnx` rather than `dotnet dnx`, because from the 10.0.400 SDK on it runs the newest installed SDK even where a `global.json` pins an older one.
 
-- Add a capability as a folder under the tool project and one entry in its `Program.cs`. A capability takes everything it needs from its arguments; a packaged tool cannot find skill files next to its own code.
-- A skill that runs the tool opens SKILL.md with one pointer line to `references/sdk-launcher.md`. Never write that file by hand: run `dotnet run --project tooling/Agentic.Tooling -c Release -- stamp-launcher-guidance` to stamp it from `AgenticCliVersion.LauncherGuidance` into every skill that needs it.
+- Add a capability as a folder under the tool project and one entry in `CommandLine/CommandCatalog.cs`, which dispatch, help and `doctor` all read: its group, a one-line summary and examples. Its own `--help` documents arguments, defaults and exit codes, and it rejects an unknown option by name before doing any work. A capability takes everything it needs from its arguments; a packaged tool cannot find skill files next to its own code.
+- A skill that runs the tool opens SKILL.md with one pointer line to `references/sdk-launcher.md`. Never write that file by hand: run `dotnet run --project tooling/Agentic.Tooling -c Release -- stamp-launcher-guidance` to stamp it from `AgenticCliVersion.LauncherReference` into every skill that needs it. It also tells agents how to [recover from a CLI older than the skill](CODING_STANDARDS.md#cli-version-recovery), so a skill needs no version check of its own.
 - Keep a skill's hero image in `assets/skills/<skill-name>/hero.jpg` at the repository root, never inside the skill folder, and link it from SKILL.md through its absolute `raw.githubusercontent.com` URL on `main`.
 - Skills must not hardcode `Codebelt.Agentic.Cli@<version>` pins; the Templates suite enforces versionless `dnx Codebelt.Agentic.Cli --yes -- <capability>` references across `skills/`, `README.md`, `AGENTS.md`, and this file. The intended version comes from Git conventions and MinVer: the checked-out `v<version>/<topic>` feature branch, the pull request head branch (`GITHUB_HEAD_REF`), an exact `v<version>` release tag on `HEAD`, or an explicit `--version <version>` argument. `dotnet run --project tooling/Agentic.Tooling -c Release -- cli-version` prints it. Before a tag exists, packs use `-p:MinVerVersionOverride=<version>`.
 - Tests run the built `agentic.dll`; `AgenticCliPackageTest` packs the tool into a private source and runs every documented invocation through `dnx`, and through `dotnet dnx` pinned to .NET 10, with isolated NuGet and CLI state.
@@ -32,7 +32,7 @@ Executable tools that skills share are capabilities of one .NET tool, `Codebelt.
 
   ```shell
   dotnet nuget add source "$HOME/.nuget/agentic-local-feed" --name codebelt-agentic-local
-  pwsh -NoProfile -File ./tooling/sync-skill-install.ps1
+  pwsh -NoProfile -File ./tooling/sync-skill-install.ps1 -Prune
   ```
 
   On Windows use `%USERPROFILE%\.nuget\agentic-local-feed`. The sync packs your checkout into that feed when its sources changed, makes `dnx` run exactly that build (`--version` prints `<version>+local.<fingerprint>`), and only then installs the skills. Once the same version is published, the next sync switches to the NuGet.org package and removes your interim one. No cache cleanup, version bump or tool install is needed.
@@ -49,13 +49,13 @@ Configure NuGet.org Trusted Publishing for `codebeltnet/agentic`, workflow `rele
 
 ## Local sync
 
-Repo-managed skills should be mirrored across all three locations:
+`skills/<name>/` in this repo is the source of truth. The sync mirrors it, additions, changes and deletions alike, to the installs that exist:
 
-- `skills/<name>/` in this repo
 - `~/.claude/skills/<name>/`
 - `~/.agents/skills/<name>/`
+- `~/.gemini/antigravity-cli/skills/<name>/`
 
-If you edit a local install copy first, copy the changed files back into the repo and into the other local install so every agent sees the same skill version.
+Run it with `-Prune`, which performs the deletions. If you edited an install copy first, copy the change back into the repo before you sync, because the sync overwrites or deletes whatever differs.
 
 ## SKILL.md format
 
@@ -117,6 +117,8 @@ Aim for 3–5 evals that cover distinct scenarios: happy path, edge cases, and c
 
 The implementing agent follows [skill-evaluations](skills/skill-evaluations/SKILL.md) after focused checks for new skills and behavior changes. It owns the paired comparison through finalization. Use the same capability for direct requests, explicit opt-outs and optional portable packages. See the [Eval Runner protocol](src/Codebelt.Agentic.Cli/Evals/Resources/eval-runners/README.md) for readiness, transport and evidence contracts.
 
+Evaluations run on the repository reference profile. To use another runner, model or reasoning effort, say so in one direct English sentence, such as "Use Codex". The agent then passes that sentence unchanged with `--human-request` and the exact profile it asks for with `--authorized-profile <runner>/<model>/<effort>`, using `default` when no effort is selected, and the package records both. When you run `prepare-evals` or `skill-evaluations` yourself, pass both options too, for example `--runner codex --authorized-profile codex/gpt-6-luna/high --human-request "Use Codex"`.
+
 An explicitly authorized forensic recovery of an old or broken package may validate an existing iteration with:
 
 ```console
@@ -152,7 +154,7 @@ That command runs one suite, which is fine for a focused check but covers only p
 dotnet run --project tooling/Agentic.Tooling -c Release -- validate-local
 ```
 
-The scheduler reads every suite from `.github/workflows/verify.yml`, runs each as a separate `validate-repository --suite <name>` process with bounded concurrency and a streamed log, enforces per-suite timeouts by killing the process tree, and keeps going after a failure so a single run reports every problem. Concurrency adapts to the host: every concurrent suite gets at least four processors and 2 GiB of available memory, a CI runner's share, and the processors are divided among the suites through `DOTNET_PROCESSOR_COUNT`, so their nested builds and test workers do not oversubscribe the machine. The `[START]` line reports the chosen concurrency and processors per suite. It exits non-zero unless every suite exited zero and reported at least one passed check, and it writes `summary.json` with the coverage counts beside the logs. Use `--list-suites` to see what will run, and `--max-concurrency`, `--timeout-seconds`, and `--deadline-seconds` to tune. The scheduler's own behavior is covered by `ValidateLocalCommandTest` and `CiWorkflowTest` in `test/Agentic.Tooling.Tests`.
+The scheduler reads every suite from `.github/workflows/verify.yml`, runs each as a separate `validate-repository --suite <name>` process with bounded concurrency and a streamed log, enforces per-suite timeouts by killing the process tree, and keeps going after a failure so a single run reports every problem. Concurrency adapts to the host: every concurrent suite gets at least four processors and 2 GiB of available memory, a CI runner's share, and the test threads of a suite are limited so that nested builds and child processes do not oversubscribe the machine. A single suite, a filtered test class and a directly started test project use the same thread limit; `AGENTIC_MAX_TEST_THREADS` or `--max-threads` overrides it. The `[START]` line reports the chosen concurrency and test threads per suite. It exits non-zero unless every suite exited zero and reported at least one passed check, and it writes `summary.json` with the coverage counts beside the logs. Use `--list-suites` to see what will run, and `--max-concurrency`, `--timeout-seconds`, and `--deadline-seconds` to tune. The scheduler's own behavior is covered by `ValidateLocalCommandTest` and `CiWorkflowTest` in `test/Agentic.Tooling.Tests`.
 
 For performance comparisons, inspect `ElapsedSeconds` and the per-suite `Seconds` in that summary. The CI matrix runs on separate Ubuntu runners concurrently; local suites share one machine, including their nested builds and child processes. Once every suite is running, increasing `--max-concurrency` cannot shorten the slowest suite.
 

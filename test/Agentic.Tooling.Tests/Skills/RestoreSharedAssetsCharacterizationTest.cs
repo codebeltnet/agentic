@@ -11,6 +11,7 @@ namespace Agentic.Tooling.Tests.Skills;
 /// and <c>scripts/resolve-package-versions.cs</c> in <c>dotnet-new-app-slnx</c>.
 /// All upstream lookups hit a loopback HTTP server so tests are offline and deterministic.
 /// </summary>
+[Trait("Category", "Integration")]
 public class RestoreSharedAssetsCharacterizationTest : Test
 {
     private const string Root = "skills/demo/assets/shared";
@@ -133,6 +134,23 @@ public class RestoreSharedAssetsCharacterizationTest : Test
         Assert.Equal(2, result.ExitCode);
         Assert.Contains("overlaps", result.Stderr, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(before, await File.ReadAllTextAsync(manifestPath, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task ResolvePackageVersions_ShouldNameAMissingTemplateOnStderr()
+    {
+        using var workspace = new TempDirectory();
+        var templatePath = workspace.File("missing.props");
+
+        var result = await SkillScript.RunAsync(
+            "dotnet",
+            [.. AgenticCli.Command("resolve-package-versions"), "--target-framework", "net10.0", "--template-path", templatePath],
+            workspace.Path,
+            null,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal((1, string.Empty), (result.ExitCode, result.Stdout));
+        Assert.Contains($"Template file not found: {templatePath}", result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]

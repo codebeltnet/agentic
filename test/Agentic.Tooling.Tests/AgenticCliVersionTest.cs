@@ -7,6 +7,7 @@ using Xunit;
 
 namespace Agentic.Tooling.Tests;
 
+[Trait("Category", "Integration")]
 public sealed class AgenticCliVersionTest(ITestOutputHelper output) : Test(output)
 {
     [Theory]

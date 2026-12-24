@@ -10,6 +10,7 @@ namespace Agentic.Tooling.Tests.Evals;
 /// Black-box test of a package-local native runner: the package resolves it to the shipped <c>cli/eval-runner.dll</c>,
 /// which answers without <c>eval-runner.cs</c> or PowerShell.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class FakeRunnerPackageTest(ITestOutputHelper output) : Test(output)
 {
     [Fact]

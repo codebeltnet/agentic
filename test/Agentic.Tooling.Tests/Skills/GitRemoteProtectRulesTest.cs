@@ -236,6 +236,28 @@ public sealed class GitRemoteProtectRulesTest : Test
         Assert.Contains(FindCodes(assessment), code => code == "potential_lockout");
     }
 
+    [Theory]
+    [InlineData("External CI", "External CI", 12345)]
+    [InlineData(null, "PR quality gate", ProtectRules.GitHubActionsIntegrationId)]
+    public void DerivePolicy_ShouldUseAggregateGateOnlyWhenExistingChecksAreEmpty(string? context, string expectedContext, long expectedIntegrationId)
+    {
+        var snapshot = BuildSnapshot(isAdmin: true, collaboratorsCount: 2);
+        var checks = new JsonArray();
+        if (context is not null) checks.Add(new JsonObject { ["context"] = context, ["integration_id"] = 12345L });
+        var rules = new JsonArray(new JsonObject
+        {
+            ["type"] = "required_status_checks",
+            ["parameters"] = new JsonObject { ["required_status_checks"] = checks },
+        });
+        snapshot["rulesets"] = new JsonArray(BuildRuleset(301, "CI", "branch", ["~DEFAULT_BRANCH"], rules));
+
+        var policy = ProtectAssessment.DerivePolicy(snapshot);
+        var ci = policy["branch_rulesets"]!.AsArray().OfType<JsonObject>().Single(r => ProtectRules.Text(r["name"]) == "CI");
+        var check = Assert.Single(ci["rules"]![0]!["parameters"]!["required_status_checks"]!.AsArray());
+        Assert.Equal(expectedContext, ProtectRules.Text(check!["context"]));
+        Assert.Equal(expectedIntegrationId, ProtectRules.Long(check["integration_id"]));
+    }
+
     [Fact]
     public void Assess_ShouldBlockUntrustedProviderAndUnavailableRequiredCheck()
     {

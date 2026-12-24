@@ -510,57 +510,23 @@ internal static class DocfxMarkdownParser
         return new SkipMarkerInfo(false, string.Empty, string.Empty, 0);
     }
 
-    public static bool IsInsufficientSkipReason(string reason)
-    {
-        if (Regex.IsMatch(reason, @"(?i)\b(full\s+)?example\s+(shows|demonstrates|requires)\b", RegexOptions.None, TimeSpan.FromSeconds(5)))
-        {
-            return true;
-        }
-
-        if (Regex.IsMatch(reason, @"(?i)\brequires\b.*\b(package|nuget|reference|dependency)\b", RegexOptions.None, TimeSpan.FromSeconds(5)))
-        {
-            return true;
-        }
-
-        if (Regex.IsMatch(reason, @"(?i)\b(package|nuget)\b.*\b(required|dependency|reference)\b", RegexOptions.None, TimeSpan.FromSeconds(5)))
-        {
-            return true;
-        }
-
+    private static readonly string[] InsufficientSkipReasonPatterns =
+    [
+        @"(?i)\b(full\s+)?example\s+(shows|demonstrates|requires)\b",
+        @"(?i)\brequires\b.*\b(package|nuget|reference|dependency)\b",
+        @"(?i)\b(package|nuget)\b.*\b(required|dependency|reference)\b",
         // Missing compile-time references are validator defects, not valid skip reasons.
         // All ordinary NuGet, project, and framework references resolve through ProjectReference items.
-        if (Regex.IsMatch(reason, @"(?i)\btransitive\s+(assembly|dependency)\b", RegexOptions.None, TimeSpan.FromSeconds(5)))
-        {
-            return true;
-        }
+        @"(?i)\btransitive\s+(assembly|dependency)\b",
+        @"(?i)\bsample\s+worker\s+does\s+not\s+include\b",
+        @"(?i)\bmissing\s+assembly\b",
+        @"(?i)\breferenced\s+assembly\b",
+        @"(?i)\bdoes\s+not\s+include\s+that\s+assembly\b",
+        @"(?i)\bpublic\s+signature\s+includes\b",
+    ];
 
-        if (Regex.IsMatch(reason, @"(?i)\bsample\s+worker\s+does\s+not\s+include\b", RegexOptions.None, TimeSpan.FromSeconds(5)))
-        {
-            return true;
-        }
-
-        if (Regex.IsMatch(reason, @"(?i)\bmissing\s+assembly\b", RegexOptions.None, TimeSpan.FromSeconds(5)))
-        {
-            return true;
-        }
-
-        if (Regex.IsMatch(reason, @"(?i)\breferenced\s+assembly\b", RegexOptions.None, TimeSpan.FromSeconds(5)))
-        {
-            return true;
-        }
-
-        if (Regex.IsMatch(reason, @"(?i)\bdoes\s+not\s+include\s+that\s+assembly\b", RegexOptions.None, TimeSpan.FromSeconds(5)))
-        {
-            return true;
-        }
-
-        if (Regex.IsMatch(reason, @"(?i)\bpublic\s+signature\s+includes\b", RegexOptions.None, TimeSpan.FromSeconds(5)))
-        {
-            return true;
-        }
-
-        return false;
-    }
+    public static bool IsInsufficientSkipReason(string reason) =>
+        InsufficientSkipReasonPatterns.Any(pattern => Regex.IsMatch(reason, pattern, RegexOptions.None, TimeSpan.FromSeconds(5)));
 
     public static string NormalizeSkipReason(string reason) =>
         Regex.Replace(reason.Trim(), @"\s+", " ", RegexOptions.None, TimeSpan.FromSeconds(5));

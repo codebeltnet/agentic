@@ -48,7 +48,7 @@ internal sealed partial class OpenCodeEvalRunner : NativeEvalRunner
         return preflight;
     }
 
-    public override async Task<JsonObject> ExecuteAsync(RunnerInvocation invocation, CancellationToken cancellationToken)
+    protected override async Task<JsonObject> ExecuteArmAsync(RunnerInvocation invocation, CancellationToken cancellationToken)
     {
         RunnerContracts.AssertRunnerDescriptor(CreateDescriptor());
         var inputs = ResolveInputs(invocation);

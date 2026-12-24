@@ -9,6 +9,7 @@ namespace Agentic.Tooling.Tests.Skills;
 /// Black-box lifecycle tests for <c>git-remote-protect</c>: compliant repositories, drift remediation with
 /// preservation of unrelated settings, idempotent reruns, and timeout/child teardown.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class GitRemoteProtectExecutionTest : Test
 {
     public GitRemoteProtectExecutionTest(ITestOutputHelper output) : base(output)
@@ -131,6 +132,7 @@ public sealed class GitRemoteProtectExecutionTest : Test
     }
 
     [Collection(ProcessTimingCollection.Name)]
+    [Trait("Category", "Integration")]
     public sealed class DiscoverTimeout(ITestOutputHelper output) : Test(output)
     {
         [Fact]

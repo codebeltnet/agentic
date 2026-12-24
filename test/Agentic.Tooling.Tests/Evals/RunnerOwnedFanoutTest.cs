@@ -6,6 +6,7 @@ using Xunit;
 
 namespace Agentic.Tooling.Tests.Evals;
 
+[Trait("Category", "Integration")]
 public sealed class RunnerOwnedFanoutTest(ITestOutputHelper output) : Test(output)
 {
     [Theory]

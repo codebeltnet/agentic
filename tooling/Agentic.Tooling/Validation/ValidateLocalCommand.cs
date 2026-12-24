@@ -16,6 +16,9 @@ internal sealed class ValidateLocalOptions
 
     public long AvailableMemoryBytes { get; init; } = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
 
+    /// <summary>The caller's test threads per suite; <see langword="null"/> derives them from the host.</summary>
+    public int? TestThreads { get; init; }
+
     public int TimeoutSeconds { get; init; } = 900;
 
     public int DeadlineSeconds { get; init; }
@@ -43,11 +46,17 @@ internal sealed class ValidateLocalOptions
     /// <see langword="null"/> runs this tool's own <c>validate-repository</c> and refuses suite names it does not define.
     /// </summary>
     public IReadOnlyList<string>? SuiteLauncher { get; init; }
+
+    /// <summary>
+    /// Optional preparation override for tests; when <see langword="null"/>, real repository runs (those using the default
+    /// suite launcher) run <see cref="ValidationPreparation.PrepareAsync"/> once before dispatching suites.
+    /// </summary>
+    internal Func<string, IReadOnlyList<SuiteEntry>, string, int, ProgressWriter, CancellationToken, Task<PreparationResult?>>? PrepareAsync { get; init; }
 }
 
-/// <summary>One row of <c>summary.json</c> (schema <c>codebeltnet/agentic/local-validation/2</c>).</summary>
+/// <summary>One row of <c>summary.json</c> (schema <c>codebeltnet/agentic/local-validation/3</c>).</summary>
 internal sealed record SuiteResult(
-    string Name, string Command, string Suite, string Status, int? ExitCode, double Seconds, string? Log, bool Verified, IReadOnlyList<string> Details);
+    string Name, string Command, string Suite, string Status, int? ExitCode, double Seconds, string? Log, bool Verified, IReadOnlyList<string> Details, string? TimeoutScope = null);
 
 /// <summary>
 /// Runs the complete deterministic CI validation matrix locally: one process per suite, bounded concurrency, per-suite
@@ -57,7 +66,7 @@ internal sealed record SuiteResult(
 /// </summary>
 internal static class ValidateLocalCommand
 {
-    public const string SummarySchema = "codebeltnet/agentic/local-validation/2";
+    public const string SummarySchema = "codebeltnet/agentic/local-validation/3";
 
     private static readonly JsonSerializerOptions SummaryJson = new() { WriteIndented = true };
 
@@ -103,12 +112,13 @@ internal static class ValidateLocalCommand
 
         var logRoot = Path.Combine(outputRoot, DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(logRoot);
-        var (activeLimit, processorsPerSuite) = ResourceBudget.For(options.Processors, options.AvailableMemoryBytes, options.MaxConcurrency, matrix.Count);
+        var activeLimit = ResourceBudget.Suites(options.Processors, options.AvailableMemoryBytes, options.MaxConcurrency, matrix.Count);
+        var testThreadsPerSuite = options.TestThreads ?? ResourceBudget.Workers(options.Processors, options.AvailableMemoryBytes);
         var progress = new ProgressWriter(stderr, "validate-local", options.Quiet, !options.NoHeartbeat, TimeSpan.FromSeconds(options.HeartbeatSeconds));
         var progressFile = new ProgressFile(options.ProgressFile ?? Path.Combine(outputRoot, "progress.json"), "validate-local", progress.HeartbeatInterval, progress.Warning);
-        var run = new MatrixRun(matrix, repositoryRoot, logRoot, options.TimeoutSeconds, options.SuiteLauncher ?? SuiteEntry.DefaultLauncher, processorsPerSuite, progress, progressFile);
+        var run = new MatrixRun(matrix, repositoryRoot, logRoot, options.TimeoutSeconds, options.SuiteLauncher ?? SuiteEntry.DefaultLauncher, testThreadsPerSuite, progress, progressFile);
 
-        progress.Start($"{matrix.Count} CI-matrix suites | concurrency: {activeLimit} | processors per suite: {processorsPerSuite} | per-suite timeout: {Describe(options.TimeoutSeconds)} | logs: {logRoot} | progress file: {progressFile.Path}");
+        progress.Start($"{matrix.Count} CI-matrix suites | concurrency: {activeLimit} | test threads per suite: {testThreadsPerSuite} | per-suite timeout: {Describe(options.TimeoutSeconds)} | logs: {logRoot} | progress file: {progressFile.Path}");
         run.Publish("started");
 
         var startedUtc = DateTime.UtcNow;
@@ -123,26 +133,69 @@ internal static class ValidateLocalCommand
         var heartbeat = progress.HeartbeatUntilCancelledAsync(run.DescribeLiveness, heartbeatStop.Token);
         var heartbeatFile = run.RefreshProgressFileAsync(progress.HeartbeatInterval, heartbeatStop.Token);
 
-        // Start the two long xUnit projects first even when only two slots are available.
-        var pending = new Queue<SuiteEntry>(matrix.OrderByDescending(entry => entry.Suite is "Tooling" or "Docfx"));
-        var running = new List<Task<SuiteResult>>();
+        // Run heavyweight suites (Tooling, Docfx) one at a time so each owns its internal parallelism without
+        // competing against peer heavy test or build hosts, while lightweight suites (Templates) overlap in spare slots.
+        var pending = matrix
+            .OrderBy(entry => entry.Suite switch
+            {
+                "Tooling" => 0,
+                "Docfx" => 1,
+                "Templates" => 2,
+                _ => 3,
+            })
+            .ToList();
+        var running = new List<(SuiteEntry Entry, Task<SuiteResult> Task)>();
+        PreparationResult? preparation = null;
         try
         {
-            while (pending.Count > 0 || running.Count > 0)
+            var prepare = options.PrepareAsync ?? (options.SuiteLauncher is null ? ValidationPreparation.PrepareAsync : null);
+            if (prepare is not null)
             {
-                while (pending.Count > 0 && running.Count < activeLimit && !stop.IsCancellationRequested)
+                run.StartPhase("prepare");
+                try
                 {
-                    running.Add(run.RunSuiteAsync(pending.Dequeue(), stop.Token));
+                    preparation = await prepare(repositoryRoot, matrix, logRoot, options.TimeoutSeconds, progress, stop.Token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    run.EndPhase("prepare");
                 }
 
-                if (running.Count == 0)
+                if (preparation is not null && preparation.Status != "PASS")
                 {
-                    break;
+                    progress.Warning($"mandatory preparation failed ({preparation.Status}): {preparation.Detail ?? "unknown error"}");
                 }
+            }
 
-                var finished = await Task.WhenAny(running).ConfigureAwait(false);
-                running.Remove(finished);
-                run.Record(await finished.ConfigureAwait(false));
+            if (preparation is null || preparation.Status == "PASS")
+            {
+                run.PreparedArtifactsPath = preparation?.ManifestPath;
+                while (pending.Count > 0 || running.Count > 0)
+                {
+                    while (pending.Count > 0 && running.Count < activeLimit && !stop.IsCancellationRequested)
+                    {
+                        var heavyweightActive = running.Any(item => SuiteMatrix.IsHeavyweightSuite(item.Entry.Suite));
+                        var nextIndex = pending.FindIndex(entry => !heavyweightActive || !SuiteMatrix.IsHeavyweightSuite(entry.Suite));
+                        if (nextIndex < 0)
+                        {
+                            break;
+                        }
+
+                        var next = pending[nextIndex];
+                        pending.RemoveAt(nextIndex);
+                        running.Add((next, run.RunSuiteAsync(next, stop.Token)));
+                    }
+
+                    if (running.Count == 0)
+                    {
+                        break;
+                    }
+
+                    var finished = await Task.WhenAny(running.Select(item => item.Task)).ConfigureAwait(false);
+                    var completedIndex = running.FindIndex(item => ReferenceEquals(item.Task, finished));
+                    running.RemoveAt(completedIndex);
+                    run.Record(await finished.ConfigureAwait(false));
+                }
             }
         }
         finally
@@ -152,7 +205,7 @@ internal static class ValidateLocalCommand
                 await stop.CancelAsync().ConfigureAwait(false);
                 try
                 {
-                    await Task.WhenAll(running).ConfigureAwait(false);
+                    await Task.WhenAll(running.Select(item => item.Task)).ConfigureAwait(false);
                 }
                 catch
                 {
@@ -172,15 +225,20 @@ internal static class ValidateLocalCommand
                 : $"run deadline of {options.DeadlineSeconds}s reached; running suites were stopped and their process trees terminated");
         }
 
+        var preparationFailed = preparation is not null && preparation.Status != "PASS";
+        var notRunDetail = preparationFailed
+            ? $"mandatory preparation failed: {preparation!.Detail ?? preparation.Status}"
+            : "suite did not start";
         foreach (var entry in pending)
         {
-            run.Record(new SuiteResult(entry.Name, entry.Command, entry.Suite, "NOT RUN", null, 0, null, false, ["suite did not start"]));
+            run.Record(new SuiteResult(entry.Name, entry.Command, entry.Suite, "NOT RUN", null, 0, null, false, [notRunDetail]));
         }
 
         var results = run.Results.OrderBy(result => result.Name, StringComparer.Ordinal).ToArray();
         var passed = results.Count(result => result.Status == "PASS");
         var failed = results.Count(result => result.Status == "FAIL");
         var timedOut = results.Count(result => result.Status == "TIMEOUT");
+        var innerCheckTimedOut = results.Count(result => result.TimeoutScope == "inner-check");
         var notRun = results.Count(result => result.Status == "NOT RUN");
         var other = results.Count(result => result.Status is not ("PASS" or "FAIL" or "TIMEOUT"));
         var summary = new
@@ -191,10 +249,11 @@ internal static class ValidateLocalCommand
             RepositoryRoot = repositoryRoot,
             Workflow = workflow,
             MaxConcurrency = activeLimit,
-            ProcessorsPerSuite = processorsPerSuite,
+            TestThreadsPerSuite = testThreadsPerSuite,
             PerSuiteTimeoutSeconds = options.TimeoutSeconds,
             options.DeadlineSeconds,
             Interrupted = interrupted,
+            Preparation = preparation,
             Coverage = new
             {
                 Expected = matrix.Count,
@@ -202,8 +261,9 @@ internal static class ValidateLocalCommand
                 Passed = passed,
                 Failed = failed,
                 TimedOut = timedOut,
+                InnerCheckTimedOut = innerCheckTimedOut,
                 NotRun = notRun,
-                Verified = results.Count(result => result.Status == "PASS" && result.Verified) == matrix.Count,
+                Verified = !preparationFailed && results.Count(result => result.Status == "PASS" && result.Verified) == matrix.Count,
             },
             Results = results,
         };
@@ -212,11 +272,12 @@ internal static class ValidateLocalCommand
         var summaryText = JsonSerializer.Serialize(summary, SummaryJson);
         AtomicFile.WriteAllText(summaryPath, summaryText);
 
-        var unsuccessful = passed != matrix.Count || failed > 0 || timedOut > 0 || other > 0;
-        var outcome = $"Passed: {passed}  Failed: {failed}  Timed out: {timedOut}  Not run: {notRun} | summary: {summaryPath}";
+        var unsuccessful = preparationFailed || passed != matrix.Count || failed > 0 || timedOut > 0 || other > 0;
+        var innerTimeoutNote = innerCheckTimedOut > 0 ? $" (inner check timed out: {innerCheckTimedOut})" : string.Empty;
+        var outcome = $"Passed: {passed}  Failed: {failed}{innerTimeoutNote}  Timed out: {timedOut}  Not run: {notRun} | summary: {summaryPath}";
         var counts = new ProgressCounts(matrix.Count, results.Length - notRun, failed + timedOut + (other - notRun), 0, notRun);
         var terminalState = interrupted && cancellationToken.IsCancellationRequested ? "cancelled" : interrupted || unsuccessful ? "failed" : "succeeded";
-        progressFile.Terminal(terminalState, counts, outcome, new { exitCode = interrupted || unsuccessful ? 1 : 0, summary = summaryPath, passed, failed, timedOut, notRun });
+        progressFile.Terminal(terminalState, counts, outcome, new { exitCode = interrupted || unsuccessful ? 1 : 0, summary = summaryPath, passed, failed, timedOut, innerCheckTimedOut, notRun });
         if (interrupted || unsuccessful)
         {
             progress.Failed(outcome);
@@ -252,7 +313,7 @@ internal static class ValidateLocalCommand
 
     /// <summary>Shared state of one matrix run: completed results, live suites, and progress reporting.</summary>
     private sealed class MatrixRun(
-        IReadOnlyList<SuiteEntry> matrix, string repositoryRoot, string logRoot, int timeoutSeconds, IReadOnlyList<string> suiteLauncher, int processorsPerSuite, ProgressWriter progress, ProgressFile progressFile)
+        IReadOnlyList<SuiteEntry> matrix, string repositoryRoot, string logRoot, int timeoutSeconds, IReadOnlyList<string> suiteLauncher, int testThreadsPerSuite, ProgressWriter progress, ProgressFile progressFile)
     {
         private readonly Lock gate = new();
         private readonly List<SuiteResult> results = [];
@@ -266,6 +327,26 @@ internal static class ValidateLocalCommand
                 {
                     return results.ToArray();
                 }
+            }
+        }
+
+        public string? PreparedArtifactsPath { get; set; }
+
+        public void StartPhase(string name)
+        {
+            lock (gate)
+            {
+                live[name] = new LiveSuite();
+            }
+
+            Publish($"started {name}");
+        }
+
+        public void EndPhase(string name)
+        {
+            lock (gate)
+            {
+                live.Remove(name);
             }
         }
 
@@ -288,7 +369,7 @@ internal static class ValidateLocalCommand
                 {
                     var logGate = new Lock();
                     outcome = await ChildProcess.RunAsync(
-                        entry.CreateRequest(repositoryRoot, suiteLauncher, timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : null, processorsPerSuite),
+                        entry.CreateRequest(repositoryRoot, suiteLauncher, timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : null, testThreadsPerSuite, PreparedArtifactsPath),
                         (line, _) =>
                         {
                             lock (logGate)
@@ -303,8 +384,20 @@ internal static class ValidateLocalCommand
                 }
 
                 var status = outcome.Cancelled ? "ABORTED" : outcome.TimedOut ? "TIMEOUT" : outcome.ExitCode != 0 ? "FAIL" : "PASS";
-                var (verified, verificationDetails) = SuiteLogVerifier.Verify(File.ReadAllText(logPath, Encoding.UTF8));
+                var logContent = File.ReadAllText(logPath, Encoding.UTF8);
+                var (verified, verificationDetails) = SuiteLogVerifier.Verify(logContent);
+                var innerCheckTimedOut = !outcome.TimedOut && SuiteLogVerifier.HasInnerCheckTimeout(logContent);
+                var timeoutScope = outcome.TimedOut ? "outer-suite" : innerCheckTimedOut ? "inner-check" : null;
                 var details = verificationDetails.ToList();
+                if (outcome.TimedOut)
+                {
+                    details.Add($"outer suite timeout reached ({Describe(timeoutSeconds)})");
+                }
+                else if (innerCheckTimedOut)
+                {
+                    details.Add("inner check timed out");
+                }
+
                 if (outcome.LingeringProcesses)
                 {
                     details.Add(outcome.Ownership == ChildProcess.WindowsOwnership
@@ -317,7 +410,7 @@ internal static class ValidateLocalCommand
                     status = "FAIL";
                 }
 
-                return new SuiteResult(entry.Name, entry.Command, entry.Suite, status, outcome.ExitCode, Math.Round(outcome.Elapsed.TotalSeconds, 2), logPath, verified, details);
+                return new SuiteResult(entry.Name, entry.Command, entry.Suite, status, outcome.ExitCode, Math.Round(outcome.Elapsed.TotalSeconds, 2), logPath, verified, details, timeoutScope);
             }
             catch (Exception exception)
             {
@@ -437,30 +530,5 @@ internal static class AtomicFile
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         File.WriteAllText(temporary, content, new UTF8Encoding(false));
         File.Move(temporary, path, overwrite: true);
-    }
-}
-
-/// <summary>
-/// How much of the host the matrix may use. Every suite sizes its own parallelism from the processor count (xUnit worker
-/// threads, MSBuild nodes, bounded tool fan-out), so suites running together would each claim the whole machine. CI gives
-/// every suite a four-processor runner; locally, suites run together only while each keeps at least that share (and
-/// 2 GiB of memory), and each sees its share as its processor count through DOTNET_PROCESSOR_COUNT.
-/// </summary>
-internal static class ResourceBudget
-{
-    public const int ProcessorsPerSuiteFloor = 4;
-
-    public const long MemoryPerSuiteBytes = 2L * 1024 * 1024 * 1024;
-
-    // Let both xUnit projects start when the CI floors permit. They also launch SDK, Git and
-    // browser processes, so budget three CI shares per slot before adding more suites.
-    public static int DefaultConcurrency(int processors) => Math.Max(2, processors / (3 * ProcessorsPerSuiteFloor));
-
-    public static (int Concurrency, int ProcessorsPerSuite) For(int processors, long availableMemoryBytes, int maxConcurrency, int suites)
-    {
-        var byProcessors = Math.Max(1, processors / ProcessorsPerSuiteFloor);
-        var byMemory = Math.Max(1, (int)Math.Min(int.MaxValue, availableMemoryBytes / MemoryPerSuiteBytes));
-        var concurrency = Math.Max(1, Math.Min(Math.Min(maxConcurrency, suites), Math.Min(byProcessors, byMemory)));
-        return (concurrency, Math.Max(1, processors / concurrency));
     }
 }

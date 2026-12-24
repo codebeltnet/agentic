@@ -552,10 +552,13 @@ public sealed class RunActionsHostHarnessTest(ITestOutputHelper output) : Test(o
         var stalled = DocfxRunActionScriptPairs.HostPair("Console.WriteLine(\"never\");", "net10.0", "Microsoft.NET.Sdk.Web", timeoutSeconds: 3);
         var truncated = DocfxRunActionScriptPairs.HostPair("Console.WriteLine(\"worker\");", "net10.0", "Microsoft.NET.Sdk.Worker", probePath: "", timeoutSeconds: 3, startupDelayMs: 10000);
         var fullDelay = DocfxRunActionScriptPairs.HostPair("Console.WriteLine(\"worker\");", "net10.0", "Microsoft.NET.Sdk.Worker", probePath: "", timeoutSeconds: 5, startupDelayMs: 200);
+        // The host exits at once, so this window costs nothing; it only has to outlast a slow process start.
+        var earlyExit = DocfxRunActionScriptPairs.HostPair("Console.WriteLine(\"worker\");", "net10.0", "Microsoft.NET.Sdk.Worker", probePath: "", timeoutSeconds: 30, startupDelayMs: 20000);
         var stalledNative = WritePair("stalled", stalled);
         var truncatedNative = WritePair("truncated", truncated);
         var truncatedDocker = WritePairDocker("truncated", truncated);
         var fullDelayNative = WritePair("full-delay", fullDelay);
+        var earlyExitNative = WritePair("early-exit", earlyExit);
         var buildRunActionsAsset = Path.Combine(RepositoryPaths.DocfxAssets, "BuildRunActions.ps1").Replace("'", "''", StringComparison.Ordinal);
         var escapedWork = work.Path.Replace("'", "''", StringComparison.Ordinal);
         var escapedPwsh = DocfxEnvironment.PwshPath.Replace("'", "''", StringComparison.Ordinal);
@@ -641,7 +644,8 @@ public sealed class RunActionsHostHarnessTest(ITestOutputHelper output) : Test(o
             }
 
             # A blocking host that exits with code 0 inside the window did not run for it.
-            $earlyExitScript = $fullDelayPair.Native.Replace(
+            $earlyExitPair = Read-Pair '{{earlyExitNative}}' ''
+            $earlyExitScript = $earlyExitPair.Native.Replace(
                 $buildArgsPattern,
                 "`$buildStartInfo.FileName = '$escapedFake'; foreach (`$a in @('--exit', '0')) { `$buildStartInfo.ArgumentList.Add(`$a) }"
             ).Replace(
@@ -652,7 +656,7 @@ public sealed class RunActionsHostHarnessTest(ITestOutputHelper output) : Test(o
             [IO.File]::WriteAllText($earlyExitScriptPath, $earlyExitScript, [Text.UTF8Encoding]::new($false))
             $earlyExitOut = & $pwshExe -NoProfile -NonInteractive -File $earlyExitScriptPath 2>&1 | Out-String
             $earlyExitCode = $LASTEXITCODE
-            if ($earlyExitCode -eq 0 -or $earlyExitOut -notlike '*Host exited with code 0 before the 200ms startup observation ended*' -or $earlyExitOut -like '*Host started cleanly*') {
+            if ($earlyExitCode -eq 0 -or $earlyExitOut -notlike '*Host exited with code 0 before the 20000ms startup observation ended*' -or $earlyExitOut -like '*Host started cleanly*') {
                 throw "A host that exited early was reported as started (exit=$earlyExitCode): $earlyExitOut"
             }
 

@@ -81,6 +81,11 @@ internal static class DocfxValidator
             return (int)ExitCode.InvalidArguments;
         }
 
+        if (DocfxExecutionSettings.IsProcessorBound(options))
+        {
+            BackgroundThrottling.OptOutProcessTree();
+        }
+
         try
         {
             if (options.RunActionInventory)
@@ -155,8 +160,8 @@ internal static class DocfxValidator
                             ExampleId = exampleId,
                             sample.Code,
                             owner.Uid,
-                            Source = context?.Source,
-                            Project = context?.Project,
+                            context?.Source,
+                            context?.Project,
                             ContextError = error,
                             analysis.Standalone,
                             analysis.Eligible,
@@ -239,7 +244,7 @@ internal static class DocfxValidator
                         AssemblyName = meta?.AssemblyName ?? p.AssemblyName,
                         TargetFrameworks = meta is { TargetFrameworks.Count: > 0 } ? meta.TargetFrameworks : p.TargetFrameworks,
                         IsPackable = meta?.IsPackable ?? !p.IsTest,
-                        Version = meta?.Version,
+                        meta?.Version,
                         Sdk = meta?.Sdk ?? "Microsoft.NET.Sdk",
                         MetadataFrameworks = groups.Where(g => g.ProjectPaths.Any(path => PathsEqual(path, p.Path)))
                             .Select(g => g.Properties.GetValueOrDefault("TargetFramework")).Where(f => f is not null).Distinct(),

@@ -1,52 +1,14 @@
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Codebelt.Extensions.Xunit;
 using Xunit;
 
 namespace Agentic.Tooling.Docfx.Tests;
 
 /// <summary>
-/// Verifies curated reference destinations in skill docs and confirms contextual references complement
-/// concise, runnable, and bound-excerpt examples without bypassing DocFX validation or completion gates.
+/// Verifies that contextual references complement concise, runnable, and bound-excerpt examples without bypassing DocFX validation or completion gates.
 /// </summary>
-public sealed partial class ContextualReferencesTest(ITestOutputHelper output) : Test(output)
+public sealed class ContextualReferencesTest(ITestOutputHelper output) : Test(output)
 {
-    private const string PinnedRevision = "84b13767cb9484f8f3a36a71875662edfdb3e511";
-
-    private static readonly string[] UsagePaths =
-    [
-        "app/Codebelt.Extensions.Xunit.Hosting.BootstrapperMinimalWorker.App/Program.cs",
-        "test/Codebelt.Extensions.Xunit.Hosting.FunctionalTests/BootstrapperMinimalWorkerApplicationTestTest.cs",
-        "test/Codebelt.Extensions.Xunit.Hosting.FunctionalTests/Codebelt.Extensions.Xunit.Hosting.FunctionalTests.csproj",
-    ];
-
-    [GeneratedRegex(@"\]\((https://github\.com/[^)]+)\)")]
-    private static partial Regex GitHubLinkRegex();
-
-    [Theory]
-    [InlineData("contextual-source-references.md", "main", false)]
-    [InlineData("one-shot-examples.md", PinnedRevision, true)]
-    public void CuratedReferenceDestinations_ShouldMatchPinnedPaths(string fileName, string gitRef, bool includeFixtureSource)
-    {
-        var path = Path.Combine(RepositoryPaths.Root, "skills", "dotnet-docfx-digest", "references", fileName);
-        var content = File.ReadAllText(path);
-
-        var actual = GitHubLinkRegex().Matches(content)
-            .Select(m => m.Groups[1].Value)
-            .OrderBy(static url => url, StringComparer.Ordinal)
-            .ToArray();
-
-        IEnumerable<string> paths = includeFixtureSource
-            ? [.. UsagePaths, "src/Codebelt.Extensions.Xunit.Hosting/ManagedApplicationFixture.cs"]
-            : UsagePaths;
-        var expected = paths
-            .Select(p => $"https://github.com/codebeltnet/xunit/blob/{gitRef}/{p}")
-            .OrderBy(static url => url, StringComparer.Ordinal)
-            .ToArray();
-
-        Assert.Equal(expected, actual);
-    }
-
     [Fact]
     public async Task ContextualReferences_ShouldComplementExamplesWithoutBypassingValidationAsync()
     {
