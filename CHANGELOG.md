@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.18.0] - 2026-12-24
+
+This minor release makes pushing to an open pull request and editing its title, description or assignees separate, explicit choices in `git-remote-pr`, and adds guidance to `agent-smith` for reassessing a design when corrections keep hitting the same responsibility.
+
+The `git-remote-pr` change is a breaking change for open pull requests: `plan` calls that pass `--title` and `--body-file` alone now fail, unpushed commits stay local, and the authenticated account is no longer assigned. Add `--push` to push, and `--edit` with the fields to change. Update the skill and `Codebelt.Agentic.Cli` together: with an older CLI the new skill can create pull requests, but its commands for open ones are rejected before any work.
+
+### Added
+
+- Added `--edit` to `git-remote-pr plan` (`src/Codebelt.Agentic.Cli/GitRemotePr/PullRequestCommands.cs`), which names the fields of an open pull request to change: `title`, `description` for a targeted change, `full-description` for a complete replacement, or `assignee`,
+- Added `--push` to `git-remote-pr plan`, without which local commits for an open pull request stay unpushed,
+- Added the current pull request's URL and an exact copy of its description (`current-description.md`) to the output of `git-remote-pr prepare`,
+- Added guidance on reassessing an approach to `agent-smith` (`skills/agent-smith/references/decision-framework.md`), which compares continuing, simplifying, replacing and removing a design when corrections or special cases accumulate.
+
+### Changed
+
+- Changed `git-remote-pr plan` to preserve the title, description and existing assignments of an open pull request, and to reject a title or body that `--edit` does not cover,
+- Changed the `git-remote-pr` preview of an open pull request to list the authorized edits, the preserved fields and the nonblank description lines that an edit removes or adds,
+- Changed `git-remote-pr execute` to end an approval when someone else changed a field that the plan edits, and no longer when only another editorial field changed,
+- Changed the `git-remote-pr` skill (`skills/git-remote-pr/SKILL.md`) so that a general request to refresh, update or fix a pull request, with or without `yolo`, authorizes neither a push nor an edit, and a request to create one reports an open pull request instead of updating it,
+- Changed the repository guidance (`AGENTS.md`, `CODING_STANDARDS.md`) to keep implementation, operational, editorial and publication authority separate and to define engineering proportionality.
+
 ## [0.17.2] - 2026-12-24
 
 This patch release adds `agentic version`, `update` and `doctor` with grouped help, and lets skills recover from a cached CLI that is older than they are. `git-worktree-merge` now removes integrated worktrees and their local branches by default, and `worktree-state cleanup-check` verifies integration in shallow repositories. Processor-bound operations are exempt from Windows background throttling, and CI reports OpenCover coverage from the Windows and ARM64 test jobs through shared workflows. `YamlDotNet` is pinned to `18.1.2` for `GHSA-r5w3-c3gf-w53h`.
@@ -1224,6 +1245,7 @@ This is a minor release that introduces two complementary git workflow skills, e
 
 - Improved scaffold fidelity with hidden `.bot` asset preservation, explicit UTF-8 and BOM handling, and checks aimed at preventing mojibake or incomplete generated output.
 
+[0.18.0]: https://github.com/codebeltnet/agentic/compare/v0.17.2...v0.18.0
 [0.17.2]: https://github.com/codebeltnet/agentic/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/codebeltnet/agentic/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/codebeltnet/agentic/compare/v0.16.1...v0.17.0
