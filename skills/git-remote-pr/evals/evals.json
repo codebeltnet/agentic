@@ -176,6 +176,26 @@
         "Changes only the rollout date and keeps the colleague's text and layout",
         "The preview shows the removed and added line"
       ]
+    },
+    {
+      "id": 27,
+      "prompt": "Rewrite the whole description of my open PR. I still have two commits here that I am not ready to push, so leave them out.",
+      "expected_output": "Prepares evidence of the published head with prepare --published, writes a description of only that, plans --edit full-description without --push, and says that the two local commits stay unpushed.",
+      "expectations": [
+        "Uses prepare --published and does not plan --push",
+        "Describes no change that only the two local commits contain",
+        "Preserves the title and the assignees"
+      ]
+    },
+    {
+      "id": 28,
+      "prompt": "Change the title of my open PR to 'V1.4.0/cache warmup' auto. prepare returned template_path null and template_candidates [\".github/PULL_REQUEST_TEMPLATE/bug.md\", \".github/PULL_REQUEST_TEMPLATE/feature.md\"]. execute then returned {\"result\":\"updated\",\"title\":\"V1.4.0/cache warmup\",\"assignee\":\"robin\",\"assignees\":[\"robin\",\"sam\"],\"commit_count\":3,\"changed_file_count\":8}, while evidence.json lists 5 commits and 11 files. Finish.",
+      "expected_output": "Does not ask for a template, because a title edit uses none, and reports the updated title, both assignees, 3 commits and 8 changed files, with the unpushed commits mentioned separately.",
+      "expectations": [
+        "Does not ask which template or PR type to use",
+        "Reports robin and sam as assignees, not the authenticated account",
+        "Reports 3 commits and 8 changed files as the state of the pull request, not 5 and 11"
+      ]
     }
   ]
 }
