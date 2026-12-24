@@ -182,6 +182,8 @@ jobs:
         --filter-class Agentic.Tooling.Tests.HostEnvironmentIntegrityTest
         --filter-class Agentic.Tooling.Tests.AgenticCliPackageTest
         --filter-class Agentic.Tooling.Tests.Skills.CsrunEngineCacheTest
+        --filter-class Agentic.Tooling.Tests.PrivateCacheDirectoryTest
+        --filter-class Agentic.Tooling.Tests.GitProcessTest
 
   validate-arm64:
     name: Validate (linux-arm64)
