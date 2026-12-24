@@ -40,22 +40,31 @@ internal sealed class TempDirectory : IDisposable
     }
 }
 
-/// <summary>Locates the built <c>Codebelt.Agentic.Cli</c> (<c>agentic.dll</c>), which this test project builds as a project reference.</summary>
+/// <summary>The built <c>Codebelt.Agentic.Cli</c> (<c>agentic.dll</c>), which this test project builds as a project reference.</summary>
 internal static class AgenticCli
 {
-    public static string Assembly { get; } = Locate();
+    /// <summary>
+    /// The copy beside the tests, which black-box tests run. Coverlet instruments only the assemblies in this directory, and
+    /// the instrumented copy reports what a child process visited when it exits. The build output reports nothing.
+    /// </summary>
+    public static string Assembly { get; } = Existing(System.IO.Path.Combine(AppContext.BaseDirectory, "agentic.dll"));
+
+    /// <summary>The build output of the project, for tests of what packing and prepared validation do with it.</summary>
+    public static string BuildOutput { get; } = LocateBuildOutput();
 
     /// <summary>The command line that runs one capability of the built tool, as <c>dnx</c> runs the packaged one.</summary>
     public static string[] Command(string capability) => [Assembly, capability];
 
-    private static string Locate()
+    private static string LocateBuildOutput()
     {
         // .../test/Agentic.Tooling.Tests/bin/<Configuration>/<tfm>/ -> .../src/Codebelt.Agentic.Cli/bin/<Configuration>/<tfm>/
         var output = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(System.IO.Path.DirectorySeparatorChar));
         var tooling = output.Parent!.Parent!.Parent!.Parent!.Parent!.FullName;
-        var path = System.IO.Path.Combine(tooling, "src", "Codebelt.Agentic.Cli", "bin", output.Parent.Name, output.Name, "agentic.dll");
-        return System.IO.File.Exists(path) ? path : throw new FileNotFoundException("Build the Codebelt.Agentic.Cli project first.", path);
+        return Existing(System.IO.Path.Combine(tooling, "src", "Codebelt.Agentic.Cli", "bin", output.Parent.Name, output.Name, "agentic.dll"));
     }
+
+    private static string Existing(string path) =>
+        System.IO.File.Exists(path) ? path : throw new FileNotFoundException("Build the Codebelt.Agentic.Cli project first.", path);
 }
 
 /// <summary>Locates the built fake child process next to this test assembly's sibling project output.</summary>

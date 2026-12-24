@@ -599,11 +599,10 @@ internal static class BuiltDocfxApp
 
     public static Task<string> AgentsAsync() => SampleToolsAsync();
 
-    /// <summary>The <c>agentic.dll</c> this test project's build of the skills' .NET tool produced.</summary>
+    /// <summary>The <c>agentic.dll</c> beside the tests: the copy that Coverlet instruments, so child processes report coverage too.</summary>
     public static Task<string> SampleToolsAsync()
     {
-        var output = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
-        var path = Path.Combine(output.Parent!.Parent!.Parent!.Parent!.Parent!.FullName, "src", "Codebelt.Agentic.Cli", "bin", output.Parent.Name, output.Name, "agentic.dll");
+        var path = Path.Combine(AppContext.BaseDirectory, "agentic.dll");
         return File.Exists(path) ? Task.FromResult(path) : throw new FileNotFoundException("Build the Codebelt.Agentic.Cli project first.", path);
     }
 

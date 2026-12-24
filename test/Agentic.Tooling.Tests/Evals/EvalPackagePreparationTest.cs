@@ -42,7 +42,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         /// </summary>
         private static List<string> SharedBuild()
         {
-            var output = new DirectoryInfo(Path.GetDirectoryName(AgenticCli.Assembly)!);
+            var output = new DirectoryInfo(Path.GetDirectoryName(AgenticCli.BuildOutput)!);
             var intermediate = Path.Combine(output.Parent!.Parent!.Parent!.FullName, "obj");
             return output.EnumerateFiles()
                 .Append(new FileInfo(Path.Combine(intermediate, output.Parent.Name, output.Name, "agentic.dll")))
@@ -396,7 +396,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         using var package = await repoCli.ResolveAsync(RepoRoot, Path.Combine(RepoRoot, "skills", "git-visual-commits"), PackageVersion, TestContext.Current.CancellationToken);
 
         Assert.NotNull(package);
-        Assert.Contains(repoCli.SharedBuildBeforePack, entry => entry.StartsWith(AgenticCli.Assembly, StringComparison.Ordinal));
+        Assert.Contains(repoCli.SharedBuildBeforePack, entry => entry.StartsWith(AgenticCli.BuildOutput, StringComparison.Ordinal));
         Assert.Equal(repoCli.SharedBuildBeforePack, repoCli.SharedBuildAfterPack);
     }
 

@@ -435,7 +435,7 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
 
         public string Feed => feed.Path;
 
-        public string Version { get; } = FileVersionInfo.GetVersionInfo(AgenticCli.Assembly).ProductVersion!;
+        public string Version { get; } = FileVersionInfo.GetVersionInfo(AgenticCli.BuildOutput).ProductVersion!;
 
         /// <summary>The installed SDK versions, oldest first, as <c>dotnet --list-sdks</c> orders them.</summary>
         public IReadOnlyList<string> Sdks { get; private set; } = [];
@@ -504,7 +504,7 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
             var intended = Packaging.AgenticCliVersion.Read(SkillScript.RepositoryRoot, explicitVersion);
             if (Version != intended) throw new InvalidOperationException($"The tool under test was built as {Version}, but version authority resolved {intended}. Build the tests with -p:MinVerVersionOverride={intended}, as validate-repository does.");
 
-            var configuration = new DirectoryInfo(Path.GetDirectoryName(AgenticCli.Assembly)!).Parent!.Name;
+            var configuration = new DirectoryInfo(Path.GetDirectoryName(AgenticCli.BuildOutput)!).Parent!.Name;
             var project = Path.Combine(SkillScript.RepositoryRoot, Packaging.AgenticCliVersion.Project);
             // MinVer owns the package version, so each version is packed through its override. This fixture is the only
             // packer of the shared build, and --no-build never rewrites the assemblies that other tests run.
