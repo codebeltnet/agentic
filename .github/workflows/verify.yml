@@ -102,11 +102,22 @@ jobs:
           echo '::error::The Playwright system dependencies could not be downloaded.'
           exit 1
 
-      - name: Install Playwright Chromium with system dependencies
+      # Playwright runs `apt-get update` and `apt-get install` again. Without downloads, the first does nothing and the second takes
+      # every package from apt's cache or fails at once, so nothing waits for a mirror here and dpkg needs no deadline.
+      - name: Install Playwright system dependencies
         if: matrix.name == 'docfx'
+        shell: bash
+        run: |
+          apt_config="$RUNNER_TEMP/apt-no-download.conf"
+          echo 'APT::Get::Download "false";' > "$apt_config"
+          sudo env APT_CONFIG="$apt_config" pwsh test/Agentic.Tooling.Docfx.Tests/bin/Release/net10.0/playwright.ps1 install-deps chromium
+
+      - name: Install Playwright Chromium
+        if: matrix.name == 'docfx'
+        timeout-minutes: 5
         shell: pwsh
         run: |
-          pwsh test/Agentic.Tooling.Docfx.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+          pwsh test/Agentic.Tooling.Docfx.Tests/bin/Release/net10.0/playwright.ps1 install chromium
           exit $LASTEXITCODE
 
       - name: Install Anthropic skill-creator eval assets
