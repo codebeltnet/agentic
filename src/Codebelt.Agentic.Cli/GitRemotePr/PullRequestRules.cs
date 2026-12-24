@@ -12,10 +12,24 @@ internal static partial class PullRequestRules
 {
     public const string ApprovalPlaceholder = "{{APPROVAL_ID}}";
 
+    public const string EditTitle = "title";
+
+    /// <summary>A targeted change of an existing description.</summary>
+    public const string EditDescription = "description";
+
+    /// <summary>A complete replacement of an existing description, held to the same rules as the description of a new pull request.</summary>
+    public const string EditFullDescription = "full-description";
+
+    public const string EditAssignee = "assignee";
+
+    private static readonly string[] EditFields = [EditTitle, EditDescription, EditFullDescription, EditAssignee];
+
+    private static readonly string[] SnapshotPrFields = ["number", "state", "head_sha", "base_sha", "draft"];
+
     private static readonly string[] IntentFields =
     [
         "schema", "snapshot_key", "evidence_file", "evidence_hash", "body_file", "body_hash", "preview_file", "repository", "action", "base",
-        "head_repository", "head", "title", "draft", "assignee", "push_required", "set_upstream_required", "metadata_write", "assignment_write",
+        "head_repository", "head", "edit", "title", "draft", "assignee", "push_required", "set_upstream_required", "metadata_write", "assignment_write",
         "existing_pr_number", "existing_pr_url", "commit_count", "changed_file_count", "review_hash",
     ];
 
@@ -36,6 +50,82 @@ internal static partial class PullRequestRules
     public static bool SameJson(JsonNode? left, JsonNode? right) => Canonical(left) == Canonical(right);
 
     public static IEnumerable<string> Names(JsonNode? array) => (array as JsonArray ?? []).Select(item => Text(item) ?? string.Empty);
+
+    /// <summary>
+    /// The fields of an open pull request that this plan may write, in a fixed order. Others may have reviewed or changed
+    /// what is there, so content for a field that <paramref name="edit"/> does not name is an error, never a silent write.
+    /// </summary>
+    public static string[] GetEdits(JsonObject? existing, string? edit, bool hasTitle, bool hasBody)
+    {
+        var requested = (edit ?? string.Empty).Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (existing is null)
+        {
+            if (edit is not null) throw new InvalidOperationException("--edit applies to an open pull request, and this branch has none. Create one with --title and --body-file.");
+            return hasTitle && hasBody ? [] : throw new InvalidOperationException("A new pull request needs both --title and --body-file.");
+        }
+
+        if (edit is not null && requested.Length == 0) throw new InvalidOperationException($"--edit names no field. Use {string.Join(", ", EditFields)}.");
+        if (requested.FirstOrDefault(field => !EditFields.Contains(field, StringComparer.Ordinal)) is { } unknown)
+        {
+            throw new InvalidOperationException($"Unknown --edit field '{unknown}'. Use {string.Join(", ", EditFields)}.");
+        }
+
+        var editsBody = requested.Contains(EditDescription) || requested.Contains(EditFullDescription);
+        if (requested.Contains(EditDescription) && requested.Contains(EditFullDescription)) throw new InvalidOperationException("--edit accepts either description or full-description, not both.");
+        CheckContent(EditTitle, "--title", requested.Contains(EditTitle), hasTitle);
+        CheckContent($"{EditDescription} or {EditFullDescription}", "--body-file", editsBody, hasBody);
+        return [.. EditFields.Where(requested.Contains)];
+
+        void CheckContent(string field, string option, bool authorized, bool supplied)
+        {
+            if (authorized && !supplied) throw new InvalidOperationException($"--edit {field} needs {option}.");
+            if (supplied && !authorized)
+            {
+                throw new InvalidOperationException($"{Text(existing["url"])} is already open and keeps its {(option == "--title" ? "title" : "description")}. {option} needs --edit {field}, which only an explicit request to change that field authorizes.");
+            }
+        }
+    }
+
+    public static IEnumerable<string> GetPreserved(string[] edits)
+    {
+        if (!edits.Contains(EditTitle)) yield return "title";
+        if (!edits.Contains(EditDescription) && !edits.Contains(EditFullDescription)) yield return "description";
+        if (!edits.Contains(EditAssignee)) yield return "assignees";
+        yield return "labels, milestone, reviewers and comments";
+    }
+
+    /// <summary>The GitHub fields behind <paramref name="edits"/>: those whose change by someone else must end an approval.</summary>
+    public static IEnumerable<string> GetEditedPrFields(string[] edits)
+    {
+        if (edits.Contains(EditTitle)) yield return "title";
+        if (edits.Contains(EditDescription) || edits.Contains(EditFullDescription)) yield return "body";
+        if (edits.Contains(EditAssignee)) yield return "assignees";
+    }
+
+    public static bool HasUnpushedCommits(JsonObject evidence) => Text(evidence["remote_sha"]) != Text(evidence["head_sha"]);
+
+    /// <summary>Whether this workflow writes the whole description, so that its structure and theme rules apply.</summary>
+    public static bool IsGeneratedBody(JsonObject? existing, string[] edits) => existing is null || edits.Contains(EditFullDescription);
+
+    /// <summary>The lines that a description edit removes and adds. Indentation keeps them literal in the Markdown preview.</summary>
+    public static IEnumerable<string> DescribeLineChanges(string current, string proposed)
+    {
+        var before = Lines(current);
+        var after = Lines(proposed);
+        return [string.Empty, "## Changed description lines", string.Empty, .. Missing(before, after).Select(line => $"    - {line}"), .. Missing(after, before).Select(line => $"    + {line}")];
+
+        static string[] Lines(string text) => [.. text.Split('\n').Select(line => line.TrimEnd('\r')).Where(line => line.Length > 0)];
+
+        static IEnumerable<string> Missing(string[] source, string[] other)
+        {
+            var remaining = other.GroupBy(line => line, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+            foreach (var line in source)
+            {
+                if (remaining.GetValueOrDefault(line) > 0) remaining[line]--;
+                else yield return line;
+            }
+        }
+    }
 
     public static string GetTitle(string branch)
     {
@@ -150,7 +240,11 @@ internal static partial class PullRequestRules
         return "APR-" + Hash(Utf8.GetBytes(Canonical(intent)))[..12];
     }
 
-    public static string GetSnapshotKey(JsonObject evidence)
+    /// <summary>
+    /// The state that an approval depends on. Of the editorial fields it covers only those the plan edits, so a colleague's
+    /// change to the description ends the approval of a description edit but not of a title edit.
+    /// </summary>
+    public static string GetSnapshotKey(JsonObject evidence, string[] edits)
     {
         var pr = evidence["existing_pr"] as JsonObject;
         var paths = new JsonArray();
@@ -161,8 +255,7 @@ internal static partial class PullRequestRules
             fields[name] = Clone(evidence[name]);
         }
 
-        foreach (var name in new[] { "number", "state", "head_sha", "base_sha", "title", "body", "draft" }) fields["pr_" + name] = Clone(pr?[name]);
-        fields["pr_assignees"] = Clone(pr?["assignees"]) ?? new JsonArray();
+        foreach (var name in SnapshotPrFields.Concat(GetEditedPrFields(edits))) fields["pr_" + name] = Clone(pr?[name]);
         fields["paths"] = paths;
         return Hash(Utf8.GetBytes(Canonical(fields)));
     }

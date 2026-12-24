@@ -41,7 +41,7 @@ public class GitRemotePrPreparationTest : Test
         await f.GitAsync("branch", "--unset-upstream");
         var again = await f.PrepareAsync("untracked-published");
         Assert.True(again.Evidence.Flag("set_upstream_required") && again.Evidence.Flag("push_required") && again.Evidence.Text("action") == "UPDATE", "an untracked published branch plans tracking and reuses the pull request");
-        await f.PlanAndExecuteAsync(again);
+        await f.PlanAndExecuteAsync(again, push: true);
         Assert.True(await f.GitAsync("rev-parse", "--abbrev-ref", "@{u}") == $"origin/{GitRemotePrFixture.Branch}", "tracking of an existing branch is set");
         Assert.True(f.Writes.Length == 2, "tracking alone does not rewrite the pull request");
     }

@@ -55,7 +55,7 @@ public class GitRemotePrVerificationTest : Test
         await Attack("preview and both hashes", "write intent changed", plan => TamperPreview(plan, both: true));
         (string Name, JsonNode? Value)[] fields =
         [
-            ("title", "Unexpected retitle after approval"), ("draft", true), ("snapshot_key", "changed"), ("push_required", false), ("set_upstream_required", false),
+            ("title", "Unexpected retitle after approval"), ("edit", new JsonArray("title")), ("draft", true), ("snapshot_key", "changed"), ("push_required", false), ("set_upstream_required", false),
             ("metadata_write", "NONE"), ("assignment_write", false), ("repository", "other/repo"), ("base", "other"), ("head", "other"), ("head_repository", "other/fork"),
             ("assignee", "other"), ("existing_pr_number", 99), ("existing_pr_url", "https://github.com/acme/widget/pull/99"), ("action", "UPDATE"), ("evidence_hash", "changed"), ("body_hash", "changed"),
         ];
@@ -77,7 +77,7 @@ public class GitRemotePrVerificationTest : Test
         {
             var prepared = await f.PrepareAsync(marker);
             f.Mark(marker);
-            var result = await f.PlanAndExecuteAsync(prepared, allowFailure: true);
+            var result = await f.PlanAndExecuteAsync(prepared, allowFailure: true, edit: marker == "bad-body" ? "full-description" : null);
             Assert.True(result.Code != 0 && result.Stdout.Contains(text) && result.Stdout.Contains("/pull/7"), $"{marker} fails with the PR URL: {result.Stdout}");
             f.Unmark(marker);
         }
@@ -87,12 +87,12 @@ public class GitRemotePrVerificationTest : Test
         f.PullRequest = pr;
         var assign = await f.PrepareAsync("assign");
         f.Mark("reject-assignee");
-        var rejected = await f.PlanAndExecuteAsync(assign, allowFailure: true);
+        var rejected = await f.PlanAndExecuteAsync(assign, allowFailure: true, edit: "assignee");
         Assert.True(rejected.Code != 0 && rejected.Stdout.Contains("assignment rejected") && rejected.Stdout.Contains("/pull/7"), "a failed assignment shows the partial PR URL");
         Assert.True(rejected.Stdout.Contains("Remote writes may have occurred; see the partial-state diagnostic."), "a failure after a write says so");
         Assert.True(File.Exists(assign.File("approval-invalidated.json")), "a failure after a write ends the approval");
         f.Unmark("reject-assignee");
-        var retry = await f.PlanAndExecuteAsync(await f.PrepareAsync("retry"));
+        var retry = await f.PlanAndExecuteAsync(await f.PrepareAsync("retry"), edit: "assignee");
         Assert.True(retry.Json.Text("result") == "updated" && f.PullRequest["assignees"]!.AsArray().Count == 1, "a new transaction completes the assignment");
     }
 }

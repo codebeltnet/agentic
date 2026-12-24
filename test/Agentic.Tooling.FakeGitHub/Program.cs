@@ -123,7 +123,7 @@ async Task<string> ApiAsync(string endpoint)
         throw new InvalidOperationException($"Unexpected API endpoint: {endpoint}");
     }
 
-    pr["head"]!["sha"] = await GitAsync("rev-parse", "HEAD");
+    pr["head"]!["sha"] = (await GitAsync("ls-remote", "origin", $"refs/heads/{Branch}")).Split('\t')[0];
     if (Has("bad-body"))
     {
         pr["body"] = "altered";
@@ -188,6 +188,11 @@ string Edit(string[] arguments)
     {
         Log("edit-body");
         pr["body"] = File.ReadAllText(After(arguments, "--body-file"));
+    }
+
+    if (arguments.Contains("--title"))
+    {
+        Log("edit-title");
         pr["title"] = After(arguments, "--title");
     }
 

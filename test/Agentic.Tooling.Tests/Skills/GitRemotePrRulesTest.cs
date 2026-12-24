@@ -13,6 +13,45 @@ public class GitRemotePrRulesTest : Test
     {
     }
 
+    [Theory]
+    [InlineData(null, true, false, "already open and keeps its title")]
+    [InlineData(null, false, true, "already open and keeps its description")]
+    [InlineData("title", true, true, "already open and keeps its description")]
+    [InlineData("description", true, true, "already open and keeps its title")]
+    [InlineData("title", false, false, "needs --title")]
+    [InlineData("full-description", false, false, "needs --body-file")]
+    [InlineData("description,full-description", false, true, "not both")]
+    [InlineData("labels", false, false, "Unknown --edit field")]
+    [InlineData("", false, false, "names no field")]
+    public void Edits_ShouldRejectContentForAFieldThatIsNotAuthorized(string? edit, bool title, bool body, string reason)
+    {
+        var existing = new JsonObject { ["url"] = "https://github.com/acme/widget/pull/7" };
+        Assert.Contains(reason, Assert.Throws<InvalidOperationException>(() => PullRequestRules.GetEdits(existing, edit, title, body)).Message);
+    }
+
+    [Theory]
+    [InlineData("title", "title")]
+    [InlineData("description", "body")]
+    [InlineData("full-description", "body")]
+    [InlineData("assignee", "assignees")]
+    [InlineData(null, null)]
+    public void SnapshotKey_ShouldCoverOnlyTheEditedFields(string? edit, string? edited)
+    {
+        string[] edits = edit is null ? [] : [edit];
+        JsonObject Evidence(string? changed)
+        {
+            var pr = new JsonObject { ["number"] = 7, ["title"] = "Title", ["body"] = "Body", ["assignees"] = new JsonArray("someone") };
+            if (changed is not null) pr[changed] = changed == "assignees" ? new JsonArray("colleague") : "Reworded";
+            return new JsonObject { ["existing_pr"] = pr };
+        }
+
+        var approved = PullRequestRules.GetSnapshotKey(Evidence(null), edits);
+        foreach (var field in new[] { "title", "body", "assignees" })
+        {
+            Assert.Equal(field == edited, approved != PullRequestRules.GetSnapshotKey(Evidence(field), edits));
+        }
+    }
+
     [Fact]
     public void Rules_ShouldDeriveTitlesShapeBodiesAndBindApprovalIntent()
     {

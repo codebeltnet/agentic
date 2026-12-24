@@ -24,7 +24,7 @@ public class GitRemotePrExecutionTest : Test
         Assert.True(second.Evidence.Text("action") == "UPDATE" && !second.Evidence.Flag("push_required"), "the existing pull request is reused");
         Assert.True((await f.PlanAndExecuteAsync(second)).Json.Text("result") == "already up to date" && f.Writes.Length == 2, "a no-op writes nothing");
         var preview = File.ReadAllText(second.File("preview.md"));
-        Assert.True(preview.Contains("Planned writes: None; verify already up to date") && preview.Contains("Replace body: No"), "a no-op preview promises no write");
+        Assert.True(preview.Contains("Planned writes: None; verify only") && preview.Contains("Replace body: No"), "a no-op preview promises no write");
 
         f.Write("extra.txt", "more");
         await f.CommitAsync("Add extra result");
@@ -33,10 +33,10 @@ public class GitRemotePrExecutionTest : Test
         var third = await f.PrepareAsync("third");
         Assert.True(third.Evidence.Flag("push_required") && third.Evidence["commit_count"]!.GetValue<int>() == 3 && third.Evidence["changed_file_count"]!.GetValue<int>() == 3, "the new commit is inventoried");
         File.WriteAllText(third.File("body.md"), GitRemotePrFixture.Body.Replace("committed changes", "feature and extra result"));
-        Assert.True((await f.PlanAndExecuteAsync(third)).Json.Text("result") == "updated", "refresh updates");
+        Assert.True((await f.PlanAndExecuteAsync(third, edit: "full-description", push: true)).Json.Text("result") == "updated", "an authorized regeneration updates");
         Assert.True(f.PullRequest.Text("body") == File.ReadAllText(third.File("body.md")), "the whole body is replaced");
         preview = File.ReadAllText(third.File("preview.md"));
-        Assert.True(preview.Contains("Replace body: Yes, the entire current body") && preview.Contains("https://github.com/acme/widget/pull/7") && preview.Contains("Edit PR"), "update preview shows the replacement");
+        Assert.True(preview.Contains("Replace body: Yes, the entire current body") && preview.Contains("https://github.com/acme/widget/pull/7") && preview.Contains("Edit PR: description only"), "update preview shows the replacement");
     }
 
     [Fact]
