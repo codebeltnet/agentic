@@ -23,7 +23,12 @@ The `git-remote-pr` change is a breaking change for open pull requests: `plan` c
 - Changed the `git-remote-pr` preview of an open pull request to list the authorized edits, the preserved fields and the nonblank description lines that an edit removes or adds,
 - Changed `git-remote-pr execute` to end an approval when someone else changed a field that the plan edits, and no longer when only another editorial field changed,
 - Changed the `git-remote-pr` skill (`skills/git-remote-pr/SKILL.md`) so that a general request to refresh, update or fix a pull request, with or without `yolo`, authorizes neither a push nor an edit, and a request to create one reports an open pull request instead of updating it,
-- Changed the repository guidance (`AGENTS.md`, `CODING_STANDARDS.md`) to keep implementation, operational, editorial and publication authority separate and to define engineering proportionality.
+- Changed the repository guidance (`AGENTS.md`, `CODING_STANDARDS.md`) to keep implementation, operational, editorial and publication authority separate and to define engineering proportionality,
+- Changed the Windows background-throttling exemption (`src/Codebelt.Agentic.Cli/Execution/BackgroundThrottling.cs`) to apply at the startup of every Agentic executable instead of in selected commands, so that every `agentic` command, `eval-runner` and the processes they start are covered; a failure to apply it is reported as a `[WARN]` line on `stderr`.
+
+### Fixed
+
+- Fixed the Windows background-throttling exemption to return processes that outlive a run to system-managed scheduling when Ctrl+C ends that run.
 
 ## [0.17.2] - 2026-12-24
 
