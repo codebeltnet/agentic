@@ -100,7 +100,8 @@ public sealed class ToolInstallationTest(ITestOutputHelper output) : Test(output
         Assert.Null(ManifestPin.Find(inner));
 
         // The SDK stops at a manifest it rejects, so the parent pin does not apply.
-        foreach (var rejected in new[] { "{ not json", """{ "tools": {} }""", """{ "isRoot": false, "tools": { "codebelt.agentic.cli": { "commands": ["agentic"] } } }""" })
+        foreach (var rejected in new[] { "{ not json", """{ "tools": {} }""", """{ "isRoot": false, "tools": { "codebelt.agentic.cli": { "commands": ["agentic"] } } }""",
+            """{ "version": 2, "isRoot": true, "tools": {} }""", """{ "isRoot": true, "tools": { "codebelt.agentic.cli": { "version": "0.2.0", "commands": [1] } } }""" })
         {
             Manifest("repo", rejected);
             var pin = ManifestPin.Find(inner)!;

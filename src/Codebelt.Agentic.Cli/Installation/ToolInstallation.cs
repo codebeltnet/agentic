@@ -148,18 +148,19 @@ internal sealed record ManifestPin(string ManifestPath, string? Version)
     {
         using var manifest = JsonDocument.Parse(File.ReadAllText(path));
         var root = manifest.RootElement;
+        if (root.TryGetProperty("version", out var format) && format.GetInt32() != 1) throw new FormatException("Only manifest version 1 is supported.");
         string? pinned = null;
         if (root.TryGetProperty("tools", out var tools))
         {
             foreach (var tool in tools.EnumerateObject())
             {
                 var version = tool.Value.TryGetProperty("version", out var value) ? value.GetString() : null;
-                if (version is null || !NuGetVersion.IsLiteral(version) || !tool.Value.TryGetProperty("commands", out var commands) || commands.GetArrayLength() == 0)
+                if (version is null || !NuGetVersion.IsLiteral(version) || !tool.Value.TryGetProperty("commands", out var commands) || commands.GetArrayLength() == 0 || commands.EnumerateArray().Any(command => command.ValueKind != JsonValueKind.String))
                 {
                     throw new FormatException($"The entry '{tool.Name}' needs a version and a command.");
                 }
 
-                if (tool.Name.Equals(ToolInstallation.PackageId, StringComparison.OrdinalIgnoreCase)) pinned = version;
+                if (tool.Name.Equals(ToolInstallation.PackageId, StringComparison.OrdinalIgnoreCase)) pinned ??= version;
             }
         }
 
