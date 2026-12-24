@@ -289,7 +289,8 @@ internal static partial class RepositoryPoliciesValidation
             var path = $"skills/{skill.Key}/SKILL.md";
             var entry = skill.FirstOrDefault(d => d.Path == path).Content;
             if (entry is null || !entry.Contains(Packaging.AgenticCliVersion.LauncherReferencePath, StringComparison.Ordinal)
-                || entry.Contains(Packaging.AgenticCliVersion.LauncherGuidance, StringComparison.Ordinal))
+                || entry.Contains(Packaging.AgenticCliVersion.LauncherGuidance, StringComparison.Ordinal)
+                || entry.ReplaceLineEndings("\n").Contains(Packaging.AgenticCliVersion.RecoveryGuidance.ReplaceLineEndings("\n"), StringComparison.Ordinal))
                 yield return path;
             var referencePath = $"skills/{skill.Key}/{Packaging.AgenticCliVersion.LauncherReferencePath}";
             var reference = skill.FirstOrDefault(d => d.Path == referencePath).Content;

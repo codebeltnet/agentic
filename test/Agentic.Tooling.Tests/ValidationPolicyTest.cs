@@ -216,8 +216,10 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
             ("skills/f/SKILL.md", $"{pointer}\n{command}"),
             ("skills/g/SKILL.md", $"{pointer}\n{Packaging.AgenticCliVersion.LauncherGuidance}\n{command}"),
             ($"skills/g/{referencePath}", reference),
+            ("skills/h/SKILL.md", $"{pointer}\n{Packaging.AgenticCliVersion.RecoveryGuidance}\n{command}".ReplaceLineEndings("\r\n")),
+            ($"skills/h/{referencePath}", reference),
         ]);
-        Assert.Equal(["skills/b/SKILL.md", $"skills/e/{referencePath}", $"skills/f/{referencePath}", "skills/g/SKILL.md"], violations);
+        Assert.Equal(["skills/b/SKILL.md", $"skills/e/{referencePath}", $"skills/f/{referencePath}", "skills/g/SKILL.md", "skills/h/SKILL.md"], violations);
     }
 
     [Fact]
