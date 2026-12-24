@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security;
 using System.Text;
 using Codebelt.Agentic.Cli.Installation;
 
@@ -23,13 +24,12 @@ internal static class RootCommand
     {
         if (args is [DirectoryOption, ..])
         {
-            if (args is not [_, var directory, ..] || !Directory.Exists(directory))
+            if (args is not [_, var directory, ..] || !TryEnter(directory))
             {
-                await Console.Error.WriteLineAsync($"{DirectoryOption} needs an existing directory before the command: agentic {DirectoryOption} <path> <command>");
+                await Console.Error.WriteLineAsync($"{DirectoryOption} needs an accessible, existing directory before the command: agentic {DirectoryOption} <path> <command>");
                 return 2;
             }
 
-            Directory.SetCurrentDirectory(directory);
             args = args[2..];
         }
 
@@ -66,6 +66,22 @@ internal static class RootCommand
         {
             await Console.Error.WriteLineAsync($"agentic {command.Name} stopped unexpectedly: {exception.Message} ({exception.GetType().Name})\nPlease report it at {Documentation}/issues with the command and version {ToolInstallation.Current.Version}.");
             return 1;
+        }
+    }
+
+    /// <summary>
+    /// Enters the directory. Asking first whether it exists would not do: it can disappear in between, or refuse this account.
+    /// </summary>
+    private static bool TryEnter(string directory)
+    {
+        try
+        {
+            Directory.SetCurrentDirectory(directory);
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SecurityException or ArgumentException or NotSupportedException)
+        {
+            return false;
         }
     }
 
