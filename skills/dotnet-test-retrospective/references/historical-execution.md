@@ -11,11 +11,13 @@ First record the caller's state, so you can prove later that it did not change: 
 | Pull request | merge base of the base branch and the head | the head SHA the host reports now |
 | Commit | its first parent | the commit |
 | Merge commit | first parent for "what did merging bring"; the parents individually for a conflict resolution | the merge |
-| Range `A..B` or two tags | `A` if it is an ancestor of `B`; otherwise the merge base, reported as such | `B` |
+| Release comparison: two named releases, tags or versions | `A`, also when the two have diverged | `B` |
+| Range `A..B` | `A` if it is an ancestor of `B`; otherwise the merge base, reported as such | `B` |
 | Branch or HEAD | merge base with the default branch | the tip |
 | Staged changes | `HEAD` | the index |
 | Uncommitted changes | `HEAD` | the working tree, untracked files included |
 
+- A release comparison asks what users of `A` get in `B`, so both named endpoints stay. `git merge-base --is-ancestor <A> <B>` tells whether they diverged. If so, report it with the merge base: the difference then also contains what only `A` had, such as a fix on a servicing branch that `B` never received. Use the merge base as an additional baseline when the question is which line introduced or corrected something, never as a silent replacement for `A`.
 - Peel tags with `git rev-parse <tag>^{commit}`.
 - Read a pull request with `gh pr view <n> --json baseRefOid,headRefOid,state,title,body,commits` or the host's equivalent. Reuse local objects when they already contain both SHAs. A fetch into the caller's repository creates objects and refs there, so fetch into the snapshot instead.
 - A squash-merged pull request has one commit on the default branch; compare that commit with its parent when the head is gone.
@@ -37,23 +39,33 @@ git -C <work>/c -c core.longpaths=true checkout --detach <corrected-sha>
 
 A clone keeps tags and history, which builds that derive their version from Git need, and it has its own index, refs and build output. `git worktree add` would write to the caller's `.git`, and `git archive` drops the metadata. Submodules and Git LFS content need separate handling; report it when they are unavailable.
 
-For staged changes, write the difference with `git diff --cached --binary`, then apply it in a clone of `HEAD` with `git apply`. For uncommitted changes use `git diff HEAD --binary` and copy the files listed by `git ls-files --others --exclude-standard`. These commands only read the caller's repository. Record a SHA-256 of the patch, because local state has no commit to cite.
+For staged changes, write the difference with `git diff --cached --binary`, then apply it in a clone of `HEAD` with `git apply`. For uncommitted changes use `git diff HEAD --binary` and copy the files listed by `git ls-files --others --exclude-standard -z`. These commands only read the caller's repository.
+
+Local state has no commit to cite, so identify the whole materialized input instead, not only the patch: a patch leaves untracked files out. Before adding any test, stage the snapshot inside its own clone, and cite its tree with the `HEAD` it is based on. The tree ID covers every path, mode and content, and the same input always gives the same ID:
+
+```shell
+git -C <work>/c add --all
+git -C <work>/c rev-parse HEAD
+git -C <work>/c write-tree
+```
+
+Copy only untracked files that belong to the change or its build, and name those you left out.
 
 Never share `bin`, `obj` or artifact directories between the two snapshots.
 
 ## Run the comparison
 
-1. Build only the relevant test project, once per revision and with the same options: `dotnet build <test-project> -f <tfm> -c Release`. Use the repository's own runner configuration.
-2. Run the original relevant tests against the original code, before any overlay.
-3. Add the defect-specific test to both snapshots:
+1. Build only the relevant test project, with the same options in both snapshots: `dotnet build <test-project> -f <tfm> -c Release`. Use the repository's own runner configuration.
+2. Run the original relevant tests before any overlay: in the original snapshot as they are, and in the corrected snapshot in their original version. Where the change left those test files alone, or only added to them, the corrected snapshot already contains them. Where it altered them, the original version is an overlay of its own; if it does not compile there, report that, because it is a changed contract and not a failure.
+3. Add the same defect-specific test to both snapshots, then build the test project again. A run with `--no-build` or of the built output otherwise still executes the tests from before the overlay:
    - Copy the test file of the change unmodified over the original snapshot, with any helper it needs. When the change only adds lines to that file, one run covers the original tests and the new ones.
    - If it does not compile there, keep the methods that use only API available in both revisions. Otherwise write a small new test. Put reduced and new tests in the same, clearly named folder in both snapshots.
-4. Run the same filter in both snapshots. Confirm that the number of discovered tests is what you expect.
+4. Run the same filter in both snapshots. Confirm from the runner's output that the intended test ran, by its full name and not only by a count.
 5. Save the output, the test identity, the failure message and the exit code.
 
 Overlay tests only. Copying corrected production code into the original, or defective code into a fixture, no longer executes history.
 
-The filter syntax depends on the runner, and a wrong one costs a run or finds zero tests. Check the project file and the repository's instructions first: `dotnet test --filter "FullyQualifiedName~<name>"` for VSTest, `-- --filter-class <name>` for xUnit.net v3 on Microsoft.Testing.Platform, `-- -class <name>` for the native xUnit.net v3 runner. Building once and running the built output several times is faster and avoids accidental rebuilds.
+The filter syntax depends on the runner, and a wrong one costs a run or finds zero tests. Check the project file and the repository's instructions first: `dotnet test --filter "FullyQualifiedName~<name>"` for VSTest, `-- --filter-class <name>` for xUnit.net v3 on Microsoft.Testing.Platform, `-- -class <name>` for the native xUnit.net v3 runner. Running the same built output several times is faster than rebuilding and valid while production code, tests, packages and options stay as they were. Any change to one of them needs a new build.
 
 ## Traps that produce false evidence
 
@@ -67,7 +79,7 @@ The filter syntax depends on the runner, and a wrong one costs a run or finds ze
 | It fails on the original with another exception than expected | A different defect or a setup problem | Not evidence for this case |
 | A counter shows an impossible value | The measurement includes a second defect | Measure something the other defect cannot influence |
 | The regression test fails, but on an assertion before the one that matters | A second defect or a changed detail, such as the number of exceptions | Write a test that reaches the property, or call the evidence partial |
-| Zero tests ran and the exit code is 0 | Wrong filter or framework | Fix the filter |
+| Zero tests ran and the exit code is 0 | Wrong filter or framework, or a build from before the overlay | Fix the filter, or build again |
 | The result changes between runs | Timing | Replace delays with signals, then repeat |
 
 ## Concurrency, cancellation and hangs
@@ -89,7 +101,7 @@ Keep a small `evidence.json` next to the report when there are several cases or 
 {
   "repository": "https://github.com/owner/name",
   "original": "<full sha>",
-  "corrected": "<full sha>",
+  "corrected": "<full sha, or HEAD sha + tree id for local changes>",
   "environment": { "sdk": "10.0.100", "framework": "net10.0", "os": "windows" },
   "cases": [
     {

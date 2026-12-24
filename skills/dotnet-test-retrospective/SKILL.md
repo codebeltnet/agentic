@@ -23,7 +23,7 @@ Decide this first. It determines what you read, run and write.
 
 | Request | Work | Answer |
 | --- | --- | --- |
-| A narrow question about one test, assertion, defect or conclusion | Steps 3 and 4 for that point only, without the references unless a revision or a run causes trouble | A few paragraphs in the reply: the direct answer first, the reason, the decisive excerpt or better test, and one line of evidence. No file, matrix, run log or list of assumptions. |
+| A narrow question about one test, assertion, defect or conclusion | Resolve the original and corrected revision to full SHAs as in step 1, then steps 3 and 4 for that point only. Read the references only when a revision or a run causes trouble | A few paragraphs in the reply: the direct answer first, the reason, the decisive excerpt or better test, and one line of evidence that names both SHAs. No file, matrix, run log or list of assumptions. |
 | One correction | The whole workflow for one case | One short document |
 | A pull request, release or range with several corrections | The whole workflow, representative cases first | Overview, with case files when needed |
 
@@ -45,7 +45,7 @@ The skill analyzes. A request for a retrospective does not authorize anything el
 
 Take the change from the request: a pull request number or URL, commit, range, branch, tag, release comparison, staged or uncommitted changes. Honor any narrowing to a package, type, method, file, test class, defect or target framework. Ask only when two readings would lead to different investigations.
 
-Resolve every revision to a full commit SHA and keep these roles apart, because they are often different commits: the one that contains the defect, the baseline of the change, the correction, the source of the regression test, and the last published release. Read [references/historical-execution.md](references/historical-execution.md) before resolving revisions or executing anything; it covers each kind of scope, isolation, and the traps that produce false evidence.
+Resolve every revision to a full commit SHA, whatever the size of the question, and keep these roles apart, because they are often different commits: the one that contains the defect, the baseline of the change, the correction, the source of the regression test, and the last published release. Read [references/historical-execution.md](references/historical-execution.md) before resolving revisions or executing anything; it covers each kind of scope, isolation, and the traps that produce false evidence.
 
 If a revision is missing or ambiguous, say so. Never substitute another baseline silently.
 
@@ -69,9 +69,10 @@ Check also what the correction leaves open. A fix can resolve the claimed defect
 
 Follow [references/historical-execution.md](references/historical-execution.md). In short:
 
-1. Run the original relevant tests against the original code.
-2. Run the defect-specific test against both revisions. Prefer the change's own regression test, unmodified. If it does not compile against the original because it uses new API, reduce it to the smallest behavior both revisions can express, and label it as reduced.
-3. Read which assertion failed. It counts only when that assertion expresses the claimed defect. A test can fail earlier, on a precondition or on a neighboring defect, and then says nothing about the property in its name.
+1. Run the original relevant tests, as they were, against the original and the corrected code. The first shows that they missed the defect, the second that the correction keeps what they established. When the change removed or altered one, or it does not compile against the corrected code, say so and run those that remain.
+2. Run the same defect-specific test against both revisions. Prefer the change's own regression test, unmodified. If it does not compile against the original because it uses new API, reduce it to the smallest behavior both revisions can express, and label it as reduced.
+3. Build after adding a test and confirm by name that the intended test was discovered and ran. Until then a result belongs to an older build or to another test.
+4. Read which assertion failed. It counts only when that assertion expresses the claimed defect. A test can fail earlier, on a precondition or on a neighboring defect, and then says nothing about the property in its name.
 
 Compilation errors, failed restores, a missing SDK or signing key, timeouts of the environment, zero discovered tests and unrelated exceptions prove nothing about behavior.
 
@@ -87,11 +88,11 @@ Read [references/escape-analysis.md](references/escape-analysis.md) before writi
 
 | Classification | Requires |
 | --- | --- |
-| Confirmed | A relevant reproduction fails on the original for the expected reason and passes on the corrected code |
+| Confirmed | Step 3 established that the original violated its own earlier contract, **and** a relevant reproduction fails on the original for that reason and passes on the corrected code |
 | Partially confirmed | Supporting evidence exists, but an important part of the comparison is missing |
 | Not reproduced | A sound reproduction did not show the claimed failure |
 | Contradicted | The evidence contradicts the claim |
-| Behavioral change | Behavior changed, but no violation of the earlier contract is established |
+| Behavioral change | Behavior changed, but no violation of the earlier contract is established, because that contract was unspecified, ambiguous or different. A test that fails before and passes after shows the change, not a defect |
 | Inconclusive | Environment, history or technique prevents a reliable conclusion |
 
 Report execution status separately: PASSED, FAILED, SKIPPED, NOT RUN or BLOCKED describes a run, not a conclusion. Static analysis alone never yields Confirmed. Neither does a comparison in which a stand-in replaced an unavailable dependency or the historical code was altered to run: that is Partially confirmed at best, with the substitution named beside the classification. Claim that a specific edit caused the difference only when you isolated it or nothing else in the comparison could explain it.
@@ -115,7 +116,7 @@ Reply with the report's location, the classification counts, the main lesson, an
 
 ## Staying proportionate
 
-Run focused tests, not whole suites. Use one modern target framework that the repository supports, and add others only when the defect depends on them. Restore and build each revision once, group cases that share a baseline, and bound parallel work. Leave benchmarks out: a performance claim needs a performance experiment, so report it as not assessed here.
+Run focused tests, not whole suites. Use one modern target framework that the repository supports, and add others only when the defect depends on them. Restore each revision once, reuse a build for every run until an input of it changes, and rebuild only the test project after adding a test. Run only the pairs that the evidence table asks for, group cases that share a baseline, and bound parallel work. Leave benchmarks out: a performance claim needs a performance experiment, so report it as not assessed here.
 
 Every step repeats the whole conversation as input, so many small steps cost more than long output:
 
