@@ -90,7 +90,7 @@ dnx Codebelt.Agentic.Cli --yes -- doctor --json     # the same for scripts and a
 `doctor` changes nothing and names your sources without their addresses. `--offline` skips them.
 
 - **Unknown command or option**: the version is older than the skill or guide you follow. Run the newest-version command above.
-- **No newer version arrives**: `doctor` shows a pin or a source that cannot be read. An internal feed may not have the release yet.
+- **No newer version arrives**: `doctor` shows a pin, a source that cannot be read or package source mapping. An internal feed may not have the release yet.
 - **The download fails**: check `dotnet nuget list source` and sign in to private sources.
 
 ## Documentation
