@@ -406,6 +406,52 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         Assert.Contains(temp.Path, failure.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("Agentic.Tooling.Tests", "Demo.SelectedTest", true)]
+    [InlineData("Agentic.Tooling.Tests", "Demo.ForgottenTest", false)]
+    [InlineData("Agentic.Tooling.Docfx.Tests", "Demo.SelectedTest", false)] // the Windows job does not run this project
+    public void SkippedTests_ShouldRunInTheWindowsJob(string project, string skippedClass, bool covered)
+    {
+        using var temp = new TempDirectory();
+        var workflow = temp.File("workflow.yml");
+        File.WriteAllText(workflow, """
+            jobs:
+              validate-windows:
+                with:
+                  projects: test/Agentic.Tooling.Tests/Agentic.Tooling.Tests.csproj
+                  test-arguments: >-
+                    --progress off
+                    --filter-class Demo.SelectedTest
+              validate-arm64:
+                with:
+                  test-arguments: --filter-class Demo.ForgottenTest
+            """);
+        File.WriteAllText(temp.File("run.junit.xml"), $"""
+            <testsuites><testsuite>
+              <testcase name="Demo.OtherTest.Passes" classname="Demo.OtherTest" />
+              <testcase name="{skippedClass}.NeedsWindows" classname="{skippedClass}"><skipped>Windows only.</skipped></testcase>
+            </testsuite></testsuites>
+            """);
+
+        var failure = Record.Exception(() => RepositoryValidation.RequireSkippedTestsOnWindows(temp.Path, SuiteMatrix.WindowsTestClasses(workflow, project)));
+
+        if (covered)
+        {
+            Assert.Null(failure);
+        }
+        else
+        {
+            Assert.Contains($"{skippedClass}.NeedsWindows (Windows only.)", Assert.IsType<InvalidDataException>(failure).Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void SkippedTests_ShouldNotPassWithoutAReport()
+    {
+        using var temp = new TempDirectory();
+        Assert.Throws<InvalidDataException>(() => RepositoryValidation.RequireSkippedTestsOnWindows(temp.Path, []));
+    }
+
     [Fact]
     public void BothFlows_ShouldCallSharedVerification()
     {

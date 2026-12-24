@@ -256,6 +256,28 @@ internal static class RepositoryValidation
     }
 
     /// <summary>
+    /// Requires every test that the run under <paramref name="resultsDirectory"/> skipped to belong to a class the Windows
+    /// CI job runs, so that no test is skipped on every platform.
+    /// </summary>
+    internal static void RequireSkippedTestsOnWindows(string resultsDirectory, IReadOnlyCollection<string> windowsTestClasses)
+    {
+        var reports = Directory.GetFiles(resultsDirectory, "*.junit.xml", SearchOption.AllDirectories);
+        if (reports.Length == 0)
+        {
+            throw new InvalidDataException($"The test run wrote no JUnit report (*.junit.xml) under '{resultsDirectory}', so its skipped tests are unknown.");
+        }
+
+        var uncovered = reports.SelectMany(report => XDocument.Load(report).Descendants("testcase"))
+            .Where(test => test.Element("skipped") is not null && !windowsTestClasses.Contains((string?)test.Attribute("classname") ?? string.Empty))
+            .Select(test => $"{(string?)test.Attribute("name")} ({test.Element("skipped")!.Value.Trim()})")
+            .ToArray();
+        if (uncovered.Length > 0)
+        {
+            throw new InvalidDataException($"No CI job runs these skipped tests: {string.Join("; ", uncovered)}. Add a Windows-only test's class to the validate-windows job in .github/workflows/verify.yml, or provide what the test needs here.");
+        }
+    }
+
+    /// <summary>
     /// The build options of a suite that builds its test project itself. When the tooling host that runs it is current, the
     /// build leaves that host alone: it needs no rebuild, and Windows refuses to overwrite the files of a running program.
     /// </summary>
@@ -315,7 +337,12 @@ internal static class RepositoryValidation
                 diagnostics, cancellationToken).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(resultsDirectory))
             {
-                RequireOpenCoverReports(Path.GetFullPath(resultsDirectory, testDirectory));
+                var reports = Path.GetFullPath(resultsDirectory, testDirectory);
+                RequireOpenCoverReports(reports);
+                if (!OperatingSystem.IsWindows())
+                {
+                    RequireSkippedTestsOnWindows(reports, SuiteMatrix.WindowsTestClasses(Path.Combine(root, ".github", "workflows", "verify.yml"), project));
+                }
             }
         }
         finally

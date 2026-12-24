@@ -79,12 +79,33 @@ jobs:
           "$HOME/.dotnet/tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           docfx --version
 
+      - name: Build the DocFX tests
+        if: matrix.name == 'docfx'
+        run: dotnet build test/Agentic.Tooling.Docfx.Tests --configuration Release
+
+      # apt's own timeout and retries only see a silent mirror, not one that trickles, and always start at the preferred mirror.
+      # Each attempt therefore has a deadline, and a failed one moves on to the runner image's next mirror, if any. apt resumes partial
+      # downloads, and stopping it here is safe because nothing is installed yet: the next step does that from apt's cache.
+      - name: Download Playwright system dependencies
+        if: matrix.name == 'docfx'
+        shell: bash
+        run: |
+          apt_config="$RUNNER_TEMP/apt-download-only.conf"
+          echo 'APT::Get::Download-Only "true";' > "$apt_config"
+          for attempt in 1 2 3; do
+            if sudo env APT_CONFIG="$apt_config" timeout --kill-after=10 90 pwsh test/Agentic.Tooling.Docfx.Tests/bin/Release/net10.0/playwright.ps1 install-deps chromium; then
+              exit 0
+            fi
+            echo "::warning::Download attempt $attempt of 3 failed or exceeded 90 seconds."
+            sudo sed -i '/priority:1$/{$!d}' /etc/apt/apt-mirrors.txt || true
+          done
+          echo '::error::The Playwright system dependencies could not be downloaded.'
+          exit 1
+
       - name: Install Playwright Chromium with system dependencies
         if: matrix.name == 'docfx'
         shell: pwsh
         run: |
-          dotnet build test/Agentic.Tooling.Docfx.Tests --configuration Release
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pwsh test/Agentic.Tooling.Docfx.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
           exit $LASTEXITCODE
 
@@ -132,7 +153,8 @@ jobs:
             ${{ runner.temp }}/TestResults/**/*.trx
             ${{ runner.temp }}/TestResults/**/*.junit.xml
 
-  # Windows process ownership, host environment integrity, dnx package and contributor package regression tests.
+  # Windows process ownership, host environment integrity, cache ACL, dnx package and contributor package regression tests.
+  # The Linux suites fail when they skip a test whose class is not selected here.
   validate-windows:
     name: Validate (windows-process-ownership)
     needs: init
@@ -159,6 +181,9 @@ jobs:
         --filter-class Agentic.Tooling.Tests.ResourceGovernanceTest
         --filter-class Agentic.Tooling.Tests.HostEnvironmentIntegrityTest
         --filter-class Agentic.Tooling.Tests.AgenticCliPackageTest
+        --filter-class Agentic.Tooling.Tests.Skills.CsrunEngineCacheTest
+        --filter-class Agentic.Tooling.Tests.PrivateCacheDirectoryTest
+        --filter-class Agentic.Tooling.Tests.GitProcessTest
 
   validate-arm64:
     name: Validate (linux-arm64)
