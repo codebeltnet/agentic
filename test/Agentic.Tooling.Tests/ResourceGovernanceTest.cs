@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Globalization;
-using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Agentic.Evals;
@@ -186,7 +185,8 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
 
     /// <summary>
     /// The entry point governs the process whatever the arguments name, even a command that does not exist (yet), and the
-    /// output stays exactly the command's own. The output goes to a pipe that nobody reads at first, which holds the process.
+    /// output stays exactly the command's own. The commands end within milliseconds, so a startup hook of the .NET runtime
+    /// holds the published program at its end until this test has inspected it.
     /// </summary>
     [Theory]
     [InlineData("--version")]
@@ -197,19 +197,18 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
     {
         SkipUnlessThisHostGrantsAndReportsTheExemption();
         using var temp = new TempDirectory();
-        var expected = await SkillScript.RunAsync(Agentic, [command], temp.Path, null, TestContext.Current.CancellationToken);
-        var pipe = "agentic-governance-" + Guid.NewGuid().ToString("N");
-        await using var output = new NamedPipeServerStream(pipe, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
-
+        var hold = Directory.CreateDirectory(temp.File("hold")).FullName;
         using var shell = await StartOutsideThisTreeAsync(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
-            $"/d /s /c \"\"{Agentic}\" {command} > \\\\.\\pipe\\{pipe} 2>&1\"", temp.Path, temp.Path);
-        await output.WaitForConnectionAsync(TestContext.Current.CancellationToken);
-        using var cli = await ChildAsync(shell, "agentic");
-        await UntilAsync(() => BackgroundThrottling.IsOptedOut(cli), $"'agentic {command}' is exempt");
+            $"/d /s /c \"\"{Agentic}\" {command} > \"{temp.File("output.txt")}\" 2>&1\"", temp.Path, hold, holdAtEnd: true);
+        using (var cli = await HeldProcessAsync(hold, "agentic"))
+        {
+            Assert.True(BackgroundThrottling.IsOptedOut(cli), $"'agentic {command}' is exempt");
+            Assert.False(BackgroundThrottling.IsOptedOut(shell), "the exemption is its own, not that of its parent");
+            await ReleaseAsync(hold, shell);
+        }
 
-        using var reader = new StreamReader(output);
-        var actual = await reader.ReadToEndAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(Lines(expected.Stdout + "\n" + expected.Stderr), Lines(actual));
+        var expected = await SkillScript.RunAsync(Agentic, [command], temp.Path, null, TestContext.Current.CancellationToken);
+        Assert.Equal(Lines(expected.Stdout + "\n" + expected.Stderr), Lines(await File.ReadAllTextAsync(temp.File("output.txt"), TestContext.Current.CancellationToken)));
     }
 
     /// <summary>
@@ -414,7 +413,7 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
         await tools.InitializeAsync();
         if (isPublishedAssembly)
         {
-            File.Copy(AgenticCli.Assembly, tools.Cli, overwrite: true);
+            File.Copy(AgenticCli.BuildOutput, tools.Cli, overwrite: true);
         }
 
         using var temp = new TempDirectory();
@@ -460,10 +459,11 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
     /// Starts a program that is no descendant of this test host, whose own exemption would otherwise cover it: Windows
     /// Management Instrumentation creates processes outside the job of the caller.
     /// </summary>
-    private static async Task<Process> StartOutsideThisTreeAsync(string executable, string arguments, string workingDirectory, string hold, string? firstOnPath = null, bool suspended = false)
+    private static async Task<Process> StartOutsideThisTreeAsync(string executable, string arguments, string workingDirectory, string hold, string? firstOnPath = null, bool suspended = false, bool holdAtEnd = false)
     {
         const string script = """
             $variables = Get-ChildItem Env: | ForEach-Object { "$($_.Name)=$($_.Value)" }
+            if ($env:START_HOOK) { $variables += "DOTNET_STARTUP_HOOKS=$env:START_HOOK" }
             $startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0; EnvironmentVariables = [string[]]$variables }
             if ($env:START_SUSPENDED) { $startup.CreateFlags = [uint32]4 }
             $created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:START_COMMAND; CurrentDirectory = $env:START_DIRECTORY; ProcessStartupInformation = $startup }
@@ -475,6 +475,8 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
             ["START_COMMAND"] = $"\"{executable}\" {arguments}",
             ["START_DIRECTORY"] = workingDirectory,
             ["START_SUSPENDED"] = suspended ? "1" : string.Empty,
+            // Not under its real name, which would hold the PowerShell process below.
+            ["START_HOOK"] = holdAtEnd ? Path.ChangeExtension(FakeProcess.Executable, ".dll") : string.Empty,
             ["FAKE_PROCESS_HOLD"] = hold,
         };
         if (firstOnPath is not null)
@@ -498,16 +500,6 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
 
         File.Copy(FakeProcess.Executable, Path.Combine(directory, program + ".exe"));
         return directory;
-    }
-
-    /// <summary>The one child of a process with this name, once it runs.</summary>
-    private static async Task<Process> ChildAsync(Process parent, string name)
-    {
-        var found = await SkillScript.RunAsync("pwsh", ["-NoProfile", "-NonInteractive", "-Command",
-            $"while (-not ($child = Get-CimInstance Win32_Process -Filter \"ParentProcessId = {parent.Id} AND Name = '{name}.exe'\")) {{ Start-Sleep -Milliseconds 50 }}; $child.ProcessId"],
-            AppContext.BaseDirectory, null, TestContext.Current.CancellationToken);
-        Assert.True(found.ExitCode == 0, found.Stderr);
-        return Process.GetProcessById(int.Parse(found.Stdout, CultureInfo.InvariantCulture));
     }
 
     private static async Task<Process> HeldProcessAsync(string hold, string name)
