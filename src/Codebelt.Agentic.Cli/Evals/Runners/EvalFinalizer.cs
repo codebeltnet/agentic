@@ -31,7 +31,7 @@ internal static class EvalFinalizer
         if (!File.Exists(manifestPath)) throw new InvalidOperationException("Finalization failed: manifest.json is missing.");
         var manifest = EvalPaths.ReadJsonNode(manifestPath).AsObject();
         PackageIntegrity.AssertRunnerToolsIntegrity(iteration, manifest);
-        var identity = await PackageIntegrity.AssertRunnerIdentityAsync(iteration, manifest, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var identity = await PackageIntegrity.AssertRunnerIdentityAsync(iteration, manifest, readsEvidence: true, cancellationToken: cancellationToken).ConfigureAwait(false);
         var declared = PackageIntegrity.JsonText(manifest["grading"]);
         if (string.IsNullOrWhiteSpace(declared) || !string.Equals(declared, gradingPath, StringComparison.Ordinal))
         {

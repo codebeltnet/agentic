@@ -42,6 +42,9 @@ internal static partial class EvalProfilePolicy
     private static readonly HashSet<string> Contrasts = new(StringComparer.Ordinal)
         { "instead", "rather", "over", "than", "from", "but", "because", "since", "as", "like", "until", "while", "when", "after", "before" };
 
+    // The levels the runners accept. A request that names one instructs it, even when it equals no default.
+    private static readonly HashSet<string> Efforts = new(StringComparer.Ordinal) { "minimal", "low", "medium", "high", "xhigh", "max" };
+
     /// <summary>The Codebelt Reference, read from <c>claude/reference.json</c>, the single source of truth.</summary>
     public static EvalProfile Reference
     {
@@ -78,7 +81,7 @@ internal static partial class EvalProfilePolicy
 
         var words = InstructedWords(humanRequest, profile);
         var fallback = DefaultFor(profile.Runner);
-        var modelNamed = ModelNames(profile, fallback).Any(names => names.All(words.Contains));
+        var modelNamed = ModelNames(profile, fallback).Any(names => names.All(words.Contains) && names.All(name => NamesVersion(words, name, profile.Model)));
         var missing = new List<string>();
         if (profile.Model != fallback?.Model)
         {
@@ -89,7 +92,8 @@ internal static partial class EvalProfilePolicy
             missing.Add($"runner '{profile.Runner}'");
         }
 
-        if (profile.ReasoningEffort != fallback?.ReasoningEffort && (profile.ReasoningEffort is not { } effort || !Words(effort).All(words.Contains)))
+        var effortNamed = profile.ReasoningEffort is { } effort && Words(effort).All(words.Contains);
+        if (!effortNamed && (profile.ReasoningEffort != fallback?.ReasoningEffort || InstructsEffort(humanRequest, words, profile, fallback)))
         {
             missing.Add($"reasoning effort '{profile.ReasoningEffort ?? "none"}'");
         }
@@ -100,22 +104,27 @@ internal static partial class EvalProfilePolicy
         }
     }
 
-    /// <summary>Refuses a package whose execution profile is not the one it was prepared with and authorized for.</summary>
-    public static void AssertPackage(JsonObject? manifest, ResolvedExecutionProfile resolved)
+    /// <summary>
+    /// Refuses a package whose execution profile is not the one it was prepared with and, unless the caller only
+    /// <paramref name="readsEvidence"/> of finished sessions, authorized for.
+    /// </summary>
+    public static void AssertPackage(JsonObject? manifest, ResolvedExecutionProfile resolved, bool readsEvidence = false)
     {
-        if (NativeEvalRunners.Find(resolved.Runner) is { Selectable: false }) return; // Conformance runners reach no model.
+        if (NativeEvalRunners.Find(resolved.Runner) is { StartsModel: false }) return;
         var profile = new EvalProfile(resolved.Runner, resolved.Model, resolved.ReasoningEffort);
         var selection = manifest?["execution_selection"] as JsonObject;
         if (selection is not null)
         {
-            var prepared = new EvalProfile(PackageIntegrity.JsonText(selection["runner"]), PackageIntegrity.JsonText(selection["model"]), Optional(selection["reasoning_effort"]));
+            // A package prepared before the manifest recorded the effort has none to compare.
+            var preparedEffort = selection.ContainsKey("reasoning_effort") ? Optional(selection["reasoning_effort"]) : profile.ReasoningEffort;
+            var prepared = new EvalProfile(PackageIntegrity.JsonText(selection["runner"]), PackageIntegrity.JsonText(selection["model"]), preparedEffort);
             if (profile != prepared)
             {
                 throw new InvalidOperationException($"execution-profile.json selects '{profile}', but the package was prepared for '{prepared}'. {StopGuidance}");
             }
         }
 
-        AssertAuthorized(profile, Optional(selection?["human_request"]));
+        if (!readsEvidence) AssertAuthorized(profile, Optional(selection?["human_request"]));
     }
 
     /// <summary>Applies <see cref="AssertPackage"/> to a profile file and the package manifest beside it, if there is one.</summary>
@@ -124,6 +133,18 @@ internal static partial class EvalProfilePolicy
         var profile = RunnerContracts.ResolveExecutionProfile(profilePath);
         var manifest = Path.Combine(Path.GetDirectoryName(profile.Path)!, "manifest.json");
         AssertPackage(File.Exists(manifest) ? EvalPaths.ReadJsonNode(manifest).AsObject() : null, profile);
+    }
+
+    /// <summary>
+    /// Whether the request sets an effort for the profile. A comparison can set one for each profile, so there only the part
+    /// that names this profile counts: "Compare Codex at low effort and Sonnet" sets none for Sonnet.
+    /// </summary>
+    private static bool InstructsEffort(string request, string[] words, EvalProfile profile, EvalProfile? fallback)
+    {
+        if (words[0] != "compare") return words.Any(Efforts.Contains);
+        var parts = request.Replace(" and ", ",", StringComparison.OrdinalIgnoreCase).Split(',').Select(part => Words(part).ToArray());
+        var own = parts.Where(part => part.Contains(profile.Runner) || ModelNames(profile, fallback).Any(names => names.All(part.Contains))).ToArray();
+        return (own.Length > 0 ? own.SelectMany(part => part) : words).Any(Efforts.Contains);
     }
 
     /// <summary>
@@ -141,10 +162,39 @@ internal static partial class EvalProfilePolicy
     }
 
     /// <summary>
-    /// The words that a request instructs. This is a closed list of accepted forms, not language understanding: whatever
+    /// Whether a version that the request puts next to <paramref name="name"/> is the version of <paramref name="model"/>:
+    /// "Sonnet" and "Sonnet 5" name every Sonnet 5 model, "Sonnet 5.5" does not name 5.6. One number in front of the name
+    /// can be a count, as in "3 Sonnet runs", so it says nothing about a model whose version follows its name.
+    /// </summary>
+    private static bool NamesVersion(string[] words, string name, string model)
+    {
+        var modelWords = Words(model).ToArray();
+        var at = Array.IndexOf(modelWords, name);
+        var (before, after) = Versions(modelWords, at);
+        var version = after.Length > 0 ? after : before;
+        return Enumerable.Range(0, words.Length).Where(index => words[index] == name).Any(index =>
+        {
+            var (leading, following) = Versions(words, index);
+            if (leading.Length == 1 && before.Length == 0) leading = [];
+            var requested = following.Length > 0 ? following : leading;
+            return requested.SequenceEqual(version.Take(requested.Length));
+        });
+    }
+
+    /// <summary>The numbers directly before and after a word, also behind "version" or "model".</summary>
+    private static (string[] Before, string[] After) Versions(string[] words, int index)
+    {
+        var after = words.Skip(index + 1).SkipWhile(word => word is "version" or "model").TakeWhile(IsNumber).ToArray();
+        return ([.. words.Take(index).Reverse().TakeWhile(IsNumber).Reverse()], after);
+
+        static bool IsNumber(string word) => word.All(char.IsDigit);
+    }
+
+    /// <summary>
+    /// The words that a request instructs, in order. This is a closed list of accepted forms, not language understanding: whatever
     /// it does not recognize is refused, and no refusal repeats the text, which might hold something private.
     /// </summary>
-    private static HashSet<string> InstructedWords(string request, EvalProfile profile)
+    private static string[] InstructedWords(string request, EvalProfile profile)
     {
         var text = request.Trim();
         var words = Words(text).ToArray();
@@ -161,7 +211,7 @@ internal static partial class EvalProfilePolicy
             throw new InvalidOperationException($"The recorded human request seems to hold a credential, which must never be recorded. {RequestForm} {StopGuidance}");
         }
 
-        return words.TakeWhile(word => !Contrasts.Contains(word)).ToHashSet(StringComparer.Ordinal);
+        return [.. words.TakeWhile(word => !Contrasts.Contains(word))];
     }
 
     private static bool LooksSecret(string part, string model) =>

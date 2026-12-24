@@ -6,8 +6,27 @@ namespace Agentic.Evals;
 /// <summary>Grades frozen evidence in fresh runner sessions. A grader sees one arm and never a runner of its own choosing.</summary>
 internal static class EvalGrader
 {
-    /// <summary>Grades every frozen arm in a fresh session of the package's own profile, never the caller's model.</summary>
-    internal static async Task<JsonObject> GradeAsync(string iteration, JsonObject manifest, Action? beforeArm, CancellationToken token)
+    /// <summary>
+    /// Records the definitions that every arm is graded against. The returned check throws once one of them changed, so
+    /// both arms share one grading key and each decision belongs to the assertion the grader saw.
+    /// </summary>
+    internal static Action CaptureDefinitions(string iteration, JsonObject manifest)
+    {
+        var definitions = EvalManifestPaths.GetRunRecords(iteration, manifest).Select(record => record.MetadataPath)
+            .Append(Path.Combine(iteration, "execution-profile.json"))
+            .Append(Path.Combine(iteration, "manifest.json")).Distinct().ToDictionary(path => path, EvalPaths.FileSha256Hex);
+        return () =>
+        {
+            if (definitions.Any(entry => EvalPaths.FileSha256Hex(entry.Key) != entry.Value))
+                throw new InvalidOperationException("Evaluation definitions changed during execution.");
+        };
+    }
+
+    /// <summary>
+    /// Grades every frozen arm in a fresh session of the package's own profile, never the caller's model.
+    /// <paramref name="verifyDefinitions"/> comes from <see cref="CaptureDefinitions"/>.
+    /// </summary>
+    internal static async Task<JsonObject> GradeAsync(string iteration, JsonObject manifest, Action verifyDefinitions, CancellationToken token)
     {
         ExecutionFreeze.Verify(iteration, requireOrchestrationState: true);
         var records = EvalManifestPaths.GetRunRecords(iteration, manifest);
@@ -15,7 +34,7 @@ internal static class EvalGrader
         var grading = EvalGrading.Skeleton();
         var decisionsByArm = await RunnerOwnedFanout.RunOrderedAsync(records.Count, profile.Concurrency, async (arm, stopToken) =>
         {
-            beforeArm?.Invoke();
+            verifyDefinitions();
             return await GradeArmAsync(iteration, records[arm], profile, stopToken);
         }, token);
         for (var arm = 0; arm < records.Count; arm++)
@@ -36,6 +55,7 @@ internal static class EvalGrader
             }
         }
 
+        verifyDefinitions();
         return grading;
     }
 

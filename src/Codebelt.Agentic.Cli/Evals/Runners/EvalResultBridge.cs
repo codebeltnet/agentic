@@ -29,7 +29,7 @@ internal static partial class EvalResultBridge
         var iteration = RequireIteration(iterationDirectory);
         var manifest = ReadManifest(iteration);
         PackageIntegrity.AssertRunnerToolsIntegrity(iteration, manifest);
-        var identity = await PackageIntegrity.AssertRunnerIdentityAsync(iteration, manifest, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var identity = await PackageIntegrity.AssertRunnerIdentityAsync(iteration, manifest, readsEvidence: true, cancellationToken: cancellationToken).ConfigureAwait(false);
         var records = EvalManifestPaths.GetRunRecords(iteration, manifest);
 
         // Validate the complete immutable Phase 1 ledger before any one-arm bridge can write a canonical result. This is
@@ -121,7 +121,7 @@ internal static partial class EvalResultBridge
         ResolvedExecutionProfile? profile = null;
         if (requireNativeDelegation)
         {
-            var identity = await PackageIntegrity.AssertRunnerIdentityAsync(iteration, ReadManifest(iteration), cancellationToken: cancellationToken).ConfigureAwait(false);
+            var identity = await PackageIntegrity.AssertRunnerIdentityAsync(iteration, ReadManifest(iteration), readsEvidence: true, cancellationToken: cancellationToken).ConfigureAwait(false);
             descriptor = identity.Descriptor;
             profile = identity.Profile;
         }

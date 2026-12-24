@@ -25,6 +25,9 @@ internal abstract class NativeEvalRunner
     /// <summary>Whether preparation offers the runner as a harness selection; conformance fixtures are not offered.</summary>
     public virtual bool Selectable => true;
 
+    /// <summary>Whether the runner starts a model session; the deterministic conformance runners never do.</summary>
+    public virtual bool StartsModel => true;
+
     public abstract Task<JsonObject> DescribeAsync(CancellationToken cancellationToken);
 
     public abstract Task<JsonObject> PreflightAsync(RunnerInvocation invocation, CancellationToken cancellationToken);
@@ -108,6 +111,8 @@ internal static class DotnetHost
 internal sealed class FakeEvalRunner : NativeEvalRunner
 {
     public override string Name => "fake";
+
+    public override bool StartsModel => false;
 
     public override Task<JsonObject> DescribeAsync(CancellationToken cancellationToken) => Task.FromResult(FakeRunner.Describe());
 

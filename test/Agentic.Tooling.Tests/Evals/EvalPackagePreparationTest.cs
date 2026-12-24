@@ -150,7 +150,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
             "codebelt-reference" => (options with { CodebeltReference = true }, ("claude", referenceModel, referenceEffort, 16, "Concurrency: 16 (default)")),
             "explicit-claude" => (options with { Runner = "claude", Model = "claude-sonnet-5-5", ReasoningEffort = "low" }, ("claude", "claude-sonnet-5-5", "low", 16, (string?)null)),
             "claude-alias" => (options with { Runner = "claude", Model = "opus" }, Refused("not a full Claude model id")),
-            "codex-default" => (options with { Runner = "codex" }, ("codex", "gpt-6-luna", "high", 16, null)),
+            "codex-default" => (options with { Runner = "codex", HumanRequest = "Use Codex" }, ("codex", "gpt-6-luna", "high", 16, null)),
             "explicit-codex" => (options with { Runner = "codex", Model = "gpt-6-luna", ReasoningEffort = "xhigh" }, ("codex", "gpt-6-luna", "xhigh", 16, null)),
             "missing-codex-model" => (options with { Runner = "codex", Model = "gpt-6-luna", ModelCatalogPath = paid }, Refused("model 'gpt-6-luna' could not be verified")),
             "opencode-default" => (options with { Runner = "opencode", Model = "provider-paid/Paid.Model" }, ("opencode", "provider-paid/Paid.Model", (string?)null, 2, "Concurrency: 2 (OpenCode safe default)")),
@@ -191,7 +191,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
 
         if (selection is "codebelt-reference" or "implicit-reference" or "codex-default" or "explicit-codex" or "opencode-default")
         {
-            var identity = await PackageIntegrity.AssertRunnerIdentityAsync(iteration, manifest, runner, ct);
+            var identity = await PackageIntegrity.AssertRunnerIdentityAsync(iteration, manifest, runner, cancellationToken: ct);
             Assert.Equal(runner, identity.Runner);
             Assert.Equal(runner, identity.ManifestRunner);
             Assert.Equal(runner, Text(identity.Resolution["runner"]));
@@ -234,7 +234,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         EvalPaths.WriteJsonFile(profilePath, profile);
 
         var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            PackageIntegrity.AssertRunnerIdentityAsync(iteration, EvalPaths.ReadJsonNode(Path.Combine(iteration, "manifest.json")).AsObject(), "claude", ct));
+            PackageIntegrity.AssertRunnerIdentityAsync(iteration, EvalPaths.ReadJsonNode(Path.Combine(iteration, "manifest.json")).AsObject(), "claude", cancellationToken: ct));
 
         Assert.Matches("execution-profile\\.json runner .+ does not match manifest\\.execution_selection\\.runner", failure.Message);
     }

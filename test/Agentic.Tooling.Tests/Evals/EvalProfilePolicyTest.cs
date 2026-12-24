@@ -46,6 +46,12 @@ public sealed class EvalProfilePolicyTest(ITestOutputHelper output) : Test(outpu
     [InlineData("codex", null, null, "evaluate it with Codex")]
     [InlineData("codex", "gpt-6-other", "low", "run gpt-6-other on low")]
     [InlineData("opencode", "provider/alternative", null, "use OpenCode with provider/alternative")]
+    [InlineData("claude", "claude-alternative-5-6", null, "Use Alternative 5")]
+    [InlineData("claude", "claude-alternative-5-6", null, "Run 3 Alternative evaluations")]
+    [InlineData("claude", "claude-alternative-5-6", null, "Compare Alternative 5.5 and Alternative 5.6")]
+    [InlineData("claude", "claude-3-7-alternative", null, "Use Alternative 3.7")]
+    [InlineData("codex", null, null, "Use Codex at high effort")]
+    [InlineData("codex", null, null, "Compare Codex and Sonnet at low effort")]
     public void AssertAuthorized_ShouldAcceptAnAlternativeThatTheRequestNames(string runner, string? model, string? effort, string request)
     {
         var defaults = EvalProfilePolicy.DefaultFor(runner);
@@ -56,6 +62,13 @@ public sealed class EvalProfilePolicyTest(ITestOutputHelper output) : Test(outpu
     [InlineData("codex", "gpt-6-other", null, "evaluate it with Codex")]
     [InlineData("opencode", "opencode/alternative", null, "evaluate it with OpenCode")]
     [InlineData("claude", "claude-alternative-5-5", "max", "use Alternative")]
+    [InlineData("claude", "claude-alternative-5-6", null, "Use Alternative 5.5")]
+    [InlineData("claude", "claude-alternative-5-6", null, "Use Alternative version 5.5")]
+    [InlineData("claude", "claude-alternative-5-6", null, "Use 5.5 Alternative")]
+    [InlineData("claude", "claude-alternative-5-6", null, "Use claude-alternative-5-5")]
+    [InlineData("codex", "gpt-6-other", null, "Use gpt-5-other")]
+    [InlineData("codex", "gpt-6-luna", "high", "Use Codex at low effort")]
+    [InlineData("codex", "gpt-6-luna", "high", "Compare Codex at low effort and Sonnet")]
     public void AssertAuthorized_ShouldRefuseAChoiceBeyondTheRequest(string runner, string model, string? effort, string request) =>
         Assert.Throws<InvalidOperationException>(() =>
             EvalProfilePolicy.AssertAuthorized(new EvalProfile(runner, model, effort ?? EvalProfilePolicy.DefaultFor(runner)?.ReasoningEffort), request));
@@ -119,6 +132,9 @@ public sealed class EvalProfilePolicyTest(ITestOutputHelper output) : Test(outpu
         });
     }
 
+    private static ResolvedExecutionProfile Resolved(string runner, string model, string? effort) =>
+        new("execution-profile.json", [], string.Empty, runner, model, effort, string.Empty, string.Empty, 60, 1);
+
     private static IEnumerable<(EvalProfile Profile, string Alternative, string Fallback)> Named()
     {
         // "Sonnet" and "Haiku" stand for how people talk; the identifiers come from the reference catalog.
@@ -126,6 +142,38 @@ public sealed class EvalProfilePolicyTest(ITestOutputHelper output) : Test(outpu
         var model = models.Select(entry => entry!["id"]!.GetValue<string>()).First(id => id.Contains("sonnet", StringComparison.Ordinal));
         yield return (Reference with { Model = model }, "Sonnet", "Haiku");
         yield return (Reference with { Model = model }, model, Reference.Model);
+    }
+
+    [Fact]
+    public void AssertPackage_ShouldReadFinishedEvidenceOfAnOlderPackageButStartNoSessionForIt()
+    {
+        // Packages from before this policy record neither the effort nor a request, and the reference moves on.
+        var profile = Resolved("claude", "claude-former-reference-4", "medium");
+        var manifest = new JsonObject { ["execution_selection"] = new JsonObject { ["runner"] = "claude", ["model"] = profile.Model } };
+
+        EvalProfilePolicy.AssertPackage(manifest, profile, readsEvidence: true);
+
+        Assert.Throws<InvalidOperationException>(() => EvalProfilePolicy.AssertPackage(manifest, profile));
+        Assert.Throws<InvalidOperationException>(() => EvalProfilePolicy.AssertPackage(manifest, Resolved("claude", "claude-other-4", "medium"), readsEvidence: true));
+    }
+
+    [Theory]
+    [InlineData("fake")]
+    [InlineData("fixture")]
+    public void AssertPackage_ShouldLetAConformanceRunnerWorkWithoutAPackage(string runner) =>
+        EvalProfilePolicy.AssertPackage(null, Resolved(runner, "fixture-model", null));
+
+    [Fact]
+    public void SaveNewGrading_ShouldKeepDecisionsSavedWhileTheRunGraded()
+    {
+        using var temp = new TempDirectory();
+        var path = temp.File("grading.json");
+        EvalRunnerCli.SaveNewGrading(path, new JsonObject { ["by"] = "first" });
+
+        Assert.Throws<InvalidOperationException>(() => EvalRunnerCli.SaveNewGrading(path, new JsonObject { ["by"] = "second" }));
+
+        Assert.Equal("first", EvalPaths.ReadJsonNode(path)["by"]!.GetValue<string>());
+        Assert.Equal([path], Directory.GetFiles(temp.Path));
     }
 
     [Fact]
@@ -215,6 +263,23 @@ public sealed class EvalProfileEnforcementTest(ITestOutputHelper output) : Test(
         manifest["execution_selection"]!["human_request"] = "reworded " + AlternativeRequest;
         EvalPaths.WriteJsonFile(scope.Manifest, manifest);
         Assert.Equal(identity, Agentic.Tooling.Evals.AutomatedEvaluation.InputIdentity(scope.Iteration));
+    }
+
+    [Fact]
+    public async Task CaptureDefinitions_ShouldRefuseAGradingKeyChangedBetweenArms()
+    {
+        using var scope = new Scope();
+        await scope.PrepareAsync();
+        var manifest = EvalPaths.ReadJsonNode(scope.Manifest).AsObject();
+        var metadataPath = EvalManifestPaths.GetRunRecords(scope.Iteration, manifest)[0].MetadataPath;
+        var verify = EvalGrader.CaptureDefinitions(scope.Iteration, manifest);
+        verify();
+
+        var metadata = EvalPaths.ReadJsonNode(metadataPath).AsObject();
+        metadata["expected_output"] = "Something else";
+        EvalPaths.WriteJsonFile(metadataPath, metadata);
+
+        Assert.Throws<InvalidOperationException>(verify);
     }
 
     [Fact]

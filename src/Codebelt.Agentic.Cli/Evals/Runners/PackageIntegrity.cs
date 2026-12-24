@@ -60,6 +60,7 @@ internal static class PackageIntegrity
         string iterationDirectory,
         JsonObject manifest,
         string? expectedRunner = null,
+        bool readsEvidence = false,
         CancellationToken cancellationToken = default)
     {
         var manifestRunner = JsonText((manifest["execution_selection"] as JsonObject)?["runner"]);
@@ -91,7 +92,7 @@ internal static class PackageIntegrity
             throw new InvalidOperationException($"execution-profile.json runner '{profile.Runner}' does not match the requested runner '{expectedRunner}'.");
         }
 
-        EvalProfilePolicy.AssertPackage(manifest, profile);
+        EvalProfilePolicy.AssertPackage(manifest, profile, readsEvidence);
         var runnerTools = ResolveRunnerToolsDirectory(iterationDirectory, manifest);
         var resolution = RunnerResolver.Resolve(profile.Runner, runnerTools);
         var runnerPath = EvalPaths.ResolveContainedPath(runnerTools, JsonText(resolution["path"]), "resolved runner path", "File");

@@ -97,10 +97,29 @@ internal static class EvalRunnerCli
             PackageIntegrity.AssertRunnerToolsIntegrity(iteration, manifest);
             var identity = await PackageIntegrity.AssertRunnerIdentityAsync(iteration, manifest, cancellationToken: token).ConfigureAwait(false);
             await EvalResultBridge.BridgeManifestAsync(iteration, new ManifestBridgeOptions(RequireComplete: true, RequireParallelDispatch: true), token).ConfigureAwait(false);
-            var grading = await EvalGrader.GradeAsync(iteration, manifest, beforeArm: null, token).ConfigureAwait(false);
-            EvalPaths.WriteJsonFile(path, grading);
+            var grading = await EvalGrader.GradeAsync(iteration, manifest, EvalGrader.CaptureDefinitions(iteration, manifest), token).ConfigureAwait(false);
+            SaveNewGrading(path, grading);
             return new JsonObject { ["schema"] = "codebeltnet/agentic/eval-grade-summary/1", ["status"] = "graded", ["grading"] = path, ["runner"] = identity.Runner, ["model"] = identity.Profile.Model };
         });
+    }
+
+    /// <summary>Publishes complete decisions, and never over ones that another run or a human saved while this run graded.</summary>
+    internal static void SaveNewGrading(string path, JsonObject grading)
+    {
+        var draft = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            EvalPaths.WriteJsonFile(draft, grading);
+            File.Move(draft, path, overwrite: false);
+        }
+        catch (IOException exception) when (File.Exists(path))
+        {
+            throw new InvalidOperationException($"'{path}' was saved while this run graded; it is kept and the decisions of this run are discarded.", exception);
+        }
+        finally
+        {
+            File.Delete(draft);
+        }
     }
 
     private static async Task<int> GradingAsync(string[] args)

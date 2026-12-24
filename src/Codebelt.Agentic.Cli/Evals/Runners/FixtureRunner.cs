@@ -24,6 +24,8 @@ internal sealed class FixtureRunner : NativeEvalRunner
 
     public override bool Selectable => false;
 
+    public override bool StartsModel => false;
+
     public static JsonObject CreateDescriptor()
     {
         var descriptor = new JsonObject

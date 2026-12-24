@@ -10,11 +10,9 @@ internal static class AutomatedEvaluation
     internal static async Task<int> RunAsync(string iteration, CancellationToken token)
     {
         var manifest = EvalResultBridge.ReadManifest(iteration);
-        var records = EvalManifestPaths.GetRunRecords(iteration, manifest);
         _ = EvalReport.ResolvePython();
         var identity = InputIdentity(iteration);
-        var keys = records.Select(record => record.MetadataPath).Append(Path.Combine(iteration, "execution-profile.json"))
-            .Append(Path.Combine(iteration, "manifest.json")).Distinct().ToDictionary(path => path, EvalPaths.FileSha256Hex);
+        var verifyDefinitions = EvalGrader.CaptureDefinitions(iteration, manifest);
         var (summary, status) = await RunnerOwnedFanout.RunAsync(iteration, token);
         if (status != 0)
         {
@@ -31,11 +29,10 @@ internal static class AutomatedEvaluation
         var heartbeat = progress.HeartbeatUntilCancelledAsync(() => "grading and finalization", stop.Token);
         try
         {
-            var grading = await EvalGrader.GradeAsync(iteration, manifest, VerifyKeys, token);
-            VerifyKeys();
+            var grading = await EvalGrader.GradeAsync(iteration, manifest, verifyDefinitions, token);
             EvalPaths.WriteJsonFile(Path.Combine(iteration, "grading.json"), grading);
             var result = await EvalFinalizer.FinalizeAsync(iteration, log: Console.Error, cancellationToken: token);
-            VerifyKeys();
+            verifyDefinitions();
             result["input_sha256"] = identity;
             result["evidence_sha256"] = EvidenceIdentity(iteration);
             EvalPaths.WriteJsonFile(Path.Combine(iteration, "finalization.json"), result);
@@ -48,12 +45,6 @@ internal static class AutomatedEvaluation
             await stop.CancelAsync();
             await heartbeat;
             progress.EndIfUnfinished(token);
-        }
-
-        void VerifyKeys()
-        {
-            if (keys.Any(entry => EvalPaths.FileSha256Hex(entry.Key) != entry.Value))
-                throw new InvalidOperationException("Evaluation definitions changed during execution.");
         }
     }
 
