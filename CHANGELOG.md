@@ -4,31 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.17.2] - 2026-12-24
+
+This patch release adds `agentic version`, `update` and `doctor` with grouped help, and lets skills recover from a cached CLI that is older than they are. `git-worktree-merge` now removes integrated worktrees and their local branches by default, and `worktree-state cleanup-check` verifies integration in shallow repositories. Processor-bound operations are exempt from Windows background throttling, repository validation prepares its artifacts once and shares one resource budget, and CI reports OpenCover coverage from Linux, Windows and ARM64 through shared workflows. `YamlDotNet` is pinned to `18.1.2` for `GHSA-r5w3-c3gf-w53h`.
+
+Reserving evaluation model selection for the human is a breaking change: `skill-evaluations` and `prepare-evals` refuse any runner, model or reasoning effort other than the repository reference until the call adds `--human-request` with the human's own instruction.
 
 ### Added
 
-- Added `agentic version`, `agentic update [--check]` and `agentic doctor [--json] [--offline]`, which report the running version and its origin, compare it with the configured NuGet sources and diagnose SDK, version pin and source problems without changing anything,
+- Added `agentic version`, `agentic update [--check]` and `agentic doctor [--json] [--offline]`, which report the running version and its origin, compare it with the configured NuGet sources and diagnose SDK, version pin, tool manifest, package source mapping and source problems without changing anything,
 - Added `agentic help <command>`, a purpose line and examples to every command's help, and suggestions for mistyped commands and misplaced `dnx` options,
-- Added shared recovery guidance to every skill's `references/sdk-launcher.md` for a CLI that is older than the skill, with `AgenticCliRecoveryTest` reproducing a stale cached package on .NET 10 and .NET 11.
-
-### Changed
-
-- Changed `agentic`, `agentic help` and `agentic --help` to print grouped commands with descriptions, usage, `dnx` examples and version guidance to `stdout` instead of a `capabilities:` list to `stderr`; the exit code stays `0`, an unknown command still prints that list to `stderr` with exit code `2`, and each command's own help keeps its stream,
-- Changed `nuget-tp` to reject an argument that starts with `-` as unexpected instead of reading it as a directory that does not exist; the exit code stays `2`, and `nuget-tp -h` now prints help with exit code `0`,
-- Changed `worktree-state` to reject an unknown subcommand by name before it reports progress; the exit code stays `2`,
-- Changed `git-visual-squash-summary`, `git-visual-commits` and `git-nuget-tp` to recover an outdated CLI before reporting a blocker or falling back to a manual check.
-
-### Fixed
-
-- Fixed skills staying blocked by a cached `Codebelt.Agentic.Cli` that lacks a command they need, which versionless `dnx` on .NET 11 keeps running when NuGet does not answer within 100 ms.
-
-## [0.17.2] - 2026-12-23
-
-This patch release makes removal of integrated worktrees and their local branches the default in `git-worktree-merge` and adds evidence-based shallow-history verification to `worktree-state cleanup-check`, consolidates repository validation around single-pass preparation and parameterized xUnit v3 tests, expands CI OpenCover reporting across Linux, Windows, and ARM64 through shared `jobs-dotnet-test` and `jobs-codecov` workflows, tightens skill size-budget and progressive-disclosure guidance, exempts processor-bound CLI operations, repository tooling and test hosts from Windows background throttling, pins transitive `YamlDotNet` to `18.1.2` for `GHSA-r5w3-c3gf-w53h`, and fixes Windows console-host, DocFX heartbeat-timer, cancellation-handler, and scaffold stderr reporting issues.
-
-### Added
-
+- Added shared recovery guidance to every skill's `references/sdk-launcher.md` for a CLI that is older than the skill, with `AgenticCliRecoveryTest` reproducing a stale cached package on .NET 10 and .NET 11,
 - Added `Microsoft.Testing.Extensions.HangDump` `2.5.3` (referenced by `test/Agentic.Tooling.Tests/Agentic.Tooling.Tests.csproj` for `codebeltnet/jobs-dotnet-test`) and a central transitive pin for `YamlDotNet` `18.1.2` (`CentralPackageTransitivePinningEnabled` in `Directory.Packages.props`) to address `GHSA-r5w3-c3gf-w53h` from `Codebelt.Extensions.YamlDotNet` `11.0.1`,
 - Added root `global.json` (moved from `test/global.json`) selecting `Microsoft.Testing.Platform` for shared test workflows and root-level `dotnet run` commands, while `src/Codebelt.Agentic.Cli/Evals/EvalPreparationCommand.cs` writes an empty `global.json` in each eval iteration directory to isolate eval packages from the repository's SDK and runner settings,
 - Added single-pass validation preparation (`tooling/Agentic.Tooling/Validation/ValidationPreparation.cs`) for `validate-local` (`tooling/Agentic.Tooling/Validation/ValidateLocalCommand.cs`) to build production and test artifacts once per run, schedule heavy suites without overlap, and raise the local validation summary schema to version 3 (`TestThreadsPerSuite` replacing `ProcessorsPerSuite`),
@@ -41,19 +27,23 @@ This patch release makes removal of integrated worktrees and their local branche
 
 ### Changed
 
+- Changed `agentic`, `agentic help` and `agentic --help` to print grouped commands with descriptions, usage, `dnx` examples and version guidance to `stdout` instead of a `capabilities:` list to `stderr`; the exit code stays `0`, an unknown command still prints that list to `stderr` with exit code `2`, and each command's own help keeps its stream,
+- Changed `nuget-tp` to reject an argument that starts with `-` as unexpected instead of reading it as a directory that does not exist; the exit code stays `2`, and `nuget-tp -h` now prints help with exit code `0`,
+- Changed `worktree-state` to reject an unknown subcommand by name before it reports progress; the exit code stays `2`,
+- Changed `git-visual-squash-summary`, `git-visual-commits` and `git-nuget-tp` to recover an outdated CLI before reporting a blocker or falling back to a manual check,
 - Changed `git-worktree-merge` (`skills/git-worktree-merge/SKILL.md`, `references/cleanup.md`) to remove every selected source worktree and its local branch after validated integration without further confirmation, retaining sources that are changed, unmerged, active, locked or protected, and state in `AGENTS.md` that agent worktrees are disposable once integrated,
 - Changed `skill-evaluations` and `prepare-evals` to require `--human-request` with `--runner codex`, `--runner opencode` or a model or effort other than the reference, which existing scripts must add, and `skills/skill-evaluations/SKILL.md` and `AGENTS.md` to reserve evaluation model selection for the human,
+- Changed the Claude models offered for evaluations (`src/Codebelt.Agentic.Cli/Evals/Resources/eval-runners/claude/reference.json`) from Opus 5.5 and Sonnet 5.5 to Opus 5.6 and Sonnet 5.6,
 - Changed `CODING_STANDARDS.md` and `skills/agent-smith/references/skill-authoring.md` to require every distributed skill to be independently usable from its installed location,
 - Changed `worktree-state cleanup-check` (`src/Codebelt.Agentic.Cli/GitWorktreeMerge/WorktreeState.cs`) to leave ignored files and reflog-only history, such as commits superseded by an amend or rebase, out of cleanup eligibility, to stop reading the `AUTO_MERGE` and `REBASE_HEAD` files that completed rebases leave behind as unfinished operations, and to accept shallow repositories when a local `git merge-base --is-ancestor` check proves integration, while inconclusive ancestry still blocks,
 - Changed CI verification and release workflows (`.github/workflows/verify.yml`, `.github/workflows/release.yml`, `.github/workflows/sonarcloud.yml`, `.github/codecov.yml`) to run `validate-windows` and `validate-arm64` through `codebeltnet/jobs-dotnet-test/.github/workflows/default.yml@v3`, report Codecov coverage through `codebeltnet/jobs-codecov/.github/workflows/default.yml@v1` with GitHub OIDC (`upload-test-results: false`), ignore `tooling` in `.github/codecov.yml`, enable `coverage-mode: normalized` in `.github/workflows/sonarcloud.yml` with `net10.0` `TestResults` layout, separate `TestExecution-*` (`.trx` and `.junit.xml`) from `TestResults-*` artifacts, and consolidate CI matrix suites to `Templates`, `Docfx`, and `Tooling`,
 - Changed `tooling/Agentic.Tooling/Agentic.Tooling.csproj`, `test/Agentic.Tooling.Tests/Agentic.Tooling.Tests.csproj`, and `test/Agentic.Tooling.Docfx.Tests/Agentic.Tooling.Docfx.Tests.csproj` to reference `src/Codebelt.Agentic.Cli/Codebelt.Agentic.Cli.csproj` directly (with `InternalsVisibleTo` for `agentic-tooling`) instead of compiling linked source copies, and added `WriteToolingInputsManifest` / `CopyToolingInputsManifest` targets in `Agentic.Tooling.csproj` to track `agentic-tooling.inputs.sha256` in `FileWrites`,
 - Changed DocFX and eval runner process execution (`src/Codebelt.Agentic.Cli/DotnetDocfxDigest/ProcessExecution.cs`, `src/Codebelt.Agentic.Cli/Evals/Runners/FanoutProcess.cs`) to await process exit and output drain natively, added a 10 ms fast-path check on Windows (`src/Codebelt.Agentic.Cli/Execution/windows-owned-process.cs`), and split long serial DocFX and scaffold test classes to run in parallel,
 - Changed `agentic-tooling run-parallel` (`tooling/Agentic.Tooling/Execution/RunParallelCommand.cs`) to default to the shared worker budget instead of one worker per logical processor, and the `validate-windows` job (`.github/workflows/verify.yml`) to run `ResourceGovernanceTest`,
-- Changed deterministic validation (`tooling/Agentic.Tooling/Validation/RepositoryValidation.cs`, `SkillContractsValidation.cs`, `ScaffoldTemplatesValidation.cs`, `RepositoryPoliciesValidation.cs`, `.editorconfig`) to require non-empty OpenCover coverage reports from `docfx` and `tooling` runs, check skill reference links and `git-remote-protect` approval contracts, accept any `SKILL.md` wording that names `references/sdk-launcher.md`, and remove prose-coupled wording assertions,
+- Changed deterministic validation (`tooling/Agentic.Tooling/Validation/RepositoryValidation.cs`, `SkillContractsValidation.cs`, `ScaffoldTemplatesValidation.cs`, `RepositoryPoliciesValidation.cs`, `.editorconfig`) to require each `docfx` and `tooling` run to produce its own OpenCover report with executed sequence points in `agentic` and `agentic-tooling`, check skill reference links and `git-remote-protect` approval contracts, accept any `SKILL.md` wording that names `references/sdk-launcher.md`, and remove prose-coupled wording assertions,
 - Changed `skills/agent-smith/SKILL.md`, `skills/agent-smith/references/skill-authoring.md`, `skills/git-visual-commits/SKILL.md`, `skills/git-visual-commits/references/grouping-examples.md`, `skills/dotnet-benchmark/SKILL.md`, and `skills/dotnet-test/SKILL.md` to require measuring and reporting `SKILL.md` size and progressive disclosure before editing, keep `git-visual-commits` `SKILL.md` below 5,000 words with Suggestion Mode inline, link `references/codebelt-conventions.md` from `dotnet-benchmark`, and reference the xUnit test suite from `dotnet-test`,
 - Changed `AGENTS.md`, `CODING_STANDARDS.md`, `CONTRIBUTING.md`, and `README.md` to document proportionate validation gates, xUnit-first testing, balanced parallelism, normalized OpenCover and `TestExecution-*` artifact separation, and `-Prune` mirror behavior for `sync-skill-install.ps1`,
-- Changed `vite` in `skills/dotnet-segregated-assets/evals/files/frontend-build/package.json` from `^5.4.0` to `^8.4.5`,
-- Changed internal logic in `src/Codebelt.Agentic.Cli/AgentSmith/RepairRoslynArtifactsCommand.cs`, `DotnetDocfxDigest/DocfxAgentsCommand.cs`, `DotnetDocfxDigest/DocfxValidator.cs`, `DotnetDocfxDigest/MarkdownParsing.cs`, `Evals/Resources/eval-report-template.html`, `GitRemotePr/PullRequestRules.cs`, `GitRemoteProtect/ProtectExecutor.cs`, and `GitRemoteProtect/ProtectPlanner.cs` to reduce cognitive complexity and simplify redundant or nullable checks.
+- Changed `vite` in `skills/dotnet-segregated-assets/evals/files/frontend-build/package.json` from `^5.4.0` to `^8.4.5`.
 
 ### Removed
 
@@ -63,6 +53,7 @@ This patch release makes removal of integrated worktrees and their local branche
 
 ### Fixed
 
+- Fixed skills staying blocked by a cached `Codebelt.Agentic.Cli` that lacks a command they need, which versionless `dnx` on .NET 11 keeps running when NuGet does not answer within 100 ms,
 - Fixed `src/Codebelt.Agentic.Cli/Execution/ChildProcess.cs` on Windows to wait up to 250 ms for the root process's console host to exit before reporting a lingering descendant process,
 - Fixed `agentic-tooling validate-repository --suite` (`tooling/Agentic.Tooling/Validation/RepositoryValidation.cs`) to leave a current tooling host out of the test build, which on Windows failed because the running host locks its files,
 - Fixed `src/Codebelt.Agentic.Cli/DotnetDocfxDigest/ProcessExecution.cs` to drain running heartbeat timer callbacks before releasing the process handle,
