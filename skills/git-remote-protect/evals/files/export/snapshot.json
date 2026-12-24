@@ -21,11 +21,11 @@
   },
   "viewer": {
     "id": 2,
-    "login": "reader"
+    "login": "example-reader"
   },
   "collaborators": [
     {
-      "login": "maintainer",
+      "login": "example-maintainer",
       "role_name": "admin",
       "id": 1,
       "push": true,
@@ -44,7 +44,7 @@
       "prevent_self_review": false,
       "reviewers": [
         {
-          "login": "maintainer",
+          "login": "example-maintainer",
           "id": 1,
           "type": "User"
         }
