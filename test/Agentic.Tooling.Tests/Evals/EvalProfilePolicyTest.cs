@@ -52,6 +52,8 @@ public sealed class EvalProfilePolicyTest(ITestOutputHelper output) : Test(outpu
     [InlineData("claude", "claude-3-7-alternative", null, "Use Alternative 3.7")]
     [InlineData("codex", null, null, "Use Codex at high effort")]
     [InlineData("codex", null, null, "Compare Codex and Sonnet at low effort")]
+    [InlineData("codex", null, null, "Please compare Codex and Sonnet at low effort")]
+    [InlineData("codex", null, null, "Compare Sonnet and Codex instead of Codex at low effort")]
     public void AssertAuthorized_ShouldAcceptAnAlternativeThatTheRequestNames(string runner, string? model, string? effort, string request)
     {
         var defaults = EvalProfilePolicy.DefaultFor(runner);

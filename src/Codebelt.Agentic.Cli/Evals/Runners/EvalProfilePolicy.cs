@@ -141,8 +141,9 @@ internal static partial class EvalProfilePolicy
     /// </summary>
     private static bool InstructsEffort(string request, string[] words, EvalProfile profile, EvalProfile? fallback)
     {
-        if (words[0] != "compare") return words.Any(Efforts.Contains);
-        var parts = request.Replace(" and ", ",", StringComparison.OrdinalIgnoreCase).Split(',').Select(part => Words(part).ToArray());
+        if (words.First(word => word != "please") != "compare") return words.Any(Efforts.Contains);
+        var instructed = string.Join(' ', WordOrCommaPattern().Matches(request.ToLowerInvariant()).Select(match => match.Value).TakeWhile(word => !Contrasts.Contains(word)));
+        var parts = instructed.Split([",", " and "], StringSplitOptions.None).Select(part => Words(part).ToArray());
         var own = parts.Where(part => part.Contains(profile.Runner) || ModelNames(profile, fallback).Any(names => names.All(part.Contains))).ToArray();
         return (own.Length > 0 ? own.SelectMany(part => part) : words).Any(Efforts.Contains);
     }
@@ -224,6 +225,9 @@ internal static partial class EvalProfilePolicy
 
     [GeneratedRegex(@"[\p{L}\p{N}]+", RegexOptions.CultureInvariant)]
     private static partial Regex WordPattern();
+
+    [GeneratedRegex(@"[\p{L}\p{N}]+|,", RegexOptions.CultureInvariant)]
+    private static partial Regex WordOrCommaPattern();
 
     [GeneratedRegex(@"[\r\n;?]|[.!]\s+\S", RegexOptions.CultureInvariant)]
     private static partial Regex SentenceBreakPattern();
