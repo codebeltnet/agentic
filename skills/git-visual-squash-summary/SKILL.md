@@ -121,8 +121,9 @@ git log --reverse --format="%h %an <%ae> %s" <range>
 Read the diff in path batches sized from `--stat`. Batch size is a heuristic for getting whole output back, so adapt it to what the host returns:
 
 - Read `git diff -M -C <base>..HEAD` whole when it is likely to fit in one tool output, usually up to about 1,500 changed lines.
-- Otherwise read `git diff -M -C <base>..HEAD -- <path> [<path> ...]` in `--name-status` order, starting near 400 changed lines per batch. Go larger while output arrives whole, and smaller when it is truncated or its lines are long. Many small files fit one batch, and independent batches can run in parallel.
-- When one file's diff exceeds the output window, read it in consecutive line ranges, such as `git diff <base>..HEAD -- <path> | sed -n '1,400p'`, then `'401,800p'`, or `Select-Object -Skip 400 -First 400` in PowerShell. Count the diff's lines first and continue until the ranges reach that count.
+- Otherwise read `git diff -M -C <base>..HEAD -- <path> [<path> ...]`, naming **both** the old and the new path of every rename or copy, in `--name-status` order, starting near 400 changed lines per batch. Go larger while output arrives whole, and smaller when it is truncated or its lines are long. Many small files fit one batch, and independent batches can run in parallel.
+- When one file's diff exceeds the output window, read it in consecutive line ranges, such as `git diff -M -C <base>..HEAD -- [<old path>] <path> | sed -n '1,400p'`, then `'401,800p'`, or `Select-Object -Skip 400 -First 400` in PowerShell. Count the diff's lines first and continue until the ranges reach that count.
+- Git sees only the paths it is given: without the old one, a rename or copy reads as a new file, and its whole content as added. When a batch and the `--name-status` inventory disagree about a status, the inventory is right, because it saw the whole tree. Read that path again with its counterpart. A copy source that did not change itself appears only as the old path of its copy.
 - Read batches and ranges raw from the first path to the last. Do not cut long lines, drop context, blank or repetitive lines, or list only declarations, because a single different line hides exactly there. Trimming more as the run grows is a way of stopping early: keep the batches raw and let the host compact. Close a gap by reading the missing lines, not by a pattern check. The one line you may drop is the `index <old>..<new>` header, which only names blobs; headers for renames, copies, modes, and binary files are evidence.
 - When any output is truncated, retrieve the missing part at once with fewer paths or by line range, including from output the host saved to a file. Truncation is routine, not a blocker.
 
@@ -140,12 +141,12 @@ When inspection needs more than a few batches, keep the inventory in one tempora
 - the full base and `HEAD` SHAs;
 - every changed path in `--name-status` order, marked read or outstanding;
 - the next unread diff line of a partly read file;
-- the surviving outcomes of each path read so far, as `before -> after` for changed behavior.
+- the surviving outcomes of each path read so far, as `before -> after` for changed behavior, each with the other paths it relies on, such as a counterpart, a caller or the place a default comes from.
 
 Update it after each batch and go straight on to the next one. After compaction or an interruption, first read this `SKILL.md` and the record again, then resolve base and `HEAD` before using the record:
 
-- **Both match:** keep the read rows and continue from the first outstanding one without asking. Read rows are finished evidence: do not read them again to double-check, only to settle a specific ambiguity that you can name, such as an outcome recorded without its earlier behavior or marked as uncertain.
-- **Only `HEAD` differs:** rebuild the inventory for the new `HEAD`. Keep a read row only when `git diff --name-only --no-renames <recorded HEAD> <HEAD>` lists neither its path nor its old name, because its cumulative diff is then unchanged. Read every other row again and drop its recorded outcomes.
+- **Both match:** keep the read rows and continue from the first outstanding one without asking. Their diffs are finished evidence: do not read them again to double-check, only to settle a specific ambiguity that you can name, such as an outcome recorded without its earlier behavior or marked as uncertain.
+- **Only `HEAD` differs:** rebuild the inventory for the new `HEAD`. `git diff --name-only --no-renames <recorded HEAD> <HEAD>` lists the changed paths. The diff of a row stays read when that list has neither its path nor its old name and the new inventory gives it the same status and old path. Read every other row again and drop its outcomes. A recorded outcome is a conclusion, not evidence, and can become false although its own diff did not change: check it again when a path it relies on changed, or when it claims something about the whole branch, such as new, moved, removed, unused, everywhere or default. Reread only what that check needs.
 - **The base differs, or the record is incomplete or doubtful:** discard it and start over.
 
 **Step 2 is done when** every path in `git diff --name-status` has an inventory row, every row's diff has been read in full, and every row lists its surviving outcomes. Draft nothing until then.
