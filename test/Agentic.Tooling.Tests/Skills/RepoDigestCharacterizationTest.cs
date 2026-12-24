@@ -89,6 +89,156 @@ public partial class RepoDigestCharacterizationTest : Test
         Assert.Contains("[digest] result validation passed.", validation.Stdout, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("../../../escaped")]
+    [InlineData("$(MSBuildProjectName)")]
+    public async Task Prepare_ShouldKeepEveryWriteInsideTheWorkspaceWhenThePackageIdIsNoId(string packageId)
+    {
+        using var workspace = new TempDirectory();
+        await using var docs = DocumentationServer();
+        await CreateFixtureRepositoryAsync(workspace.File("fixture"), docs.BaseUrl, withProduct: true, packageId);
+
+        var result = await RunAsync(workspace.Path, workspace.File("fixture"), "--repo-url", RepositoryUrl, "--output-root", workspace.File("out"));
+
+        Assert.True(result.ExitCode == 0, result.Stderr);
+        var run = Assert.Single(Directory.GetDirectories(Path.Combine(workspace.File("out"), "demo-repo")));
+        Assert.Equal([Path.Combine(workspace.File("out"), "demo-repo")], Directory.GetFileSystemEntries(workspace.File("out")));
+        Assert.True(File.Exists(Path.Combine(run, "evidence", "Demo.Core", "source.xml")), "the project file name replaces the invalid id");
+    }
+
+    [Fact]
+    public async Task Prepare_ShouldRejectAProjectNameThatIsAPathOnUnix()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows cannot check out a file name with a backslash.");
+        using var workspace = new TempDirectory();
+        await using var docs = DocumentationServer();
+        // The file that the name points to when its backslashes are read as separators; without it, reading the clone fails.
+        Directory.CreateDirectory(workspace.File("fixture"));
+        await File.WriteAllTextAsync(workspace.File("fixture/escaped.csproj"), "<Project />", TestContext.Current.CancellationToken);
+        await CreateFixtureRepositoryAsync(workspace.File("fixture"), docs.BaseUrl, withProduct: true, "$(None)", @"..\..\escaped");
+
+        var result = await RunAsync(workspace.Path, workspace.File("fixture"), "--repo-url", RepositoryUrl, "--output-root", workspace.File("out"));
+
+        // The name stays inside the clone, so Git's own paths are fine, but it would leave evidence/ and the workspace.
+        Assert.Single(Directory.GetFileSystemEntries(Path.Combine(workspace.File("out"), "demo-repo")));
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("package id", result.Stderr, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("result")]
+    [InlineData("evidence")]
+    [InlineData("evidence/Demo.Core")]
+    public async Task ValidateResults_ShouldRejectAWorkspaceThatLinksOutOfItself(string linked)
+    {
+        using var workspace = new TempDirectory();
+        var outside = Directory.CreateDirectory(workspace.File("outside")).FullName;
+        foreach (var directory in new[] { "result", "evidence" }.Where(name => name != linked)) Directory.CreateDirectory(workspace.File("run/" + directory));
+        Directory.CreateDirectory(workspace.File("run"));
+        await DirectoryLink.CreateAsync(workspace.File("run/" + linked), outside);
+
+        var result = await RunAsync(workspace.Path, null, "--validate-results", "--workspace", workspace.File("run"));
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("link", result.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("validation passed", result.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ValidateResults_ShouldAcceptAWorkspaceReachedThroughALink()
+    {
+        using var workspace = new TempDirectory();
+        Directory.CreateDirectory(workspace.File("run/evidence"));
+        Directory.CreateDirectory(workspace.File("run/result"));
+        await DirectoryLink.CreateAsync(workspace.File("shortcut"), workspace.File("run"));
+
+        var result = await RunAsync(workspace.Path, null, "--validate-results", "--workspace", workspace.File("shortcut"));
+
+        Assert.True(result.ExitCode == 0, result.Stderr);
+    }
+
+    [Fact]
+    public async Task Prepare_ShouldPackATrackedSymbolicLinkAsItsTextAndNeverItsTarget()
+    {
+        using var workspace = new TempDirectory();
+        await using var docs = DocumentationServer();
+        var fixture = workspace.File("fixture");
+        await CreateFixtureRepositoryAsync(fixture, docs.BaseUrl, withProduct: true);
+        var secret = workspace.File("outside.txt");
+        await File.WriteAllTextAsync(secret, "content-outside-the-clone", TestContext.Current.CancellationToken);
+        var target = workspace.File("link-target");
+        await File.WriteAllTextAsync(target, secret, TestContext.Current.CancellationToken);
+        var blob = (await SkillScript.RunAsync("git", ["hash-object", "-w", target], fixture, null, TestContext.Current.CancellationToken)).Stdout.Trim();
+        foreach (var arguments in new[]
+                 {
+                     new[] { "update-index", "--add", "--cacheinfo", $"120000,{blob},src/Demo.Core/Linked.cs" },
+                     ["-c", "user.email=fixture@example.invalid", "-c", "user.name=Fixture", "-c", "commit.gpgsign=false", "commit", "-qm", "link"],
+                 })
+        {
+            var git = await SkillScript.RunAsync("git", arguments, fixture, null, TestContext.Current.CancellationToken);
+            Assert.True(git.ExitCode == 0, git.Stderr);
+        }
+
+        var result = await RunAsync(workspace.Path, fixture, "--repo-url", RepositoryUrl, "--output-root", workspace.File("out"));
+
+        Assert.True(result.ExitCode == 0, result.Stderr);
+        var run = Assert.Single(Directory.GetDirectories(Path.Combine(workspace.File("out"), "demo-repo")));
+        var source = await File.ReadAllTextAsync(Path.Combine(run, "evidence", "Demo.Core", "source.xml"), TestContext.Current.CancellationToken);
+        Assert.Contains("Linked.cs", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("content-outside-the-clone", source, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Demo.Core", 1)]
+    [InlineData("Demo.Core;Other.Package", 0)]
+    [InlineData("$([System.IO.Path]::GetTempPath())", 0)]
+    public async Task ValidateResults_ShouldRunExamplesOnlyForAPackageIdAndNeverPassWhatItDidNotRun(string packageId, int executed)
+    {
+        using var workspace = new TempDirectory();
+        Directory.CreateDirectory(workspace.File("run/evidence"));
+        Directory.CreateDirectory(workspace.File("run/result"));
+        await File.WriteAllTextAsync(workspace.File("run/result/Demo.Core.md"), """
+            ---
+            packageId: PACKAGE_ID
+            ---
+            ## Basic usage
+
+            ```csharp
+            using Codebelt.Extensions.Xunit;
+            using Xunit;
+
+            namespace MyProject.Tests;
+
+            public class ReorderPolicyTest : Test
+            {
+                public ReorderPolicyTest(ITestOutputHelper output) : base(output)
+                {
+                }
+
+                [Fact]
+                public void Evaluate_StockBelowThreshold_RequestsReplenishment()
+                {
+                    var remaining = 3;
+                    TestOutput.WriteLine($"Remaining stock: {remaining}");
+                    Assert.True(remaining < 5);
+                }
+            }
+            ```
+            """.Replace("PACKAGE_ID", packageId, StringComparison.Ordinal), TestContext.Current.CancellationToken);
+        // A fake dotnet accepts `dotnet test`, so the test neither restores nor runs a package.
+        var bin = workspace.File("bin");
+        Evals.FakeHarness.WriteFixedOutputCommand(bin, "dotnet", [("test", "passed")]);
+        var environment = new Dictionary<string, string> { ["PATH"] = bin + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH") };
+
+        var result = await SkillScript.RunAsync(Agentic.Tooling.Execution.ExecutableResolver.Resolve("dotnet"),
+            [.. AgenticCli.Command("digest"), "--validate-results", "--workspace", workspace.File("run")], workspace.Path, environment, TestContext.Current.CancellationToken);
+
+        TestOutput.WriteLine(result.Stdout + result.Stderr);
+        Assert.Contains($"run with dotnet test: {executed}", result.Stdout, StringComparison.Ordinal);
+        Assert.Equal(executed == 1 ? 0 : 1, result.ExitCode);
+        Assert.Equal(executed == 1, result.Stdout.Contains("validation passed", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Prepare_ShouldFailWhenTheRepositoryDeclaresNoProduct()
     {
@@ -205,16 +355,16 @@ public partial class RepoDigestCharacterizationTest : Test
         return SkillScript.RunAsync("dotnet", [.. AgenticCli.Command("digest"), .. arguments], workingDirectory, environment, TestContext.Current.CancellationToken);
     }
 
-    private static async Task CreateFixtureRepositoryAsync(string path, string documentationRoot, bool withProduct)
+    private static async Task CreateFixtureRepositoryAsync(string path, string documentationRoot, bool withProduct, string packageId = "Demo.Core", string projectName = "Demo.Core")
     {
         var project = Path.Combine(path, "src", "Demo.Core");
         Directory.CreateDirectory(project);
         var product = withProduct ? "\n    <Product>Demo</Product>" : string.Empty;
-        await File.WriteAllTextAsync(Path.Combine(project, "Demo.Core.csproj"), $"""
+        await File.WriteAllTextAsync(Path.Combine(project, projectName + ".csproj"), $"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
                 <TargetFramework>net10.0</TargetFramework>
-                <PackageId>Demo.Core</PackageId>{product}
+                <PackageId>{packageId}</PackageId>{product}
                 <Description>Demo core library.</Description>
                 <PackageProjectUrl>{documentationRoot}/Demo.Core</PackageProjectUrl>
               </PropertyGroup>
