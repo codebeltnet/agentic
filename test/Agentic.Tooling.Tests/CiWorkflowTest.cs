@@ -426,6 +426,40 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         }
     }
 
+    /// <summary>
+    /// Runs the script of the release smoke test as it stands in the workflow. A native program stands in for the published
+    /// CLI, because only a native program writes to the real stderr, and a retry ends the script instead of waiting.
+    /// </summary>
+    [Theory]
+    [InlineData("1.2.3", "", 0, true)]
+    [InlineData("1.2.3", "[WARN] agentic | a diagnostic", 0, true)]
+    [InlineData("1.2.4", "", 0, false)]
+    [InlineData("1.2.3-preview.1", "", 0, false)]
+    [InlineData("1.2.3", "a failure", 1, false)]
+    [Trait("Category", "Integration")]
+    public async Task ReleaseSmoke_ShouldAcceptOnlyTheExactVersionOnStdoutWithExitCodeZero(string stdout, string stderr, int exitCode, bool isAccepted)
+    {
+        var step = GetSequence(GetMap(GetJobs(LoadWorkflowYaml("release.yml")), "smoke"), "steps").Single(node => ScalarValue(GetNode(node, "run")).Length > 0);
+        Assert.Equal("pwsh", ScalarValue(GetNode(step, "shell")));
+        using var temp = new TempDirectory();
+        var diagnostic = stderr.Length > 0 ? $"--stderr '{stderr}'" : string.Empty;
+        // GitHub Actions puts the same preference before every pwsh script.
+        await File.WriteAllTextAsync(temp.File("smoke.ps1"), $$"""
+            $ErrorActionPreference = 'stop'
+            function dotnet { "$args" | Set-Content '{{temp.File("arguments.txt")}}'; & '{{FakeProcess.Executable}}' --stdout '{{stdout}}' {{diagnostic}} --exit {{exitCode}} }
+            function Start-Sleep { "retry after $args"; exit 3 }
+            {{ScalarValue(GetNode(step, "run"))}}
+            """, TestContext.Current.CancellationToken);
+
+        var result = await SkillScript.RunAsync("pwsh", ["-NoProfile", "-NonInteractive", "-File", temp.File("smoke.ps1")], temp.Path,
+            new Dictionary<string, string> { ["VERSION"] = "1.2.3", ["RUNNER_TEMP"] = temp.Path }, TestContext.Current.CancellationToken);
+
+        Assert.True(result.ExitCode == (isAccepted ? 0 : 3), result.Stdout + result.Stderr);
+        Assert.Equal(!isAccepted, result.Stdout.Contains("retry after -Seconds 30", StringComparison.Ordinal));
+        Assert.Contains(stderr, result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Codebelt.Agentic.Cli@1.2.3", await File.ReadAllTextAsync(temp.File("arguments.txt"), TestContext.Current.CancellationToken), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Release_ShouldPromoteOnlyTheVerifiedPackage()
     {
