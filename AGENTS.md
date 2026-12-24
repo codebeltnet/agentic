@@ -63,6 +63,14 @@ The repository reference profile (`src/Codebelt.Agentic.Cli/Evals/Resources/eval
 
 This binds workers, graders, comparisons, retries, reruns, portable packages and delegates, and any other tool that evaluates a skill, including the scripts of `skill-creator`.
 
+## Execution autonomy
+
+Execution autonomy is implicit within an authorized task; expanding its scope or changing its authorization boundaries is not. The size of an authorized task determines the execution strategy, never whether further authorization is required.
+
+- Batching, retries, temporary progress records and context recovery are execution decisions. Make them without asking.
+- Changing the requested scope, weakening acceptance criteria, switching models, adding paid execution and unrelated mutations are separate decisions under the authorization rules in this file.
+- Before ending a turn, check whether the task is complete. If it is not and an available authorized operation can advance it, perform that operation. A finished batch, checkpoint or progress report is an intermediate state, and an expected limit is not a blocker. Stop for a decision that is genuinely the user's, or for an observed blocker that recovery did not clear.
+
 ## Validation gates
 
 - Every repo-managed skill keeps `skills/<name>/evals/evals.json`. See [Validation and evals](CODING_STANDARDS.md#validation-and-evals).
