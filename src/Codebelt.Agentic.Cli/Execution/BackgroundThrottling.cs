@@ -15,7 +15,8 @@ namespace Agentic.Tooling.Execution;
 /// schedule the tree like the program in the foreground; priority, affinity and power settings stay as they were.
 /// </summary>
 /// <remarks>
-/// Only for work that keeps processors busy: a short or waiting operation gains nothing and stays system-managed.
+/// Every executable calls <see cref="Initialize"/> first in its entry point, before it reads a command or starts a process,
+/// so no command decides about scheduling.
 /// Child processes do not inherit the setting, and most of them (<c>dotnet</c>, <c>git</c>, <c>pwsh</c>) are not ours to
 /// change. So this process joins a job object, which its descendants inherit, and the job reports each new process.
 /// The job has no limits and does not end its processes; the jobs of <see cref="ChildProcess"/> nest inside it. Windows does
@@ -25,13 +26,29 @@ internal static class BackgroundThrottling
 {
     private static readonly Lock Gate = new();
     private static bool applied;
-    private static string? limitation;
+    private static Limitation? limitation;
+
+    /// <summary>
+    /// Governs this process and all its descendants, and writes a <c>[WARN]</c> line to stderr when Windows refuses. An
+    /// efficiency preference is respected, which is no failure: only a program that asks with
+    /// <paramref name="reportPolicy"/>, because its durations matter to maintainers, mentions it.
+    /// </summary>
+    public static void Initialize(string program, bool reportPolicy = false)
+    {
+        if (Warning(program, OptOutProcessTree(), reportPolicy) is { } warning)
+        {
+            Console.Error.WriteLine(warning);
+        }
+    }
+
+    internal static string? Warning(string program, Limitation? limitation, bool reportPolicy) =>
+        limitation is not null && (limitation.IsFailure || reportPolicy) ? $"[WARN] {program} | {limitation.Reason}" : null;
 
     /// <summary>
     /// Applies the exemption once per process. Returns why this process tree may still be throttled, or
     /// <see langword="null"/> when it is not, which includes every platform without this behavior.
     /// </summary>
-    public static string? OptOutProcessTree()
+    internal static Limitation? OptOutProcessTree()
     {
         // Windows 10 version 1709 introduced process power throttling.
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299))
@@ -78,24 +95,26 @@ internal static class BackgroundThrottling
         OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299) && NativeMethods.TryRead(process.SafeHandle, out var state) && state.IsExempt;
 
     [SupportedOSPlatform("windows10.0.16299")]
-    private static string? Apply()
+    private static Limitation? Apply()
     {
         try
         {
             if (CurrentPolicy() is { } policy)
             {
-                return policy;
+                return new Limitation(policy, IsFailure: false);
             }
 
             using var self = Process.GetCurrentProcess();
+            // An exemption that is already there does not show who gave it, nor that anybody covers the descendants.
             NativeMethods.Check(TryOptOut(self.SafeHandle, out _), "SetProcessInformation");
             var tree = new ProcessTree(self.SafeHandle);
             AppDomain.CurrentDomain.ProcessExit += (_, _) => tree.ReturnSurvivorsToSystem();
             return null;
         }
-        catch (Win32Exception exception)
+        catch (Exception exception) when (exception is Win32Exception or TypeLoadException)
         {
-            return $"Windows may confine this run to efficiency cores because it has no visible window: {exception.Message}";
+            // A reduced Windows image can lack a function, which is a TypeLoadException; no command may fail for that.
+            return new Limitation($"Windows may confine this run to efficiency cores because it has no visible window: {exception.Message}", IsFailure: true);
         }
     }
 
@@ -118,6 +137,9 @@ internal static class BackgroundThrottling
         changed = NativeMethods.TryWrite(process, state);
         return changed;
     }
+
+    /// <summary>Why the exemption does not apply: a configured preference that is respected, or a failure.</summary>
+    internal sealed record Limitation(string Reason, bool IsFailure);
 
     /// <summary>The job that holds this process and its descendants, and the thread that exempts each one it reports.</summary>
     [SupportedOSPlatform("windows10.0.16299")]

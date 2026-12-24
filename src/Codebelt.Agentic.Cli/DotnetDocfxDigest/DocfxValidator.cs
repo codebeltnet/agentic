@@ -81,11 +81,6 @@ internal static class DocfxValidator
             return (int)ExitCode.InvalidArguments;
         }
 
-        if (DocfxExecutionSettings.IsProcessorBound(options))
-        {
-            BackgroundThrottling.OptOutProcessTree();
-        }
-
         try
         {
             if (options.RunActionInventory)

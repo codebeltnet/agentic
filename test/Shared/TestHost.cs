@@ -26,10 +26,7 @@ internal static class TestHost
 
     private static async Task<int> RunHostAsync(string[] args)
     {
-        if (BackgroundThrottling.OptOutProcessTree() is { } limitation)
-        {
-            await Console.Error.WriteLineAsync($"[WARN] test host | {limitation}").ConfigureAwait(false);
-        }
+        BackgroundThrottling.Initialize("test host", reportPolicy: true);
 
         // The two switches with which xUnit's own runners start a test host; those runners pass their own options.
         if (args.Any(argument => argument is "-automated" or "@@"))

@@ -10,6 +10,7 @@
 #:include PrivateCacheDirectory.cs
 #:include ProgressFile.cs
 #:include ProgressWriter.cs
+#:include ../../src/Codebelt.Agentic.Cli/Execution/BackgroundThrottling.cs
 #:include ../../src/Codebelt.Agentic.Cli/Evals/Runners/eval-readiness.cs
 #:include ../../src/Codebelt.Agentic.Cli/Evals/Runners/EvalSchemas.cs
 #:include ../../src/Codebelt.Agentic.Cli/Evals/Runners/EvalPaths.cs
@@ -48,4 +49,5 @@
 
 #:include ../../src/Codebelt.Agentic.Cli/Evals/Runners/EvalRunnerCli.cs
 
+Agentic.Tooling.Execution.BackgroundThrottling.Initialize("eval-runner");
 return await Agentic.Evals.EvalRunnerCli.RunAsync(args);

@@ -75,11 +75,8 @@ internal static class Program
 
     public static async Task<int> Main(string[] args)
     {
+        BackgroundThrottling.Initialize("agentic-tooling", reportPolicy: true);
         if (Path.GetFileName(typeof(Agentic.Evals.EvalRunnerCli).Assembly.Location) == "eval-runner.dll") return await Agentic.Evals.EvalRunnerCli.RunAsync(args);
-        if (BackgroundThrottling.OptOutProcessTree() is { } limitation)
-        {
-            await Console.Error.WriteLineAsync($"[WARN] agentic-tooling | {limitation}").ConfigureAwait(false);
-        }
 
         using var cancellation = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) =>
