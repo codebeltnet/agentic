@@ -74,13 +74,7 @@ requires a fresh Phase 1 execution.
 
 The eval runner uses the same `orchestration-state.json` fingerprint when creating and verifying a freeze. `eval-runner freeze --iteration <directory>` closes an orchestrator-owned Phase 1. `eval-runner fanout` closes runner-owned Phase 1 directly. `eval-runner verify-freeze --iteration <directory> [--require-orchestration-state]` verifies the freeze and prints the Phase 1 aggregate.
 
-The normal post-execution boundary is deterministic: `eval-runner grade --iteration <directory>` grades every
-bridged arm in a fresh session of the package's own runner and model and writes only the package-root `grading.json` artifact (`codebeltnet/agentic/eval-grading/1`)
-with exact assertion identities and `passed`/`evidence` decisions. `eval-runner grading apply` projects those decisions onto canonical `result.json` files and verifies that every non-grading field is unchanged. `eval-runner finalize` then validates the freeze, bridge, canonical results,
-and complete grading, invokes the existing report adapter, and fails unless
-`report.html`, `skill-creator-report.html`, `benchmark.json`, and `benchmark.md`
-are all non-empty. A prose success message cannot substitute for its JSON
-success summary.
+The normal post-execution boundary is deterministic: `eval-runner grade --iteration <directory>` grades every bridged arm in a fresh session of the package's own runner and model and writes only the package-root `grading.json` artifact (`codebeltnet/agentic/eval-grading/1`) with exact assertion identities and `passed`/`evidence` decisions. `eval-runner grading apply` projects those decisions onto canonical `result.json` files and verifies that every non-grading field is unchanged. `eval-runner finalize` then validates the freeze, bridge, canonical results, and complete grading, invokes the existing report adapter, and fails unless `report.html`, `skill-creator-report.html`, `benchmark.json`, and `benchmark.md` are all non-empty. A prose success message cannot substitute for its JSON success summary.
 
 The delegation contract has three distinct evidence levels:
 

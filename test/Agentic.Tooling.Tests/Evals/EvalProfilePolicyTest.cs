@@ -54,6 +54,11 @@ public sealed class EvalProfilePolicyTest(ITestOutputHelper output) : Test(outpu
     [InlineData("codex", null, null, "Compare Codex and Sonnet at low effort")]
     [InlineData("codex", null, null, "Please compare Codex and Sonnet at low effort")]
     [InlineData("codex", null, null, "Compare Sonnet and Codex instead of Codex at low effort")]
+    [InlineData("claude", "claude-alternative-5-6", null, "Run Alternative 3 times")]
+    [InlineData("claude", "claude-alternative-5-6", null, "Compare Claude Other at low effort and Alternative")]
+    [InlineData("claude", "claude-alternative-5-6", null, "Compare Alternative 5.5 at low effort and Alternative 5.6")]
+    [InlineData("opencode", "provider/qwen-max", null, "Use OpenCode with provider/qwen-max")]
+    [InlineData("opencode", "provider/qwen-max", "low", "Use OpenCode with qwen-max at low effort")]
     public void AssertAuthorized_ShouldAcceptAnAlternativeThatTheRequestNames(string runner, string? model, string? effort, string request)
     {
         var defaults = EvalProfilePolicy.DefaultFor(runner);
@@ -71,6 +76,9 @@ public sealed class EvalProfilePolicyTest(ITestOutputHelper output) : Test(outpu
     [InlineData("codex", "gpt-6-other", null, "Use gpt-5-other")]
     [InlineData("codex", "gpt-6-luna", "high", "Use Codex at low effort")]
     [InlineData("codex", "gpt-6-luna", "high", "Compare Codex at low effort and Sonnet")]
+    [InlineData("claude", "claude-alternative-5-6", "max", "Compare Codex at max effort and Alternative")]
+    [InlineData("claude", "claude-alternative-5-6", null, "Run Alternative 5.5 3 times")]
+    [InlineData("opencode", "provider/qwen-max", "max", "Use OpenCode with provider/qwen-max")]
     public void AssertAuthorized_ShouldRefuseAChoiceBeyondTheRequest(string runner, string model, string? effort, string request) =>
         Assert.Throws<InvalidOperationException>(() =>
             EvalProfilePolicy.AssertAuthorized(new EvalProfile(runner, model, effort ?? EvalProfilePolicy.DefaultFor(runner)?.ReasoningEffort), request));

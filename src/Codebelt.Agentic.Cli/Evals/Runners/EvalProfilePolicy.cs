@@ -81,7 +81,7 @@ internal static partial class EvalProfilePolicy
 
         var words = InstructedWords(humanRequest, profile);
         var fallback = DefaultFor(profile.Runner);
-        var modelNamed = ModelNames(profile, fallback).Any(names => names.All(words.Contains) && names.All(name => NamesVersion(words, name, profile.Model)));
+        var modelNamed = NamesModel(words, profile, fallback);
         var missing = new List<string>();
         if (profile.Model != fallback?.Model)
         {
@@ -92,8 +92,9 @@ internal static partial class EvalProfilePolicy
             missing.Add($"runner '{profile.Runner}'");
         }
 
-        var effortNamed = profile.ReasoningEffort is { } effort && Words(effort).All(words.Contains);
-        if (!effortNamed && (profile.ReasoningEffort != fallback?.ReasoningEffort || InstructsEffort(humanRequest, words, profile, fallback)))
+        var own = OwnWords(humanRequest, profile, fallback);
+        var effortNamed = profile.ReasoningEffort is { } effort && Words(effort).All(own.Contains);
+        if (!effortNamed && (profile.ReasoningEffort != fallback?.ReasoningEffort || own.Any(Efforts.Contains)))
         {
             missing.Add($"reasoning effort '{profile.ReasoningEffort ?? "none"}'");
         }
@@ -136,17 +137,27 @@ internal static partial class EvalProfilePolicy
     }
 
     /// <summary>
-    /// Whether the request sets an effort for the profile. A comparison can set one for each profile, so there only the part
-    /// that names this profile counts: "Compare Codex at low effort and Sonnet" sets none for Sonnet.
+    /// The words that instruct this profile, without its model identifier, which can hold an effort word itself, as in
+    /// "qwen-max". A comparison instructs each profile only in the part that names it.
     /// </summary>
-    private static bool InstructsEffort(string request, string[] words, EvalProfile profile, EvalProfile? fallback)
+    private static string[] OwnWords(string request, EvalProfile profile, EvalProfile? fallback)
     {
-        if (words.First(word => word != "please") != "compare") return words.Any(Efforts.Contains);
         var instructed = string.Join(' ', WordOrCommaPattern().Matches(request.ToLowerInvariant()).Select(match => match.Value).TakeWhile(word => !Contrasts.Contains(word)));
-        var parts = instructed.Split([",", " and "], StringSplitOptions.None).Select(part => Words(part).ToArray());
-        var own = parts.Where(part => part.Contains(profile.Runner) || ModelNames(profile, fallback).Any(names => names.All(part.Contains))).ToArray();
-        return (own.Length > 0 ? own.SelectMany(part => part) : words).Any(Efforts.Contains);
+        var parts = Words(instructed).First(word => word != "please") == "compare" ? instructed.Split([",", " and "], StringSplitOptions.None) : [instructed];
+        var own = parts.Where(part => NamesModel([.. Words(part)], profile, fallback)).ToArray();
+        if (own.Length == 0) own = [.. parts.Where(part => Words(part).Contains(profile.Runner))];
+        if (own.Length == 0) own = parts;
+        var text = string.Join(',', own);
+        foreach (var identifier in new[] { profile.Model, profile.Model.Split('/')[^1] })
+        {
+            text = Regex.Replace(text, $@"\b{string.Join(' ', Words(identifier))}\b", string.Empty, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        }
+
+        return [.. Words(text)];
     }
+
+    private static bool NamesModel(string[] words, EvalProfile profile, EvalProfile? fallback) =>
+        ModelNames(profile, fallback).Any(names => names.All(words.Contains) && names.All(name => NamesVersion(words, name, profile.Model)));
 
     /// <summary>
     /// The alternative word sets that name a model: any one word that sets it apart from the runner's default, or, when
@@ -182,10 +193,12 @@ internal static partial class EvalProfilePolicy
         });
     }
 
-    /// <summary>The numbers directly before and after a word, also behind "version" or "model".</summary>
+    /// <summary>The numbers directly before and after a word, also behind "version" or "model", but not a count such as "3 times".</summary>
     private static (string[] Before, string[] After) Versions(string[] words, int index)
     {
-        var after = words.Skip(index + 1).SkipWhile(word => word is "version" or "model").TakeWhile(IsNumber).ToArray();
+        var following = words.Skip(index + 1).SkipWhile(word => word is "version" or "model").ToArray();
+        var after = following.TakeWhile(IsNumber).ToArray();
+        if (after.Length > 0 && following.Skip(after.Length).FirstOrDefault() == "times") after = after[..^1];
         return ([.. words.Take(index).Reverse().TakeWhile(IsNumber).Reverse()], after);
 
         static bool IsNumber(string word) => word.All(char.IsDigit);
