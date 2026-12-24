@@ -5,7 +5,7 @@ Availability: .NET 10
 - CHANGED YamlDotNet from 18.1.1 to 18.1.2 through a central transitive pin that addresses GHSA-r5w3-c3gf-w53h
 
 # Breaking Changes
-- CHANGED skill-evaluations to refuse any runner, model or reasoning effort other than the bundled reference unless --human-request carries one direct instruction from the human that names it; add that option to scripts that select another profile
+- CHANGED skill-evaluations to refuse any runner, model or reasoning effort other than the bundled reference unless --authorized-profile states exactly that profile and --human-request records the human's instruction for it; add both options to scripts that select another profile
 
 # New Features
 - ADDED version, update and doctor commands that report the running version and its origin, compare it with the configured NuGet sources and diagnose SDK, tool manifest, package source mapping and source problems without changing anything
