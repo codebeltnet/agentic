@@ -1,0 +1,258 @@
+# Progress record
+
+Request: squash summary of the full branch `v1.1.0/connectors` against `main`.
+
+- Base: `fd2a94fcd2b8ad72a5379af9e659a21261a34cd9`
+- HEAD: `d47b367ac4c073ca4eef920666f939b9e77c1ea9`
+- Paths: 250, read 50, partly read 1, outstanding 199
+
+- [x] M .github/workflows/build.yml - actions/checkout v4 -> v5
+- [x] M .github/workflows/codeql.yml - actions/checkout v4 -> v5
+- [x] M .github/workflows/docs.yml - actions/checkout v4 -> v5
+- [x] M .github/workflows/format.yml - actions/checkout v4 -> v5
+- [x] M .github/workflows/integration.yml - actions/checkout v4 -> v5
+- [x] M .github/workflows/nightly.yml - actions/checkout v4 -> v5
+- [x] M .github/workflows/package.yml - actions/checkout v4 -> v5
+- [x] M .github/workflows/test.yml - actions/checkout v4 -> v5
+- [x] M CHANGELOG.md - adds the 1.1.0 entry
+- [x] M Directory.Packages.props - Example.Json 9.0.1 -> 9.0.2
+- [x] M docs/alerts.md - `relay run` -> `relay start`
+- [x] M docs/api-keys.md - `relay run` -> `relay start`
+- [x] M docs/archiving.md - `relay run` -> `relay start`
+- [x] M docs/audit.md - `relay run` -> `relay start`
+- [x] M docs/authentication.md - `relay run` -> `relay start`
+- [x] M docs/backoff.md - `relay run` -> `relay start`
+- [x] M docs/backups.md - `relay run` -> `relay start`
+- [x] M docs/batching.md - `relay run` -> `relay start`
+- [x] M docs/billing.md - `relay run` -> `relay start`
+- [x] M docs/caching.md - `relay run` -> `relay start`
+- [x] M docs/certificates.md - `relay run` -> `relay start`
+- [x] M docs/clustering.md - `relay run` -> `relay start`
+- [x] M docs/compression.md - `relay run` -> `relay start`
+- [x] M docs/configuration.md - `relay run` -> `relay start`
+- [x] M docs/connectors.md - `relay run` -> `relay start`
+- [x] M docs/dead-letters.md - `relay run` -> `relay start`
+- [x] M docs/deduplication.md - `relay run` -> `relay start`
+- [x] M docs/deployment.md - `relay run` -> `relay start`
+- [x] M docs/diagnostics.md - `relay run` -> `relay start`
+- [x] M docs/encryption.md - `relay run` -> `relay start`
+- [x] M docs/failover.md - `relay run` -> `relay start`
+- [x] M docs/filters.md - `relay run` -> `relay start`
+- [x] M docs/headers.md - `relay run` -> `relay start`
+- [x] M docs/health.md - `relay run` -> `relay start`
+- [x] M docs/installation.md - `relay run` -> `relay start`
+- [x] M docs/limits.md - `relay run` -> `relay start`
+- [x] M docs/logging.md - `relay run` -> `relay start`
+- [x] M docs/metrics.md - `relay run` -> `relay start`
+- [x] M docs/migration.md - `relay run` -> `relay start`
+- [x] M docs/monitoring.md - `relay run` -> `relay start`
+- [x] M docs/ordering.md - `relay run` -> `relay start`
+- [x] M docs/partitions.md - `relay run` -> `relay start`
+- [x] M docs/permissions.md - `relay run` -> `relay start`
+- [x] M docs/proxies.md - `relay run` -> `relay start`; forwarded port 7300 -> 7400
+- [x] M docs/queues.md - `relay run` -> `relay start`
+- [x] M docs/quotas.md - `relay run` -> `relay start`
+- [x] M docs/replay.md - `relay run` -> `relay start`
+- [x] M docs/retention.md - `relay run` -> `relay start`
+- [x] M docs/routing.md - `relay run` -> `relay start`
+- [x] M docs/scaling.md - `relay run` -> `relay start`
+- [ ] M src/Catalog/ErrorCatalog.cs - partly read, next diff line 201 of 433; so far: DefaultRetryLimit 3 -> 5, message table extended
+- [ ] A src/Connectors/Amber/AmberClient.cs
+- [ ] A src/Connectors/Amber/AmberOptions.cs
+- [ ] A src/Connectors/Aspen/AspenClient.cs
+- [ ] A src/Connectors/Aspen/AspenOptions.cs
+- [ ] A src/Connectors/Birch/BirchClient.cs
+- [ ] A src/Connectors/Birch/BirchOptions.cs
+- [ ] A src/Connectors/Cedar/CedarClient.cs
+- [ ] A src/Connectors/Cedar/CedarOptions.cs
+- [ ] A src/Connectors/Cobalt/CobaltClient.cs
+- [ ] A src/Connectors/Cobalt/CobaltOptions.cs
+- [ ] A src/Connectors/Coral/CoralClient.cs
+- [ ] A src/Connectors/Coral/CoralOptions.cs
+- [ ] A src/Connectors/Delta/DeltaClient.cs
+- [ ] A src/Connectors/Delta/DeltaOptions.cs
+- [ ] A src/Connectors/Ember/EmberClient.cs
+- [ ] A src/Connectors/Ember/EmberOptions.cs
+- [ ] A src/Connectors/Falcon/FalconClient.cs
+- [ ] A src/Connectors/Falcon/FalconOptions.cs
+- [ ] A src/Connectors/Fjord/FjordClient.cs
+- [ ] A src/Connectors/Fjord/FjordOptions.cs
+- [ ] A src/Connectors/Garnet/GarnetClient.cs
+- [ ] A src/Connectors/Garnet/GarnetOptions.cs
+- [ ] A src/Connectors/Harbor/HarborClient.cs
+- [ ] A src/Connectors/Harbor/HarborOptions.cs
+- [ ] A src/Connectors/HttpSender.cs
+- [ ] A src/Connectors/IConnector.cs
+- [ ] A src/Connectors/Indigo/IndigoClient.cs
+- [ ] A src/Connectors/Indigo/IndigoOptions.cs
+- [ ] A src/Connectors/Jasper/JasperClient.cs
+- [ ] A src/Connectors/Jasper/JasperOptions.cs
+- [ ] A src/Connectors/Juniper/JuniperClient.cs
+- [ ] A src/Connectors/Juniper/JuniperOptions.cs
+- [ ] A src/Connectors/Kestrel/KestrelClient.cs
+- [ ] A src/Connectors/Kestrel/KestrelOptions.cs
+- [ ] A src/Connectors/Lagoon/LagoonClient.cs
+- [ ] A src/Connectors/Lagoon/LagoonOptions.cs
+- [ ] A src/Connectors/Lotus/LotusClient.cs
+- [ ] A src/Connectors/Lotus/LotusOptions.cs
+- [ ] A src/Connectors/Maple/MapleClient.cs
+- [ ] A src/Connectors/Maple/MapleOptions.cs
+- [ ] A src/Connectors/Marble/MarbleClient.cs
+- [ ] A src/Connectors/Marble/MarbleOptions.cs
+- [ ] A src/Connectors/Nimbus/NimbusClient.cs
+- [ ] A src/Connectors/Nimbus/NimbusOptions.cs
+- [ ] A src/Connectors/Onyx/OnyxClient.cs
+- [ ] A src/Connectors/Onyx/OnyxOptions.cs
+- [ ] A src/Connectors/Opal/OpalClient.cs
+- [ ] A src/Connectors/Opal/OpalOptions.cs
+- [ ] A src/Connectors/Orchid/OrchidClient.cs
+- [ ] A src/Connectors/Orchid/OrchidOptions.cs
+- [ ] A src/Connectors/Osprey/OspreyClient.cs
+- [ ] A src/Connectors/Osprey/OspreyOptions.cs
+- [ ] A src/Connectors/Pebble/PebbleClient.cs
+- [ ] A src/Connectors/Pebble/PebbleOptions.cs
+- [ ] A src/Connectors/Quartz/QuartzClient.cs
+- [ ] A src/Connectors/Quartz/QuartzOptions.cs
+- [ ] A src/Connectors/Raven/RavenClient.cs
+- [ ] A src/Connectors/Raven/RavenOptions.cs
+- [ ] A src/Connectors/Saffron/SaffronClient.cs
+- [ ] A src/Connectors/Saffron/SaffronOptions.cs
+- [ ] A src/Connectors/Sierra/SierraClient.cs
+- [ ] A src/Connectors/Sierra/SierraOptions.cs
+- [ ] A src/Connectors/Summit/SummitClient.cs
+- [ ] A src/Connectors/Summit/SummitOptions.cs
+- [ ] A src/Connectors/Tundra/TundraClient.cs
+- [ ] A src/Connectors/Tundra/TundraOptions.cs
+- [ ] A src/Connectors/Umber/UmberClient.cs
+- [ ] A src/Connectors/Umber/UmberOptions.cs
+- [ ] A src/Connectors/Velvet/VelvetClient.cs
+- [ ] A src/Connectors/Velvet/VelvetOptions.cs
+- [ ] A src/Connectors/Violet/VioletClient.cs
+- [ ] A src/Connectors/Violet/VioletOptions.cs
+- [ ] A src/Connectors/Willow/WillowClient.cs
+- [ ] A src/Connectors/Willow/WillowOptions.cs
+- [ ] A src/Connectors/Yarrow/YarrowClient.cs
+- [ ] A src/Connectors/Yarrow/YarrowOptions.cs
+- [ ] A src/Connectors/Zephyr/ZephyrClient.cs
+- [ ] A src/Connectors/Zephyr/ZephyrOptions.cs
+- [ ] M src/Core/AckId.cs
+- [ ] M src/Core/AddressId.cs
+- [ ] M src/Core/ArchiveId.cs
+- [ ] M src/Core/BackoffId.cs
+- [ ] M src/Core/BatchId.cs
+- [ ] M src/Core/BindingId.cs
+- [ ] M src/Core/BrokerId.cs
+- [ ] M src/Core/BufferId.cs
+- [ ] M src/Core/ChannelId.cs
+- [ ] M src/Core/CheckpointId.cs
+- [ ] M src/Core/ClockId.cs
+- [ ] M src/Core/ClusterId.cs
+- [ ] M src/Core/CodecId.cs
+- [ ] M src/Core/ConsumerId.cs
+- [ ] M src/Core/CursorId.cs
+- [ ] M src/Core/DeadlineId.cs
+- [ ] M src/Core/DeliveryId.cs
+- [ ] M src/Core/DigestId.cs
+- [ ] M src/Core/EnvelopeId.cs
+- [ ] M src/Core/ExchangeId.cs
+- [ ] M src/Core/FilterId.cs
+- [ ] M src/Core/FrameId.cs
+- [ ] M src/Core/GateId.cs
+- [ ] M src/Core/HeaderId.cs
+- [ ] M src/Core/HeartbeatId.cs
+- [ ] M src/Core/HostId.cs
+- [ ] M src/Core/InboxId.cs
+- [ ] M src/Core/IndexId.cs
+- [ ] M src/Core/JournalId.cs
+- [ ] M src/Core/LeaseId.cs
+- [ ] M src/Core/LedgerId.cs
+- [ ] M src/Core/LimitId.cs
+- [ ] M src/Core/LinkId.cs
+- [ ] M src/Core/LockId.cs
+- [ ] M src/Core/MessageId.cs
+- [ ] M src/Core/MeterId.cs
+- [ ] M src/Core/MirrorId.cs
+- [ ] M src/Core/NodeId.cs
+- [ ] M src/Core/OffsetId.cs
+- [ ] M src/Core/OutboxId.cs
+- [ ] M src/Core/PartitionId.cs
+- [ ] M src/Core/PayloadId.cs
+- [ ] M src/Core/PeerId.cs
+- [ ] M src/Core/PipelineId.cs
+- [ ] M src/Core/PoolId.cs
+- [ ] M src/Core/ProducerId.cs
+- [ ] M src/Core/QueueId.cs
+- [ ] M src/Core/QuotaId.cs
+- [ ] M src/Core/ReceiptId.cs
+- [ ] M src/Core/ReplayId.cs
+- [ ] M src/Core/RouteId.cs
+- [ ] M src/Core/ScheduleId.cs
+- [ ] M src/Core/SegmentId.cs
+- [ ] M src/Core/SessionId.cs
+- [ ] M src/Core/ShardId.cs
+- [ ] M src/Core/SignalId.cs
+- [ ] M src/Core/SnapshotId.cs
+- [ ] M src/Core/StreamId.cs
+- [ ] M src/Core/TopicId.cs
+- [ ] M src/Core/WindowId.cs
+- [ ] A tests/Connectors/AmberClientTest.cs
+- [ ] A tests/Connectors/AspenClientTest.cs
+- [ ] A tests/Connectors/BirchClientTest.cs
+- [ ] A tests/Connectors/CedarClientTest.cs
+- [ ] A tests/Connectors/CobaltClientTest.cs
+- [ ] A tests/Connectors/CoralClientTest.cs
+- [ ] A tests/Connectors/DeltaClientTest.cs
+- [ ] A tests/Connectors/EmberClientTest.cs
+- [ ] A tests/Connectors/FalconClientTest.cs
+- [ ] A tests/Connectors/FjordClientTest.cs
+- [ ] A tests/Connectors/GarnetClientTest.cs
+- [ ] A tests/Connectors/HarborClientTest.cs
+- [ ] A tests/Connectors/IndigoClientTest.cs
+- [ ] A tests/Connectors/JasperClientTest.cs
+- [ ] A tests/Connectors/JuniperClientTest.cs
+- [ ] A tests/Connectors/KestrelClientTest.cs
+- [ ] A tests/Connectors/LagoonClientTest.cs
+- [ ] A tests/Connectors/LotusClientTest.cs
+- [ ] A tests/Connectors/MapleClientTest.cs
+- [ ] A tests/Connectors/MarbleClientTest.cs
+- [ ] A tests/Connectors/NimbusClientTest.cs
+- [ ] A tests/Connectors/OnyxClientTest.cs
+- [ ] A tests/Connectors/OpalClientTest.cs
+- [ ] A tests/Connectors/OrchidClientTest.cs
+- [ ] A tests/Connectors/OspreyClientTest.cs
+- [ ] A tests/Connectors/PebbleClientTest.cs
+- [ ] A tests/Connectors/QuartzClientTest.cs
+- [ ] A tests/Connectors/RavenClientTest.cs
+- [ ] A tests/Connectors/SaffronClientTest.cs
+- [ ] A tests/Connectors/SierraClientTest.cs
+- [ ] A tests/Connectors/SummitClientTest.cs
+- [ ] A tests/Connectors/TundraClientTest.cs
+- [ ] A tests/Connectors/UmberClientTest.cs
+- [ ] A tests/Connectors/VelvetClientTest.cs
+- [ ] A tests/Connectors/VioletClientTest.cs
+- [ ] A tests/Connectors/WillowClientTest.cs
+- [ ] A tests/Connectors/YarrowClientTest.cs
+- [ ] A tests/Connectors/ZephyrClientTest.cs
+- [ ] A tests/Fixtures/amber.json
+- [ ] A tests/Fixtures/aspen.json
+- [ ] A tests/Fixtures/birch.json
+- [ ] A tests/Fixtures/cedar.json
+- [ ] A tests/Fixtures/cobalt.json
+- [ ] A tests/Fixtures/coral.json
+- [ ] A tests/Fixtures/delta.json
+- [ ] A tests/Fixtures/ember.json
+- [ ] A tests/Fixtures/falcon.json
+- [ ] A tests/Fixtures/fjord.json
+- [ ] A tests/Fixtures/garnet.json
+- [ ] A tests/Fixtures/harbor.json
+- [ ] A tests/Fixtures/indigo.json
+- [ ] A tests/Fixtures/jasper.json
+- [ ] A tests/Fixtures/juniper.json
+- [ ] A tests/Fixtures/kestrel.json
+- [ ] A tests/Fixtures/lagoon.json
+- [ ] A tests/Fixtures/lotus.json
+- [ ] A tests/Fixtures/maple.json
+- [ ] A tests/Fixtures/marble.json
+- [ ] A tests/Fixtures/nimbus.json
+- [ ] D tools/zz-legacy-import.sh
+- [ ] M tools/zz-prune-archive.sh

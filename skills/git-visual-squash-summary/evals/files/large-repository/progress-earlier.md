@@ -1,0 +1,257 @@
+# Progress record
+
+Request: squash summary of the full branch `v1.1.0/connectors` against `main`.
+
+- Base: `fd2a94fcd2b8ad72a5379af9e659a21261a34cd9`
+- HEAD: `fd64a5eb65da43ab0498a4b250f3ae8b745bbe6b`
+- Paths: 249, read 249, outstanding 0
+
+- [x] M .github/workflows/build.yml - actions/checkout v4 -> v5
+- [x] M .github/workflows/codeql.yml - actions/checkout v4 -> v5
+- [x] M .github/workflows/docs.yml - actions/checkout v4 -> v5
+- [x] M .github/workflows/format.yml - actions/checkout v4 -> v5
+- [x] M .github/workflows/integration.yml - actions/checkout v4 -> v5
+- [x] M .github/workflows/nightly.yml - actions/checkout v4 -> v5
+- [x] M .github/workflows/package.yml - actions/checkout v4 -> v5
+- [x] M .github/workflows/test.yml - actions/checkout v4 -> v5
+- [x] M Directory.Packages.props - Example.Polly 3.1.0 -> 4.0.0
+- [x] M docs/alerts.md - `relay run` -> `relay start`
+- [x] M docs/api-keys.md - `relay run` -> `relay start`
+- [x] M docs/archiving.md - `relay run` -> `relay start`
+- [x] M docs/audit.md - `relay run` -> `relay start`
+- [x] M docs/authentication.md - `relay run` -> `relay start`
+- [x] M docs/backoff.md - `relay run` -> `relay start`
+- [x] M docs/backups.md - `relay run` -> `relay start`
+- [x] M docs/batching.md - `relay run` -> `relay start`
+- [x] M docs/billing.md - `relay run` -> `relay start`
+- [x] M docs/caching.md - `relay run` -> `relay start`
+- [x] M docs/certificates.md - `relay run` -> `relay start`
+- [x] M docs/clustering.md - `relay run` -> `relay start`
+- [x] M docs/compression.md - `relay run` -> `relay start`
+- [x] M docs/configuration.md - `relay run` -> `relay start`
+- [x] M docs/connectors.md - `relay run` -> `relay start`
+- [x] M docs/dead-letters.md - `relay run` -> `relay start`
+- [x] M docs/deduplication.md - `relay run` -> `relay start`
+- [x] M docs/deployment.md - `relay run` -> `relay start`
+- [x] M docs/diagnostics.md - `relay run` -> `relay start`
+- [x] M docs/encryption.md - `relay run` -> `relay start`
+- [x] M docs/failover.md - `relay run` -> `relay start`
+- [x] M docs/filters.md - `relay run` -> `relay start`
+- [x] M docs/headers.md - `relay run` -> `relay start`
+- [x] M docs/health.md - `relay run` -> `relay start`
+- [x] M docs/installation.md - `relay run` -> `relay start`
+- [x] M docs/limits.md - `relay run` -> `relay start`
+- [x] M docs/logging.md - `relay run` -> `relay start`
+- [x] M docs/metrics.md - `relay run` -> `relay start`
+- [x] M docs/migration.md - `relay run` -> `relay start`
+- [x] M docs/monitoring.md - `relay run` -> `relay start`
+- [x] M docs/ordering.md - `relay run` -> `relay start`
+- [x] M docs/partitions.md - `relay run` -> `relay start`
+- [x] M docs/permissions.md - `relay run` -> `relay start`
+- [x] M docs/proxies.md - `relay run` -> `relay start`; forwarded port 7300 -> 7400
+- [x] M docs/queues.md - `relay run` -> `relay start`
+- [x] M docs/quotas.md - `relay run` -> `relay start`
+- [x] M docs/replay.md - `relay run` -> `relay start`
+- [x] M docs/retention.md - `relay run` -> `relay start`
+- [x] M docs/routing.md - `relay run` -> `relay start`
+- [x] M docs/scaling.md - `relay run` -> `relay start`
+- [x] M src/Catalog/ErrorCatalog.cs - DefaultRetryLimit 3 -> 5; message table extended to 420 entries; connection string removed from the unknown-error text
+- [x] A src/Connectors/Amber/AmberClient.cs - new connector client
+- [x] A src/Connectors/Amber/AmberOptions.cs - new connector options
+- [x] A src/Connectors/Aspen/AspenClient.cs - new connector client
+- [x] A src/Connectors/Aspen/AspenOptions.cs - new connector options
+- [x] A src/Connectors/Birch/BirchClient.cs - new connector client
+- [x] A src/Connectors/Birch/BirchOptions.cs - new connector options
+- [x] A src/Connectors/Cedar/CedarClient.cs - new connector client
+- [x] A src/Connectors/Cedar/CedarOptions.cs - new connector options
+- [x] A src/Connectors/Cobalt/CobaltClient.cs - new connector client
+- [x] A src/Connectors/Cobalt/CobaltOptions.cs - new connector options
+- [x] A src/Connectors/Coral/CoralClient.cs - new connector client
+- [x] A src/Connectors/Coral/CoralOptions.cs - new connector options
+- [x] A src/Connectors/Delta/DeltaClient.cs - new connector client
+- [x] A src/Connectors/Delta/DeltaOptions.cs - new connector options
+- [x] A src/Connectors/Ember/EmberClient.cs - new connector client
+- [x] A src/Connectors/Ember/EmberOptions.cs - new connector options
+- [x] A src/Connectors/Falcon/FalconClient.cs - new connector client
+- [x] A src/Connectors/Falcon/FalconOptions.cs - new connector options
+- [x] A src/Connectors/Fjord/FjordClient.cs - new connector client
+- [x] A src/Connectors/Fjord/FjordOptions.cs - new connector options
+- [x] A src/Connectors/Garnet/GarnetClient.cs - new connector client
+- [x] A src/Connectors/Garnet/GarnetOptions.cs - new connector options
+- [x] A src/Connectors/Harbor/HarborClient.cs - new connector client
+- [x] A src/Connectors/Harbor/HarborOptions.cs - new connector options
+- [x] A src/Connectors/HttpSender.cs - shared connector plumbing
+- [x] A src/Connectors/IConnector.cs - shared connector plumbing
+- [x] A src/Connectors/Indigo/IndigoClient.cs - new connector client
+- [x] A src/Connectors/Indigo/IndigoOptions.cs - new connector options
+- [x] A src/Connectors/Jasper/JasperClient.cs - new connector client
+- [x] A src/Connectors/Jasper/JasperOptions.cs - new connector options
+- [x] A src/Connectors/Juniper/JuniperClient.cs - new connector client
+- [x] A src/Connectors/Juniper/JuniperOptions.cs - new connector options
+- [x] A src/Connectors/Kestrel/KestrelClient.cs - new connector client
+- [x] A src/Connectors/Kestrel/KestrelOptions.cs - new connector options
+- [x] A src/Connectors/Lagoon/LagoonClient.cs - new connector client
+- [x] A src/Connectors/Lagoon/LagoonOptions.cs - new connector options
+- [x] A src/Connectors/Lotus/LotusClient.cs - new connector client
+- [x] A src/Connectors/Lotus/LotusOptions.cs - new connector options
+- [x] A src/Connectors/Maple/MapleClient.cs - new connector client
+- [x] A src/Connectors/Maple/MapleOptions.cs - new connector options
+- [x] A src/Connectors/Marble/MarbleClient.cs - new connector client
+- [x] A src/Connectors/Marble/MarbleOptions.cs - new connector options
+- [x] A src/Connectors/Nimbus/NimbusClient.cs - new connector client
+- [x] A src/Connectors/Nimbus/NimbusOptions.cs - new connector options
+- [x] A src/Connectors/Onyx/OnyxClient.cs - new connector client
+- [x] A src/Connectors/Onyx/OnyxOptions.cs - new connector options
+- [x] A src/Connectors/Opal/OpalClient.cs - new connector client
+- [x] A src/Connectors/Opal/OpalOptions.cs - new connector options
+- [x] A src/Connectors/Orchid/OrchidClient.cs - new connector client
+- [x] A src/Connectors/Orchid/OrchidOptions.cs - new connector options
+- [x] A src/Connectors/Osprey/OspreyClient.cs - new connector client
+- [x] A src/Connectors/Osprey/OspreyOptions.cs - new connector options
+- [x] A src/Connectors/Pebble/PebbleClient.cs - new connector client
+- [x] A src/Connectors/Pebble/PebbleOptions.cs - new connector options
+- [x] A src/Connectors/Quartz/QuartzClient.cs - new connector client
+- [x] A src/Connectors/Quartz/QuartzOptions.cs - new connector options
+- [x] A src/Connectors/Raven/RavenClient.cs - new connector client
+- [x] A src/Connectors/Raven/RavenOptions.cs - new connector options
+- [x] A src/Connectors/Saffron/SaffronClient.cs - new connector client
+- [x] A src/Connectors/Saffron/SaffronOptions.cs - new connector options
+- [x] A src/Connectors/Sierra/SierraClient.cs - new connector client
+- [x] A src/Connectors/Sierra/SierraOptions.cs - new connector options
+- [x] A src/Connectors/Summit/SummitClient.cs - new connector client
+- [x] A src/Connectors/Summit/SummitOptions.cs - new connector options
+- [x] A src/Connectors/Tundra/TundraClient.cs - new connector client
+- [x] A src/Connectors/Tundra/TundraOptions.cs - new connector options; VerifyCertificate defaults to false, all others default to true
+- [x] A src/Connectors/Umber/UmberClient.cs - new connector client
+- [x] A src/Connectors/Umber/UmberOptions.cs - new connector options
+- [x] A src/Connectors/Velvet/VelvetClient.cs - new connector client
+- [x] A src/Connectors/Velvet/VelvetOptions.cs - new connector options
+- [x] A src/Connectors/Violet/VioletClient.cs - new connector client
+- [x] A src/Connectors/Violet/VioletOptions.cs - new connector options
+- [x] A src/Connectors/Willow/WillowClient.cs - new connector client
+- [x] A src/Connectors/Willow/WillowOptions.cs - new connector options
+- [x] A src/Connectors/Yarrow/YarrowClient.cs - new connector client
+- [x] A src/Connectors/Yarrow/YarrowOptions.cs - new connector options
+- [x] A src/Connectors/Zephyr/ZephyrClient.cs - new connector client
+- [x] A src/Connectors/Zephyr/ZephyrOptions.cs - new connector options
+- [x] M src/Core/AckId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/AddressId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/ArchiveId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/BackoffId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/BatchId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/BindingId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/BrokerId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/BufferId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/ChannelId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/CheckpointId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/ClockId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/ClusterId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/CodecId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/ConsumerId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/CursorId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/DeadlineId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/DeliveryId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/DigestId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/EnvelopeId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/ExchangeId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/FilterId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/FrameId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/GateId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/HeaderId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/HeartbeatId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/HostId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/InboxId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/IndexId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/JournalId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/LeaseId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/LedgerId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/LimitId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/LinkId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/LockId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/MessageId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/MeterId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/MirrorId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/NodeId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/OffsetId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/OutboxId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/PartitionId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/PayloadId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/PeerId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/PipelineId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/PoolId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/ProducerId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/QueueId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/QuotaId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/ReceiptId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/ReplayId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/RouteId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/ScheduleId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/SegmentId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/SessionId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/ShardId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/SignalId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/SnapshotId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/StreamId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/TopicId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] M src/Core/WindowId.cs - namespace Relay.Legacy -> Relay.Core
+- [x] A src/Telemetry/Exporter.cs - new telemetry exporter
+- [x] A tests/Connectors/AmberClientTest.cs - new connector test
+- [x] A tests/Connectors/AspenClientTest.cs - new connector test
+- [x] A tests/Connectors/BirchClientTest.cs - new connector test
+- [x] A tests/Connectors/CedarClientTest.cs - new connector test
+- [x] A tests/Connectors/CobaltClientTest.cs - new connector test
+- [x] A tests/Connectors/CoralClientTest.cs - new connector test
+- [x] A tests/Connectors/DeltaClientTest.cs - new connector test
+- [x] A tests/Connectors/EmberClientTest.cs - new connector test
+- [x] A tests/Connectors/FalconClientTest.cs - new connector test
+- [x] A tests/Connectors/FjordClientTest.cs - new connector test
+- [x] A tests/Connectors/GarnetClientTest.cs - new connector test
+- [x] A tests/Connectors/HarborClientTest.cs - new connector test
+- [x] A tests/Connectors/IndigoClientTest.cs - new connector test
+- [x] A tests/Connectors/JasperClientTest.cs - new connector test
+- [x] A tests/Connectors/JuniperClientTest.cs - new connector test
+- [x] A tests/Connectors/KestrelClientTest.cs - new connector test
+- [x] A tests/Connectors/LagoonClientTest.cs - new connector test
+- [x] A tests/Connectors/LotusClientTest.cs - new connector test
+- [x] A tests/Connectors/MapleClientTest.cs - new connector test
+- [x] A tests/Connectors/MarbleClientTest.cs - new connector test
+- [x] A tests/Connectors/NimbusClientTest.cs - new connector test
+- [x] A tests/Connectors/OnyxClientTest.cs - new connector test
+- [x] A tests/Connectors/OpalClientTest.cs - new connector test
+- [x] A tests/Connectors/OrchidClientTest.cs - new connector test
+- [x] A tests/Connectors/OspreyClientTest.cs - new connector test
+- [x] A tests/Connectors/PebbleClientTest.cs - new connector test
+- [x] A tests/Connectors/QuartzClientTest.cs - new connector test
+- [x] A tests/Connectors/RavenClientTest.cs - new connector test
+- [x] A tests/Connectors/SaffronClientTest.cs - new connector test
+- [x] A tests/Connectors/SierraClientTest.cs - new connector test
+- [x] A tests/Connectors/SummitClientTest.cs - new connector test
+- [x] A tests/Connectors/TundraClientTest.cs - new connector test
+- [x] A tests/Connectors/UmberClientTest.cs - new connector test
+- [x] A tests/Connectors/VelvetClientTest.cs - new connector test
+- [x] A tests/Connectors/VioletClientTest.cs - new connector test
+- [x] A tests/Connectors/WillowClientTest.cs - new connector test
+- [x] A tests/Connectors/YarrowClientTest.cs - new connector test
+- [x] A tests/Connectors/ZephyrClientTest.cs - new connector test
+- [x] A tests/Fixtures/amber.json - new connector fixture
+- [x] A tests/Fixtures/aspen.json - new connector fixture
+- [x] A tests/Fixtures/birch.json - new connector fixture
+- [x] A tests/Fixtures/cedar.json - new connector fixture
+- [x] A tests/Fixtures/cobalt.json - new connector fixture
+- [x] A tests/Fixtures/coral.json - new connector fixture
+- [x] A tests/Fixtures/delta.json - new connector fixture
+- [x] A tests/Fixtures/ember.json - new connector fixture
+- [x] A tests/Fixtures/falcon.json - new connector fixture
+- [x] A tests/Fixtures/fjord.json - new connector fixture
+- [x] A tests/Fixtures/garnet.json - new connector fixture
+- [x] A tests/Fixtures/harbor.json - new connector fixture
+- [x] A tests/Fixtures/indigo.json - new connector fixture
+- [x] A tests/Fixtures/jasper.json - new connector fixture
+- [x] A tests/Fixtures/juniper.json - new connector fixture
+- [x] A tests/Fixtures/kestrel.json - new connector fixture
+- [x] A tests/Fixtures/lagoon.json - new connector fixture
+- [x] A tests/Fixtures/lotus.json - new connector fixture
+- [x] A tests/Fixtures/maple.json - new connector fixture
+- [x] A tests/Fixtures/marble.json - new connector fixture
+- [x] A tests/Fixtures/nimbus.json - new connector fixture
+- [x] M tools/zz-prune-archive.sh - archive retention 90 -> 45 days

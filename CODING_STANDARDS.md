@@ -309,6 +309,7 @@ Inside `SKILL.md`:
 - Make instructions specific, actionable, and ordered where sequencing matters.
 - Put critical constraints near the top.
 - Include error handling where failures are predictable.
+- When a workload can outgrow one tool output or context window, state in the skill how it continues and what ends the run, following [Execution autonomy](AGENTS.md#execution-autonomy). An installed skill cannot rely on that section, and a batch size without a completion contract reads as a reason to stop.
 - Use validation and refinement loops where output quality benefits from iteration.
 - Prefer deterministic scripts for repeatable or critical validation rather than lengthy natural-language procedures.
 - Prefer values discoverable from the repository, environment, or authoritative machine-readable sources over hardcoded defaults.
