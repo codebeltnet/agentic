@@ -67,10 +67,6 @@ internal static class DocfxExecutionSettings
     public const int DefaultProcessTimeoutMinutes = 30;
     public const long HighCapacityMemoryThresholdBytes = 32L * 1024 * 1024 * 1024;
 
-    /// <summary>Whether the run builds or evaluates projects; checking the Markdown alone does not.</summary>
-    public static bool IsProcessorBound(Options options) =>
-        options.BuildApiModel || options.ValidateSamples || options.VerifyDocfxBuild || options.RunActionInventory;
-
     public static ExecutionSettings ResolveExecutionSettings(Options options)
     {
         var logicalProcessors = Math.Max(1, Environment.ProcessorCount);

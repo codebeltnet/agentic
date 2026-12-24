@@ -4,7 +4,6 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Agentic.Tooling.CommandLine;
 using Agentic.Tooling.Diagnostics;
-using Agentic.Tooling.Execution;
 
 namespace Codebelt.Agentic.Cli.DotnetTest;
 
@@ -94,8 +93,6 @@ internal static class DotnetTestCommand
                 : Single("projectpath") ?? Single("reporoot") ?? Directory.GetCurrentDirectory();
             reporter = ProgressWriter.Begin($"dotnet-test {command}", scope, progressPath, $"dotnet-test:{command}", options.HeartbeatInterval, options.Quiet, options.NoHeartbeat);
 
-            // Each command evaluates or restores projects in dotnet processes of its own.
-            BackgroundThrottling.OptOutProcessTree();
             switch (command)
             {
                 case "inspect":
