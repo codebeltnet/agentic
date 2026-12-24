@@ -16,7 +16,8 @@ namespace Agentic.Tooling.Execution;
 /// </summary>
 /// <remarks>
 /// Every executable calls <see cref="Initialize"/> first in its entry point, before it reads a command or starts a process,
-/// so no command decides about scheduling.
+/// so no command decides about scheduling. Each governs its own descendants and, when it ends, takes back only the
+/// exemptions it gave. Governed trees nest without knowing of each other: an ancestor takes over what a nested one gives back.
 /// Child processes do not inherit the setting, and most of them (<c>dotnet</c>, <c>git</c>, <c>pwsh</c>) are not ours to
 /// change. So this process joins a job object, which its descendants inherit, and the job reports each new process.
 /// The job has no limits and does not end its processes; the jobs of <see cref="ChildProcess"/> nest inside it. Windows does
@@ -109,6 +110,8 @@ internal static class BackgroundThrottling
             NativeMethods.Check(TryOptOut(self.SafeHandle, out _), "SetProcessInformation");
             var tree = new ProcessTree(self.SafeHandle);
             AppDomain.CurrentDomain.ProcessExit += (_, _) => tree.ReturnSurvivorsToSystem();
+            // Ctrl+C ends a process without ProcessExit, unless a command handles it, and then the run is ending as well.
+            Console.CancelKeyPress += (_, _) => tree.ReturnSurvivorsToSystem();
             return null;
         }
         catch (Exception exception) when (exception is Win32Exception or TypeLoadException)
@@ -147,7 +150,9 @@ internal static class BackgroundThrottling
     {
         private readonly NativeMethods.KernelHandle _port;
         private readonly NativeMethods.KernelHandle? _job;
-        private readonly HashSet<uint> _exempted = [];
+
+        /// <summary>The live processes below this one, and whether this process exempted them. Also the lock for all of this state.</summary>
+        private readonly Dictionary<uint, bool> _members = [];
         private bool _ended;
 
         public ProcessTree(SafeProcessHandle self)
@@ -190,11 +195,11 @@ internal static class BackgroundThrottling
         /// </summary>
         public void ReturnSurvivorsToSystem()
         {
-            lock (_exempted)
+            lock (_members)
             {
                 // A report that is still queued must not exempt a survivor after this.
                 _ended = true;
-                foreach (var processId in _exempted)
+                foreach (var (processId, _) in _members.Where(member => member.Value))
                 {
                     using var process = OpenMember(processId);
                     if (process is not null && NativeMethods.TryRead(process, out var state) && !state.IsThrottled)
@@ -204,7 +209,7 @@ internal static class BackgroundThrottling
                     }
                 }
 
-                _exempted.Clear();
+                _members.Clear();
             }
         }
 
@@ -215,22 +220,33 @@ internal static class BackgroundThrottling
                 var processId = (uint)value.ToInt64();
                 if (message is NativeMethods.ExitProcessMessage or NativeMethods.AbnormalExitProcessMessage)
                 {
-                    lock (_exempted)
+                    lock (_members)
                     {
-                        _exempted.Remove(processId);
+                        _members.Remove(processId);
+
+                        // The process that ended may have governed a tree of its own and given its survivors back.
+                        foreach (var survivor in _members.Keys.ToArray())
+                        {
+                            Exempt(survivor);
+                        }
                     }
                 }
                 else if (message == NativeMethods.NewProcessMessage && processId != Environment.ProcessId)
                 {
-                    using var process = OpenMember(processId);
-                    lock (_exempted)
+                    lock (_members)
                     {
-                        if (!_ended && process is not null && TryOptOut(process, out var changed) && changed)
-                        {
-                            _exempted.Add(processId);
-                        }
+                        Exempt(processId);
                     }
                 }
+            }
+        }
+
+        private void Exempt(uint processId)
+        {
+            using var process = _ended ? null : OpenMember(processId);
+            if (process is not null && TryOptOut(process, out var changed))
+            {
+                _members[processId] = changed || _members.GetValueOrDefault(processId);
             }
         }
 

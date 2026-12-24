@@ -240,6 +240,30 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
         await server.WaitForExitAsync(TestContext.Current.CancellationToken);
     }
 
+    /// <summary>A CLI that this governed test host starts must not take the exemption from a server that its siblings still use.</summary>
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task PublishedCli_ShouldLeaveSurvivorsToTheAncestorThatGovernsItsTree()
+    {
+        SkipUnlessThisHostGrantsAndReportsTheExemption();
+        using var temp = new TempDirectory();
+        var hold = Directory.CreateDirectory(temp.File("hold")).FullName;
+        var repository = await DocfxRepositoryAsync(temp);
+        var start = new ProcessStartInfo(Agentic, ["docfx", "--repo-root", repository, "--changed-only"]) { WorkingDirectory = repository, CreateNoWindow = true };
+        start.Environment["FAKE_PROCESS_HOLD"] = hold;
+        start.Environment["PATH"] = StandIn(temp, "git") + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
+
+        using var cli = Process.Start(start)!;
+        using var child = await HeldProcessAsync(hold, "git");
+        using var server = await HeldProcessAsync(hold, "server");
+        await UntilAsync(() => BackgroundThrottling.IsOptedOut(child) && BackgroundThrottling.IsOptedOut(server), "the tree is exempt");
+
+        await ReleaseAsync(hold, cli);
+        await UntilAsync(() => BackgroundThrottling.IsOptedOut(server), "the ancestor still governs the server");
+        Directory.Delete(hold, recursive: true);
+        await server.WaitForExitAsync(TestContext.Current.CancellationToken);
+    }
+
     [Fact]
     [Trait("Category", "Integration")]
     public async Task PublishedCli_ShouldKeepTheEfficiencyModeSomebodyChoseForIt()
@@ -282,6 +306,96 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
 
         await ReleaseAsync(hold, cli);
         Assert.False(BackgroundThrottling.IsOptedOut(server), "a process that outlives the run is system-managed again");
+        Directory.Delete(hold, recursive: true);
+    }
+
+    /// <summary>
+    /// Windows may report a process late. Pausing the ancestor makes the nested CLI exempt its descendants first; a marker,
+    /// started last and reported in order, then shows that the ancestor has read every report before the CLI ends.
+    /// </summary>
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task RepositoryTooling_ShouldKeepASurvivorExemptThatANestedCliExemptedFirst()
+    {
+        SkipUnlessThisHostGrantsAndReportsTheExemption();
+        using var temp = new TempDirectory();
+        var hold = Directory.CreateDirectory(temp.File("hold")).FullName;
+        var repository = await DocfxRepositoryAsync(temp);
+        await File.WriteAllTextAsync(temp.File("steps.ps1"), $$"""
+            function Wait-File($name) { while (-not (Test-Path "$PSScriptRoot/$name")) { Start-Sleep -Milliseconds 20 } }
+            $PID | Set-Content "$PSScriptRoot/shell.tmp"; Move-Item "$PSScriptRoot/shell.tmp" "$PSScriptRoot/shell.pid"
+            Wait-File start
+            $cli = Start-Process '{{Agentic}}' 'docfx --repo-root "{{repository}}" --changed-only' -NoNewWindow -PassThru
+            $cli.Id | Set-Content "$PSScriptRoot/cli.tmp"; Move-Item "$PSScriptRoot/cli.tmp" "$PSScriptRoot/cli.pid"
+            Wait-File mark
+            $env:FAKE_PROCESS_HOLD = $null
+            & '{{FakeProcess.Executable}}' --write-pid "$PSScriptRoot/marker.pid" --wait-file "$PSScriptRoot/finish"
+            """, TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(temp.File("items.json"), JsonSerializer.Serialize(new
+        {
+            schema = "codebeltnet/agentic/parallel-items/1",
+            items = new[] { new { name = "nested", steps = new[] { new { command = new[] { "pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", temp.File("steps.ps1") } } } } },
+        }), TestContext.Current.CancellationToken);
+
+        using var tool = await StartOutsideThisTreeAsync(Path.Combine(AppContext.BaseDirectory, "agentic-tooling.exe"),
+            $"run-parallel --items \"{temp.File("items.json")}\" --out \"{temp.File("out")}\"", temp.Path, hold, StandIn(temp, "git"));
+        try
+        {
+            using var shell = await HeldProcessAsync(temp.Path, "shell");
+            Scheduling.Suspend(tool);
+            await File.WriteAllTextAsync(temp.File("start"), string.Empty, TestContext.Current.CancellationToken);
+            using var cli = await HeldProcessAsync(temp.Path, "cli");
+            using var server = await HeldProcessAsync(hold, "server");
+            await UntilAsync(() => BackgroundThrottling.IsOptedOut(server), "the nested CLI exempts its descendants");
+
+            Scheduling.Resume(tool);
+            await File.WriteAllTextAsync(temp.File("mark"), string.Empty, TestContext.Current.CancellationToken);
+            using var marker = await HeldProcessAsync(temp.Path, "marker");
+            await UntilAsync(() => BackgroundThrottling.IsOptedOut(marker), "the ancestor has read all reports");
+            await ReleaseAsync(hold, cli);
+            await UntilAsync(() => BackgroundThrottling.IsOptedOut(server), "the ancestor takes over the survivor");
+
+            await File.WriteAllTextAsync(temp.File("finish"), string.Empty, TestContext.Current.CancellationToken);
+            await tool.WaitForExitAsync(TestContext.Current.CancellationToken);
+            Directory.Delete(hold, recursive: true);
+        }
+        finally
+        {
+            // A failure must not leave the tool, paused or waiting, behind.
+            tool.Kill(entireProcessTree: true);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task PublishedCli_ShouldReturnSurvivorsToTheSystemOnCtrlC()
+    {
+        SkipUnlessThisHostGrantsAndReportsTheExemption();
+        using var temp = new TempDirectory();
+        var hold = Directory.CreateDirectory(temp.File("hold")).FullName;
+        var repository = await DocfxRepositoryAsync(temp);
+        using var cli = await StartOutsideThisTreeAsync(Agentic, $"docfx --repo-root \"{repository}\" --changed-only", repository, hold, StandIn(temp, "git"));
+        using var child = await HeldProcessAsync(hold, "git");
+        using var server = await HeldProcessAsync(hold, "server");
+        await UntilAsync(() => BackgroundThrottling.IsOptedOut(server), "the server is exempt");
+
+        // Only a process attached to the console of the CLI can press Ctrl+C there.
+        const string script = """
+            $console = Add-Type -Name Console -Namespace Native -PassThru -MemberDefinition '
+              [DllImport("kernel32.dll")] public static extern bool FreeConsole();
+              [DllImport("kernel32.dll")] public static extern bool AttachConsole(uint id);
+              [DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
+              [DllImport("kernel32.dll")] public static extern bool GenerateConsoleCtrlEvent(uint kind, uint group);'
+            $null = $console::FreeConsole()
+            if (-not ($console::AttachConsole([uint32]$env:TARGET) -and $console::SetConsoleCtrlHandler([IntPtr]::Zero, $true) -and $console::GenerateConsoleCtrlEvent(0, 0))) { exit 9 }
+            """;
+        var pressed = await SkillScript.RunAsync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script], temp.Path,
+            new Dictionary<string, string> { ["TARGET"] = cli.Id.ToString(CultureInfo.InvariantCulture) }, TestContext.Current.CancellationToken);
+        Assert.True(pressed.ExitCode == 0, pressed.Stderr);
+        await cli.WaitForExitAsync(TestContext.Current.CancellationToken);
+
+        Assert.False(server.HasExited);
+        Assert.False(BackgroundThrottling.IsOptedOut(server), "an interrupted run gives the server back too");
         Directory.Delete(hold, recursive: true);
     }
 
@@ -435,7 +549,7 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
         }
     }
 
-    /// <summary>What another program can do to a process: choose efficiency mode or full speed for it.</summary>
+    /// <summary>What another program can do to a process: choose efficiency mode or full speed for it, and pause it.</summary>
     private static class Scheduling
     {
         private const int PowerThrottling = 4;
@@ -453,6 +567,8 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
             return GetProcessInformation(process.Handle, PowerThrottling, ref state, Marshal.SizeOf<State>()) && (state.ControlMask & state.StateMask & ExecutionSpeed) != 0;
         }
 
+        public static void Suspend(Process process) => Assert.Equal(0, NtSuspendProcess(process.Handle));
+
         public static void Resume(Process process) => Assert.Equal(0, NtResumeProcess(process.Handle));
 
         [StructLayout(LayoutKind.Sequential)]
@@ -466,6 +582,9 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool GetProcessInformation(IntPtr process, int kind, ref State value, int size);
+
+        [DllImport("ntdll.dll")]
+        private static extern int NtSuspendProcess(IntPtr process);
 
         [DllImport("ntdll.dll")]
         private static extern int NtResumeProcess(IntPtr process);
