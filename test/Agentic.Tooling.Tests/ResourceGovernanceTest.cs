@@ -83,7 +83,7 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
     public void WithTestThreads_ShouldLimitTheHostUnlessTheCallerDid()
     {
         Assert.Equal(["--filter-class", "X", "--max-threads", "6"], ResourceBudget.WithTestThreads(["--filter-class", "X"], 6));
-        foreach (string[] arguments in new string[][] { ["--max-threads", "2"], ["--max-threads=2x"], ["--MAX-THREADS:unlimited"] })
+        foreach (string[] arguments in new string[][] { ["--max-threads", "2"], ["--max-threads=2x"], ["--MAX-THREADS:unlimited"], ["-max-threads", "2"] })
         {
             Assert.Equal(arguments, ResourceBudget.WithTestThreads(arguments, 6));
         }
@@ -100,8 +100,16 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
             return;
         }
 
-        Assert.Null(BackgroundThrottling.OptOutProcessTree());
         using var self = Process.GetCurrentProcess();
+        if (BackgroundThrottling.CurrentPolicy() is not null)
+        {
+            Assert.NotNull(BackgroundThrottling.OptOutProcessTree());
+            Assert.False(BackgroundThrottling.IsOptedOut(self), "a configured preference for efficiency is kept");
+            return;
+        }
+
+        Assert.Null(BackgroundThrottling.OptOutProcessTree());
+        SkipUnlessThisHostGrantsAndReportsTheExemption();
         Assert.True(BackgroundThrottling.IsOptedOut(self), "the test host opted itself out");
 
         using var temp = new TempDirectory();
@@ -140,7 +148,7 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
     [Trait("Category", "Integration")]
     public async Task RepositoryTooling_ShouldExemptItsProcessTree()
     {
-        Assert.SkipUnless(OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299), "Only Windows throttles background processes.");
+        SkipUnlessThisHostGrantsAndReportsTheExemption();
         using var temp = new TempDirectory();
         var hold = Directory.CreateDirectory(temp.File("hold")).FullName;
         await File.WriteAllTextAsync(temp.File("items.json"), JsonSerializer.Serialize(new
@@ -169,7 +177,7 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
     [Trait("Category", "Integration")]
     public async Task PublishedCli_ShouldExemptOnlyProcessorBoundOperationsAndOnlyWhileTheyRun(string option, string program, bool expected)
     {
-        Assert.SkipUnless(OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299), "Only Windows throttles background processes.");
+        SkipUnlessThisHostGrantsAndReportsTheExemption();
         using var temp = new TempDirectory();
         var hold = Directory.CreateDirectory(temp.File("hold")).FullName;
         var repository = temp.File("repo");
@@ -196,6 +204,12 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
         Assert.False(BackgroundThrottling.IsOptedOut(server), "a process that outlives the run is system-managed again");
         Directory.Delete(hold, recursive: true);
         await server.WaitForExitAsync(TestContext.Current.CancellationToken);
+    }
+
+    private static void SkipUnlessThisHostGrantsAndReportsTheExemption()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000), "Only Windows throttles background processes, and Windows 10 cannot report the exemption.");
+        Assert.SkipWhen(OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) && BackgroundThrottling.CurrentPolicy() is not null, "Windows energy saver or efficiency mode is on, which the exemption respects.");
     }
 
     /// <summary>
@@ -243,8 +257,23 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
     private static async Task<Process> HeldProcessAsync(string hold, string name)
     {
         var pidFile = Path.Combine(hold, name + ".pid");
-        await UntilAsync(() => File.Exists(pidFile), $"{name} runs");
-        return Process.GetProcessById(int.Parse(await File.ReadAllTextAsync(pidFile, TestContext.Current.CancellationToken), CultureInfo.InvariantCulture));
+        var processId = 0;
+        await UntilAsync(() => TryReadPid(pidFile, out processId), $"{name} runs");
+        return Process.GetProcessById(processId);
+    }
+
+    /// <summary>Windows can refuse to open a file for a moment after it was renamed into place.</summary>
+    private static bool TryReadPid(string path, out int processId)
+    {
+        processId = 0;
+        try
+        {
+            return File.Exists(path) && int.TryParse(File.ReadAllText(path), CultureInfo.InvariantCulture, out processId);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
     }
 
     private static async Task ReleaseAsync(string hold, Process program)

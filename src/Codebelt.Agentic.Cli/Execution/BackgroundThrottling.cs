@@ -65,7 +65,15 @@ internal static class BackgroundThrottling
         return processIsThrottledExplicitly ? "This process was put in efficiency mode, so its run keeps the scheduling that Windows chooses." : null;
     }
 
-    /// <summary>Whether the process is explicitly exempt from execution-speed throttling.</summary>
+    /// <summary>The <see cref="ExplicitPolicy"/> that applies to this process now.</summary>
+    [SupportedOSPlatform("windows10.0.16299")]
+    internal static string? CurrentPolicy()
+    {
+        using var self = Process.GetCurrentProcess();
+        return ExplicitPolicy(NativeMethods.IsEnergySaverOn(), NativeMethods.TryRead(self.SafeHandle, out var state) && state.IsThrottled);
+    }
+
+    /// <summary>Whether the process is explicitly exempt from execution-speed throttling. Always false on Windows 10, which cannot tell.</summary>
     internal static bool IsOptedOut(Process process) =>
         OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299) && NativeMethods.TryRead(process.SafeHandle, out var state) && state.IsExempt;
 
@@ -74,13 +82,12 @@ internal static class BackgroundThrottling
     {
         try
         {
-            using var self = Process.GetCurrentProcess();
-            var isThrottled = NativeMethods.TryRead(self.SafeHandle, out var state) && state.IsThrottled;
-            if (ExplicitPolicy(NativeMethods.IsEnergySaverOn(), isThrottled) is { } policy)
+            if (CurrentPolicy() is { } policy)
             {
                 return policy;
             }
 
+            using var self = Process.GetCurrentProcess();
             NativeMethods.Check(TryOptOut(self.SafeHandle, out _), "SetProcessInformation");
             var tree = new ProcessTree(self.SafeHandle);
             AppDomain.CurrentDomain.ProcessExit += (_, _) => tree.ReturnSurvivorsToSystem();
@@ -119,6 +126,7 @@ internal static class BackgroundThrottling
         private readonly NativeMethods.KernelHandle _port;
         private readonly NativeMethods.KernelHandle? _job;
         private readonly HashSet<uint> _exempted = [];
+        private bool _ended;
 
         public ProcessTree(SafeProcessHandle self)
         {
@@ -162,10 +170,12 @@ internal static class BackgroundThrottling
         {
             lock (_exempted)
             {
+                // A report that is still queued must not exempt a survivor after this.
+                _ended = true;
                 foreach (var processId in _exempted)
                 {
                     using var process = OpenMember(processId);
-                    if (process is not null && NativeMethods.TryRead(process, out var state) && state.IsExempt)
+                    if (process is not null && NativeMethods.TryRead(process, out var state) && !state.IsThrottled)
                     {
                         state.ControlMask &= ~NativeMethods.ExecutionSpeed;
                         NativeMethods.TryWrite(process, state);
@@ -193,7 +203,7 @@ internal static class BackgroundThrottling
                     using var process = OpenMember(processId);
                     lock (_exempted)
                     {
-                        if (process is not null && TryOptOut(process, out var changed) && changed)
+                        if (!_ended && process is not null && TryOptOut(process, out var changed) && changed)
                         {
                             _exempted.Add(processId);
                         }
@@ -230,11 +240,21 @@ internal static class BackgroundThrottling
         public const uint QueryLimitedInformation = 0x1000;
         public const uint Infinite = 0xFFFFFFFF;
         private const int ProcessPowerThrottling = 4;
+        private const int InvalidParameter = 87;
 
         public static bool TryRead(SafeProcessHandle process, out PowerThrottling state)
         {
             state = new PowerThrottling { Version = 1 };
-            return GetProcessInformation(process, ProcessPowerThrottling, ref state, Marshal.SizeOf<PowerThrottling>());
+            if (GetProcessInformation(process, ProcessPowerThrottling, ref state, Marshal.SizeOf<PowerThrottling>()))
+            {
+                return true;
+            }
+
+            // Windows 10 accepts this setting but refuses to report it. It has no efficiency mode to respect either,
+            // so the process counts as system-managed there.
+            var isUnsupported = Marshal.GetLastPInvokeError() == InvalidParameter;
+            state = new PowerThrottling { Version = 1 };
+            return isUnsupported;
         }
 
         public static bool TryWrite(SafeProcessHandle process, PowerThrottling state) =>
