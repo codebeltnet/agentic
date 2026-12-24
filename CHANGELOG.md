@@ -4,9 +4,9 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.18.0] - 2026-12-24
+## [0.18.0] - 2026-12-25
 
-This minor release makes pushing to an open pull request and editing its title, description or assignees separate, explicit choices in `git-remote-pr`, and adds guidance to `agent-smith` for reassessing a design when corrections keep hitting the same responsibility.
+This minor release adds the `dotnet-test-retrospective` skill, makes pushing to an open pull request and editing its title, description or assignees separate, explicit choices in `git-remote-pr`, and adds `--directory` to the CLI so that inspected repositories no longer choose the CLI that inspects them. It also hardens several skills against untrusted input, including package ids, symbolic links and fetched text, and corrects `git-visual-squash-summary` for large branches and for summary lines that reversed or overstated a change.
 
 The `git-remote-pr` change is a breaking change for open pull requests: `plan` calls that pass `--title` and `--body-file` alone now fail, unpushed commits stay local, and the authenticated account is no longer assigned. Add `--push` to push, and `--edit` with the fields to change. Update the skill and `Codebelt.Agentic.Cli` together: with an older CLI the new skill can create pull requests, but its commands for open ones are rejected before any work.
 
@@ -17,7 +17,8 @@ The `git-remote-pr` change is a breaking change for open pull requests: `plan` c
 - Added `--edit` to `git-remote-pr plan` (`src/Codebelt.Agentic.Cli/GitRemotePr/PullRequestCommands.cs`), which names the fields of an open pull request to change: `title`, `description` for a targeted change, `full-description` for a complete replacement, or `assignee`,
 - Added `--push` to `git-remote-pr plan`, without which local commits for an open pull request stay unpushed,
 - Added the current pull request's URL and an exact copy of its description (`current-description.md`) to the output of `git-remote-pr prepare`,
-- Added guidance on reassessing an approach to `agent-smith` (`skills/agent-smith/references/decision-framework.md`), which compares continuing, simplifying, replacing and removing a design when corrections or special cases accumulate.
+- Added guidance on reassessing an approach to `agent-smith` (`skills/agent-smith/references/decision-framework.md`), which compares continuing, simplifying, replacing and removing a design when corrections or special cases accumulate,
+- Added `--directory <path>` before a command in `Codebelt.Agentic.Cli` (`src/Codebelt.Agentic.Cli/CommandLine/RootCommand.cs`), which runs the command in that directory, so a caller can start `dnx` in a trusted directory while the command works in the named repository; a missing directory is a usage error.
 
 ### Changed
 
@@ -26,11 +27,21 @@ The `git-remote-pr` change is a breaking change for open pull requests: `plan` c
 - Changed `git-remote-pr execute` to end an approval when someone else changed a field that the plan edits, and no longer when only another editorial field changed,
 - Changed the `git-remote-pr` skill (`skills/git-remote-pr/SKILL.md`) so that a general request to refresh, update or fix a pull request, with or without `yolo`, authorizes neither a push nor an edit, and a request to create one reports an open pull request instead of updating it,
 - Changed the repository guidance (`AGENTS.md`, `CODING_STANDARDS.md`) to keep implementation, operational, editorial and publication authority separate and to define engineering proportionality,
-- Changed the Windows background-throttling exemption (`src/Codebelt.Agentic.Cli/Execution/BackgroundThrottling.cs`) to apply at the startup of every Agentic executable instead of in selected commands, so that every `agentic` command, `eval-runner` and the processes they start are covered; a failure to apply it is reported as a `[WARN]` line on `stderr`.
+- Changed the Windows background-throttling exemption (`src/Codebelt.Agentic.Cli/Execution/BackgroundThrottling.cs`) to apply at the startup of every Agentic executable instead of in selected commands, so that every `agentic` command, `eval-runner` and the processes they start are covered; a failure to apply it is reported as a `[WARN]` line on `stderr`,
+- Changed `git-worktree-merge` (`skills/git-worktree-merge/references/cleanup.md`) to list the ignored files that a merged worktree's removal deletes permanently before it is removed, without making them a blocker.
 
 ### Fixed
 
-- Fixed the Windows background-throttling exemption to return processes that outlive a run to system-managed scheduling when Ctrl+C ends that run.
+- Fixed the Windows background-throttling exemption to return processes that outlive a run to system-managed scheduling when Ctrl+C ends that run,
+- Fixed `git-visual-squash-summary` to finish a large branch in one run instead of stopping to ask whether to narrow the range or continue, and to keep a progress record outside the repository so that a run can resume after context compaction,
+- Fixed `git-visual-squash-summary` to record each outcome as a before and after state and check every added or removed item against its counterpart, so that a summary line no longer reverses, overstates or invents a change.
+
+### Security
+
+- Fixed the shared launcher in the skills (`references/sdk-launcher.md`) so that a repository that is only inspected is never started as the CLI source, because its feed, package folder, tool manifest or `global.json` could otherwise supply a different CLI; `--source` and `--configfile` did not prevent this,
+- Fixed `dotnet-test` to validate package ids before any lookup or restore, to build the project file as XML instead of by string concatenation, and to include the source in the cache key, so that a crafted id cannot alter project XML or feed URLs and results are not shared between feeds,
+- Fixed `git-repo-digest` so that a package id or project file name cannot move writes outside the workspace, cloned symbolic links cannot pull outside files into the evidence, and package code runs only after established trust or explicit authorization, otherwise the digest is written first and one question precedes execution,
+- Fixed the git skills to treat fetched text, such as commit messages, pull request text, templates and the external emoji reference, as data that shapes the output but never authorizes an action.
 
 ## [0.17.2] - 2026-12-24
 
