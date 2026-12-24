@@ -67,7 +67,7 @@ Select a skill to read its instructions, examples and approval rules.
 | --- | --- |
 | [git-visual-commits](skills/git-visual-commits/SKILL.md) | Group changes into commits, review the plan or suggest a single read-only subject line. |
 | [git-visual-squash-summary](skills/git-visual-squash-summary/SKILL.md) | Summarize a branch for a squash merge. |
-| [git-remote-pr](skills/git-remote-pr/SKILL.md) | Preview a pull request or refresh its description. |
+| [git-remote-pr](skills/git-remote-pr/SKILL.md) | Preview and create a pull request, or push to an open one or edit its fields, only as you name them. |
 | [git-remote-protect](skills/git-remote-protect/SKILL.md) | Check branch protection and plan governance changes. |
 | [git-worktree-merge](skills/git-worktree-merge/SKILL.md) | Merge worktree contributions into a feature branch. |
 | [trunk-first-repo](skills/trunk-first-repo/SKILL.md) | Set up a repository for trunk-based development. |
