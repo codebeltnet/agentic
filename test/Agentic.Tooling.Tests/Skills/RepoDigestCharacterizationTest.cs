@@ -166,18 +166,7 @@ public partial class RepoDigestCharacterizationTest : Test
         await CreateFixtureRepositoryAsync(fixture, docs.BaseUrl, withProduct: true);
         var secret = workspace.File("outside.txt");
         await File.WriteAllTextAsync(secret, "content-outside-the-clone", TestContext.Current.CancellationToken);
-        var target = workspace.File("link-target");
-        await File.WriteAllTextAsync(target, secret, TestContext.Current.CancellationToken);
-        var blob = (await SkillScript.RunAsync("git", ["hash-object", "-w", target], fixture, null, TestContext.Current.CancellationToken)).Stdout.Trim();
-        foreach (var arguments in new[]
-                 {
-                     new[] { "update-index", "--add", "--cacheinfo", $"120000,{blob},src/Demo.Core/Linked.cs" },
-                     ["-c", "user.email=fixture@example.invalid", "-c", "user.name=Fixture", "-c", "commit.gpgsign=false", "commit", "-qm", "link"],
-                 })
-        {
-            var git = await SkillScript.RunAsync("git", arguments, fixture, null, TestContext.Current.CancellationToken);
-            Assert.True(git.ExitCode == 0, git.Stderr);
-        }
+        await CommitLinkAsync(workspace, fixture, "src/Demo.Core/Linked.cs", secret);
 
         var result = await RunAsync(workspace.Path, fixture, "--repo-url", RepositoryUrl, "--output-root", workspace.File("out"));
 
@@ -189,10 +178,49 @@ public partial class RepoDigestCharacterizationTest : Test
     }
 
     [Theory]
-    [InlineData("Demo.Core", 1)]
-    [InlineData("Demo.Core;Other.Package", 0)]
-    [InlineData("$([System.IO.Path]::GetTempPath())", 0)]
-    public async Task ValidateResults_ShouldRunExamplesOnlyForAPackageIdAndNeverPassWhatItDidNotRun(string packageId, int executed)
+    [InlineData("Directory.Build.props", "outside.props")]
+    [InlineData("src/Demo.Core/Demo.Core.csproj", "../../shared/Demo.Core.csproj")]
+    public async Task Prepare_ShouldNameAProjectFileThatIsASymbolicLinkInsteadOfReadingIt(string link, string target)
+    {
+        using var workspace = new TempDirectory();
+        await using var docs = DocumentationServer();
+        var fixture = workspace.File("fixture");
+        await CreateFixtureRepositoryAsync(fixture, docs.BaseUrl, withProduct: true);
+        await CommitLinkAsync(workspace, fixture, link, target);
+
+        var result = await RunAsync(workspace.Path, fixture, "--repo-url", RepositoryUrl, "--output-root", workspace.File("out"));
+
+        TestOutput.WriteLine(result.Stderr);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("symbolic link", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains(link, result.Stderr, StringComparison.Ordinal);
+        Assert.Contains(target, result.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Prepare_ShouldNameAProjectFileThatIsNoXml()
+    {
+        using var workspace = new TempDirectory();
+        await using var docs = DocumentationServer();
+        await CreateFixtureRepositoryAsync(workspace.File("fixture"), docs.BaseUrl, withProduct: true, "<broken");
+
+        var result = await RunAsync(workspace.Path, workspace.File("fixture"), "--repo-url", RepositoryUrl, "--output-root", workspace.File("out"));
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("Demo.Core.csproj", result.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("symbolic link", result.Stderr, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Demo.Core", "none", 1, 0, "passed=1")]
+    [InlineData("Demo.Core", "none", 1, 1, "failed=1")]
+    [InlineData("Demo.Core", "none", 0, 0, "no test result=1")]
+    [InlineData("Demo.Core", "test", 0, 0, "no test result=1")]
+    [InlineData("Demo.Core", "build", 0, 0, "not compiled=1")]
+    [InlineData("Demo.Core", "restore", 0, 0, "not restored=1")]
+    [InlineData("Demo.Core;Other.Package", "none", 1, 0, "not started=1")]
+    [InlineData("$([System.IO.Path]::GetTempPath())", "none", 1, 0, "not started=1")]
+    public async Task ValidateResults_ShouldSayHowFarAnExampleCameAndPassOnlyATestThatRan(string packageId, string failingStep, int ran, int failed, string outcome)
     {
         using var workspace = new TempDirectory();
         Directory.CreateDirectory(workspace.File("run/evidence"));
@@ -225,18 +253,38 @@ public partial class RepoDigestCharacterizationTest : Test
             }
             ```
             """.Replace("PACKAGE_ID", packageId, StringComparison.Ordinal), TestContext.Current.CancellationToken);
-        // A fake dotnet accepts `dotnet test`, so the test neither restores nor runs a package.
+        // A fake dotnet, so the test neither restores nor runs a package.
         var bin = workspace.File("bin");
-        Evals.FakeHarness.WriteFixedOutputCommand(bin, "dotnet", [("test", "passed")]);
+        await WriteFakeDotnetAsync(bin, failingStep, ran, failed);
         var environment = new Dictionary<string, string> { ["PATH"] = bin + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH") };
 
         var result = await SkillScript.RunAsync(Agentic.Tooling.Execution.ExecutableResolver.Resolve("dotnet"),
             [.. AgenticCli.Command("digest"), "--validate-results", "--workspace", workspace.File("run")], workspace.Path, environment, TestContext.Current.CancellationToken);
 
         TestOutput.WriteLine(result.Stdout + result.Stderr);
-        Assert.Contains($"run with dotnet test: {executed}", result.Stdout, StringComparison.Ordinal);
-        Assert.Equal(executed == 1 ? 0 : 1, result.ExitCode);
-        Assert.Equal(executed == 1, result.Stdout.Contains("validation passed", StringComparison.Ordinal));
+        var passed = outcome == "passed=1";
+        Assert.Contains(outcome, result.Stdout, StringComparison.Ordinal);
+        Assert.Contains($"run with dotnet test: {(passed || outcome == "failed=1" ? 1 : 0)} of 1", result.Stdout, StringComparison.Ordinal);
+        Assert.Equal(passed ? 0 : 1, result.ExitCode);
+        Assert.Equal(passed, result.Stdout.Contains("validation passed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ValidateResults_ShouldNotJudgeAnExampleWhenTheSdkIsMissing()
+    {
+        using var workspace = new TempDirectory();
+        Directory.CreateDirectory(workspace.File("run/evidence"));
+        Directory.CreateDirectory(workspace.File("run/result"));
+        await File.WriteAllTextAsync(workspace.File("run/result/Demo.Core.md"), "---\npackageId: Demo.Core\n---\n## Basic usage\n\n```csharp\nvar remaining = 3;\n```\n", TestContext.Current.CancellationToken);
+        var environment = new Dictionary<string, string> { ["PATH"] = Directory.CreateDirectory(workspace.File("empty")).FullName };
+
+        var result = await SkillScript.RunAsync(Agentic.Tooling.Execution.ExecutableResolver.Resolve("dotnet"),
+            [.. AgenticCli.Command("digest"), "--validate-results", "--workspace", workspace.File("run")], workspace.Path, environment, TestContext.Current.CancellationToken);
+
+        TestOutput.WriteLine(result.Stdout + result.Stderr);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("not started=1", result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("does not compile", result.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -353,6 +401,40 @@ public partial class RepoDigestCharacterizationTest : Test
         }
 
         return SkillScript.RunAsync("dotnet", [.. AgenticCli.Command("digest"), .. arguments], workingDirectory, environment, TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>Commits a symbolic link through the index, because creating one on disk needs a privilege on Windows.</summary>
+    private static async Task CommitLinkAsync(TempDirectory workspace, string repository, string link, string target)
+    {
+        var content = workspace.File("link-target");
+        await File.WriteAllTextAsync(content, target, TestContext.Current.CancellationToken);
+        var blob = (await SkillScript.RunAsync("git", ["hash-object", "-w", content], repository, null, TestContext.Current.CancellationToken)).Stdout.Trim();
+        foreach (var arguments in new[]
+                 {
+                     new[] { "update-index", "--add", "--cacheinfo", $"120000,{blob},{link}" },
+                     ["-c", "user.email=fixture@example.invalid", "-c", "user.name=Fixture", "-c", "commit.gpgsign=false", "commit", "-qm", "link"],
+                 })
+        {
+            var git = await SkillScript.RunAsync("git", arguments, repository, null, TestContext.Current.CancellationToken);
+            Assert.True(git.ExitCode == 0, git.Stderr);
+        }
+    }
+
+    /// <summary>A <c>dotnet</c> whose <paramref name="failingStep"/> fails and whose test step records the given counts, or nothing when it is the failing one. Like the .NET 10 SDK, it runs no test without the opt-in to Microsoft.Testing.Platform.</summary>
+    private static async Task WriteFakeDotnetAsync(string bin, string failingStep, int ran, int failed)
+    {
+        Directory.CreateDirectory(bin);
+        await File.WriteAllTextAsync(Path.Combine(bin, "result.trx"), $"""<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><ResultSummary><Counters total="{ran}" executed="{ran}" passed="{ran - failed}" failed="{failed}" /></ResultSummary></TestRun>""", TestContext.Current.CancellationToken);
+        var testExit = failed > 0 ? 1 : 0;
+        if (OperatingSystem.IsWindows())
+        {
+            await File.WriteAllTextAsync(Path.Combine(bin, "dotnet.cmd"), $"@echo off\r\nif \"%~1\"==\"{failingStep}\" exit /b 1\r\nif not \"%~1\"==\"test\" exit /b 0\r\nfindstr Microsoft.Testing.Platform global.json >nul || exit /b 1\r\nmkdir results\r\ncopy \"%~dp0result.trx\" results\\example.trx >nul\r\nexit /b {testExit}\r\n", TestContext.Current.CancellationToken);
+            return;
+        }
+
+        var path = Path.Combine(bin, "dotnet");
+        await File.WriteAllTextAsync(path, $"#!/bin/sh\n[ \"$1\" = \"{failingStep}\" ] && exit 1\n[ \"$1\" = test ] || exit 0\ngrep -q Microsoft.Testing.Platform global.json || exit 1\nmkdir results\ncp \"$(dirname \"$0\")/result.trx\" results/example.trx\nexit {testExit}\n", TestContext.Current.CancellationToken);
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
     private static async Task CreateFixtureRepositoryAsync(string path, string documentationRoot, bool withProduct, string packageId = "Demo.Core", string projectName = "Demo.Core")

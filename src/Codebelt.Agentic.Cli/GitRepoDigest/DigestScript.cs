@@ -1,10 +1,12 @@
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml;
 using System.Xml.Linq;
 using Agentic.Tooling.CommandLine;
 using Agentic.Tooling.Diagnostics;
@@ -25,9 +27,13 @@ internal static class DigestScript
     private const string TestDirectoryName = "test";
     private const string AgentGeneratedBy = "git-repo-digest";
     private const string ExampleValidationProjectName = "DigestBasicUsageValidation";
+    private const string ExampleResultDirectoryName = "results";
+    private const string ExampleResultFileName = "example.trx";
 
     // A checked-out symbolic link could lead evidence packing to a file outside the clone, so Git writes links as text files.
     private static readonly string[] CloneArguments = ["-c", "core.symlinks=false", "clone", "--depth", "1"];
+
+    private static readonly string[] ExampleBuildArguments = ["--nologo", "-nodeReuse:false"];
 
     private const int MaxEvidenceChunkBodyBytes = 36 * 1024;
     private const int MaxExternalUsageFilesPerPackage = 96;
@@ -36,8 +42,10 @@ internal static class DigestScript
     private const int DefaultExampleValidationParallelism = 2;
 
     private static readonly TimeSpan DefaultProcessTimeout = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan ExampleValidationTimeout = TimeSpan.FromMinutes(3);
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
     private static readonly ConcurrentDictionary<string, IReadOnlyList<PackedFile>> TrackedFilesCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, string> SymbolicLinks = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HttpClient HttpClient = new()
     {
         Timeout = TimeSpan.FromSeconds(10)
@@ -259,6 +267,7 @@ internal static class DigestScript
         }
 
         TrackedFilesCache.Clear();
+        SymbolicLinks.Clear();
 
         using var stop = new CancellationTokenSource();
         void OnCancel(object? _, ConsoleCancelEventArgs e)
@@ -523,6 +532,7 @@ internal static class DigestScript
     {
         Console.WriteLine("[digest] cloning repository for discovery...");
         await RunProcessAsync("git", [.. CloneArguments, repoUrl, cloneDirectory], Directory.GetCurrentDirectory(), ct: ct);
+        await RecordSymbolicLinksAsync(cloneDirectory, ct);
     }
 
     private static async Task<IReadOnlyList<ExternalRepository>> CloneExternalRepositoriesAsync(DigestOptions options, string tempRoot, CancellationToken ct)
@@ -636,7 +646,7 @@ internal static class DigestScript
     private static ProjectMetadata ReadProjectMetadata(string repositoryDirectory, string projectFile)
     {
         var documents = LoadProjectMetadataDocuments(repositoryDirectory, projectFile);
-        var projectDocument = XDocument.Load(projectFile, LoadOptions.PreserveWhitespace);
+        var projectDocument = LoadProjectXml(projectFile);
         var packageId = ElementValue(documents, "PackageId");
         var assemblyName = ElementValue(documents, "AssemblyName");
         var isPackable = TryParseBoolean(ProjectElementValue(projectDocument, "IsPackable"));
@@ -682,8 +692,41 @@ internal static class DigestScript
 
         return candidates
             .Where(File.Exists)
-            .Select(path => XDocument.Load(path, LoadOptions.PreserveWhitespace))
+            .Select(path => LoadProjectXml(path))
             .ToList();
+    }
+
+    /// <summary>
+    /// Records the symbolic links of a clone. <see cref="CloneArguments"/> checks a link out as a text file that holds its
+    /// target, so only the index still tells it from a project file with broken content.
+    /// </summary>
+    private static async Task RecordSymbolicLinksAsync(string repositoryDirectory, CancellationToken ct)
+    {
+        // Each entry is "<mode> <object> <stage>\t<path>"; mode 120000 is a symbolic link.
+        var index = await RunProcessCaptureAsync("git", ["ls-files", "--stage", "-z"], repositoryDirectory, ct: ct);
+        foreach (var entry in index.Split('\0').Where(entry => entry.StartsWith("120000 ", StringComparison.Ordinal)))
+        {
+            var relativePath = entry[(entry.IndexOf('\t', StringComparison.Ordinal) + 1)..];
+            SymbolicLinks[ResolveRepositoryPath(repositoryDirectory, relativePath)] = relativePath;
+        }
+    }
+
+    /// <summary>Loads project metadata of the digested repository, and names the file when it cannot be read as XML.</summary>
+    private static XDocument LoadProjectXml(string path)
+    {
+        if (SymbolicLinks.TryGetValue(Path.GetFullPath(path), out var link))
+        {
+            throw new InvalidOperationException($"'{link}' is a symbolic link in the repository, to '{File.ReadAllText(path, Encoding.UTF8).Trim()}'. The digest needs this project metadata, but never follows a link, because its target can be outside the clone. Digest a revision or fork that has a regular file there.");
+        }
+
+        try
+        {
+            return XDocument.Load(path, LoadOptions.PreserveWhitespace);
+        }
+        catch (XmlException exception)
+        {
+            throw new InvalidOperationException($"Project metadata '{Path.GetFileName(path)}' is not valid XML: {exception.Message}", exception);
+        }
     }
 
     private static bool? TryParseBoolean(string value) =>
@@ -801,7 +844,7 @@ internal static class DigestScript
             ?? throw new InvalidOperationException($"Could not resolve project directory for '{testProjectFile}'.");
 
         var sourceFullPath = Path.GetFullPath(sourceProjectFile);
-        var document = XDocument.Load(testProjectFile, LoadOptions.PreserveWhitespace);
+        var document = LoadProjectXml(testProjectFile);
         return document.Descendants()
             .Where(element => element.Name.LocalName == "ProjectReference")
             .Select(element => element.Attribute("Include")?.Value)
@@ -2186,9 +2229,10 @@ internal static class DigestScript
         6. Write every `result/{PackageName}.md` file.
         7. Read `prompts/overview.prompt.md` and every completed package result listed by the manifest.
         8. Write `result/Index.md`.
-        9. Validate that all manifest result paths exist and begin with complete YAML frontmatter.
-        10. Validate every C# example against source evidence and revise any example that uses plausible but undeclared APIs or misses the Codebelt.Extensions.Xunit test shape.
-        11. Run `{{ValidateResultsCommand}} --validate-results --workspace <workspace>`. It runs the examples and their packages as code, so first apply the skill's check of where they come from. Revise any reported result errors from source evidence and rerun until validation passes.
+        9. Check that all manifest result paths exist and begin with complete YAML frontmatter.
+        10. Check every C# example against source evidence by reading, and revise any example that uses plausible but undeclared APIs or misses the Codebelt.Extensions.Xunit test shape.
+        11. Decide whether the examples and their packages may run on this machine, by the skill's Execution Trust section. The next step runs them as code, and so does every rerun below.
+        12. Once that decision allows it, run `{{ValidateResultsCommand}} --validate-results --workspace <workspace>`. Revise any reported result errors from source evidence and rerun until validation passes.
 
         ## Validation Repair Discipline
 
@@ -2355,7 +2399,7 @@ internal static class DigestScript
             return string.Empty;
         }
 
-        var document = XDocument.Load(rootProps, LoadOptions.PreserveWhitespace);
+        var document = LoadProjectXml(rootProps);
         return NormalizeProductValue(ProjectElementValue(document, "Product"), "Directory.Build.props");
     }
 
@@ -2377,7 +2421,7 @@ internal static class DigestScript
         {
             var projectDirectory = Path.GetDirectoryName(projectFile)
                 ?? throw new InvalidOperationException($"Could not resolve project directory for '{projectFile}'.");
-            var document = XDocument.Load(projectFile, LoadOptions.PreserveWhitespace);
+            var document = LoadProjectXml(projectFile);
             foreach (var referencedProject in document.Descendants()
                          .Where(element => element.Name.LocalName == "ProjectReference")
                          .Select(element => element.Attribute("Include")?.Value)
@@ -2394,7 +2438,7 @@ internal static class DigestScript
         var candidates = new List<ProjectProductCandidate>();
         foreach (var projectFile in projectFiles)
         {
-            var document = XDocument.Load(projectFile, LoadOptions.PreserveWhitespace);
+            var document = LoadProjectXml(projectFile);
             if (TryParseBoolean(ProjectElementValue(document, "IsPackable")) is false)
             {
                 continue;
@@ -2636,7 +2680,7 @@ internal static class DigestScript
         var rootProps = Path.Combine(repositoryDirectory, "Directory.Build.props");
         if (File.Exists(rootProps))
         {
-            var document = XDocument.Load(rootProps, LoadOptions.PreserveWhitespace);
+            var document = LoadProjectXml(rootProps);
             var rootProjectUrl = ProjectElementValue(document, "PackageProjectUrl");
             if (!string.IsNullOrWhiteSpace(rootProjectUrl))
             {
@@ -3573,8 +3617,8 @@ internal static class DigestScript
             ValidateResultMarkdown(resultFile.Path, resultFile.Markdown, apiSurface, diagnostics);
         }
 
-        var executed = await ValidateExecutableBasicUsageExamplesAsync(options, resultFiles, diagnostics, reporter, ct);
-        return new ResultValidationReport(options.Workspace, diagnostics, executed);
+        var outcomes = await ValidateExecutableBasicUsageExamplesAsync(options, resultFiles, diagnostics, reporter, ct);
+        return new ResultValidationReport(options.Workspace, diagnostics, outcomes);
     }
 
     /// <summary>The runner writes no links, so one inside a workspace points at files that are not part of the digest.</summary>
@@ -3631,8 +3675,8 @@ internal static class DigestScript
         }
     }
 
-    /// <summary>Restores, compiles and runs every Basic usage example, and returns how many were run.</summary>
-    private static async Task<int> ValidateExecutableBasicUsageExamplesAsync(
+    /// <summary>Restores, compiles and runs every Basic usage example, and returns how far each one came.</summary>
+    private static async Task<IReadOnlyList<ExampleOutcome>> ValidateExecutableBasicUsageExamplesAsync(
         ResultValidationOptions options,
         IReadOnlyList<MarkdownResultFile> resultFiles,
         List<ResultValidationDiagnostic> diagnostics,
@@ -3644,7 +3688,7 @@ internal static class DigestScript
             .ToList();
         if (examples.Count == 0)
         {
-            return 0;
+            return [];
         }
 
         var tempRoot = Path.Combine(Path.GetTempPath(), ToolName + "-example-tests-" + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture));
@@ -3657,14 +3701,14 @@ internal static class DigestScript
             using var semaphore = new SemaphoreSlim(maxParallelism, maxParallelism);
             var diagnosticsByExample = new List<ResultValidationDiagnostic>[examples.Count];
             var completed = 0;
-            var executed = 0;
+            var outcomes = new ExampleOutcome[examples.Count];
             var tasks = examples.Select(async (example, index) =>
             {
                 await semaphore.WaitAsync(ct);
                 try
                 {
                     var localDiagnostics = new List<ResultValidationDiagnostic>();
-                    if (await ValidateExecutableBasicUsageExampleAsync(tempRoot, example, index + 1, localDiagnostics, ct)) Interlocked.Increment(ref executed);
+                    outcomes[index] = await ValidateExecutableBasicUsageExampleAsync(tempRoot, example, index + 1, localDiagnostics, ct);
                     diagnosticsByExample[index] = localDiagnostics;
                     var done = Interlocked.Increment(ref completed);
                     reporter.Phase($"validated example {done}/{examples.Count} ({Path.GetFileName(example.ResultFile)})", done, examples.Count);
@@ -3684,7 +3728,7 @@ internal static class DigestScript
                 }
             }
 
-            return executed;
+            return outcomes;
         }
         finally
         {
@@ -3711,64 +3755,108 @@ internal static class DigestScript
         }
     }
 
-    /// <summary>Returns whether the example was handed to <c>dotnet test</c>; an example without a valid package id never is.</summary>
-    private static async Task<bool> ValidateExecutableBasicUsageExampleAsync(
+    /// <summary>
+    /// Takes one example through restore, compilation and its test, each in its own step, so that the outcome says which of
+    /// them failed. An example without a valid package id is never started.
+    /// </summary>
+    private static async Task<ExampleOutcome> ValidateExecutableBasicUsageExampleAsync(
         string tempRoot,
         BasicUsageExample example,
         int exampleNumber,
         List<ResultValidationDiagnostic> diagnostics,
         CancellationToken ct)
     {
-        var exampleDirectory = Path.Combine(tempRoot, "example-" + exampleNumber.ToString("D3", CultureInfo.InvariantCulture));
-        Directory.CreateDirectory(exampleDirectory);
+        ExampleOutcome Report(ExampleOutcome outcome, string message)
+        {
+            diagnostics.Add(new ResultValidationDiagnostic(example.ResultFile, "error", $"Basic usage example #{example.CodeBlockIndex} {message}"));
+            return outcome;
+        }
 
         if (string.IsNullOrWhiteSpace(example.PackageId))
         {
-            diagnostics.Add(new ResultValidationDiagnostic(example.ResultFile, "error", $"Basic usage example #{example.CodeBlockIndex} cannot be executable-validated because no packageId was found in frontmatter or the result filename."));
-            return false;
+            return Report(ExampleOutcome.NotStarted, "cannot be executable-validated because no packageId was found in frontmatter or the result filename.");
         }
 
         if (!PackageIdentifier.IsValid(example.PackageId))
         {
-            diagnostics.Add(new ResultValidationDiagnostic(example.ResultFile, "error", $"Basic usage example #{example.CodeBlockIndex} was not run because '{example.PackageId}' is not a valid NuGet package id."));
-            return false;
+            return Report(ExampleOutcome.NotStarted, $"was not run because '{example.PackageId}' is not a valid NuGet package id.");
         }
 
-        var projectPath = Path.Combine(exampleDirectory, ExampleValidationProjectName + ".csproj");
-        await WriteUtf8Async(projectPath, BuildExampleValidationProject(GetExampleValidationPackageIds(example.PackageId)));
+        var exampleDirectory = Path.Combine(tempRoot, "example-" + exampleNumber.ToString("D3", CultureInfo.InvariantCulture));
+        Directory.CreateDirectory(exampleDirectory);
+        const string exampleProject = ExampleValidationProjectName + ".csproj";
+        await WriteUtf8Async(Path.Combine(exampleDirectory, exampleProject), BuildExampleValidationProject(GetExampleValidationPackageIds(example.PackageId)));
         await WriteUtf8Async(Path.Combine(exampleDirectory, "BasicUsageExampleTests.cs"), example.Code + Environment.NewLine);
 
-        var outputPath = Path.Combine(exampleDirectory, "bin") + Path.DirectorySeparatorChar;
-        var intermediatePath = Path.Combine(exampleDirectory, "obj") + Path.DirectorySeparatorChar;
+        // xUnit.net v3 runs on Microsoft.Testing.Platform, which the .NET 10 SDK refuses to run in the default VSTest mode of dotnet test.
+        await WriteUtf8Async(Path.Combine(exampleDirectory, "global.json"), """{ "test": { "runner": "Microsoft.Testing.Platform" } }""");
+
+        var started = Stopwatch.GetTimestamp();
+        async Task<string?> RunStepAsync(params string[] arguments)
+        {
+            var remaining = ExampleValidationTimeout - Stopwatch.GetElapsedTime(started);
+            try
+            {
+                if (remaining <= TimeSpan.Zero) throw new TimeoutException($"The example did not complete within {ExampleValidationTimeout}.");
+                await RunExampleStepAsync(exampleDirectory, arguments, remaining, ct);
+                return null;
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or TimeoutException)
+            {
+                return TrimDiagnostic(exception.Message);
+            }
+        }
 
         try
         {
-            await RunProcessCaptureAsync(
-                "dotnet",
-                [
-                    "test",
-                    ExampleValidationProjectName + ".csproj",
-                    "--nologo",
-                    "-nodeReuse:false",
-                    "/p:BaseOutputPath=" + outputPath,
-                    "/p:BaseIntermediateOutputPath=" + intermediatePath
-                ],
-                exampleDirectory,
-                TimeSpan.FromMinutes(3),
-                new Dictionary<string, string>
-                {
-                    ["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1",
-                    ["MSBUILDDISABLENODEREUSE"] = "1",
-                },
-                ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            var message = $"Basic usage example #{example.CodeBlockIndex} does not compile and pass as a copy/paste Codebelt.Extensions.Xunit test. Rewrite the example from source evidence and rerun validation. {TrimDiagnostic(ex.Message)}";
-            diagnostics.Add(new ResultValidationDiagnostic(example.ResultFile, "error", message));
-        }
+            if (await RunStepAsync(["restore", exampleProject, .. ExampleBuildArguments]) is { } restore)
+            {
+                return Report(ExampleOutcome.NotRestored, $"was not compiled or run, because its packages could not be restored. Check the package id, its published version and the NuGet sources before changing the example. {restore}");
+            }
 
-        return true;
+            if (await RunStepAsync(["build", exampleProject, "--no-restore", .. ExampleBuildArguments]) is { } build)
+            {
+                return Report(ExampleOutcome.NotCompiled, $"was not run, because it does not compile as a copy/paste Codebelt.Extensions.Xunit test. Rewrite the example from source evidence and rerun validation. {build}");
+            }
+
+            // The recorded result, not the exit code, tells a failed test from one that never ran.
+            var test = await RunStepAsync("test", "--project", exampleProject, "--no-build", "--report-xunit-trx", "--report-xunit-trx-filename", ExampleResultFileName, "--results-directory", ExampleResultDirectoryName);
+            var (ran, failed) = ReadTestCounts(Path.Combine(exampleDirectory, ExampleResultDirectoryName, ExampleResultFileName));
+            if (failed > 0) return Report(ExampleOutcome.Failed, $"compiles, but its test ran and failed. Rewrite the example from source evidence and rerun validation. {test}");
+            return test is null && ran > 0
+                ? ExampleOutcome.Passed
+                : Report(ExampleOutcome.NoTestResult, $"compiles, but dotnet test recorded no complete test result, so it proves nothing about the example. Check that the block declares a runnable test. {test}".TrimEnd());
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or Win32Exception)
+        {
+            return Report(ExampleOutcome.NotStarted, $"was not started, because the .NET SDK could not be run. The example itself was not judged. {TrimDiagnostic(exception.Message)}");
+        }
+    }
+
+    private static Task RunExampleStepAsync(string exampleDirectory, string[] arguments, TimeSpan timeout, CancellationToken ct) => RunProcessAsync(
+        "dotnet",
+        arguments,
+        exampleDirectory,
+        timeout,
+        new Dictionary<string, string>
+        {
+            ["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1",
+            ["MSBUILDDISABLENODEREUSE"] = "1",
+        },
+        ct);
+
+    /// <summary>The executed and failed tests in a TRX file, or none when the test host never completed one.</summary>
+    private static (int Ran, int Failed) ReadTestCounts(string path)
+    {
+        try
+        {
+            var counters = XDocument.Load(path).Descendants().FirstOrDefault(element => element.Name.LocalName == "Counters");
+            return ((int?)counters?.Attribute("executed") ?? 0, (int?)counters?.Attribute("failed") ?? 0);
+        }
+        catch (Exception exception) when (exception is IOException or XmlException or FormatException)
+        {
+            return (0, 0);
+        }
     }
 
     private static int GetExampleValidationParallelism(int? requestedMaxParallel)
@@ -3794,9 +3882,7 @@ internal static class DigestScript
     {
         var packageIds = new List<string>
         {
-            "Microsoft.NET.Test.Sdk",
             "xunit.v3",
-            "xunit.runner.visualstudio",
             "Codebelt.Extensions.Xunit"
         };
 
@@ -3817,6 +3903,7 @@ internal static class DigestScript
         var sb = new StringBuilder();
         sb.AppendLine("""<Project Sdk="Microsoft.NET.Sdk">""");
         sb.AppendLine("  <PropertyGroup>");
+        sb.AppendLine("    <OutputType>Exe</OutputType>");
         sb.AppendLine("    <TargetFramework>net10.0</TargetFramework>");
         sb.AppendLine("    <Nullable>enable</Nullable>");
         sb.AppendLine("    <ImplicitUsings>enable</ImplicitUsings>");
@@ -4404,7 +4491,9 @@ internal static class DigestScript
     private static void PrintValidationReport(ResultValidationReport report)
     {
         Console.WriteLine($"[digest] result validation workspace={report.Workspace}");
-        Console.WriteLine($"[digest] basic usage examples run with dotnet test: {report.ExecutedExamples}");
+        int Count(ExampleOutcome outcome) => report.Examples.Count(example => example == outcome);
+        Console.WriteLine($"[digest] basic usage examples run with dotnet test: {Count(ExampleOutcome.Passed) + Count(ExampleOutcome.Failed)} of {report.Examples.Count}");
+        Console.WriteLine($"[digest] basic usage outcomes: passed={Count(ExampleOutcome.Passed)}, failed={Count(ExampleOutcome.Failed)}, no test result={Count(ExampleOutcome.NoTestResult)}, not compiled={Count(ExampleOutcome.NotCompiled)}, not restored={Count(ExampleOutcome.NotRestored)}, not started={Count(ExampleOutcome.NotStarted)}");
         if (report.Diagnostics.Count == 0)
         {
             Console.WriteLine("[digest] result validation passed.");
@@ -4550,7 +4639,18 @@ internal sealed record ApiTypeSurface(string Name, HashSet<string> Members, Hash
 
 internal sealed record ResultValidationDiagnostic(string File, string Severity, string Message);
 
-internal sealed record ResultValidationReport(string Workspace, IReadOnlyList<ResultValidationDiagnostic> Diagnostics, int ExecutedExamples);
+internal sealed record ResultValidationReport(string Workspace, IReadOnlyList<ResultValidationDiagnostic> Diagnostics, IReadOnlyList<ExampleOutcome> Examples);
+
+/// <summary>How far a Basic usage example came. Only <see cref="Failed"/> and <see cref="Passed"/> say that its test ran.</summary>
+internal enum ExampleOutcome
+{
+    NotStarted,
+    NotRestored,
+    NotCompiled,
+    NoTestResult,
+    Failed,
+    Passed
+}
 
 internal sealed record MarkdownResultFile(string Path, string Markdown);
 
