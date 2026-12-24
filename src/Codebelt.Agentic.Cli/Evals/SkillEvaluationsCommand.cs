@@ -14,7 +14,7 @@ internal static class SkillEvaluationsCommand
         agentic skill-evaluations verify --previous <iteration> --skill <name|directory> [same selection options]
         agentic skill-evaluations prepare|run --skill <name|directory> [--definitions <json>] [--eval <id>]...
             [--runner claude|codex|opencode] [--model <id>] [--reasoning-effort <effort>]
-            [--authorized-profile <runner>/<model>/<effort|none> --human-request <text>]
+            [--authorized-profile <runner>/<model>/<effort|default> --human-request <text>]
             [--output-root <external-directory>] [--concurrency <count>] [--timeout-seconds <seconds>]
         Without profile options, the repository reference profile runs. Any other runner, model or effort needs
         --authorized-profile with exactly the profile the human asked for, such as codex/gpt-6-luna/high, and

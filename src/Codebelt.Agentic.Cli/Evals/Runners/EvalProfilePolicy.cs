@@ -4,11 +4,13 @@ namespace Agentic.Evals;
 
 /// <summary>
 /// The runner, model and reasoning effort that every worker and grader of a package uses, written as
-/// <c>runner/model/effort</c> with <c>none</c> for no effort.
+/// <c>runner/model/effort</c> with <c>default</c> when no effort is passed to the runner. "none" is an effort of its own.
 /// </summary>
 internal sealed record EvalProfile(string Runner, string Model, string? ReasoningEffort)
 {
-    public override string ToString() => $"{Runner}/{Model}/{ReasoningEffort ?? "none"}";
+    public const string NoEffort = "default";
+
+    public override string ToString() => $"{Runner}/{Model}/{ReasoningEffort ?? NoEffort}";
 }
 
 /// <summary>
@@ -66,6 +68,12 @@ internal static class EvalProfilePolicy
         if (string.IsNullOrWhiteSpace(authorizedProfile) || string.IsNullOrWhiteSpace(humanRequest))
         {
             throw new InvalidOperationException($"An authorization needs both the complete profile as runner/model/effort and the human's own request for it. {StopGuidance}");
+        }
+
+        // Either value would let one text stand for two profiles.
+        if (profile.ReasoningEffort is { } effort && (effort == EvalProfile.NoEffort || effort.Contains('/')))
+        {
+            throw new InvalidOperationException($"Reasoning effort '{effort}' cannot be authorized unambiguously. {StopGuidance}");
         }
 
         if (authorizedProfile != profile.ToString())

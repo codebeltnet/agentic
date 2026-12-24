@@ -58,7 +58,7 @@ The repository reference profile (`src/Codebelt.Agentic.Cli/Evals/Resources/eval
 - Never upgrade, downgrade, substitute or inherit the host agent's model, whatever the complexity, quality, availability, rate limits, timeouts, failures or earlier results.
 - Authorization to evaluate, `yolo`, `auto`, the automatic evaluation above and delegated or lifecycle grants never include model selection.
 - `--human-request` carries the one whole sentence in which the human directly instructs the alternative, and nothing else. A question, condition, prohibition or passing mention is not a request. Never write, trim or paraphrase it yourself.
-- `--authorized-profile` states the one complete profile that sentence asks for, as `runner/model/effort`. The CLI compares it exactly and never interprets the sentence, so reading it correctly is your responsibility. When it is ambiguous, ask the human.
+- `--authorized-profile` states the one complete profile that sentence asks for, as `runner/model/effort`, with `default` when no effort is selected. The CLI compares it exactly and never interprets the sentence, so reading it correctly is your responsibility. When it is ambiguous, ask the human.
 - If the reference cannot complete an evaluation, report the concrete blocker and stop.
 
 This binds workers, graders, comparisons, retries, reruns, portable packages and delegates, and any other tool that evaluates a skill, including the scripts of `skill-creator`.

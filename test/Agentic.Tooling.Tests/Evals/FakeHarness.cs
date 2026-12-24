@@ -251,7 +251,7 @@ internal sealed record TestRun(string Root, string Path, string Repo)
                 ["runner"] = profile["runner"]!.DeepClone(),
                 ["model"] = profile["model"]!.DeepClone(),
                 ["reasoning_effort"] = profile["reasoning_effort"]?.DeepClone(),
-                ["authorized_profile"] = $"{profile["runner"]}/{profile["model"]}/{profile["reasoning_effort"]?.ToString() ?? "none"}",
+                ["authorized_profile"] = $"{profile["runner"]}/{profile["model"]}/{profile["reasoning_effort"]?.ToString() ?? EvalProfile.NoEffort}",
                 ["human_request"] = $"use {profile["runner"]} with {profile["model"]} at {profile["reasoning_effort"]} effort",
             },
         });

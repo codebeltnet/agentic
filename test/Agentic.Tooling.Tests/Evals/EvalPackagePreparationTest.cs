@@ -154,8 +154,8 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
             "codex-default" => (options with { Runner = "codex", AuthorizedProfile = "codex/gpt-6-luna/high", HumanRequest = "Use Codex" }, ("codex", "gpt-6-luna", "high", 16, null)),
             "explicit-codex" => (options with { Runner = "codex", Model = "gpt-6-luna", ReasoningEffort = "xhigh", AuthorizedProfile = "codex/gpt-6-luna/xhigh", HumanRequest = Comparison }, ("codex", "gpt-6-luna", "xhigh", 16, null)),
             "missing-codex-model" => (options with { Runner = "codex", Model = "gpt-6-luna", ModelCatalogPath = paid }, Refused("model 'gpt-6-luna' could not be verified")),
-            "opencode-default" => (options with { Runner = "opencode", Model = "provider-paid/Paid.Model", AuthorizedProfile = "opencode/provider-paid/Paid.Model/none", HumanRequest = Comparison }, ("opencode", "provider-paid/Paid.Model", (string?)null, 2, "Concurrency: 2 (OpenCode safe default)")),
-            "opencode-explicit-concurrency" => (options with { Runner = "opencode", Model = "provider-paid/Paid.Model", Concurrency = 16, ConcurrencyExplicit = true, AuthorizedProfile = "opencode/provider-paid/Paid.Model/none", HumanRequest = Comparison }, ("opencode", "provider-paid/Paid.Model", null, 16, "Concurrency: 16 (explicit --concurrency)")),
+            "opencode-default" => (options with { Runner = "opencode", Model = "provider-paid/Paid.Model", AuthorizedProfile = "opencode/provider-paid/Paid.Model/default", HumanRequest = Comparison }, ("opencode", "provider-paid/Paid.Model", (string?)null, 2, "Concurrency: 2 (OpenCode safe default)")),
+            "opencode-explicit-concurrency" => (options with { Runner = "opencode", Model = "provider-paid/Paid.Model", Concurrency = 16, ConcurrencyExplicit = true, AuthorizedProfile = "opencode/provider-paid/Paid.Model/default", HumanRequest = Comparison }, ("opencode", "provider-paid/Paid.Model", null, 16, "Concurrency: 16 (explicit --concurrency)")),
             "implicit-reference" => (options, ("claude", referenceModel, referenceEffort, 16, null)),
             "missing-runner" => (options with { Runner = "missing-runner", Model = "fixture-model" }, Refused("Unsupported runner 'missing-runner'")),
             "missing-opencode-model" => (options with { Runner = "opencode" }, Refused("OpenCode requires an explicit --model selector")),
@@ -252,7 +252,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         {
             ["reference"] = new() { RepositoryRoot = RepoRoot, Skill = Skill, OutputRoot = temp.File("reference"), CodebeltReference = true, ModelCatalogPath = catalog, SkillCreatorPath = skillCreator },
             ["codex"] = new() { RepositoryRoot = RepoRoot, Skill = Skill, Evals = [1], OutputRoot = temp.File("codex"), Runner = "codex", AuthorizedProfile = "codex/gpt-6-luna/high", HumanRequest = "use Codex", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator },
-            ["opencode"] = new() { RepositoryRoot = RepoRoot, Skill = Skill, Evals = [1], OutputRoot = temp.File("opencode"), Runner = "opencode", Model = "provider-paid/Paid.Model", AuthorizedProfile = "opencode/provider-paid/Paid.Model/none", HumanRequest = "use OpenCode with provider-paid/Paid.Model", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator },
+            ["opencode"] = new() { RepositoryRoot = RepoRoot, Skill = Skill, Evals = [1], OutputRoot = temp.File("opencode"), Runner = "opencode", Model = "provider-paid/Paid.Model", AuthorizedProfile = "opencode/provider-paid/Paid.Model/default", HumanRequest = "use OpenCode with provider-paid/Paid.Model", ModelCatalogPath = catalog, SkillCreatorPath = skillCreator },
         };
         foreach (var (name, options) in packages)
         {

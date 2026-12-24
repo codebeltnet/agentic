@@ -23,9 +23,10 @@ public sealed class EvalProfilePolicyTest(ITestOutputHelper output) : Test(outpu
     [Theory]
     [InlineData("claude", "claude-sonnet-5-6", "medium", "claude/claude-sonnet-5-6/medium")]
     [InlineData("codex", "gpt-6-luna", "high", "codex/gpt-6-luna/high")]
-    [InlineData("opencode", "vertex/claude-3-5-sonnet-v2@20241022", null, "opencode/vertex/claude-3-5-sonnet-v2@20241022/none")]
+    [InlineData("opencode", "vertex/claude-3-5-sonnet-v2@20241022", null, "opencode/vertex/claude-3-5-sonnet-v2@20241022/default")]
     [InlineData("opencode", "provider/max", "max", "opencode/provider/max/max")]
-    [InlineData("opencode", "provider/alternative#low", null, "opencode/provider/alternative#low/none")]
+    [InlineData("opencode", "provider/alternative", "none", "opencode/provider/alternative/none")]
+    [InlineData("opencode", "provider/alternative#low", null, "opencode/provider/alternative#low/default")]
     public void AssertAuthorized_ShouldAcceptExactlyTheAuthorizedProfile(string runner, string model, string? effort, string authorized) =>
         EvalProfilePolicy.AssertAuthorized(new EvalProfile(runner, model, effort), authorized, "Compare \u201cthese\u201d profiles");
 
@@ -39,8 +40,12 @@ public sealed class EvalProfilePolicyTest(ITestOutputHelper output) : Test(outpu
     [InlineData("claude", "claude-sonnet-5-6", "high", "claude/claude-sonnet-5-6/xhigh", "Use Sonnet at xhigh effort")]
     [InlineData("claude", "claude-sonnet-5-6", "high", "claude/claude-sonnet-5-6/none", "Use Sonnet")]
     [InlineData("opencode", "provider/qwen-max", "max", "opencode/other/qwen-max/max", "Use OpenCode with qwen-max at max effort")]
-    [InlineData("opencode", "provider/alternative#high", null, "opencode/provider/alternative#very-high/none", "Use OpenCode at very-high")]
+    [InlineData("opencode", "provider/alternative#high", null, "opencode/provider/alternative#very-high/default", "Use OpenCode at very-high")]
     [InlineData("codex", "gpt-6-luna", "high", "opencode/gpt-6-luna/high", "Use Luna")]
+    [InlineData("opencode", "provider/alternative", "none", "opencode/provider/alternative/default", "Use OpenCode with alternative")]
+    [InlineData("opencode", "provider/alternative", null, "opencode/provider/alternative/none", "Use OpenCode with alternative at none")]
+    [InlineData("opencode", "provider/alternative", "default", "opencode/provider/alternative/default", "Use OpenCode with alternative")]
+    [InlineData("opencode", "provider/a", "b/high", "opencode/provider/a/b/high", "Use OpenCode with provider/a/b at high effort")]
     public void AssertAuthorized_ShouldRefuseAnyOtherProfile(string runner, string model, string? effort, string authorized, string request) =>
         Assert.Throws<InvalidOperationException>(() => EvalProfilePolicy.AssertAuthorized(new EvalProfile(runner, model, effort), authorized, request));
 
