@@ -92,7 +92,7 @@ internal static class EvalRunnerCli
         return ObserveAsync("eval-runner grade", iteration, "grading frozen evidence", async (_, token) =>
         {
             var path = Path.Combine(iteration, "grading.json");
-            if (Path.Exists(path)) throw new InvalidOperationException($"'{path}' already exists; refusing to grade again.");
+            using var reservation = EvalGrader.Reserve(iteration);
             var manifest = EvalResultBridge.ReadManifest(iteration);
             PackageIntegrity.AssertRunnerToolsIntegrity(iteration, manifest);
             var identity = await PackageIntegrity.AssertRunnerIdentityAsync(iteration, manifest, cancellationToken: token).ConfigureAwait(false);

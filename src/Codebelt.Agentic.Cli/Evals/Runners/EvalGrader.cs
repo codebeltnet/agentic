@@ -7,6 +7,29 @@ namespace Agentic.Evals;
 internal static class EvalGrader
 {
     /// <summary>
+    /// Reserves the grading of one iteration until disposed, so that no second invocation pays for the same sessions.
+    /// Hold it until <c>grading.json</c> is saved. The operating system releases it when the process ends, and the empty
+    /// lock file stays, because deleting it would let two waiting processes lock different files.
+    /// </summary>
+    internal static FileStream Reserve(string iteration)
+    {
+        FileStream reservation;
+        try
+        {
+            reservation = new FileStream(Path.Combine(iteration, "grading.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException exception)
+        {
+            throw new InvalidOperationException($"Could not reserve '{iteration}' for grading, probably because another process is grading it. No grading session was started.", exception);
+        }
+
+        var grading = Path.Combine(iteration, "grading.json");
+        if (!Path.Exists(grading)) return reservation;
+        reservation.Dispose();
+        throw new InvalidOperationException($"'{grading}' already exists; refusing to grade again.");
+    }
+
+    /// <summary>
     /// Records the definitions that every arm is graded against. The returned check throws once one of them changed, so
     /// both arms share one grading key and each decision belongs to the assertion the grader saw.
     /// </summary>

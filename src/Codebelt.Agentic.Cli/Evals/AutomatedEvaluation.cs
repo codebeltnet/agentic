@@ -29,8 +29,12 @@ internal static class AutomatedEvaluation
         var heartbeat = progress.HeartbeatUntilCancelledAsync(() => "grading and finalization", stop.Token);
         try
         {
-            var grading = await EvalGrader.GradeAsync(iteration, manifest, verifyDefinitions, token);
-            EvalPaths.WriteJsonFile(Path.Combine(iteration, "grading.json"), grading);
+            using (EvalGrader.Reserve(iteration))
+            {
+                var grading = await EvalGrader.GradeAsync(iteration, manifest, verifyDefinitions, token);
+                EvalRunnerCli.SaveNewGrading(Path.Combine(iteration, "grading.json"), grading);
+            }
+
             var result = await EvalFinalizer.FinalizeAsync(iteration, log: Console.Error, cancellationToken: token);
             verifyDefinitions();
             result["input_sha256"] = identity;
@@ -53,7 +57,9 @@ internal static class AutomatedEvaluation
     {
         var manifest = EvalResultBridge.ReadManifest(iteration);
         // The wording of a profile request does not change what ran; the profile itself is compared below.
-        (manifest["execution_selection"] as JsonObject)?.Remove("human_request");
+        var selection = manifest["execution_selection"] as JsonObject;
+        selection?.Remove("human_request");
+        selection?.Remove("authorized_profile");
         var identity = new JsonArray(EvalPaths.WithoutProperty(manifest, "generated_utc"),
             EvalPaths.FileSha256Hex(Path.Combine(iteration, "execution-profile.json")),
             EvalPaths.TreeSha256Hex(Path.Combine(iteration, "tools")));
