@@ -12,6 +12,8 @@ The `git-remote-pr` change is a breaking change for open pull requests: `plan` c
 
 ### Added
 
+- Added the `dotnet-test-retrospective` skill (`skills/dotnet-test-retrospective/SKILL.md`) for pull requests, commits, ranges, release tags and local changes, with references for isolated historical execution, test escape analysis and the illustrated Markdown report; it keeps evidence local and leaves the analyzed repository unchanged, reports every changed expectation of an existing test and answers a narrow question without a full report,
+- Added twelve evals for the skill with one synthetic repository as a `git fast-import` stream (`skills/dotnet-test-retrospective/evals/files/acme-tools.fast-import`), covering confirmed defects, claims that cannot be reproduced, behavioral changes, ineffective regression tests, blocked builds and undisclosed security corrections,
 - Added `--edit` to `git-remote-pr plan` (`src/Codebelt.Agentic.Cli/GitRemotePr/PullRequestCommands.cs`), which names the fields of an open pull request to change: `title`, `description` for a targeted change, `full-description` for a complete replacement, or `assignee`,
 - Added `--push` to `git-remote-pr plan`, without which local commits for an open pull request stay unpushed,
 - Added the current pull request's URL and an exact copy of its description (`current-description.md`) to the output of `git-remote-pr prepare`,

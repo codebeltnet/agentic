@@ -1,0 +1,64 @@
+# Escape analysis
+
+How to explain, precisely and fairly, why a passing test suite did not reveal a defect, and how to judge the regression tests that a change adds.
+
+## Find the gap
+
+Read each relevant historical test completely, in its historical version, and write down what it establishes: which input, which action, which observable result. Then ask where the defect slips through.
+
+| Layer | Questions | Typical gaps |
+| --- | --- | --- |
+| Input | Which equivalence class does the data represent? What does it never vary? | Lists where the API accepts any sequence; no empty, boundary, negative, descending or fractional values; seekable, fully buffered streams |
+| Action | Which path runs? Who cancels, fails or disposes, and when? | Success only; cancellation before the start but never during the work; one batch where the defect needs two |
+| Assertion | Would a wrong result satisfy it? | Counts without content; "throws something"; wide ranges; order ignored by sorting first |
+| Doubles | Is the fake better behaved than reality? | Streams that always fill the buffer; mocks that verify a call but not its effect |
+| Expectation | Where does the expected value come from? | Copied from the implementation; a comment that explains the code instead of the contract |
+| Existence | Is there a test at all? | The type is covered only through a caller that uses its easy path |
+
+Name one primary reason for each case, and secondary ones only when they matter. Useful labels: missing test, missing input variation, missing boundary, missing negative scenario, missing assertion, incomplete assertion, overly permissive assertion, incorrect expected result, implementation-coupled assertion, unrealistic double, unrepresentative data, missing concurrency, cancellation or lifetime scenario, ambiguous requirement.
+
+When input and assertion both look weak, test the four combinations of weak and strong. The result tells which change would have revealed the defect, and prevents the reflex advice "assert more" where only a different input helps.
+
+Look for the assumption that the test and the implementation share. If both assume that a sequence can be read twice, no amount of similar tests reveals the problem. This is usually the most instructive sentence of a case study.
+
+## Judge tests fairly
+
+- A test with a wrong expectation is incorrect. A test that establishes part of the contract correctly is incomplete, and usually worth keeping. Say which one it is and what it still protects.
+- Do not recommend deleting a test because it missed this defect.
+- A test that pins an implementation detail can turn a defect into expected behavior. Point it out, and check whether the correction had to keep that behavior.
+- Coverage shows which lines ran, not which inputs or outcomes were distinguished. Mention coverage when it helps explain the case, with numbers only if you measured them.
+
+## Changed expectations
+
+A change that alters the expected result of an existing test moves the measure along with the code. Afterwards both agree, which proves nothing about who was right. Look for altered values, exception types, ranges and tolerances, for assertions that were loosened or removed, and for tests that were deleted, skipped or replaced under a new name.
+
+For each one report:
+
+| Question | Where to look |
+| --- | --- |
+| What was expected before, and what is expected now? | The test at both revisions, for the same input |
+| Why did it change? | Commit message, pull request, linked issue. Say "not stated" if nothing explains it. |
+| Does independent historical evidence support the new value? | Documentation, specification, examples, other tests or callers that existed before the change. The new code and its message are not independent. |
+| Did the old assertion expose something the new one hides? | Run the old assertion against the corrected code and the new one against the original |
+
+The last run almost always fails in both directions; that shows the change, not which side is right. The evidence decides:
+
+- **The old expectation was wrong.** Earlier documentation or a specification supports the new value. The change is a legitimate correction, and the old test had pinned the defect.
+- **The contract was redefined.** The old value was documented or deliberate, and the new one is a decision. Classify it as a behavioral change and name the consequence for consumers.
+- **The assertion conceals a regression.** The old value still follows from the contract, and the test was adapted to make the new code pass.
+- **Undecided.** Nothing independent supports either value. Present both readings.
+
+A changed expectation is a question, not a fault. Many are correct and necessary.
+
+## Assess the regression tests of the change
+
+Run them against the original code. The result sorts them:
+
+- **Fails for the expected reason:** real regression evidence.
+- **Fails for another reason:** a neighboring defect or an earlier assertion stops it. It does not yet show that the claimed property is protected.
+- **Passes on the original:** it does not detect the claimed defect. It may still document a preserved behavior or a rejected alternative; say which.
+- **Cannot compile on the original:** it verifies a new capability. If it claims to guard an older contract, suggest a version that uses only the older API.
+
+Then look at quality: assertions on attributes, private members or type names instead of behavior; delays that make a result depend on machine speed; ranges wide enough to accept the defect; only one of several affected entry points; duplicates without new evidence. Suggest the smallest improvement.
+
+Permanent regression tests are ordinary tests of the current code. Never recommend that they depend on old revisions, old packages, a second checkout or this process.

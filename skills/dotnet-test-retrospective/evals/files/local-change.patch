@@ -1,0 +1,10 @@
+diff --git a/src/Acme.Tools/Interval.cs b/src/Acme.Tools/Interval.cs
+--- a/src/Acme.Tools/Interval.cs
++++ b/src/Acme.Tools/Interval.cs
+@@ -4,5 +4,5 @@
+ public readonly record struct Interval(int Start, int End)
+ {
+     /// <summary>Tells whether <paramref name="value"/> lies in the interval.</summary>
+-    public bool Contains(int value) => value >= Start && value <= End;
++    public bool Contains(int value) => value >= Start && value < End;
+ }

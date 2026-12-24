@@ -1,0 +1,709 @@
+blob
+mark :1
+data 16
+bin/
+obj/
+.bot/
+
+blob
+mark :2
+data 160
+# Acme.Tools
+
+Small helpers for .NET 10. Run the tests with `dotnet run --project test/Acme.Tools.Tests`, or one class with `-- -class Acme.Tools.BatcherTest`.
+
+blob
+mark :3
+data 161
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+</Project>
+
+blob
+mark :4
+data 914
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Acme.Tools;
+
+/// <summary>Reads a sequence in batches.</summary>
+public sealed class Batcher<T>
+{
+    private readonly IEnumerable<T> _source;
+    private readonly int _size;
+    private int _read;
+
+    /// <param name="source">The sequence to read in batches.</param>
+    /// <param name="size">The maximum number of elements in a batch.</param>
+    public Batcher(IEnumerable<T> source, int size)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(size);
+        _source = source;
+        _size = size;
+    }
+
+    /// <summary>Returns the next batch, or an empty list when the sequence has ended.</summary>
+    public IReadOnlyList<T> Next()
+    {
+        var batch = _source.Skip(_read).Take(_size).ToList();
+        _read += batch.Count;
+        return batch;
+    }
+}
+
+blob
+mark :5
+data 335
+using System;
+
+namespace Acme.Tools;
+
+/// <summary>Helpers for amounts.</summary>
+public static class Money
+{
+    /// <summary>Rounds an amount to two decimals with banker's rounding (<see cref="MidpointRounding.ToEven"/>).</summary>
+    public static decimal Round(decimal amount) => Math.Round(amount, 2, MidpointRounding.ToEven);
+}
+
+blob
+mark :6
+data 208
+namespace Acme.Tools;
+
+public static class Slug
+{
+    /// <summary>Creates a slug from a title.</summary>
+    public static string Create(string title) => title.Trim().ToLowerInvariant().Replace(' ', '-');
+}
+
+blob
+mark :7
+data 259
+namespace Acme.Tools;
+
+/// <summary>Converts temperatures.</summary>
+public static class Temperature
+{
+    /// <summary>Converts degrees Celsius to degrees Fahrenheit.</summary>
+    public static double ToFahrenheit(double celsius) => celsius * 9 / 5 + 32;
+}
+
+blob
+mark :8
+data 335
+using System;
+
+namespace Acme.Tools;
+
+/// <summary>Compares version tags such as <c>v1.10.0</c>.</summary>
+public static class VersionTag
+{
+    /// <summary>Returns the tag with the highest version.</summary>
+    public static string Latest(string first, string second) => string.CompareOrdinal(first, second) >= 0 ? first : second;
+}
+
+blob
+mark :9
+data 447
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Acme.Tools</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <ProjectReference Include="../../src/Acme.Tools/Acme.Tools.csproj" />
+  </ItemGroup>
+</Project>
+
+blob
+mark :10
+data 365
+using Xunit;
+
+namespace Acme.Tools;
+
+public class BatcherTest
+{
+    [Fact]
+    public void Next_ReadsEverythingInBatches()
+    {
+        var sut = new Batcher<int>(Enumerable.Range(0, 10), 4);
+
+        Assert.Equal(4, sut.Next().Count);
+        Assert.Equal(4, sut.Next().Count);
+        Assert.Equal(2, sut.Next().Count);
+        Assert.Empty(sut.Next());
+    }
+}
+
+blob
+mark :11
+data 295
+using Xunit;
+
+namespace Acme.Tools;
+
+public class MoneyTest
+{
+    [Fact]
+    public void Round_UsesTwoDecimals()
+    {
+        Assert.Equal(1.23m, Money.Round(1.234m));
+    }
+
+    [Fact]
+    public void Round_UsesBankersRounding()
+    {
+        Assert.Equal(0.12m, Money.Round(0.125m));
+    }
+}
+
+blob
+mark :12
+data 211
+using Xunit;
+
+namespace Acme.Tools;
+
+public class VersionTagTest
+{
+    [Fact]
+    public void Latest_ReturnsHighestVersion()
+    {
+        Assert.StartsWith("v", VersionTag.Latest("v1.10.0", "v1.9.0"));
+    }
+}
+
+reset refs/tags/v1.0.0
+commit refs/tags/v1.0.0
+mark :13
+author Acme Developer <dev@acme.example> 1772359800 +0000
+committer Acme Developer <dev@acme.example> 1772359800 +0000
+data 61
+Add batching, rounding, slugs, temperatures and version tags
+M 100644 :1 .gitignore
+M 100644 :2 README.md
+M 100644 :3 src/Acme.Tools/Acme.Tools.csproj
+M 100644 :4 src/Acme.Tools/Batcher.cs
+M 100644 :5 src/Acme.Tools/Money.cs
+M 100644 :6 src/Acme.Tools/Slug.cs
+M 100644 :7 src/Acme.Tools/Temperature.cs
+M 100644 :8 src/Acme.Tools/VersionTag.cs
+M 100644 :9 test/Acme.Tools.Tests/Acme.Tools.Tests.csproj
+M 100644 :10 test/Acme.Tools.Tests/BatcherTest.cs
+M 100644 :11 test/Acme.Tools.Tests/MoneyTest.cs
+M 100644 :12 test/Acme.Tools.Tests/VersionTagTest.cs
+
+blob
+mark :14
+data 1012
+using System;
+using System.Collections.Generic;
+
+namespace Acme.Tools;
+
+/// <summary>Reads a sequence in batches.</summary>
+public sealed class Batcher<T> : IDisposable
+{
+    private readonly IEnumerator<T> _source;
+    private readonly int _size;
+
+    /// <param name="source">The sequence to read in batches.</param>
+    /// <param name="size">The maximum number of elements in a batch.</param>
+    public Batcher(IEnumerable<T> source, int size)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(size);
+        _source = source.GetEnumerator();
+        _size = size;
+    }
+
+    /// <summary>Returns the next batch, or an empty list when the sequence has ended.</summary>
+    public IReadOnlyList<T> Next()
+    {
+        var batch = new List<T>(_size);
+        while (batch.Count < _size && _source.MoveNext()) { batch.Add(_source.Current); }
+        return batch;
+    }
+
+    /// <inheritdoc />
+    public void Dispose() => _source.Dispose();
+}
+
+blob
+mark :15
+data 915
+using Xunit;
+
+namespace Acme.Tools;
+
+public class BatcherTest
+{
+    [Fact]
+    public void Next_ReadsEverythingInBatches()
+    {
+        var sut = new Batcher<int>(Enumerable.Range(0, 10), 4);
+
+        Assert.Equal(4, sut.Next().Count);
+        Assert.Equal(4, sut.Next().Count);
+        Assert.Equal(2, sut.Next().Count);
+        Assert.Empty(sut.Next());
+    }
+
+    [Fact]
+    public void Next_YieldsEveryElementOnce_WhenSourceIsConsumedByReading()
+    {
+        var queue = new Queue<int>(Enumerable.Range(0, 10));
+        var sut = new Batcher<int>(Drain(queue), 4);
+
+        var actual = new List<int>();
+        for (var batch = sut.Next(); batch.Count > 0; batch = sut.Next()) { actual.AddRange(batch); }
+
+        Assert.Equal(Enumerable.Range(0, 10), actual);
+    }
+
+    private static IEnumerable<int> Drain(Queue<int> queue)
+    {
+        while (queue.Count > 0) { yield return queue.Dequeue(); }
+    }
+}
+
+commit refs/tags/v1.1.0
+mark :16
+author Acme Developer <dev@acme.example> 1772360400 +0000
+committer Acme Developer <dev@acme.example> 1772360400 +0000
+data 99
+Fix lost elements in Batcher
+
+Batcher dropped elements when the source was consumed by reading it.
+from :13
+M 100644 :14 src/Acme.Tools/Batcher.cs
+M 100644 :15 test/Acme.Tools.Tests/BatcherTest.cs
+
+blob
+mark :17
+data 369
+using System;
+
+namespace Acme.Tools;
+
+/// <summary>Compares version tags such as <c>v1.10.0</c>.</summary>
+public static class VersionTag
+{
+    /// <summary>Returns the tag with the highest version.</summary>
+    public static string Latest(string first, string second) => Version.Parse(first.TrimStart('v')) >= Version.Parse(second.TrimStart('v')) ? first : second;
+}
+
+blob
+mark :18
+data 347
+using Xunit;
+
+namespace Acme.Tools;
+
+public class VersionTagTest
+{
+    [Fact]
+    public void Latest_ReturnsHighestVersion()
+    {
+        Assert.StartsWith("v", VersionTag.Latest("v1.10.0", "v1.9.0"));
+    }
+
+    [Fact]
+    public void Latest_ComparesNumbers()
+    {
+        Assert.Equal("v2.0.0", VersionTag.Latest("v1.9.0", "v2.0.0"));
+    }
+}
+
+commit refs/tags/v1.1.0
+mark :19
+author Acme Developer <dev@acme.example> 1772361000 +0000
+committer Acme Developer <dev@acme.example> 1772361000 +0000
+data 74
+Fix VersionTag.Latest for two-digit versions
+
+Includes a regression test.
+from :16
+M 100644 :17 src/Acme.Tools/VersionTag.cs
+M 100644 :18 test/Acme.Tools.Tests/VersionTagTest.cs
+
+blob
+mark :20
+data 265
+namespace Acme.Tools;
+
+/// <summary>Converts temperatures.</summary>
+public static class Temperature
+{
+    /// <summary>Converts degrees Celsius to degrees Fahrenheit.</summary>
+    public static double ToFahrenheit(double celsius) => celsius * 9.0 / 5.0 + 32.0;
+}
+
+blob
+mark :21
+data 326
+using Xunit;
+
+namespace Acme.Tools;
+
+public class TemperatureTest
+{
+    [Theory]
+    [InlineData(0.5, 32.9)]
+    [InlineData(37.5, 99.5)]
+    [InlineData(-40, -40)]
+    public void ToFahrenheit_KeepsFractions(double celsius, double expected)
+    {
+        Assert.Equal(expected, Temperature.ToFahrenheit(celsius), 6);
+    }
+}
+
+commit refs/tags/v1.2.0
+mark :22
+author Acme Developer <dev@acme.example> 1772361600 +0000
+committer Acme Developer <dev@acme.example> 1772361600 +0000
+data 117
+Fix integer division in Temperature.ToFahrenheit
+
+Fractions were lost because the calculation used integer division.
+from :19
+M 100644 :20 src/Acme.Tools/Temperature.cs
+M 100644 :21 test/Acme.Tools.Tests/TemperatureTest.cs
+
+blob
+mark :23
+data 314
+using System;
+
+namespace Acme.Tools;
+
+/// <summary>Helpers for amounts.</summary>
+public static class Money
+{
+    /// <summary>Rounds an amount to two decimals and rounds midpoints away from zero.</summary>
+    public static decimal Round(decimal amount) => Math.Round(amount, 2, MidpointRounding.AwayFromZero);
+}
+
+blob
+mark :24
+data 293
+using Xunit;
+
+namespace Acme.Tools;
+
+public class MoneyTest
+{
+    [Fact]
+    public void Round_UsesTwoDecimals()
+    {
+        Assert.Equal(1.23m, Money.Round(1.234m));
+    }
+
+    [Fact]
+    public void Round_RoundsMidpointsUp()
+    {
+        Assert.Equal(0.13m, Money.Round(0.125m));
+    }
+}
+
+commit refs/tags/v1.2.0
+mark :25
+author Acme Developer <dev@acme.example> 1772362200 +0000
+committer Acme Developer <dev@acme.example> 1772362200 +0000
+data 66
+Fix wrong rounding in Money.Round
+
+0.125 must be rounded to 0.13.
+from :22
+M 100644 :23 src/Acme.Tools/Money.cs
+M 100644 :24 test/Acme.Tools.Tests/MoneyTest.cs
+
+blob
+mark :26
+data 227
+namespace Acme.Tools;
+
+public static class Slug
+{
+    /// <summary>Creates a slug from a title.</summary>
+    public static string Create(string title) => title.Trim().ToLowerInvariant().Replace(' ', '-').Replace("--", "-");
+}
+
+blob
+mark :27
+data 200
+using Xunit;
+
+namespace Acme.Tools;
+
+public class SlugTest
+{
+    [Fact]
+    public void Create_CollapsesTwoSpaces()
+    {
+        Assert.Equal("release-notes", Slug.Create("Release  notes"));
+    }
+}
+
+commit refs/tags/v1.2.0
+mark :28
+author Acme Developer <dev@acme.example> 1772362800 +0000
+committer Acme Developer <dev@acme.example> 1772362800 +0000
+data 34
+Fix double hyphens in Slug.Create
+from :25
+M 100644 :26 src/Acme.Tools/Slug.cs
+M 100644 :27 test/Acme.Tools.Tests/SlugTest.cs
+
+blob
+mark :29
+data 360
+using System.IO;
+
+namespace Acme.Tools;
+
+/// <summary>Stores uploaded attachments below one directory.</summary>
+public sealed class Attachments(string root)
+{
+    /// <summary>Returns the full path of an attachment. The path is always below the root directory.</summary>
+    public string Resolve(string name) => Path.GetFullPath(Path.Combine(root, name));
+}
+
+blob
+mark :30
+data 347
+namespace Acme.Tools;
+
+/// <summary>A half-open interval: <see cref="Start"/> is inside, <see cref="End"/> is not.</summary>
+public readonly record struct Interval(int Start, int End)
+{
+    /// <summary>Tells whether <paramref name="value"/> lies in the interval.</summary>
+    public bool Contains(int value) => value >= Start && value <= End;
+}
+
+blob
+mark :31
+data 312
+using Xunit;
+
+namespace Acme.Tools;
+
+public class AttachmentsTest
+{
+    [Fact]
+    public void Resolve_ReturnsPathBelowRoot()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "attachments");
+
+        Assert.Equal(Path.Combine(root, "invoice.pdf"), new Attachments(root).Resolve("invoice.pdf"));
+    }
+}
+
+blob
+mark :32
+data 188
+using Xunit;
+
+namespace Acme.Tools;
+
+public class IntervalTest
+{
+    [Fact]
+    public void Contains_ReturnsTrueInside()
+    {
+        Assert.True(new Interval(1, 5).Contains(3));
+    }
+}
+
+commit refs/heads/main
+mark :33
+author Acme Developer <dev@acme.example> 1772363400 +0000
+committer Acme Developer <dev@acme.example> 1772363400 +0000
+data 30
+Add intervals and attachments
+from :28
+M 100644 :29 src/Acme.Tools/Attachments.cs
+M 100644 :30 src/Acme.Tools/Interval.cs
+M 100644 :31 test/Acme.Tools.Tests/AttachmentsTest.cs
+M 100644 :32 test/Acme.Tools.Tests/IntervalTest.cs
+
+blob
+mark :34
+data 513
+namespace Acme.Tools;
+
+/// <summary>A half-open interval: <see cref="Start"/> is inside, <see cref="End"/> is not.</summary>
+public readonly record struct Interval(int Start, int End)
+{
+    /// <summary>Tells whether <paramref name="value"/> lies in the interval.</summary>
+    public bool Contains(int value) => value >= Start && value < End;
+
+    /// <summary>Tells whether both intervals share at least one value.</summary>
+    public bool Overlaps(Interval other) => Start < other.End && other.Start < End;
+}
+
+blob
+mark :35
+data 396
+using Xunit;
+
+namespace Acme.Tools;
+
+public class IntervalTest
+{
+    [Fact]
+    public void Contains_ReturnsTrueInside()
+    {
+        Assert.True(new Interval(1, 5).Contains(3));
+    }
+
+    [Fact]
+    public void Contains_AndOverlaps_ExcludeEnd()
+    {
+        var sut = new Interval(1, 5);
+
+        Assert.False(sut.Contains(5));
+        Assert.False(sut.Overlaps(new Interval(5, 9)));
+    }
+}
+
+commit refs/heads/fix/interval
+mark :36
+author Acme Developer <dev@acme.example> 1772364000 +0000
+committer Acme Developer <dev@acme.example> 1772364000 +0000
+data 50
+Fix Interval.Contains at the end and add Overlaps
+from :33
+M 100644 :34 src/Acme.Tools/Interval.cs
+M 100644 :35 test/Acme.Tools.Tests/IntervalTest.cs
+
+blob
+mark :37
+data 642
+using System;
+using System.IO;
+
+namespace Acme.Tools;
+
+/// <summary>Stores uploaded attachments below one directory.</summary>
+public sealed class Attachments(string root)
+{
+    /// <summary>Returns the full path of an attachment. The path is always below the root directory.</summary>
+    public string Resolve(string name)
+    {
+        var directory = Path.GetFullPath(root) + Path.DirectorySeparatorChar;
+        var path = Path.GetFullPath(Path.Combine(directory, name));
+        return path.StartsWith(directory, StringComparison.Ordinal) ? path : throw new ArgumentException("The attachment name is not valid.", nameof(name));
+    }
+}
+
+commit refs/heads/security/attachments
+mark :38
+author Acme Developer <dev@acme.example> 1772364600 +0000
+committer Acme Developer <dev@acme.example> 1772364600 +0000
+data 26
+Validate attachment names
+from :33
+M 100644 :37 src/Acme.Tools/Attachments.cs
+
+blob
+mark :39
+data 411
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <add key="acme" value="https://packages.acme.example/v3/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="acme">
+      <package pattern="Acme.*" />
+    </packageSource>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+  </packageSourceMapping>
+</configuration>
+
+blob
+mark :40
+data 255
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Acme.Calendar" Version="2.3.0" />
+  </ItemGroup>
+</Project>
+
+blob
+mark :41
+data 409
+using System;
+using Acme.Calendar;
+
+namespace Acme.Tools;
+
+/// <summary>Plans work on business days.</summary>
+public sealed class Schedule(HolidayCalendar holidays)
+{
+    /// <summary>Returns the first business day after <paramref name="date"/>.</summary>
+    public DateOnly Next(DateOnly date)
+    {
+        date = date.AddDays(1);
+        return holidays.IsHoliday(date) ? date.AddDays(1) : date;
+    }
+}
+
+commit refs/heads/legacy/schedule
+mark :42
+author Acme Developer <dev@acme.example> 1772365200 +0000
+committer Acme Developer <dev@acme.example> 1772365200 +0000
+data 26
+Add business day schedule
+from :33
+M 100644 :39 nuget.config
+M 100644 :40 src/Acme.Tools/Acme.Tools.csproj
+M 100644 :41 src/Acme.Tools/Schedule.cs
+
+blob
+mark :43
+data 433
+using System;
+using Acme.Calendar;
+
+namespace Acme.Tools;
+
+/// <summary>Plans work on business days.</summary>
+public sealed class Schedule(HolidayCalendar holidays)
+{
+    /// <summary>Returns the first business day after <paramref name="date"/>.</summary>
+    public DateOnly Next(DateOnly date)
+    {
+        date = date.AddDays(1);
+        while (holidays.IsHoliday(date)) { date = date.AddDays(1); }
+        return date;
+    }
+}
+
+commit refs/heads/legacy/schedule
+mark :44
+author Acme Developer <dev@acme.example> 1772365800 +0000
+committer Acme Developer <dev@acme.example> 1772365800 +0000
+data 43
+Fix Schedule.Next for consecutive holidays
+from :42
+M 100644 :43 src/Acme.Tools/Schedule.cs
+
