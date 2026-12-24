@@ -42,6 +42,9 @@ internal static partial class EvalProfilePolicy
     private static readonly HashSet<string> Contrasts = new(StringComparer.Ordinal)
         { "instead", "rather", "over", "than", "from", "but", "because", "since", "as", "like", "until", "while", "when", "after", "before" };
 
+    // What prose can put around a selector.
+    private static readonly char[] Punctuation = ['.', ':', '!', '"', '\'', '`', '(', ')'];
+
     // The levels the runners accept. A request that names one instructs it, even when it equals no default.
     private static readonly HashSet<string> Efforts = new(StringComparer.Ordinal) { "minimal", "low", "medium", "high", "xhigh", "max" };
 
@@ -79,7 +82,11 @@ internal static partial class EvalProfilePolicy
                 $"Evaluation profile '{profile}' is not the repository default '{reference}', and no human request for it is recorded. {StopGuidance}");
         }
 
-        var words = InstructedWords(humanRequest, profile);
+        // OpenCode accepts the effort as a "#variant" of the model too.
+        var selector = profile.Model.Split('#', 2);
+        profile = profile with { Model = selector[0], ReasoningEffort = profile.ReasoningEffort ?? selector.ElementAtOrDefault(1) };
+        var (instructed, variants) = ResolveSelectors(InstructedText(humanRequest, profile), profile.Model);
+        string[] words = [.. Words(instructed)];
         var fallback = DefaultFor(profile.Runner);
         var modelNamed = NamesModel(words, profile, fallback);
         var missing = new List<string>();
@@ -92,12 +99,13 @@ internal static partial class EvalProfilePolicy
             missing.Add($"runner '{profile.Runner}'");
         }
 
-        var own = OwnWords(WithoutOtherSelectors(humanRequest, profile), profile, fallback);
-        var effort = profile.ReasoningEffort ?? profile.Model.Split('#').ElementAtOrDefault(1);
-        var effortNamed = effort is not null && Words(effort).All(own.Contains);
-        if (!effortNamed && (effort != fallback?.ReasoningEffort || own.Any(Efforts.Contains)))
+        var own = OwnWords(instructed, profile, fallback);
+        var effortNamed = variants.Length > 0
+            ? variants.Contains(profile.ReasoningEffort, StringComparer.OrdinalIgnoreCase)
+            : profile.ReasoningEffort is { } effort && Words(effort).All(own.Contains);
+        if (!effortNamed && (variants.Length > 0 || profile.ReasoningEffort != fallback?.ReasoningEffort || own.Any(Efforts.Contains)))
         {
-            missing.Add($"reasoning effort '{effort ?? "none"}'");
+            missing.Add($"reasoning effort '{profile.ReasoningEffort ?? "none"}'");
         }
 
         if (missing.Count > 0)
@@ -138,31 +146,40 @@ internal static partial class EvalProfilePolicy
     }
 
     /// <summary>
-    /// The request without the provider/model selectors of other models: "openrouter/qwen-max" names neither
-    /// "alibaba/qwen-max" nor "qwen-max". The effort variant behind "#" is no part of the name.
+    /// The instructed text with the provider/model selectors resolved. A selector names exactly one model, so
+    /// "openrouter/qwen-max" names neither "alibaba/qwen-max" nor "qwen-max" and is removed. The selector of this profile
+    /// stays without its "#variant", which is an effort and is returned as such.
     /// </summary>
-    private static string WithoutOtherSelectors(string request, EvalProfile profile) => SelectorPattern().Replace(request, match =>
-        match.Groups["model"].Value.TrimEnd('.').Equals(profile.Model.Split('#')[0], StringComparison.OrdinalIgnoreCase) ? match.Value : " ");
+    private static (string Text, string[] Variants) ResolveSelectors(string instructed, string model)
+    {
+        var variants = new List<string>();
+        var text = SelectorPattern().Replace(instructed, match =>
+        {
+            if (!match.Groups["model"].Value.Trim(Punctuation).Equals(model, StringComparison.OrdinalIgnoreCase)) return " ";
+            if (match.Groups["variant"].Success) variants.Add(match.Groups["variant"].Value.Trim(Punctuation));
+            return model;
+        });
+        return (text, [.. variants]);
+    }
 
     /// <summary>
     /// The words that instruct this profile, without its model identifier, which can hold an effort word itself, as in
     /// "qwen-max". A comparison instructs each profile only in the part that names it.
     /// </summary>
-    private static string[] OwnWords(string request, EvalProfile profile, EvalProfile? fallback)
+    private static string[] OwnWords(string text, EvalProfile profile, EvalProfile? fallback)
     {
-        var instructed = string.Join(' ', WordOrCommaPattern().Matches(request.ToLowerInvariant()).Select(match => match.Value).TakeWhile(word => !Contrasts.Contains(word)));
+        var instructed = string.Join(' ', WordOrCommaPattern().Matches(text.ToLowerInvariant()).Select(match => match.Value));
         var parts = Words(instructed).First(word => word != "please") == "compare" ? instructed.Split([",", " and "], StringSplitOptions.None) : [instructed];
         var own = parts.Where(part => NamesModel([.. Words(part)], profile, fallback)).ToArray();
         if (own.Length == 0) own = [.. parts.Where(part => Words(part).Contains(profile.Runner))];
         if (own.Length == 0) own = parts;
-        var text = string.Join(',', own);
-        var model = profile.Model.Split('#')[0];
-        foreach (var identifier in new[] { model, model.Split('/')[^1] })
+        var remaining = string.Join(',', own);
+        foreach (var identifier in new[] { profile.Model, profile.Model.Split('/')[^1] })
         {
-            text = Regex.Replace(text, $@"\b{string.Join(' ', Words(identifier))}\b", string.Empty, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+            remaining = Regex.Replace(remaining, $@"\b{string.Join(' ', Words(identifier))}\b", string.Empty, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
         }
 
-        return [.. Words(text)];
+        return [.. Words(remaining)];
     }
 
     private static bool NamesModel(string[] words, EvalProfile profile, EvalProfile? fallback) =>
@@ -171,14 +188,14 @@ internal static partial class EvalProfilePolicy
     /// <summary>
     /// The alternative word sets that name a model: any one word that sets it apart from the runner's default, or, when
     /// only the version differs, every differing number. "use Sonnet" therefore names a Sonnet model, but "run 5 evals"
-    /// names none.
+    /// names none. A provider or an effort word, as in "alibaba/qwen-max", does not name the model by itself.
     /// </summary>
     private static IEnumerable<string[]> ModelNames(EvalProfile profile, EvalProfile? fallback)
     {
-        var words = Words(profile.Model).Where(word => word != profile.Runner).Distinct(StringComparer.Ordinal).ToArray();
+        var words = Words(profile.Model.Split('/')[^1]).Where(word => word != profile.Runner).Distinct(StringComparer.Ordinal).ToArray();
         var distinct = profile.Model == fallback?.Model ? words : words.Except(Words(fallback?.Model ?? string.Empty)).ToArray();
         if (distinct.Length == 0) distinct = words;
-        var named = distinct.Where(word => word.Any(char.IsLetter)).ToArray();
+        var named = distinct.Where(word => word.Any(char.IsLetter) && !Efforts.Contains(word)).ToArray();
         return named.Length > 0 ? named.Select(word => new[] { word }) : [distinct];
     }
 
@@ -214,10 +231,10 @@ internal static partial class EvalProfilePolicy
     }
 
     /// <summary>
-    /// The words that a request instructs, in order. This is a closed list of accepted forms, not language understanding: whatever
+    /// The part of a request that instructs, up to a contrast. This is a closed list of accepted forms, not language understanding: whatever
     /// it does not recognize is refused, and no refusal repeats the text, which might hold something private.
     /// </summary>
-    private static string[] InstructedWords(string request, EvalProfile profile)
+    private static string InstructedText(string request, EvalProfile profile)
     {
         var text = request.Trim();
         var words = Words(text).ToArray();
@@ -234,7 +251,8 @@ internal static partial class EvalProfilePolicy
             throw new InvalidOperationException($"The recorded human request seems to hold a credential, which must never be recorded. {RequestForm} {StopGuidance}");
         }
 
-        return [.. Words(WithoutOtherSelectors(text, profile)).TakeWhile(word => !Contrasts.Contains(word))];
+        var contrast = WordPattern().Matches(text).FirstOrDefault(match => Contrasts.Contains(match.Value.ToLowerInvariant()));
+        return contrast is null ? text : text[..contrast.Index];
     }
 
     private static bool LooksSecret(string part, string model) =>
@@ -248,7 +266,7 @@ internal static partial class EvalProfilePolicy
     [GeneratedRegex(@"[\p{L}\p{N}]+", RegexOptions.CultureInvariant)]
     private static partial Regex WordPattern();
 
-    [GeneratedRegex(@"(?<model>[\w.:-]+(?:/[\w.:-]+)+)(?:#\w+)?", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<model>[^\s/#,]+(?:/[^\s/#,]+)+)(?:#(?<variant>[^\s/#,]+))?", RegexOptions.CultureInvariant)]
     private static partial Regex SelectorPattern();
 
     [GeneratedRegex(@"[\p{L}\p{N}]+|,", RegexOptions.CultureInvariant)]
