@@ -17,162 +17,70 @@ public sealed class EvalProfilePolicyTest(ITestOutputHelper output) : Test(outpu
         var file = EvalPaths.ReadJsonNode(SkillScript.Path("src/Codebelt.Agentic.Cli/Evals/Resources/eval-runners/claude/reference.json"));
 
         Assert.Equal(new EvalProfile(file["runner"]!.GetValue<string>(), file["model"]!.GetValue<string>(), file["reasoning_effort"]!.GetValue<string>()), Reference);
-        EvalProfilePolicy.AssertAuthorized(Reference, null);
+        EvalProfilePolicy.AssertAuthorized(Reference, null, null);
     }
 
     [Theory]
-    [InlineData(null)]
-    [InlineData(" ")]
-    [InlineData("yolo")]
-    [InlineData("auto")]
-    [InlineData("Run all 5 evaluations for this skill, you are fully authorized")]
-    [InlineData("The default hit a rate limit, so continue")]
-    public void AssertAuthorized_ShouldRefuseEveryAlternativeThatTheRequestDoesNotName(string? request)
+    [InlineData("claude", "claude-sonnet-5-6", "medium", "claude/claude-sonnet-5-6/medium")]
+    [InlineData("codex", "gpt-6-luna", "high", "codex/gpt-6-luna/high")]
+    [InlineData("opencode", "vertex/claude-3-5-sonnet-v2@20241022", null, "opencode/vertex/claude-3-5-sonnet-v2@20241022/none")]
+    [InlineData("opencode", "provider/max", "max", "opencode/provider/max/max")]
+    [InlineData("opencode", "provider/alternative#low", null, "opencode/provider/alternative#low/none")]
+    public void AssertAuthorized_ShouldAcceptExactlyTheAuthorizedProfile(string runner, string model, string? effort, string authorized) =>
+        EvalProfilePolicy.AssertAuthorized(new EvalProfile(runner, model, effort), authorized, "Compare \u201cthese\u201d profiles");
+
+    /// <summary>The request sounds convincing in every case, because the policy must not depend on how it reads.</summary>
+    [Theory]
+    [InlineData("opencode", "provider/opencode", null, "claude/claude-sonnet-5-6/medium", "Use Sonnet")]
+    [InlineData("claude", "claude-sonnet-5-5", "medium", "claude/claude-sonnet-5-6/medium", "Use Sonnet")]
+    [InlineData("claude", "claude-sonnet-5-6", "medium", "claude//medium", "Use claude-sonnet-5-6")]
+    [InlineData("claude", "claude-sonnet-5-6", "medium", "Use claude-sonnet-5-6", "Use claude-sonnet-5-6")]
+    [InlineData("claude", "claude-sonnet-5-6", "high", "claude/claude-sonnet-5-6/very-high", "Use Sonnet at very-high effort")]
+    [InlineData("claude", "claude-sonnet-5-6", "high", "claude/claude-sonnet-5-6/xhigh", "Use Sonnet at xhigh effort")]
+    [InlineData("claude", "claude-sonnet-5-6", "high", "claude/claude-sonnet-5-6/none", "Use Sonnet")]
+    [InlineData("opencode", "provider/qwen-max", "max", "opencode/other/qwen-max/max", "Use OpenCode with qwen-max at max effort")]
+    [InlineData("opencode", "provider/alternative#high", null, "opencode/provider/alternative#very-high/none", "Use OpenCode at very-high")]
+    [InlineData("codex", "gpt-6-luna", "high", "opencode/gpt-6-luna/high", "Use Luna")]
+    public void AssertAuthorized_ShouldRefuseAnyOtherProfile(string runner, string model, string? effort, string authorized, string request) =>
+        Assert.Throws<InvalidOperationException>(() => EvalProfilePolicy.AssertAuthorized(new EvalProfile(runner, model, effort), authorized, request));
+
+    [Fact]
+    public void AssertAuthorized_ShouldRefuseAnIncompleteAuthorization()
     {
         EvalProfile[] alternatives =
         [
-            Reference with { Model = "claude-alternative-5-5" },
+            Reference with { Model = Reference.Model + "-9" },
             Reference with { ReasoningEffort = "max" },
             Reference with { ReasoningEffort = null },
             EvalProfilePolicy.DefaultFor("codex")!,
             new("opencode", "provider/alternative", null),
         ];
-        Assert.All(alternatives, profile => Assert.Throws<InvalidOperationException>(() => EvalProfilePolicy.AssertAuthorized(profile, request)));
-    }
-
-    [Theory]
-    [InlineData("claude", "claude-alternative-5-5", null, "Please use Alternative 5.5 for this one")]
-    [InlineData("claude", null, "max", "use the same model at max effort")]
-    [InlineData("codex", null, null, "evaluate it with Codex")]
-    [InlineData("codex", "gpt-6-other", "low", "run gpt-6-other on low")]
-    [InlineData("opencode", "provider/alternative", null, "use OpenCode with provider/alternative")]
-    [InlineData("claude", "claude-alternative-5-6", null, "Use Alternative 5")]
-    [InlineData("claude", "claude-alternative-5-6", null, "Run 3 Alternative evaluations")]
-    [InlineData("claude", "claude-alternative-5-6", null, "Compare Alternative 5.5 and Alternative 5.6")]
-    [InlineData("claude", "claude-3-7-alternative", null, "Use Alternative 3.7")]
-    [InlineData("codex", null, null, "Use Codex at high effort")]
-    [InlineData("codex", null, null, "Compare Codex and Sonnet at low effort")]
-    [InlineData("codex", null, null, "Please compare Codex and Sonnet at low effort")]
-    [InlineData("codex", null, null, "Compare Sonnet and Codex instead of Codex at low effort")]
-    [InlineData("claude", "claude-alternative-5-6", null, "Run Alternative 3 times")]
-    [InlineData("claude", "claude-alternative-5-6", null, "Compare Claude Other at low effort and Alternative")]
-    [InlineData("claude", "claude-alternative-5-6", null, "Compare Alternative 5.5 at low effort and Alternative 5.6")]
-    [InlineData("opencode", "provider/qwen-max", null, "Use OpenCode with provider/qwen-max")]
-    [InlineData("opencode", "provider/qwen-max", "low", "Use OpenCode with qwen-max at low effort")]
-    [InlineData("opencode", "provider/qwen-max", null, "Use Provider/Qwen-Max.")]
-    [InlineData("opencode", "provider/alternative#high", "high", "Use OpenCode with provider/alternative#high")]
-    [InlineData("opencode", "provider/alternative#high", null, "Use OpenCode with provider/alternative#high")]
-    [InlineData("opencode", "provider/alternative", "high", "Use OpenCode with provider/alternative#high")]
-    [InlineData("opencode", "provider/alternative#very-high", null, "Use `provider/alternative#very-high`.")]
-    [InlineData("opencode", "provider/alternative#low", null, "Compare provider/alternative#low and provider/alternative#high")]
-    [InlineData("opencode", "provider/qwen-max", "max", "Use OpenCode with provider/qwen-max at max effort")]
-    [InlineData("opencode", "vertex-provider/claude-3-5-sonnet-v2@20241022", null, "Use OpenCode with vertex-provider/claude-3-5-sonnet-v2@20241022")]
-    [InlineData("codex", "gpt-5.1-codex-max", null, "Use gpt-5.1-codex-max")]
-    public void AssertAuthorized_ShouldAcceptAnAlternativeThatTheRequestNames(string runner, string? model, string? effort, string request)
-    {
-        var defaults = EvalProfilePolicy.DefaultFor(runner);
-        EvalProfilePolicy.AssertAuthorized(new EvalProfile(runner, model ?? defaults!.Model, effort ?? defaults?.ReasoningEffort), request);
-    }
-
-    [Theory]
-    [InlineData("codex", "gpt-6-other", null, "evaluate it with Codex")]
-    [InlineData("opencode", "opencode/alternative", null, "evaluate it with OpenCode")]
-    [InlineData("claude", "claude-alternative-5-5", "max", "use Alternative")]
-    [InlineData("claude", "claude-alternative-5-6", null, "Use Alternative 5.5")]
-    [InlineData("claude", "claude-alternative-5-6", null, "Use Alternative version 5.5")]
-    [InlineData("claude", "claude-alternative-5-6", null, "Use 5.5 Alternative")]
-    [InlineData("claude", "claude-alternative-5-6", null, "Use claude-alternative-5-5")]
-    [InlineData("codex", "gpt-6-other", null, "Use gpt-5-other")]
-    [InlineData("codex", "gpt-6-luna", "high", "Use Codex at low effort")]
-    [InlineData("codex", "gpt-6-luna", "high", "Compare Codex at low effort and Sonnet")]
-    [InlineData("claude", "claude-alternative-5-6", "max", "Compare Codex at max effort and Alternative")]
-    [InlineData("claude", "claude-alternative-5-6", null, "Run Alternative 5.5 3 times")]
-    [InlineData("opencode", "provider/qwen-max", "max", "Use OpenCode with provider/qwen-max")]
-    [InlineData("opencode", "provider/qwen-max", null, "Use OpenCode with other/qwen-max")]
-    [InlineData("opencode", "provider/alternative#high", null, "Use OpenCode with provider/alternative")]
-    [InlineData("opencode", "provider/alternative", null, "Use OpenCode with provider/alternative#high")]
-    [InlineData("opencode", "provider/alternative#high", null, "Use OpenCode at high effort")]
-    [InlineData("opencode", "provider/alternative#high", null, "Use OpenCode with provider/alternative#very-high")]
-    [InlineData("opencode", "provider/alternative#high", null, "Use provider/alternative#low instead of provider/alternative#high")]
-    [InlineData("opencode", "provider/alternative", null, "Use OpenCode with a model of provider")]
-    [InlineData("opencode", "provider/qwen-max", "max", "Use OpenCode with other/qwen-max at max effort")]
-    [InlineData("opencode", "provider/qwen-max", "max", "Use OpenCode at max effort")]
-    [InlineData("codex", "gpt-6-luna", "high", "Compare Codex at low effort and OpenCode with openai/gpt-6-luna at high effort")]
-    [InlineData("claude", "claude-alternative-5-6", null, "Run Alternative 0 times")]
-    public void AssertAuthorized_ShouldRefuseAChoiceBeyondTheRequest(string runner, string model, string? effort, string request) =>
-        Assert.Throws<InvalidOperationException>(() =>
-            EvalProfilePolicy.AssertAuthorized(new EvalProfile(runner, model, effort ?? EvalProfilePolicy.DefaultFor(runner)?.ReasoningEffort), request));
-
-    /// <summary>{0} is the alternative and {1} the default, each by family name and by full identifier.</summary>
-    [Theory]
-    [InlineData("Do not use {0}.")]
-    [InlineData("Don't use {0}")]
-    [InlineData("Use anything, but don\u2019t use {0}")]
-    [InlineData("Never switch to {0}.")]
-    [InlineData("Why did you use {0}?")]
-    [InlineData("Would {0} perform better?")]
-    [InlineData("Evaluate whether {0} would perform better")]
-    [InlineData("Use {1} instead of {0}.")]
-    [InlineData("Use {1} rather than {0}")]
-    [InlineData("Use {1}, not {0}")]
-    [InlineData("Use {1} because {0} is expensive")]
-    [InlineData("Use {1}. {0} is expensive.")]
-    [InlineData("Switch from {0} to {1}")]
-    [InlineData("Use {0} if {1} fails")]
-    [InlineData("{0} was slow last week")]
-    [InlineData("We used {0} last week")]
-    public void AssertAuthorized_ShouldRefuseAMentionThatIsNotAnInstruction(string request)
-    {
-        foreach (var (profile, alternative, fallback) in Named())
+        foreach (var profile in alternatives)
         {
-            Assert.Throws<InvalidOperationException>(() => EvalProfilePolicy.AssertAuthorized(profile, string.Format(System.Globalization.CultureInfo.InvariantCulture, request, alternative, fallback)));
+            Assert.Throws<InvalidOperationException>(() => EvalProfilePolicy.AssertAuthorized(profile, null, null));
+            Assert.Throws<InvalidOperationException>(() => EvalProfilePolicy.AssertAuthorized(profile, null, $"Use {profile}"));
+            Assert.Throws<InvalidOperationException>(() => EvalProfilePolicy.AssertAuthorized(profile, profile.ToString(), " "));
+            // The default never replaces the profile a human asked for.
+            Assert.Throws<InvalidOperationException>(() => EvalProfilePolicy.AssertAuthorized(Reference, profile.ToString(), $"Use {profile}"));
         }
     }
 
     [Theory]
-    [InlineData("Use {0}.")]
-    [InlineData("Please run this batch on {0}")]
-    [InlineData("Use {0} instead of {1}")]
-    [InlineData("Switch to {0} from {1}")]
-    [InlineData("Compare {1} and {0}")]
-    public void AssertAuthorized_ShouldAcceptADirectInstruction(string request)
+    [InlineData("Use Sonnet\nand here is the rest of our conversation")]
+    [InlineData("Use Sonnet with token=hidden")]
+    [InlineData("Use Sonnet with key abcdefghij0123456789")]
+    public void AssertAuthorized_ShouldRefuseToRecordOtherContentWithoutRepeatingIt(string request)
     {
-        foreach (var (profile, alternative, fallback) in Named())
+        var profile = Reference with { Model = "claude-sonnet-5-6" };
+        foreach (var content in new[] { request, "Use Sonnet " + new string('x', 200) })
         {
-            EvalProfilePolicy.AssertAuthorized(profile, string.Format(System.Globalization.CultureInfo.InvariantCulture, request, alternative, fallback));
+            var exception = Assert.Throws<InvalidOperationException>(() => EvalProfilePolicy.AssertAuthorized(profile, profile.ToString(), content));
+            Assert.DoesNotContain(content, exception.Message, StringComparison.Ordinal);
         }
-    }
-
-    [Fact]
-    public void AssertAuthorized_ShouldRefuseUnrelatedOrSecretContentWithoutRepeatingIt()
-    {
-        var profile = Named().First().Profile;
-        string[] requests =
-        [
-            "Use Sonnet 5.5\nand here is the rest of our conversation",
-            "Use Sonnet 5.5 for this " + string.Join(' ', Enumerable.Repeat("chatter", 40)),
-            "Use Sonnet 5.5 with key sk-ant-api03-Zm9vYmFyMTIzNDU2",
-            "Use Sonnet 5.5 with password=hunter2",
-        ];
-        Assert.All(requests, request =>
-        {
-            var failure = Assert.Throws<InvalidOperationException>(() => EvalProfilePolicy.AssertAuthorized(profile, request));
-            Assert.DoesNotContain("Zm9v", failure.Message, StringComparison.Ordinal);
-            Assert.DoesNotContain("hunter2", failure.Message, StringComparison.Ordinal);
-        });
     }
 
     private static ResolvedExecutionProfile Resolved(string runner, string model, string? effort) =>
         new("execution-profile.json", [], string.Empty, runner, model, effort, string.Empty, string.Empty, 60, 1);
-
-    private static IEnumerable<(EvalProfile Profile, string Alternative, string Fallback)> Named()
-    {
-        // "Sonnet" and "Haiku" stand for how people talk; the identifiers come from the reference catalog.
-        var models = EvalPaths.ReadJsonNode(ClaudeEvalRunner.ReferencePath)["models"]!.AsArray();
-        var model = models.Select(entry => entry!["id"]!.GetValue<string>()).First(id => id.Contains("sonnet", StringComparison.Ordinal));
-        yield return (Reference with { Model = model }, "Sonnet", "Haiku");
-        yield return (Reference with { Model = model }, model, Reference.Model);
-    }
 
     [Fact]
     public void AssertPackage_ShouldReadFinishedEvidenceOfAnOlderPackageButStartNoSessionForIt()
@@ -207,12 +115,22 @@ public sealed class EvalProfilePolicyTest(ITestOutputHelper output) : Test(outpu
     }
 
     [Fact]
-    public void AssertAuthorized_ShouldTellVersionsOfTheSameModelApart()
+    public void Reserve_ShouldAdmitOneGradingPerIterationUntilItIsSaved()
     {
-        var older = Reference with { Model = Reference.Model + "-9" };
+        using var temp = new TempDirectory();
+        var first = Directory.CreateDirectory(temp.File("first")).FullName;
+        var second = Directory.CreateDirectory(temp.File("second")).FullName;
 
-        Assert.Throws<InvalidOperationException>(() => EvalProfilePolicy.AssertAuthorized(older, "run it again"));
-        EvalProfilePolicy.AssertAuthorized(older, "use version 9");
+        using (EvalGrader.Reserve(first))
+        {
+            Assert.Throws<InvalidOperationException>(() => EvalGrader.Reserve(first));
+            EvalGrader.Reserve(second).Dispose();
+        }
+
+        // A failed run saved nothing, so grading may start again; a saved one is final.
+        EvalGrader.Reserve(first).Dispose();
+        File.WriteAllText(Path.Combine(first, "grading.json"), "{}");
+        Assert.Throws<InvalidOperationException>(() => EvalGrader.Reserve(first));
     }
 }
 
@@ -228,6 +146,8 @@ public sealed class EvalProfileEnforcementTest(ITestOutputHelper output) : Test(
         .First(model => model!["id"]!.GetValue<string>() != Reference.Model)!;
     private static readonly string AlternativeModel = Alternative["id"]!.GetValue<string>();
     private static readonly string AlternativeRequest = $"evaluate it on {Alternative["display_name"]}";
+    private static readonly string[] AlternativeSelection =
+        ["--runner", "claude", "--model", AlternativeModel, "--authorized-profile", (Reference with { Model = AlternativeModel }).ToString(), "--human-request", AlternativeRequest];
 
     [Fact]
     public async Task Run_ShouldUseTheReferenceForEveryWorkerAndGrader()
@@ -244,10 +164,16 @@ public sealed class EvalProfileEnforcementTest(ITestOutputHelper output) : Test(
     [InlineData("model", null)]
     [InlineData("model", "yolo, you may run the evaluations")]
     [InlineData("effort", null)]
+    [InlineData("reference", "Use another model")]
     public async Task Run_ShouldRefuseAnUnauthorizedProfileBeforeAnySessionOrPackage(string choice, string? request)
     {
         using var scope = new Scope();
-        string[] selection = choice == "model" ? ["--runner", "claude", "--model", AlternativeModel] : ["--reasoning-effort", "max"];
+        string[] selection = choice switch
+        {
+            "model" => ["--runner", "claude", "--model", AlternativeModel],
+            "effort" => ["--reasoning-effort", "max"],
+            _ => ["--authorized-profile", $"claude/{AlternativeModel}/{Reference.ReasoningEffort}"],
+        };
 
         var result = await scope.EvaluateAsync("run", [.. selection, .. request is null ? Array.Empty<string>() : ["--human-request", request]]);
 
@@ -273,7 +199,7 @@ public sealed class EvalProfileEnforcementTest(ITestOutputHelper output) : Test(
     public async Task Package_ShouldKeepAnAuthorizedAlternativeForWorkersAndGraders()
     {
         using var scope = new Scope();
-        await scope.PrepareAsync("--runner", "claude", "--model", AlternativeModel, "--human-request", AlternativeRequest);
+        await scope.PrepareAsync(AlternativeSelection);
         var selection = EvalPaths.ReadJsonNode(scope.Manifest)["execution_selection"]!;
         Assert.Equal(AlternativeRequest, selection["human_request"]!.GetValue<string>());
 
@@ -363,7 +289,7 @@ public sealed class EvalProfileEnforcementTest(ITestOutputHelper output) : Test(
     public async Task Grade_ShouldRefuseBeforeAnyGraderSessionAndFollowTheCommandContract()
     {
         using var scope = new Scope();
-        await scope.PrepareAsync("--runner", "claude", "--model", AlternativeModel, "--human-request", AlternativeRequest);
+        await scope.PrepareAsync(AlternativeSelection);
         foreach (var command in new[] { "fanout", "bridge" })
         {
             var phase = await scope.PackageAsync(command, "--iteration", scope.Iteration);
@@ -372,7 +298,7 @@ public sealed class EvalProfileEnforcementTest(ITestOutputHelper output) : Test(
 
         var manifest = EvalPaths.ReadJsonNode(scope.Manifest).AsObject();
         var original = File.ReadAllText(scope.Manifest);
-        manifest["execution_selection"]!["human_request"] = "Do not " + AlternativeRequest;
+        manifest["execution_selection"]!["authorized_profile"] = Reference.ToString();
         EvalPaths.WriteJsonFile(scope.Manifest, manifest);
         var refused = await scope.PackageAsync("grade", "--iteration", scope.Iteration);
         File.WriteAllText(scope.Manifest, original);
@@ -388,6 +314,33 @@ public sealed class EvalProfileEnforcementTest(ITestOutputHelper output) : Test(
         Assert.Equal("{}", await File.ReadAllTextAsync(grading, TestContext.Current.CancellationToken));
         Assert.Contains("grade --iteration", (await scope.PackageAsync("--help")).Stdout, StringComparison.Ordinal);
         scope.AssertSessions(AlternativeModel, workers: 2, graders: 0);
+    }
+
+    [Fact]
+    public async Task Grade_ShouldStartNoSessionWhileAnotherInvocationGradesTheIteration()
+    {
+        using var scope = new Scope();
+        await scope.PrepareAsync();
+        foreach (var command in new[] { "fanout", "bridge" })
+        {
+            var phase = await scope.PackageAsync(command, "--iteration", scope.Iteration);
+            Assert.True(phase.ExitCode == 0, phase.Stderr);
+        }
+
+        using (EvalGrader.Reserve(scope.Iteration))
+        {
+            var refused = await scope.PackageAsync("grade", "--iteration", scope.Iteration);
+            Assert.Equal(2, refused.ExitCode);
+            Assert.Contains("No grading session was started", refused.Stderr, StringComparison.Ordinal);
+            scope.AssertSessions(Reference.Model, workers: 2, graders: 0);
+        }
+
+        var results = await Task.WhenAll(
+            scope.PackageAsync("grade", "--iteration", scope.Iteration),
+            scope.PackageAsync("grade", "--iteration", scope.Iteration));
+
+        Assert.Equal([0, 2], results.Select(result => result.ExitCode).Order());
+        scope.AssertSessions(Reference.Model, workers: 2, graders: 2);
     }
 
     /// <summary>A consumer workspace with one skill, one case and only fake harnesses on PATH.</summary>

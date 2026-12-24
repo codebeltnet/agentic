@@ -202,7 +202,7 @@ public sealed class EvalPreparationTest(ITestOutputHelper output) : Test(output)
             Evals = [1],
             OutputRoot = unsafeRoot,
             Runner = "codex",
-            HumanRequest = "use Codex",
+            AuthorizedProfile = "codex/gpt-6-luna/high", HumanRequest = "use Codex",
             ModelCatalogPath = catalogPath,
         }, stdout, stderr, ct);
         Assert.Equal(1, unsafeExit);
@@ -220,7 +220,7 @@ public sealed class EvalPreparationTest(ITestOutputHelper output) : Test(output)
             Evals = [1],
             OutputRoot = outRoot,
             Runner = "codex",
-            HumanRequest = "use Codex",
+            AuthorizedProfile = "codex/gpt-6-luna/high", HumanRequest = "use Codex",
             ModelCatalogPath = catalogPath,
             SkillCreatorPath = skillCreator,
         }, stdout, stderr, ct);

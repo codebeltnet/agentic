@@ -83,7 +83,7 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
             "--skill", skill, "--definitions", "cases.json", "--eval", "7"];
         var reusable = await consumer.RunAsync(verify, overrides: environment);
         Assert.True(reusable.ExitCode == 0, reusable.Stderr);
-        var different = await consumer.RunAsync([.. verify, "--reasoning-effort", "high", "--human-request", "use high effort"], overrides: environment);
+        var different = await consumer.RunAsync([.. verify, "--reasoning-effort", "high", "--authorized-profile", Agentic.Evals.EvalProfilePolicy.Reference with { ReasoningEffort = "high" } + "", "--human-request", "use high effort"], overrides: environment);
         Assert.NotEqual(0, different.ExitCode);
         File.AppendAllText(Path.Combine(iteration, "report.html"), "changed");
         var changed = await consumer.RunAsync(verify, overrides: environment);

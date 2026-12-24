@@ -342,6 +342,7 @@ internal static class Program
         var codebeltReference = arguments.Flag("--codebelt-reference");
         var modelCatalogPath = arguments.Optional("--model-catalog-path");
         var reasoningEffort = arguments.Optional("--reasoning-effort");
+        var authorizedProfile = arguments.Optional("--authorized-profile");
         var humanRequest = arguments.Optional("--human-request");
         var configurationProfile = arguments.Optional("--configuration-profile") ?? "isolated-default";
         var toolProfile = arguments.Optional("--tool-profile") ?? "default";
@@ -381,6 +382,7 @@ internal static class Program
             CodebeltReference = codebeltReference,
             ModelCatalogPath = modelCatalogPath,
             ReasoningEffort = reasoningEffort,
+            AuthorizedProfile = authorizedProfile,
             HumanRequest = humanRequest,
             ConfigurationProfile = configurationProfile,
             ToolProfile = toolProfile,

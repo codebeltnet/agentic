@@ -31,7 +31,10 @@ internal sealed record EvalPreparationOptions
     public string? ModelCatalogPath { get; init; }
     public string? ReasoningEffort { get; init; }
 
-    /// <summary>The human's own words that ask for a profile other than the reference; recorded in the manifest.</summary>
+    /// <summary>The profile the human authorized as <c>runner/model/effort</c>; it must equal the selected one.</summary>
+    public string? AuthorizedProfile { get; init; }
+
+    /// <summary>The human's own words that ask for that profile; recorded in the manifest and never interpreted.</summary>
     public string? HumanRequest { get; init; }
     public string ConfigurationProfile { get; init; } = "isolated-default";
     public string ToolProfile { get; init; } = "default";
@@ -439,8 +442,7 @@ internal static partial class EvalPreparationCommand
         var selection = await ResolveExecutionSelectionAsync(options, repoRoot, cancellationToken).ConfigureAwait(false);
         var reasoningEffort = string.IsNullOrWhiteSpace(options.ReasoningEffort) ? selection.DefaultReasoningEffort : options.ReasoningEffort;
         var evalProfile = new EvalProfile(selection.Runner, selection.Model, reasoningEffort);
-        EvalProfilePolicy.AssertAuthorized(evalProfile, options.HumanRequest);
-        var humanRequest = evalProfile == EvalProfilePolicy.Reference ? null : options.HumanRequest?.Trim();
+        EvalProfilePolicy.AssertAuthorized(evalProfile, options.AuthorizedProfile, options.HumanRequest);
         var effectiveConcurrency = ResolveEffectiveConcurrency(selection.Runner, options.Concurrency, options.ConcurrencyExplicit);
 
         var cwd = string.IsNullOrWhiteSpace(options.WorkingDirectory) ? Environment.CurrentDirectory : options.WorkingDirectory;
@@ -805,7 +807,8 @@ internal static partial class EvalPreparationCommand
                 ["model"] = selection.Model,
                 ["reasoning_effort"] = reasoningEffort,
                 ["preset"] = selection.Preset,
-                ["human_request"] = humanRequest,
+                ["authorized_profile"] = options.AuthorizedProfile,
+                ["human_request"] = options.HumanRequest,
             },
             ["runner_prompt"] = "RUN-THIS.prompt.md",
             ["execution_profile"] = "execution-profile.json",
@@ -876,9 +879,9 @@ internal static partial class EvalPreparationCommand
         await stdout.WriteLineAsync($"  Harness: {selection.Harness}").ConfigureAwait(false);
         await stdout.WriteLineAsync($"  Runner:  {selection.Runner}").ConfigureAwait(false);
         await stdout.WriteLineAsync($"  Model:   {selection.Model}").ConfigureAwait(false);
-        if (humanRequest is not null)
+        if (options.HumanRequest is not null)
         {
-            await stdout.WriteLineAsync($"  Requested by the human, as stated by the caller: {humanRequest}").ConfigureAwait(false);
+            await stdout.WriteLineAsync($"  Requested by the human, as stated by the caller: {options.HumanRequest}").ConfigureAwait(false);
         }
 
         await stdout.WriteLineAsync($"  Timeout: {options.TimeoutSeconds} seconds").ConfigureAwait(false);
