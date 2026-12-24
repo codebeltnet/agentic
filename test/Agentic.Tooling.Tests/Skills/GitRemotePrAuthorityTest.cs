@@ -59,6 +59,23 @@ public class GitRemotePrAuthorityTest : Test
     }
 
     [Theory]
+    [InlineData("no-push", "cannot push")]
+    [InlineData("no-assignee", "not assignable")]
+    public async Task MissingAccess_ShouldBlockOnlyThePlansThatNeedIt(string marker, string error)
+    {
+        using var f = await GitRemotePrFixture.CreateOpenAsync();
+        await f.AddGuideAsync();
+        f.Mark(marker);
+        var prepared = await f.PrepareAsync("access");
+        var isPush = marker == "no-push";
+        var denied = await f.PlanAsync(prepared, allowFailure: true, edit: isPush ? null : "assignee", push: isPush);
+        Assert.True(denied.Code == 1 && denied.Stdout.Contains(error), denied.Stdout);
+
+        await f.PlanAndExecuteAsync(prepared, edit: "title", title: "Retitled on request");
+        Assert.Equal(["edit-title"], f.Writes);
+    }
+
+    [Theory]
     [InlineData("title", "title", "body")]
     [InlineData("description", "body", "title")]
     public async Task Approval_ShouldEndOnlyWhenAnEditedFieldChanged(string edit, string edited, string unrelated)

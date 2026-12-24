@@ -29,7 +29,7 @@ internal static partial class PullRequestRules
     private static readonly string[] IntentFields =
     [
         "schema", "snapshot_key", "evidence_file", "evidence_hash", "body_file", "body_hash", "preview_file", "repository", "action", "base",
-        "head_repository", "head", "edit", "title", "draft", "assignee", "push_required", "set_upstream_required", "metadata_write", "assignment_write",
+        "head_repository", "head", "edit", "template", "title", "draft", "assignee", "push_required", "set_upstream_required", "metadata_write", "assignment_write",
         "existing_pr_number", "existing_pr_url", "commit_count", "changed_file_count", "review_hash",
     ];
 
@@ -70,26 +70,27 @@ internal static partial class PullRequestRules
             throw new InvalidOperationException($"Unknown --edit field '{unknown}'. Use {string.Join(", ", EditFields)}.");
         }
 
-        var editsBody = requested.Contains(EditDescription) || requested.Contains(EditFullDescription);
         if (requested.Contains(EditDescription) && requested.Contains(EditFullDescription)) throw new InvalidOperationException("--edit accepts either description or full-description, not both.");
-        CheckContent(EditTitle, "--title", requested.Contains(EditTitle), hasTitle);
-        CheckContent($"{EditDescription} or {EditFullDescription}", "--body-file", editsBody, hasBody);
+        AssertContent(existing, "title", EditTitle, "--title", requested.Contains(EditTitle), hasTitle);
+        AssertContent(existing, "description", $"{EditDescription} or {EditFullDescription}", "--body-file", EditsBody(requested), hasBody);
         return [.. EditFields.Where(requested.Contains)];
+    }
 
-        void CheckContent(string field, string option, bool authorized, bool supplied)
+    private static void AssertContent(JsonObject existing, string name, string field, string option, bool authorized, bool supplied)
+    {
+        if (authorized && !supplied) throw new InvalidOperationException($"--edit {field} needs {option}.");
+        if (supplied && !authorized)
         {
-            if (authorized && !supplied) throw new InvalidOperationException($"--edit {field} needs {option}.");
-            if (supplied && !authorized)
-            {
-                throw new InvalidOperationException($"{Text(existing["url"])} is already open and keeps its {(option == "--title" ? "title" : "description")}. {option} needs --edit {field}, which only an explicit request to change that field authorizes.");
-            }
+            throw new InvalidOperationException($"{Text(existing["url"])} is already open and keeps its {name}. {option} needs --edit {field}, which only an explicit request to change that field authorizes.");
         }
     }
+
+    private static bool EditsBody(string[] edits) => edits.Contains(EditDescription) || edits.Contains(EditFullDescription);
 
     public static IEnumerable<string> GetPreserved(string[] edits)
     {
         if (!edits.Contains(EditTitle)) yield return "title";
-        if (!edits.Contains(EditDescription) && !edits.Contains(EditFullDescription)) yield return "description";
+        if (!EditsBody(edits)) yield return "description";
         if (!edits.Contains(EditAssignee)) yield return "assignees";
         yield return "labels, milestone, reviewers and comments";
     }
@@ -98,33 +99,73 @@ internal static partial class PullRequestRules
     public static IEnumerable<string> GetEditedPrFields(string[] edits)
     {
         if (edits.Contains(EditTitle)) yield return "title";
-        if (edits.Contains(EditDescription) || edits.Contains(EditFullDescription)) yield return "body";
+        if (EditsBody(edits)) yield return "body";
         if (edits.Contains(EditAssignee)) yield return "assignees";
     }
 
-    public static bool HasUnpushedCommits(JsonObject evidence) => Text(evidence["remote_sha"]) != Text(evidence["head_sha"]);
+    /// <summary>Whether local <c>HEAD</c> has commits that GitHub does not, also when the evidence leaves them out.</summary>
+    public static bool HasUnpushedCommits(JsonObject evidence) => Text(evidence["remote_sha"]) != Text(evidence["local_head_sha"]);
+
+    /// <summary>Whether the compared head itself is not on GitHub, so that text written from this evidence would describe unpublished changes.</summary>
+    public static bool CoversUnpublishedCommits(JsonObject evidence) => Text(evidence["remote_sha"]) != Text(evidence["head_sha"]);
+
+    /// <summary>Checks the access that the planned writes need. An account can often edit a pull request without being able to push to it or to be assigned.</summary>
+    public static void AssertAccess(JsonObject evidence, bool push, bool assign)
+    {
+        if (push && !Flag(evidence["can_push"])) throw new InvalidOperationException($"Authenticated account {Text(evidence["assignee"])} cannot push to {Text(evidence["head_repository"])}.");
+        if (assign && Text(evidence["assignee_error"]) is { } error)
+        {
+            throw new InvalidOperationException($"Authenticated account {Text(evidence["assignee"])} is not assignable in {Text(evidence["repository"])}. GitHub assignee preflight failed: {error}");
+        }
+    }
+
+    public static void AssertDraft(JsonObject? existing, bool draft)
+    {
+        if (draft && existing is not null && !Flag(existing["draft"])) throw new InvalidOperationException("An existing ready PR cannot be converted to draft by this workflow.");
+    }
+
+    /// <summary>The template behind a complete description. Only that content depends on one, so nothing else fails when several exist.</summary>
+    public static string? GetTemplate(JsonObject evidence, string? chosen, bool isGenerated)
+    {
+        string[] candidates = [.. Names(evidence["template_candidates"])];
+        if (chosen is null)
+        {
+            return isGenerated && candidates.Length > 0
+                ? throw new InvalidOperationException($"Multiple PR templates exist without a default: {string.Join(", ", candidates)}. Ask which PR type to use, then name its template with --template <path>.")
+                : Text(evidence["template_path"]);
+        }
+
+        if (isGenerated && candidates.Contains(chosen, StringComparer.Ordinal)) return chosen;
+        var choices = candidates.Length > 0 ? string.Join(", ", candidates) : "none needed";
+        throw new InvalidOperationException($"--template chooses between several templates for a complete description. '{chosen}' is no such choice here: {choices}.");
+    }
 
     /// <summary>Whether this workflow writes the whole description, so that its structure and theme rules apply.</summary>
     public static bool IsGeneratedBody(JsonObject? existing, string[] edits) => existing is null || edits.Contains(EditFullDescription);
 
-    /// <summary>The lines that a description edit removes and adds. Indentation keeps them literal in the Markdown preview.</summary>
-    public static IEnumerable<string> DescribeLineChanges(string current, string proposed)
+    /// <summary>
+    /// Checks a description that this workflow is about to write. A complete one has to meet every rule. A targeted change is
+    /// answerable only for what it changes: text that others left there stays, whatever today's rules say about it.
+    /// </summary>
+    public static void AssertBody(JsonObject evidence, string[] edits, string body)
     {
-        var before = Lines(current);
-        var after = Lines(proposed);
-        return [string.Empty, "## Changed description lines", string.Empty, .. Missing(before, after).Select(line => $"    - {line}"), .. Missing(after, before).Select(line => $"    + {line}")];
-
-        static string[] Lines(string text) => [.. text.Split('\n').Select(line => line.TrimEnd('\r')).Where(line => line.Length > 0)];
-
-        static IEnumerable<string> Missing(string[] source, string[] other)
+        var existing = evidence["existing_pr"] as JsonObject;
+        var isGenerated = IsGeneratedBody(existing, edits);
+        var current = isGenerated ? string.Empty : Text(existing!["body"]) ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(body))
         {
-            var remaining = other.GroupBy(line => line, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
-            foreach (var line in source)
-            {
-                if (remaining.GetValueOrDefault(line) > 0) remaining[line]--;
-                else yield return line;
-            }
+            if (isGenerated) throw new InvalidOperationException("PR title and body must both be nonempty.");
+            var paragraphs = ParagraphBreak().Split(current.Trim()).Length;
+            if (paragraphs > 1) throw new InvalidOperationException($"The body file is empty and would clear all {paragraphs} paragraphs of the description. A targeted change removes only what the request names.");
         }
+
+        var known = DiffHunk().Matches(current).GroupBy(match => match.Value, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+        if (DiffHunk().Matches(body).GroupBy(match => match.Value, StringComparer.Ordinal).Any(group => group.Count() > known.GetValueOrDefault(group.Key)))
+        {
+            throw new InvalidOperationException("PR body adds a non-portable diffhunk reference.");
+        }
+
+        if (isGenerated) AssertThemeCoverage(evidence, body);
     }
 
     public static string GetTitle(string branch)
@@ -318,6 +359,12 @@ internal static partial class PullRequestRules
 
     [GeneratedRegex(@"^git@github\.com:(?<repo>[^/]+/[^/]+?)(?:\.git)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ScpUrl();
+
+    [GeneratedRegex(@"\r?\n(?:[ \t]*\r?\n)+")]
+    private static partial Regex ParagraphBreak();
+
+    [GeneratedRegex(@"diffhunk://[^\s)\]>""']*")]
+    private static partial Regex DiffHunk();
 
     [GeneratedRegex(@"^\*\*(?<theme>[^*]+):\*\*\s*$")]
     private static partial Regex ThemeHeading();

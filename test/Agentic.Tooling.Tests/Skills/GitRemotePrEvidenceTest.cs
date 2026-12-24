@@ -80,7 +80,26 @@ public class GitRemotePrEvidenceTest : Test
         await f.CommitAsync("Use named templates");
         await f.GitAsync("push", "-q", "origin", "main");
         await f.GitAsync("switch", "-q", GitRemotePrFixture.Branch);
-        await f.RejectPrepareAsync("named", "Multiple PR templates exist without a default", "Ask which PR type to use");
+        var named = await f.PrepareAsync("named");
+        const string choice = ".github/PULL_REQUEST_TEMPLATE/feature.md";
+        Assert.Contains(choice, PullRequestRules.Names(named.Json["template_candidates"]));
+        File.WriteAllText(named.File("body.md"), "## Behavior\n\nfeature\n");
+        var ambiguous = await f.PlanAsync(named, allowFailure: true);
+        Assert.True(ambiguous.Code == 1 && ambiguous.Stdout.Contains("Multiple PR templates exist without a default") && ambiguous.Stdout.Contains("Ask which PR type to use"), ambiguous.Stdout);
+        string[] create = ["plan", "--evidence-file", named.File("evidence.json"), "--body-file", named.File("body.md"), "--title", GitRemotePrFixture.Title];
+        var chosen = await f.RunAsync([.. create, "--template", choice]);
+        Assert.True(chosen.Code == 0, chosen.Stdout);
+        Assert.Equal(choice, chosen.Json.Text("template"));
+        Assert.Contains(choice, File.ReadAllText(named.File("preview.md")));
+        var created = await f.ExecuteAsync(named, named.ApprovalId);
+        Assert.True(created.Code == 0, created.Stdout);
+
+        // Neither a push nor an edit of another field reads a template.
+        await f.AddGuideAsync();
+        await f.PlanAndExecuteAsync(await f.PrepareAsync("open"), edit: "title", title: "Retitled on request", push: true);
+        Assert.Equal(["create", "assign", "edit-title"], f.Writes);
+        var full = await f.PlanAsync(await f.PrepareAsync("full"), allowFailure: true, edit: "full-description");
+        Assert.True(full.Code == 1 && full.Stdout.Contains("Ask which PR type to use"), full.Stdout);
     }
 
     [Fact]

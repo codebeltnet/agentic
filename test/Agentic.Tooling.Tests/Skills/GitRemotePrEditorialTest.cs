@@ -41,8 +41,24 @@ public class GitRemotePrEditorialTest : Test
         Assert.Equal(GitRemotePrFixture.Editorial(expected), GitRemotePrFixture.Editorial(f));
         Assert.Equal(["edit-body"], f.Writes);
         var preview = File.ReadAllText(prepared.File("preview.md"));
-        Assert.Contains("## Changed description lines\n\n    - Known issue: teh cache is cold.\n    + Known issue: the cache is cold.\n\n##", preview);
+        Assert.Contains("    - Known issue: teh cache is cold.\n    + Known issue: the cache is cold.\n", preview);
+        Assert.DoesNotContain("    - Deploy on Tuesday.", preview);
         Assert.Contains("- Replace body: No, a targeted change", preview);
+    }
+
+    [Fact]
+    public async Task DescriptionEdit_ShouldRemoveTheOnlyParagraphOnRequest()
+    {
+        using var f = await GitRemotePrFixture.CreateOpenAsync();
+        var pr = f.PullRequest;
+        pr["body"] = "Known issue: teh cache is cold.";
+        f.PullRequest = pr;
+        var prepared = await f.PrepareAsync("remove");
+        File.WriteAllText(prepared.File("body.md"), string.Empty);
+        await f.PlanAndExecuteAsync(prepared, edit: "description");
+
+        Assert.Null(f.PullRequest["body"]);
+        Assert.Contains("- Replace body: Yes, no text of the current body remains", File.ReadAllText(prepared.File("preview.md")));
     }
 
     [Fact]

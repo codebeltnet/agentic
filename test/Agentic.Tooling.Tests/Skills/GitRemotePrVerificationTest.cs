@@ -55,7 +55,7 @@ public class GitRemotePrVerificationTest : Test
         await Attack("preview and both hashes", "write intent changed", plan => TamperPreview(plan, both: true));
         (string Name, JsonNode? Value)[] fields =
         [
-            ("title", "Unexpected retitle after approval"), ("edit", new JsonArray("title")), ("draft", true), ("snapshot_key", "changed"), ("push_required", false), ("set_upstream_required", false),
+            ("title", "Unexpected retitle after approval"), ("edit", new JsonArray("title")), ("template", "other.md"), ("draft", true), ("snapshot_key", "changed"), ("push_required", false), ("set_upstream_required", false),
             ("metadata_write", "NONE"), ("assignment_write", false), ("repository", "other/repo"), ("base", "other"), ("head", "other"), ("head_repository", "other/fork"),
             ("assignee", "other"), ("existing_pr_number", 99), ("existing_pr_url", "https://github.com/acme/widget/pull/99"), ("action", "UPDATE"), ("evidence_hash", "changed"), ("body_hash", "changed"),
         ];

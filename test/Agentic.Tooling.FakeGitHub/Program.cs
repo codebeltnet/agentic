@@ -113,17 +113,15 @@ async Task<string> ApiAsync(string endpoint)
     }
 
     var pr = Read()!;
-    if (Regex.IsMatch(endpoint, @"^repos/acme/widget/issues/\d+$", RegexOptions.None, TimeSpan.FromSeconds(2)))
-    {
-        return new JsonObject { ["assignees"] = pr["assignees"]!.DeepClone() }.ToJsonString();
-    }
-
     if (!Regex.IsMatch(endpoint, @"^repos/acme/widget/pulls/\d+$", RegexOptions.None, TimeSpan.FromSeconds(2)))
     {
         throw new InvalidOperationException($"Unexpected API endpoint: {endpoint}");
     }
 
-    pr["head"]!["sha"] = (await GitAsync("ls-remote", "origin", $"refs/heads/{Branch}")).Split('\t')[0];
+    var published = await PublishedShaAsync();
+    pr["head"]!["sha"] = published;
+    pr["commits"] = int.Parse(await GitAsync("rev-list", "--count", $"main..{published}"), CultureInfo.InvariantCulture);
+    pr["changed_files"] = (await GitAsync("diff", "--name-only", $"main...{published}")).Split('\n').Length;
     if (Has("bad-body"))
     {
         pr["body"] = "altered";
@@ -147,12 +145,14 @@ async Task<string> ApiAsync(string endpoint)
     return pr.ToJsonString();
 }
 
+async Task<string> PublishedShaAsync() => (await GitAsync("ls-remote", "origin", $"refs/heads/{Branch}")).Split('\t')[0];
+
 async Task<string> FilesAsync()
 {
     var files = new JsonArray();
     if (!Has("bad-files"))
     {
-        foreach (var line in (await GitAsync("diff", "--name-status", "main...HEAD")).Split('\n'))
+        foreach (var line in (await GitAsync("diff", "--name-status", $"main...{await PublishedShaAsync()}")).Split('\n'))
         {
             var parts = line.TrimEnd('\r').Split('\t');
             var status = parts[0][0] switch { 'A' => "added", 'D' => "removed", 'R' => "renamed", _ => "modified" };
@@ -204,7 +204,14 @@ string Edit(string[] arguments)
             throw new InvalidOperationException("assignment rejected");
         }
 
-        pr["assignees"] = new JsonArray(new JsonObject { ["login"] = After(arguments, "--add-assignee") });
+        // Adding an assignee keeps the others, as GitHub does.
+        pr["assignees"]!.AsArray().Add(new JsonObject { ["login"] = After(arguments, "--add-assignee") });
+    }
+
+    // An empty description comes back as null.
+    if ((string?)pr["body"] is "")
+    {
+        pr["body"] = null;
     }
 
     Save(pr);
