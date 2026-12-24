@@ -92,11 +92,12 @@ internal static partial class EvalProfilePolicy
             missing.Add($"runner '{profile.Runner}'");
         }
 
-        var own = OwnWords(humanRequest, profile, fallback);
-        var effortNamed = profile.ReasoningEffort is { } effort && Words(effort).All(own.Contains);
-        if (!effortNamed && (profile.ReasoningEffort != fallback?.ReasoningEffort || own.Any(Efforts.Contains)))
+        var own = OwnWords(WithoutOtherSelectors(humanRequest, profile), profile, fallback);
+        var effort = profile.ReasoningEffort ?? profile.Model.Split('#').ElementAtOrDefault(1);
+        var effortNamed = effort is not null && Words(effort).All(own.Contains);
+        if (!effortNamed && (effort != fallback?.ReasoningEffort || own.Any(Efforts.Contains)))
         {
-            missing.Add($"reasoning effort '{profile.ReasoningEffort ?? "none"}'");
+            missing.Add($"reasoning effort '{effort ?? "none"}'");
         }
 
         if (missing.Count > 0)
@@ -137,6 +138,13 @@ internal static partial class EvalProfilePolicy
     }
 
     /// <summary>
+    /// The request without the provider/model selectors of other models: "openrouter/qwen-max" names neither
+    /// "alibaba/qwen-max" nor "qwen-max". The effort variant behind "#" is no part of the name.
+    /// </summary>
+    private static string WithoutOtherSelectors(string request, EvalProfile profile) => SelectorPattern().Replace(request, match =>
+        match.Groups["model"].Value.TrimEnd('.').Equals(profile.Model.Split('#')[0], StringComparison.OrdinalIgnoreCase) ? match.Value : " ");
+
+    /// <summary>
     /// The words that instruct this profile, without its model identifier, which can hold an effort word itself, as in
     /// "qwen-max". A comparison instructs each profile only in the part that names it.
     /// </summary>
@@ -148,7 +156,8 @@ internal static partial class EvalProfilePolicy
         if (own.Length == 0) own = [.. parts.Where(part => Words(part).Contains(profile.Runner))];
         if (own.Length == 0) own = parts;
         var text = string.Join(',', own);
-        foreach (var identifier in new[] { profile.Model, profile.Model.Split('/')[^1] })
+        var model = profile.Model.Split('#')[0];
+        foreach (var identifier in new[] { model, model.Split('/')[^1] })
         {
             text = Regex.Replace(text, $@"\b{string.Join(' ', Words(identifier))}\b", string.Empty, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
         }
@@ -198,7 +207,7 @@ internal static partial class EvalProfilePolicy
     {
         var following = words.Skip(index + 1).SkipWhile(word => word is "version" or "model").ToArray();
         var after = following.TakeWhile(IsNumber).ToArray();
-        if (after.Length > 0 && following.Skip(after.Length).FirstOrDefault() == "times") after = after[..^1];
+        if (after.Length > 0 && after[^1] != "0" && following.Skip(after.Length).FirstOrDefault() == "times") after = after[..^1];
         return ([.. words.Take(index).Reverse().TakeWhile(IsNumber).Reverse()], after);
 
         static bool IsNumber(string word) => word.All(char.IsDigit);
@@ -225,7 +234,7 @@ internal static partial class EvalProfilePolicy
             throw new InvalidOperationException($"The recorded human request seems to hold a credential, which must never be recorded. {RequestForm} {StopGuidance}");
         }
 
-        return [.. words.TakeWhile(word => !Contrasts.Contains(word))];
+        return [.. Words(WithoutOtherSelectors(text, profile)).TakeWhile(word => !Contrasts.Contains(word))];
     }
 
     private static bool LooksSecret(string part, string model) =>
@@ -238,6 +247,9 @@ internal static partial class EvalProfilePolicy
 
     [GeneratedRegex(@"[\p{L}\p{N}]+", RegexOptions.CultureInvariant)]
     private static partial Regex WordPattern();
+
+    [GeneratedRegex(@"(?<model>[\w.:-]+(?:/[\w.:-]+)+)(?:#\w+)?", RegexOptions.CultureInvariant)]
+    private static partial Regex SelectorPattern();
 
     [GeneratedRegex(@"[\p{L}\p{N}]+|,", RegexOptions.CultureInvariant)]
     private static partial Regex WordOrCommaPattern();

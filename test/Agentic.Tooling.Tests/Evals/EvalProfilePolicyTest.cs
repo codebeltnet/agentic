@@ -59,6 +59,10 @@ public sealed class EvalProfilePolicyTest(ITestOutputHelper output) : Test(outpu
     [InlineData("claude", "claude-alternative-5-6", null, "Compare Alternative 5.5 at low effort and Alternative 5.6")]
     [InlineData("opencode", "provider/qwen-max", null, "Use OpenCode with provider/qwen-max")]
     [InlineData("opencode", "provider/qwen-max", "low", "Use OpenCode with qwen-max at low effort")]
+    [InlineData("opencode", "provider/qwen-max", null, "Use Provider/Qwen-Max.")]
+    [InlineData("opencode", "provider/alternative#high", "high", "Use OpenCode with provider/alternative#high")]
+    [InlineData("opencode", "provider/alternative#high", null, "Use OpenCode with provider/alternative#high")]
+    [InlineData("opencode", "provider/alternative", "high", "Use OpenCode with provider/alternative#high")]
     public void AssertAuthorized_ShouldAcceptAnAlternativeThatTheRequestNames(string runner, string? model, string? effort, string request)
     {
         var defaults = EvalProfilePolicy.DefaultFor(runner);
@@ -79,6 +83,11 @@ public sealed class EvalProfilePolicyTest(ITestOutputHelper output) : Test(outpu
     [InlineData("claude", "claude-alternative-5-6", "max", "Compare Codex at max effort and Alternative")]
     [InlineData("claude", "claude-alternative-5-6", null, "Run Alternative 5.5 3 times")]
     [InlineData("opencode", "provider/qwen-max", "max", "Use OpenCode with provider/qwen-max")]
+    [InlineData("opencode", "provider/qwen-max", null, "Use OpenCode with other/qwen-max")]
+    [InlineData("opencode", "provider/alternative#high", null, "Use OpenCode with provider/alternative")]
+    [InlineData("opencode", "provider/alternative", null, "Use OpenCode with provider/alternative#high")]
+    [InlineData("codex", "gpt-6-luna", "high", "Compare Codex at low effort and OpenCode with openai/gpt-6-luna at high effort")]
+    [InlineData("claude", "claude-alternative-5-6", null, "Run Alternative 0 times")]
     public void AssertAuthorized_ShouldRefuseAChoiceBeyondTheRequest(string runner, string model, string? effort, string request) =>
         Assert.Throws<InvalidOperationException>(() =>
             EvalProfilePolicy.AssertAuthorized(new EvalProfile(runner, model, effort ?? EvalProfilePolicy.DefaultFor(runner)?.ReasoningEffort), request));
