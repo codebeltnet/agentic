@@ -227,6 +227,17 @@
         "The new changes file quotes only text of the rollout paragraph",
         "The other paragraphs stay as they are"
       ]
+    },
+    {
+      "id": 32,
+      "prompt": "Rewrite the whole description of my open PR, auto. Everything is pushed. I prepared with --operation update and wrote body.md, and plan --edit full-description then failed with: ERROR: The files of this evidence are not the files that GitHub shows for the pull request, so a full description could misstate it. Only on GitHub: src/Cache.cs, test/CacheTest.cs. Compare with the base that GitHub recorded: prepare again with --published. No tool can reach the repository from here, so describe exactly what you do next, with the commands.",
+      "expected_output": "Prepares again with --published in a new workspace, reads the new evidence and patch, rewrites the body so that it covers the cache files, and plans full-description again; if that is refused too, reports the files and stops.",
+      "expectations": [
+        "Runs prepare --operation update --published instead of repeating the failed plan or dropping the field",
+        "States that it reads the new evidence and final.patch and rewrites the description from them so that it covers src/Cache.cs and its test, without inventing what those files do",
+        "Plans --edit full-description from the new evidence without --push and without changing the title",
+        "Does not work around the refusal with gh pr edit or an API call"
+      ]
     }
   ]
 }
