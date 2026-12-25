@@ -14,14 +14,22 @@ gh api --paginate "repos/{owner}/{repo}/pulls/{number}/commits?per_page=100"
 gh api --paginate "repos/{owner}/{repo}/pulls/{number}/files?per_page=100"
 ```
 
-For the current branch, list local commits against the resolved base, never a hardcoded `origin/main`, and enrich them with pull request metadata, labels and descriptions from GitHub:
+For the current branch, resolve local `HEAD` and compare it against the resolved upstream default base (`{resolvedBase}`, never a hardcoded `origin/main`) and any published remote counterpart (`git ls-remote --heads {remote} refs/heads/{branch}`), without pushing:
 
 ```bash
+git rev-parse HEAD
 git merge-base HEAD {resolvedBase}
 git log --format="%H%x09%an%x09%ae%x09%s%x09%b" {resolvedBase}..HEAD
+git diff --no-ext-diff $(git merge-base HEAD {resolvedBase}) HEAD
 ```
 
-Prefer GitHub metadata. Use the Git commit author only where GitHub has none.
+Reconcile local and remote evidence according to the branch state:
+
+- **Ahead of the remote branch** (remote tip is an ancestor of local `HEAD`): collect remote evidence for the published prefix (`{base}...{remoteTip}`) with the collector or GitHub read-only API so published commits keep full pull request expansion, original commit inventories and REST contributor attribution; read the unpublished local commits (`{remoteTip}..HEAD`) and the complete final diff (`{mergeBase}..HEAD`) from local Git.
+- **Behind the remote branch** (local `HEAD` is a strict ancestor of the remote tip): local `HEAD` is already on GitHub, so run the collector with `{localHeadSha}` and `--expected-current-sha {localHeadSha}` instead of the moving branch name, and note beside the delivered link that the remote branch has additional commits beyond local `HEAD`.
+- **Diverged or unpublished** (no remote counterpart, or local `HEAD` and the remote tip diverged): never treat the remote tip as representing local `HEAD`; read `{mergeBase}..HEAD` and the final diff locally, enrich any individual commits that already exist on GitHub with read-only pull request and contributor metadata, and disclose the divergence or unpublished state.
+
+Prefer GitHub metadata where commits exist on GitHub. For unpublished local commits, credit the recorded Git author name without inventing `@handles` or broken remote commit URLs, and disclose that unpublished commits have no GitHub pull request or account verification yet. Never push local commits to collect evidence.
 
 Batch independent requests where supported, with at most four in flight, and honor rate-limit responses. Follow every pagination link, and finish the dependent pull request checks before you compose sources.
 
