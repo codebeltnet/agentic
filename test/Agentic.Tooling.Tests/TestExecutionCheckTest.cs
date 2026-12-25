@@ -87,6 +87,7 @@ public sealed class TestExecutionCheckTest(ITestOutputHelper output) : Test(outp
         var complete = await RunAsync(temp, Artifacts);
         Assert.Equal(0, complete.ExitCode);
         Assert.Empty(complete.Stdout);
+        Assert.Matches(@"\[START\] verify-test-execution \| 2 artifact\(s\)[^\n]+ \| elapsed: [^\n]+\n\[COMPLETE\] verify-test-execution \| [^\n]+ \| elapsed: ", complete.Stderr.ReplaceLineEndings("\n"));
 
         Assert.Equal(1, (await RunAsync(temp, [.. Artifacts, "TestExecution-docfx"])).ExitCode);
         Assert.Equal(2, (await RunAsync(temp, [])).ExitCode);

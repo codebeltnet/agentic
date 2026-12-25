@@ -106,6 +106,6 @@ public sealed class MarkdownReportCheckTest(ITestOutputHelper output) : Test(out
 
         Assert.Equal(1, exitCode);
         Assert.Empty(stdout.ToString());
-        Assert.StartsWith("[FAILED] check-report", stderr.ToString(), StringComparison.Ordinal);
+        Assert.Matches(@"^\[START\] check-report \| .*missing-report\.md \| elapsed: [^\n]+\n\[FAILED\] check-report \| [^\n]+ \| elapsed: ", stderr.ToString().ReplaceLineEndings("\n"));
     }
 }

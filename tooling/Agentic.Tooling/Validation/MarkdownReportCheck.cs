@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
+using Agentic.Tooling.Diagnostics;
 using Markdig;
 using Markdig.Extensions.EmphasisExtras;
 using Markdig.Syntax;
@@ -88,6 +89,8 @@ internal static partial class MarkdownReportCheck
 
     internal static async Task<int> RunAsync(string path, TextWriter output, TextWriter diagnostics, CancellationToken cancellationToken)
     {
+        using var progress = new ProgressWriter(diagnostics, "check-report", quiet: false, heartbeats: false, ProgressWriter.DefaultHeartbeatInterval);
+        progress.Start(path);
         string markdown;
         try
         {
@@ -95,7 +98,7 @@ internal static partial class MarkdownReportCheck
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            await diagnostics.WriteLineAsync($"[FAILED] check-report | {exception.Message}").ConfigureAwait(false);
+            progress.Failed(exception.Message);
             return 1;
         }
 
@@ -105,9 +108,9 @@ internal static partial class MarkdownReportCheck
             await output.WriteLineAsync(finding).ConfigureAwait(false);
         }
 
-        await diagnostics.WriteLineAsync(findings.Count == 0
-            ? "[COMPLETE] check-report | the document is self-contained; its quality needs a reader"
-            : $"[FAILED] check-report | {findings.Count} finding(s)").ConfigureAwait(false);
+        progress.Finish(findings.Count == 0, findings.Count == 0
+            ? "the document is self-contained; its quality needs a reader"
+            : $"{findings.Count} finding(s)");
         return findings.Count == 0 ? 0 : 1;
     }
 

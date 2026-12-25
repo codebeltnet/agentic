@@ -1,5 +1,6 @@
 using System.Xml;
 using System.Xml.Linq;
+using Agentic.Tooling.Diagnostics;
 
 namespace Agentic.Tooling.Validation;
 
@@ -57,6 +58,8 @@ internal static class TestExecutionCheck
 
     internal static async Task<int> RunAsync(string resultsDirectory, IReadOnlyList<string> artifacts, TextWriter output, TextWriter diagnostics)
     {
+        using var progress = new ProgressWriter(diagnostics, "verify-test-execution", quiet: false, heartbeats: false, ProgressWriter.DefaultHeartbeatInterval);
+        progress.Start($"{artifacts.Count} artifact(s) in {resultsDirectory}");
         IReadOnlyList<string> findings;
         try
         {
@@ -64,7 +67,7 @@ internal static class TestExecutionCheck
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            await diagnostics.WriteLineAsync($"[FAILED] verify-test-execution | {exception.Message}").ConfigureAwait(false);
+            progress.Failed(exception.Message);
             return 1;
         }
 
@@ -73,9 +76,9 @@ internal static class TestExecutionCheck
             await output.WriteLineAsync(finding).ConfigureAwait(false);
         }
 
-        await diagnostics.WriteLineAsync(findings.Count == 0
-            ? "[COMPLETE] verify-test-execution | every test that a CI job skipped ran in another"
-            : $"[FAILED] verify-test-execution | {findings.Count} finding(s). Select a platform's test class in the job of that platform in .github/workflows/verify.yml, or provide what the test needs there.").ConfigureAwait(false);
+        progress.Finish(findings.Count == 0, findings.Count == 0
+            ? "every test that a CI job skipped ran in another"
+            : $"{findings.Count} finding(s). Select a platform's test class in the job of that platform in .github/workflows/verify.yml, or provide what the test needs there.");
         return findings.Count == 0 ? 0 : 1;
     }
 
