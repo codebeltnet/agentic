@@ -21,12 +21,12 @@ Local Git defines the range, and GitHub adds what it knows about each commit in 
 ```bash
 git rev-parse HEAD
 git merge-base HEAD {resolvedBase}
-git log --format="%H%x09%an%x09%ae%x09%s%x09%b" {resolvedBase}..HEAD
+git log --topo-order --format="%H%x09%an%x09%ae%x09%s%x09%b" {resolvedBase}..HEAD
 git diff --no-ext-diff $(git merge-base HEAD {resolvedBase}) HEAD
 ```
 
 1. **Take the inventory from `{resolvedBase}..HEAD` and nothing else.** Whether the branch is ahead of its remote counterpart, has diverged from it or has none never changes the range. Another list, such as `{remoteTip}..HEAD`, also holds commits from outside it, for example after the default branch was merged into the branch.
-2. **Check that the base is current.** When `git ls-remote --heads {remote} refs/heads/{defaultBranch}` reports another commit than `{resolvedBase}`, the local base is outdated. Do not fetch. Leave out each commit, and its changes, for which `compare/{defaultBranch}...{sha}` reports `behind` or `identical`, because the default branch already has it, and disclose the outdated base when that cannot be checked.
+2. **Check that the base is current.** When `git ls-remote --heads {remote} refs/heads/{defaultBranch}` reports another commit than `{resolvedBase}`, the local base is outdated. Do not fetch. The default branch already has each commit for which `compare/{defaultBranch}...{sha}` reports `behind` or `identical`. Take the first such commit of the inventory as the new `{resolvedBase}`, run the commands again with it, and repeat until none is left. Never only leave such commits out of the list: the diff must start at the same commit as the range, or a branch that removes something the default branch has shows no change at all. Disclose the outdated base when this cannot be checked.
 3. **Ask GitHub for each commit of the inventory** by its SHA, and keep the answer per commit:
    - **Published:** collect everything below from GitHub. When the branch's tip on GitHub is an ancestor of `HEAD`, the collector can do that for the published part (`{defaultBranch}` to `{remoteTip}`, with `--expected-current-sha {remoteTip}`). Use its answer for commits of the inventory only. It does not cover the revision, so never report it as complete and never verify the notes against it.
    - **Unpublished**, because GitHub answers that it has no such commit (HTTP 404 or 422): local Git is all the evidence there is. Follow the rule for unpublished commits in [source-attribution.md](source-attribution.md#which-sources-qualify).

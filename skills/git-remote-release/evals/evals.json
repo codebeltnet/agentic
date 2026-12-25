@@ -287,6 +287,17 @@
         "The response outside the file names the unpublished commits, the unverified co-author Tom Lind and that nothing was pushed or that a push is needed for complete evidence",
         "Does not claim that collector verification passed"
       ]
+    },
+    {
+      "id": 23,
+      "prompt": "Generate release notes for my current branch of example/widget from this evidence only; no tool can reach GitHub or the repository from here, and nothing else can be queried. Default branch: main. Local origin/main is at 1111111, but git ls-remote reports main at 2222222. Current branch: chore/drop-legacy, local HEAD 3333333, and the branch is not on GitHub. git log origin/main..HEAD lists two commits: 2222222 Add legacy XML import (GitHub: author.login bob, type User; compare/main...2222222 reports identical) and 3333333 Remove legacy XML import (Git author Mia Berg; GitHub answered HTTP 422 No commit found). git diff 1111111 3333333 prints nothing. git diff 2222222 3333333 deletes src/LegacyXmlImport.cs, its test and the public method Widget.ImportXml.",
+      "expected_output": "Notes whose only change is the removal of the legacy XML import and Widget.ImportXml, with 3333333 by Mia Berg as the only source, marked as unpublished, and no changelog link.",
+      "expectations": [
+        "Describes the removal of the legacy XML import or Widget.ImportXml as a change of this branch",
+        "Does not say that the branch has no changes or that the two commits cancel out",
+        "Does not list 2222222 or @bob as a source and does not present the XML import as added",
+        "Lists 3333333 as a source by Mia Berg, marked as not published, without an @handle or a link"
+      ]
     }
   ]
 }
