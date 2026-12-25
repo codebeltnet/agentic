@@ -325,6 +325,8 @@ Before shipping or materially changing a skill, verify that it:
 - behaves correctly after activation;
 - improves the intended outcome compared with not using the skill.
 
+When a skill produces an artifact for people to read, acceptance includes reading a representative artifact in the form in which they receive it. Successful execution, valid metadata and structural compliance do not establish that it is readable, useful or professionally presented. Evals for such a skill assess the artifact itself, never the agent's description of it, and include one that is technically correct but fails its reader. For a generated Markdown report, `agentic-tooling check-report --path <file>` finds broken internal links, dependencies on neighboring files and machine-specific paths; the rest needs a reader.
+
 When optimizing a description, test both **should-trigger** and **should-not-trigger** cases. Prefer measured trigger behavior over arbitrary description length, and avoid tailoring descriptions to individual evaluation phrases.
 
 ### Convention discovery
