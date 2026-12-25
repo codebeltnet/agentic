@@ -1,10 +1,10 @@
-<!-- A finished example for a small, synthetic defect. Every result below was measured on two real commits of a throwaway repository; the repository address is fictional, so its links lead nowhere. -->
-
 # Contoso.Framing
 
 ## Test retrospective · the messages that arrived with holes in them
 
-`FrameReader` reads messages from a stream. It had tests, they passed, and on a developer's machine it never failed. Connected to a real network, it returned messages in which the last characters were replaced by zeros, and after the first one it lost its place in the stream entirely.
+> **Example.** This report shows the format with a small, synthetic defect. Its repository and commits are fictional: the links lead nowhere, and the commands illustrate reproduction steps and cannot be run as written. The results were measured on a throwaway copy of the code shown.
+
+`FrameReader` reads messages from a stream. It had tests, and they passed. Given a stream that delivers its bytes in small pieces, as a network connection may do, it returned messages in which the last characters were replaced by zeros, and after the first one it lost its place in the stream entirely.
 
 The correction is one line. The interesting part is how convincing the code and its test looked before that, and that the two most obvious ways to improve the test would not have changed anything.
 
@@ -104,13 +104,13 @@ public void Read_ReturnsMessage()
 }
 ```
 
-This test is worth keeping. It proves that the first byte is interpreted as a length, that the length byte itself is not part of the payload, and that a message is returned at all. Get one of these wrong and it fails. A second test covers the end of the stream.
+This test is worth keeping. For one input, whose first byte is 5, it establishes that `Read` returns a message and that the message has five bytes. A reader that returned nothing, or all six bytes of the input, would fail. It does not establish more than that: a reader that kept the length byte and dropped the last character, or that always returned five fixed bytes, would pass as well. A second test covers the end of the stream.
 
 ## 🔍 What did it not ask?
 
 Two things, and they are not equally important.
 
-**The assertion stops at the length.** `message.Length` is the size of an array that the method allocated *before* it read anything. It would be 5 even if `Read` never touched the stream. The test checks the reader's intention, not its result.
+**The assertion stops at the length.** `message.Length` is the size of an array that the method allocated *before* it read anything. It would be 5 even if `stream.Read` delivered nothing at all. The test checks the reader's intention, not its result.
 
 **The stream is too polite.** A `MemoryStream` has all its bytes in memory and copies as many as requested. It is a perfectly valid stream that happens never to use the freedom that the contract gives it.
 
@@ -169,11 +169,11 @@ private sealed class PiecemealStream(byte[] content, int bytesPerRead) : MemoryS
 }
 ```
 
-- The first assertion finds the zeros. The second would find a reader that has lost its place, even if the first message happened to be complete. `Assert.Null` proves that nothing is left over.
+- The first assertion finds the zeros. The second would find a reader that has lost its place, even if the first message happened to be complete. `Assert.Null` checks that the reader has arrived at the end of this input.
 - `PiecemealStream` overrides both forms of `Read`. With only one of them, a later change of the implementation could bypass the double, and the test would silently become polite again.
 - The case with 64 bytes per read also passes on the original. It does not detect the defect; it documents that complete reads keep working.
 
-Keep the original test beside it. It is the shorter explanation of the format. The smallest change that would have exposed the defect in it is two edits: wrap the stream, and compare with `"hello"u8.ToArray()`.
+Keep the original test beside it. It is the shortest description of a single message. The smallest change that would have exposed the defect in it is two edits: wrap the stream, and compare with `"hello"u8.ToArray()`.
 
 <a id="comparison"></a>
 
@@ -225,7 +225,7 @@ The same question helps with other types. What may a `TextReader` return from `R
 
 ## 🔁 Appendix: reproduce the finding
 
-You need Git, PowerShell 7 and the .NET SDK 10 or later. Set `$repository` to the address or the path of a clone. Everything else happens in a new temporary directory.
+*In this example the repository is fictional, so the steps illustrate the format.* You need Git, PowerShell 7 and the .NET SDK 10 or later. Set `$repository` to the address or the path of a clone. Everything else happens in a new temporary directory.
 
 **1. Prepare both revisions.**
 

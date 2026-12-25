@@ -36,9 +36,10 @@ The skill analyzes. A request for a retrospective does not authorize anything el
 
 - Leave the caller's checkout, index, branches, stashes, tracked files and `.gitignore` as they are. Work in isolated snapshots. Offer fixes to code or tests as recommendations.
 - Keep the report and evidence local. Do not publish, upload, commit, push, open issues, or write to a pull request unless the user separately asks for exactly that.
-- Building a revision executes its code and build scripts. Before building a revision from someone the user has no reason to trust, such as a fork's pull request, say so and get agreement, or stay with static analysis. Never copy secrets, signing keys or credentials into a snapshot, and never run tests that reach shared or production systems.
+- Restoring, building or testing a revision executes its code and build scripts with the user's account. A temporary clone isolates the repository, not the credentials, package configuration, environment, network or files of that account. Establish first that both revisions, and every test you take from them, are trusted, as [Decide what may run](references/historical-execution.md#decide-what-may-run) describes. Run trusted revisions without asking. Run anything else only in an isolated environment without credentials, or stay with static analysis and report what that leaves unproven. The user's agreement does not isolate anything.
+- Never copy secrets, signing keys or credentials into a snapshot, and never run tests that reach shared or production systems.
 - Remove secrets, tokens, personal data and machine-specific paths from everything you write.
-- Keep an undisclosed security defect out of the report. Describe it in a separate local file, state the violated guarantee and the evidence status, and leave out steps that would help an attacker. Tell the user it exists and that disclosure is their decision.
+- Keep an undisclosed security defect out of the whole deliverable: the report, notes and evidence files, test sources and patches, commands and reproduction steps, failure messages and logs, and the names of files and directories. Describe it in a separate local place as [Restricted findings](references/report.md#restricted-findings) describes: the violated guarantee and the evidence status, without steps that would help an attacker. Tell the user it exists, which files are restricted, and that disclosure is their decision.
 - Write Markdown only. Converting it to HTML, PDF or a site is the user's choice of tool.
 
 ## Workflow
@@ -47,7 +48,7 @@ Read these together before you start, and keep them in mind instead of rereading
 
 ### 1. Resolve the scope
 
-Take the change from the request: a pull request number or URL, commit, range, branch, tag, release comparison, staged or uncommitted changes. Honor any narrowing to a package, type, method, file, test class, defect or target framework. When the request names no comparison, as in a bare invocation, offer the choices in [FORMS.md](FORMS.md) and wait for the answer before you investigate: the default is a recommendation, not a permission to choose for the user. When it names one, start without asking; ask only when two readings would lead to different investigations.
+Take the change from the request: a pull request number or URL, commit, range, branch, tag, release comparison, staged or uncommitted changes. Honor any narrowing to a package, type, method, file, test class, defect or target framework. When the request names no comparison, as in a bare invocation, offer the choices in [FORMS.md](FORMS.md) and wait for the answer before you investigate: the default is a recommendation, not a permission to choose for the user. When it names one, start without asking or confirming anything; ask only when two readings would lead to different investigations.
 
 Resolve every revision to a full commit SHA, and keep these roles apart, because they are often different commits: the one that contains the defect, the baseline of the change, the correction, the source of the regression test, and the last published release. If a revision is missing or ambiguous, say so. Never substitute another baseline silently.
 
@@ -65,7 +66,7 @@ Compare the tests of both revisions as carefully as the production code. **When 
 
 Only claimed defects become cases. List the rest briefly in their own section and never count them as confirmed defects.
 
-Include every applicable finding by default. For a broad change you may offer the findings as a choice with [FORMS.md](FORMS.md); the choice sets breadth, never depth. Do not quietly keep only the most interesting ones. Whatever is left out, by the user's selection or because it is blocked, is listed as such. The numbers of claims, findings, confirmed defects and cases usually differ: reconcile them in the report.
+Include every applicable finding by default, without asking. When the user asks to see, preview or choose the findings first, always do that before you write the report, also when there are few of them or all concern one method: present them with [FORMS.md](FORMS.md) and wait. The choice sets breadth, never depth. Do not quietly keep only the most interesting ones. Whatever is left out, by the user's selection or because it is blocked, is listed as such. The numbers of claims, findings, confirmed defects and cases usually differ: reconcile them in the report.
 
 For a large change, settle two or three contrasting cases end to end before widening. This exposes environment and method problems while they are cheap.
 
@@ -130,7 +131,7 @@ A match is a question, not a finding. Read each candidate against its own contra
 
 Follow [references/report.md](references/report.md). Write **one Markdown file**, whether it holds one case or thirty: `.bot/test-retrospective/<scope>/report.md` where the repository ignores `.bot/`, otherwise its established ignored location or a directory outside the repository. Never split it by case, commit or length, and never overwrite an earlier report: add a suffix to `<scope>`.
 
-Everything a reader needs is inside: the original code, the original test, the variations, the better test, the corrected code, illustrations, results, lessons, and reproduction steps that work after your snapshots are gone. Links to the exact revisions supplement the excerpts; they do not replace them.
+Everything a reader needs is inside: the original code, the original test, the variations, the better test, the corrected code, illustrations, results, lessons, and reproduction steps that work after your snapshots are gone. For staged or uncommitted work that includes the change itself, because no commit holds it. Links to the exact revisions supplement the excerpts; they do not replace them.
 
 Write a long report case by case, while the source and results of each case are fresh, and keep short notes on the remaining ones. The work ends when every selected case is written and reviewed, or a concrete blocker is stated in its place. A full context window, a finished batch or a long file is a reason to continue from the notes, not to compress what is left.
 
@@ -155,6 +156,7 @@ Then check the facts:
 - Excerpts match their revision, and source links resolve. Every internal link has its target, compared with a command after the last edit as [report.md](references/report.md#one-document) describes.
 - No test that you offer passes on the defect because the machine was slow: held work waits for a gate, not for a delay.
 - Nothing depends on another file, a snapshot or a temporary path, and nothing secret or machine-specific remains.
+- Nothing about a restricted finding is in the report or in any file beside it. Search them for its type and member names, inputs and messages.
 - The reproduction steps work from a clean directory. Run them as written, at least once for the shared setup.
 
 Correct what falls short and read the corrected part again, as often as needed. Do not satisfy a question with an empty heading, a decorative diagram or an unrelated code block. If something cannot be satisfied, say so in the report and the reply, and do not call the report complete.
