@@ -69,6 +69,33 @@ internal static class PullRequestVerification
     }
 
     /// <summary>
+    /// Names the paths in which the compared files differ from those that GitHub shows, or returns <see langword="null"/> when
+    /// they agree. A rename counts as its two paths, because GitHub and Git may detect renames differently for the same
+    /// comparison. Above <see cref="FilesApiCap"/> only the listed files can be compared.
+    /// </summary>
+    public static string? DescribeMismatch(JsonObject evidence)
+    {
+        var hosted = FromHostedEvidence(evidence);
+        var compared = Paths(FromLocalComparison(evidence));
+        var shown = Paths(hosted);
+        string[] missing = [.. shown.Except(compared, StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+        string[] extra = hosted.IsCapped ? [] : [.. compared.Except(shown, StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+        if (missing.Length == 0 && extra.Length == 0) return null;
+        return string.Join(' ', new[] { Name("Only on GitHub", missing), Name("Only in the evidence", extra) }.OfType<string>());
+
+        static HashSet<string> Paths(PublishedInventory inventory) =>
+            [.. inventory.Files.SelectMany(file => new[] { file.Path, file.Status == "renamed" ? file.PreviousPath : null }).OfType<string>()];
+
+        static string? Name(string label, string[] paths)
+        {
+            const int Named = 10;
+            if (paths.Length == 0) return null;
+            var rest = paths.Length > Named ? $" and {paths.Length - Named} more" : string.Empty;
+            return $"{label}: {string.Join(", ", paths.Take(Named))}{rest}.";
+        }
+    }
+
+    /// <summary>
     /// Verifies GitHub's post-write pull-request totals and file listing against the authoritative expected inventory.
     /// Rejects count drift, incomplete pagination below <see cref="FilesApiCap"/>, missing or duplicate paths, and status
     /// or rename mismatches. Never reports <see cref="CompleteStatus"/> when <paramref name="expected"/> exceeds the API cap.

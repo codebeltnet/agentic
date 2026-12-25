@@ -129,10 +129,7 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
         var remoteSha = await tools.GetRemoteShaAsync(headRemote, remoteBranch);
         var unpushed = await CountUnpushedAsync(headRemote, remoteBranch, remoteSha, localSha, publishedOnly);
 
-        step("reading the committed comparison");
         var headSha = publishedOnly ? remoteSha ?? throw new InvalidOperationException($"--published needs a branch on GitHub, and {headRemote}/{remoteBranch} does not exist there.") : localSha;
-        var (mergeBase, commits, files) = await ReadComparisonAsync(baseBranch, remoteBranch, baseSha, headSha, writeArtifacts, directory);
-
         step("looking for an open pull request");
         var existing = await FindExistingAsync(baseRepository, baseBranch, headRepository, remoteBranch);
         PullRequestRules.AssertOperation(operation, existing, $"{headRepository}:{remoteBranch}", unpushed);
@@ -140,6 +137,10 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
         var (publishedInventory, publishedCommits) = existing is null
             ? ((PullRequestVerification.PublishedInventory?)null, (int?)null)
             : await ReadHostedStateAsync(baseRepository, existing);
+
+        step("reading the committed comparison");
+        var comparisonBase = publishedOnly ? await GetRecordedBaseAsync(existing!, baseSha) : baseSha;
+        var (mergeBase, commits, files) = await ReadComparisonAsync(baseBranch, remoteBranch, comparisonBase, headSha, writeArtifacts, directory);
 
         var (template, templateCandidates) = await FindTemplateAsync(baseSha);
         if (template is not null && writeArtifacts)
@@ -228,6 +229,17 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
         }
 
         return (mergeBase, commits, files);
+    }
+
+    /// <summary>
+    /// The base commit that GitHub compares an open pull request with. It stays where it was when the base branch moves on, so
+    /// a base branch that has since taken some of the commits would otherwise hide them from evidence of the published state.
+    /// A commit that is no longer available falls back to the tip, and a full description then depends on matching files.
+    /// </summary>
+    private async Task<string> GetRecordedBaseAsync(JsonObject existing, string tip)
+    {
+        var recorded = Text(existing[PullRequestFields.BaseSha]);
+        return !string.IsNullOrEmpty(recorded) && (await tools.TryGitAsync("cat-file", "-e", $"{recorded}^{{commit}}")).Code == 0 ? recorded : tip;
     }
 
     /// <summary>

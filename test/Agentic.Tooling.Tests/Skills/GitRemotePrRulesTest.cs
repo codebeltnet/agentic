@@ -184,4 +184,31 @@ public class GitRemotePrRulesTest : Test
         duplicated[1]["filename"] = duplicated[0]["filename"]!.DeepClone();
         Assert.Contains("duplicated", Assert.Throws<InvalidOperationException>(() => PullRequestVerification.ReadHostedInventory(Pr(2), duplicated)).Message);
     }
+
+    [Fact]
+    public void Mismatch_ShouldNameTheFilesThatADescriptionWouldMisstate()
+    {
+        static JsonObject File(string path, string status, string? oldPath = null) => new() { ["path"] = path, ["status"] = status, ["old_path"] = oldPath };
+        static string? Mismatch(int total, JsonObject[] compared, JsonObject[] shown) => PullRequestVerification.DescribeMismatch(new JsonObject
+        {
+            ["files"] = new JsonArray([.. compared]),
+            ["published_changed_file_count"] = total,
+            ["published_files"] = new JsonArray([.. shown]),
+        });
+
+        Assert.Null(Mismatch(1, [File("a.txt", "M")], [File("a.txt", "modified")]));
+        Assert.Equal("Only on GitHub: b.txt. Only in the evidence: a.txt.", Mismatch(1, [File("a.txt", "M")], [File("b.txt", "modified")]));
+
+        // GitHub and Git may see a rename or a removal with an addition in the same comparison.
+        Assert.Null(Mismatch(2, [File("new.txt", "R080", "old.txt")], [File("new.txt", "added"), File("old.txt", "removed")]));
+        Assert.Null(Mismatch(1, [File("new.txt", "A"), File("old.txt", "D")], [File("new.txt", "renamed", "old.txt")]));
+        Assert.Equal("Only on GitHub: old.txt.", Mismatch(1, [File("new.txt", "A")], [File("new.txt", "renamed", "old.txt")]));
+
+        // Above the API cap GitHub leaves files out of its list, so only a listed file can prove a difference.
+        Assert.Null(Mismatch(3001, [File("listed.txt", "A"), File("unlisted.txt", "A")], [File("listed.txt", "added")]));
+        Assert.Equal("Only on GitHub: listed.txt.", Mismatch(3001, [File("unlisted.txt", "A")], [File("listed.txt", "added")]));
+
+        // A long list stays readable.
+        Assert.EndsWith("f10.txt and 2 more.", Mismatch(1, [.. Enumerable.Range(1, 12).Select(i => File($"f{i:D2}.txt", "A")), File("a.txt", "M")], [File("a.txt", "modified")]));
+    }
 }

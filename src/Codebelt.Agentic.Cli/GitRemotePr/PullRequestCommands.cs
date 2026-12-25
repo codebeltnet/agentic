@@ -27,7 +27,8 @@ internal static class PullRequestApp
         The first plan form creates a pull request, and pushes the branch for it. The second applies to an open one: local commits
         stay local without --push, and its title, description and assignees stay as they are unless --edit names them, comma-separated: title (with --title), description (a targeted change, with
         --changes-file, a JSON array such as [{"old": "Tuesday", "new": "Thursday"}] whose old texts each occur once in it), full-description (replaces all of it, with --body-file) or assignee (adds the authenticated account).
-        prepare --published compares the head that GitHub has instead of local HEAD, which may then be behind it or differ from it. Such evidence never plans a push.
+        prepare --published compares the head that GitHub has instead of local HEAD, which may then be behind it or differ from it. Such evidence never plans a push,
+        and it uses the base commit that GitHub recorded, so its files are the ones the pull request shows. full-description without a push needs exactly those files.
         --template chooses the template of a complete description when the repository has several without a default.
         Exit codes: 0 finished, 1 failed or usage error.
         """;
@@ -379,6 +380,16 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         if (existing is not null && !push && edits.Contains(PullRequestRules.EditFullDescription) && PullRequestRules.CoversUnpublishedCommits(evidence))
         {
             throw new InvalidOperationException("A full description of this evidence covers local commits that are not on GitHub yet. Add --push when the user authorized pushing them, or prepare again with --published to describe only what GitHub has.");
+        }
+
+        // Only a plan that publishes local commits changes which files GitHub shows. Any other complete description is written about the files it shows now.
+        var publishes = push && PullRequestRules.Flag(evidence[PullRequestFields.PushRequired]);
+        if (existing is not null && !publishes && edits.Contains(PullRequestRules.EditFullDescription) && PullRequestVerification.DescribeMismatch(evidence) is { } mismatch)
+        {
+            var next = PullRequestRules.Flag(evidence[PullRequestFields.PublishedOnly])
+                ? "Report this instead of describing the pull request from files that it does not show; a targeted --edit description stays possible."
+                : "Compare with the base that GitHub recorded: prepare again with --published.";
+            throw new InvalidOperationException($"The files of this evidence are not the files that GitHub shows for the pull request, so a full description could misstate it. {mismatch} {next}");
         }
     }
 

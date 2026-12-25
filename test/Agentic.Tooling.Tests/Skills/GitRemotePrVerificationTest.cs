@@ -125,13 +125,46 @@ public class GitRemotePrVerificationTest : Test
         Assert.Equal(1, result.Json["verified_file_count"]!.GetValue<int>());
         Assert.Equal(publishedSha, await f.RemoteShaAsync());
         Assert.Equal(["edit-title"], f.Writes);
+    }
 
-        // Published-only evidence also succeeds without pushing when hosted and local comparisons differ.
-        var publishedPrepared = await f.PrepareAsync("published-merge-base", published: true);
-        var bodyResult = await f.PlanAndExecuteAsync(publishedPrepared, edit: "full-description");
-        Assert.Equal("updated", bodyResult.Json.Text("result"));
+    [Fact]
+    public async Task FullDescription_ShouldBeDraftedFromTheComparisonThatGitHubShows()
+    {
+        using var f = await GitRemotePrFixture.CreateOpenAsync();
+        var first = await f.RemoteShaAsync();
+        await f.AddGuideAsync();
+        await f.GitAsync("push", "-q", "origin", "HEAD");
+        // The base branch takes the first commit. GitHub keeps showing the pull request against the base it recorded.
+        await f.GitAsync("push", "-q", "origin", $"{first}:refs/heads/main");
+
+        var tip = await f.PrepareAsync("base-tip");
+        Assert.Equal(["guide.md"], PullRequestRules.Files(tip.Evidence).Select(file => file.Text("path")));
+        var refused = await f.PlanAsync(tip, allowFailure: true, edit: "full-description");
+        Assert.True(refused.Code == 1 && refused.Stdout.Contains("a.txt") && refused.Stdout.Contains("prepare again with --published"), refused.Stdout);
+        await f.PlanAsync(tip, edit: "title", title: "A title needs no such evidence");
+
+        var published = await f.PrepareAsync("recorded-base", published: true);
+        Assert.Equal(["a.txt", "guide.md"], PullRequestRules.Files(published.Evidence).Select(file => file.Text("path")));
+        Assert.Contains("a.txt", File.ReadAllText(published.File("final.patch")));
+        var result = await f.PlanAndExecuteAsync(published, edit: "full-description");
+
+        Assert.Equal("updated", result.Json.Text("result"));
         Assert.Equal(GitRemotePrFixture.Body, f.PullRequest.Text("body"));
-        Assert.Equal(publishedSha, await f.RemoteShaAsync());
+        Assert.Equal(["edit-body"], f.Writes);
+    }
+
+    [Fact]
+    public async Task FullDescription_ShouldBeRefusedWhenThePublishedFilesCannotBeReproduced()
+    {
+        using var f = await GitRemotePrFixture.CreateOpenAsync();
+        f.Mark("hosted-files.json", """[{"filename":"hosted-only.txt","status":"modified","previous_filename":null}]""");
+        f.Mark("hosted-commits", "1");
+        var prepared = await f.PrepareAsync("unexplained", published: true);
+
+        var refused = await f.PlanAsync(prepared, allowFailure: true, edit: "full-description");
+
+        Assert.True(refused.Code == 1 && refused.Stdout.Contains("hosted-only.txt") && refused.Stdout.Contains("a.txt") && !refused.Stdout.Contains("prepare again with --published"), refused.Stdout);
+        Assert.Empty(f.Writes);
     }
 
     [Theory]
