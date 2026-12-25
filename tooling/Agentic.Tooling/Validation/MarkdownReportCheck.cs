@@ -1,74 +1,89 @@
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
+using Markdig;
+using Markdig.Extensions.EmphasisExtras;
+using Markdig.Syntax;
+using Markdig.Syntax.Inlines;
 
 namespace Agentic.Tooling.Validation;
 
 /// <summary>
 /// Finds what makes a generated Markdown report incomplete once it is copied away from the machine that wrote it: internal links
-/// without a target, links to neighboring files, unclosed code blocks and paths of one machine. It says nothing about the quality
-/// of the text, which only a reader can judge.
+/// without a target, links to neighboring files, unclosed code blocks and paths of one machine. A Markdown parser decides what is a
+/// link, an image, HTML or literal code; paths are looked for in the whole text, because replay commands stand in code blocks. The
+/// check says nothing about the quality of the text, which only a reader can judge.
 /// </summary>
 internal static partial class MarkdownReportCheck
 {
+    /// <summary>CommonMark with the extensions that GitHub renders.</summary>
+    private static readonly MarkdownPipeline GitHubMarkdown = new MarkdownPipelineBuilder()
+        .UsePreciseSourceLocation()
+        .UsePipeTables()
+        .UseTaskLists()
+        .UseAutoLinks()
+        .UseFootnotes()
+        .UseAlertBlocks()
+        .UseEmphasisExtras(EmphasisExtraOptions.Strikethrough)
+        .Build();
+
     internal static IReadOnlyList<string> Inspect(string markdown)
     {
-        var findings = new List<string>();
-        var prose = new List<(int Number, string Text)>();
-        string? fence = null;
-        var fenceLine = 0;
-        var number = 0;
-        foreach (var line in markdown.ReplaceLineEndings("\n").Split('\n'))
-        {
-            number++;
-            foreach (Match path in MachinePath().Matches(line))
-            {
-                findings.Add($"line {number}: '{path.Value}' is a path of one machine");
-            }
+        var text = markdown.ReplaceLineEndings("\n");
+        var findings = new List<(int Line, string Text)>();
+        var links = new List<(int Line, string Target)>();
+        var anchors = new HashSet<string>(StringComparer.Ordinal);
+        var repeated = new Dictionary<string, int>(StringComparer.Ordinal);
 
-            var marker = Fence().Match(line);
-            if (fence is null)
+        foreach (var (index, line) in text.Split('\n').Index())
+        {
+            findings.AddRange(MachinePath().Matches(line).Select(path => (index, $"'{path.Value}' is a path of one machine")));
+        }
+
+        foreach (var node in Markdown.Parse(text, GitHubMarkdown).Descendants())
+        {
+            switch (node)
             {
-                if (marker.Success)
-                {
-                    fence = marker.Groups["marker"].Value;
-                    fenceLine = number;
-                }
-                else
-                {
-                    prose.Add((number, InlineCode().Replace(line, match => match.Groups["code"].Value.Contains("](", StringComparison.Ordinal) ? string.Empty : match.Value)));
-                }
-            }
-            else if (marker.Success && marker.Groups["marker"].Value.StartsWith(fence, StringComparison.Ordinal) && marker.Groups["info"].Value.Trim().Length == 0)
-            {
-                fence = null;
+                case FencedCodeBlock { ClosingFencedCharCount: 0 }:
+                    findings.Add((node.Line, "the code block is never closed"));
+                    break;
+                case HeadingBlock heading:
+                    var slug = Slug(heading);
+                    var count = repeated.GetValueOrDefault(slug);
+                    repeated[slug] = count + 1;
+                    anchors.Add(count == 0 ? slug : $"{slug}-{count}");
+                    break;
+                case LinkReferenceDefinition { Url: { } target }:
+                    links.Add((node.Line, target));
+                    break;
+                case LinkInline { Reference: null } link:
+                    links.Add((node.Line, link.Url ?? string.Empty));
+                    break;
+                case HtmlBlock block:
+                    ReadHtml(block.Lines.ToString(), block.Line, links, anchors);
+                    break;
+                case HtmlInline inline:
+                    ReadHtml(inline.Tag, inline.Line, links, anchors);
+                    break;
             }
         }
 
-        if (fence is not null)
+        foreach (var (line, target) in links)
         {
-            findings.Add($"line {fenceLine}: the code block is never closed");
-        }
-
-        var anchors = ReadAnchors(prose.Select(line => line.Text));
-        foreach (var (lineNumber, text) in prose)
-        {
-            foreach (var target in Link().Matches(text).Select(match => match.Groups["target"].Value))
+            if (target.StartsWith('#'))
             {
-                if (target.StartsWith('#'))
+                if (!anchors.Contains(Uri.UnescapeDataString(target[1..])))
                 {
-                    if (!anchors.Contains(Uri.UnescapeDataString(target[1..])))
-                    {
-                        findings.Add($"line {lineNumber}: '{target}' has no target in the document");
-                    }
+                    findings.Add((line, $"'{target}' has no target in the document"));
                 }
-                else if (!AbsoluteLink().IsMatch(target))
-                {
-                    findings.Add($"line {lineNumber}: '{target}' needs a file beside the document");
-                }
+            }
+            else if (!SelfContainedTarget().IsMatch(target))
+            {
+                findings.Add((line, $"'{target}' needs a file beside the document"));
             }
         }
 
-        return findings;
+        return findings.OrderBy(finding => finding.Line).Select(finding => $"line {finding.Line + 1}: {finding.Text}").ToList();
     }
 
     internal static async Task<int> RunAsync(string path, TextWriter output, TextWriter diagnostics, CancellationToken cancellationToken)
@@ -96,68 +111,86 @@ internal static partial class MarkdownReportCheck
         return findings.Count == 0 ? 0 : 1;
     }
 
-    private static HashSet<string> ReadAnchors(IEnumerable<string> lines)
+    /// <summary>Collects the links, embedded files and anchors of HTML that the parser has already told apart from literal code.</summary>
+    private static void ReadHtml(string html, int firstLine, List<(int Line, string Target)> links, HashSet<string> anchors)
     {
-        var anchors = new HashSet<string>(StringComparer.Ordinal);
-        var repeated = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var line in lines)
+        foreach (Match tag in HtmlTag().Matches(html))
         {
-            foreach (Match id in ExplicitAnchor().Matches(line))
+            var line = firstLine + html.AsSpan(0, tag.Index).Count('\n');
+            foreach (Match attribute in HtmlAttribute().Matches(tag.Groups["attributes"].Value))
             {
-                anchors.Add(id.Groups["id"].Value);
-            }
-
-            var heading = Heading().Match(line);
-            if (heading.Success)
-            {
-                var slug = Slug(heading.Groups["text"].Value);
-                var count = repeated.GetValueOrDefault(slug);
-                repeated[slug] = count + 1;
-                anchors.Add(count == 0 ? slug : $"{slug}-{count}");
+                var value = WebUtility.HtmlDecode(attribute.Groups["value"].Value);
+                switch (attribute.Groups["name"].Value.ToLowerInvariant())
+                {
+                    case "id":
+                    case "name" when tag.Groups["tag"].Value.Equals("a", StringComparison.OrdinalIgnoreCase):
+                        anchors.Add(value);
+                        break;
+                    case "href" or "src" or "poster":
+                        links.Add((line, value.Trim()));
+                        break;
+                    case "srcset":
+                        links.AddRange(ImageCandidate().Matches(value).Select(candidate => (line, candidate.Groups["url"].Value)));
+                        break;
+                }
             }
         }
-
-        return anchors;
     }
 
-    /// <summary>The anchor that GitHub derives from a heading: lower case, spaces as hyphens, punctuation and symbols removed.</summary>
-    private static string Slug(string heading)
+    /// <summary>The anchor that GitHub derives from the text of a heading: lower case, spaces as hyphens, punctuation and symbols removed.</summary>
+    private static string Slug(HeadingBlock heading)
     {
-        var text = Link().Replace(heading.Trim(), match => match.Groups["text"].Value);
-        var slug = new StringBuilder(text.Length);
-        foreach (var rune in text.EnumerateRunes())
+        var slug = new StringBuilder();
+        foreach (var inline in heading.Inline?.Descendants() ?? [])
         {
-            if (rune.Value == ' ')
+            var text = inline switch
             {
-                slug.Append('-');
-            }
-            else if (rune.Value is '-' or '_' || Rune.IsLetterOrDigit(rune))
+                LiteralInline literal => literal.Content.ToString(),
+                CodeInline code => code.Content,
+                HtmlEntityInline entity => entity.Transcoded.ToString(),
+                AutolinkInline link => link.Url,
+                LineBreakInline => " ",
+                _ => string.Empty,
+            };
+            foreach (var rune in text.EnumerateRunes())
             {
-                slug.Append(Rune.ToLowerInvariant(rune));
+                if (rune.Value == ' ')
+                {
+                    slug.Append('-');
+                }
+                else if (rune.Value is '-' or '_' || Rune.IsLetterOrDigit(rune))
+                {
+                    slug.Append(Rune.ToLowerInvariant(rune));
+                }
             }
         }
 
         return slug.ToString();
     }
 
-    [GeneratedRegex(@"^ {0,3}(?<marker>`{3,}|~{3,})(?<info>.*)$", RegexOptions.CultureInvariant)]
-    private static partial Regex Fence();
+    [GeneratedRegex("^(?:https?://|mailto:|data:)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex SelfContainedTarget();
 
-    [GeneratedRegex(@"^ {0,3}#{1,6}[ \t]+(?<text>.+?)[ \t]*#*$", RegexOptions.CultureInvariant)]
-    private static partial Regex Heading();
+    /// <summary>One HTML comment, which has no attributes, or one opening tag.</summary>
+    [GeneratedRegex("""<!--.*?(?:-->|$)|<(?<tag>[a-z][^\s/>]*)(?<attributes>(?:"[^"]*"|'[^']*'|[^"'>])*)>""", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex HtmlTag();
 
-    [GeneratedRegex(@"\[(?<text>(?:[^\[\]]|\[[^\[\]]*\])*)\]\((?<target>[^()\s]+(?:\([^()\s]*\)[^()\s]*)*)(?:[ \t]+""[^""]*"")?\)", RegexOptions.CultureInvariant)]
-    private static partial Regex Link();
+    [GeneratedRegex("""(?<name>[^\s"'<>/=]+)(?:\s*=\s*(?:"(?<value>[^"]*)"|'(?<value>[^']*)'|(?<value>[^\s"'=<>`]+)))?""", RegexOptions.CultureInvariant)]
+    private static partial Regex HtmlAttribute();
 
-    [GeneratedRegex(@"^(?:https?://|mailto:)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
-    private static partial Regex AbsoluteLink();
+    /// <summary>One entry of a <c>srcset</c>: a URL, which may contain commas, with an optional width or density.</summary>
+    [GeneratedRegex(@"(?<url>[^\s,]\S*?)(?:,+(?:\s|$)|\s+[^,]*(?:,|$)|$)", RegexOptions.CultureInvariant)]
+    private static partial Regex ImageCandidate();
 
-    [GeneratedRegex(@"<a\s+(?:id|name)=""(?<id>[^""]+)""", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
-    private static partial Regex ExplicitAnchor();
-
-    [GeneratedRegex(@"(?<ticks>`+)(?<code>[^`]+)\k<ticks>", RegexOptions.CultureInvariant)]
-    private static partial Regex InlineCode();
-
-    [GeneratedRegex(@"\b[A-Za-z]:[\\/]Users[\\/][^\\/\s`'""]+|(?<![\w.:/])/(?:home|Users|tmp)/[^/\s`'""]+", RegexOptions.CultureInvariant)]
+    /// <summary>
+    /// A home or temporary directory of Windows, Linux or macOS with the name of something in it. A name with a variable, a
+    /// placeholder or a <c>mktemp</c> template belongs to no particular machine.
+    /// </summary>
+    [GeneratedRegex("""
+        (?: \b(?i:[a-z]:[\\/]{1,2}(?:Users|Te?mp|Windows[\\/]{1,2}Temp))[\\/]{1,2}
+          | (?:(?<![\w.:/~})%])|(?<=\bfile://))(?:/(?:mnt/)?[a-z])?/(?:home|Users|(?:private/)?(?:tmp|var/(?:tmp|folders)))/ )
+        (?![^\\/\s`'"<>]*(?:[$%{*]|XXX))
+        \.?\w[^\\/\s`'"<>]*
+        """, RegexOptions.CultureInvariant | RegexOptions.IgnorePatternWhitespace)]
     private static partial Regex MachinePath();
 }
