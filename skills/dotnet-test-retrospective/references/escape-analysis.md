@@ -59,6 +59,30 @@ A variation that depends on probability or timing passes or fails by chance. Rep
 - A test that pins an implementation detail can turn a defect into expected behavior. Point it out, and check whether the correction had to keep that behavior.
 - Coverage shows which lines ran, not which inputs or outcomes were distinguished. Mention coverage when it helps explain the case, with numbers only if you measured them.
 
+## Related defects
+
+A defect that came from an assumption may have more than one home, because neighboring code is often written with the same picture of an API. Search for the assumption, not for the corrected line: the sibling often uses another member, type or name.
+
+| Confirmed defect | Assumption to look for | Where it may recur |
+| --- | --- | --- |
+| Equality that compares hash codes | Equal hash codes mean equal values | Other `Equals`, `==` and comparer implementations |
+| One `Read` treated as a full buffer | A call delivers everything that was requested | The asynchronous counterpart, sockets, text readers |
+| A guard added to one overload | Callers always enter through this overload | Other overloads, extension methods, builders |
+
+These rows show the step from defect to assumption. They are not a checklist; derive yours from the case at hand.
+
+Read every candidate that you mention, with its callers' view: what does its own documentation, signature or test promise, and which input would break that promise? The same expression can be right in one place and wrong in another, because the contract differs or a surrounding line compensates. Then place it:
+
+| Finding | Requires | In the report |
+| --- | --- | --- |
+| Related defect, still present | Its own contract is violated, and a focused test fails on the corrected revision for that reason | Contract, excerpt, input, expected and actual value |
+| Suspicious | The assumption is visible, but the contract is unclear or nothing was run | What was read, and what would settle it |
+| Legitimate | The contract or the surrounding code makes it right | Mention it only when the contrast teaches something, with the reason |
+
+Give the focused test an input that triggers the assumption and one that does not, so that a pass beside the failure shows what matters. There is no corrected version to compare with, so call the result "still present at" the revision, not "Confirmed" in the sense of the classification. If local history already holds a later correction, say so.
+
+When a search returns many candidates, read the closest ones and say how many you did not read. Offer the correction as a recommendation; the change being assessed did not promise it.
+
 ## Changed expectations
 
 A change that alters the expected result of an existing test moves the measure along with the code. Afterwards both agree, which proves nothing about who was right. Look for altered values, exception types, ranges and tolerances, for assertions that were loosened or removed, and for tests that were deleted, skipped or replaced under a new name.

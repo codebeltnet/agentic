@@ -24,7 +24,7 @@ A link usually breaks when a section is renamed, merged or skipped after somethi
 | Appendix: reproduce | Setup, added test sources, commands, expected results |
 | Appendix: provenance | Full SHAs and their roles, environment, test identities, origin of each test |
 
-For a single case, merge the parts that would repeat each other. Open with the story, not with a wall of SHAs, switches and environment data; abbreviate SHAs in the text and keep the full ones in the appendix. Explain differences between the numbers of claims, findings, confirmed defects and cases in a sentence or a small table.
+For a single case, merge the parts that would repeat each other. Open with the story, not with a wall of SHAs, switches and environment data; abbreviate SHAs in the text and keep the full ones in the appendix. Explain differences between the numbers of claims, findings, confirmed defects and cases in a sentence or a small table. A related defect that remains is not one of them: name it in the summary as still open, and keep it out of the evidence overview, which shows what the change corrected.
 
 ## A case study
 
@@ -42,6 +42,7 @@ A case is an investigation that the reader follows, not a record of one. The que
 | 🧑‍💻 What does the better test look like? | The regression test in the repository's framework and style, the purpose of its important assertions, and how it relates to the original test. Judge the change's own test honestly |
 | 📊 What did the comparison show? | Observed results before and after, with the decisive failure message. Measurement here, interpretation elsewhere |
 | 🔧 How was it corrected? | The corrected code, why it restores the contract, and its costs, compatibility effects and open ends |
+| 🔎 Could the same mistake exist elsewhere? | Only when a [related defect](escape-analysis.md#related-defects) or a well-founded suspicion exists: why this defect made you look, where the sibling is, the assumption they share, its excerpt with a link to the exact revision, whether it is still defective and how you know, and what to correct or check next |
 | 🎓 What to do differently? | One decision about production design and one about test design, then a principle that applies elsewhere |
 | 🔁 How to reproduce it? | A link to the appendix and to the original code, original test, correction and regression test |
 

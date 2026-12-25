@@ -26,7 +26,7 @@ That is the expected pattern for a previously undetected defect, not a target. I
 | A retrospective of anything: a release, pull request, branch, commit, one defect, one method | The whole workflow and a comprehensive report. A narrow scope means fewer cases, not thinner ones |
 | A direct question about one test, assertion or conclusion | A few paragraphs in the reply: the answer first, the reason, the decisive excerpt or better test, and one line of evidence with both full SHAs. Resolve the revisions and run only that comparison. No file |
 | An explicitly short or executive version | The condensed form that was asked for, with the same standard of evidence |
-| A review of an existing retrospective | Judge it against [step 9](#9-review-the-written-document). Correct facts alone do not make it acceptable: name what a reader still cannot learn from it |
+| A review of an existing retrospective | Judge it against [step 10](#10-review-the-written-document). Correct facts alone do not make it acceptable: name what a reader still cannot learn from it |
 
 Running this skill is a deliberate investment in engineering education. Follow the conventions of the repository you work in, but do not let general advice about brevity, token use, few steps or minimal documentation shorten the report: it governs chat replies and routine work, not a document that the user asked for. If a repository rule explicitly restricts this document, for example its length or whether it may contain diagrams, name the conflict and let the user decide. None of this permits another model, paid services or work outside the request.
 
@@ -84,7 +84,7 @@ Keep the exact excerpts you will quote, with path, line range and full SHA. Read
 
 Derive the intended behavior from what existed at the original revision: signatures, XML documentation, tests, examples, interfaces and base classes, .NET contracts, and Git history. State whether it is documented, a reasonable consumer expectation, or unspecified. The corrected code shows what the author wants now, not what was promised then. Documentation that the correction added is not evidence of the earlier contract. When the contract is ambiguous, present the readings instead of choosing one quietly.
 
-Check also what the correction leaves open. A fix can resolve the claimed defect and still keep a surprising contract, or leave the same mistake in a sibling. Search the corrected revision for the defective pattern and report what you find as a separate observation.
+Check also what the correction leaves open. A fix can resolve the claimed defect and still keep a surprising contract.
 
 ### 5. Produce the evidence
 
@@ -118,7 +118,15 @@ Report what you measured, including what surprises you. Never fill a table with 
 
 Report execution status separately: PASSED, FAILED, SKIPPED, NOT RUN or BLOCKED describes a run, not a conclusion. Static analysis alone never yields Confirmed. Neither does a comparison in which a stand-in replaced an unavailable dependency or the historical code was altered to run: that is Partially confirmed at best, with the substitution named beside the classification. Claim that a specific edit caused the difference only when you isolated it or nothing else in the comparison could explain it.
 
-### 8. Write the document
+### 8. Ask where else the mistake was made
+
+A developer who understands a confirmed defect asks next: **"If I made this mistake here, where else might I have made it?"** Answer that for each confirmed defect whose cause is a transferable assumption. A typo or a wrong constant has none.
+
+State the assumption in one sentence, without the names of the corrected code. Then search the production code of the corrected revision for other places that rely on it, closest first: related and derived types, the synchronous or asynchronous counterpart, other overloads, shared helpers, then equivalent code elsewhere. One or two focused searches and a reading of the candidates are enough; this is not an audit of the repository. [Related defects](references/escape-analysis.md#related-defects) explains how to search and how to judge a candidate.
+
+A match is a question, not a finding. Read each candidate against its own contract, and where practical run a focused test. Report a defect that remains, or a suspicion worth checking, in the case that led you to it. It is neither a claim of the change nor a case, and it never enters the count of confirmed corrections. When nothing meaningful turns up, leave the subject out of the report. A remaining defect with security impact is undisclosed, so the boundary above applies.
+
+### 9. Write the document
 
 Follow [references/report.md](references/report.md). Write **one Markdown file**, whether it holds one case or thirty: `.bot/test-retrospective/<scope>/report.md` where the repository ignores `.bot/`, otherwise its established ignored location or a directory outside the repository. Never split it by case, commit or length, and never overwrite an earlier report: add a suffix to `<scope>`.
 
@@ -128,7 +136,7 @@ Write a long report case by case, while the source and results of each case are 
 
 Write about the code and its assumptions, never about the person who wrote them.
 
-### 9. Review the written document
+### 10. Review the written document
 
 Read the file back from disk, in sections if it is long, as the reader who was not there. What you intended to write does not count. For every case ask:
 
@@ -138,6 +146,7 @@ Read the file back from disk, in sections if it is long, as the reader who was n
 - Is there a better test and the corrected code, and are the production lesson and the test lesson separate and specific to this case?
 - Would a table or diagram save me from simulating state, order or lifetime in my head? Does each existing one match the verified run?
 - Do two cases read alike, or does one case hide two lessons?
+- If the mistake could have been made elsewhere, did I look, and does the text separate what is still defective from what this change corrected?
 
 Then check the facts:
 
@@ -150,12 +159,12 @@ Then check the facts:
 
 Correct what falls short and read the corrected part again, as often as needed. Do not satisfy a question with an empty heading, a decorative diagram or an unrelated code block. If something cannot be satisfied, say so in the report and the reply, and do not call the report complete.
 
-### 10. Finish
+### 11. Finish
 
 - The caller's repository is in the state you found it. Compare `git status` and refs with what you recorded at the start.
 - Snapshots and temporary projects you created are removed, or kept and named if the user will replay them.
 
-Reply with the location of the report, the reconciled counts, the main lesson, and anything that is blocked or needs a decision. Do not repeat the report in the reply.
+Reply with the location of the report, the reconciled counts, the main lesson, any related defect that remains, and anything that is blocked or needs a decision. Do not repeat the report in the reply.
 
 ## Spend effort where it teaches
 
