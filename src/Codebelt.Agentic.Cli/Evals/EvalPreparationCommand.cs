@@ -64,6 +64,7 @@ internal static partial class EvalPreparationCommand
     private const string EvalRunnerToolRelativePath = "tools/eval-runners";
     private const string EvalRunnerCliDirectory = "cli";
     private const string EvalRunnerCliRelativePath = $"{EvalRunnerToolRelativePath}/{EvalRunnerCliDirectory}/eval-runner.dll";
+    private const string PrerequisitesKey = "prerequisites";
     internal static readonly string Resources = Path.Combine(AppContext.BaseDirectory, "Evals", "Resources");
 
     private const string EvalRunnerRuntimeConfig = """
@@ -429,7 +430,7 @@ internal static partial class EvalPreparationCommand
             try
             {
                 _ = ExecutionFreeze.ReadDeliverables(evalEntry);
-                if (evalEntry["prerequisites"] is JsonObject reqs) EvalReadiness.AssertDeclarations(reqs.ToJsonString(EvalPaths.CompactJson));
+                if (evalEntry[PrerequisitesKey] is JsonObject reqs) EvalReadiness.AssertDeclarations(reqs.ToJsonString(EvalPaths.CompactJson));
             }
             catch (Exception ex)
             {
@@ -535,7 +536,7 @@ internal static partial class EvalPreparationCommand
             Directory.CreateDirectory(evalDirectory);
 
             var wantsGit = evalEntry["workspace"] is JsonObject ws && ws["git"]?.GetValue<bool>() == true;
-            var requirements = evalEntry["prerequisites"] as JsonObject;
+            var requirements = evalEntry[PrerequisitesKey] as JsonObject;
             var dependencySkills = requirements?["skills"] as JsonArray;
             var candidateRoot = dependencySkills is { Count: > 0 } ? $"dependencies/{skill}" : $"skill/{skill}";
             JsonObject? stagedPrerequisites = null;
@@ -1659,7 +1660,7 @@ internal static partial class EvalPreparationCommand
         EvalReadiness.AssertStagedDependencies(withoutSkillDir, withoutRunJson);
 
         var withRun = JsonNode.Parse(withRunJson)!.AsObject();
-        var pinnedRepoPath = withRun["prerequisites"]?["repository"]?["path"]?.GetValue<string>();
+        var pinnedRepoPath = withRun[PrerequisitesKey]?["repository"]?["path"]?.GetValue<string>();
 
         foreach (var configuration in new[] { "with_skill", "without_skill" })
         {
@@ -1708,7 +1709,7 @@ internal static partial class EvalPreparationCommand
                 throw new InvalidOperationException($"{evalName}/{configuration} run.json must require the staged workspace boundary and isolated home.");
             }
 
-            var runPathContract = EvalPaths.WithoutProperty(runManifest, "prerequisites").ToJsonString(EvalPaths.CompactJson);
+            var runPathContract = EvalPaths.WithoutProperty(runManifest, PrerequisitesKey).ToJsonString(EvalPaths.CompactJson);
             foreach (var needle in new[] { "skills/", ".agents", ".claude", ".codex", ".gemini", ":\\", ":/" })
             {
                 if (configuration == "with_skill" && needle == "skills/") continue;
