@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Agentic.Evals;
@@ -198,17 +200,48 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
         SkipUnlessThisHostGrantsAndReportsTheExemption();
         using var temp = new TempDirectory();
         var hold = Directory.CreateDirectory(temp.File("hold")).FullName;
+        var pipeName = $"agentic-hold-{Guid.NewGuid():N}";
+        await using var gate = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
         using var shell = await StartOutsideThisTreeAsync(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
-            $"/d /s /c \"\"{Agentic}\" {command} > \"{temp.File("output.txt")}\" 2>&1\"", temp.Path, hold, holdAtEnd: true);
-        using (var cli = await HeldProcessAsync(hold, "agentic"))
+            $"/d /s /c \"\"{Agentic}\" {command} > \"{temp.File("output.txt")}\" 2>&1\"", temp.Path, hold, holdPipe: pipeName);
+        using (var cli = await WaitForHeldCliAsync(gate))
         {
+            Assert.False(cli.HasExited, "the startup hook holds the real CLI until the test releases it");
             Assert.True(BackgroundThrottling.IsOptedOut(cli), $"'agentic {command}' is exempt");
             Assert.False(BackgroundThrottling.IsOptedOut(shell), "the exemption is its own, not that of its parent");
-            await ReleaseAsync(hold, shell);
+            await ReleaseHeldCliAsync(gate, shell);
         }
 
         var expected = await SkillScript.RunAsync(Agentic, [command], temp.Path, null, TestContext.Current.CancellationToken);
         Assert.Equal(Lines(expected.Stdout + "\n" + expected.Stderr), Lines(await File.ReadAllTextAsync(temp.File("output.txt"), TestContext.Current.CancellationToken)));
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task StartupHook_ShouldExitPromptlyWhenTheTestClosesThePipeWithoutReleasing()
+    {
+        SkipUnlessThisHostGrantsAndReportsTheExemption();
+        using var temp = new TempDirectory();
+        var hold = Directory.CreateDirectory(temp.File("hold")).FullName;
+        var pipeName = $"agentic-hold-{Guid.NewGuid():N}";
+        Process cli;
+        Process shell;
+        await using (var gate = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous))
+        {
+            shell = await StartOutsideThisTreeAsync(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                $"/d /s /c \"\"{Agentic}\" --version > \"{temp.File("output.txt")}\" 2>&1\"", temp.Path, hold, holdPipe: pipeName);
+            cli = await WaitForHeldCliAsync(gate);
+            Assert.False(cli.HasExited, "the CLI is held while the pipe stays open");
+        }
+
+        using (shell)
+        using (cli)
+        {
+            using var bounded = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            bounded.CancelAfter(TimeSpan.FromSeconds(10));
+            await cli.WaitForExitAsync(bounded.Token);
+            await shell.WaitForExitAsync(bounded.Token);
+        }
     }
 
     /// <summary>
@@ -464,7 +497,7 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
     /// Management Instrumentation creates processes outside the job of the caller. A <paramref name="suspended"/> program has
     /// not run yet, so what a test sets then is what the program finds when it starts.
     /// </summary>
-    private static async Task<Process> StartOutsideThisTreeAsync(string executable, string arguments, string workingDirectory, string hold, string? firstOnPath = null, bool suspended = false, bool holdAtEnd = false)
+    private static async Task<Process> StartOutsideThisTreeAsync(string executable, string arguments, string workingDirectory, string hold, string? firstOnPath = null, bool suspended = false, string? holdPipe = null)
     {
         const string script = """
             $ErrorActionPreference = 'Stop'
@@ -484,8 +517,9 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
             ["START_DIRECTORY"] = workingDirectory,
             ["START_SUSPENDED"] = suspended ? "1" : string.Empty,
             // Not under its real name, which would hold the PowerShell process below.
-            ["START_HOOK"] = holdAtEnd ? Path.ChangeExtension(FakeProcess.Executable, ".dll") : string.Empty,
+            ["START_HOOK"] = holdPipe is not null ? Path.ChangeExtension(FakeProcess.Executable, ".dll") : string.Empty,
             ["FAKE_PROCESS_HOLD"] = hold,
+            ["FAKE_PROCESS_HOLD_PIPE"] = holdPipe ?? string.Empty,
         };
         if (firstOnPath is not null)
         {
@@ -497,6 +531,23 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
         var process = Process.GetProcessById(int.Parse(started.Stdout, CultureInfo.InvariantCulture));
         Assert.True(!suspended || Scheduling.IsSuspended(process), "the program waits to be resumed, so it has not read its scheduling yet");
         return process;
+    }
+
+    private static async Task<Process> WaitForHeldCliAsync(NamedPipeServerStream gate)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        await gate.WaitForConnectionAsync(timeout.Token);
+        var pidBytes = new byte[sizeof(int)];
+        await gate.ReadExactlyAsync(pidBytes, timeout.Token);
+        return Process.GetProcessById(BinaryPrimitives.ReadInt32LittleEndian(pidBytes));
+    }
+
+    private static async Task ReleaseHeldCliAsync(NamedPipeServerStream gate, Process program)
+    {
+        await gate.WriteAsync(new byte[] { 1 }, TestContext.Current.CancellationToken);
+        await gate.FlushAsync(TestContext.Current.CancellationToken);
+        await program.WaitForExitAsync(TestContext.Current.CancellationToken);
     }
 
     /// <summary>A directory with the fake process under the name of a program, to put first on the path.</summary>
