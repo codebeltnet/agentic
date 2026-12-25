@@ -158,6 +158,74 @@ public sealed class ExecutionFreezeTest(ITestOutputHelper output) : Test(output)
     }
 
     [Fact]
+    public void Freeze_ShouldStageOnlyDeclaredDeliverablesOfIgnoredDirectoriesAndShowTheArmThatLeftNone()
+    {
+        const string pattern = "acme/.bot/retrospective/*/*.md";
+        using var package = FreezePackage.Create(pattern);
+        package.WriteWorkspaceFile("with_skill", "acme/.bot/retrospective/pr-7/report.md");
+        package.WriteWorkspaceFile("with_skill", "acme/.bot/retrospective/pr-7/report.txt");
+        package.WriteWorkspaceFile("with_skill", "acme/.bot/retrospective/pr-7/notes/case.md");
+        package.WriteWorkspaceFile("with_skill", "acme/.bot/retrospective/.git/config.md");
+        package.WriteWorkspaceFile("with_skill", "acme/.bot/session.md");
+        package.WriteWorkspaceFile("with_skill", "acme/src/Code.cs");
+        package.WriteWorkspaceFile("without_skill", "retrospective.md");
+        package.WriteState(completedStatus: "completed");
+
+        package.Freeze();
+
+        ExecutionFreeze.Verify(package.Root, requireOrchestrationState: true);
+        using var withSkill = package.Stage("with_skill");
+        using var withoutSkill = package.Stage("without_skill");
+        Assert.Equal(["outputs/acme/.bot/retrospective/pr-7/report.md", "outputs/acme/src/Code.cs"], withSkill.StagedFiles);
+        Assert.Equal(["outputs/retrospective.md"], withoutSkill.StagedFiles);
+        Assert.Equal([(pattern, "outputs/acme/.bot/retrospective/pr-7/report.md")], withSkill.Deliverables);
+        Assert.Equal([(pattern, "")], withoutSkill.Deliverables);
+
+        package.WriteWorkspaceFile("with_skill", "acme/.bot/retrospective/pr-7/report.md", "changed");
+        var failure = Assert.Throws<InvalidOperationException>(() => ExecutionFreeze.Verify(package.Root, requireOrchestrationState: true));
+        Assert.Contains("frozen workspace file changed", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Freeze_ShouldNotFollowLinksOutOfTheWorkspace()
+    {
+        using var outside = new TempDirectory();
+        Directory.CreateDirectory(outside.File("pr-7"));
+        File.WriteAllText(outside.File("pr-7/report.md"), "not produced by the arm", EvalPaths.Utf8NoBom);
+        using var package = FreezePackage.Create(".bot/*/*.md");
+        package.WriteWorkspaceFile("with_skill", "docs/output.md");
+        var repo = Path.Combine(package.Root, "eval", "with_skill", "repo");
+        Directory.CreateDirectory(Path.Combine(repo, ".bot"));
+        await DirectoryLink.CreateAsync(Path.Combine(repo, "linked"), outside.Path);
+        await DirectoryLink.CreateAsync(Path.Combine(repo, ".bot", "linked"), outside.File("pr-7"));
+        package.WriteState(completedStatus: "completed");
+
+        package.Freeze();
+
+        ExecutionFreeze.Verify(package.Root, requireOrchestrationState: true);
+        using var stage = package.Stage("with_skill");
+        Assert.Equal(["outputs/docs/output.md"], stage.StagedFiles);
+        Assert.Equal([(".bot/*/*.md", "")], stage.Deliverables);
+    }
+
+    [Theory]
+    [InlineData("""["../report.md"]""")]
+    [InlineData("""["/tmp/report.md"]""")]
+    [InlineData("""["acme/.git/config"]""")]
+    [InlineData("""["acme\\report.md"]""")]
+    [InlineData("""["acme/**/report.md"]""")]
+    [InlineData("""[" "]""")]
+    [InlineData("""[7]""")]
+    [InlineData("""[]""")]
+    [InlineData("\"report.md\"")]
+    public void ReadDeliverables_ShouldRejectWhatIsNotANarrowRelativePath(string declaration)
+    {
+        var definition = new JsonObject { ["deliverables"] = JsonNode.Parse(declaration) };
+
+        Assert.Throws<InvalidOperationException>(() => ExecutionFreeze.ReadDeliverables(definition));
+    }
+
+    [Fact]
     public void InputIdentity_ShouldIgnoreGitIndexDifferences()
     {
         using var package = FreezePackage.Create();
@@ -200,6 +268,36 @@ public sealed class ExecutionFreezeTest(ITestOutputHelper output) : Test(output)
         };
     }
 
+    /// <summary>What the grader of one arm receives.</summary>
+    private sealed class GraderStage : IDisposable
+    {
+        private readonly TempDirectory work = new();
+        private readonly JsonObject evidence = [];
+
+        public GraderStage(string root, ManifestRunRecord record) => EvalGrader.StageGraderEvidence(root, record, work.Path, evidence);
+
+        /// <summary>The files on disk, which must be the files that the evidence lists.</summary>
+        public string[] StagedFiles
+        {
+            get
+            {
+                var listed = evidence["staged_files"]!.AsArray().Select(file => file!.GetValue<string>()).ToArray();
+                Assert.Equal(listed, Directory.EnumerateFiles(work.File("outputs"), "*", SearchOption.AllDirectories)
+                    .Select(file => Path.GetRelativePath(work.Path, file).Replace('\\', '/')).Order(StringComparer.Ordinal));
+                return listed;
+            }
+        }
+
+        public (string Path, string Files)[] Deliverables => [.. evidence["deliverables"]!.AsArray()
+            .Select(item => (item!["path"]!.GetValue<string>(), string.Join(' ', item["files"]!.AsArray().Select(file => file!.GetValue<string>()))))];
+
+        public void Dispose()
+        {
+            EvalPaths.ClearReadOnlyAttributes(work.Path);
+            work.Dispose();
+        }
+    }
+
     /// <summary>A prepared two-arm package with fake-runner execution results, in its own temp directory.</summary>
     private sealed class FreezePackage : IDisposable
     {
@@ -215,7 +313,7 @@ public sealed class ExecutionFreezeTest(ITestOutputHelper output) : Test(output)
 
         public string ExecutionResultPath(string configuration) => Path.Combine(Root, "eval", "results", $"{configuration}.execution-result.json");
 
-        public static FreezePackage Create()
+        public static FreezePackage Create(params string[] deliverables)
         {
             var package = new FreezePackage(Path.Combine(Path.GetTempPath(), "agentic-freeze-test-" + Guid.NewGuid().ToString("N")));
             Directory.CreateDirectory(package.Root);
@@ -232,7 +330,9 @@ public sealed class ExecutionFreezeTest(ITestOutputHelper output) : Test(output)
                 ["concurrency"] = 2,
             });
             Directory.CreateDirectory(Path.Combine(package.Root, "eval", "results"));
-            File.WriteAllText(Path.Combine(package.Root, "eval", "eval-metadata.json"), "{}", EvalPaths.Utf8NoBom);
+            var metadata = new JsonObject();
+            if (deliverables.Length > 0) metadata["deliverables"] = new JsonArray(deliverables.Select(path => (JsonNode?)path).ToArray());
+            EvalPaths.WriteJsonFile(Path.Combine(package.Root, "eval", "eval-metadata.json"), metadata);
             var runs = new JsonObject();
             foreach (var configuration in Configurations)
             {
@@ -273,6 +373,16 @@ public sealed class ExecutionFreezeTest(ITestOutputHelper output) : Test(output)
 
             return package;
         }
+
+        public void WriteWorkspaceFile(string configuration, string relative, string content = "content")
+        {
+            var path = Path.Combine(Root, "eval", configuration, "repo", relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, content, EvalPaths.Utf8NoBom);
+        }
+
+        public GraderStage Stage(string configuration) =>
+            new(Root, EvalManifestPaths.GetRunRecords(Root, EvalResultBridge.ReadManifest(Root)).Single(r => r.Configuration == configuration));
 
         public JsonObject Freeze()
         {

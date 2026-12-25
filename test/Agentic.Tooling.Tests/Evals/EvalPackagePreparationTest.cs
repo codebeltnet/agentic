@@ -361,6 +361,42 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
     }
 
     [Fact]
+    public async Task RunAsync_ShouldKeepDeclaredDeliverablesInTheGradingKeyAndRefuseUnsafeOnes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var temp = new TempDirectory();
+        using var packages = new TempDirectory();
+        var catalog = temp.File("catalog.json");
+        await File.WriteAllTextAsync(catalog, FullCatalog, ct);
+        var skill = Directory.CreateDirectory(temp.File("label")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(skill, "SKILL.md"), "---\nname: label\ndescription: Formats a label.\n---\nFormat a label.", ct);
+
+        async Task<(int ExitCode, string Stderr, string Iteration)> PrepareCaseAsync(string name, string deliverable)
+        {
+            var definitions = temp.File($"{name}.json");
+            await File.WriteAllTextAsync(definitions, $$"""{"evals":[{"id":1,"prompt":"Label this","expected_output":"Fixture","expectations":["Is a label"],"deliverables":["{{deliverable}}"]}]}""", ct);
+            var (exitCode, _, stderr) = await PrepareAsync(new EvalPreparationOptions
+            {
+                RepositoryRoot = temp.Path, SkillDirectory = skill, Definitions = definitions, Skill = "label", OutputRoot = packages.File(name), Runner = "codex", AuthorizedProfile = "codex/gpt-6-luna/high", HumanRequest = "use Codex", ModelCatalogPath = catalog, SkillCreatorPath = PlaceholderSkillCreator(temp),
+            }, ct);
+            return (exitCode, stderr, Path.Combine(packages.File(name), "iteration-1"));
+        }
+
+        var accepted = await PrepareCaseAsync("accepted", ".bot/label/*.md");
+        var refused = await PrepareCaseAsync("refused", "../label.md");
+
+        Assert.True(accepted.ExitCode == 0, accepted.Stderr);
+        var record = Assert.Single(EvalManifestPaths.GetRunRecords(accepted.Iteration, EvalResultBridge.ReadManifest(accepted.Iteration)), r => r.Configuration == "with_skill");
+        Assert.Equal([".bot/label/*.md"], ExecutionFreeze.ReadDeliverables(EvalPaths.ReadJsonNode(record.MetadataPath).AsObject()));
+        Assert.All(new[] { "with_skill", "without_skill" }, arm => Assert.All(
+            Directory.EnumerateFiles(Path.Combine(Path.GetDirectoryName(record.MetadataPath)!, arm), "*", SearchOption.AllDirectories),
+            file => Assert.DoesNotContain(".bot/label", File.ReadAllText(file), StringComparison.Ordinal)));
+        Assert.NotEqual(0, refused.ExitCode);
+        Assert.Contains("Eval 1 cannot be prepared", refused.Stderr, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(refused.Iteration));
+    }
+
+    [Fact]
     public async Task RunAsync_ShouldGiveOnlyTheWithSkillArmTheToolPackageUnderEvaluation()
     {
         var ct = TestContext.Current.CancellationToken;
