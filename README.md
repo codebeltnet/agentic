@@ -92,7 +92,7 @@ Select a skill to read its instructions, examples and approval rules.
 | [dotnet-remote-testing](skills/dotnet-remote-testing/SKILL.md) | Run tests in a remote Docker environment. |
 | [dotnet-benchmark](skills/dotnet-benchmark/SKILL.md) | Measure performance with BenchmarkDotNet. |
 | [dotnet-csrun](skills/dotnet-csrun/SKILL.md) | Verify C# examples and xUnit tests locally or in Docker. |
-| [dotnet-test-retrospective](skills/dotnet-test-retrospective/SKILL.md) | Explain why tests missed a corrected .NET defect, with before-and-after evidence. |
+| [dotnet-test-retrospective](skills/dotnet-test-retrospective/SKILL.md) | Learn why your tests missed a corrected .NET defect and how to find the next one, in one illustrated Markdown report with before-and-after evidence. |
 
 ### Documentation and releases
 
