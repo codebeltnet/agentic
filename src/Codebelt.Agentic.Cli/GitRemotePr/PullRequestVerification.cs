@@ -69,26 +69,46 @@ internal static class PullRequestVerification
     }
 
     /// <summary>
-    /// Names the paths in which the compared files differ from those that GitHub shows, or returns <see langword="null"/> when
-    /// they agree. A rename counts as its two paths, because GitHub and Git may detect renames differently for the same
-    /// comparison. Above <see cref="FilesApiCap"/> only the listed files can be compared.
+    /// Says how evidence of the published head differs from the comparison that GitHub shows, or returns <see langword="null"/>
+    /// when it is that comparison. The head is the same, so the base commit that GitHub recorded decides: with another base the
+    /// same paths can stand for other changes. The files are a cross-check. A rename counts as a removal and an addition,
+    /// because GitHub and Git may detect renames differently, and above <see cref="FilesApiCap"/> the listed files and the total count.
     /// </summary>
     public static string? DescribeMismatch(JsonObject evidence)
     {
+        var recorded = PullRequestRules.Text(evidence[PullRequestFields.ExistingPr]?[PullRequestFields.BaseSha]);
+        if (string.IsNullOrEmpty(recorded) || PullRequestRules.Text(evidence[PullRequestFields.ComparisonBaseSha]) != recorded)
+        {
+            return $"GitHub compares it with base commit {recorded ?? "(unknown)"}, which could not be read here.";
+        }
+
         var hosted = FromHostedEvidence(evidence);
-        var compared = Paths(FromLocalComparison(evidence));
-        var shown = Paths(hosted);
-        string[] missing = [.. shown.Except(compared, StringComparer.Ordinal).Order(StringComparer.Ordinal)];
-        string[] extra = hosted.IsCapped ? [] : [.. compared.Except(shown, StringComparer.Ordinal).Order(StringComparer.Ordinal)];
-        if (missing.Length == 0 && extra.Length == 0) return null;
-        return string.Join(' ', new[] { Name("Only on GitHub", missing), Name("Only in the evidence", extra) }.OfType<string>());
+        var compared = Changes(FromLocalComparison(evidence));
+        var shown = Changes(hosted);
+        var missing = shown.Keys.Where(path => !compared.ContainsKey(path));
+        var extra = hosted.IsCapped ? [] : compared.Keys.Where(path => !shown.ContainsKey(path));
+        var different = shown.Where(pair => compared.TryGetValue(pair.Key, out var change) && change != pair.Value).Select(pair => pair.Key);
+        // GitHub counts a rename once, so its total never exceeds the number of paths of the same comparison.
+        var count = compared.Count < hosted.TotalCount ? $"GitHub counts {hosted.TotalCount} changed files, and the evidence has {compared.Count} paths." : null;
+        string[] differences = [.. new[] { Name("Only on GitHub", missing), Name("Only in the evidence", extra), Name("Changed differently on GitHub", different), count }.OfType<string>()];
+        return differences.Length == 0 ? null : string.Join(' ', differences);
 
-        static HashSet<string> Paths(PublishedInventory inventory) =>
-            [.. inventory.Files.SelectMany(file => new[] { file.Path, file.Status == "renamed" ? file.PreviousPath : null }).OfType<string>()];
+        static Dictionary<string, string> Changes(PublishedInventory inventory)
+        {
+            var changes = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var file in inventory.Files)
+            {
+                changes[file.Path] = file.Status switch { "added" or "renamed" or "copied" => "added", "removed" => "removed", _ => "modified" };
+                if (file is { Status: "renamed", PreviousPath: { } previous }) changes.TryAdd(previous, "removed");
+            }
 
-        static string? Name(string label, string[] paths)
+            return changes;
+        }
+
+        static string? Name(string label, IEnumerable<string> found)
         {
             const int Named = 10;
+            string[] paths = [.. found.Order(StringComparer.Ordinal)];
             if (paths.Length == 0) return null;
             var rest = paths.Length > Named ? $" and {paths.Length - Named} more" : string.Empty;
             return $"{label}: {string.Join(", ", paths.Take(Named))}{rest}.";

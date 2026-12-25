@@ -191,9 +191,11 @@ public class GitRemotePrRulesTest : Test
         static JsonObject File(string path, string status, string? oldPath = null) => new() { ["path"] = path, ["status"] = status, ["old_path"] = oldPath };
         static string? Mismatch(int total, JsonObject[] compared, JsonObject[] shown) => PullRequestVerification.DescribeMismatch(new JsonObject
         {
-            ["files"] = new JsonArray([.. compared]),
+            ["comparison_base_sha"] = "base",
+            ["existing_pr"] = new JsonObject { ["base_sha"] = "base" },
+            ["files"] = new JsonArray([.. compared.Select(file => file.DeepClone())]),
             ["published_changed_file_count"] = total,
-            ["published_files"] = new JsonArray([.. shown]),
+            ["published_files"] = new JsonArray([.. shown.Select(file => file.DeepClone())]),
         });
 
         Assert.Null(Mismatch(1, [File("a.txt", "M")], [File("a.txt", "modified")]));
@@ -204,9 +206,15 @@ public class GitRemotePrRulesTest : Test
         Assert.Null(Mismatch(1, [File("new.txt", "A"), File("old.txt", "D")], [File("new.txt", "renamed", "old.txt")]));
         Assert.Equal("Only on GitHub: old.txt.", Mismatch(1, [File("new.txt", "A")], [File("new.txt", "renamed", "old.txt")]));
 
-        // Above the API cap GitHub leaves files out of its list, so only a listed file can prove a difference.
-        Assert.Null(Mismatch(3001, [File("listed.txt", "A"), File("unlisted.txt", "A")], [File("listed.txt", "added")]));
-        Assert.Equal("Only on GitHub: listed.txt.", Mismatch(3001, [File("unlisted.txt", "A")], [File("listed.txt", "added")]));
+        // The same path can still stand for another change.
+        Assert.Equal("Changed differently on GitHub: a.txt.", Mismatch(1, [File("a.txt", "M")], [File("a.txt", "added")]));
+
+        // Above the API cap GitHub leaves files out of its list, so a listed file or the total proves a difference.
+        JsonObject[] many = [.. Enumerable.Range(1, 3001).Select(i => File($"many/{i}.txt", "A"))];
+        JsonObject[] listed = [.. Enumerable.Range(1, 3000).Select(i => File($"many/{i}.txt", "added"))];
+        Assert.Null(Mismatch(3001, many, listed));
+        Assert.Equal("GitHub counts 3001 changed files, and the evidence has 3000 paths.", Mismatch(3001, many[..3000], listed));
+        Assert.StartsWith("Only on GitHub: listed.txt.", Mismatch(3001, [File("unlisted.txt", "A")], [File("listed.txt", "added")]), StringComparison.Ordinal);
 
         // A long list stays readable.
         Assert.EndsWith("f10.txt and 2 more.", Mismatch(1, [.. Enumerable.Range(1, 12).Select(i => File($"f{i:D2}.txt", "A")), File("a.txt", "M")], [File("a.txt", "modified")]));

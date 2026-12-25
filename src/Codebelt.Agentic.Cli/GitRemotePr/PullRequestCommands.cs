@@ -27,8 +27,8 @@ internal static class PullRequestApp
         The first plan form creates a pull request, and pushes the branch for it. The second applies to an open one: local commits
         stay local without --push, and its title, description and assignees stay as they are unless --edit names them, comma-separated: title (with --title), description (a targeted change, with
         --changes-file, a JSON array such as [{"old": "Tuesday", "new": "Thursday"}] whose old texts each occur once in it), full-description (replaces all of it, with --body-file) or assignee (adds the authenticated account).
-        prepare --published compares the head that GitHub has instead of local HEAD, which may then be behind it or differ from it. Such evidence never plans a push,
-        and it uses the base commit that GitHub recorded, so its files are the ones the pull request shows. full-description without a push needs exactly those files.
+        prepare --published compares the head that GitHub has instead of local HEAD, which may then be behind it or differ from it. Such evidence never plans a push.
+        While the head of an open pull request stays, prepare compares it with the base commit that GitHub recorded, as GitHub does. full-description without new commits needs exactly that comparison.
         --template chooses the template of a complete description when the repository has several without a default.
         Exit codes: 0 finished, 1 failed or usage error.
         """;
@@ -321,7 +321,7 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         bool assignmentWrite)
     {
         // What GitHub shows afterwards: local commits count only when this plan publishes them.
-        var totals = existing is null || pushes ? string.Empty : "published_";
+        var totals = existing is null || (pushes && PullRequestRules.CoversUnpublishedCommits(evidence)) ? string.Empty : "published_";
         var targetFiles = evidence[totals + PullRequestFields.ChangedFileCount] is JsonValue fileCount ? fileCount.GetValue<int>() : 0;
         return new JsonObject
         {
@@ -382,14 +382,10 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
             throw new InvalidOperationException("A full description of this evidence covers local commits that are not on GitHub yet. Add --push when the user authorized pushing them, or prepare again with --published to describe only what GitHub has.");
         }
 
-        // Only a plan that publishes local commits changes which files GitHub shows. Any other complete description is written about the files it shows now.
-        var publishes = push && PullRequestRules.Flag(evidence[PullRequestFields.PushRequired]);
-        if (existing is not null && !publishes && edits.Contains(PullRequestRules.EditFullDescription) && PullRequestVerification.DescribeMismatch(evidence) is { } mismatch)
+        // Only publishing local commits changes what GitHub shows; a push that sets up tracking does not. Any other complete description is written about what it shows now.
+        if (existing is not null && !PullRequestRules.CoversUnpublishedCommits(evidence) && edits.Contains(PullRequestRules.EditFullDescription) && PullRequestVerification.DescribeMismatch(evidence) is { } mismatch)
         {
-            var next = PullRequestRules.Flag(evidence[PullRequestFields.PublishedOnly])
-                ? "Report this instead of describing the pull request from files that it does not show; a targeted --edit description stays possible."
-                : "Compare with the base that GitHub recorded: prepare again with --published.";
-            throw new InvalidOperationException($"The files of this evidence are not the files that GitHub shows for the pull request, so a full description could misstate it. {mismatch} {next}");
+            throw new InvalidOperationException($"This evidence is not the comparison that GitHub shows for the pull request, so a full description could misstate it. {mismatch} Report this instead of describing the pull request from other changes; a targeted --edit description stays possible.");
         }
     }
 
@@ -524,9 +520,10 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
             string[] upstream = PullRequestRules.Flag(fresh[PullRequestFields.SetUpstreamRequired]) ? ["--set-upstream"] : [];
             await tools.GitAsync(["push", .. upstream, headRemote, $"HEAD:refs/heads/{remoteBranch}"]);
             state.Pushed = true;
+            state.PublishedCommits = PullRequestRules.CoversUnpublishedCommits(fresh);
             var remoteSha = await tools.GetRemoteShaAsync(headRemote, remoteBranch);
             if (remoteSha != headSha) throw new InvalidOperationException($"Remote head verification failed: expected {headSha}, got {remoteSha}.");
-            var (after, _) = await collector.CollectAsync(Text(expected[PullRequestFields.Repository]), Text(expected[PullRequestFields.Base]), null, writeArtifacts: false, published);
+            var (after, _) = await collector.CollectAsync(Text(expected[PullRequestFields.Repository]), Text(expected[PullRequestFields.Base]), null, writeArtifacts: false, published, afterPublishing: state.PublishedCommits);
             VerifyComparison(fresh, after, edits);
         }
 
@@ -576,7 +573,7 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
             Body: bodyFile is null ? null : body,
             Draft: existing is null ? draft : PullRequestRules.Flag(existing[PullRequestFields.Draft]),
             Assignee: existing is null || edits.Contains(PullRequestRules.EditAssignee) ? assignee : null);
-        var publishesChanges = existing is null || state.Pushed;
+        var publishesChanges = existing is null || state.PublishedCommits;
         var expectedHeadSha = publishesChanges ? headSha : Text(existing![PullRequestFields.HeadSha]) ?? Text(fresh[PullRequestFields.RemoteSha]);
         var (pr, verification) = await VerifyWrittenAsync(fresh, existing, publishesChanges, expectedHeadSha, number, written);
         return Describe(result, state.Url!, pr, verification);
@@ -797,6 +794,9 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         public bool WritesStarted { get; set; }
 
         public bool Pushed { get; set; }
+
+        /// <summary>Whether the push changed the head, and so what GitHub shows, instead of only setting up tracking.</summary>
+        public bool PublishedCommits { get; set; }
 
         public string? Url { get; set; }
     }

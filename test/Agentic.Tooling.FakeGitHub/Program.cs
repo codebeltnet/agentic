@@ -92,16 +92,10 @@ async Task<string> ApiAsync(string endpoint)
 
     if (endpoint.StartsWith("repos/acme/widget/pulls?", StringComparison.Ordinal))
     {
-        var open = Read();
+        var open = await ReadHostedAsync();
         if (open is null)
         {
             return "[[]]";
-        }
-
-        var remote = await GitAsync("ls-remote", "origin", $"refs/heads/{Branch}");
-        if (remote.Length > 0)
-        {
-            open["head"]!["sha"] = remote.Split('\t')[0];
         }
 
         return new JsonArray(new JsonArray(open)).ToJsonString();
@@ -112,21 +106,21 @@ async Task<string> ApiAsync(string endpoint)
         return await FilesAsync();
     }
 
-    var pr = Read()!;
+    var pr = (await ReadHostedAsync())!;
     if (!Regex.IsMatch(endpoint, @"^repos/acme/widget/pulls/\d+$", RegexOptions.None, TimeSpan.FromSeconds(2)))
     {
         throw new InvalidOperationException($"Unexpected API endpoint: {endpoint}");
     }
 
-    var published = await PublishedShaAsync();
-    pr["head"]!["sha"] = published;
+    var published = (string)pr["head"]!["sha"]!;
+    var recordedBase = (string)pr["base"]!["sha"]!;
     if (ReadText("hosted-commits") is { Length: > 0 } hostedCommits)
     {
         pr["commits"] = int.Parse(hostedCommits, CultureInfo.InvariantCulture);
     }
     else
     {
-        pr["commits"] = int.Parse(await GitAsync("rev-list", "--count", $"main..{published}"), CultureInfo.InvariantCulture);
+        pr["commits"] = int.Parse(await GitAsync("rev-list", "--count", $"{recordedBase}..{published}"), CultureInfo.InvariantCulture);
     }
 
     if (ReadText("hosted-file-count") is { Length: > 0 } hostedCountSpec)
@@ -139,7 +133,7 @@ async Task<string> ApiAsync(string endpoint)
     }
     else
     {
-        var names = await GitAsync("diff", "--name-only", $"main...{published}");
+        var names = await GitAsync("diff", "--name-only", $"{recordedBase}...{published}");
         pr["changed_files"] = names.Length == 0 ? 0 : names.Split('\n').Length;
     }
 
@@ -181,7 +175,23 @@ async Task<string> ApiAsync(string endpoint)
     return pr.ToJsonString();
 }
 
-async Task<string> PublishedShaAsync() => (await GitAsync("ls-remote", "origin", $"refs/heads/{Branch}")).Split('\t')[0];
+async Task<string> RemoteShaAsync(string branch) => (await GitAsync("ls-remote", "origin", $"refs/heads/{branch}")).Split('\t')[0];
+
+// GitHub compares a pull request with the base commit it recorded. Only a push to the head moves that to the tip of the base branch.
+async Task<JsonObject?> ReadHostedAsync()
+{
+    var pr = Read();
+    if (pr is null) return null;
+    var published = await RemoteShaAsync(Branch);
+    if (published.Length > 0 && published != (string?)pr["head"]!["sha"])
+    {
+        pr["head"]!["sha"] = published;
+        pr["base"]!["sha"] = await RemoteShaAsync((string)pr["base"]!["ref"]!);
+        Save(pr);
+    }
+
+    return pr;
+}
 
 async Task<string> FilesAsync()
 {
@@ -207,7 +217,8 @@ async Task<string> FilesAsync()
         }
         else
         {
-            var diffOutput = await GitAsync("diff", "--name-status", $"main...{await PublishedShaAsync()}");
+            var hosted = (await ReadHostedAsync())!;
+            var diffOutput = await GitAsync("diff", "--name-status", $"{(string)hosted["base"]!["sha"]!}...{(string)hosted["head"]!["sha"]!}");
             var count = 0;
             foreach (var line in diffOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries))
             {
@@ -256,7 +267,7 @@ async Task<string> CreateAsync(string[] arguments)
         ["title"] = After(arguments, "--title"),
         ["body"] = File.ReadAllText(After(arguments, "--body-file")),
         ["draft"] = arguments.Contains("--draft"),
-        ["base"] = new JsonObject { ["ref"] = After(arguments, "--base"), ["sha"] = await GitAsync("rev-parse", "main") },
+        ["base"] = new JsonObject { ["ref"] = After(arguments, "--base"), ["sha"] = await RemoteShaAsync(After(arguments, "--base")) },
         ["head"] = new JsonObject { ["ref"] = Branch, ["sha"] = await GitAsync("rev-parse", "HEAD"), ["repo"] = new JsonObject { ["full_name"] = "acme/widget" } },
         ["assignees"] = new JsonArray(),
     });

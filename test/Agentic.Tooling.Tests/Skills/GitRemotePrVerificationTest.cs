@@ -127,43 +127,89 @@ public class GitRemotePrVerificationTest : Test
         Assert.Equal(["edit-title"], f.Writes);
     }
 
-    [Fact]
-    public async Task FullDescription_ShouldBeDraftedFromTheComparisonThatGitHubShows()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FullDescription_ShouldBeDraftedFromTheComparisonThatGitHubShows(bool published)
     {
         using var f = await GitRemotePrFixture.CreateOpenAsync();
-        var first = await f.RemoteShaAsync();
-        await f.AddGuideAsync();
+        // The base branch takes the first two commits, which add a file and make the first of two edits to another.
+        f.Write("cache.cs", "first line\n");
+        await f.CommitAsync("Add the cache");
         await f.GitAsync("push", "-q", "origin", "HEAD");
-        // The base branch takes the first commit. GitHub keeps showing the pull request against the base it recorded.
-        await f.GitAsync("push", "-q", "origin", $"{first}:refs/heads/main");
+        var absorbed = await f.RemoteShaAsync();
+        f.Write("cache.cs", "first line\nsecond line\n");
+        await f.CommitAsync("Extend the cache");
+        await f.GitAsync("push", "-q", "origin", "HEAD");
+        await f.PrepareAsync("before");
+        await f.GitAsync("push", "-q", "origin", $"{absorbed}:refs/heads/main");
 
-        var tip = await f.PrepareAsync("base-tip");
-        Assert.Equal(["guide.md"], PullRequestRules.Files(tip.Evidence).Select(file => file.Text("path")));
-        var refused = await f.PlanAsync(tip, allowFailure: true, edit: "full-description");
-        Assert.True(refused.Code == 1 && refused.Stdout.Contains("a.txt") && refused.Stdout.Contains("prepare again with --published"), refused.Stdout);
-        await f.PlanAsync(tip, edit: "title", title: "A title needs no such evidence");
+        var prepared = await f.PrepareAsync("after", published: published);
 
-        var published = await f.PrepareAsync("recorded-base", published: true);
-        Assert.Equal(["a.txt", "guide.md"], PullRequestRules.Files(published.Evidence).Select(file => file.Text("path")));
-        Assert.Contains("a.txt", File.ReadAllText(published.File("final.patch")));
-        var result = await f.PlanAndExecuteAsync(published, edit: "full-description");
-
+        Assert.Equal(["M:a.txt", "A:cache.cs"], PullRequestRules.Files(prepared.Evidence).Select(file => $"{file.Text("status")}:{file.Text("path")}"));
+        Assert.Contains("+first line", File.ReadAllText(prepared.File("final.patch")), StringComparison.Ordinal);
+        var result = await f.PlanAndExecuteAsync(prepared, edit: "full-description");
         Assert.Equal("updated", result.Json.Text("result"));
         Assert.Equal(GitRemotePrFixture.Body, f.PullRequest.Text("body"));
         Assert.Equal(["edit-body"], f.Writes);
     }
 
     [Fact]
-    public async Task FullDescription_ShouldBeRefusedWhenThePublishedFilesCannotBeReproduced()
+    public async Task FullDescription_ShouldFollowTheBaseThatGitHubRecordsForAPush()
     {
         using var f = await GitRemotePrFixture.CreateOpenAsync();
-        f.Mark("hosted-files.json", """[{"filename":"hosted-only.txt","status":"modified","previous_filename":null}]""");
-        f.Mark("hosted-commits", "1");
-        var prepared = await f.PrepareAsync("unexplained", published: true);
+        await f.GitAsync("push", "-q", "origin", $"{await f.RemoteShaAsync()}:refs/heads/main");
+        await f.AddGuideAsync();
 
+        var prepared = await f.PrepareAsync("pushed");
+        Assert.Equal(["guide.md"], PullRequestRules.Files(prepared.Evidence).Select(file => file.Text("path")));
+        var result = await f.PlanAndExecuteAsync(prepared, edit: "full-description", push: true);
+
+        Assert.Equal("updated", result.Json.Text("result"));
+        Assert.Equal(1, result.Json["changed_file_count"]!.GetValue<int>());
+        Assert.Equal(["edit-body"], f.Writes);
+    }
+
+    [Fact]
+    public async Task FullDescription_ShouldBeHeldToThePublishedFilesWhenAPushOnlySetsTracking()
+    {
+        using var f = await GitRemotePrFixture.CreateOpenAsync();
+        await f.GitAsync("push", "-q", "origin", $"{await f.RemoteShaAsync()}:refs/heads/main");
+        await f.GitAsync("branch", "--unset-upstream");
+
+        var prepared = await f.PrepareAsync("tracking");
+        var result = await f.PlanAndExecuteAsync(prepared, edit: "full-description", push: true);
+        Assert.Equal("updated", result.Json.Text("result"));
+        Assert.Equal(["a.txt"], PullRequestRules.Files(prepared.Evidence).Select(file => file.Text("path")));
+
+        await f.GitAsync("branch", "--unset-upstream");
+        f.Mark("hosted-files.json", """[{"filename":"hosted-only.txt","status":"modified","previous_filename":null}]""");
+        var refused = await f.PlanAsync(await f.PrepareAsync("tracking-mismatch"), allowFailure: true, edit: "full-description", push: true);
+        Assert.True(refused.Code == 1 && refused.Stdout.Contains("hosted-only.txt"), refused.Stdout);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FullDescription_ShouldBeRefusedWhenTheHostedComparisonCannotBeReproduced(bool recordedBaseIsMissing)
+    {
+        using var f = await GitRemotePrFixture.CreateOpenAsync();
+        if (recordedBaseIsMissing)
+        {
+            f.Mark("bad-base-sha");
+            f.Mark("hosted-commits", "1");
+            f.Mark("hosted-files.json", """[{"filename":"a.txt","status":"modified","previous_filename":null}]""");
+        }
+        else
+        {
+            f.Mark("hosted-files.json", """[{"filename":"hosted-only.txt","status":"modified","previous_filename":null}]""");
+        }
+
+        var prepared = await f.PrepareAsync("unexplained");
         var refused = await f.PlanAsync(prepared, allowFailure: true, edit: "full-description");
 
-        Assert.True(refused.Code == 1 && refused.Stdout.Contains("hosted-only.txt") && refused.Stdout.Contains("a.txt") && !refused.Stdout.Contains("prepare again with --published"), refused.Stdout);
+        Assert.True(refused.Code == 1 && refused.Stdout.Contains(recordedBaseIsMissing ? new string('1', 40) : "hosted-only.txt") && refused.Stdout.Contains("targeted --edit description"), refused.Stdout);
+        await f.PlanAsync(prepared, edit: "title", title: "A title needs no such evidence");
         Assert.Empty(f.Writes);
     }
 

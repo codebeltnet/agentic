@@ -102,7 +102,8 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
     /// </param>
     /// <param name="publishedOnly">Compares the head that GitHub has instead of local <c>HEAD</c>, wherever that is, so unpushed commits stay out of the evidence.</param>
     /// <param name="operation">What the user authorized, <see cref="PullRequestRules.Create"/> or <see cref="PullRequestRules.Update"/>, or <see langword="null"/> for a recheck, which compares the snapshot.</param>
-    public async Task<(JsonObject Evidence, string Directory)> CollectAsync(string? repository, string? baseName, string? output, bool writeArtifacts, bool publishedOnly, string? operation = null)
+    /// <param name="afterPublishing">Keeps the comparison of the evidence that led to a push, so that a recheck compares like with like while GitHub still records the new base.</param>
+    public async Task<(JsonObject Evidence, string Directory)> CollectAsync(string? repository, string? baseName, string? output, bool writeArtifacts, bool publishedOnly, string? operation = null, bool afterPublishing = false)
     {
         var (root, localSha, branch) = await ReadLocalWorkspaceAsync();
         var directory = writeArtifacts ? await PrepareScratchDirectoryAsync(output, root) : string.Empty;
@@ -139,7 +140,7 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
             : await ReadHostedStateAsync(baseRepository, existing);
 
         step("reading the committed comparison");
-        var comparisonBase = publishedOnly ? await GetRecordedBaseAsync(existing!, baseSha) : baseSha;
+        var comparisonBase = existing is not null && headSha == remoteSha && !afterPublishing ? await GetRecordedBaseAsync(existing, baseRemote, baseSha) : baseSha;
         var (mergeBase, commits, files) = await ReadComparisonAsync(baseBranch, remoteBranch, comparisonBase, headSha, writeArtifacts, directory);
 
         var (template, templateCandidates) = await FindTemplateAsync(baseSha);
@@ -163,6 +164,7 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
             [PullRequestFields.PublishedOnly] = publishedOnly,
             [PullRequestFields.RemoteSha] = remoteSha,
             ["unpushed_commit_count"] = unpushed,
+            [PullRequestFields.ComparisonBaseSha] = comparisonBase,
             [PullRequestFields.MergeBase] = mergeBase,
             [PullRequestFields.PushRequired] = !publishedOnly && (remoteSha != headSha || setUpstream),
             [PullRequestFields.SetUpstreamRequired] = setUpstream,
@@ -232,14 +234,18 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
     }
 
     /// <summary>
-    /// The base commit that GitHub compares an open pull request with. It stays where it was when the base branch moves on, so
-    /// a base branch that has since taken some of the commits would otherwise hide them from evidence of the published state.
-    /// A commit that is no longer available falls back to the tip, and a full description then depends on matching files.
+    /// The base commit that GitHub compares an open pull request with. Only a push to the head moves it to the tip of the base
+    /// branch, so while the head stays, comparing with the tip would hide the commits that the base branch has taken since.
+    /// A commit that cannot be read falls back to the tip, and <see cref="PullRequestVerification.DescribeMismatch"/> reports that.
     /// </summary>
-    private async Task<string> GetRecordedBaseAsync(JsonObject existing, string tip)
+    private async Task<string> GetRecordedBaseAsync(JsonObject existing, string remote, string tip)
     {
         var recorded = Text(existing[PullRequestFields.BaseSha]);
-        return !string.IsNullOrEmpty(recorded) && (await tools.TryGitAsync("cat-file", "-e", $"{recorded}^{{commit}}")).Code == 0 ? recorded : tip;
+        if (string.IsNullOrEmpty(recorded) || recorded == tip) return tip;
+        // The base branch may have been rewritten since, and then fetching it did not bring this commit along.
+        return await ExistsAsync() || ((await tools.TryGitAsync("fetch", "--no-tags", "--no-auto-maintenance", "--quiet", remote, recorded)).Code == 0 && await ExistsAsync()) ? recorded : tip;
+
+        async Task<bool> ExistsAsync() => (await tools.TryGitAsync("cat-file", "-e", $"{recorded}^{{commit}}")).Code == 0;
     }
 
     /// <summary>

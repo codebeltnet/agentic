@@ -21,6 +21,7 @@ internal static class PullRequestFields
     public const string ChangedFiles = "changed_files";
     public const string CommitCount = "commit_count";
     public const string Commits = "commits";
+    public const string ComparisonBaseSha = "comparison_base_sha";
     public const string Description = "description";
     public const string Draft = "draft";
     public const string Edit = "edit";
