@@ -188,6 +188,29 @@ public class GitRemotePrVerificationTest : Test
         Assert.True(refused.Code == 1 && refused.Stdout.Contains("hosted-only.txt"), refused.Stdout);
     }
 
+    [Fact]
+    public async Task ShallowClone_ShouldStillPlanAnEditThatNeedsNoHostedComparison()
+    {
+        using var f = await GitRemotePrFixture.CreateOpenAsync();
+        var parent = await f.RemoteShaAsync();
+        await f.AddGuideAsync();
+        await f.GitAsync("push", "-q", "origin", "HEAD");
+        await f.PrepareAsync("before");
+        await f.GitAsync("push", "-q", "origin", $"{parent}:refs/heads/main");
+        f.Mark("hosted-commits", "2");
+        f.Mark("hosted-files.json", """[{"filename":"a.txt","status":"modified","previous_filename":null},{"filename":"guide.md","status":"added","previous_filename":null}]""");
+        // The history ends at the parent, so the recorded base is present but shares no visible ancestor with the head.
+        await File.WriteAllTextAsync(Path.Combine(f.Repository, ".git", "shallow"), parent + "\n", TestContext.Current.CancellationToken);
+
+        var prepared = await f.PrepareAsync("shallow");
+        var refused = await f.PlanAsync(prepared, allowFailure: true, edit: "full-description");
+        Assert.True(refused.Code == 1 && refused.Stdout.Contains("git fetch --unshallow"), refused.Stdout);
+        await f.PlanAndExecuteAsync(prepared, edit: "title", title: "Retitled from a shallow clone");
+
+        Assert.Equal("Retitled from a shallow clone", f.PullRequest.Text("title"));
+        Assert.Equal(["edit-title"], f.Writes);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

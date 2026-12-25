@@ -140,7 +140,7 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
             : await ReadHostedStateAsync(baseRepository, existing);
 
         step("reading the committed comparison");
-        var comparisonBase = existing is not null && headSha == remoteSha && !afterPublishing ? await GetRecordedBaseAsync(existing, baseRemote, baseSha) : baseSha;
+        var comparisonBase = existing is not null && headSha == remoteSha && !afterPublishing ? await GetRecordedBaseAsync(existing, baseRemote, baseSha, headSha) : baseSha;
         var (mergeBase, commits, files) = await ReadComparisonAsync(baseBranch, remoteBranch, comparisonBase, headSha, writeArtifacts, directory);
 
         var (template, templateCandidates) = await FindTemplateAsync(baseSha);
@@ -236,16 +236,16 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
     /// <summary>
     /// The base commit that GitHub compares an open pull request with. Only a push to the head moves it to the tip of the base
     /// branch, so while the head stays, comparing with the tip would hide the commits that the base branch has taken since.
-    /// A commit that cannot be read falls back to the tip, and <see cref="PullRequestVerification.DescribeMismatch"/> reports that.
+    /// A commit that is missing, or that a shallow clone cannot connect with the head, falls back to the tip, and <see cref="PullRequestVerification.DescribeMismatch"/> reports that.
     /// </summary>
-    private async Task<string> GetRecordedBaseAsync(JsonObject existing, string remote, string tip)
+    private async Task<string> GetRecordedBaseAsync(JsonObject existing, string remote, string tip, string headSha)
     {
         var recorded = Text(existing[PullRequestFields.BaseSha]);
         if (string.IsNullOrEmpty(recorded) || recorded == tip) return tip;
         // The base branch may have been rewritten since, and then fetching it did not bring this commit along.
-        return await ExistsAsync() || ((await tools.TryGitAsync("fetch", "--no-tags", "--no-auto-maintenance", "--quiet", remote, recorded)).Code == 0 && await ExistsAsync()) ? recorded : tip;
+        return await IsComparableAsync() || ((await tools.TryGitAsync("fetch", "--no-tags", "--no-auto-maintenance", "--quiet", remote, recorded)).Code == 0 && await IsComparableAsync()) ? recorded : tip;
 
-        async Task<bool> ExistsAsync() => (await tools.TryGitAsync("cat-file", "-e", $"{recorded}^{{commit}}")).Code == 0;
+        async Task<bool> IsComparableAsync() => (await tools.TryGitAsync("merge-base", recorded, headSha)).Code == 0;
     }
 
     /// <summary>

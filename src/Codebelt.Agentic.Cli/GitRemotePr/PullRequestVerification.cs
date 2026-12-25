@@ -79,7 +79,7 @@ internal static class PullRequestVerification
         var recorded = PullRequestRules.Text(evidence[PullRequestFields.ExistingPr]?[PullRequestFields.BaseSha]);
         if (string.IsNullOrEmpty(recorded) || PullRequestRules.Text(evidence[PullRequestFields.ComparisonBaseSha]) != recorded)
         {
-            return $"GitHub compares it with base commit {recorded ?? "(unknown)"}, which could not be read here.";
+            return $"GitHub compares it with base commit {recorded ?? "(unknown)"}, which cannot be compared with the head here. In a shallow clone, git fetch --unshallow brings the missing history.";
         }
 
         var hosted = FromHostedEvidence(evidence);
