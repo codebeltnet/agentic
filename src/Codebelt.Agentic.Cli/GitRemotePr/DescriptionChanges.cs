@@ -24,9 +24,6 @@ internal sealed class DescriptionChanges
         Compare();
     }
 
-    /// <summary>Whether any text of the current description remains where it was.</summary>
-    public bool KeepsText => entries.Any(entry => entry.Kind == ' ' && !string.IsNullOrWhiteSpace(before[entry.Before]));
-
     public static DescriptionChanges Between(string current, string proposed) => new(current, proposed);
 
     /// <summary>The changes as Markdown. Indentation keeps the lines literal in the preview.</summary>

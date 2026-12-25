@@ -79,17 +79,51 @@ public class GitRemotePrDescriptionTest : Test
     }
 
     [Theory]
-    [InlineData("See [the parser](diffhunk://#diff-1a2b) first.\n\n## Rollout\n\nDeploy on Thursday.")]
-    [InlineData("See [the parser](diffhunk://#diff-1a2b) first.")]
-    [InlineData("## Rollout\n\nDeploy on Tuesday.\n\nSee [the parser](diffhunk://#diff-1a2b) first.")]
-    public void TargetedEdit_ShouldAcceptChangesAroundLegacyContent(string body) => PullRequestRules.AssertBody(Evidence(Legacy), [PullRequestRules.EditDescription], body);
+    [InlineData("Tuesday", "Thursday", "See [the parser](diffhunk://#diff-1a2b) first.\n\n## Rollout\n\nDeploy on Thursday.")]
+    [InlineData("\n\n## Rollout\n\nDeploy on Tuesday.", "", "See [the parser](diffhunk://#diff-1a2b) first.")]
+    [InlineData("\r\n\r\n## Rollout", "\r\n\r\nNew paragraph.\r\n\r\n## Rollout", "See [the parser](diffhunk://#diff-1a2b) first.\n\nNew paragraph.\n\n## Rollout\n\nDeploy on Tuesday.")]
+    public void TargetedEdit_ShouldChangeOnlyTheQuotedTextAroundLegacyContent(string old, string replacement, string expected)
+    {
+        var (body, replacesAll) = Apply(Legacy, (old, replacement));
+
+        Assert.Equal((expected, false), (body, replacesAll));
+        PullRequestRules.AssertBody(Evidence(Legacy), [PullRequestRules.EditDescription], body);
+    }
 
     [Fact]
-    public void TargetedEdit_ShouldRemoveTheLastParagraphButNotClearADescription()
+    public void TargetedEdit_ShouldKeepTheLineEndingsOfTheDescription()
     {
-        PullRequestRules.AssertBody(Evidence("Known issue: the cache is cold."), [PullRequestRules.EditDescription], string.Empty);
+        Assert.Equal("one\r\n\r\n2\r\nand more\r\n\r\nthree", Apply("one\r\n\r\ntwo\r\n\r\nthree", ("one\n\ntwo", "one\n\n2\nand more")).Body);
+        Assert.Equal("1\n\ntwo\n\n3", Apply("one\n\ntwo\n\nthree", ("three", "3"), ("one", "1")).Body);
+    }
 
-        Assert.Contains("clear all 3 paragraphs", Assert.Throws<InvalidOperationException>(() => PullRequestRules.AssertBody(Evidence(Legacy), [PullRequestRules.EditDescription], " \n")).Message);
+    [Theory]
+    [InlineData("Known issue: teh cache is cold.", "teh", "the", "Known issue: the cache is cold.", false)]
+    [InlineData("Known issue: the cache is cold.", "Known issue: the cache is cold.", "The cache is warm.", "The cache is warm.", true)]
+    [InlineData("Known issue: the cache is cold.", "Known issue: the cache is cold.", "", "", true)]
+    [InlineData("", "", "A first description.", "A first description.", false)]
+    public void TargetedEdit_ShouldAcceptAnyChangeOfAtMostOneParagraph(string current, string old, string replacement, string expected, bool replacesAll) =>
+        Assert.Equal((expected, replacesAll), Apply(current, (old, replacement)));
+
+    [Fact]
+    public void TargetedEdit_ShouldNotReplaceOrClearSeveralParagraphs()
+    {
+        string Rejected(params (string, string)[] changes) => Assert.Throws<InvalidOperationException>(() => Apply(Legacy, changes)).Message;
+
+        Assert.Contains("all 3 paragraphs", Rejected((Legacy, "An entirely different text.")));
+        Assert.Contains("all 3 paragraphs", Rejected((Legacy, string.Empty)));
+        Assert.Contains("all 3 paragraphs", Rejected(("See [the parser](diffhunk://#diff-1a2b) first.", "One."), ("## Rollout", "Two."), ("Deploy on Tuesday.", "Three.")));
+        Assert.Contains("does not contain", Rejected(("Deploy on Friday.", "Deploy on Thursday.")));
+        Assert.Contains("more than once", Rejected(("e", "E")));
+        Assert.Contains("overlap", Rejected(("Deploy on", "Ship on"), ("on Tuesday", "on Thursday")));
+        Assert.Contains("no old text", Rejected((string.Empty, "Appended.")));
+        Assert.Contains("JSON array", Rejected());
+        Assert.Contains("JSON array", Assert.Throws<InvalidOperationException>(() => PullRequestRules.ApplyChanges(Legacy, JsonNode.Parse("""[{"old":"Tuesday"}]"""))).Message);
+    }
+
+    [Fact]
+    public void CompleteDescription_ShouldNotBeEmpty()
+    {
         Assert.Contains("nonempty", Assert.Throws<InvalidOperationException>(() => PullRequestRules.AssertBody(Evidence("One paragraph."), [PullRequestRules.EditFullDescription], string.Empty)).Message);
         Assert.Contains("nonempty", Assert.Throws<InvalidOperationException>(() => PullRequestRules.AssertBody(Evidence(null), [], string.Empty)).Message);
     }
@@ -113,6 +147,9 @@ public class GitRemotePrDescriptionTest : Test
         if (error.Length == 0) Assert.Equal(expected, PullRequestRules.GetTemplate(evidence, chosen, isGenerated));
         else Assert.Contains(error, Assert.Throws<InvalidOperationException>(() => PullRequestRules.GetTemplate(evidence, chosen, isGenerated)).Message);
     }
+
+    private static (string Body, bool ReplacesAll) Apply(string current, params (string Old, string New)[] changes) =>
+        PullRequestRules.ApplyChanges(current, new JsonArray([.. changes.Select(change => (JsonNode)new JsonObject { ["old"] = change.Old, ["new"] = change.New })]));
 
     private static JsonObject Evidence(string? body) => new()
     {

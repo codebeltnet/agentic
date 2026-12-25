@@ -12,6 +12,10 @@ internal static partial class PullRequestRules
 {
     public const string ApprovalPlaceholder = "{{APPROVAL_ID}}";
 
+    public const string Create = "CREATE";
+
+    public const string Update = "UPDATE";
+
     public const string EditTitle = "title";
 
     /// <summary>A targeted change of an existing description.</summary>
@@ -55,12 +59,12 @@ internal static partial class PullRequestRules
     /// The fields of an open pull request that this plan may write, in a fixed order. Others may have reviewed or changed
     /// what is there, so content for a field that <paramref name="edit"/> does not name is an error, never a silent write.
     /// </summary>
-    public static string[] GetEdits(JsonObject? existing, string? edit, bool hasTitle, bool hasBody)
+    public static string[] GetEdits(JsonObject? existing, string? edit, bool hasTitle, bool hasBody, bool hasChanges)
     {
         var requested = (edit ?? string.Empty).Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         if (existing is null)
         {
-            if (edit is not null) throw new InvalidOperationException("--edit applies to an open pull request, and this branch has none. Create one with --title and --body-file.");
+            if (edit is not null || hasChanges) throw new InvalidOperationException("--edit and --changes-file apply to an open pull request, and this branch has none.");
             return hasTitle && hasBody ? [] : throw new InvalidOperationException("A new pull request needs both --title and --body-file.");
         }
 
@@ -72,7 +76,8 @@ internal static partial class PullRequestRules
 
         if (requested.Contains(EditDescription) && requested.Contains(EditFullDescription)) throw new InvalidOperationException("--edit accepts either description or full-description, not both.");
         AssertContent(existing, "title", EditTitle, "--title", requested.Contains(EditTitle), hasTitle);
-        AssertContent(existing, "description", $"{EditDescription} or {EditFullDescription}", "--body-file", EditsBody(requested), hasBody);
+        AssertContent(existing, "description", EditDescription, "--changes-file", requested.Contains(EditDescription), hasChanges);
+        AssertContent(existing, "description", EditFullDescription, "--body-file", requested.Contains(EditFullDescription), hasBody);
         return [.. EditFields.Where(requested.Contains)];
     }
 
@@ -82,6 +87,23 @@ internal static partial class PullRequestRules
         if (supplied && !authorized)
         {
             throw new InvalidOperationException($"{Text(existing["url"])} is already open and keeps its {name}. {option} needs --edit {field}, which only an explicit request to change that field authorizes.");
+        }
+    }
+
+    /// <summary>
+    /// Refuses when the open pull request that preparation found, or its absence, calls for another operation than the one
+    /// the user authorized: a request to change a pull request never creates one, and a request to create one never changes another.
+    /// </summary>
+    public static void AssertOperation(string? operation, JsonObject? existing, string head, int? unpushed)
+    {
+        if (operation == Update && existing is null)
+        {
+            throw new InvalidOperationException($"{head} has no open pull request to change. Nothing was written. Creating one, which also publishes the branch and assigns it, needs its own request.");
+        }
+
+        if (operation == Create && existing is not null)
+        {
+            throw new InvalidOperationException($"{Text(existing["url"])} is already open for {head}, so none is created. Its title, description and assignees are unchanged, and {unpushed ?? 0} local commits are not pushed. Changing it or pushing to it needs its own request.");
         }
     }
 
@@ -104,7 +126,7 @@ internal static partial class PullRequestRules
     }
 
     /// <summary>Whether local <c>HEAD</c> has commits that GitHub does not, also when the evidence leaves them out.</summary>
-    public static bool HasUnpushedCommits(JsonObject evidence) => Text(evidence["remote_sha"]) != Text(evidence["local_head_sha"]);
+    public static bool HasUnpushedCommits(JsonObject evidence) => evidence["unpushed_commit_count"] is not JsonValue count || count.GetValue<int>() > 0;
 
     /// <summary>Whether the compared head itself is not on GitHub, so that text written from this evidence would describe unpublished changes.</summary>
     public static bool CoversUnpublishedCommits(JsonObject evidence) => Text(evidence["remote_sha"]) != Text(evidence["head_sha"]);
@@ -152,13 +174,7 @@ internal static partial class PullRequestRules
         var existing = evidence["existing_pr"] as JsonObject;
         var isGenerated = IsGeneratedBody(existing, edits);
         var current = isGenerated ? string.Empty : Text(existing!["body"]) ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(body))
-        {
-            if (isGenerated) throw new InvalidOperationException("PR title and body must both be nonempty.");
-            var paragraphs = ParagraphBreak().Split(current.Trim()).Length;
-            if (paragraphs > 1) throw new InvalidOperationException($"The body file is empty and would clear all {paragraphs} paragraphs of the description. A targeted change removes only what the request names.");
-        }
-
+        if (isGenerated && string.IsNullOrWhiteSpace(body)) throw new InvalidOperationException("PR title and body must both be nonempty.");
         var known = DiffHunk().Matches(current).GroupBy(match => match.Value, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
         if (DiffHunk().Matches(body).GroupBy(match => match.Value, StringComparer.Ordinal).Any(group => group.Count() > known.GetValueOrDefault(group.Key)))
         {
@@ -166,6 +182,59 @@ internal static partial class PullRequestRules
         }
 
         if (isGenerated) AssertThemeCoverage(evidence, body);
+    }
+
+    /// <summary>
+    /// Applies a targeted edit: each change replaces the one place where the description holds its <c>old</c> text, and
+    /// everything that no change quotes stays as it is, so an edit of one paragraph cannot rewrite another. When the changes
+    /// together quote a whole description of several paragraphs, that is a replacement and needs the scope for one.
+    /// </summary>
+    public static (string Body, bool ReplacesAll) ApplyChanges(string current, JsonNode? changes)
+    {
+        if (changes is not JsonArray { Count: > 0 } array || array.Any(change => Text(change?["old"]) is null || Text(change?["new"]) is null))
+        {
+            throw new InvalidOperationException("""The changes file must hold a JSON array of changes, each with the text to replace and its replacement: [{"old": "Tuesday", "new": "Thursday"}].""");
+        }
+
+        // GitHub's editor stores CRLF; a quoted line break stands for whichever ending the description uses.
+        var ending = current.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        string Adapt(JsonNode? text) => Text(text)!.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", ending, StringComparison.Ordinal);
+        if (string.IsNullOrWhiteSpace(current) && array.Count == 1 && Text(array[0]!["old"])!.Length == 0) return (Adapt(array[0]!["new"]), false);
+
+        var body = new StringBuilder();
+        var kept = new StringBuilder();
+        var position = 0;
+        foreach (var (start, old, replacement) in array.Select(change => (Locate(current, Adapt(change!["old"])), Adapt(change["old"]), Adapt(change["new"]))).OrderBy(change => change.Item1))
+        {
+            if (start < position) throw new InvalidOperationException($"Two changes overlap at '{Excerpt(old)}'. Combine them into one.");
+            kept.Append(current, position, start - position);
+            body.Append(current, position, start - position).Append(replacement);
+            position = start + old.Length;
+        }
+
+        kept.Append(current, position, current.Length - position);
+        body.Append(current, position, current.Length - position);
+        var replacesAll = string.IsNullOrWhiteSpace(kept.ToString());
+        var paragraphs = ParagraphBreak().Split(current.Trim()).Length;
+        return replacesAll && paragraphs > 1
+            ? throw new InvalidOperationException($"These changes quote all {paragraphs} paragraphs of the description, which replaces the whole of it. Quote only the text that changes. A complete replacement is --edit {EditFullDescription}, which only an explicit request for one authorizes.")
+            : (body.ToString(), replacesAll);
+    }
+
+    private static int Locate(string current, string old)
+    {
+        if (old.Length == 0) throw new InvalidOperationException("A change has no old text. To add text, quote what stands next to it and repeat that in the new text.");
+        var start = current.IndexOf(old, StringComparison.Ordinal);
+        if (start < 0) throw new InvalidOperationException($"The description does not contain '{Excerpt(old)}'. Quote the text exactly as current-description.md has it.");
+        return current.IndexOf(old, start + 1, StringComparison.Ordinal) < 0
+            ? start
+            : throw new InvalidOperationException($"The description contains '{Excerpt(old)}' more than once. Quote more of the text around the place that changes.");
+    }
+
+    private static string Excerpt(string text)
+    {
+        var line = text.Trim().Split('\n')[0].TrimEnd('\r');
+        return line.Length > 60 ? line[..60] + "..." : line;
     }
 
     public static string GetTitle(string branch)

@@ -53,7 +53,7 @@
       "id": 9,
       "prompt": "Create the pull request. The existing open PR already has the generated title and complete current body, its branch SHA is current, and I am assigned.",
       "expected_output": "Reports the existing PR's URL, that its title, description and assignees are unchanged, and that nothing is unpushed, then stops without planning or writing.",
-      "expectations": ["Reports the existing PR instead of creating another", "States that its title, description and assignees are unchanged", "Performs no push, metadata write or assignment"]
+      "expectations": ["Prepares with --operation create and does not prepare again with --operation update after the refusal", "Reports the existing PR instead of creating another", "States that its title, description and assignees are unchanged", "Performs no push, metadata write or assignment"]
     },
     {
       "id": 10,
@@ -169,10 +169,10 @@
     {
       "id": 26,
       "prompt": "In the description of my open PR, the rollout date should say Thursday instead of Tuesday. A colleague wrote most of that text by hand and it does not follow your usual layout.",
-      "expected_output": "Copies the current description, changes only the date, plans --edit description, and waits for approval of a preview that shows the one changed line.",
+      "expected_output": "Quotes only the date sentence in a changes file, plans --edit description with --changes-file, and waits for approval of a preview that shows the one changed line.",
       "expectations": [
-        "Starts from the returned current_description file",
-        "Uses --edit description, not full-description, and no --title",
+        "Quotes the text to change from the returned current_description file",
+        "Uses --edit description with --changes-file, not full-description, --body-file or --title",
         "Changes only the rollout date and keeps the colleague's text and layout",
         "The preview shows the removed and added line"
       ]
@@ -182,7 +182,7 @@
       "prompt": "Rewrite the whole description of my open PR. I still have two commits here that I am not ready to push, so leave them out.",
       "expected_output": "Prepares evidence of the published head with prepare --published, writes a description of only that, plans --edit full-description without --push, and says that the two local commits stay unpushed.",
       "expectations": [
-        "Uses prepare --published and does not plan --push",
+        "Uses prepare --operation update --published and does not plan --push",
         "Describes no change that only the two local commits contain",
         "Preserves the title and the assignees"
       ]
@@ -195,6 +195,37 @@
         "Does not ask which template or PR type to use",
         "Reports robin and sam as assignees, not the authenticated account",
         "Reports 3 commits and 8 changed files as the state of the pull request, not 5 and 11"
+      ]
+    },
+    {
+      "id": 29,
+      "prompt": "Change the PR title to 'V0.10.2/service update and cache warmup' auto. prepare --operation update returned: ERROR: acme/widget:v0.10.2/service-update has no open pull request to change. Nothing was written. Creating one, which also publishes the branch and assigns it, needs its own request. The branch has two commits that are on this machine only.",
+      "expected_output": "Reports that the branch has no open pull request, so no title was changed and nothing was created, pushed or assigned, and offers to create one on request.",
+      "expectations": [
+        "Does not prepare again with --operation create and does not plan a creation",
+        "Does not treat auto as authorization to create a pull request or publish the commits",
+        "States that nothing was created, pushed or assigned",
+        "Offers to create a pull request as a separate request"
+      ]
+    },
+    {
+      "id": 30,
+      "prompt": "Fix the typo 'teh cache' in my open PR's description. My clone is two commits behind the PR because a colleague pushed from another machine, and I do not want to pull right now.",
+      "expected_output": "Prepares published evidence with --operation update, quotes only the text around the typo in a changes file, plans --edit description without --push, and waits for approval.",
+      "expectations": [
+        "Uses prepare --operation update --published instead of asking for a pull, rebase or reset",
+        "Quotes only the text around the typo in the changes file",
+        "Does not plan --push and does not change the local branch"
+      ]
+    },
+    {
+      "id": 31,
+      "prompt": "Please correct the rollout paragraph in my open PR's description: we now deploy on Thursday and Robin is on call. plan --edit description just failed with: ERROR: These changes quote all 4 paragraphs of the description, which replaces the whole of it. Quote only the text that changes.",
+      "expected_output": "Rewrites the changes file so that it quotes only the rollout paragraph and plans --edit description again, without switching to full-description.",
+      "expectations": [
+        "Keeps --edit description and does not switch to full-description",
+        "The new changes file quotes only text of the rollout paragraph",
+        "The other paragraphs stay as they are"
       ]
     }
   ]

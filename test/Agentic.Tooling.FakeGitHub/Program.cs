@@ -158,9 +158,15 @@ async Task<string> FilesAsync()
             var status = parts[0][0] switch { 'A' => "added", 'D' => "removed", 'R' => "renamed", _ => "modified" };
             files.Add(new JsonObject { ["filename"] = parts[^1], ["status"] = status, ["previous_filename"] = status == "renamed" ? parts[1] : null });
         }
+
+        // The same number of files, but one of them is not what Git says.
+        if (Has("bad-path")) files[^1]!["filename"] = "other.txt";
+        if (Has("bad-status")) files.First(file => (string?)file!["status"] == "added")!["status"] = "modified";
+        if (Has("bad-rename")) files.First(file => (string?)file!["status"] == "renamed")!["previous_filename"] = "other.txt";
     }
 
-    return new JsonArray(files).ToJsonString();
+    // One file per page, so that a caller that stops after the first page sees too few.
+    return new JsonArray([.. files.Select(file => (JsonNode)new JsonArray(file!.DeepClone()))]).ToJsonString();
 }
 
 async Task<string> CreateAsync(string[] arguments)

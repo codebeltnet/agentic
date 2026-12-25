@@ -10,28 +10,33 @@ namespace Codebelt.Agentic.Cli.GitRemotePr;
 
 internal static class PullRequestApp
 {
+    /// <summary>The complete description that a targeted edit results in, which the plan binds and <c>execute</c> writes.</summary>
+    public const string EditedDescription = "edited-description.md";
+
     private const string Usage = """
-        git-remote-pr prepare [--output-directory <path>] [--repository <owner/repo>] [--base <branch>] [--published]
+        git-remote-pr prepare --operation <create|update> [--output-directory <path>] [--repository <owner/repo>] [--base <branch>] [--published]
         git-remote-pr themes  --evidence-file <path>
         git-remote-pr plan    --evidence-file <path> --body-file <path> --title <title> [--draft] [--template <path>]
-        git-remote-pr plan    --evidence-file <path> [--push] [--edit <fields>] [--title <title>] [--body-file <path>] [--template <path>]
+        git-remote-pr plan    --evidence-file <path> [--push] [--edit <fields>] [--title <title>] [--changes-file <path>] [--body-file <path>] [--template <path>]
         git-remote-pr execute --plan-file <path> --approval-id <APR-...>
         Common: [--timeout-seconds <n>] [--progress-file <path>] [--heartbeat-seconds <n>] [--quiet] [--no-heartbeat]
         PowerShell-style names such as -OutputDirectory are accepted too.
         prepare and plan only read from GitHub. execute pushes and writes the pull request, and needs the approval ID that plan printed.
+        --operation says what the user asked for: a new pull request, or a change of the open one. prepare fails when the branch calls for
+        the other one, so an edit never creates a pull request and a creation never changes one.
         The first plan form creates a pull request, and pushes the branch for it. The second applies to an open one: local commits
         stay local without --push, and its title, description and assignees stay as they are unless --edit names them, comma-separated: title (with --title), description (a targeted change, with
-        --body-file), full-description (replaces all of it, with --body-file) or assignee (adds the authenticated account).
-        prepare --published compares the head that GitHub has instead of local HEAD, so a full-description can leave unpushed commits out.
+        --changes-file, a JSON array such as [{"old": "Tuesday", "new": "Thursday"}] whose old texts each occur once in it), full-description (replaces all of it, with --body-file) or assignee (adds the authenticated account).
+        prepare --published compares the head that GitHub has instead of local HEAD, which may then be behind it or differ from it. Such evidence never plans a push.
         --template chooses the template of a complete description when the repository has several without a default.
         Exit codes: 0 finished, 1 failed or usage error.
         """;
 
     private static readonly Dictionary<string, string[]> Known = new(StringComparer.Ordinal)
     {
-        ["prepare"] = ["outputdirectory", "repository", "base"],
+        ["prepare"] = ["operation", "outputdirectory", "repository", "base"],
         ["themes"] = ["evidencefile"],
-        ["plan"] = ["evidencefile", "bodyfile", "title", "edit", "template"],
+        ["plan"] = ["evidencefile", "bodyfile", "changesfile", "title", "edit", "template"],
         ["execute"] = ["planfile", "approvalid"],
     };
 
@@ -55,10 +60,12 @@ internal static class PullRequestApp
             string[] switches = command switch { "prepare" => ["published"], "plan" => ["draft", "push"], "execute" => ["approved"], _ => [] };
             options = CommandArguments.Parse(args[1..], [.. known, "timeoutseconds", .. CommandArguments.ObservabilityValues], [.. switches, .. CommandArguments.ObservabilitySwitches]);
             timeout = TimeSpan.FromSeconds(options.Number("timeoutseconds", 900, 1, 86400));
-            foreach (var required in command switch { "themes" => ["evidencefile"], "plan" => ["evidencefile"], "execute" => ["planfile"], _ => Array.Empty<string>() })
+            foreach (var required in command switch { "prepare" => ["operation"], "themes" => ["evidencefile"], "plan" => ["evidencefile"], "execute" => ["planfile"], _ => Array.Empty<string>() })
             {
                 if (options.Single(required) is null) throw new UsageException($"{command} requires {required}.\n{Usage}");
             }
+
+            if (command == "prepare" && options.Single("operation") is not ("create" or "update")) throw new UsageException("--operation is create for a new pull request or update for an open one.");
 
             // The snapshot must replace neither an input nor a file the command writes.
             progressPath = options.ProgressTarget(ReservedPaths(command, options).Select(reserved => new ProgressGuardPath(reserved.Label, reserved.Path)));
@@ -86,9 +93,9 @@ internal static class PullRequestApp
         {
             var result = command switch
             {
-                "prepare" => await commands.PrepareAsync(options.Single("outputdirectory"), options.Single("repository"), options.Single("base"), options.Has("published")),
+                "prepare" => await commands.PrepareAsync(options.Required("operation").ToUpperInvariant(), options.Single("outputdirectory"), options.Single("repository"), options.Single("base"), options.Has("published")),
                 "themes" => PullRequestCommands.Themes(options.Required("evidencefile")),
-                "plan" => await commands.PlanAsync(options.Required("evidencefile"), options.Single("bodyfile"), options.Single("title"), options.Single("edit"), options.Single("template"), options.Has("push"), options.Has("draft")),
+                "plan" => await commands.PlanAsync(options.Required("evidencefile"), options.Single("bodyfile"), options.Single("changesfile"), options.Single("title"), options.Single("edit"), options.Single("template"), options.Has("push"), options.Has("draft")),
                 _ => await commands.ExecuteAsync(options.Required("planfile"), options.Single("approvalid"), Describe),
             };
             await Console.Out.WriteLineAsync(result);
@@ -138,6 +145,8 @@ internal static class PullRequestApp
             var directory = Path.GetDirectoryName(evidencePath)!;
             yield return ("--evidence-file", evidencePath);
             if (values.Single("bodyfile") is { Length: > 0 } bodyFile) yield return ("--body-file", bodyFile);
+            if (values.Single("changesfile") is { Length: > 0 } changesFile) yield return ("--changes-file", changesFile);
+            yield return ("plan output edited-description.md", Path.Combine(directory, EditedDescription));
             yield return ("plan output plan.json", Path.Combine(directory, "plan.json"));
             yield return ("plan output preview.md", Path.Combine(directory, "preview.md"));
             yield return ("invalidation marker approval-invalidated.json", Path.Combine(directory, "approval-invalidated.json"));
@@ -191,16 +200,16 @@ internal static class PullRequestApp
 
 internal sealed class PullRequestCommands(Tools tools, Action<string> step)
 {
-    public async Task<string> PrepareAsync(string? output, string? repository, string? baseName, bool published)
+    public async Task<string> PrepareAsync(string operation, string? output, string? repository, string? baseName, bool published)
     {
-        var (evidence, directory) = await new Collector(tools, step).CollectAsync(repository, baseName, output, writeArtifacts: true, published);
+        var (evidence, directory) = await new Collector(tools, step).CollectAsync(repository, baseName, output, writeArtifacts: true, published, operation);
         var evidencePath = Path.Combine(directory, "evidence.json");
         await File.WriteAllTextAsync(evidencePath, evidence.ToJsonString(PullRequestRules.Indented), PullRequestRules.Utf8);
         var existing = evidence["existing_pr"] as JsonObject;
         string? descriptionPath = null;
         if (existing is not null)
         {
-            // An exact copy to start a targeted edit from, so that nobody has to retype a description that others maintain.
+            // An exact copy to quote from in a targeted edit.
             descriptionPath = Path.Combine(directory, "current-description.md");
             await File.WriteAllTextAsync(descriptionPath, Text(existing["body"]) ?? string.Empty, PullRequestRules.Utf8);
         }
@@ -219,6 +228,7 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
             ["changed_file_count"] = evidence["changed_file_count"]!.DeepClone(),
             ["published_commit_count"] = evidence["published_commit_count"]?.DeepClone(),
             ["published_changed_file_count"] = evidence["published_changed_file_count"]?.DeepClone(),
+            ["unpushed_commit_count"] = evidence["unpushed_commit_count"]?.DeepClone(),
         }.ToJsonString(PullRequestRules.Compact);
     }
 
@@ -232,12 +242,13 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         }.ToJsonString(PullRequestRules.Indented);
     }
 
-    public async Task<string> PlanAsync(string evidenceFile, string? bodyFile, string? newTitle, string? edit, string? template, bool push, bool draft)
+    public async Task<string> PlanAsync(string evidenceFile, string? bodyFile, string? changesFile, string? newTitle, string? edit, string? template, bool push, bool draft)
     {
         step("checking the draft");
         var root = await RootAsync();
         var evidencePath = await tools.GetScratchPathAsync(evidenceFile, root);
         var bodyPath = string.IsNullOrEmpty(bodyFile) ? null : await tools.GetScratchPathAsync(bodyFile, root);
+        var changesPath = string.IsNullOrEmpty(changesFile) ? null : await tools.GetScratchPathAsync(changesFile, root);
         var planPath = Path.Combine(Path.GetDirectoryName(evidencePath)!, "plan.json");
         var previewPath = Path.Combine(Path.GetDirectoryName(evidencePath)!, "preview.md");
         if (File.Exists(InvalidationPath(planPath)))
@@ -250,8 +261,17 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         File.Delete(previewPath);
         var evidence = ReadObject(evidencePath);
         var existing = evidence["existing_pr"] as JsonObject;
-        var edits = PullRequestRules.GetEdits(existing, edit, newTitle is not null, bodyPath is not null);
+        var edits = PullRequestRules.GetEdits(existing, edit, newTitle is not null, bodyPath is not null, changesPath is not null);
         AssertPublication(evidence, existing, edits, push);
+        var replacesBody = edits.Contains(PullRequestRules.EditFullDescription);
+        if (changesPath is not null)
+        {
+            // From here on, a targeted edit is its result, so the preview, the approval and the write all use the same text.
+            (var edited, replacesBody) = PullRequestRules.ApplyChanges(Text(existing!["body"]) ?? string.Empty, JsonNode.Parse(await File.ReadAllTextAsync(changesPath, PullRequestRules.Utf8)));
+            bodyPath = Path.Combine(Path.GetDirectoryName(evidencePath)!, PullRequestApp.EditedDescription);
+            await File.WriteAllTextAsync(bodyPath, edited, PullRequestRules.Utf8);
+        }
+
         var pushes = PullRequestRules.Flag(evidence["push_required"]) && (existing is null || push);
         var (title, body, templatePath) = await ReadContentAsync(evidence, edits, newTitle, bodyPath, template);
         PullRequestRules.AssertDraft(existing, draft);
@@ -292,7 +312,7 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
             ["changed_file_count"] = evidence[totals + "changed_file_count"]?.DeepClone(),
             ["preview_file"] = previewPath,
         };
-        var preview = Render(evidence, plan, title, body, titleChange, bodyChange);
+        var preview = Render(evidence, plan, title, body, titleChange, bodyChange, replacesBody);
         plan["review_hash"] = PullRequestRules.Hash(PullRequestRules.Utf8.GetBytes(preview));
         var approvalId = PullRequestRules.GetApprovalId(plan);
         plan["approval_id"] = approvalId;
@@ -587,15 +607,15 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         if (Text(pr["head"]?["sha"]) != publishedSha) throw new InvalidOperationException("Post-write verification: GitHub PR head SHA differs from the published branch.");
         if (written.Assignee is not null && !Assignees(pr).Contains(written.Assignee, StringComparer.OrdinalIgnoreCase)) throw new InvalidOperationException($"Post-write verification: {written.Assignee} is not assigned.");
 
-        // The local inventory describes GitHub only when every commit it covers is published.
-        if (publishedSha == Text(fresh["head_sha"])) VerifyFiles(fresh, await tools.GetPagesAsync($"repos/{repository}/pulls/{number}/files?per_page=100"));
+        // Without the local commits, GitHub has the published inventory instead of the compared one.
+        var inventory = fresh[publishedSha == Text(fresh["head_sha"]) ? "files" : "published_files"] as JsonArray ?? [];
+        VerifyFiles([.. inventory.OfType<JsonObject>()], await tools.GetPagesAsync($"repos/{repository}/pulls/{number}/files?per_page=100"));
         return pr;
     }
 
-    private static void VerifyFiles(JsonObject fresh, JsonObject[] written)
+    private static void VerifyFiles(JsonObject[] files, JsonObject[] written)
     {
-        var files = PullRequestRules.Files(fresh).ToArray();
-        if (written.Length != files.Length) throw new InvalidOperationException($"Post-write verification: GitHub lists {written.Length} files, but local base...head lists {files.Length}.");
+        if (written.Length != files.Length) throw new InvalidOperationException($"Post-write verification: GitHub lists {written.Length} files, but the published base...head lists {files.Length}.");
         var byPath = written.ToLookup(file => Text(file["filename"]), StringComparer.Ordinal);
         foreach (var file in files)
         {
@@ -609,7 +629,7 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         }
     }
 
-    private static string Render(JsonObject evidence, JsonObject plan, string title, string body, bool titleChange, bool bodyChange)
+    private static string Render(JsonObject evidence, JsonObject plan, string title, string body, bool titleChange, bool bodyChange, bool replacesBody)
     {
         var pushRequired = PullRequestRules.Flag(plan["push_required"]);
         var writes = PlannedWrites(evidence, plan, titleChange, bodyChange).ToArray();
@@ -625,9 +645,8 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
             if (titleChange) changed.Add($"- Current title: {Text(existing["title"])}");
             if (bodyChange)
             {
-                var changes = DescriptionChanges.Between(Text(existing["body"]) ?? string.Empty, body);
-                changed.AddRange(changes.Describe());
-                replaceBody = DescribeReplacement(edits, changes);
+                changed.AddRange(DescriptionChanges.Between(Text(existing["body"]) ?? string.Empty, body).Describe());
+                replaceBody = replacesBody ? "Yes, the entire current body" : "No, a targeted change; see the changed description lines";
             }
         }
 
@@ -673,12 +692,6 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         if (metadata == "CREATE") yield return "Create PR with the title and complete body below";
         if (metadata == "UPDATE") yield return $"Edit PR: {string.Join(" and ", new[] { titleChange ? "title" : null, bodyChange ? "description" : null }.OfType<string>())} only";
         if (PullRequestRules.Flag(plan["assignment_write"])) yield return $"Assign {Text(plan["assignee"])}";
-    }
-
-    private static string DescribeReplacement(string[] edits, DescriptionChanges changes)
-    {
-        if (edits.Contains(PullRequestRules.EditFullDescription)) return "Yes, the entire current body";
-        return changes.KeepsText ? "No, a targeted change; see the changed description lines" : "Yes, no text of the current body remains; see the changed description lines";
     }
 
     /// <summary>What GitHub has now and what it will have are different totals while local commits are unpublished.</summary>

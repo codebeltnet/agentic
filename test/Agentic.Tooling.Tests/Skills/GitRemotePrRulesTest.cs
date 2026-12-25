@@ -14,19 +14,23 @@ public class GitRemotePrRulesTest : Test
     }
 
     [Theory]
-    [InlineData(null, true, false, "already open and keeps its title")]
-    [InlineData(null, false, true, "already open and keeps its description")]
-    [InlineData("title", true, true, "already open and keeps its description")]
-    [InlineData("description", true, true, "already open and keeps its title")]
-    [InlineData("title", false, false, "needs --title")]
-    [InlineData("full-description", false, false, "needs --body-file")]
-    [InlineData("description,full-description", false, true, "not both")]
-    [InlineData("labels", false, false, "Unknown --edit field")]
-    [InlineData("", false, false, "names no field")]
-    public void Edits_ShouldRejectContentForAFieldThatIsNotAuthorized(string? edit, bool title, bool body, string reason)
+    [InlineData(null, true, false, false, "already open and keeps its title")]
+    [InlineData(null, false, true, false, "already open and keeps its description")]
+    [InlineData(null, false, false, true, "already open and keeps its description")]
+    [InlineData("title", true, true, false, "already open and keeps its description")]
+    [InlineData("description", true, false, true, "already open and keeps its title")]
+    [InlineData("description", false, true, false, "needs --changes-file")]
+    [InlineData("description", false, true, true, "--body-file needs --edit full-description")]
+    [InlineData("full-description", false, true, true, "--changes-file needs --edit description")]
+    [InlineData("title", false, false, false, "needs --title")]
+    [InlineData("full-description", false, false, false, "needs --body-file")]
+    [InlineData("description,full-description", false, true, false, "not both")]
+    [InlineData("labels", false, false, false, "Unknown --edit field")]
+    [InlineData("", false, false, false, "names no field")]
+    public void Edits_ShouldRejectContentForAFieldThatIsNotAuthorized(string? edit, bool title, bool body, bool changes, string reason)
     {
         var existing = new JsonObject { ["url"] = "https://github.com/acme/widget/pull/7" };
-        Assert.Contains(reason, Assert.Throws<InvalidOperationException>(() => PullRequestRules.GetEdits(existing, edit, title, body)).Message);
+        Assert.Contains(reason, Assert.Throws<InvalidOperationException>(() => PullRequestRules.GetEdits(existing, edit, title, body, changes)).Message);
     }
 
     [Theory]

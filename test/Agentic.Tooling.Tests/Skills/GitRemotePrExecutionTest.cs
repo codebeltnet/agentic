@@ -45,7 +45,7 @@ public class GitRemotePrExecutionTest : Test
         using var f = await GitRemotePrFixture.CreateAsync();
         var progressFile = Path.Combine(f.Root, "progress.json");
         var output = Path.Combine(f.Root, "kebab");
-        var result = await f.RunAsync("prepare", "--output-directory", output, "--progress-file", progressFile);
+        var result = await f.RunAsync("prepare", "--operation", "create", "--output-directory", output, "--progress-file", progressFile);
         Assert.True(result.Code == 0 && result.Stdout.Trim().Split('\n').Length == 1 && result.Json.Text("action") == "CREATE", "stdout is one JSON line");
         var lines = result.Stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         Assert.True(lines[0].StartsWith("[START]") && lines.Any(line => line.StartsWith("[PROGRESS]")) && lines[^1].StartsWith("[COMPLETE]"), "stderr has start, progress and terminal lines");
@@ -57,7 +57,7 @@ public class GitRemotePrExecutionTest : Test
         Assert.True(themes.Stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length == 1, "quiet keeps the terminal line only");
 
         File.WriteAllText(progressFile, "{\"mine\":true}");
-        var overwrite = await f.RunAsync("prepare", "--progress-file", progressFile);
+        var overwrite = await f.RunAsync("prepare", "--operation", "create", "--progress-file", progressFile);
         Assert.True(overwrite.Code == 1 && File.ReadAllText(progressFile) == "{\"mine\":true}", "a foreign file is never replaced by progress");
 
         // Fresh output paths and command inputs must never be replaced by progress snapshots.
@@ -71,7 +71,7 @@ public class GitRemotePrExecutionTest : Test
             freshOutput,
         })
         {
-            var overlap = await f.RunAsync("prepare", "--output-directory", freshOutput, "--progress-file", candidate);
+            var overlap = await f.RunAsync("prepare", "--operation", "create", "--output-directory", freshOutput, "--progress-file", candidate);
             Assert.True(overlap.Code == 1 && overlap.Stdout.Contains("overlaps") && !Directory.Exists(freshOutput) && !File.Exists(candidate), $"prepare rejects overlapping progress path '{candidate}': {overlap.Stdout}");
         }
 
@@ -98,7 +98,7 @@ public class GitRemotePrExecutionTest : Test
         Assert.True(File.ReadAllText(evidenceFile) == originalEvidence && File.ReadAllText(bodyFile) == originalBody
             && !File.Exists(Path.Combine(output, "plan.json")) && !File.Exists(Path.Combine(output, "preview.md")), "plan overlap leaves inputs intact and writes no artifacts");
 
-        foreach (var arguments in new string[][] { ["unknown"], ["prepare", "--nope"], ["plan", "--title", "x"], ["prepare", "--timeout-seconds", "0"] })
+        foreach (var arguments in new string[][] { ["unknown"], ["prepare", "--nope"], ["plan", "--title", "x"], ["prepare", "--operation", "create", "--timeout-seconds", "0"], ["prepare"], ["prepare", "--operation", "refresh"] })
         {
             var bad = await f.RunAsync(arguments);
             Assert.True(bad.Code == 1 && bad.Stdout.StartsWith("ERROR: ") && bad.Stderr.Length > 0, $"'{string.Join(' ', arguments)}' fails on both streams");
@@ -118,7 +118,7 @@ public class GitRemotePrExecutionTest : Test
             f.Mark("slow");
             var slowProgress = Path.Combine(f.Root, "slow.json");
             var clock = Stopwatch.StartNew();
-            var slow = await f.RunAsync("prepare", "--output-directory", Path.Combine(f.Root, "slow"), "--timeout-seconds", "3", "--heartbeat-seconds", "1", "--progress-file", slowProgress);
+            var slow = await f.RunAsync("prepare", "--operation", "create", "--output-directory", Path.Combine(f.Root, "slow"), "--timeout-seconds", "3", "--heartbeat-seconds", "1", "--progress-file", slowProgress);
             Assert.True(slow.Code == 1 && slow.Stdout.Contains("timed out after 3 seconds") && clock.Elapsed < TimeSpan.FromSeconds(20), $"a timeout is a failure: {slow.Stdout}");
             Assert.True(slow.Stderr.Contains("[HEARTBEAT]") && slow.Stderr.TrimEnd().Split('\n')[^1].StartsWith("[FAILED]"), "a silent child still produces heartbeats");
             Assert.True(JsonNode.Parse(File.ReadAllText(slowProgress))!.AsObject().Text("state") == "failed", "a timeout ends the progress file");

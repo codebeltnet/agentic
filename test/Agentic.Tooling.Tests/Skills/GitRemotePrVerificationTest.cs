@@ -67,6 +67,31 @@ public class GitRemotePrVerificationTest : Test
         Assert.True(accepted.Code == 0 && accepted.Json.Text("result") == "created", $"the untouched plan still executes: {accepted.Stdout}");
     }
 
+    [Theory]
+    [InlineData("bad-files", "GitHub lists 0 files")]
+    [InlineData("bad-path", "changed path")]
+    [InlineData("bad-status", "status differs")]
+    [InlineData("bad-rename", "rename source differs")]
+    [InlineData(null, null)]
+    public async Task Verification_ShouldCompareThePublishedFilesAfterAnEditThatLeavesLocalCommitsOut(string? marker, string? error)
+    {
+        using var f = await GitRemotePrFixture.CreateAsync();
+        await f.GitAsync("mv", "a.txt", "renamed.txt");
+        f.Write("renamed.txt", "base");
+        f.Write("added.txt", "an addition that resembles nothing else");
+        await f.CommitAsync("Rename and add");
+        await f.PlanAndExecuteAsync(await f.PrepareAsync("create"));
+        await f.AddGuideAsync();
+        var prepared = await f.PrepareAsync("title");
+        if (marker is not null) f.Mark(marker);
+
+        var result = await f.PlanAndExecuteAsync(prepared, allowFailure: true, edit: "title", title: "Retitled on request");
+
+        Assert.Equal(["create", "assign", "edit-title"], f.Writes);
+        if (error is null) Assert.True(result.Code == 0, result.Stdout);
+        else Assert.True(result.Code == 1 && result.Stdout.Contains(error) && result.Stdout.Contains("/pull/7") && result.Stdout.Contains("Remote writes may have occurred"), result.Stdout);
+    }
+
     [Fact]
     public async Task Verification_ShouldReportPartialStateAfterAFailedWrite()
     {

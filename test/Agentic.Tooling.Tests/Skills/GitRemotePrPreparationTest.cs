@@ -110,9 +110,9 @@ public class GitRemotePrPreparationTest : Test
         f.Write("a.txt", "uncommitted");
         await f.RejectPrepareAsync("tracked", "uncommitted or untracked");
         await f.GitAsync("restore", "a.txt");
-        var inside = await f.RunAsync("prepare", "-OutputDirectory", Path.Combine(f.Repository, "scratch"));
+        var inside = await f.RunAsync("prepare", "--operation", "create", "-OutputDirectory", Path.Combine(f.Repository, "scratch"));
         Assert.True(inside.Code != 0 && inside.Stdout.Contains("outside the repository") && !Directory.Exists(Path.Combine(f.Repository, "scratch")), "scratch output inside the repository is refused");
-        var notIgnored = await f.RunAsync("prepare", "-OutputDirectory", Path.Combine(f.Repository, ".bot", "pr"));
+        var notIgnored = await f.RunAsync("prepare", "--operation", "create", "-OutputDirectory", Path.Combine(f.Repository, ".bot", "pr"));
         Assert.True(notIgnored.Code != 0 && notIgnored.Stdout.Contains(".bot/ is not ignored"), "an unignored .bot/ is refused");
     }
 }

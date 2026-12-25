@@ -50,7 +50,7 @@ public class GitRemotePrEvidenceTest : Test
         await f.GitAsync("init", "-q", "-b", "decoy-branch", decoy);
         var hook = new Dictionary<string, string> { ["GIT_DIR"] = Path.Combine(decoy, ".git"), ["GIT_WORK_TREE"] = decoy, ["GIT_INDEX_FILE"] = Path.Combine(decoy, ".git", "index") };
 
-        var result = await f.RunWithEnvironmentAsync(hook, "prepare", "-OutputDirectory", Path.Combine(f.Root, "hooked"));
+        var result = await f.RunWithEnvironmentAsync(hook, "prepare", "--operation", "create", "-OutputDirectory", Path.Combine(f.Root, "hooked"));
 
         Assert.True(result.Code == 0, $"prepare under hook variables: {result.Stdout} {result.Stderr}");
         Assert.Equal(GitRemotePrFixture.Branch, new PreparedPr(Path.Combine(f.Root, "hooked"), result.Json).Evidence.Text("head"));
@@ -107,13 +107,7 @@ public class GitRemotePrEvidenceTest : Test
     {
         using var f = await GitRemotePrFixture.CreateAsync();
         await f.GitAsync("push", "-q", "-u", "origin", "HEAD");
-        var other = Path.Combine(f.Root, "other clone");
-        await f.GitAsync("clone", "-q", f.Bare, other);
-        await f.GitAsync("-C", other, "switch", "-q", GitRemotePrFixture.Branch);
-        File.WriteAllText(Path.Combine(other, "remote.txt"), "diverged");
-        await f.GitAsync("-C", other, "add", "remote.txt");
-        await f.GitAsync("-C", other, "commit", "-q", "-m", "Remote-only commit");
-        await f.GitAsync("-C", other, "push", "-q", "origin", "HEAD");
+        await f.PushFromAnotherCloneAsync("remote.txt");
         await f.RejectPrepareAsync("diverged", "diverged");
     }
 }

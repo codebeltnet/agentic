@@ -100,8 +100,9 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
     /// <param name="writeArtifacts">
     /// Writes <c>final.patch</c> and <c>template.md</c>. A recheck compares the snapshot only, so it skips that work.
     /// </param>
-    /// <param name="publishedOnly">Compares the head that GitHub has instead of local <c>HEAD</c>, so unpushed commits stay out of the evidence.</param>
-    public async Task<(JsonObject Evidence, string Directory)> CollectAsync(string? repository, string? baseName, string? output, bool writeArtifacts, bool publishedOnly)
+    /// <param name="publishedOnly">Compares the head that GitHub has instead of local <c>HEAD</c>, wherever that is, so unpushed commits stay out of the evidence.</param>
+    /// <param name="operation">What the user authorized, <see cref="PullRequestRules.Create"/> or <see cref="PullRequestRules.Update"/>, or <see langword="null"/> for a recheck, which compares the snapshot.</param>
+    public async Task<(JsonObject Evidence, string Directory)> CollectAsync(string? repository, string? baseName, string? output, bool writeArtifacts, bool publishedOnly, string? operation = null)
     {
         step("reading the local repository");
         if ((await tools.GitAsync("rev-parse", "--is-inside-work-tree")).Trim() != "true") throw new InvalidOperationException("The current directory is not a Git working repository.");
@@ -145,14 +146,7 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
 
         step("comparing with the remote branch");
         var remoteSha = await tools.GetRemoteShaAsync(headRemote, remoteBranch);
-        if (remoteSha is not null && remoteSha != localSha)
-        {
-            var remoteCommit = await FetchAsync(headRemote, remoteBranch);
-            if (remoteCommit != remoteSha || (await tools.TryGitAsync("merge-base", "--is-ancestor", remoteCommit, localSha)).Code != 0)
-            {
-                throw new InvalidOperationException($"Remote branch {headRemote}/{remoteBranch} has diverged or is not a fast-forward ancestor of local HEAD. Resolve it separately; this skill never force pushes.");
-            }
-        }
+        var unpushed = await CountUnpushedAsync(headRemote, remoteBranch, remoteSha, localSha, publishedOnly);
 
         step("reading the committed comparison");
         var headSha = publishedOnly ? remoteSha ?? throw new InvalidOperationException($"--published needs a branch on GitHub, and {headRemote}/{remoteBranch} does not exist there.") : localSha;
@@ -169,12 +163,15 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
 
         step("looking for an open pull request");
         var existing = await FindExistingAsync(baseRepository, baseBranch, headRepository, remoteBranch);
+        PullRequestRules.AssertOperation(operation, existing, $"{headRepository}:{remoteBranch}", unpushed);
         if (publishedOnly && existing is null) throw new InvalidOperationException("--published applies to an open pull request, and this branch has none.");
-        var (publishedCommits, publishedFiles) = existing is null ? (null, null) : ((int?)commits.Count, (int?)files.Count);
+        var publishedCommits = existing is null ? null : (int?)commits.Count;
+        JsonArray? publishedFiles = null;
         if (existing is not null && remoteSha is not null && remoteSha != headSha)
         {
             var publishedBase = (await tools.GitAsync("merge-base", baseSha, remoteSha)).Trim();
-            (publishedCommits, publishedFiles) = ((await ReadCommitsAsync(publishedBase, remoteSha)).Count, (await ReadFilesAsync(publishedBase, remoteSha)).Count);
+            publishedCommits = (await ReadCommitsAsync(publishedBase, remoteSha)).Count;
+            publishedFiles = await ReadFilesAsync(publishedBase, remoteSha);
         }
 
         var (template, templateCandidates) = await FindTemplateAsync(baseSha);
@@ -197,6 +194,7 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
             ["local_head_sha"] = localSha,
             ["published_only"] = publishedOnly,
             ["remote_sha"] = remoteSha,
+            ["unpushed_commit_count"] = unpushed,
             ["merge_base"] = mergeBase,
             ["push_required"] = !publishedOnly && (remoteSha != headSha || setUpstream),
             ["set_upstream_required"] = setUpstream,
@@ -204,7 +202,7 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
             ["assignee_error"] = assignable.Code == 0 ? null : (assignable.Output + assignable.Error).Trim(),
             ["assignee"] = viewer,
             ["title"] = PullRequestRules.GetTitle(remoteBranch),
-            ["action"] = existing is null ? "CREATE" : "UPDATE",
+            ["action"] = existing is null ? PullRequestRules.Create : PullRequestRules.Update,
             ["existing_pr"] = existing,
             ["template_path"] = template,
             ["template_candidates"] = new JsonArray([.. templateCandidates.Select(path => (JsonNode)path)]),
@@ -213,7 +211,8 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
             ["commit_count"] = commits.Count,
             ["changed_file_count"] = files.Count,
             ["published_commit_count"] = publishedCommits,
-            ["published_changed_file_count"] = publishedFiles,
+            ["published_changed_file_count"] = existing is null ? null : (publishedFiles ?? files).Count,
+            ["published_files"] = publishedFiles,
         };
 
         // Creating always pushes and assigns, so it fails here. What an open pull request needs depends on the plan.
@@ -311,6 +310,24 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
         return string.IsNullOrEmpty(branch)
             ? throw new InvalidOperationException("GitHub did not identify the repository default branch. Supply an explicit base branch.")
             : (resolved, branch, !IsFalse(head["permissions"]?["push"]));
+    }
+
+    /// <summary>
+    /// How many local commits GitHub does not have, or <see langword="null"/> when it does not have the branch. The published
+    /// commit is fetched, because later steps read it. Only evidence that can lead to a push needs local <c>HEAD</c> to
+    /// contain it; published evidence is as good from a clone that is behind, rebased or reset.
+    /// </summary>
+    private async Task<int?> CountUnpushedAsync(string remote, string branch, string? remoteSha, string localSha, bool publishedOnly)
+    {
+        if (remoteSha is null) return null;
+        if (remoteSha == localSha) return 0;
+        if (await FetchAsync(remote, branch) != remoteSha) throw new InvalidOperationException($"Remote branch {remote}/{branch} changed while it was read. Prepare again.");
+        if (!publishedOnly && (await tools.TryGitAsync("merge-base", "--is-ancestor", remoteSha, localSha)).Code != 0)
+        {
+            throw new InvalidOperationException($"Remote branch {remote}/{branch} has diverged or is not a fast-forward ancestor of local HEAD. Resolve it separately; this skill never force pushes. A change to an open pull request that pushes nothing can use prepare --published instead.");
+        }
+
+        return int.Parse((await tools.GitAsync("rev-list", "--count", $"{remoteSha}..{localSha}")).Trim(), CultureInfo.InvariantCulture);
     }
 
     private async Task<string> FetchAsync(string remote, string branch)
