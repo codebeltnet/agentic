@@ -17,14 +17,45 @@ Read each relevant historical test completely, in its historical version, and wr
 
 Name one primary reason for each case, and secondary ones only when they matter. Useful labels: missing test, missing input variation, missing boundary, missing negative scenario, missing assertion, incomplete assertion, overly permissive assertion, incorrect expected result, implementation-coupled assertion, unrealistic double, unrepresentative data, missing concurrency, cancellation or lifetime scenario, ambiguous requirement.
 
-When input and assertion both look weak, test the four combinations of weak and strong. The result tells which change would have revealed the defect, and prevents the reflex advice "assert more" where only a different input helps.
+**Look for the assumption that the test and the implementation share.** If both assume that a sequence can be read twice, no amount of similar tests reveals the problem. This is usually the most instructive sentence of a case study.
 
-Look for the assumption that the test and the implementation share. If both assume that a sequence can be read twice, no amount of similar tests reveals the problem. This is usually the most instructive sentence of a case study.
+## Counterfactual analysis
+
+The gap above is a hypothesis. Test it by asking the question that the developer will ask: "What if I had written the test a little better?"
+
+Start from the historical test and list the changes that a careful colleague would plausibly propose in review. Then run each against the original code:
+
+| Kind of change | Examples | What a pass on the original tells |
+| --- | --- | --- |
+| Stronger assertion, same input | Content instead of count, exact exception, order | The input satisfies the hidden assumption, so "assert more" would not have helped |
+| Different input, same assertion | Lazy, larger, random or boundary data | The variation looks new but belongs to the same class of input |
+| Different scenario | Failure, cancellation in progress, second call, disposal | The scenario lacks the state in which the defect lives |
+| Different observable | Reads, active workers, open handles, bytes left | The library or runtime may compensate, or the observable is not affected |
+
+Change one thing at a time. When input and assertion both look weak, run the four combinations. Four to seven variations usually settle a case; stop when each remaining idea would repeat an answer you have. A full matrix of every combination hides the point.
+
+Then name three things in plain words:
+
+1. **The decisive difference:** the smallest change that turns the test red, and the operation in the original code that it reaches. It can be the input alone, the assertion alone, both together, or a moment in time.
+2. **The near misses:** the changes that sound right and still pass, each with the reason. This is where most readers recognize themselves.
+3. **How to get there without knowing the defect:** the property of the signature, type or contract that leads to the decisive change. Do not present the revealing input as a trick. A reader should learn how to derive it, not to memorize it.
+
+Look also at what the historical test already had in its hands. Sometimes it recorded or printed the revealing value and never compared it.
+
+Mark each outcome as one of these, and never mix them in a table without a label:
+
+- **Executed:** you ran it on that revision. Give the observed value, not only pass or fail.
+- **Static reasoning:** follows from source you read. Say from which lines.
+- **Proposed:** a suggestion that was not run.
+- **Unverified:** a hypothesis, with what would settle it.
+
+A variation that depends on probability or timing passes or fails by chance. Repeat it, report how often each result occurred, and look for a deterministic variant. Explain the odds when they are the reason why the original test was unlikely to ever be lucky. Give them as an estimate, state the runtime and the distribution that it assumes, and keep calculated values apart from measured ones. "Practically certain under these assumptions" is honest; "certain" and "impossible" are not, however small the remainder.
 
 ## Judge tests fairly
 
 - A test with a wrong expectation is incorrect. A test that establishes part of the contract correctly is incomplete, and usually worth keeping. Say which one it is and what it still protects.
-- Do not recommend deleting a test because it missed this defect.
+- Say first what the test was right about. It gave its author confidence for a reason, and that reason is usually sound for the cases it covers.
+- Do not recommend deleting a test because it missed this defect. Say whether to keep it beside the better one or to extend it.
 - A test that pins an implementation detail can turn a defect into expected behavior. Point it out, and check whether the correction had to keep that behavior.
 - Coverage shows which lines ran, not which inputs or outcomes were distinguished. Mention coverage when it helps explain the case, with numbers only if you measured them.
 

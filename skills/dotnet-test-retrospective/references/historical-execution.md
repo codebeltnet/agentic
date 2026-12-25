@@ -80,12 +80,15 @@ The filter syntax depends on the runner, and a wrong one costs a run or finds ze
 | A counter shows an impossible value | The measurement includes a second defect | Measure something the other defect cannot influence |
 | The regression test fails, but on an assertion before the one that matters | A second defect or a changed detail, such as the number of exceptions | Write a test that reaches the property, or call the evidence partial |
 | Zero tests ran and the exit code is 0 | Wrong filter or framework, or a build from before the overlay | Fix the filter, or build again |
+| The run passes, but the overlaid tests are not in its output | The build failed and `--no-build` ran the previous output, or an overlaid file kept an older timestamp and the incremental build skipped it | Check the exit code of the build, set the file's last write time to now or build with `--no-incremental`, and look for the test by name |
 | The result changes between runs | Timing | Replace delays with signals, then repeat |
 
 ## Concurrency, cancellation and hangs
 
 - Let the workload signal its state, and assert on state: how many workers have started, how many are still running when the call returns, which elements were read. Prefer `TaskCompletionSource`, `CountdownEvent` or `Barrier` over sleeping.
 - Make the failing direction deterministic. A bounded wait is acceptable when only the correct implementation has to sit it out, because then a slow machine cannot hide the defect.
+- Do not give the held work a duration, such as `await Task.Delay(200)` in its body. On a slow machine it ends before the check, and the defect passes unseen. Let it wait for a gate that only the test opens. To show that a canceled call leaves work behind, wait until the work has started, cancel, and check with a bounded wait that the call has not returned while the gate is still closed: the defective version returns at once and fails. Then open the gate and check that the call ends. That bounded wait is the only timing left, so make it generous and say what it assumes.
+- Whatever a test holds, it must let go, also when it fails. Release gates and cancel pending work in a `finally` block that starts before the first assertion or wait, and let the started work finish before you dispose what it uses. Otherwise a failed assertion turns into a hang, or into workers that disturb the next test. The better tests that you offer to the reader need this as much as your own reproductions.
 - If the defect can hang or loop without end, bound the source, and run the test in its own process with a timeout that ends the process tree. A timeout is evidence only when you can show that the code under test, and not the environment, failed to make progress.
 - Repeat a concurrency reproduction several times on both revisions and report how often each result occurred.
 
@@ -93,35 +96,28 @@ The filter syntax depends on the runner, and a wrong one costs a run or finds ze
 
 A claim about trimmed, single-file or Native AOT applications is not tested by an ordinary unit test, and a test that only checks an attribute by reflection is static evidence. Publish a minimal application that references each snapshot, and run it.
 
-## Record
+## Keep notes, not a second report
 
-Keep a small `evidence.json` next to the report when there are several cases or someone will replay them. The report must be understandable without it.
+While you investigate, keep what the report will need: for each case the excerpts with path, lines and SHA, the source of reduced and new tests, the commands, and the observed results with their failure messages. For a large investigation write them to `evidence/` next to the report, one short file per case, so that a later context continues from them. Save them before you delete a snapshot.
 
-```json
-{
-  "repository": "https://github.com/owner/name",
-  "original": "<full sha>",
-  "corrected": "<full sha, or HEAD sha + tree id for local changes>",
-  "environment": { "sdk": "10.0.100", "framework": "net10.0", "os": "windows" },
-  "cases": [
-    {
-      "id": "01",
-      "title": "Elements lost when a single-use sequence is partitioned",
-      "classification": "Confirmed",
-      "project": "test/Name.Tests",
-      "test": "Name.PartitionerTest.EveryElement_IsYieldedOnce",
-      "provenance": "regression test of the change, unmodified",
-      "command": "dotnet run --project test/Name.Tests -f net10.0 -- --filter-method \"*EveryElement_IsYieldedOnce*\"",
-      "original": { "status": "FAILED", "observed": "81 of 100 elements" },
-      "corrected": { "status": "PASSED", "observed": "100 of 100 elements" },
-      "limitations": []
-    }
-  ]
-}
-```
+These notes are for you and for a later replay. The report never refers to them, and it stays complete when somebody copies it alone. Mention the folder in your reply if you leave it.
 
-Save the source of reduced and new tests in a `reproductions/` folder beside the report, so the commands still work after the snapshots are gone.
+## Write the reproduction
 
-Write to the repository's established ignored location for working files if it has one, confirmed with `git check-ignore`; `.bot/test-retrospective/<scope>/` is a good choice where `.bot/` is ignored. Otherwise use a directory outside the repository and tell the user where it is. Do not edit `.gitignore`.
+The report carries its own reproduction, because your snapshots and temporary files will be gone. Describe the shared setup once in an appendix and link to it from the cases:
+
+1. Preconditions: SDK version, target framework, operating system if it matters, tools.
+2. Two clones in a new directory, checked out at the full SHAs.
+3. The tests to add, and to which snapshots. If a file comes from one of the revisions, take it from there with `git show <sha>:<path>`. If you wrote or reduced it, include the complete source in the report. A reader cannot get it anywhere else.
+4. The build, then the focused run of each case with its filter, and the expected result on each revision: test names, failure message, values. Say which values vary between runs.
+5. Cleanup of that directory only.
+
+Use PowerShell 7 or the shell of the repository's audience, and use variables instead of paths from your machine. Do not use `--no-build` in a command unless a build of the same project with the same options precedes it after the last change of its input.
+
+Then run the text of the report, not your memory of it: copy the commands into a clean directory and compare. If a part cannot be verified, say which.
+
+## Write to an ignored place
+
+Write to the repository's established ignored location for working files if it has one, confirmed with `git check-ignore`; `.bot/test-retrospective/<scope>/` is a good choice where `.bot/` is ignored. Otherwise use a directory outside the repository and tell the user where it is. Do not edit `.gitignore`. Name `<scope>` after the comparison, such as `pr-186` or `v1.0.0-v1.1.0`, and add a suffix when that directory already holds a report.
 
 Finish by comparing the caller's repository with the state recorded at the start, and delete only the snapshots you created. A build server can keep files in a snapshot open; if deletion fails once, name the directory in the reply instead of shutting down servers that others may use.

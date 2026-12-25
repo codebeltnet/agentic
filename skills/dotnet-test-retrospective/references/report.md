@@ -1,69 +1,84 @@
 # Report
 
-The report teaches through evidence. The reader is an experienced developer who did not take part in the change. After one case they should understand the defect, believe the evidence, and design the next API and its tests a little differently.
+The reader is an experienced developer, often the one who wrote the code. After one case they should be able to say: "I see why my implementation looked correct, why my tests agreed with it, what I assumed, and how I would find it next time." A report that proves the defect but leaves that open has failed, however accurate it is.
 
-## Shape
+[The finished example](../assets/example-report.md) shows one case at full depth. Use it as a measure of quality, not as a form to fill in.
 
-Scale the structure to the investigation. This guide is for a retrospective; a narrow question is answered in the reply, without it.
+## One document
 
-- **One to three cases:** one document. A single simple correction usually fits on one to two pages, with headings merged where a section would hold one sentence.
-- **More:** `report.md` as overview, with one file per significant case under `cases/`, linked with relative links in a suggested reading order. Give minor confirmed cases a short section in the overview rather than a thin file.
+Everything is in one Markdown file, whatever the number of cases. It stays complete when somebody mails it or copies it to another repository: no sibling documents, local images, relative links to source or JSON, or temporary paths. Length is not a problem that needs a solution; missing explanation is. Use internal anchors for navigation, and add a table of contents once there is more than one case. Renderers derive different anchors from headings with emojis, so put an explicit `<a id="case-1"></a>` on its own line before each heading that is a link target.
 
-Start with the summary: repository and change, immutable revisions, framework and environment, how many defects were claimed and how many confirmed, what could not be reproduced, the main lessons, and material limitations. Follow with the evidence matrix:
+A link usually breaks when a section is renamed, merged or skipped after something already points to it. After the last edit, extract every `](#target)` and every `id="target"` with a command, compare the two lists, and correct each target that has no anchor. Reading the file does not find these.
 
-| Case | Area | Original tests | Regression on original | Regression on corrected | Conclusion |
-| --- | --- | --- | --- | --- | --- |
-| 01 | Partitioning | PASSED | FAILED | PASSED | Confirmed |
+| Part | Content |
+| --- | --- |
+| Title | Repository, "Test retrospective", and the release or comparison in words |
+| Introduction | A few sentences that make the reader curious: what looked fine, and what was not |
+| Summary | The most important findings and lessons, readable on their own |
+| Contents | Links to the cases and appendices |
+| Evidence overview | One compact table: case, original tests, regression on original, regression on corrected, conclusion |
+| Case studies | One per lesson, see below |
+| Recurring lessons | What several cases share, only if they do |
+| Other findings and claims | Findings that were not selected, blocked or merged; claims that are not defects; changed expectations with old value, new value, reason, independent evidence and your reading |
+| Limitations | What was not run and what that means for the conclusions |
+| Appendix: reproduce | Setup, added test sources, commands, expected results |
+| Appendix: provenance | Full SHAs and their roles, environment, test identities, origin of each test |
 
-Write "none" when no original test covered the area. When the change altered the expected result of an existing test, add a table with the test, the old value, the new value, the reason, the independent evidence and your reading. After the cases, list the claims that are not defects (hardening, performance, new capabilities, documentation), then the assessment of the change's regression tests, and the limitations.
+For a single case, merge the parts that would repeat each other. Open with the story, not with a wall of SHAs, switches and environment data; abbreviate SHAs in the text and keep the full ones in the appendix. Explain differences between the numbers of claims, findings, confirmed defects and cases in a sentence or a small table.
 
-## Case study
+## A case study
 
-Use this order, and drop a section only when it does not apply. Title the case after the observable failure, not after the class.
+A case is an investigation that the reader follows, not a record of one. The questions below are the usual order. Rename, merge or skip what does not apply, and let the headings speak about the subject. Two cases with the same skeleton and interchangeable sentences are a sign that the thinking stopped.
 
-1. **At a glance:** affected API, concepts, classification, and since which published version if known.
-2. **What went wrong?** The observable failure and what it means for a consumer. No internals yet.
-3. **What was the contract?** What was documented, what a consumer could reasonably expect, and what was left open.
-4. **How did the original implementation work?** The smallest historical excerpt, the control flow, and the condition that makes it fail.
-5. **Why did the tests pass?** The historical test, what it establishes, the assumption it shares with the implementation, and what it is still good for.
-6. **The overlooked scenario:** the smallest input that exposes the defect. Compare it side by side with the original data.
-7. **What should have been tested?** The better test in the repository's own framework and style, the purpose of its important assertions, and, if possible, the smallest change to the original test that would have revealed the defect.
-8. **Before and after:** expected, observed on the original, observed on the corrected code, failure message, test identity and provenance.
-9. **How was it corrected?** The smallest excerpt of the correction, why it restores the contract, and its trade-offs, compatibility effects and open ends.
-10. **What to do differently next time:** production design and test design, separately.
-11. **Engineering lesson:** one principle that this case earns and that applies elsewhere.
-12. **Reproduce it:** exact commands and links to the four sources: original code, original test, correction, regression test.
+| Question | What the reader needs |
+| --- | --- |
+| 🐛 What went wrong? | A concrete scenario with input, expected and actual result, and why a consumer would care. No internals yet. Title the case after what one could observe |
+| 📜 What was promised? | The contract before the fix: documented, reasonably expected or left open, and what the .NET abstraction involved guarantees and does not |
+| 🔬 How did it work? | The original code, followed step by step on that input to the operation where it goes wrong |
+| ✅ What did the tests get right? | The historical test itself, what it establishes, and what it still protects |
+| 🔍 What did they not ask? | The assumption that test and implementation share, and why the test looked convincing. Separate the decisive omission from other weaknesses |
+| 🧪 Would this have caught it? | The variations with measured results, each with its reason. Start with the ones a reader would try first |
+| 💡 What made the difference? | The smallest change that exposes the defect, why it works, and how to arrive at it from the contract |
+| 🧑‍💻 What does the better test look like? | The regression test in the repository's framework and style, the purpose of its important assertions, and how it relates to the original test. Judge the change's own test honestly |
+| 📊 What did the comparison show? | Observed results before and after, with the decisive failure message. Measurement here, interpretation elsewhere |
+| 🔧 How was it corrected? | The corrected code, why it restores the contract, and its costs, compatibility effects and open ends |
+| 🎓 What to do differently? | One decision about production design and one about test design, then a principle that applies elsewhere |
+| 🔁 How to reproduce it? | A link to the appendix and to the original code, original test, correction and regression test |
 
-A good lesson names a decision: "When a method accepts `IEnumerable<T>`, decide whether it needs repeatability, a count or random access, and test with the weakest sequence the signature allows." A weak one could end any report: "Write more tests."
+A useful lesson names a decision: "When a method accepts a `Stream`, treat the count returned by `Read` as an answer, not as a confirmation." A lesson that could end any report, such as "write more tests" or "cover edge cases", says nothing.
 
-## Excerpts and provenance
+## Excerpts
 
-- Quote only the lines that carry the explanation, in fenced `csharp` blocks. Mark omissions with `// ...`.
-- State whether an excerpt is verbatim, and from which revision and file, or simplified for explanation.
-- Link to revision-specific permalinks, `https://github.com/<owner>/<repo>/blob/<full-sha>/<path>#L10-L20`, never to a branch. For private or local code cite path, line and SHA.
-- Label every test as historical, introduced by the change, reduced from the change, strengthened from a historical test, or written for this report.
+Each confirmed case shows four pieces of code in fenced `csharp` blocks: original implementation, historical test, better test, corrected implementation. If one does not exist, say so; that no test existed is a finding. A link or a description does not replace the excerpt.
+
+- Quote only the lines that carry the explanation, with enough around them to read them. Mark omissions with `// ...`.
+- Explain the important lines next to the block. Do not leave the reader to find the interesting one.
+- Say what the block is: verbatim from a revision and file, a reduced test, a test written for this report, or simplified for explanation. Never present a simplified version as historical.
+- Link to the exact lines, `https://github.com/<owner>/<repo>/blob/<full-sha>/<path>#L10-L20`, never to a branch. For private or local code cite path, line and SHA.
 
 ## Illustrations
 
-Add a diagram when the defect is about order, lifetime, state or data flow, and prose would make the reader simulate it. Use a table for exact values. Skip it when the excerpt already says it.
+When prose would make the reader simulate state, order, lifetime or data movement, show it:
 
-| Defect | Representation |
+| Subject | Representation |
 | --- | --- |
-| Enumeration, buffers, stream position | Data flow, or a table of positions |
-| Concurrency, cancellation | Sequence diagram or timeline |
+| Enumeration, buffers, stream position | Table with one row per operation: what the caller gets, what the source has left |
+| Concurrency, cancellation | Sequence diagram or timeline, before and after |
 | Retry, state | State diagram |
 | Disposal, ownership | Lifetime as a sequence diagram |
-| Equality | Reference and value relations |
+| Equality | Table or graph of reference, value and hash code |
 | Encoding | Byte table |
-| Missing scenarios | Matrix of scenario against coverage |
+| Missing scenarios | Matrix of scenario against outcome |
 
-Use native Mermaid that GitHub renders: quote labels that contain punctuation, do not use reserved words such as `loop` or `end` as participant or node names, keep it to about ten nodes, and say in the text what the diagram shows. Never let color alone carry meaning. Values in a diagram come from the verified run: trace the real implementation, off-by-one reads included, instead of drawing what the defect should look like in theory.
+A defect about state, order or lifetime almost always deserves one; a wrong constant does not. Say in the text what to look at. Values come from the verified run: trace the real implementation, off-by-one reads included, instead of drawing what the defect should look like in theory. Label a conceptual drawing as such.
 
-Render the diagrams if a renderer is already available. Otherwise check the syntax by reading and say that rendering was not verified.
+Use native Mermaid that GitHub renders: quote labels that contain punctuation, do not use reserved words such as `loop` or `end` as participant or node names, keep it to about ten nodes, and never let color alone carry meaning. Render the diagrams if a renderer is already available. Otherwise check the syntax by reading and say in the reply that rendering was not verified.
 
 ## Style
 
-- Precise, constructive and calm. The implementation made an assumption; nobody was careless.
+- Speak to the developer as a respected colleague: precise, constructive and calm. The implementation made an assumption; nobody was careless.
 - Explain why the original looked convincing. Most defects survive because the code and tests were reasonable for the cases someone had in mind.
-- Give each case its own reasoning. If two cases read alike, merge them or cut the repetition.
+- Prefer short paragraphs, concrete values and progressive explanation. Introduce an abstraction before relying on it.
+- Use emojis as signposts in headings, consistently and sparingly.
+- Keep tables narrow enough to read without scrolling: no long signatures, assertion messages or SHAs in cells.
 - Separate what you measured, what you conclude, and what you suggest.

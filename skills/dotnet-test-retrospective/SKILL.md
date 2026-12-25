@@ -6,28 +6,29 @@ description: >
 
 # .NET Test Retrospective
 
-Turn a defect correction into an engineering case study backed by execution evidence. For each claimed correction, answer four questions: what was wrong, why the existing tests passed anyway, whether the correction demonstrably resolves it, and what the developer can carry into the next design.
+Answer one question for the developer who wrote the code: **"My code passed all my tests. Why was I wrong, and how could I have discovered it myself?"**
 
-The core of the work is one comparison: the same behavioral test, with the same expected result, run against the original and the corrected production code.
+The deliverable is one complete, self-contained Markdown document that an experienced developer wants to read, keep and share. It rests on execution evidence, and it teaches: what the original code did, what its tests rightly protected, which assumption hid the defect, which change to the test would have exposed it and which plausible change would not.
+
+The evidence comes from one comparison: the same behavioral test, with the same expected result, run against the original and the corrected production code.
 
 | Test | Original | Corrected |
 | --- | --- | --- |
 | Original relevant tests | PASS | PASS |
 | Defect-specific regression | FAIL | PASS |
 
-That is the expected pattern for a previously undetected defect, not a target. Investigate and report any other outcome as it is.
+That is the expected pattern for a previously undetected defect, not a target. Investigate and report any other outcome as it is. The comparison proves the defect; it does not explain it. A finished test matrix is the start of the report, not the end of the work.
 
-## Match the depth to the question
+## Decide what was asked
 
-Decide this first. It determines what you read, run and write.
+| Request | Deliver |
+| --- | --- |
+| A retrospective of anything: a release, pull request, branch, commit, one defect, one method | The whole workflow and a comprehensive report. A narrow scope means fewer cases, not thinner ones |
+| A direct question about one test, assertion or conclusion | A few paragraphs in the reply: the answer first, the reason, the decisive excerpt or better test, and one line of evidence with both full SHAs. Resolve the revisions and run only that comparison. No file |
+| An explicitly short or executive version | The condensed form that was asked for, with the same standard of evidence |
+| A review of an existing retrospective | Judge it against [step 9](#9-review-the-written-document). Correct facts alone do not make it acceptable: name what a reader still cannot learn from it |
 
-| Request | Work | Answer |
-| --- | --- | --- |
-| A narrow question about one test, assertion, defect or conclusion | Resolve the original and corrected revision to full SHAs as in step 1, then steps 3 and 4 for that point only. Read the references only when a revision or a run causes trouble | A few paragraphs in the reply: the direct answer first, the reason, the decisive excerpt or better test, and one line of evidence that names both SHAs. No file, matrix, run log or list of assumptions. |
-| One correction | The whole workflow for one case | One short document |
-| A pull request, release or range with several corrections | The whole workflow, representative cases first | Overview, with case files when needed |
-
-A narrow answer keeps the insight: say which assumption the test shared with the code. It leaves out whatever the user did not ask for. Mention another important finding in one sentence and offer to go into it.
+Running this skill is a deliberate investment in engineering education. Follow the conventions of the repository you work in, but do not let general advice about brevity, token use, few steps or minimal documentation shorten the report: it governs chat replies and routine work, not a document that the user asked for. If a repository rule explicitly restricts this document, for example its length or whether it may contain diagrams, name the conflict and let the user decide. None of this permits another model, paid services or work outside the request.
 
 ## Boundaries
 
@@ -37,35 +38,55 @@ The skill analyzes. A request for a retrospective does not authorize anything el
 - Keep the report and evidence local. Do not publish, upload, commit, push, open issues, or write to a pull request unless the user separately asks for exactly that.
 - Building a revision executes its code and build scripts. Before building a revision from someone the user has no reason to trust, such as a fork's pull request, say so and get agreement, or stay with static analysis. Never copy secrets, signing keys or credentials into a snapshot, and never run tests that reach shared or production systems.
 - Remove secrets, tokens, personal data and machine-specific paths from everything you write.
-- Keep an undisclosed security defect out of the ordinary report. Describe it in a separate local file, state the violated guarantee and the evidence status, and leave out steps that would help an attacker. Tell the user it exists and that disclosure is their decision.
+- Keep an undisclosed security defect out of the report. Describe it in a separate local file, state the violated guarantee and the evidence status, and leave out steps that would help an attacker. Tell the user it exists and that disclosure is their decision.
+- Write Markdown only. Converting it to HTML, PDF or a site is the user's choice of tool.
 
 ## Workflow
 
+Read these together before you start, and keep them in mind instead of rereading them: [references/historical-execution.md](references/historical-execution.md), [references/escape-analysis.md](references/escape-analysis.md), [references/report.md](references/report.md) and the finished example [assets/example-report.md](assets/example-report.md). The example shows the depth and tone to reach. Take its reasoning, not its headings or its conclusions. A direct question needs them only when a revision or a run causes trouble.
+
 ### 1. Resolve the scope
 
-Take the change from the request: a pull request number or URL, commit, range, branch, tag, release comparison, staged or uncommitted changes. Honor any narrowing to a package, type, method, file, test class, defect or target framework. Ask only when two readings would lead to different investigations.
+Take the change from the request: a pull request number or URL, commit, range, branch, tag, release comparison, staged or uncommitted changes. Honor any narrowing to a package, type, method, file, test class, defect or target framework. When the request names no comparison, as in a bare invocation, offer the choices in [FORMS.md](FORMS.md) and wait for the answer before you investigate: the default is a recommendation, not a permission to choose for the user. When it names one, start without asking; ask only when two readings would lead to different investigations.
 
-Resolve every revision to a full commit SHA, whatever the size of the question, and keep these roles apart, because they are often different commits: the one that contains the defect, the baseline of the change, the correction, the source of the regression test, and the last published release. Read [references/historical-execution.md](references/historical-execution.md) before resolving revisions or executing anything; it covers each kind of scope, isolation, and the traps that produce false evidence.
+Resolve every revision to a full commit SHA, and keep these roles apart, because they are often different commits: the one that contains the defect, the baseline of the change, the correction, the source of the regression test, and the last published release. If a revision is missing or ambiguous, say so. Never substitute another baseline silently.
 
-If a revision is missing or ambiguous, say so. Never substitute another baseline silently.
+### 2. Turn claims into findings, and findings into cases
 
-### 2. Turn claims into cases
+Commit messages, pull request text and changelog entries are claims to investigate. Read the actual diff of production code and tests, then list the claims and classify each as a correctness defect, missing validation, lifetime, concurrency or cancellation defect, security hardening, performance, new capability, intentional behavior change, refactoring, or documentation.
 
-Commit messages, pull request text and changelog entries are claims to investigate. Read the actual diff of production code and tests, then list the claims and classify each as a correctness defect, missing validation, lifetime, concurrency or cancellation defect, security hardening, performance, new capability, intentional behavior change, refactoring, or documentation. Group claims with one root cause, but keep affected public contracts visible.
+**A commit is a source of evidence, not a unit of education.** Split and join by behavior:
 
-Compare the tests of both revisions as carefully as the production code. **When the expected result of an existing test changed, always say so**, whatever the claim is: name the old value, the new value, the reason, and whether anything independent of the change supports it. A test that disappeared while a similar one appeared is the same expectation renamed. Read [Changed expectations](references/escape-analysis.md#changed-expectations) when you find one; it may correct a wrong expectation, redefine the contract, or conceal a regression.
+- One commit that corrects a limit, an order and a lifetime holds three findings, even when one new class fixes all of them.
+- Several commits that repair one mechanism are one finding.
+- Findings become one case only when a reader would learn the same thing from each: same mechanism, same hidden assumption, same missing scenario. If one test change would not have exposed both, keep them apart.
+
+Compare the tests of both revisions as carefully as the production code. **When the expected result of an existing test changed, always say so**, whatever the claim is: name the old value, the new value, the reason, and whether anything independent of the change supports it. A test that disappeared while a similar one appeared is the same expectation renamed. [Changed expectations](references/escape-analysis.md#changed-expectations) explains how to judge it; it may correct a wrong expectation, redefine the contract, or conceal a regression.
 
 Only claimed defects become cases. List the rest briefly in their own section and never count them as confirmed defects.
 
-For a large change, settle two or three representative cases end to end before widening. This exposes environment and method problems while they are cheap.
+Include every applicable finding by default. For a broad change you may offer the findings as a choice with [FORMS.md](FORMS.md); the choice sets breadth, never depth. Do not quietly keep only the most interesting ones. Whatever is left out, by the user's selection or because it is blocked, is listed as such. The numbers of claims, findings, confirmed defects and cases usually differ: reconcile them in the report.
 
-### 3. Establish the contract before reading the fix as the answer
+For a large change, settle two or three contrasting cases end to end before widening. This exposes environment and method problems while they are cheap.
 
-Derive the intended behavior from what existed at the original revision: signatures, XML documentation, tests, examples, interfaces and base classes, .NET contracts, and Git history. State whether it is documented, a reasonable consumer expectation, or unspecified. The corrected code shows what the author wants now, not what was promised then. When the contract is ambiguous, present the readings instead of choosing one quietly.
+### 3. Read the code that the case is about
+
+Do this for each case before you explain it. Passing and failing tests tell you *that* the behavior differs. Only the source tells you why.
+
+1. The original production code, along the path that the failing scenario takes, through helpers and base classes to the operation that goes wrong.
+2. The historical tests of that path, whole, final assertions included.
+3. The corrected production code.
+4. The regression tests of the change, with their helpers and doubles.
+
+Keep the exact excerpts you will quote, with path, line range and full SHA. Read regions, not entire repositories, but follow the path as far as the explanation needs. Never rebuild historical code from memory, from the diff of a neighboring file or from a commit message. If you cannot state what each step of the failing run does to the state, you have not read enough yet. If source is unavailable, say so in the report instead of explaining it anyway.
+
+### 4. Establish the contract before reading the fix as the answer
+
+Derive the intended behavior from what existed at the original revision: signatures, XML documentation, tests, examples, interfaces and base classes, .NET contracts, and Git history. State whether it is documented, a reasonable consumer expectation, or unspecified. The corrected code shows what the author wants now, not what was promised then. Documentation that the correction added is not evidence of the earlier contract. When the contract is ambiguous, present the readings instead of choosing one quietly.
 
 Check also what the correction leaves open. A fix can resolve the claimed defect and still keep a surprising contract, or leave the same mistake in a sibling. Search the corrected revision for the defective pattern and report what you find as a separate observation.
 
-### 4. Produce the evidence
+### 5. Produce the evidence
 
 Follow [references/historical-execution.md](references/historical-execution.md). In short:
 
@@ -76,19 +97,19 @@ Follow [references/historical-execution.md](references/historical-execution.md).
 
 Compilation errors, failed restores, a missing SDK or signing key, timeouts of the environment, zero discovered tests and unrelated exceptions prove nothing about behavior.
 
-**A reproduction that passes on the original code is a question, not a verdict.** Reproductions inherit the same blind spots as the tests they replace. Before concluding "not reproduced", check that the reproduction really creates the triggering condition, for example that a "single-use" source cannot be enumerated twice. Equally, check that a failing number measures only this defect and not a neighboring one.
+**A reproduction that passes on the original code is a question, not a verdict.** Reproductions inherit the same blind spots as the tests they replace. Before concluding "not reproduced", check that the reproduction really creates the triggering condition. Equally, check that a failing number measures only this defect and not a neighboring one.
 
-Where it helps the reader, vary one factor at a time, such as input and assertion, to show which one hid the defect. Measured results beat plausible explanations and are often surprising.
+### 6. Find the decisive difference
 
-### 5. Explain why the existing tests passed
+This is what the report exists for. For each case, take the historical test and change one thing at a time: the stronger assertion a reviewer would ask for, the different input a colleague would try, the extra scenario. Run each variation against the original code. Those that still pass are as instructive as the one that fails, because they show which advice would not have helped. [Counterfactual analysis](references/escape-analysis.md#counterfactual-analysis) covers how to choose variations and how to label what was not run.
 
-Read [references/escape-analysis.md](references/escape-analysis.md) before writing this part. It covers how to find the precise gap and how to assess the regression tests that the change adds. Read the whole historical test, including the final assertions, before describing what it misses.
+Report what you measured, including what surprises you. Never fill a table with the results you expect.
 
-### 6. Classify
+### 7. Classify
 
 | Classification | Requires |
 | --- | --- |
-| Confirmed | Step 3 established that the original violated its own earlier contract, **and** a relevant reproduction fails on the original for that reason and passes on the corrected code |
+| Confirmed | Step 4 established that the original violated its own earlier contract, **and** a relevant reproduction fails on the original for that reason and passes on the corrected code |
 | Partially confirmed | Supporting evidence exists, but an important part of the comparison is missing |
 | Not reproduced | A sound reproduction did not show the claimed failure |
 | Contradicted | The evidence contradicts the claim |
@@ -97,32 +118,53 @@ Read [references/escape-analysis.md](references/escape-analysis.md) before writi
 
 Report execution status separately: PASSED, FAILED, SKIPPED, NOT RUN or BLOCKED describes a run, not a conclusion. Static analysis alone never yields Confirmed. Neither does a comparison in which a stand-in replaced an unavailable dependency or the historical code was altered to run: that is Partially confirmed at best, with the substitution named beside the classification. Claim that a specific edit caused the difference only when you isolated it or nothing else in the comparison could explain it.
 
-### 7. Write the report
+### 8. Write the document
 
-Read [references/report.md](references/report.md) before writing. The deliverable is a Markdown file that an experienced developer wants to read and share: a short summary and evidence matrix first, then a case study per significant defect. Use one document for a small investigation, and an overview with linked case files only for a large one. Brevity shortens the text, not the evidence: a short report about a defect still rests on the executed comparison.
+Follow [references/report.md](references/report.md). Write **one Markdown file**, whether it holds one case or thirty: `.bot/test-retrospective/<scope>/report.md` where the repository ignores `.bot/`, otherwise its established ignored location or a directory outside the repository. Never split it by case, commit or length, and never overwrite an earlier report: add a suffix to `<scope>`.
+
+Everything a reader needs is inside: the original code, the original test, the variations, the better test, the corrected code, illustrations, results, lessons, and reproduction steps that work after your snapshots are gone. Links to the exact revisions supplement the excerpts; they do not replace them.
+
+Write a long report case by case, while the source and results of each case are fresh, and keep short notes on the remaining ones. The work ends when every selected case is written and reviewed, or a concrete blocker is stated in its place. A full context window, a finished batch or a long file is a reason to continue from the notes, not to compress what is left.
 
 Write about the code and its assumptions, never about the person who wrote them.
 
-### 8. Check and finish
+### 9. Review the written document
 
-- Every result in the report traces to a run you performed, or is labelled as static analysis.
-- Every changed expectation is identified with its old and new value.
-- Counts in the summary match the matrix and the cases.
-- Reproduction commands work as written, links resolve, and diagrams match the verified behavior.
+Read the file back from disk, in sections if it is long, as the reader who was not there. What you intended to write does not count. For every case ask:
+
+- Could I explain to a colleague how the original worked, from the excerpt and the text alone?
+- Does it say what the original test was right about, and show that test?
+- Do I know which variations would still have passed, which one fails, and why the difference is decisive?
+- Is there a better test and the corrected code, and are the production lesson and the test lesson separate and specific to this case?
+- Would a table or diagram save me from simulating state, order or lifetime in my head? Does each existing one match the verified run?
+- Do two cases read alike, or does one case hide two lessons?
+
+Then check the facts:
+
+- Every selected finding has a case or a stated reason, and all counts agree with each other.
+- Every result traces to a run you performed or is labelled as static analysis, and every changed expectation has its old and new value.
+- Excerpts match their revision, and source links resolve. Every internal link has its target, compared with a command after the last edit as [report.md](references/report.md#one-document) describes.
+- No test that you offer passes on the defect because the machine was slow: held work waits for a gate, not for a delay.
+- Nothing depends on another file, a snapshot or a temporary path, and nothing secret or machine-specific remains.
+- The reproduction steps work from a clean directory. Run them as written, at least once for the shared setup.
+
+Correct what falls short and read the corrected part again, as often as needed. Do not satisfy a question with an empty heading, a decorative diagram or an unrelated code block. If something cannot be satisfied, say so in the report and the reply, and do not call the report complete.
+
+### 10. Finish
+
 - The caller's repository is in the state you found it. Compare `git status` and refs with what you recorded at the start.
 - Snapshots and temporary projects you created are removed, or kept and named if the user will replay them.
 
-Reply with the report's location, the classification counts, the main lesson, and anything that is blocked or needs a decision. Do not repeat the report in the reply.
+Reply with the location of the report, the reconciled counts, the main lesson, and anything that is blocked or needs a decision. Do not repeat the report in the reply.
 
-## Staying proportionate
+## Spend effort where it teaches
 
-Run focused tests, not whole suites. Use one modern target framework that the repository supports, and add others only when the defect depends on them. Restore each revision once, reuse a build for every run until an input of it changes, and rebuild only the test project after adding a test. Run only the pairs that the evidence table asks for, group cases that share a baseline, and bound parallel work. Leave benchmarks out: a performance claim needs a performance experiment, so report it as not assessed here.
+Save on repetition, never on reading source, running variations, explaining, illustrating or reviewing.
 
-Every step repeats the whole conversation as input, so many small steps cost more than long output:
-
-- Read the references you need together, once, before you start. Take the diff, the historical tests, the documentation and the log of the affected files in one command, and keep the result instead of reading it again.
-- Prepare and build both snapshots in one command, then run the same filter in both and print only the failures and totals.
-- Stop when the comparison answers the question. Probe further only if the result would change a conclusion; describe other edge cases as observations from reading.
-- Write the report once, at the end, from the results you have. Correct it with one edit.
+- Run focused tests, not whole suites. Use one modern target framework that the repository supports, and add others only when the defect depends on them.
+- Restore each revision once, reuse a build until one of its inputs changes, and rebuild only the test project after adding a test. Prepare and build both snapshots in one command, run the same filter in both, and print failures and totals.
+- Read independent files together, and keep what you read.
+- Group cases that share a baseline, and bound parallel work. Do not run timing-sensitive tests beside heavy builds.
+- Leave benchmarks out: a performance claim needs a performance experiment, so report it as not assessed here.
 
 If other skills are installed, `dotnet-csrun` suits a published-package reproduction without a project, `dotnet-remote-testing` an SDK or operating system missing on this machine, `dotnet-benchmark` a performance claim, and `dotnet-change-impact` a version recommendation. None is required.
