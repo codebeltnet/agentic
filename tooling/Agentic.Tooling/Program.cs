@@ -25,6 +25,7 @@ internal static class Program
           agentic-tooling validate-metadata [--repository-root <dir>] [--ref <ref>]
           agentic-tooling stamp-launcher-guidance [--repository-root <dir>]
           agentic-tooling check-report --path <file.md>
+          agentic-tooling verify-test-execution --results <dir> --artifact <name prefix>...
           agentic-tooling verify-tooling-language [--repository-root <dir>]
           agentic-tooling run-ci-suite [--repository-root <dir>] --name <matrix-entry> [observability]
           agentic-tooling validate-repository [--repository-root <dir>] --suite <Templates|Tooling|Docfx> [--max-threads <n>] [--ref <ref>] [--version <version>] [observability]
@@ -70,6 +71,10 @@ internal static class Program
                     Checks that a generated Markdown report is complete on its own: internal links have a target, nothing links to
                     a neighboring file, code blocks are closed and no path of one machine remains. Prints one finding per line on
                     stdout; exit 1 when there are any. Whether the report explains its subject needs a reader.
+        verify-test-execution
+                    Checks, in the CI quality gate, that every test a CI job skipped ran in another one. Reads the TRX reports in
+                    the artifacts downloaded to --results, one directory each; an --artifact without a usable report is a finding.
+                    Prints one finding per line on stdout; exit 1 when there are any.
         csrun-integration
                     Optional maintainer integration for dotnet-csrun: runs the focused fixtures through a trusted local csrun.ps1
                     engine (--engine-path) or the codebeltnet/csrun:10 and :11 images (--docker), one case at a time, and keeps
@@ -104,6 +109,7 @@ internal static class Program
                 "validate-metadata" => await ValidateMetadataAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "stamp-launcher-guidance" => StampLauncherGuidance(args[1..]),
                 "check-report" => await CheckReportAsync(args[1..], cancellation.Token).ConfigureAwait(false),
+                "verify-test-execution" => await VerifyTestExecutionAsync(args[1..]).ConfigureAwait(false),
                 "verify-tooling-language" => await VerifyToolingLanguageAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "run-ci-suite" => await RunCiSuiteAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "validate-repository" => await ValidateRepositoryAsync(args[1..], cancellation.Token).ConfigureAwait(false),
@@ -231,6 +237,20 @@ internal static class Program
         var path = Path.GetFullPath(arguments.Required("--path"));
         arguments.EnsureConsumed();
         return MarkdownReportCheck.RunAsync(path, Console.Out, Console.Error, cancellationToken);
+    }
+
+    private static Task<int> VerifyTestExecutionAsync(string[] args)
+    {
+        var arguments = new ArgumentReader(args);
+        var results = Path.GetFullPath(arguments.Required("--results"));
+        var artifacts = arguments.Many("--artifact");
+        arguments.EnsureConsumed();
+        if (artifacts.Length == 0)
+        {
+            throw new ArgumentException("Name every expected artifact with --artifact: a missing report would go unnoticed otherwise.");
+        }
+
+        return TestExecutionCheck.RunAsync(results, artifacts, Console.Out, Console.Error);
     }
 
     private static async Task<int> VerifyToolingLanguageAsync(string[] args, CancellationToken cancellationToken)
