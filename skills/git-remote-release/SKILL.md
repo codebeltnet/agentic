@@ -57,7 +57,7 @@ Without an explicit repository, tag range, compare URL or branch, compare the cu
 3. If it cannot be resolved, fall back in this order: `origin/HEAD`, `upstream/HEAD`, `origin/main`, `origin/master`, `upstream/main`, `upstream/master`. If none resolves, ask for the base branch or a compare URL. Never silently use a wrong base.
 4. Describe the exact local commit, not whatever the branch name means on GitHub. Without pushing, ask GitHub for that commit with `gh api repos/<owner>/<repo>/commits/<local-head-sha> --jq .sha`, and read the branch's tip with `git ls-remote --heads <remote> refs/heads/<branch>`:
    - **GitHub has the commit.** Collect with the branch name as `<current-ref>` when the tip is that commit, and otherwise with `<local-head-sha>`. In the second case say beside the delivered link that the branch on GitHub stands elsewhere.
-   - **GitHub answers that it has no such commit** (HTTP 404 or 422). The revision is unpublished, so the collector cannot cover it. Any other error is no answer: retry or report it.
+   - **GitHub answers that it has no such commit** (HTTP 404 or 422). The revision is unpublished, so the collector cannot cover it. Read [references/manual-collection.md](references/manual-collection.md) and [references/source-attribution.md](references/source-attribution.md) before you write. List each unpublished commit under Sources as `* <subject> by <Git author name> in <short-sha> (not published on GitHub yet)`, and tell the user that nothing was pushed and that complete evidence needs a push. Any other error is no answer: retry or report it.
 
 Explicit compare URLs, release tags and named remote comparisons skip this step and resolve directly on GitHub.
 
