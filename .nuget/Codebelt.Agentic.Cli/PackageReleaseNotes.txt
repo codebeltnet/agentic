@@ -15,7 +15,7 @@ Availability: .NET 10
 - ADDED --edit and --push to git-remote-pr plan, which name the fields of an open pull request to change and authorize the push of local commits separately
 - ADDED --changes-file to git-remote-pr plan, a list of exact replacements for a targeted change that matches exact text before line-ending normalization, handles mixed LF/CRLF descriptions safely, and leaves all other text of the description as it is
 - ADDED --expected-current-sha <sha> to collect-release-evidence collect so current-branch runs fail closed instead of marking remote evidence complete when GitHub's branch tip differs from local HEAD
-- ADDED --published to git-remote-pr prepare, which compares the head that GitHub has, also from a clone that is behind or has diverged, so that a complete description can be written while local commits stay unpushed
+- ADDED --published to git-remote-pr prepare, which compares the head that GitHub has with the base commit that GitHub recorded, also from a clone that is behind or has diverged, so that a complete description can be written while local commits stay unpushed
 - ADDED --template to git-remote-pr plan, which chooses between several pull request templates without a default; the preview names the template that applies
 - ADDED assignees to the result of git-remote-pr execute, and the URL, current description, template candidates and published commit and changed-file counts of the open pull request to the result of git-remote-pr prepare
 - ADDED optional deliverables to eval definitions, which name the workspace paths of expected results so that graders can read them in directories that are otherwise left out, such as .bot
@@ -25,6 +25,7 @@ Availability: .NET 10
 - CHANGED git-remote-pr to need a template only for a complete description, and push access or assignee eligibility only for a plan that pushes or assigns
 - CHANGED git-remote-pr execute to end an approval only when a field that the plan edits changed, and no longer when somebody changed another editorial field
 - CHANGED git-remote-pr execute to verify published file inventories against the intended local comparison on creation or push and against the pre-write hosted PR inventory on metadata-only edits, while disclosing GitHub's 3,000-file API cap before approval and reporting file_verification and verified_file_count explicitly
+- CHANGED git-remote-pr plan to refuse a complete description that pushes nothing when the files of its evidence are not the files that GitHub shows for the pull request
 - CHANGED the Windows background-throttling exemption to apply at the startup of every command and of eval-runner, and to report a failure to apply it as a [WARN] line on stderr
 - CHANGED digest --validate-results to restore, build and test each example in separate steps and to count passed, failed, not compiled, not restored and not started examples and those without a test result apart from each other
 
