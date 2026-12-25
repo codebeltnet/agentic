@@ -97,6 +97,58 @@ public class GitRemotePrDescriptionTest : Test
         Assert.Equal("1\n\ntwo\n\n3", Apply("one\n\ntwo\n\nthree", ("three", "3"), ("one", "1")).Body);
     }
 
+    [Fact]
+    public void TargetedEdit_ShouldPreferExactMatchInMixedLineEndingDescriptions()
+    {
+        const string mixed = "A\nB\n\nA\r\nB";
+
+        // Quoting the exact LF excerpt edits the LF occurrence and preserves the CRLF occurrence byte-for-byte.
+        Assert.Equal("A\nC\n\nA\r\nB", Apply(mixed, ("A\nB", "A\nC")).Body);
+
+        // Quoting the exact CRLF excerpt edits the CRLF occurrence and preserves the LF occurrence byte-for-byte.
+        Assert.Equal("A\nB\n\nA\r\nC", Apply(mixed, ("A\r\nB", "A\nC")).Body);
+
+        // Both exact excerpts can be edited independently in one changeset when another paragraph remains untouched.
+        Assert.Equal("Intro\n\nA\nC\n\nA\r\nD", Apply("Intro\n\n" + mixed, ("A\r\nB", "A\r\nD"), ("A\nB", "A\nC")).Body);
+
+        // Quoting both paragraphs of a two-paragraph mixed-ending description is still rejected as a full replacement.
+        Assert.Contains("all 2 paragraphs", Assert.Throws<InvalidOperationException>(() => Apply(mixed, ("A\r\nB", "A\r\nD"), ("A\nB", "A\nC"))).Message);
+
+        // A multiline quote that exists only in an LF region succeeds even when CRLF appears elsewhere in the description.
+        Assert.Equal("X\nY\r\nC", Apply("A\nB\r\nC", ("A\nB", "X\nY")).Body);
+    }
+
+    [Fact]
+    public void TargetedEdit_ShouldRejectDuplicateExactAndAmbiguousNormalizedMatches()
+    {
+        // Duplicate exact LF and CRLF excerpts are rejected.
+        Assert.Contains("more than once", Assert.Throws<InvalidOperationException>(() => Apply("A\nB\n\nA\nB", ("A\nB", "X"))).Message);
+        Assert.Contains("more than once", Assert.Throws<InvalidOperationException>(() => Apply("A\r\nB\r\n\r\nA\r\nB", ("A\r\nB", "X"))).Message);
+
+        // When exact text is absent, ambiguous normalized matches across mixed endings are rejected rather than picking one silently.
+        const string ambiguous = "A\nB\r\nC\n\nA\r\nB\nC";
+        Assert.Contains("more than once", Assert.Throws<InvalidOperationException>(() => Apply(ambiguous, ("A\nB\nC", "X"))).Message);
+        Assert.Contains("more than once", Assert.Throws<InvalidOperationException>(() => Apply(ambiguous, ("A\r\nB\r\nC", "X"))).Message);
+    }
+
+    [Fact]
+    public void TargetedEdit_ShouldRespectSurroundingEndingsAndNotSplitCrlfPairs()
+    {
+        const string mixed = "first\r\nsecond\r\n\nthird\nfourth\n";
+
+        // Multiline insertion into a CRLF line inherits CRLF while keeping the LF region untouched byte-for-byte.
+        Assert.Equal("first\r\n2a\r\n2b\r\n\nthird\nfourth\n", Apply(mixed, ("second", "2a\n2b")).Body);
+
+        // Multiline insertion into an LF line inherits LF while keeping the CRLF region untouched byte-for-byte.
+        Assert.Equal("first\r\nsecond\r\n\n3a\n3b\nfourth\n", Apply(mixed, ("third", "3a\r\n3b")).Body);
+
+        // A leading LF quote against a CRLF boundary replaces the full CRLF sequence rather than leaving an orphaned CR.
+        Assert.Equal("line1\r\n## Plan\r\n\r\nBody", Apply("line1\r\n## Rollout\r\n\r\nBody", ("\n## Rollout", "\n## Plan")).Body);
+
+        // Overlapping normalized spans are rejected before any write.
+        Assert.Contains("overlap", Assert.Throws<InvalidOperationException>(() => Apply("foo\nbar\r\nbaz", ("foo\r\nbar", "X"), ("bar\nbaz", "Y"))).Message);
+    }
+
     [Theory]
     [InlineData("Known issue: teh cache is cold.", "teh", "the", "Known issue: the cache is cold.", false)]
     [InlineData("Known issue: the cache is cold.", "Known issue: the cache is cold.", "The cache is warm.", "The cache is warm.", true)]

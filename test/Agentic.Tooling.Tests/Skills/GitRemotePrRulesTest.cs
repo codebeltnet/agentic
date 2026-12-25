@@ -134,4 +134,54 @@ public class GitRemotePrRulesTest : Test
         parsed["draft"] = "false";
         Assert.True(PullRequestRules.GetApprovalId(plan) != PullRequestRules.GetApprovalId(parsed), "approval ID depends on JSON types");
     }
+
+    [Fact]
+    public void Verification_ShouldDistinguishCompleteCappedAndIncompleteInventories()
+    {
+        Assert.Equal(PullRequestVerification.CompleteStatus, PullRequestVerification.PlannedStatus(2999));
+        Assert.Equal(PullRequestVerification.CompleteStatus, PullRequestVerification.PlannedStatus(3000));
+        Assert.Equal(PullRequestVerification.CappedStatus, PullRequestVerification.PlannedStatus(3001));
+
+        static JsonObject[] HostedFiles(int count) =>
+            [.. Enumerable.Range(1, count).Select(i => new JsonObject { ["filename"] = $"f-{i:D4}.txt", ["status"] = "added", ["previous_filename"] = null })];
+
+        static JsonObject Pr(int changedFiles, int commits = 2) =>
+            new() { ["changed_files"] = changedFiles, ["commits"] = commits };
+
+        // Exactly 3,000 files: complete verification.
+        var exact3000 = HostedFiles(3000);
+        var (hosted3000, commits3000) = PullRequestVerification.ReadHostedInventory(Pr(3000), exact3000);
+        Assert.Equal((3000, false, 2), (hosted3000.TotalCount, hosted3000.IsCapped, commits3000));
+        var outcome3000 = PullRequestVerification.VerifyInventory(hosted3000, Pr(3000), exact3000, expectedCommits: 2);
+        Assert.Equal((PullRequestVerification.CompleteStatus, 3000, 3000, (string?)null), (outcome3000.Status, outcome3000.VerifiedFileCount, outcome3000.TotalFileCount, outcome3000.Note));
+
+        // More than 3,000 files (3,001 total, 3,000 listed): capped verification, never claiming complete.
+        var (hosted3001, _) = PullRequestVerification.ReadHostedInventory(Pr(3001), exact3000);
+        Assert.True(hosted3001.IsCapped);
+        var outcome3001Hosted = PullRequestVerification.VerifyInventory(hosted3001, Pr(3001), exact3000, expectedCommits: 2);
+        Assert.Equal((PullRequestVerification.CappedStatus, 3000, 3001), (outcome3001Hosted.Status, outcome3001Hosted.VerifiedFileCount, outcome3001Hosted.TotalFileCount));
+        Assert.Contains("3000", outcome3001Hosted.Note);
+
+        // Publication/creation with 3,001 local files against GitHub's 3,000-entry capped listing.
+        var localEntries = Enumerable.Range(1, 3001).Select(i => new PullRequestVerification.FileEntry($"f-{i:D4}.txt", "added", null)).ToArray();
+        var local3001 = new PullRequestVerification.PublishedInventory(3001, localEntries, IsCapped: true, "local");
+        var outcome3001Local = PullRequestVerification.VerifyInventory(local3001, Pr(3001), exact3000);
+        Assert.Equal((PullRequestVerification.CappedStatus, 3000, 3001), (outcome3001Local.Status, outcome3001Local.VerifiedFileCount, outcome3001Local.TotalFileCount));
+
+        // Incomplete pagination below the documented 3,000-file cap fails both pre-write and post-write.
+        Assert.Contains("incomplete pagination", Assert.Throws<InvalidOperationException>(() => PullRequestVerification.ReadHostedInventory(Pr(3001), HostedFiles(2999))).Message);
+        Assert.Contains("incomplete pagination", Assert.Throws<InvalidOperationException>(() => PullRequestVerification.VerifyInventory(local3001, Pr(3001), HostedFiles(2999))).Message);
+        Assert.Contains("expected 5", Assert.Throws<InvalidOperationException>(() => PullRequestVerification.ReadHostedInventory(Pr(5), HostedFiles(3))).Message);
+        Assert.Contains("expected 3000", Assert.Throws<InvalidOperationException>(() => PullRequestVerification.VerifyInventory(hosted3000, Pr(3000), HostedFiles(2999))).Message);
+
+        // Genuine drift: total count change, commit count change, unexpected path, duplicate path, status or rename mismatch.
+        Assert.Contains("changed files", Assert.Throws<InvalidOperationException>(() => PullRequestVerification.VerifyInventory(hosted3001, Pr(3002), exact3000)).Message);
+        Assert.Contains("commits", Assert.Throws<InvalidOperationException>(() => PullRequestVerification.VerifyInventory(hosted3000, Pr(3000, commits: 3), exact3000, expectedCommits: 2)).Message);
+        var unexpected = HostedFiles(3000);
+        unexpected[^1]["filename"] = "intruder.txt";
+        Assert.Contains("unexpected", Assert.Throws<InvalidOperationException>(() => PullRequestVerification.VerifyInventory(local3001, Pr(3001), unexpected)).Message);
+        var duplicated = HostedFiles(2);
+        duplicated[1]["filename"] = duplicated[0]["filename"]!.DeepClone();
+        Assert.Contains("duplicated", Assert.Throws<InvalidOperationException>(() => PullRequestVerification.ReadHostedInventory(Pr(2), duplicated)).Message);
+    }
 }

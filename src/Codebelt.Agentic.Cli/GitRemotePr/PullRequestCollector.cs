@@ -104,27 +104,8 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
     /// <param name="operation">What the user authorized, <see cref="PullRequestRules.Create"/> or <see cref="PullRequestRules.Update"/>, or <see langword="null"/> for a recheck, which compares the snapshot.</param>
     public async Task<(JsonObject Evidence, string Directory)> CollectAsync(string? repository, string? baseName, string? output, bool writeArtifacts, bool publishedOnly, string? operation = null)
     {
-        step("reading the local repository");
-        if ((await tools.GitAsync("rev-parse", "--is-inside-work-tree")).Trim() != "true") throw new InvalidOperationException("The current directory is not a Git working repository.");
-        var locations = (await tools.GitAsync("rev-parse", "--show-toplevel", "HEAD")).Split('\n');
-        var root = locations[0].TrimEnd('\r');
-        var localSha = locations[1].Trim();
-        var symbolic = await tools.TryGitAsync("symbolic-ref", "--quiet", "--short", "HEAD");
-        var branch = symbolic.Output.Trim();
-        if (symbolic.Code != 0 || branch.Length == 0) throw new InvalidOperationException("Detached HEAD cannot be used as a PR head.");
-        var dirty = (await tools.GitAsync("status", "--porcelain=v1", "--untracked-files=all")).TrimEnd();
-        if (dirty.Length > 0)
-        {
-            throw new InvalidOperationException($"Working tree contains uncommitted or untracked files. Commit them in a separate workflow before opening or updating a PR. No files were staged, committed, stashed, or discarded.\n{dirty}");
-        }
-
-        var directory = string.Empty;
-        if (writeArtifacts)
-        {
-            directory = await tools.GetScratchPathAsync(string.IsNullOrEmpty(output) ? Path.Combine(Path.GetTempPath(), $"git-remote-pr-{Guid.NewGuid():N}") : output, root);
-            Directory.CreateDirectory(directory);
-        }
-
+        var (root, localSha, branch) = await ReadLocalWorkspaceAsync();
+        var directory = writeArtifacts ? await PrepareScratchDirectoryAsync(output, root) : string.Empty;
         var (headRemote, remoteBranch, setUpstream, remotes) = await ResolveHeadAsync(branch);
 
         step("reading GitHub repository details");
@@ -150,6 +131,91 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
 
         step("reading the committed comparison");
         var headSha = publishedOnly ? remoteSha ?? throw new InvalidOperationException($"--published needs a branch on GitHub, and {headRemote}/{remoteBranch} does not exist there.") : localSha;
+        var (mergeBase, commits, files) = await ReadComparisonAsync(baseBranch, remoteBranch, baseSha, headSha, writeArtifacts, directory);
+
+        step("looking for an open pull request");
+        var existing = await FindExistingAsync(baseRepository, baseBranch, headRepository, remoteBranch);
+        PullRequestRules.AssertOperation(operation, existing, $"{headRepository}:{remoteBranch}", unpushed);
+        if (publishedOnly && existing is null) throw new InvalidOperationException("--published applies to an open pull request, and this branch has none.");
+        var (publishedInventory, publishedCommits) = existing is null
+            ? ((PullRequestVerification.PublishedInventory?)null, (int?)null)
+            : await ReadHostedStateAsync(baseRepository, existing);
+
+        var (template, templateCandidates) = await FindTemplateAsync(baseSha);
+        if (template is not null && writeArtifacts)
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "template.md"), await tools.GitAsync("show", $"{baseSha}:{template}"), PullRequestRules.Utf8);
+        }
+
+        var evidence = new JsonObject
+        {
+            ["schema"] = "codebeltnet/git-remote-pr/evidence/1",
+            [PullRequestFields.Repository] = baseRepository,
+            [PullRequestFields.HeadRepository] = headRepository,
+            [PullRequestFields.HeadRemote] = headRemote,
+            [PullRequestFields.RemoteBranch] = remoteBranch,
+            [PullRequestFields.Base] = baseBranch,
+            [PullRequestFields.Head] = branch,
+            [PullRequestFields.BaseSha] = baseSha,
+            [PullRequestFields.HeadSha] = headSha,
+            ["local_head_sha"] = localSha,
+            [PullRequestFields.PublishedOnly] = publishedOnly,
+            [PullRequestFields.RemoteSha] = remoteSha,
+            ["unpushed_commit_count"] = unpushed,
+            [PullRequestFields.MergeBase] = mergeBase,
+            [PullRequestFields.PushRequired] = !publishedOnly && (remoteSha != headSha || setUpstream),
+            [PullRequestFields.SetUpstreamRequired] = setUpstream,
+            ["can_push"] = canPush,
+            ["assignee_error"] = assignable.Code == 0 ? null : (assignable.Output + assignable.Error).Trim(),
+            [PullRequestFields.Assignee] = viewer,
+            [PullRequestFields.Title] = PullRequestRules.GetTitle(remoteBranch),
+            [PullRequestFields.Action] = existing is null ? PullRequestRules.Create : PullRequestRules.Update,
+            [PullRequestFields.ExistingPr] = existing,
+            [PullRequestFields.TemplatePath] = template,
+            ["template_candidates"] = new JsonArray([.. templateCandidates.Select(path => (JsonNode)path)]),
+            [PullRequestFields.Commits] = commits,
+            [PullRequestFields.Files] = files,
+            [PullRequestFields.CommitCount] = commits.Count,
+            [PullRequestFields.ChangedFileCount] = files.Count,
+            [PullRequestFields.PublishedCommitCount] = publishedCommits,
+            [PullRequestFields.PublishedChangedFileCount] = publishedInventory?.TotalCount,
+            [PullRequestFields.PublishedFiles] = publishedInventory is null ? null : PullRequestVerification.ToJsonArray(publishedInventory.Files),
+            [PullRequestFields.PublishedFilesCapped] = publishedInventory?.IsCapped ?? false,
+        };
+
+        // Creating always pushes and assigns, so it fails here. What an open pull request needs depends on the plan.
+        if (existing is null) PullRequestRules.AssertAccess(evidence, push: true, assign: true);
+        return (evidence, directory);
+    }
+
+    private async Task<(string Root, string LocalSha, string Branch)> ReadLocalWorkspaceAsync()
+    {
+        step("reading the local repository");
+        if ((await tools.GitAsync("rev-parse", "--is-inside-work-tree")).Trim() != "true") throw new InvalidOperationException("The current directory is not a Git working repository.");
+        var locations = (await tools.GitAsync("rev-parse", "--show-toplevel", "HEAD")).Split('\n');
+        var root = locations[0].TrimEnd('\r');
+        var localSha = locations[1].Trim();
+        var symbolic = await tools.TryGitAsync("symbolic-ref", "--quiet", "--short", "HEAD");
+        var branch = symbolic.Output.Trim();
+        if (symbolic.Code != 0 || branch.Length == 0) throw new InvalidOperationException("Detached HEAD cannot be used as a PR head.");
+        var dirty = (await tools.GitAsync("status", "--porcelain=v1", "--untracked-files=all")).TrimEnd();
+        if (dirty.Length > 0)
+        {
+            throw new InvalidOperationException($"Working tree contains uncommitted or untracked files. Commit them in a separate workflow before opening or updating a PR. No files were staged, committed, stashed, or discarded.\n{dirty}");
+        }
+
+        return (root, localSha, branch);
+    }
+
+    private async Task<string> PrepareScratchDirectoryAsync(string? output, string root)
+    {
+        var directory = await tools.GetScratchPathAsync(string.IsNullOrEmpty(output) ? Path.Combine(Path.GetTempPath(), $"git-remote-pr-{Guid.NewGuid():N}") : output, root);
+        Directory.CreateDirectory(directory);
+        return directory;
+    }
+
+    private async Task<(string MergeBase, JsonArray Commits, JsonArray Files)> ReadComparisonAsync(string baseBranch, string remoteBranch, string baseSha, string headSha, bool writeArtifacts, string directory)
+    {
         var mergeBase = (await tools.GitAsync("merge-base", baseSha, headSha)).Trim();
         var commits = await ReadCommitsAsync(mergeBase, headSha);
         var files = await ReadFilesAsync(mergeBase, headSha);
@@ -161,63 +227,28 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
             await File.WriteAllTextAsync(Path.Combine(directory, "final.patch"), patch, PullRequestRules.Utf8);
         }
 
-        step("looking for an open pull request");
-        var existing = await FindExistingAsync(baseRepository, baseBranch, headRepository, remoteBranch);
-        PullRequestRules.AssertOperation(operation, existing, $"{headRepository}:{remoteBranch}", unpushed);
-        if (publishedOnly && existing is null) throw new InvalidOperationException("--published applies to an open pull request, and this branch has none.");
-        var publishedCommits = existing is null ? null : (int?)commits.Count;
-        JsonArray? publishedFiles = null;
-        if (existing is not null && remoteSha is not null && remoteSha != headSha)
-        {
-            var publishedBase = (await tools.GitAsync("merge-base", baseSha, remoteSha)).Trim();
-            publishedCommits = (await ReadCommitsAsync(publishedBase, remoteSha)).Count;
-            publishedFiles = await ReadFilesAsync(publishedBase, remoteSha);
-        }
+        return (mergeBase, commits, files);
+    }
 
-        var (template, templateCandidates) = await FindTemplateAsync(baseSha);
-        if (template is not null && writeArtifacts)
-        {
-            await File.WriteAllTextAsync(Path.Combine(directory, "template.md"), await tools.GitAsync("show", $"{baseSha}:{template}"), PullRequestRules.Utf8);
-        }
-
-        var evidence = new JsonObject
-        {
-            ["schema"] = "codebeltnet/git-remote-pr/evidence/1",
-            ["repository"] = baseRepository,
-            ["head_repository"] = headRepository,
-            ["head_remote"] = headRemote,
-            ["remote_branch"] = remoteBranch,
-            ["base"] = baseBranch,
-            ["head"] = branch,
-            ["base_sha"] = baseSha,
-            ["head_sha"] = headSha,
-            ["local_head_sha"] = localSha,
-            ["published_only"] = publishedOnly,
-            ["remote_sha"] = remoteSha,
-            ["unpushed_commit_count"] = unpushed,
-            ["merge_base"] = mergeBase,
-            ["push_required"] = !publishedOnly && (remoteSha != headSha || setUpstream),
-            ["set_upstream_required"] = setUpstream,
-            ["can_push"] = canPush,
-            ["assignee_error"] = assignable.Code == 0 ? null : (assignable.Output + assignable.Error).Trim(),
-            ["assignee"] = viewer,
-            ["title"] = PullRequestRules.GetTitle(remoteBranch),
-            ["action"] = existing is null ? PullRequestRules.Create : PullRequestRules.Update,
-            ["existing_pr"] = existing,
-            ["template_path"] = template,
-            ["template_candidates"] = new JsonArray([.. templateCandidates.Select(path => (JsonNode)path)]),
-            ["commits"] = commits,
-            ["files"] = files,
-            ["commit_count"] = commits.Count,
-            ["changed_file_count"] = files.Count,
-            ["published_commit_count"] = publishedCommits,
-            ["published_changed_file_count"] = existing is null ? null : (publishedFiles ?? files).Count,
-            ["published_files"] = publishedFiles,
-        };
-
-        // Creating always pushes and assigns, so it fails here. What an open pull request needs depends on the plan.
-        if (existing is null) PullRequestRules.AssertAccess(evidence, push: true, assign: true);
-        return (evidence, directory);
+    /// <summary>
+    /// Reads the authoritative hosted PR details and file inventory from GitHub, because GitHub's PR diff can use a different
+    /// merge base than a local <c>git merge-base</c> and its files endpoint caps listings at 3,000 entries.
+    /// </summary>
+    private async Task<(PullRequestVerification.PublishedInventory Inventory, int Commits)> ReadHostedStateAsync(string baseRepository, JsonObject existing)
+    {
+        var number = existing[PullRequestFields.Number]!.ToJsonString();
+        var detail = await tools.GetAsync($"repos/{baseRepository}/pulls/{number}");
+        var listed = await tools.GetPagesAsync($"repos/{baseRepository}/pulls/{number}/files?per_page=100");
+        var (inventory, commits) = PullRequestVerification.ReadHostedInventory(detail, listed);
+        existing[PullRequestFields.HeadSha] = detail[PullRequestFields.Head]?["sha"]?.DeepClone() ?? existing[PullRequestFields.HeadSha];
+        existing[PullRequestFields.BaseSha] = detail[PullRequestFields.Base]?["sha"]?.DeepClone() ?? existing[PullRequestFields.BaseSha];
+        existing[PullRequestFields.Title] = detail[PullRequestFields.Title]?.DeepClone() ?? existing[PullRequestFields.Title];
+        existing[PullRequestFields.Body] = detail[PullRequestFields.Body]?.DeepClone();
+        existing[PullRequestFields.Draft] = detail[PullRequestFields.Draft]?.DeepClone() ?? existing[PullRequestFields.Draft];
+        existing[PullRequestFields.Assignees] = new JsonArray([.. (detail[PullRequestFields.Assignees] as JsonArray ?? []).Select(user => (JsonNode?)Text(user?["login"]))]);
+        existing[PullRequestFields.Commits] = commits;
+        existing[PullRequestFields.ChangedFiles] = inventory.TotalCount;
+        return (inventory, commits);
     }
 
     private async Task<(string Remote, string Branch, bool SetUpstream, Dictionary<string, string> Remotes)> ResolveHeadAsync(string branch)

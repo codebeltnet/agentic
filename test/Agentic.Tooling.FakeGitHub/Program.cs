@@ -120,26 +120,62 @@ async Task<string> ApiAsync(string endpoint)
 
     var published = await PublishedShaAsync();
     pr["head"]!["sha"] = published;
-    pr["commits"] = int.Parse(await GitAsync("rev-list", "--count", $"main..{published}"), CultureInfo.InvariantCulture);
-    pr["changed_files"] = (await GitAsync("diff", "--name-only", $"main...{published}")).Split('\n').Length;
-    if (Has("bad-body"))
+    if (ReadText("hosted-commits") is { Length: > 0 } hostedCommits)
+    {
+        pr["commits"] = int.Parse(hostedCommits, CultureInfo.InvariantCulture);
+    }
+    else
+    {
+        pr["commits"] = int.Parse(await GitAsync("rev-list", "--count", $"main..{published}"), CultureInfo.InvariantCulture);
+    }
+
+    if (ReadText("hosted-file-count") is { Length: > 0 } hostedCountSpec)
+    {
+        pr["changed_files"] = int.Parse(hostedCountSpec.Split(':')[0], CultureInfo.InvariantCulture);
+    }
+    else if (File.Exists(Path.Combine(state, "hosted-files.json")))
+    {
+        pr["changed_files"] = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(state, "hosted-files.json")))!.AsArray().Count;
+    }
+    else
+    {
+        var names = await GitAsync("diff", "--name-only", $"main...{published}");
+        pr["changed_files"] = names.Length == 0 ? 0 : names.Split('\n').Length;
+    }
+
+    if (HasActive("bad-title"))
+    {
+        pr["title"] = "altered-title";
+    }
+
+    if (HasActive("bad-body"))
     {
         pr["body"] = "altered";
     }
 
-    if (Has("bad-base"))
+    if (HasActive("bad-base"))
     {
         pr["base"]!["ref"] = "other";
     }
 
-    if (Has("bad-head"))
+    if (HasActive("bad-base-sha"))
+    {
+        pr["base"]!["sha"] = new string('1', 40);
+    }
+
+    if (HasActive("bad-head"))
     {
         pr["head"]!["ref"] = "other";
     }
 
-    if (Has("bad-sha"))
+    if (HasActive("bad-sha"))
     {
         pr["head"]!["sha"] = new string('0', 40);
+    }
+
+    if (ReadText("post-changed-files") is { Length: > 0 } postChanged && HasPostWrite("post-changed-files"))
+    {
+        pr["changed_files"] = int.Parse(postChanged.Split('|')[^1], CultureInfo.InvariantCulture);
     }
 
     return pr.ToJsonString();
@@ -150,23 +186,63 @@ async Task<string> PublishedShaAsync() => (await GitAsync("ls-remote", "origin",
 async Task<string> FilesAsync()
 {
     var files = new JsonArray();
-    if (!Has("bad-files"))
+    if (!HasActive("bad-files"))
     {
-        foreach (var line in (await GitAsync("diff", "--name-status", $"main...{await PublishedShaAsync()}")).Split('\n'))
+        if (ReadText("hosted-file-count") is { Length: > 0 } countSpec)
         {
-            var parts = line.TrimEnd('\r').Split('\t');
-            var status = parts[0][0] switch { 'A' => "added", 'D' => "removed", 'R' => "renamed", _ => "modified" };
-            files.Add(new JsonObject { ["filename"] = parts[^1], ["status"] = status, ["previous_filename"] = status == "renamed" ? parts[1] : null });
+            var specParts = countSpec.Split(':');
+            var total = int.Parse(specParts[0], CultureInfo.InvariantCulture);
+            var listed = specParts.Length > 1 ? int.Parse(specParts[1], CultureInfo.InvariantCulture) : Math.Min(total, 3000);
+            for (var i = 1; i <= listed; i++)
+            {
+                files.Add(new JsonObject { ["filename"] = $"file-{i:D4}.txt", ["status"] = "added", ["previous_filename"] = null });
+            }
+        }
+        else if (File.Exists(Path.Combine(state, "hosted-files.json")))
+        {
+            foreach (var entry in JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(state, "hosted-files.json")))!.AsArray())
+            {
+                files.Add(entry!.DeepClone());
+            }
+        }
+        else
+        {
+            var diffOutput = await GitAsync("diff", "--name-status", $"main...{await PublishedShaAsync()}");
+            var count = 0;
+            foreach (var line in diffOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                // GitHub's pull-request files API caps listings at 3,000 files across all pages.
+                if (count >= 3000) break;
+                var parts = line.TrimEnd('\r').Split('\t');
+                var status = parts[0][0] switch { 'A' => "added", 'D' => "removed", 'R' => "renamed", _ => "modified" };
+                files.Add(new JsonObject { ["filename"] = parts[^1], ["status"] = status, ["previous_filename"] = status == "renamed" ? parts[1] : null });
+                count++;
+            }
         }
 
+        if (HasActive("incomplete-files") && files.Count > 0) files.RemoveAt(files.Count - 1);
         // The same number of files, but one of them is not what Git says.
-        if (Has("bad-path")) files[^1]!["filename"] = "other.txt";
-        if (Has("bad-status")) files.First(file => (string?)file!["status"] == "added")!["status"] = "modified";
-        if (Has("bad-rename")) files.First(file => (string?)file!["status"] == "renamed")!["previous_filename"] = "other.txt";
+        if (HasActive("bad-path") && files.Count > 0) files[^1]!["filename"] = "other.txt";
+        if (HasActive("bad-status") && files.FirstOrDefault(file => (string?)file!["status"] == "added") is { } added) added["status"] = "modified";
+        if (HasActive("bad-rename") && files.FirstOrDefault(file => (string?)file!["status"] == "renamed") is { } renamed) renamed["previous_filename"] = "other.txt";
     }
 
-    // One file per page, so that a caller that stops after the first page sees too few.
-    return new JsonArray([.. files.Select(file => (JsonNode)new JsonArray(file!.DeepClone()))]).ToJsonString();
+    // One file per page for small PRs (proving pagination); 100 per page for large PRs (matching GitHub).
+    var pageSize = files.Count > 10 ? 100 : 1;
+    var pages = new JsonArray();
+    for (var i = 0; i < files.Count; i += pageSize)
+    {
+        var page = new JsonArray();
+        for (var j = i; j < Math.Min(i + pageSize, files.Count); j++)
+        {
+            page.Add(files[j]!.DeepClone());
+        }
+
+        pages.Add(page);
+    }
+
+    if (pages.Count == 0) pages.Add(new JsonArray());
+    return pages.ToJsonString();
 }
 
 async Task<string> CreateAsync(string[] arguments)
@@ -225,6 +301,24 @@ string Edit(string[] arguments)
 }
 
 bool Has(string marker) => File.Exists(Path.Combine(state, marker));
+
+bool HasActive(string marker) => Has(marker) || HasPostWrite($"post-{marker}");
+
+bool HasPostWrite(string marker)
+{
+    var path = Path.Combine(state, marker);
+    if (!File.Exists(path)) return false;
+    var text = File.ReadAllText(path).Trim();
+    var baseline = int.Parse(text.Split('|')[0], CultureInfo.InvariantCulture);
+    var currentWrites = File.Exists(Path.Combine(state, "writes.log")) ? File.ReadAllLines(Path.Combine(state, "writes.log")).Length : 0;
+    return currentWrites > baseline;
+}
+
+string? ReadText(string marker)
+{
+    var path = Path.Combine(state, marker);
+    return File.Exists(path) ? File.ReadAllText(path).Trim() : null;
+}
 
 void Log(string entry) => File.AppendAllText(Path.Combine(state, "writes.log"), entry + "\n");
 

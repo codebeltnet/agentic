@@ -7,6 +7,52 @@ using System.Text.RegularExpressions;
 
 namespace Codebelt.Agentic.Cli.GitRemotePr;
 
+/// <summary>Shared JSON property names and command tokens for the <c>git-remote-pr</c> workflow.</summary>
+internal static class PullRequestFields
+{
+    public const string Action = "action";
+    public const string Assignee = "assignee";
+    public const string Assignees = "assignees";
+    public const string AssignmentWrite = "assignment_write";
+    public const string Base = "base";
+    public const string BaseSha = "base_sha";
+    public const string Body = "body";
+    public const string ChangedFileCount = "changed_file_count";
+    public const string ChangedFiles = "changed_files";
+    public const string CommitCount = "commit_count";
+    public const string Commits = "commits";
+    public const string Description = "description";
+    public const string Draft = "draft";
+    public const string Edit = "edit";
+    public const string ExistingPr = "existing_pr";
+    public const string Files = "files";
+    public const string FileVerification = "file_verification";
+    public const string Head = "head";
+    public const string HeadRemote = "head_remote";
+    public const string HeadRepository = "head_repository";
+    public const string HeadSha = "head_sha";
+    public const string MergeBase = "merge_base";
+    public const string MetadataWrite = "metadata_write";
+    public const string Number = "number";
+    public const string Operation = "operation";
+    public const string Prepare = "prepare";
+    public const string PublishedChangedFileCount = "published_changed_file_count";
+    public const string PublishedCommitCount = "published_commit_count";
+    public const string PublishedFiles = "published_files";
+    public const string PublishedFilesCapped = "published_files_capped";
+    public const string PublishedOnly = "published_only";
+    public const string PushRequired = "push_required";
+    public const string RemoteBranch = "remote_branch";
+    public const string RemoteSha = "remote_sha";
+    public const string Repository = "repository";
+    public const string SetUpstreamRequired = "set_upstream_required";
+    public const string State = "state";
+    public const string Template = "template";
+    public const string TemplatePath = "template_path";
+    public const string Title = "title";
+    public const string Url = "url";
+}
+
 /// <summary>The deterministic rules of the workflow. Nothing here starts a process or touches the network.</summary>
 internal static partial class PullRequestRules
 {
@@ -16,25 +62,26 @@ internal static partial class PullRequestRules
 
     public const string Update = "UPDATE";
 
-    public const string EditTitle = "title";
+    public const string EditTitle = PullRequestFields.Title;
 
     /// <summary>A targeted change of an existing description.</summary>
-    public const string EditDescription = "description";
+    public const string EditDescription = PullRequestFields.Description;
 
     /// <summary>A complete replacement of an existing description, held to the same rules as the description of a new pull request.</summary>
     public const string EditFullDescription = "full-description";
 
-    public const string EditAssignee = "assignee";
+    public const string EditAssignee = PullRequestFields.Assignee;
 
     private static readonly string[] EditFields = [EditTitle, EditDescription, EditFullDescription, EditAssignee];
 
-    private static readonly string[] SnapshotPrFields = ["number", "state", "head_sha", "base_sha", "draft"];
+    private static readonly string[] SnapshotPrFields = [PullRequestFields.Number, PullRequestFields.State, PullRequestFields.HeadSha, PullRequestFields.BaseSha, PullRequestFields.Draft];
 
     private static readonly string[] IntentFields =
     [
-        "schema", "snapshot_key", "evidence_file", "evidence_hash", "body_file", "body_hash", "preview_file", "repository", "action", "base",
-        "head_repository", "head", "edit", "template", "title", "draft", "assignee", "push_required", "set_upstream_required", "metadata_write", "assignment_write",
-        "existing_pr_number", "existing_pr_url", "commit_count", "changed_file_count", "review_hash",
+        "schema", "snapshot_key", "evidence_file", "evidence_hash", "body_file", "body_hash", "preview_file", PullRequestFields.Repository, PullRequestFields.Action, PullRequestFields.Base,
+        PullRequestFields.HeadRepository, PullRequestFields.Head, PullRequestFields.Edit, PullRequestFields.Template, PullRequestFields.Title, PullRequestFields.Draft, PullRequestFields.Assignee,
+        PullRequestFields.PushRequired, PullRequestFields.SetUpstreamRequired, PullRequestFields.MetadataWrite, PullRequestFields.AssignmentWrite,
+        "existing_pr_number", "existing_pr_url", PullRequestFields.CommitCount, PullRequestFields.ChangedFileCount, PullRequestFields.FileVerification, "review_hash",
     ];
 
     public static readonly UTF8Encoding Utf8 = new(false);
@@ -75,9 +122,9 @@ internal static partial class PullRequestRules
         }
 
         if (requested.Contains(EditDescription) && requested.Contains(EditFullDescription)) throw new InvalidOperationException("--edit accepts either description or full-description, not both.");
-        AssertContent(existing, "title", EditTitle, "--title", requested.Contains(EditTitle), hasTitle);
-        AssertContent(existing, "description", EditDescription, "--changes-file", requested.Contains(EditDescription), hasChanges);
-        AssertContent(existing, "description", EditFullDescription, "--body-file", requested.Contains(EditFullDescription), hasBody);
+        AssertContent(existing, PullRequestFields.Title, EditTitle, "--title", requested.Contains(EditTitle), hasTitle);
+        AssertContent(existing, PullRequestFields.Description, EditDescription, "--changes-file", requested.Contains(EditDescription), hasChanges);
+        AssertContent(existing, PullRequestFields.Description, EditFullDescription, "--body-file", requested.Contains(EditFullDescription), hasBody);
         return [.. EditFields.Where(requested.Contains)];
     }
 
@@ -86,7 +133,7 @@ internal static partial class PullRequestRules
         if (authorized && !supplied) throw new InvalidOperationException($"--edit {field} needs {option}.");
         if (supplied && !authorized)
         {
-            throw new InvalidOperationException($"{Text(existing["url"])} is already open and keeps its {name}. {option} needs --edit {field}, which only an explicit request to change that field authorizes.");
+            throw new InvalidOperationException($"{Text(existing[PullRequestFields.Url])} is already open and keeps its {name}. {option} needs --edit {field}, which only an explicit request to change that field authorizes.");
         }
     }
 
@@ -103,7 +150,7 @@ internal static partial class PullRequestRules
 
         if (operation == Create && existing is not null)
         {
-            throw new InvalidOperationException($"{Text(existing["url"])} is already open for {head}, so none is created. Its title, description and assignees are unchanged, and {unpushed ?? 0} local commits are not pushed. Changing it or pushing to it needs its own request.");
+            throw new InvalidOperationException($"{Text(existing[PullRequestFields.Url])} is already open for {head}, so none is created. Its title, description and assignees are unchanged, and {unpushed ?? 0} local commits are not pushed. Changing it or pushing to it needs its own request.");
         }
     }
 
@@ -111,39 +158,39 @@ internal static partial class PullRequestRules
 
     public static IEnumerable<string> GetPreserved(string[] edits)
     {
-        if (!edits.Contains(EditTitle)) yield return "title";
-        if (!EditsBody(edits)) yield return "description";
-        if (!edits.Contains(EditAssignee)) yield return "assignees";
+        if (!edits.Contains(EditTitle)) yield return PullRequestFields.Title;
+        if (!EditsBody(edits)) yield return PullRequestFields.Description;
+        if (!edits.Contains(EditAssignee)) yield return PullRequestFields.Assignees;
         yield return "labels, milestone, reviewers and comments";
     }
 
     /// <summary>The GitHub fields behind <paramref name="edits"/>: those whose change by someone else must end an approval.</summary>
     public static IEnumerable<string> GetEditedPrFields(string[] edits)
     {
-        if (edits.Contains(EditTitle)) yield return "title";
-        if (EditsBody(edits)) yield return "body";
-        if (edits.Contains(EditAssignee)) yield return "assignees";
+        if (edits.Contains(EditTitle)) yield return PullRequestFields.Title;
+        if (EditsBody(edits)) yield return PullRequestFields.Body;
+        if (edits.Contains(EditAssignee)) yield return PullRequestFields.Assignees;
     }
 
     /// <summary>Whether local <c>HEAD</c> has commits that GitHub does not, also when the evidence leaves them out.</summary>
     public static bool HasUnpushedCommits(JsonObject evidence) => evidence["unpushed_commit_count"] is not JsonValue count || count.GetValue<int>() > 0;
 
     /// <summary>Whether the compared head itself is not on GitHub, so that text written from this evidence would describe unpublished changes.</summary>
-    public static bool CoversUnpublishedCommits(JsonObject evidence) => Text(evidence["remote_sha"]) != Text(evidence["head_sha"]);
+    public static bool CoversUnpublishedCommits(JsonObject evidence) => Text(evidence[PullRequestFields.RemoteSha]) != Text(evidence[PullRequestFields.HeadSha]);
 
     /// <summary>Checks the access that the planned writes need. An account can often edit a pull request without being able to push to it or to be assigned.</summary>
     public static void AssertAccess(JsonObject evidence, bool push, bool assign)
     {
-        if (push && !Flag(evidence["can_push"])) throw new InvalidOperationException($"Authenticated account {Text(evidence["assignee"])} cannot push to {Text(evidence["head_repository"])}.");
+        if (push && !Flag(evidence["can_push"])) throw new InvalidOperationException($"Authenticated account {Text(evidence[PullRequestFields.Assignee])} cannot push to {Text(evidence[PullRequestFields.HeadRepository])}.");
         if (assign && Text(evidence["assignee_error"]) is { } error)
         {
-            throw new InvalidOperationException($"Authenticated account {Text(evidence["assignee"])} is not assignable in {Text(evidence["repository"])}. GitHub assignee preflight failed: {error}");
+            throw new InvalidOperationException($"Authenticated account {Text(evidence[PullRequestFields.Assignee])} is not assignable in {Text(evidence[PullRequestFields.Repository])}. GitHub assignee preflight failed: {error}");
         }
     }
 
     public static void AssertDraft(JsonObject? existing, bool draft)
     {
-        if (draft && existing is not null && !Flag(existing["draft"])) throw new InvalidOperationException("An existing ready PR cannot be converted to draft by this workflow.");
+        if (draft && existing is not null && !Flag(existing[PullRequestFields.Draft])) throw new InvalidOperationException("An existing ready PR cannot be converted to draft by this workflow.");
     }
 
     /// <summary>The template behind a complete description. Only that content depends on one, so nothing else fails when several exist.</summary>
@@ -154,7 +201,7 @@ internal static partial class PullRequestRules
         {
             return isGenerated && candidates.Length > 0
                 ? throw new InvalidOperationException($"Multiple PR templates exist without a default: {string.Join(", ", candidates)}. Ask which PR type to use, then name its template with --template <path>.")
-                : Text(evidence["template_path"]);
+                : Text(evidence[PullRequestFields.TemplatePath]);
         }
 
         if (isGenerated && candidates.Contains(chosen, StringComparer.Ordinal)) return chosen;
@@ -171,9 +218,9 @@ internal static partial class PullRequestRules
     /// </summary>
     public static void AssertBody(JsonObject evidence, string[] edits, string body)
     {
-        var existing = evidence["existing_pr"] as JsonObject;
+        var existing = evidence[PullRequestFields.ExistingPr] as JsonObject;
         var isGenerated = IsGeneratedBody(existing, edits);
-        var current = isGenerated ? string.Empty : Text(existing!["body"]) ?? string.Empty;
+        var current = isGenerated ? string.Empty : Text(existing![PullRequestFields.Body]) ?? string.Empty;
         if (isGenerated && string.IsNullOrWhiteSpace(body)) throw new InvalidOperationException("PR title and body must both be nonempty.");
         var known = DiffHunk().Matches(current).GroupBy(match => match.Value, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
         if (DiffHunk().Matches(body).GroupBy(match => match.Value, StringComparer.Ordinal).Any(group => group.Count() > known.GetValueOrDefault(group.Key)))
@@ -186,8 +233,10 @@ internal static partial class PullRequestRules
 
     /// <summary>
     /// Applies a targeted edit: each change replaces the one place where the description holds its <c>old</c> text, and
-    /// everything that no change quotes stays as it is, so an edit of one paragraph cannot rewrite another. When the changes
-    /// together quote a whole description of several paragraphs, that is a replacement and needs the scope for one.
+    /// everything that no change quotes stays byte-for-byte as it is, so an edit of one paragraph cannot rewrite another.
+    /// Exact matching runs before any line-ending normalization; normalized matching is used only when the exact text is
+    /// absent and matches unambiguously. When the changes together quote a whole description of several paragraphs, that is
+    /// a replacement and needs the scope for one.
     /// </summary>
     public static (string Body, bool ReplacesAll) ApplyChanges(string current, JsonNode? changes)
     {
@@ -196,20 +245,36 @@ internal static partial class PullRequestRules
             throw new InvalidOperationException("""The changes file must hold a JSON array of changes, each with the text to replace and its replacement: [{"old": "Tuesday", "new": "Thursday"}].""");
         }
 
-        // GitHub's editor stores CRLF; a quoted line break stands for whichever ending the description uses.
-        var ending = current.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-        string Adapt(JsonNode? text) => Text(text)!.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", ending, StringComparison.Ordinal);
-        if (string.IsNullOrWhiteSpace(current) && array.Count == 1 && Text(array[0]!["old"])!.Length == 0) return (Adapt(array[0]!["new"]), false);
+        if (string.IsNullOrWhiteSpace(current) && array.Count == 1 && Text(array[0]!["old"])!.Length == 0)
+        {
+            return (AdaptReplacement(Text(array[0]!["new"])!, DetectEnding(current, 0, current.Length)), false);
+        }
+
+        (string Normalized, int[] Map)? normalized = null;
+        var resolved = new List<(int Start, int Length, string Old, string Replacement)>(array.Count);
+        foreach (var change in array)
+        {
+            var rawOld = Text(change!["old"])!;
+            var rawNew = Text(change["new"])!;
+            var (start, length) = LocateSpan(current, rawOld, ref normalized);
+            resolved.Add((start, length, rawOld, AdaptReplacement(rawNew, DetectEnding(current, start, length))));
+        }
+
+        resolved.Sort(static (left, right) =>
+        {
+            var byStart = left.Start.CompareTo(right.Start);
+            return byStart != 0 ? byStart : left.Length.CompareTo(right.Length);
+        });
 
         var body = new StringBuilder();
         var kept = new StringBuilder();
         var position = 0;
-        foreach (var (start, old, replacement) in array.Select(change => (Locate(current, Adapt(change!["old"])), Adapt(change["old"]), Adapt(change["new"]))).OrderBy(change => change.Item1))
+        foreach (var (start, length, old, replacement) in resolved)
         {
             if (start < position) throw new InvalidOperationException($"Two changes overlap at '{Excerpt(old)}'. Combine them into one.");
             kept.Append(current, position, start - position);
             body.Append(current, position, start - position).Append(replacement);
-            position = start + old.Length;
+            position = start + length;
         }
 
         kept.Append(current, position, current.Length - position);
@@ -221,15 +286,101 @@ internal static partial class PullRequestRules
             : (body.ToString(), replacesAll);
     }
 
-    private static int Locate(string current, string old)
+    private static (int Start, int Length) LocateSpan(string current, string rawOld, ref (string Normalized, int[] Map)? normalized)
     {
-        if (old.Length == 0) throw new InvalidOperationException("A change has no old text. To add text, quote what stands next to it and repeat that in the new text.");
-        var start = current.IndexOf(old, StringComparison.Ordinal);
-        if (start < 0) throw new InvalidOperationException($"The description does not contain '{Excerpt(old)}'. Quote the text exactly as current-description.md has it.");
-        return current.IndexOf(old, start + 1, StringComparison.Ordinal) < 0
-            ? start
-            : throw new InvalidOperationException($"The description contains '{Excerpt(old)}' more than once. Quote more of the text around the place that changes.");
+        if (rawOld.Length == 0) throw new InvalidOperationException("A change has no old text. To add text, quote what stands next to it and repeat that in the new text.");
+        var exact = IndexOfExact(current, rawOld, 0);
+        if (exact >= 0)
+        {
+            return IndexOfExact(current, rawOld, exact + 1) < 0
+                ? (exact, rawOld.Length)
+                : throw new InvalidOperationException($"The description contains '{Excerpt(rawOld)}' more than once. Quote more of the text around the place that changes.");
+        }
+
+        normalized ??= NormalizeWithMap(current);
+        var (normText, map) = normalized.Value;
+        var normOld = rawOld.Replace("\r\n", "\n", StringComparison.Ordinal);
+        var start = normText.IndexOf(normOld, StringComparison.Ordinal);
+        if (start < 0) throw new InvalidOperationException($"The description does not contain '{Excerpt(rawOld)}'. Quote the text exactly as current-description.md has it.");
+        if (normText.IndexOf(normOld, start + 1, StringComparison.Ordinal) >= 0)
+        {
+            throw new InvalidOperationException($"The description contains '{Excerpt(rawOld)}' more than once. Quote more of the text around the place that changes.");
+        }
+
+        var originalStart = map[start];
+        return (originalStart, map[start + normOld.Length] - originalStart);
     }
+
+    private static int IndexOfExact(string current, string target, int startIndex)
+    {
+        for (var index = startIndex; index <= current.Length - target.Length;)
+        {
+            var found = current.IndexOf(target, index, StringComparison.Ordinal);
+            if (found < 0) return -1;
+            var splitsStart = target[0] == '\n' && found > 0 && current[found - 1] == '\r';
+            var splitsEnd = target[^1] == '\r' && found + target.Length < current.Length && current[found + target.Length] == '\n';
+            if (!splitsStart && !splitsEnd) return found;
+            index = found + 1;
+        }
+
+        return -1;
+    }
+
+    private static (string Normalized, int[] Map) NormalizeWithMap(string text)
+    {
+        var builder = new StringBuilder(text.Length);
+        var map = new List<int>(text.Length + 1);
+        var i = 0;
+        while (i < text.Length)
+        {
+            map.Add(i);
+            if (text[i] == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
+            {
+                builder.Append('\n');
+                i += 2;
+            }
+            else
+            {
+                builder.Append(text[i]);
+                i++;
+            }
+        }
+
+        map.Add(text.Length);
+        return (builder.ToString(), [.. map]);
+    }
+
+    private static string? DetectEnding(string current, int start, int length)
+    {
+        var hasCrlf = false;
+        var hasBareLf = false;
+        var end = start + length;
+        for (var i = start; i < end; i++)
+        {
+            if (current[i] != '\n') continue;
+            if (i > start && current[i - 1] == '\r') hasCrlf = true;
+            else hasBareLf = true;
+        }
+
+        if (hasCrlf && hasBareLf) return null;
+        if (hasCrlf) return "\r\n";
+        if (hasBareLf) return "\n";
+
+        var after = current.IndexOf('\n', end);
+        if (after >= 0) return after > 0 && current[after - 1] == '\r' ? "\r\n" : "\n";
+        if (start > 0)
+        {
+            var before = current.LastIndexOf('\n', start - 1);
+            if (before >= 0) return before > 0 && current[before - 1] == '\r' ? "\r\n" : "\n";
+        }
+
+        return null;
+    }
+
+    private static string AdaptReplacement(string replacement, string? ending) =>
+        ending is null
+            ? replacement
+            : replacement.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", ending, StringComparison.Ordinal);
 
     private static string Excerpt(string text)
     {
@@ -356,17 +507,24 @@ internal static partial class PullRequestRules
     /// </summary>
     public static string GetSnapshotKey(JsonObject evidence, string[] edits)
     {
-        var pr = evidence["existing_pr"] as JsonObject;
+        var pr = evidence[PullRequestFields.ExistingPr] as JsonObject;
         var paths = new JsonArray();
         foreach (var file in Files(evidence)) paths.Add($"{Text(file["status"])}:{Text(file["old_path"])}:{Text(file["path"])}");
         var fields = new JsonObject();
-        foreach (var name in new[] { "repository", "head_repository", "base", "head", "head_remote", "remote_branch", "set_upstream_required", "assignee", "template_path", "base_sha", "head_sha", "remote_sha", "merge_base" })
+        foreach (var name in new[] { PullRequestFields.Repository, PullRequestFields.HeadRepository, PullRequestFields.Base, PullRequestFields.Head, PullRequestFields.HeadRemote, PullRequestFields.RemoteBranch, PullRequestFields.SetUpstreamRequired, PullRequestFields.Assignee, PullRequestFields.TemplatePath, PullRequestFields.BaseSha, PullRequestFields.HeadSha, PullRequestFields.RemoteSha, PullRequestFields.MergeBase, PullRequestFields.PublishedCommitCount, PullRequestFields.PublishedChangedFileCount })
         {
             fields[name] = Clone(evidence[name]);
         }
 
         foreach (var name in SnapshotPrFields.Concat(GetEditedPrFields(edits))) fields["pr_" + name] = Clone(pr?[name]);
         fields["paths"] = paths;
+        if (evidence[PullRequestFields.PublishedFiles] is JsonArray published)
+        {
+            var publishedPaths = new JsonArray();
+            foreach (var file in published.OfType<JsonObject>()) publishedPaths.Add($"{Text(file["status"])}:{Text(file["old_path"])}:{Text(file["path"])}");
+            fields[PullRequestFields.PublishedFiles] = publishedPaths;
+        }
+
         return Hash(Utf8.GetBytes(Canonical(fields)));
     }
 
@@ -376,27 +534,32 @@ internal static partial class PullRequestRules
         foreach (var (label, value) in new[] { ("Approved", approved), ("Current", current) })
         {
             lines.Add($"{label} snapshot:");
-            lines.Add($"- HEAD: {Text(value["head_sha"])}");
-            lines.Add($"- Base: {Text(value["base"])} ({Text(value["base_sha"])})");
-            lines.Add($"- Commits: {Canonical(value["commit_count"])}");
-            lines.Add($"- Changed files: {Canonical(value["changed_file_count"])}");
+            lines.Add($"- HEAD: {Text(value[PullRequestFields.HeadSha])}");
+            lines.Add($"- Base: {Text(value[PullRequestFields.Base])} ({Text(value[PullRequestFields.BaseSha])})");
+            lines.Add($"- Commits: {Canonical(value[PullRequestFields.CommitCount])}");
+            lines.Add($"- Changed files: {Canonical(value[PullRequestFields.ChangedFileCount])}");
         }
 
-        foreach (var name in new[] { "repository", "head_repository", "head", "head_remote", "remote_branch", "remote_sha", "set_upstream_required", "merge_base", "assignee", "template_path" })
+        foreach (var name in new[] { PullRequestFields.Repository, PullRequestFields.HeadRepository, PullRequestFields.Head, PullRequestFields.HeadRemote, PullRequestFields.RemoteBranch, PullRequestFields.RemoteSha, PullRequestFields.SetUpstreamRequired, PullRequestFields.MergeBase, PullRequestFields.Assignee, PullRequestFields.TemplatePath, PullRequestFields.PublishedCommitCount, PullRequestFields.PublishedChangedFileCount })
         {
             if (!SameJson(approved[name], current[name])) lines.Add($"- {name}: {Canonical(approved[name])} -> {Canonical(current[name])}");
         }
 
-        var before = approved["existing_pr"] as JsonObject;
-        var after = current["existing_pr"] as JsonObject;
+        if (!SameJson(approved[PullRequestFields.PublishedFiles], current[PullRequestFields.PublishedFiles]))
+        {
+            lines.Add("- published_files: hosted PR file inventory differs from the approved snapshot.");
+        }
+
+        var before = approved[PullRequestFields.ExistingPr] as JsonObject;
+        var after = current[PullRequestFields.ExistingPr] as JsonObject;
         if (before is not null && after is not null)
         {
-            foreach (var name in new[] { "number", "url", "state", "title", "draft", "head_sha", "base_sha", "assignees" })
+            foreach (var name in new[] { PullRequestFields.Number, PullRequestFields.Url, PullRequestFields.State, PullRequestFields.Title, PullRequestFields.Draft, PullRequestFields.HeadSha, PullRequestFields.BaseSha, PullRequestFields.Assignees })
             {
                 if (!SameJson(before[name], after[name])) lines.Add($"- PR {name}: {Canonical(before[name])} -> {Canonical(after[name])}");
             }
 
-            if (!SameJson(before["body"], after["body"])) lines.Add("- PR body: complete body differs from the approved snapshot.");
+            if (!SameJson(before[PullRequestFields.Body], after[PullRequestFields.Body])) lines.Add("- PR body: complete body differs from the approved snapshot.");
         }
         else if (before is not null || after is not null)
         {
@@ -406,7 +569,7 @@ internal static partial class PullRequestRules
         return string.Join('\n', lines);
     }
 
-    public static IEnumerable<JsonObject> Files(JsonObject evidence) => (evidence["files"] as JsonArray ?? []).OfType<JsonObject>();
+    public static IEnumerable<JsonObject> Files(JsonObject evidence) => (evidence[PullRequestFields.Files] as JsonArray ?? []).OfType<JsonObject>();
 
     private static string Canonical(JsonNode? node) => Clone(node)?.ToJsonString(Compact) ?? "null";
 

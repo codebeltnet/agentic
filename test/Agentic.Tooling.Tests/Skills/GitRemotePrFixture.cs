@@ -125,9 +125,20 @@ internal sealed class GitRemotePrFixture : IDisposable
 
     public static string Editorial(JsonObject pr) => string.Join('\n', new[] { "title", "body", "assignees", "labels", "milestone", "requested_reviewers" }.Select(name => pr[name]!.ToJsonString()));
 
-    public void Mark(string name) => File.WriteAllText(Path.Combine(State, name), string.Empty);
+    public void Mark(string name, string content = "") => File.WriteAllText(Path.Combine(State, name), content);
 
-    public void Unmark(string name) => File.Delete(Path.Combine(State, name));
+    /// <summary>Activates a FakeGitHub fault only after a subsequent write is recorded, simulating a post-write verification failure.</summary>
+    public void MarkAfterWrite(string name, string? payload = null)
+    {
+        var baseline = Writes.Length.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        Mark($"post-{name}", payload is null ? baseline : $"{baseline}|{payload}");
+    }
+
+    public void Unmark(string name)
+    {
+        File.Delete(Path.Combine(State, name));
+        File.Delete(Path.Combine(State, $"post-{name}"));
+    }
 
     public void Write(string path, string content)
     {
