@@ -16,25 +16,26 @@ gh api --paginate "repos/{owner}/{repo}/pulls/{number}/files?per_page=100"
 
 ## A current branch that GitHub does not have
 
-Local Git defines the range, and GitHub adds what it knows about each commit in it. The local copy of the default branch may be outdated, so let a throwaway clone in a temporary directory fetch the current one. It borrows the objects of the working repository and changes nothing there. In the working repository, note `{root}` (`git rev-parse --show-toplevel`), `{localHead}` (`git rev-parse HEAD`), `{localBase}` (`git rev-parse` of the resolved local base) and whether `git rev-parse --is-shallow-repository` prints `true`. Then run:
+When the user supplies the evidence and nothing can be queried, use what it says about the current default branch, the commits and the final diff instead of running these commands. Rules 1 to 5 still apply. Otherwise local Git defines the range, and GitHub adds what it knows about each commit in it. The local copy of the default branch may be outdated, so let a throwaway clone in a new temporary directory fetch the current one. It borrows the objects of the working repository and changes nothing there. In the working repository, note `{root}` (`git rev-parse --show-toplevel`), `{localHead}` (`git rev-parse HEAD`), `{remoteUrl}` (`git remote get-url` of the remote resolved in Step 1, because `origin` means the working repository inside the clone) and whether `git rev-parse --is-shallow-repository` prints `true`. Then run:
 
 ```bash
-git clone --quiet --bare --shared "{root}" {temporaryDirectory}/range.git
-cd {temporaryDirectory}/range.git
-git fetch --quiet {remoteUrl} refs/heads/{defaultBranch}:refs/range/base
-git log --topo-order --format="%H%x09%an%x09%ae%x09%s%x09%b" refs/range/base..{localHead}
-git merge-tree --write-tree refs/range/base {localHead}
+git clone --quiet --bare --shared "{root}" "{temporaryDirectory}/range.git"
+git --git-dir="{temporaryDirectory}/range.git" fetch --quiet "{remoteUrl}" refs/heads/{defaultBranch}:refs/range/base
+git --git-dir="{temporaryDirectory}/range.git" log --topo-order --format="%H%x09%an%x09%ae%x09%s%x09%b" refs/range/base..{localHead}
+git --git-dir="{temporaryDirectory}/range.git" merge-tree --write-tree refs/range/base {localHead}
 ```
 
 Only when `merge-tree` exits with 0, compare the tree it printed, as a separate command:
 
 ```bash
-git diff --no-ext-diff refs/range/base {mergeTree}
+git --git-dir="{temporaryDirectory}/range.git" diff --no-ext-diff refs/range/base {mergeTree}
 ```
+
+Keep `--git-dir` on every command, so that none of them can reach the working repository when the clone failed. Without the clone or the fetched default branch there is no range: retry, or report the error and stop. An outdated local base is no substitute, because it lists work that has already shipped as new.
 
 1. **Take the inventory from this log and nothing else.** Whether the branch is ahead of its remote counterpart, has diverged from it or has none never changes the range. Another list, such as `{remoteTip}..HEAD`, also holds commits from outside it, for example after the default branch was merged into the branch.
 2. **Read this diff as a prospective merge result.** It shows what merging the branch now would change in the current default branch, including removals, renames and changes made inside merges. That makes it the final diff for the notes. It is not the comparison that GitHub shows for a pull request, and nothing has been merged, so never present it as either.
-3. **Without a clean merge there is no final diff.** This holds for a conflict (exit code 1), any other failure, a shallow repository and a Git version before 2.38. Never use a tree that a failed `merge-tree` printed, and never let another diff take its place. Describe only what the patches of the inventory's commits show. State the reason below the source lines and in the response, and call the evidence incomplete. When only the fetch fails, set the base with `git update-ref refs/range/base {localBase}`, continue, and call the result incomplete as well, because the default branch may have moved. Delete the clone afterwards.
+3. **After a merge that is not clean there is no final diff.** This holds for a conflict (exit code 1), any other failure, a shallow repository and a Git version before 2.38. Never use a tree that a failed `merge-tree` printed, and never let another diff take its place. Describe only what the patches of the inventory's commits show. State the reason below the source lines and in the response, and call the evidence incomplete. Delete the clone afterwards.
 4. **Ask GitHub for each commit of the inventory** by its SHA, and keep the answer per commit:
    - **Published:** collect everything below from GitHub. When the branch's tip on GitHub is an ancestor of `HEAD`, the collector can do that for the published part (`{defaultBranch}` to `{remoteTip}`, with `--expected-current-sha {remoteTip}`). Use its answer for commits of the inventory only. It does not cover the revision, so never report it as complete and never verify the notes against it.
    - **Unpublished**, because GitHub answers that it has no such commit (HTTP 404 or 422): local Git is all the evidence there is. Follow the rule for unpublished commits in [source-attribution.md](source-attribution.md#which-sources-qualify).
