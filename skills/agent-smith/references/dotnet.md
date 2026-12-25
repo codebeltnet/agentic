@@ -97,7 +97,7 @@ Prefer the process runner the repository already has. Where only .NET 11 or late
 Every change or proposal that touches streams, exit codes or child processes includes these tests. When you cannot run them, name each one that applies and say that it has not run. Start the built program as a process, because in-process tests with `Console.SetOut` miss host logging, exit codes and pipe behavior. Capture stdout, stderr and the exit code separately and assert:
 
 - structured stdout parses as a whole, also in a run that writes warnings to stderr and exits with `0`;
-- a failing run exits with its documented code, explains itself on stderr and leaves no partial result on stdout that a consumer would accept;
+- a failing run exits with its documented code, explains itself on stderr, where you look for the message itself because host messages come before it, and leaves no partial result on stdout that a consumer would accept;
 - piped input, empty input and a closed stdin handle end without a prompt or a hang, and canceling while a read is pending ends the process;
 - a child that writes more than a pipe buffer, such as 1 MB, to stdout and to stderr completes, and a canceled run leaves no process behind.
 

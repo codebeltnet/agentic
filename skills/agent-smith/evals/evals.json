@@ -530,7 +530,7 @@
     },
     {
       "id": 42,
-      "prompt": "/agent-smith the nightly job runs `stock export --json` from this small .NET CLI and its importer rejects the output as invalid JSON. Operators still want to see the cold-cache warning, and people use the plain `stock export` table every day. Make the command safe for the job. The project is under evals/files/stock-cli and needs no package download.",
+      "prompt": "/agent-smith the nightly job runs `stock export --json` from this small .NET CLI and its importer rejects the output as invalid JSON. Operators still want to see the cold-cache warning, and people use the plain `stock export` table every day. Make the command safe for the job. The project is in this repository, with its contract in README.md, and needs no package download.",
       "files": [
         "evals/files/stock-cli/README.md",
         "evals/files/stock-cli/stock.csv",
