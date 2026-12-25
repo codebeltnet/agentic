@@ -25,7 +25,7 @@ public sealed class TestExecutionCheckTest(ITestOutputHelper output) : Test(outp
         Report(temp, "TestExecution-tooling", ("Demo.Everywhere", "Passed"), ("Demo.NeedsAPlatform", linux));
         Report(temp, "TestResults-Release-Windows-X64-0123", windows is null ? [("Demo.Everywhere", "Passed")] : [("Demo.Everywhere", "Passed"), ("Demo.NeedsAPlatform", windows)]);
 
-        var findings = TestExecutionCheck.Inspect(temp.Path, Artifacts);
+        var findings = TestExecutionCheck.Inspect(temp.Path, Artifacts, TestContext.Current.CancellationToken);
 
         if (accepted)
         {
@@ -48,7 +48,7 @@ public sealed class TestExecutionCheckTest(ITestOutputHelper output) : Test(outp
         Report(temp, "TestExecution-tooling", (name, "Passed"), (name, "NotExecuted"));
         Report(temp, "TestResults-Release-Windows-X64-0123", (name, "Passed"), (name, second));
 
-        Assert.Equal(accepted, TestExecutionCheck.Inspect(temp.Path, Artifacts).Count == 0);
+        Assert.Equal(accepted, TestExecutionCheck.Inspect(temp.Path, Artifacts, TestContext.Current.CancellationToken).Count == 0);
     }
 
     [Theory]
@@ -67,7 +67,41 @@ public sealed class TestExecutionCheckTest(ITestOutputHelper output) : Test(outp
             File.WriteAllText(Path.Combine(windows, "run.trx"), content);
         }
 
-        Assert.StartsWith("TestResults-Release-Windows:", Assert.Single(TestExecutionCheck.Inspect(temp.Path, Artifacts)), StringComparison.Ordinal);
+        Assert.StartsWith("TestResults-Release-Windows:", Assert.Single(TestExecutionCheck.Inspect(temp.Path, Artifacts, TestContext.Current.CancellationToken)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldReportFindingsThatCannotBeWrittenAsFailure()
+    {
+        using var temp = new TempDirectory();
+        using var stdout = new FullDiskWriter();
+        using var stderr = new StringWriter();
+
+        Assert.Equal(1, await TestExecutionCheck.RunAsync(temp.Path, Artifacts, stdout, stderr, TestContext.Current.CancellationToken));
+
+        Assert.StartsWith("[FAILED] verify-test-execution | no space left", Assert.Single(TerminalLines(stderr)), StringComparison.Ordinal);
+    }
+
+    /// <summary>The entry point reports a cancellation, so a terminal line of the command would be a second one.</summary>
+    [Theory]
+    [InlineData(true)] // before the first report is read
+    [InlineData(false)] // between two findings
+    public async Task RunAsync_ShouldLeaveCancellationToTheEntryPoint(bool beforeReading)
+    {
+        using var temp = new TempDirectory();
+        Report(temp, "TestExecution-tooling", ("Demo.First", "NotExecuted"), ("Demo.Second", "NotExecuted"));
+        using var cancellation = new CancellationTokenSource();
+        using var stdout = new CancellingWriter(cancellation);
+        using var stderr = new StringWriter();
+        if (beforeReading)
+        {
+            await cancellation.CancelAsync();
+        }
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => TestExecutionCheck.RunAsync(temp.Path, ["TestExecution-tooling"], stdout, stderr, cancellation.Token));
+
+        Assert.Equal(beforeReading ? 0 : 1, stdout.Lines);
+        Assert.Empty(TerminalLines(stderr));
     }
 
     /// <summary>Through the executable, with the repeated option that the workflow passes.</summary>
@@ -91,6 +125,25 @@ public sealed class TestExecutionCheckTest(ITestOutputHelper output) : Test(outp
 
         Assert.Equal(1, (await RunAsync(temp, [.. Artifacts, "TestExecution-docfx"])).ExitCode);
         Assert.Equal(2, (await RunAsync(temp, [])).ExitCode);
+    }
+
+    private static string[] TerminalLines(StringWriter stderr) =>
+        [.. stderr.ToString().Split('\n').Where(line => line.StartsWith("[COMPLETE]", StringComparison.Ordinal) || line.StartsWith("[FAILED]", StringComparison.Ordinal) || line.StartsWith("[CANCELLED]", StringComparison.Ordinal))];
+
+    private sealed class CancellingWriter(CancellationTokenSource cancellation) : StringWriter
+    {
+        public int Lines { get; private set; }
+
+        public override Task WriteLineAsync(string? value)
+        {
+            Lines++;
+            return cancellation.CancelAsync();
+        }
+    }
+
+    private sealed class FullDiskWriter : StringWriter
+    {
+        public override Task WriteLineAsync(string? value) => throw new IOException("no space left");
     }
 
     private static Task<SkillScriptResult> RunAsync(TempDirectory temp, string[] artifacts) =>

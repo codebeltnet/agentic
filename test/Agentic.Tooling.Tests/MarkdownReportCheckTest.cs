@@ -109,6 +109,25 @@ public sealed class MarkdownReportCheckTest(ITestOutputHelper output) : Test(out
         Assert.DoesNotContain("[FAILED]", stderr.ToString(), StringComparison.Ordinal);
     }
 
+    private sealed class FullDiskWriter : StringWriter
+    {
+        public override Task WriteLineAsync(string? value) => throw new IOException("no space left");
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldReportFindingsThatCannotBeWrittenAsFailure()
+    {
+        using var temp = new TempDirectory();
+        var report = Path.Combine(temp.Path, "report.md");
+        await File.WriteAllTextAsync(report, "[missing](missing.md)", TestContext.Current.CancellationToken);
+        using var stdout = new FullDiskWriter();
+        using var stderr = new StringWriter();
+
+        Assert.Equal(1, await MarkdownReportCheck.RunAsync(report, stdout, stderr, TestContext.Current.CancellationToken));
+
+        Assert.Contains("[FAILED] check-report | no space left", stderr.ToString(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task RunAsync_ShouldReportMissingFileAsFailure()
     {

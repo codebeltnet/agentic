@@ -109,7 +109,7 @@ internal static class Program
                 "validate-metadata" => await ValidateMetadataAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "stamp-launcher-guidance" => StampLauncherGuidance(args[1..]),
                 "check-report" => await CheckReportAsync(args[1..], cancellation.Token).ConfigureAwait(false),
-                "verify-test-execution" => await VerifyTestExecutionAsync(args[1..]).ConfigureAwait(false),
+                "verify-test-execution" => await VerifyTestExecutionAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "verify-tooling-language" => await VerifyToolingLanguageAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "run-ci-suite" => await RunCiSuiteAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "validate-repository" => await ValidateRepositoryAsync(args[1..], cancellation.Token).ConfigureAwait(false),
@@ -239,7 +239,7 @@ internal static class Program
         return MarkdownReportCheck.RunAsync(path, Console.Out, Console.Error, cancellationToken);
     }
 
-    private static Task<int> VerifyTestExecutionAsync(string[] args)
+    private static Task<int> VerifyTestExecutionAsync(string[] args, CancellationToken cancellationToken)
     {
         var arguments = new ArgumentReader(args);
         var results = Path.GetFullPath(arguments.Required("--results"));
@@ -250,7 +250,7 @@ internal static class Program
             throw new ArgumentException("Name every expected artifact with --artifact: a missing report would go unnoticed otherwise.");
         }
 
-        return TestExecutionCheck.RunAsync(results, artifacts, Console.Out, Console.Error);
+        return TestExecutionCheck.RunAsync(results, artifacts, Console.Out, Console.Error, cancellationToken);
     }
 
     private static async Task<int> VerifyToolingLanguageAsync(string[] args, CancellationToken cancellationToken)

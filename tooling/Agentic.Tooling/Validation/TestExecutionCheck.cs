@@ -20,7 +20,7 @@ internal static class TestExecutionCheck
     /// prefix in <paramref name="artifacts"/> names an artifact that must be there and hold test results, because the skips
     /// of a missing report are unknown.
     /// </summary>
-    internal static IReadOnlyList<string> Inspect(string resultsDirectory, IReadOnlyList<string> artifacts)
+    internal static IReadOnlyList<string> Inspect(string resultsDirectory, IReadOnlyList<string> artifacts, CancellationToken cancellationToken)
     {
         var findings = new List<string>();
         var directories = Directory.Exists(resultsDirectory) ? Directory.GetDirectories(resultsDirectory) : [];
@@ -37,6 +37,7 @@ internal static class TestExecutionCheck
 
             foreach (var file in files)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
                     reports.Add(Read(file));
@@ -56,24 +57,24 @@ internal static class TestExecutionCheck
         return findings;
     }
 
-    internal static async Task<int> RunAsync(string resultsDirectory, IReadOnlyList<string> artifacts, TextWriter output, TextWriter diagnostics)
+    internal static async Task<int> RunAsync(string resultsDirectory, IReadOnlyList<string> artifacts, TextWriter output, TextWriter diagnostics, CancellationToken cancellationToken)
     {
         var progress = new ProgressWriter(diagnostics, "verify-test-execution", quiet: false, heartbeats: false, ProgressWriter.DefaultHeartbeatInterval);
         progress.Start($"{artifacts.Count} artifact(s) in {resultsDirectory}");
         IReadOnlyList<string> findings;
         try
         {
-            findings = Inspect(resultsDirectory, artifacts);
+            findings = Inspect(resultsDirectory, artifacts, cancellationToken);
+            foreach (var finding in findings)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await output.WriteLineAsync(finding).ConfigureAwait(false);
+            }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             progress.Failed(exception.Message);
             return 1;
-        }
-
-        foreach (var finding in findings)
-        {
-            await output.WriteLineAsync(finding).ConfigureAwait(false);
         }
 
         progress.Finish(findings.Count == 0, findings.Count == 0

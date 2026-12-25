@@ -91,21 +91,19 @@ internal static partial class MarkdownReportCheck
     {
         var progress = new ProgressWriter(diagnostics, "check-report", quiet: false, heartbeats: false, ProgressWriter.DefaultHeartbeatInterval);
         progress.Start(path);
-        string markdown;
+        IReadOnlyList<string> findings;
         try
         {
-            markdown = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
+            findings = Inspect(await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false));
+            foreach (var finding in findings)
+            {
+                await output.WriteLineAsync(finding).ConfigureAwait(false);
+            }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             progress.Failed(exception.Message);
             return 1;
-        }
-
-        var findings = Inspect(markdown);
-        foreach (var finding in findings)
-        {
-            await output.WriteLineAsync(finding).ConfigureAwait(false);
         }
 
         progress.Finish(findings.Count == 0, findings.Count == 0
