@@ -122,7 +122,7 @@ Every result file starts with the YAML frontmatter of its generated prompt, befo
 
 - Replace the editorial placeholders in `title`, `description` and `lede` with grounded, page-specific prose. Exception: `title` of `result/Index.md` is product metadata and stays exactly as generated.
 - Keep all other generated values, including counts, target frameworks, links, `.md` family URLs and glyphs. Change a generated value, that title included, only when raw evidence proves it wrong.
-- `links` holds the NuGet entry, exact on a package page and queryable on the index, and the generated repository, releases, issues and documentation entries that are available, each with its own glyph. Documentation links are already validated; do not replace them with README anchors or invented paths.
+- `links` holds the NuGet entry, exact on a package page and queryable on the index, and the generated repository, releases, issues and documentation entries that are available, each with its own glyph. Documentation links are already validated; do not replace them with README anchors or invented paths. Add no separate top-level `nugetUrl`.
 - `familyLinks` lists every package page as a relative `PackageName.md` URL on the index and on each package page. Its glyphs come from the Related Packages section of `.nuget/{PackageName}/README.md` where available, otherwise from the package name; keep them unless evidence supports a better one.
 
 ## Step 5: Write the overview
