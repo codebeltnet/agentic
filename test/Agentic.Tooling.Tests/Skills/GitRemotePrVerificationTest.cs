@@ -148,6 +148,7 @@ public class GitRemotePrVerificationTest : Test
 
         Assert.Equal(["M:a.txt", "A:cache.cs"], PullRequestRules.Files(prepared.Evidence).Select(file => $"{file.Text("status")}:{file.Text("path")}"));
         Assert.Contains("+first line", File.ReadAllText(prepared.File("final.patch")), StringComparison.Ordinal);
+        Assert.Null(prepared.Json["comparison_warning"]);
         var result = await f.PlanAndExecuteAsync(prepared, edit: "full-description");
         Assert.Equal("updated", result.Json.Text("result"));
         Assert.Equal(GitRemotePrFixture.Body, f.PullRequest.Text("body"));
@@ -202,7 +203,8 @@ public class GitRemotePrVerificationTest : Test
         // The history ends at the parent, so the recorded base is present but shares no visible ancestor with the head.
         await File.WriteAllTextAsync(Path.Combine(f.Repository, ".git", "shallow"), parent + "\n", TestContext.Current.CancellationToken);
 
-        var prepared = await f.PrepareAsync("shallow");
+        var prepared = await f.PrepareAsync("shallow", published: true);
+        Assert.Contains("git fetch --unshallow", prepared.Json.Text("comparison_warning"), StringComparison.Ordinal);
         var refused = await f.PlanAsync(prepared, allowFailure: true, edit: "full-description");
         Assert.True(refused.Code == 1 && refused.Stdout.Contains("git fetch --unshallow"), refused.Stdout);
         await f.PlanAndExecuteAsync(prepared, edit: "title", title: "Retitled from a shallow clone");

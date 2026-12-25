@@ -215,8 +215,12 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
             await File.WriteAllTextAsync(descriptionPath, Text(existing["body"]) ?? string.Empty, PullRequestRules.Utf8);
         }
 
+        // The patch is read as the comparison that GitHub shows, so say when it is another one, whatever the caller does with it.
+        var warning = existing is null || PullRequestRules.CoversUnpublishedCommits(evidence) ? null : PullRequestVerification.DescribeMismatch(evidence);
+        if (warning is not null) warning = $"final.patch is not the comparison that GitHub shows for the pull request. {warning}";
         return new JsonObject
         {
+            ["comparison_warning"] = warning,
             ["evidence"] = evidencePath,
             ["patch"] = Path.Combine(directory, "final.patch"),
             ["template"] = evidence["template_path"] is null ? null : Path.Combine(directory, "template.md"),
