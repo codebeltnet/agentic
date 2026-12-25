@@ -406,50 +406,34 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         Assert.Contains(temp.Path, failure.Message, StringComparison.Ordinal);
     }
 
-    [Theory]
-    [InlineData("Agentic.Tooling.Tests", "Demo.SelectedTest", true)]
-    [InlineData("Agentic.Tooling.Tests", "Demo.ForgottenTest", false)]
-    [InlineData("Agentic.Tooling.Docfx.Tests", "Demo.SelectedTest", false)] // the Windows job does not run this project
-    public void SkippedTests_ShouldRunInTheWindowsJob(string project, string skippedClass, bool covered)
-    {
-        using var temp = new TempDirectory();
-        var workflow = temp.File("workflow.yml");
-        File.WriteAllText(workflow, """
-            jobs:
-              validate-windows:
-                with:
-                  projects: test/Agentic.Tooling.Tests/Agentic.Tooling.Tests.csproj
-                  test-arguments: >-
-                    --progress off
-                    --filter-class Demo.SelectedTest
-              validate-arm64:
-                with:
-                  test-arguments: --filter-class Demo.ForgottenTest
-            """);
-        File.WriteAllText(temp.File("run.junit.xml"), $"""
-            <testsuites><testsuite>
-              <testcase name="Demo.OtherTest.Passes" classname="Demo.OtherTest" />
-              <testcase name="{skippedClass}.NeedsWindows" classname="{skippedClass}"><skipped>Windows only.</skipped></testcase>
-            </testsuite></testsuites>
-            """);
-
-        var failure = Record.Exception(() => RepositoryValidation.RequireSkippedTestsOnWindows(temp.Path, SuiteMatrix.WindowsTestClasses(workflow, project)));
-
-        if (covered)
-        {
-            Assert.Null(failure);
-        }
-        else
-        {
-            Assert.Contains($"{skippedClass}.NeedsWindows (Windows only.)", Assert.IsType<InvalidDataException>(failure).Message, StringComparison.Ordinal);
-        }
-    }
-
+    /// <summary>
+    /// The gate compares what every test job recorded. A failed or cancelled job uploads no report, so its result is checked
+    /// first, and a step without a condition of its own does not run after that check has failed.
+    /// </summary>
     [Fact]
-    public void SkippedTests_ShouldNotPassWithoutAReport()
+    public void QualityGate_ShouldCompareTheReportsOfEveryTestJobAfterTheirResults()
     {
-        using var temp = new TempDirectory();
-        Assert.Throws<InvalidDataException>(() => RepositoryValidation.RequireSkippedTestsOnWindows(temp.Path, []));
+        var jobs = GetJobs(LoadWorkflowYaml("verify.yml"));
+        var steps = GetSequence(GetMap(jobs, "quality-gate"), "steps").ToArray();
+        Assert.Contains("needs.validate-windows.result", ScalarValue(GetNode(steps[0], "run")), StringComparison.Ordinal);
+        Assert.All(steps, step => Assert.Null(GetNode(step, "if")));
+
+        var download = GetMap(steps.Single(step => ScalarValue(GetNode(step, "uses")).StartsWith("actions/download-artifact@", StringComparison.Ordinal)), "with");
+        var command = ScalarValue(GetNode(steps[^1], "run"));
+        Assert.Contains(" verify-test-execution ", command, StringComparison.Ordinal);
+        Assert.Equal("${{ runner.temp }}/" + Regex.Match(command, "--results \"\\$RUNNER_TEMP/([\\w-]+)\"").Groups[1].Value, ScalarValue(GetNode(download, "path")));
+
+        // The names under which this workflow and the shared test workflow upload the reports.
+        var expected = SuiteMatrix.Load(WorkflowPath).Where(entry => entry.Suite != "Templates").Select(entry => $"TestExecution-{entry.Name}")
+            .Concat(jobs.Children.Values.Where(job => ScalarValue(GetNode(job, "uses")).StartsWith("codebeltnet/jobs-dotnet-test/", StringComparison.Ordinal)).Select(job =>
+            {
+                var with = GetMap(job, "with");
+                var host = ScalarValue(GetNode(with, "runs-on"));
+                return $"TestResults-{ScalarValue(GetNode(with, "configuration"))}-{(host.StartsWith("windows", StringComparison.Ordinal) ? "Windows" : "Linux")}-{(host.EndsWith("-arm", StringComparison.Ordinal) ? "ARM64-" : string.Empty)}";
+            }));
+        var artifacts = Regex.Matches(command, @"--artifact ([\w-]+)").Select(match => match.Groups[1].Value).ToArray();
+        Assert.Equal(expected.Order(StringComparer.Ordinal), artifacts.Order(StringComparer.Ordinal));
+        Assert.All(artifacts, artifact => Assert.True(FileSystemName.MatchesSimpleExpression(ScalarValue(GetNode(download, "pattern")), artifact)));
     }
 
     [Fact]
