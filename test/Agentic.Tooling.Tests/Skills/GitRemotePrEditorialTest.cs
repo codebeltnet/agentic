@@ -35,7 +35,7 @@ public class GitRemotePrEditorialTest : Test
         Assert.Equal(GitRemotePrFixture.HumanBody, current);
         var expected = f.PullRequest;
         expected["body"] = GitRemotePrFixture.HumanBody.Replace("teh", "the");
-        File.WriteAllText(prepared.File("body.md"), current.Replace("teh", "the"));
+        prepared.Quote(("teh", "the"));
         await f.PlanAndExecuteAsync(prepared, edit: "description");
 
         Assert.Equal(GitRemotePrFixture.Editorial(expected), GitRemotePrFixture.Editorial(f));
@@ -54,11 +54,26 @@ public class GitRemotePrEditorialTest : Test
         pr["body"] = "Known issue: teh cache is cold.";
         f.PullRequest = pr;
         var prepared = await f.PrepareAsync("remove");
-        File.WriteAllText(prepared.File("body.md"), string.Empty);
+        prepared.Quote(("Known issue: teh cache is cold.", string.Empty));
         await f.PlanAndExecuteAsync(prepared, edit: "description");
 
         Assert.Null(f.PullRequest["body"]);
-        Assert.Contains("- Replace body: Yes, no text of the current body remains", File.ReadAllText(prepared.File("preview.md")));
+        Assert.Contains("- Replace body: Yes, the entire current body", File.ReadAllText(prepared.File("preview.md")));
+    }
+
+    [Fact]
+    public async Task DescriptionEdit_ShouldNeverBecomeACompleteReplacement()
+    {
+        using var f = await GitRemotePrFixture.CreateOpenAsync();
+        var before = GitRemotePrFixture.Editorial(f);
+        var prepared = await f.PrepareAsync("replacement");
+        prepared.Quote((GitRemotePrFixture.HumanBody, "An entirely different text."));
+        var quoted = await f.PlanAsync(prepared, allowFailure: true, edit: "description");
+        Assert.True(quoted.Code == 1 && quoted.Stdout.Contains("--edit full-description") && !File.Exists(prepared.File("plan.json")), quoted.Stdout);
+        var body = await f.RunAsync("plan", "--evidence-file", prepared.File("evidence.json"), "--edit", "description", "--body-file", prepared.File("body.md"));
+        Assert.True(body.Code == 1 && body.Stdout.Contains("needs --changes-file") && !File.Exists(prepared.File("plan.json")), body.Stdout);
+        Assert.Equal(before, GitRemotePrFixture.Editorial(f));
+        Assert.Empty(f.Writes);
     }
 
     [Fact]
@@ -84,6 +99,7 @@ public class GitRemotePrEditorialTest : Test
         using var f = await GitRemotePrFixture.CreateAsync();
         var prepared = await f.PrepareAsync("create");
         var scoped = await f.PlanAsync(prepared, allowFailure: true, edit: "title");
+        Assert.DoesNotContain("Create one", scoped.Stdout);
         Assert.True(scoped.Code == 1 && scoped.Stdout.Contains("this branch has none"), scoped.Stdout);
         await f.PlanAndExecuteAsync(prepared);
         Assert.Equal(["create", "assign"], f.Writes);

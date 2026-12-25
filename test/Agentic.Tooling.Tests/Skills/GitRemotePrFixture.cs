@@ -27,6 +27,10 @@ internal sealed class PreparedPr(string directory, JsonObject json)
 
     public string File(string name) => Path.Combine(directory, name);
 
+    /// <summary>Writes the changes of a targeted description edit.</summary>
+    public void Quote(params (string Old, string New)[] changes) =>
+        System.IO.File.WriteAllText(File("changes.json"), new JsonArray([.. changes.Select(change => (JsonNode)new JsonObject { ["old"] = change.Old, ["new"] = change.New })]).ToJsonString());
+
     public void SetThemes(Func<string, string> theme)
     {
         var evidence = Evidence;
@@ -132,6 +136,18 @@ internal sealed class GitRemotePrFixture : IDisposable
         File.WriteAllText(full, content);
     }
 
+    /// <summary>A colleague pushes a commit from another clone, so this repository does not have it.</summary>
+    public async Task<string> PushFromAnotherCloneAsync(string file)
+    {
+        var other = Path.Combine(Root, "other clone");
+        await GitAsync("clone", "-q", "-b", Branch, Bare, other);
+        await File.WriteAllTextAsync(Path.Combine(other, file), "from a colleague", token);
+        await GitAsync("-C", other, "add", "-A");
+        await GitAsync("-C", other, "commit", "-q", "-m", "Work by a colleague");
+        await GitAsync("-C", other, "push", "-q", "origin", "HEAD");
+        return await GitAsync("-C", other, "rev-parse", "HEAD");
+    }
+
     public async Task CommitAsync(string subject, string? body = null)
     {
         await GitAsync("add", "-A");
@@ -168,10 +184,14 @@ internal sealed class GitRemotePrFixture : IDisposable
         return new(result.Code, result.Output, result.Error);
     }
 
-    public async Task<PreparedPr> PrepareAsync(string name, Func<string, string>? theme = null)
+    /// <summary>What a user would ask for here: to change the open pull request, or to create one when there is none.</summary>
+    private string Operation => File.Exists(Path.Combine(State, "pr.json")) ? "update" : "create";
+
+    public async Task<PreparedPr> PrepareAsync(string name, Func<string, string>? theme = null, bool published = false)
     {
         var directory = Path.Combine(Root, name);
-        var result = await RunAsync("prepare", "-OutputDirectory", directory);
+        string[] scope = published ? ["--published"] : [];
+        var result = await RunAsync(["prepare", "--operation", Operation, "-OutputDirectory", directory, .. scope]);
         Assert.True(result.Code == 0, $"prepare '{name}': {result.Stdout}");
         var prepared = new PreparedPr(directory, result.Json);
         prepared.SetThemes(theme ?? (_ => "Behavior"));
@@ -181,11 +201,12 @@ internal sealed class GitRemotePrFixture : IDisposable
 
     public async Task RejectPrepareAsync(string name, params string[] texts)
     {
-        var result = await RunAsync("prepare", "-OutputDirectory", Path.Combine(Root, name));
+        var result = await RunAsync("prepare", "--operation", Operation, "-OutputDirectory", Path.Combine(Root, name));
         Assert.True(result.Code != 0 && texts.All(result.Stdout.Contains), $"prepare '{name}' must fail with '{string.Join("', '", texts)}': {result.Stdout}");
     }
 
     /// <summary>Plans a creation with the default title and body. An open pull request gets only the fields of <paramref name="edit"/>, and local commits only with <paramref name="push"/>.</summary>
+    /// <remarks>A <c>description</c> edit applies the changes that <see cref="PreparedPr.Quote"/> wrote.</remarks>
     public async Task<PrToolResult> PlanAsync(PreparedPr prepared, bool allowFailure = false, string? edit = null, string title = Title, bool push = false)
     {
         var fields = edit?.Split(',') ?? [];
@@ -193,8 +214,9 @@ internal sealed class GitRemotePrFixture : IDisposable
         string[] scope = edit is null ? [] : ["--edit", edit];
         string[] pushOption = push ? ["--push"] : [];
         string[] titleOption = create || fields.Contains("title") ? ["-Title", title] : [];
-        string[] bodyOption = create || fields.Contains("description") || fields.Contains("full-description") ? ["-BodyFile", prepared.File("body.md")] : [];
-        var result = await RunAsync(["plan", "-EvidenceFile", prepared.File("evidence.json"), .. pushOption, .. scope, .. titleOption, .. bodyOption]);
+        string[] bodyOption = create || fields.Contains("full-description") ? ["-BodyFile", prepared.File("body.md")] : [];
+        string[] changesOption = fields.Contains("description") ? ["-ChangesFile", prepared.File("changes.json")] : [];
+        var result = await RunAsync(["plan", "-EvidenceFile", prepared.File("evidence.json"), .. pushOption, .. scope, .. titleOption, .. bodyOption, .. changesOption]);
         Assert.True(allowFailure || result.Code == 0, $"plan: {result.Stdout}");
         return result;
     }

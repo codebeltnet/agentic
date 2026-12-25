@@ -42,6 +42,43 @@ public class GitRemotePrAuthorityTest : Test
         Assert.Contains("## Current body (unchanged)", preview);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChangeRequest_ShouldStopWithoutAnOpenPullRequest(bool isPublished)
+    {
+        using var f = await GitRemotePrFixture.CreateAsync();
+        if (isPublished) await f.GitAsync("push", "-q", "-u", "origin", "HEAD");
+        var remote = await f.RemoteShaAsync();
+        var directory = Path.Combine(f.Root, "edit");
+
+        // "Change the PR title auto", "push this to the PR" and "assign me" all arrive here, whatever would follow in plan.
+        var result = await f.RunAsync("prepare", "--operation", "update", "--output-directory", directory);
+
+        Assert.True(result.Code == 1 && result.Stdout.Contains("no open pull request to change"), result.Stdout);
+        Assert.False(File.Exists(Path.Combine(directory, "evidence.json")), "nothing is left to plan a creation from");
+        Assert.Empty(f.Writes);
+        Assert.Equal(remote, await f.RemoteShaAsync());
+    }
+
+    [Fact]
+    public async Task CreateRequest_ShouldLeaveAnOpenPullRequestAlone()
+    {
+        using var f = await GitRemotePrFixture.CreateOpenAsync();
+        await f.AddGuideAsync();
+        var before = GitRemotePrFixture.Editorial(f);
+        var remote = await f.RemoteShaAsync();
+        var directory = Path.Combine(f.Root, "create");
+
+        var result = await f.RunAsync("prepare", "--operation", "create", "--output-directory", directory);
+
+        Assert.True(result.Code == 1 && result.Stdout.Contains("https://github.com/acme/widget/pull/7 is already open") && result.Stdout.Contains("1 local commits are not pushed"), result.Stdout);
+        Assert.False(File.Exists(Path.Combine(directory, "evidence.json")));
+        Assert.Equal(before, GitRemotePrFixture.Editorial(f));
+        Assert.Empty(f.Writes);
+        Assert.Equal(remote, await f.RemoteShaAsync());
+    }
+
     [Fact]
     public async Task Edit_ShouldNotPublishLocalCommits()
     {
@@ -89,6 +126,7 @@ public class GitRemotePrAuthorityTest : Test
         }
 
         var stale = await f.PrepareAsync("stale");
+        stale.Quote(("teh", "the"));
         await f.PlanAsync(stale, edit: edit);
         ChangeByHand(edited);
         var rejected = await f.ExecuteAsync(stale, stale.ApprovalId);
@@ -97,11 +135,12 @@ public class GitRemotePrAuthorityTest : Test
         Assert.Empty(f.Writes);
 
         var current = await f.PrepareAsync("current");
+        current.Quote(("A colleague's newer body", "Agreed text"));
         await f.PlanAsync(current, edit: edit);
         ChangeByHand(unrelated);
         var executed = await f.ExecuteAsync(current, current.ApprovalId);
         Assert.True(executed.Code == 0, executed.Stdout);
-        Assert.Equal(edited == "title" ? GitRemotePrFixture.Title : GitRemotePrFixture.Body, f.PullRequest.Text(edited));
+        Assert.Equal(edited == "title" ? GitRemotePrFixture.Title : "Agreed text", f.PullRequest.Text(edited));
         Assert.Equal($"A colleague's newer {unrelated}", f.PullRequest.Text(unrelated));
     }
 }

@@ -92,7 +92,7 @@ public class GitRemotePrPublishedStateTest : Test
         var published = await f.RemoteShaAsync();
         await f.AddGuideAsync();
         var directory = Path.Combine(f.Root, "published");
-        var prepare = await f.RunAsync("prepare", "--published", "--output-directory", directory);
+        var prepare = await f.RunAsync("prepare", "--operation", "update", "--published", "--output-directory", directory);
         Assert.True(prepare.Code == 0, prepare.Stdout);
         var prepared = new PreparedPr(directory, prepare.Json);
         Assert.Equal(["a.txt"], PullRequestRules.Files(prepared.Evidence).Select(file => file.Text("path")));
@@ -116,15 +116,58 @@ public class GitRemotePrPublishedStateTest : Test
         Assert.Equal(["edit-body"], f.Writes);
     }
 
+    [Theory]
+    [InlineData("behind", 0)]
+    [InlineData("diverged", 1)]
+    [InlineData("rebased", 1)]
+    [InlineData("reset", 0)]
+    public async Task PublishedEvidence_ShouldNotDependOnTheLocalBranch(string local, int unpushed)
+    {
+        using var f = await GitRemotePrFixture.CreateOpenAsync();
+        var published = local is "rebased" or "reset" ? await f.RemoteShaAsync() : await f.PushFromAnotherCloneAsync("colleague.txt");
+        if (local is "behind" or "diverged") Assert.NotEqual(0, (await f.TryGitAsync("cat-file", "-e", published)).Code);
+        if (local == "diverged") await f.AddGuideAsync();
+        if (local == "rebased") await f.GitAsync("commit", "-q", "--amend", "-m", "Improve feature, reworded");
+        if (local == "reset") await f.GitAsync("reset", "-q", "--hard", "main");
+
+        var prepared = await f.PrepareAsync("published", published: true);
+        Assert.Equal((published, unpushed), (prepared.Evidence.Text("head_sha"), Count(prepared.Json, "unpushed_commit_count")));
+        Assert.False(prepared.Evidence.Flag("push_required"));
+        var push = await f.PlanAsync(prepared, allowFailure: true, push: true);
+        Assert.True(push.Code == 1 && push.Stdout.Contains("without --published"), push.Stdout);
+        var result = (await f.PlanAndExecuteAsync(prepared, edit: "title", title: "Retitled on request")).Json;
+
+        Assert.Equal("updated", result.Text("result"));
+        Assert.Equal(["edit-title"], f.Writes);
+        Assert.Equal(published, await f.RemoteShaAsync());
+        Assert.Equal(unpushed > 0, File.ReadAllText(prepared.File("preview.md")).Contains("local commits stay unpushed"));
+        // Evidence that could lead to a push still needs the published commits underneath local HEAD.
+        await f.RejectPrepareAsync("ordinary", "never force pushes", "--published");
+    }
+
+    [Fact]
+    public async Task PublishedEvidence_ShouldEndItsApprovalWhenThePublishedBranchMoves()
+    {
+        using var f = await GitRemotePrFixture.CreateOpenAsync();
+        var prepared = await f.PrepareAsync("moved", published: true);
+        await f.PlanAsync(prepared, edit: "title", title: "Retitled on request");
+        await f.PushFromAnotherCloneAsync("colleague.txt");
+
+        var result = await f.ExecuteAsync(prepared, prepared.ApprovalId);
+
+        Assert.True(result.Code == 1 && result.Stdout.Contains("- remote_sha:") && result.Stdout.Contains("No remote writes were performed."), result.Stdout);
+        Assert.Empty(f.Writes);
+    }
+
     [Fact]
     public async Task PublishedEvidence_ShouldNeedAnOpenPullRequest()
     {
         using var f = await GitRemotePrFixture.CreateAsync();
-        var unpublished = await f.RunAsync("prepare", "--published");
+        var unpublished = await f.RunAsync("prepare", "--operation", "update", "--published");
         Assert.True(unpublished.Code == 1 && unpublished.Stdout.Contains("needs a branch on GitHub"), unpublished.Stdout);
         await f.GitAsync("push", "-q", "-u", "origin", "HEAD");
-        var closed = await f.RunAsync("prepare", "--published");
-        Assert.True(closed.Code == 1 && closed.Stdout.Contains("applies to an open pull request"), closed.Stdout);
+        var closed = await f.RunAsync("prepare", "--operation", "update", "--published");
+        Assert.True(closed.Code == 1 && closed.Stdout.Contains("no open pull request to change"), closed.Stdout);
     }
 
     private static int Count(JsonObject value, string name) => value[name]!.GetValue<int>();
