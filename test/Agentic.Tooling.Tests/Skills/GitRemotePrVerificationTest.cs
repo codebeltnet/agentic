@@ -190,6 +190,21 @@ public class GitRemotePrVerificationTest : Test
     }
 
     [Fact]
+    public async Task FullDescription_ShouldBeRefusedWhenThePublishedHeadMovedDuringPreparation()
+    {
+        using var f = await GitRemotePrFixture.CreateOpenAsync();
+        // GitHub already shows a later push that changes the same file in the same way.
+        f.Mark("bad-sha");
+
+        var prepared = await f.PrepareAsync("moved");
+        Assert.Contains(new string('0', 40), prepared.Json.Text("comparison_warning"), StringComparison.Ordinal);
+        var refused = await f.PlanAsync(prepared, allowFailure: true, edit: "full-description");
+
+        Assert.True(refused.Code == 1 && refused.Stdout.Contains("prepare again"), refused.Stdout);
+        Assert.Empty(f.Writes);
+    }
+
+    [Fact]
     public async Task ShallowClone_ShouldStillPlanAnEditThatNeedsNoHostedComparison()
     {
         using var f = await GitRemotePrFixture.CreateOpenAsync();

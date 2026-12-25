@@ -192,7 +192,8 @@ public class GitRemotePrRulesTest : Test
         static string? Mismatch(int total, JsonObject[] compared, JsonObject[] shown) => PullRequestVerification.DescribeMismatch(new JsonObject
         {
             ["comparison_base_sha"] = "base",
-            ["existing_pr"] = new JsonObject { ["base_sha"] = "base" },
+            ["head_sha"] = "head",
+            ["existing_pr"] = new JsonObject { ["base_sha"] = "base", ["head_sha"] = "head" },
             ["files"] = new JsonArray([.. compared.Select(file => file.DeepClone())]),
             ["published_changed_file_count"] = total,
             ["published_files"] = new JsonArray([.. shown.Select(file => file.DeepClone())]),

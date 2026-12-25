@@ -70,12 +70,19 @@ internal static class PullRequestVerification
 
     /// <summary>
     /// Says how evidence of the published head differs from the comparison that GitHub shows, or returns <see langword="null"/>
-    /// when it is that comparison. The head is the same, so the base commit that GitHub recorded decides: with another base the
+    /// when it is that comparison. The head and the base commit that GitHub recorded decide, because with another one the
     /// same paths can stand for other changes. The files are a cross-check. A rename counts as a removal and an addition,
     /// because GitHub and Git may detect renames differently, and above <see cref="FilesApiCap"/> the listed files and the total count.
     /// </summary>
     public static string? DescribeMismatch(JsonObject evidence)
     {
+        var shownHead = PullRequestRules.Text(evidence[PullRequestFields.ExistingPr]?[PullRequestFields.HeadSha]);
+        var comparedHead = PullRequestRules.Text(evidence[PullRequestFields.HeadSha]);
+        if (shownHead != comparedHead)
+        {
+            return $"GitHub shows head commit {shownHead ?? "(unknown)"}, and the evidence has {comparedHead ?? "(unknown)"}. The branch changed while it was read, or GitHub has not caught up with a push: prepare again.";
+        }
+
         var recorded = PullRequestRules.Text(evidence[PullRequestFields.ExistingPr]?[PullRequestFields.BaseSha]);
         if (string.IsNullOrEmpty(recorded) || PullRequestRules.Text(evidence[PullRequestFields.ComparisonBaseSha]) != recorded)
         {
