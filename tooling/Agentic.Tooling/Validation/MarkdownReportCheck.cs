@@ -89,7 +89,7 @@ internal static partial class MarkdownReportCheck
 
     internal static async Task<int> RunAsync(string path, TextWriter output, TextWriter diagnostics, CancellationToken cancellationToken)
     {
-        using var progress = new ProgressWriter(diagnostics, "check-report", quiet: false, heartbeats: false, ProgressWriter.DefaultHeartbeatInterval);
+        var progress = new ProgressWriter(diagnostics, "check-report", quiet: false, heartbeats: false, ProgressWriter.DefaultHeartbeatInterval);
         progress.Start(path);
         string markdown;
         try

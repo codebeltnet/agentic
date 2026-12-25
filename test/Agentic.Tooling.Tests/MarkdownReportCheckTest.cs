@@ -97,6 +97,19 @@ public sealed class MarkdownReportCheckTest(ITestOutputHelper output) : Test(out
     }
 
     [Fact]
+    public async Task RunAsync_ShouldLeaveCancellationToTheEntryPoint()
+    {
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => MarkdownReportCheck.RunAsync(typeof(MarkdownReportCheck).Assembly.Location, stdout, stderr, cancellation.Token));
+
+        Assert.DoesNotContain("[FAILED]", stderr.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task RunAsync_ShouldReportMissingFileAsFailure()
     {
         using var stdout = new StringWriter();

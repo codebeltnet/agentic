@@ -58,7 +58,7 @@ internal static class TestExecutionCheck
 
     internal static async Task<int> RunAsync(string resultsDirectory, IReadOnlyList<string> artifacts, TextWriter output, TextWriter diagnostics)
     {
-        using var progress = new ProgressWriter(diagnostics, "verify-test-execution", quiet: false, heartbeats: false, ProgressWriter.DefaultHeartbeatInterval);
+        var progress = new ProgressWriter(diagnostics, "verify-test-execution", quiet: false, heartbeats: false, ProgressWriter.DefaultHeartbeatInterval);
         progress.Start($"{artifacts.Count} artifact(s) in {resultsDirectory}");
         IReadOnlyList<string> findings;
         try
