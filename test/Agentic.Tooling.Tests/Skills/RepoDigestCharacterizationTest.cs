@@ -197,6 +197,69 @@ public partial class RepoDigestCharacterizationTest : Test
         Assert.Contains(target, result.Stderr, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("directory.build.props", "Directory.Build.props")]
+    [InlineData("src/Demo.Core/demo.core.csproj", "src/Demo.Core/Demo.Core.csproj")]
+    public async Task Prepare_ShouldTellALinkFromARegularFileAsTheFileSystemDoes(string link, string regular)
+    {
+        using var workspace = new TempDirectory();
+        await using var docs = DocumentationServer();
+        var fixture = workspace.File("fixture");
+        await CreateFixtureRepositoryAsync(fixture, docs.BaseUrl, withProduct: true);
+        if (!File.Exists(Path.Combine(fixture, regular)))
+        {
+            await File.WriteAllTextAsync(Path.Combine(fixture, regular), "<Project />", TestContext.Current.CancellationToken);
+            var add = await SkillScript.RunAsync("git", ["add", regular], fixture, null, TestContext.Current.CancellationToken);
+            Assert.True(add.ExitCode == 0, add.Stderr);
+        }
+
+        var distinct = !File.Exists(Path.Combine(fixture, link));
+        await CommitLinkAsync(workspace, fixture, link, "outside.props");
+
+        var result = await RunAsync(workspace.Path, fixture, "--repo-url", RepositoryUrl, "--output-root", workspace.File("out"));
+
+        // One file for both names holds whichever Git wrote last, so there the link still counts; two files are two files.
+        TestOutput.WriteLine($"The file system tells the names apart: {distinct}. {result.Stderr}");
+        var usable = distinct && !link.EndsWith(".csproj", StringComparison.Ordinal);
+        Assert.Equal(usable ? 0 : 1, result.ExitCode);
+        Assert.Equal(!usable, result.Stderr.Contains($"'{link}' is a symbolic link", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Prepare_ShouldReadAnExternalRepositoryWhoseFileNamesDifferOnlyInCase()
+    {
+        const string externalUrl = "https://example.invalid/acme/consumer";
+        using var workspace = new TempDirectory();
+        await using var docs = DocumentationServer();
+        await CreateFixtureRepositoryAsync(workspace.File("fixture"), docs.BaseUrl, withProduct: true);
+        var consumer = workspace.File("consumer");
+        await CreateFixtureRepositoryAsync(consumer, docs.BaseUrl, withProduct: true, "Demo.Consumer");
+        await File.WriteAllTextAsync(Path.Combine(consumer, "Directory.Build.props"), """<Project><ItemGroup><PackageReference Include="Demo.Core" /></ItemGroup></Project>""", TestContext.Current.CancellationToken);
+        var add = await SkillScript.RunAsync("git", ["add", "-A"], consumer, null, TestContext.Current.CancellationToken);
+        Assert.True(add.ExitCode == 0, add.Stderr);
+        // Through the index, so the repository holds both names on a file system that cannot.
+        await CommitLinkAsync(workspace, consumer, "readme.md", "README.md");
+
+        var result = await SkillScript.RunAsync("dotnet",
+            [.. AgenticCli.Command("digest"), "--repo-url", RepositoryUrl, "--output-root", workspace.File("out"), "--external-repo-url", externalUrl],
+            workspace.Path,
+            new Dictionary<string, string>
+            {
+                ["GIT_CONFIG_COUNT"] = "2",
+                ["GIT_CONFIG_KEY_0"] = "url." + new Uri(workspace.File("fixture")).AbsoluteUri + ".insteadOf",
+                ["GIT_CONFIG_VALUE_0"] = RepositoryUrl,
+                ["GIT_CONFIG_KEY_1"] = "url." + new Uri(consumer).AbsoluteUri + ".insteadOf",
+                ["GIT_CONFIG_VALUE_1"] = externalUrl,
+            },
+            TestContext.Current.CancellationToken);
+
+        TestOutput.WriteLine(result.Stdout + result.Stderr);
+        Assert.Equal(0, result.ExitCode);
+        var run = Assert.Single(Directory.GetDirectories(Path.Combine(workspace.File("out"), "demo-repo")));
+        var usage = await File.ReadAllTextAsync(Path.Combine(run, "evidence", "Demo.Core", "external-usage.xml"), TestContext.Current.CancellationToken);
+        Assert.Contains("Directory.Build.props", usage, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Prepare_ShouldNameAProjectFileThatIsNoXml()
     {
@@ -259,7 +322,7 @@ public partial class RepoDigestCharacterizationTest : Test
         var environment = new Dictionary<string, string> { ["PATH"] = bin + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH") };
 
         var result = await SkillScript.RunAsync(Agentic.Tooling.Execution.ExecutableResolver.Resolve("dotnet"),
-            [.. AgenticCli.Command("digest"), "--validate-results", "--workspace", workspace.File("run")], workspace.Path, environment, TestContext.Current.CancellationToken);
+            [.. AgenticCli.Command("digest"), "--validate-results", "--workspace", workspace.File("run"), .. Approve("Demo.Core")], workspace.Path, environment, TestContext.Current.CancellationToken);
 
         TestOutput.WriteLine(result.Stdout + result.Stderr);
         var passed = outcome == "passed=1";
@@ -279,12 +342,51 @@ public partial class RepoDigestCharacterizationTest : Test
         var environment = new Dictionary<string, string> { ["PATH"] = Directory.CreateDirectory(workspace.File("empty")).FullName };
 
         var result = await SkillScript.RunAsync(Agentic.Tooling.Execution.ExecutableResolver.Resolve("dotnet"),
-            [.. AgenticCli.Command("digest"), "--validate-results", "--workspace", workspace.File("run")], workspace.Path, environment, TestContext.Current.CancellationToken);
+            [.. AgenticCli.Command("digest"), "--validate-results", "--workspace", workspace.File("run"), .. Approve("Demo.Core")], workspace.Path, environment, TestContext.Current.CancellationToken);
 
         TestOutput.WriteLine(result.Stdout + result.Stderr);
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("not started=1", result.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("does not compile", result.Stdout, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("", "Demo.Core")] // no packageId, so the file name names the package
+    [InlineData("packageId: Demo.Other", "Demo.Other")]
+    public async Task ValidateResults_ShouldNameThePackagesAndRunNothingUntilTheyAreApproved(string frontmatter, string package)
+    {
+        using var workspace = new TempDirectory();
+        await WriteResultPageAsync(workspace, "Demo.Core", frontmatter);
+
+        var result = await ValidateWithFakeDotnetAsync(workspace);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Null(RestoredProjects(workspace));
+        Assert.Contains("not approved=1", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains(string.Join(' ', Approve(package)), result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("validation passed", result.Stdout, StringComparison.Ordinal);
+
+        var approved = await ValidateWithFakeDotnetAsync(workspace, Approve(package.ToLowerInvariant()));
+
+        Assert.True(approved.ExitCode == 0, approved.Stdout + approved.Stderr);
+        Assert.Equal(new[] { "Codebelt.Extensions.Xunit", package, "xunit.v3" }.Order(StringComparer.Ordinal), RestoredPackages(workspace));
+    }
+
+    [Theory]
+    [InlineData("Demo.Core", "")] // a page added after the approval, whose file name names its package
+    [InlineData("Demo.Core", "packageId: Demo.Late")]
+    [InlineData("Demo.Core;Demo.Added;Demo.Late;Demo.Gone", "")] // an approval that names more than the workspace holds
+    public async Task ValidateResults_ShouldRunNothingWhenTheApprovalDiffersFromTheWorkspace(string approved, string laterFrontmatter)
+    {
+        using var workspace = new TempDirectory();
+        await WriteResultPageAsync(workspace, "Demo.Core", "packageId: Demo.Core");
+        await WriteResultPageAsync(workspace, "Demo.Added", laterFrontmatter);
+
+        var result = await ValidateWithFakeDotnetAsync(workspace, Approve(approved.Split(';')));
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Null(RestoredProjects(workspace));
+        Assert.Contains("not approved=2", result.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -380,6 +482,62 @@ public partial class RepoDigestCharacterizationTest : Test
         Assert.Equal("""{"hello":"world"}""", await File.ReadAllTextAsync(foreign, TestContext.Current.CancellationToken));
     }
 
+    /// <summary>The options that approve exactly the packages which the examples of <paramref name="packages"/> restore.</summary>
+    private static string[] Approve(params string[] packages) =>
+        [.. packages.Append("Codebelt.Extensions.Xunit").Append("xunit.v3").Order(StringComparer.OrdinalIgnoreCase).SelectMany(package => new[] { "--approve-package", package })];
+
+    private static async Task WriteResultPageAsync(TempDirectory workspace, string name, string frontmatter)
+    {
+        Directory.CreateDirectory(workspace.File("run/evidence"));
+        Directory.CreateDirectory(workspace.File("run/result"));
+        await File.WriteAllTextAsync(workspace.File($"run/result/{name}.md"), $$"""
+            ---
+            {{frontmatter}}
+            ---
+            ## Basic usage
+
+            ```csharp
+            using Codebelt.Extensions.Xunit;
+            using Xunit;
+
+            namespace MyProject.Tests;
+
+            public class ReorderPolicyTest : Test
+            {
+                public ReorderPolicyTest(ITestOutputHelper output) : base(output)
+                {
+                }
+
+                [Fact]
+                public void Evaluate_StockBelowThreshold_RequestsReplenishment()
+                {
+                    var remaining = 3;
+                    TestOutput.WriteLine($"Remaining stock: {remaining}");
+                    Assert.True(remaining < 5);
+                }
+            }
+            ```
+            """, TestContext.Current.CancellationToken);
+    }
+
+    private async Task<SkillScriptResult> ValidateWithFakeDotnetAsync(TempDirectory workspace, params string[] approval)
+    {
+        // A fake dotnet, so the test neither restores nor runs a package.
+        await WriteFakeDotnetAsync(workspace.File("bin"), "none", ran: 1, failed: 0);
+        var environment = new Dictionary<string, string> { ["PATH"] = workspace.File("bin") + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH") };
+        var result = await SkillScript.RunAsync(Agentic.Tooling.Execution.ExecutableResolver.Resolve("dotnet"),
+            [.. AgenticCli.Command("digest"), "--validate-results", "--workspace", workspace.File("run"), .. approval], workspace.Path, environment, TestContext.Current.CancellationToken);
+        TestOutput.WriteLine(result.Stdout + result.Stderr);
+        return result;
+    }
+
+    /// <summary>The project files that the fake <c>dotnet</c> restored, or <see langword="null"/> when nothing was restored.</summary>
+    private static string? RestoredProjects(TempDirectory workspace) =>
+        File.Exists(workspace.File("bin/restored.txt")) ? File.ReadAllText(workspace.File("bin/restored.txt")) : null;
+
+    private static IEnumerable<string> RestoredPackages(TempDirectory workspace) =>
+        PackageReference().Matches(RestoredProjects(workspace) ?? string.Empty).Select(match => match.Groups[1].Value).Order(StringComparer.Ordinal);
+
     private static LoopbackHttpServer DocumentationServer() => new(new Dictionary<string, byte[]>
     {
         ["/"] = "docs"u8.ToArray(),
@@ -420,7 +578,7 @@ public partial class RepoDigestCharacterizationTest : Test
         }
     }
 
-    /// <summary>A <c>dotnet</c> whose <paramref name="failingStep"/> fails and whose test step records the given counts, or nothing when it is the failing one. Like the .NET 10 SDK, it runs no test without the opt-in to Microsoft.Testing.Platform.</summary>
+    /// <summary>A <c>dotnet</c> whose <paramref name="failingStep"/> fails and whose test step records the given counts, or nothing when it is the failing one. It keeps every restored project in <c>restored.txt</c>. Like the .NET 10 SDK, it runs no test without the opt-in to Microsoft.Testing.Platform.</summary>
     private static async Task WriteFakeDotnetAsync(string bin, string failingStep, int ran, int failed)
     {
         Directory.CreateDirectory(bin);
@@ -428,12 +586,12 @@ public partial class RepoDigestCharacterizationTest : Test
         var testExit = failed > 0 ? 1 : 0;
         if (OperatingSystem.IsWindows())
         {
-            await File.WriteAllTextAsync(Path.Combine(bin, "dotnet.cmd"), $"@echo off\r\nif \"%~1\"==\"{failingStep}\" exit /b 1\r\nif not \"%~1\"==\"test\" exit /b 0\r\nfindstr Microsoft.Testing.Platform global.json >nul || exit /b 1\r\nmkdir results\r\ncopy \"%~dp0result.trx\" results\\example.trx >nul\r\nexit /b {testExit}\r\n", TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(Path.Combine(bin, "dotnet.cmd"), $"@echo off\r\nif \"%~1\"==\"{failingStep}\" exit /b 1\r\nif \"%~1\"==\"restore\" type *.csproj >> \"%~dp0restored.txt\" 2>nul\r\nif not \"%~1\"==\"test\" exit /b 0\r\nfindstr Microsoft.Testing.Platform global.json >nul || exit /b 1\r\nmkdir results\r\ncopy \"%~dp0result.trx\" results\\example.trx >nul\r\nexit /b {testExit}\r\n", TestContext.Current.CancellationToken);
             return;
         }
 
         var path = Path.Combine(bin, "dotnet");
-        await File.WriteAllTextAsync(path, $"#!/bin/sh\n[ \"$1\" = \"{failingStep}\" ] && exit 1\n[ \"$1\" = test ] || exit 0\ngrep -q Microsoft.Testing.Platform global.json || exit 1\nmkdir results\ncp \"$(dirname \"$0\")/result.trx\" results/example.trx\nexit {testExit}\n", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(path, $"#!/bin/sh\n[ \"$1\" = \"{failingStep}\" ] && exit 1\n[ \"$1\" = restore ] && cat *.csproj >> \"$(dirname \"$0\")/restored.txt\"\n[ \"$1\" = test ] || exit 0\ngrep -q Microsoft.Testing.Platform global.json || exit 1\nmkdir results\ncp \"$(dirname \"$0\")/result.trx\" results/example.trx\nexit {testExit}\n", TestContext.Current.CancellationToken);
         File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
@@ -477,4 +635,7 @@ public partial class RepoDigestCharacterizationTest : Test
 
     [GeneratedRegex(@"^\d{8}-\d{6}Z$")]
     private static partial Regex RunId();
+
+    [GeneratedRegex("PackageReference Include=\"([^\"]+)\"")]
+    private static partial Regex PackageReference();
 }
