@@ -45,7 +45,7 @@ internal static class DigestScript
     private static readonly TimeSpan ExampleValidationTimeout = TimeSpan.FromMinutes(3);
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
     private static readonly ConcurrentDictionary<string, IReadOnlyList<PackedFile>> TrackedFilesCache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly ConcurrentDictionary<string, string> SymbolicLinks = new(StringComparer.OrdinalIgnoreCase);
+    private static IReadOnlyDictionary<string, string> symbolicLinks = new Dictionary<string, string>();
     private static readonly HttpClient HttpClient = new()
     {
         Timeout = TimeSpan.FromSeconds(10)
@@ -267,7 +267,7 @@ internal static class DigestScript
         }
 
         TrackedFilesCache.Clear();
-        SymbolicLinks.Clear();
+        symbolicLinks = new Dictionary<string, string>();
 
         using var stop = new CancellationTokenSource();
         void OnCancel(object? _, ConsoleCancelEventArgs e)
@@ -704,17 +704,27 @@ internal static class DigestScript
     {
         // Each entry is "<mode> <object> <stage>\t<path>"; mode 120000 is a symbolic link.
         var index = await RunProcessCaptureAsync("git", ["ls-files", "--stage", "-z"], repositoryDirectory, ct: ct);
+        var links = new Dictionary<string, string>(PathIdentity(repositoryDirectory));
         foreach (var entry in index.Split('\0').Where(entry => entry.StartsWith("120000 ", StringComparison.Ordinal)))
         {
             var relativePath = entry[(entry.IndexOf('\t', StringComparison.Ordinal) + 1)..];
-            SymbolicLinks[ResolveRepositoryPath(repositoryDirectory, relativePath)] = relativePath;
+            links[ResolveRepositoryPath(repositoryDirectory, relativePath)] = relativePath;
         }
+
+        symbolicLinks = links;
     }
+
+    /// <summary>
+    /// Whether two spellings of a path name one file in a clone. The file system of the clone decides, not the operating
+    /// system: where names that differ only in case share one file, that file can hold the content of either.
+    /// </summary>
+    private static StringComparer PathIdentity(string repositoryDirectory) =>
+        Directory.Exists(Path.Combine(repositoryDirectory, ".GIT")) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     /// <summary>Loads project metadata of the digested repository, and names the file when it cannot be read as XML.</summary>
     private static XDocument LoadProjectXml(string path)
     {
-        if (SymbolicLinks.TryGetValue(Path.GetFullPath(path), out var link))
+        if (symbolicLinks.TryGetValue(Path.GetFullPath(path), out var link))
         {
             throw new InvalidOperationException($"'{link}' is a symbolic link in the repository, to '{File.ReadAllText(path, Encoding.UTF8).Trim()}'. The digest needs this project metadata, but never follows a link, because its target can be outside the clone. Digest a revision or fork that has a regular file there.");
         }
@@ -1490,13 +1500,13 @@ internal static class DigestScript
 
         var packageReferenceNames = BuildExternalUsageReferencePackageNames(package, packages).ToList();
         var selected = new List<PackedFile>();
-        var selectedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var selectedPaths = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var externalRepository in externalRepositories)
         {
             ct.ThrowIfCancellationRequested();
             var trackedFiles = await GetPackableTrackedFilesAsync(externalRepository.CloneDir, ct);
-            var filesByPath = trackedFiles.ToDictionary(file => file.RelativePath, StringComparer.OrdinalIgnoreCase);
+            var filesByPath = trackedFiles.ToDictionary(file => file.RelativePath, PathIdentity(externalRepository.CloneDir));
             var projectMatches = trackedFiles
                 .Where(file => file.RelativePath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
                 .Select(projectFile => new
@@ -1791,6 +1801,7 @@ internal static class DigestScript
         return output
             .Split('\0', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(ToRepositoryPath)
+            .DistinctBy(relativePath => relativePath, PathIdentity(repositoryDirectory))
             .Select(relativePath => new PackedFile(ResolveRepositoryPath(repositoryDirectory, relativePath), relativePath))
             .OrderBy(file => file.RelativePath, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -2415,7 +2426,7 @@ internal static class DigestScript
             .Select(Path.GetFullPath)
             .OrderBy(path => Path.GetRelativePath(repositoryDirectory, path), StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var referenceCounts = projectFiles.ToDictionary(path => path, _ => 0, StringComparer.OrdinalIgnoreCase);
+        var referenceCounts = projectFiles.ToDictionary(path => path, _ => 0, PathIdentity(repositoryDirectory));
 
         foreach (var projectFile in projectFiles)
         {

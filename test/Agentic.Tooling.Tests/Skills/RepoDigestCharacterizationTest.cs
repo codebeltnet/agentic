@@ -197,6 +197,69 @@ public partial class RepoDigestCharacterizationTest : Test
         Assert.Contains(target, result.Stderr, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("directory.build.props", "Directory.Build.props")]
+    [InlineData("src/Demo.Core/demo.core.csproj", "src/Demo.Core/Demo.Core.csproj")]
+    public async Task Prepare_ShouldTellALinkFromARegularFileAsTheFileSystemDoes(string link, string regular)
+    {
+        using var workspace = new TempDirectory();
+        await using var docs = DocumentationServer();
+        var fixture = workspace.File("fixture");
+        await CreateFixtureRepositoryAsync(fixture, docs.BaseUrl, withProduct: true);
+        if (!File.Exists(Path.Combine(fixture, regular)))
+        {
+            await File.WriteAllTextAsync(Path.Combine(fixture, regular), "<Project />", TestContext.Current.CancellationToken);
+            var add = await SkillScript.RunAsync("git", ["add", regular], fixture, null, TestContext.Current.CancellationToken);
+            Assert.True(add.ExitCode == 0, add.Stderr);
+        }
+
+        var distinct = !File.Exists(Path.Combine(fixture, link));
+        await CommitLinkAsync(workspace, fixture, link, "outside.props");
+
+        var result = await RunAsync(workspace.Path, fixture, "--repo-url", RepositoryUrl, "--output-root", workspace.File("out"));
+
+        // One file for both names holds whichever Git wrote last, so there the link still counts; two files are two files.
+        TestOutput.WriteLine($"The file system tells the names apart: {distinct}. {result.Stderr}");
+        var usable = distinct && !link.EndsWith(".csproj", StringComparison.Ordinal);
+        Assert.Equal(usable ? 0 : 1, result.ExitCode);
+        Assert.Equal(!usable, result.Stderr.Contains($"'{link}' is a symbolic link", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Prepare_ShouldReadAnExternalRepositoryWhoseFileNamesDifferOnlyInCase()
+    {
+        const string externalUrl = "https://example.invalid/acme/consumer";
+        using var workspace = new TempDirectory();
+        await using var docs = DocumentationServer();
+        await CreateFixtureRepositoryAsync(workspace.File("fixture"), docs.BaseUrl, withProduct: true);
+        var consumer = workspace.File("consumer");
+        await CreateFixtureRepositoryAsync(consumer, docs.BaseUrl, withProduct: true, "Demo.Consumer");
+        await File.WriteAllTextAsync(Path.Combine(consumer, "Directory.Build.props"), """<Project><ItemGroup><PackageReference Include="Demo.Core" /></ItemGroup></Project>""", TestContext.Current.CancellationToken);
+        var add = await SkillScript.RunAsync("git", ["add", "-A"], consumer, null, TestContext.Current.CancellationToken);
+        Assert.True(add.ExitCode == 0, add.Stderr);
+        // Through the index, so the repository holds both names on a file system that cannot.
+        await CommitLinkAsync(workspace, consumer, "readme.md", "README.md");
+
+        var result = await SkillScript.RunAsync("dotnet",
+            [.. AgenticCli.Command("digest"), "--repo-url", RepositoryUrl, "--output-root", workspace.File("out"), "--external-repo-url", externalUrl],
+            workspace.Path,
+            new Dictionary<string, string>
+            {
+                ["GIT_CONFIG_COUNT"] = "2",
+                ["GIT_CONFIG_KEY_0"] = "url." + new Uri(workspace.File("fixture")).AbsoluteUri + ".insteadOf",
+                ["GIT_CONFIG_VALUE_0"] = RepositoryUrl,
+                ["GIT_CONFIG_KEY_1"] = "url." + new Uri(consumer).AbsoluteUri + ".insteadOf",
+                ["GIT_CONFIG_VALUE_1"] = externalUrl,
+            },
+            TestContext.Current.CancellationToken);
+
+        TestOutput.WriteLine(result.Stdout + result.Stderr);
+        Assert.Equal(0, result.ExitCode);
+        var run = Assert.Single(Directory.GetDirectories(Path.Combine(workspace.File("out"), "demo-repo")));
+        var usage = await File.ReadAllTextAsync(Path.Combine(run, "evidence", "Demo.Core", "external-usage.xml"), TestContext.Current.CancellationToken);
+        Assert.Contains("Directory.Build.props", usage, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Prepare_ShouldNameAProjectFileThatIsNoXml()
     {
