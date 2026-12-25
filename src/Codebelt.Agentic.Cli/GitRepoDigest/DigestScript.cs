@@ -45,7 +45,7 @@ internal static class DigestScript
     private static readonly TimeSpan ExampleValidationTimeout = TimeSpan.FromMinutes(3);
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
     private static readonly ConcurrentDictionary<string, IReadOnlyList<PackedFile>> TrackedFilesCache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly ConcurrentDictionary<string, string> SymbolicLinks = new(StringComparer.OrdinalIgnoreCase);
+    private static IReadOnlyDictionary<string, string> symbolicLinks = new Dictionary<string, string>();
     private static readonly HttpClient HttpClient = new()
     {
         Timeout = TimeSpan.FromSeconds(10)
@@ -267,7 +267,7 @@ internal static class DigestScript
         }
 
         TrackedFilesCache.Clear();
-        SymbolicLinks.Clear();
+        symbolicLinks = new Dictionary<string, string>();
 
         using var stop = new CancellationTokenSource();
         void OnCancel(object? _, ConsoleCancelEventArgs e)
@@ -446,7 +446,8 @@ internal static class DigestScript
 
     private static ResultValidationOptions ParseValidationOptions(string[] args)
     {
-        var parser = CommandArguments.Parse(args, ["workspace", .. RuntimeValues], ["validateresults", .. CommandArguments.ObservabilitySwitches]);
+        var parser = CommandArguments.Parse(args, ["workspace", "approvepackage", .. RuntimeValues], ["validateresults", .. CommandArguments.ObservabilitySwitches],
+            repeatable: ["approvepackage"]);
         var workspace = Path.GetFullPath(parser.Required("workspace").Trim());
         var runtime = ParseRuntimeOptions(parser, new ProgressGuardPath("--workspace", workspace, ProgressGuard.Tree));
         if (!Directory.Exists(workspace))
@@ -454,7 +455,7 @@ internal static class DigestScript
             throw new InvalidOperationException($"Workspace does not exist: {workspace}");
         }
 
-        return new ResultValidationOptions(workspace, runtime);
+        return new ResultValidationOptions(workspace, parser.All("approvepackage"), runtime);
     }
 
     private static RuntimeOptions ParseRuntimeOptions(CommandArguments parser, ProgressGuardPath output) => new(
@@ -704,17 +705,27 @@ internal static class DigestScript
     {
         // Each entry is "<mode> <object> <stage>\t<path>"; mode 120000 is a symbolic link.
         var index = await RunProcessCaptureAsync("git", ["ls-files", "--stage", "-z"], repositoryDirectory, ct: ct);
+        var links = new Dictionary<string, string>(PathIdentity(repositoryDirectory));
         foreach (var entry in index.Split('\0').Where(entry => entry.StartsWith("120000 ", StringComparison.Ordinal)))
         {
             var relativePath = entry[(entry.IndexOf('\t', StringComparison.Ordinal) + 1)..];
-            SymbolicLinks[ResolveRepositoryPath(repositoryDirectory, relativePath)] = relativePath;
+            links[ResolveRepositoryPath(repositoryDirectory, relativePath)] = relativePath;
         }
+
+        symbolicLinks = links;
     }
+
+    /// <summary>
+    /// Whether two spellings of a path name one file in a clone. The file system of the clone decides, not the operating
+    /// system: where names that differ only in case share one file, that file can hold the content of either.
+    /// </summary>
+    private static StringComparer PathIdentity(string repositoryDirectory) =>
+        Directory.Exists(Path.Combine(repositoryDirectory, ".GIT")) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     /// <summary>Loads project metadata of the digested repository, and names the file when it cannot be read as XML.</summary>
     private static XDocument LoadProjectXml(string path)
     {
-        if (SymbolicLinks.TryGetValue(Path.GetFullPath(path), out var link))
+        if (symbolicLinks.TryGetValue(Path.GetFullPath(path), out var link))
         {
             throw new InvalidOperationException($"'{link}' is a symbolic link in the repository, to '{File.ReadAllText(path, Encoding.UTF8).Trim()}'. The digest needs this project metadata, but never follows a link, because its target can be outside the clone. Digest a revision or fork that has a regular file there.");
         }
@@ -1490,13 +1501,13 @@ internal static class DigestScript
 
         var packageReferenceNames = BuildExternalUsageReferencePackageNames(package, packages).ToList();
         var selected = new List<PackedFile>();
-        var selectedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var selectedPaths = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var externalRepository in externalRepositories)
         {
             ct.ThrowIfCancellationRequested();
             var trackedFiles = await GetPackableTrackedFilesAsync(externalRepository.CloneDir, ct);
-            var filesByPath = trackedFiles.ToDictionary(file => file.RelativePath, StringComparer.OrdinalIgnoreCase);
+            var filesByPath = trackedFiles.ToDictionary(file => file.RelativePath, PathIdentity(externalRepository.CloneDir));
             var projectMatches = trackedFiles
                 .Where(file => file.RelativePath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
                 .Select(projectFile => new
@@ -1791,6 +1802,7 @@ internal static class DigestScript
         return output
             .Split('\0', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(ToRepositoryPath)
+            .DistinctBy(relativePath => relativePath, PathIdentity(repositoryDirectory))
             .Select(relativePath => new PackedFile(ResolveRepositoryPath(repositoryDirectory, relativePath), relativePath))
             .OrderBy(file => file.RelativePath, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -2231,8 +2243,8 @@ internal static class DigestScript
         8. Write `result/Index.md`.
         9. Check that all manifest result paths exist and begin with complete YAML frontmatter.
         10. Check every C# example against source evidence by reading, and revise any example that uses plausible but undeclared APIs or misses the Codebelt.Extensions.Xunit test shape.
-        11. Decide whether the examples and their packages may run on this machine, by the skill's Execution Trust section. The next step runs them as code, and so does every rerun below.
-        12. Once that decision allows it, run `{{ValidateResultsCommand}} --validate-results --workspace <workspace>`. Revise any reported result errors from source evidence and rerun until validation passes.
+        11. Run `{{ValidateResultsCommand}} --validate-results --workspace <workspace>`. Without an approval it only reads the files and lists the packages that the examples restore. Decide by the skill's Execution Trust section whether they and the examples may run on this machine.
+        12. Once that decision allows it, repeat the command with the `--approve-package` options that it printed, which runs the examples as code. Revise any reported result errors from source evidence and rerun until validation passes.
 
         ## Validation Repair Discipline
 
@@ -2415,7 +2427,7 @@ internal static class DigestScript
             .Select(Path.GetFullPath)
             .OrderBy(path => Path.GetRelativePath(repositoryDirectory, path), StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var referenceCounts = projectFiles.ToDictionary(path => path, _ => 0, StringComparer.OrdinalIgnoreCase);
+        var referenceCounts = projectFiles.ToDictionary(path => path, _ => 0, PathIdentity(repositoryDirectory));
 
         foreach (var projectFile in projectFiles)
         {
@@ -3675,7 +3687,10 @@ internal static class DigestScript
         }
     }
 
-    /// <summary>Restores, compiles and runs every Basic usage example, and returns how far each one came.</summary>
+    /// <summary>
+    /// Restores, compiles and runs every Basic usage example, and returns how far each one came. Nothing runs unless the
+    /// caller approved exactly the packages that these examples restore, so a page that names another one stops the run.
+    /// </summary>
     private static async Task<IReadOnlyList<ExampleOutcome>> ValidateExecutableBasicUsageExamplesAsync(
         ResultValidationOptions options,
         IReadOnlyList<MarkdownResultFile> resultFiles,
@@ -3689,6 +3704,24 @@ internal static class DigestScript
         if (examples.Count == 0)
         {
             return [];
+        }
+
+        // An example without a valid package id is reported below and never restored.
+        var packageIds = examples
+            .Where(example => PackageIdentifier.IsValid(example.PackageId))
+            .SelectMany(example => GetExampleValidationPackageIds(example.PackageId))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(value => value, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (packageIds.Count > 0)
+        {
+            Console.WriteLine($"[digest] basic usage examples restore the newest version of these packages, with their dependencies, from the configured NuGet sources: {string.Join(", ", packageIds)}");
+            if (!packageIds.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(options.ApprovedPackages))
+            {
+                var given = options.ApprovedPackages.Count == 0 ? "no package was approved" : $"the approval names {string.Join(", ", options.ApprovedPackages)}";
+                diagnostics.Add(new ResultValidationDiagnostic(options.Workspace, "error", $"No package was restored and no example was run, because {given}. Validation downloads and runs exactly the packages listed above, and the examples, with your permissions. When they may run, repeat the command with: {string.Join(' ', packageIds.Select(id => "--approve-package " + id))}"));
+                return [.. examples.Select(_ => ExampleOutcome.NotApproved)];
+            }
         }
 
         var tempRoot = Path.Combine(Path.GetTempPath(), ToolName + "-example-tests-" + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture));
@@ -4493,7 +4526,7 @@ internal static class DigestScript
         Console.WriteLine($"[digest] result validation workspace={report.Workspace}");
         int Count(ExampleOutcome outcome) => report.Examples.Count(example => example == outcome);
         Console.WriteLine($"[digest] basic usage examples run with dotnet test: {Count(ExampleOutcome.Passed) + Count(ExampleOutcome.Failed)} of {report.Examples.Count}");
-        Console.WriteLine($"[digest] basic usage outcomes: passed={Count(ExampleOutcome.Passed)}, failed={Count(ExampleOutcome.Failed)}, no test result={Count(ExampleOutcome.NoTestResult)}, not compiled={Count(ExampleOutcome.NotCompiled)}, not restored={Count(ExampleOutcome.NotRestored)}, not started={Count(ExampleOutcome.NotStarted)}");
+        Console.WriteLine($"[digest] basic usage outcomes: passed={Count(ExampleOutcome.Passed)}, failed={Count(ExampleOutcome.Failed)}, no test result={Count(ExampleOutcome.NoTestResult)}, not compiled={Count(ExampleOutcome.NotCompiled)}, not restored={Count(ExampleOutcome.NotRestored)}, not started={Count(ExampleOutcome.NotStarted)}, not approved={Count(ExampleOutcome.NotApproved)}");
         if (report.Diagnostics.Count == 0)
         {
             Console.WriteLine("[digest] result validation passed.");
@@ -4515,7 +4548,7 @@ internal static class DigestScript
             Usage:
               agentic digest --repo-url <url> --output-root <path>
               agentic digest --repo-url <url> --output-root <path> --external-repo-url <url> [--external-repo-url <url>]
-              agentic digest --validate-results --workspace <path>
+              agentic digest --validate-results --workspace <path> [--approve-package <id> ...]
 
             Required:
               --repo-url      Fully qualified git repository URL, for example https://github.com/owner/repo
@@ -4524,8 +4557,11 @@ internal static class DigestScript
             Optional:
               --external-repo-url  Public repository URL to clone and search locally for curated consumer usage.
                                    Repeat this option to provide multiple external usage repositories.
-              --validate-results   Validate authored result/*.md examples against source evidence, then restore
-                                   their packages and run them with dotnet test under your account.
+              --validate-results   Validate authored result/*.md examples against source evidence, and list the
+                                   packages that running them restores. Once exactly these are approved, restore
+                                   them and run the examples with dotnet test under your account.
+              --approve-package    Id of a package that validation may restore and run. Repeat it for every listed
+                                   package; nothing runs when the approval and the list differ.
               --workspace          Existing digest workspace to validate.
               --quiet              Suppress routine stderr progress and heartbeats (keep final status).
               --no-heartbeat       Suppress periodic stderr heartbeat lines.
@@ -4577,7 +4613,7 @@ internal sealed record RuntimeOptions(bool Quiet, bool NoHeartbeat, TimeSpan Hea
 
 internal sealed record DigestOptions(string RepoUrl, string OutputRoot, IReadOnlyList<string> ExternalRepoUrls, RuntimeOptions Runtime);
 
-internal sealed record ResultValidationOptions(string Workspace, RuntimeOptions Runtime);
+internal sealed record ResultValidationOptions(string Workspace, IReadOnlyList<string> ApprovedPackages, RuntimeOptions Runtime);
 
 internal sealed record ProjectMetadata(
     string PackageId,
@@ -4644,6 +4680,7 @@ internal sealed record ResultValidationReport(string Workspace, IReadOnlyList<Re
 /// <summary>How far a Basic usage example came. Only <see cref="Failed"/> and <see cref="Passed"/> say that its test ran.</summary>
 internal enum ExampleOutcome
 {
+    NotApproved,
     NotStarted,
     NotRestored,
     NotCompiled,
