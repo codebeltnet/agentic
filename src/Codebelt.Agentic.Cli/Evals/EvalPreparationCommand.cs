@@ -426,16 +426,14 @@ internal static partial class EvalPreparationCommand
                 || evalEntry["expectations"] is not JsonArray { Count: > 0 } expectations
                 || expectations.Any(item => string.IsNullOrWhiteSpace(item?.GetValue<string>()))))
                 throw new InvalidOperationException("Each evaluation needs a prompt and nonempty expectations.");
-            if (evalEntry["prerequisites"] is JsonObject reqs)
+            try
             {
-                try
-                {
-                    EvalReadiness.AssertDeclarations(reqs.ToJsonString(EvalPaths.CompactJson));
-                }
-                catch (Exception ex)
-                {
-                    throw new InvalidOperationException($"Eval {evalEntry["id"]} cannot be prepared. {ex.Message}", ex);
-                }
+                _ = ExecutionFreeze.ReadDeliverables(evalEntry);
+                if (evalEntry["prerequisites"] is JsonObject reqs) EvalReadiness.AssertDeclarations(reqs.ToJsonString(EvalPaths.CompactJson));
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException($"Eval {evalEntry["id"]} cannot be prepared. {ex.Message}", ex);
             }
         }
 
@@ -740,6 +738,7 @@ internal static partial class EvalPreparationCommand
                 ["assumptions"] = assumptions,
             };
             if (interactionDoc is not null) metadata["interaction"] = interactionDoc.DeepClone();
+            if (evalEntry["deliverables"] is { } deliverables) metadata["deliverables"] = deliverables.DeepClone();
 
             EvalPaths.WriteJsonFile(Path.Combine(evalDirectory, "eval-metadata.json"), metadata);
             EvalPaths.WriteJsonFile(Path.Combine(evalDirectory, "results", "with-skill.result.json"), BuildResultStub(skill, iterationNumber, evalId, evalName, "with_skill", assertions));

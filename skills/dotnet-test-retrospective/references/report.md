@@ -8,7 +8,7 @@ The reader is an experienced developer, often the one who wrote the code. After 
 
 Everything is in one Markdown file, whatever the number of cases. It stays complete when somebody mails it or copies it to another repository: no sibling documents, local images, relative links to source or JSON, or temporary paths. Length is not a problem that needs a solution; missing explanation is. Use internal anchors for navigation, and add a table of contents once there is more than one case. Renderers derive different anchors from headings with emojis, so put an explicit `<a id="case-1"></a>` on its own line before each heading that is a link target.
 
-A link usually breaks when a section is renamed, merged or skipped after something already points to it. After the last edit, extract every `](#target)` and every `id="target"` with a command, compare the two lists, and correct each target that has no anchor. Reading the file does not find these.
+A link usually breaks when a section is renamed, merged or skipped after something already points to it. After the last edit, extract every `](#target)`, every reference definition such as `[label]: target`, every HTML `href` and `src`, and every `id="target"` with a command, outside code blocks and inline code. Correct each internal target that has no anchor and each link or image that needs a local file. Reading the file does not find these.
 
 | Part | Content |
 | --- | --- |
@@ -74,6 +74,16 @@ When prose would make the reader simulate state, order, lifetime or data movemen
 A defect about state, order or lifetime almost always deserves one; a wrong constant does not. Say in the text what to look at. Values come from the verified run: trace the real implementation, off-by-one reads included, instead of drawing what the defect should look like in theory. Label a conceptual drawing as such.
 
 Use native Mermaid that GitHub renders: quote labels that contain punctuation, do not use reserved words such as `loop` or `end` as participant or node names, keep it to about ten nodes, and never let color alone carry meaning. Render the diagrams if a renderer is already available. Otherwise check the syntax by reading and say in the reply that rendering was not verified.
+
+## Restricted findings
+
+A security defect that is still undisclosed, and everything that reveals it, is restricted. The deliverable leaks through its weakest file: a neutral report beside a test source named after the attack has disclosed the finding.
+
+- Write about it only in a directory of its own beside the shareable one, such as `.bot/test-retrospective/<scope>-restricted/`, in the same ignored place. Its main file states the violated guarantee, the affected revisions, the evidence status and what the user has to decide.
+- Test sources and patches, inputs, commands, reproduction steps, failure messages, logs, diagnostic files and working notes about it go to that directory too, or are deleted with the snapshot. Keep them only while the evidence needs them. The file that somebody may forward first, the main one, contains no working input and no steps to exploit the defect.
+- A correction shows the defect. A patch, excerpt or diff that contains it is restricted, also when it belongs to a case about something else. If a case cannot be told without it, that case is restricted as well.
+- The shareable report says at most that one finding is handled separately, without its component, revision or kind, and its counts leave the finding out. When the whole scope is restricted, there is no shareable report yet: say so, and offer to write it after disclosure.
+- Name the restricted directory in the reply, and ask the user to settle disclosure before anything in it is shared.
 
 ## Style
 

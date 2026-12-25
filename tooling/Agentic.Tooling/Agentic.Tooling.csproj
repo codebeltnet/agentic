@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Codebelt.Agentic.Cli/Codebelt.Agentic.Cli.csproj" />
+    <PackageReference Include="Markdig" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Agentic.Tooling.Tests" />

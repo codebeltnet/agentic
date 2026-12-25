@@ -52,4 +52,4 @@ When cases are missing, read the candidate and derive concrete prompts and asser
 {"evals":[{"id":1,"prompt":"Format a high priority label.","expected_output":"HIGH","expectations":["Returns only HIGH"]}]}
 ```
 
-Optional `files` entries are skill-relative paths under `evals/files/`. Keep definitions outside the candidate or under `evals/`. Avoid permanent files unless requested.
+Optional `files` entries are skill-relative paths under `evals/files/`. Optional `deliverables` entries are paths in the workspace of the worker where the result is expected, with `*` for part of a name. Declare them when the result lands in a working directory such as `.bot`, which the grader otherwise does not see. Keep definitions outside the candidate or under `evals/`. Avoid permanent files unless requested.
