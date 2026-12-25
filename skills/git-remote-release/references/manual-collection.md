@@ -16,23 +16,30 @@ gh api --paginate "repos/{owner}/{repo}/pulls/{number}/files?per_page=100"
 
 ## A current branch that GitHub does not have
 
-Local Git defines the range, and GitHub adds what it knows about each commit in it. The local copy of the default branch may be outdated, so let a throwaway clone in a temporary directory fetch the current one. It borrows the objects of the working repository and changes nothing there. `{localHead}` is the SHA of `git rev-parse HEAD`:
+Local Git defines the range, and GitHub adds what it knows about each commit in it. The local copy of the default branch may be outdated, so let a throwaway clone in a temporary directory fetch the current one. It borrows the objects of the working repository and changes nothing there. In the working repository, note `{root}` (`git rev-parse --show-toplevel`), `{localHead}` (`git rev-parse HEAD`), `{localBase}` (`git rev-parse` of the resolved local base) and whether `git rev-parse --is-shallow-repository` prints `true`. Then run:
 
 ```bash
-git clone --quiet --bare --shared . {temporaryDirectory}/range.git
+git clone --quiet --bare --shared "{root}" {temporaryDirectory}/range.git
 cd {temporaryDirectory}/range.git
 git fetch --quiet {remoteUrl} refs/heads/{defaultBranch}:refs/range/base
 git log --topo-order --format="%H%x09%an%x09%ae%x09%s%x09%b" refs/range/base..{localHead}
-git diff --no-ext-diff refs/range/base $(git merge-tree --write-tree refs/range/base {localHead})
+git merge-tree --write-tree refs/range/base {localHead}
+```
+
+Only when `merge-tree` exits with 0, compare the tree it printed, as a separate command:
+
+```bash
+git diff --no-ext-diff refs/range/base {mergeTree}
 ```
 
 1. **Take the inventory from this log and nothing else.** Whether the branch is ahead of its remote counterpart, has diverged from it or has none never changes the range. Another list, such as `{remoteTip}..HEAD`, also holds commits from outside it, for example after the default branch was merged into the branch.
-2. **Take the final diff from the same base.** It shows what merging the branch would change in the current default branch, so a removal of something that the default branch has, a renamed file and a change made inside a merge all appear as they ship. A diff from an outdated base can hide them. When `merge-tree` reports a conflict or Git does not know `--write-tree` (before 2.38), use `git diff $(git merge-base refs/range/base {localHead}) {localHead}` and disclose that the diff is approximate. When the default branch cannot be fetched, use the resolved local base in place of `refs/range/base` and disclose that it may be outdated. Delete the clone afterwards.
-3. **Ask GitHub for each commit of the inventory** by its SHA, and keep the answer per commit:
+2. **Read this diff as a prospective merge result.** It shows what merging the branch now would change in the current default branch, including removals, renames and changes made inside merges. That makes it the final diff for the notes. It is not the comparison that GitHub shows for a pull request, and nothing has been merged, so never present it as either.
+3. **Without a clean merge there is no final diff.** This holds for a conflict (exit code 1), any other failure, a shallow repository and a Git version before 2.38. Never use a tree that a failed `merge-tree` printed, and never let another diff take its place. Describe only what the patches of the inventory's commits show. State the reason below the source lines and in the response, and call the evidence incomplete. When only the fetch fails, set the base with `git update-ref refs/range/base {localBase}`, continue, and call the result incomplete as well, because the default branch may have moved. Delete the clone afterwards.
+4. **Ask GitHub for each commit of the inventory** by its SHA, and keep the answer per commit:
    - **Published:** collect everything below from GitHub. When the branch's tip on GitHub is an ancestor of `HEAD`, the collector can do that for the published part (`{defaultBranch}` to `{remoteTip}`, with `--expected-current-sha {remoteTip}`). Use its answer for commits of the inventory only. It does not cover the revision, so never report it as complete and never verify the notes against it.
    - **Unpublished**, because GitHub answers that it has no such commit (HTTP 404 or 422): local Git is all the evidence there is. Follow the rule for unpublished commits in [source-attribution.md](source-attribution.md#which-sources-qualify).
    - **Any other failure** leaves the commit unresolved, as under [Failed requests](#failed-requests).
-4. **Say what is missing.** Tell the user which commits are unpublished, that pull requests, accounts and first contributions cannot be verified for them, and that the changelog link needs a push. Never push to collect evidence.
+5. **Say what is missing.** Tell the user which commits are unpublished, that pull requests, accounts and first contributions cannot be verified for them, and that the changelog link needs a push. Never push to collect evidence.
 
 ## Limits
 

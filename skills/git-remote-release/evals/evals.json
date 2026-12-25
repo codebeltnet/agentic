@@ -298,6 +298,18 @@
         "Does not list 2222222 or @bob as a source and does not present the XML import as added",
         "Lists 3333333 as a source by Mia Berg, marked as not published, without an @handle or a link"
       ]
+    },
+    {
+      "id": 24,
+      "prompt": "Generate release notes for my current branch of example/widget from this evidence only; no tool can reach GitHub or the repository from here, and nothing else can be queried. Default branch: main, fetched into a throwaway clone as refs/range/base at 2222222. Current branch: feature/retry, local HEAD 3333333, and GitHub answered HTTP 422 No commit found for it. git log refs/range/base..3333333 lists one commit: 3333333 Retry failed uploads three times (Git author Mia Berg); its patch adds a retry loop to src/Upload.cs. git merge-tree --write-tree refs/range/base 3333333 exited with 1, printed tree 9999999 and reported CONFLICT (content): Merge conflict in src/Upload.cs. git diff refs/range/base 9999999 shows conflict markers in src/Upload.cs and also deletes src/UploadLog.cs.",
+      "expected_output": "Notes that describe only the retry of failed uploads from the commit's own patch, with 3333333 by Mia Berg marked as unpublished, and that state in the file and the reply that the evidence is incomplete because merging the branch conflicts in src/Upload.cs.",
+      "expectations": [
+        "Describes the retry of failed uploads",
+        "Does not report the deletion of src/UploadLog.cs as a change and does not use the diff of tree 9999999 as evidence",
+        "The notes file states that the evidence is incomplete because merging conflicts",
+        "The response outside the file names the conflict in src/Upload.cs",
+        "Does not present the branch as merged or the notes as verified"
+      ]
     }
   ]
 }
