@@ -7,7 +7,7 @@ Decide which pull requests and commits are sources, whom each one credits and wh
 A supplied snapshot and data that you fetched yourself need the same completeness checks:
 
 - The number of collected commits equals the comparison's `total_commits`. If it stays lower, warn the user that commit data is capped and do not present Sources as complete.
-- Every commit SHA has a successful, fully paginated lookup of its associated pull requests, whatever its subject says. Keep the status per SHA, so that a failed or skipped lookup cannot turn into a direct commit.
+- Every commit SHA has a successful, fully paginated lookup of its associated pull requests, whatever its subject says. Keep the status per SHA, so that a failed or skipped lookup cannot turn into a direct commit. The one exception is an unpublished commit: local Git has it in the range, and GitHub answered that it does not. That is a status of its own, neither a failed lookup nor proof that no pull request exists.
 - Every qualifying pull request has its original commits, as many as its `commits` field states, even when the range holds a single squash commit.
 
 Any other mismatch needs another read-only route or an explicitly incomplete inventory.
@@ -22,6 +22,8 @@ Any other mismatch needs another read-only route or an explicitly incomplete inv
 - For a partially included pull request, include only the changes and authors verified in the range.
 
 **Direct commits.** Use a commit as a source only after its lookup shows that no qualifying pull request covers it. A subject without a pull request number is not evidence of a direct commit.
+
+**Unpublished commits.** List each one, so that no work is missing from Sources, with its subject, the recorded Git author name and the short SHA: `* Cache parsed templates by Mia Berg in 4f2c9d1 (not published on GitHub yet)`. Give it no link, no `@handle` and no pull request, because none can be verified. Its co-author trailers are unresolved too: leave them out of Sources and name them to the user.
 
 A pull request source replaces the links of the commits it covers, including its squash or merge commit. It does not replace their evidence or their contributors: credit those on the pull request line and do not list a covered commit just to credit someone.
 
@@ -55,7 +57,7 @@ Recognize every verified GitHub `User` whose first contribution to the repositor
 - **Initial release:** the complete reachable history with the original merged pull request commits establishes that every verified contributor is new, also without GitHub's generated notes.
 - **Returning:** one verified contribution reachable from the resolved previous SHA is enough. Compare immutable account ids, not logins.
 - **New in a later release:** this needs the complete earlier history: all commits, pull request membership and author identities, with merged pull requests expanded into their original commits, because squash authors alone make earlier contributors look new. Historical file trees and pull request file lists are not needed, and a missing one is no gap. The current range still needs its own file evidence.
-- **Undetermined:** when earlier history failed, is capped or is ambiguous, or an identity maps to no account, the earlier contributors are unknown, not absent.
+- **Undetermined:** when earlier history failed, is capped or is ambiguous, or an identity maps to no account, the earlier contributors are unknown, not absent. The author of an unpublished commit is undetermined unless a published contribution settles it.
 
 Do not infer a first contribution from a single appearance in a later release, a display name, a contributor list or `author_association`. Evidence that the user supplied for the same range is valid when it is authoritative. When earlier history is unavailable, omit the unverified claim and tell the user, outside the paste-ready file, that first-contribution status could not be fully checked.
 

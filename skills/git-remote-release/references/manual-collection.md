@@ -14,7 +14,9 @@ gh api --paginate "repos/{owner}/{repo}/pulls/{number}/commits?per_page=100"
 gh api --paginate "repos/{owner}/{repo}/pulls/{number}/files?per_page=100"
 ```
 
-For the current branch, resolve local `HEAD` and compare it against the resolved upstream default base (`{resolvedBase}`, never a hardcoded `origin/main`) and any published remote counterpart (`git ls-remote --heads {remote} refs/heads/{branch}`), without pushing:
+## A current branch that GitHub does not have
+
+Local Git defines the range, and GitHub adds what it knows about each commit in it. `{resolvedBase}` is the resolved upstream default base, never a hardcoded `origin/main`:
 
 ```bash
 git rev-parse HEAD
@@ -23,13 +25,15 @@ git log --format="%H%x09%an%x09%ae%x09%s%x09%b" {resolvedBase}..HEAD
 git diff --no-ext-diff $(git merge-base HEAD {resolvedBase}) HEAD
 ```
 
-Reconcile local and remote evidence according to the branch state:
+1. **Take the inventory from `{resolvedBase}..HEAD` and nothing else.** Whether the branch is ahead of its remote counterpart, has diverged from it or has none never changes the range. Another list, such as `{remoteTip}..HEAD`, also holds commits from outside it, for example after the default branch was merged into the branch.
+2. **Check that the base is current.** When `git ls-remote --heads {remote} refs/heads/{defaultBranch}` reports another commit than `{resolvedBase}`, the local base is outdated. Do not fetch. Leave out each commit, and its changes, for which `compare/{defaultBranch}...{sha}` reports `behind` or `identical`, because the default branch already has it, and disclose the outdated base when that cannot be checked.
+3. **Ask GitHub for each commit of the inventory** by its SHA, and keep the answer per commit:
+   - **Published:** collect everything below from GitHub. When the branch's tip on GitHub is an ancestor of `HEAD`, the collector can do that for the published part (`{defaultBranch}` to `{remoteTip}`, with `--expected-current-sha {remoteTip}`). Use its answer for commits of the inventory only. It does not cover the revision, so never report it as complete and never verify the notes against it.
+   - **Unpublished**, because GitHub answers that it has no such commit (HTTP 404 or 422): local Git is all the evidence there is. Follow the rule for unpublished commits in [source-attribution.md](source-attribution.md#which-sources-qualify).
+   - **Any other failure** leaves the commit unresolved, as under [Failed requests](#failed-requests).
+4. **Say what is missing.** Tell the user which commits are unpublished, that pull requests, accounts and first contributions cannot be verified for them, and that the changelog link needs a push. Never push to collect evidence.
 
-- **Ahead of the remote branch** (remote tip is an ancestor of local `HEAD`): collect remote evidence for the published prefix (`{base}...{remoteTip}`) with the collector or GitHub read-only API so published commits keep full pull request expansion, original commit inventories and REST contributor attribution; read the unpublished local commits (`{remoteTip}..HEAD`) and the complete final diff (`{mergeBase}..HEAD`) from local Git.
-- **Behind the remote branch** (local `HEAD` is a strict ancestor of the remote tip): local `HEAD` is already on GitHub, so run the collector with `{localHeadSha}` and `--expected-current-sha {localHeadSha}` instead of the moving branch name, and note beside the delivered link that the remote branch has additional commits beyond local `HEAD`.
-- **Diverged or unpublished** (no remote counterpart, or local `HEAD` and the remote tip diverged): never treat the remote tip as representing local `HEAD`; read `{mergeBase}..HEAD` and the final diff locally, enrich any individual commits that already exist on GitHub with read-only pull request and contributor metadata, and disclose the divergence or unpublished state.
-
-Prefer GitHub metadata where commits exist on GitHub. For unpublished local commits, credit the recorded Git author name without inventing `@handles` or broken remote commit URLs, and disclose that unpublished commits have no GitHub pull request or account verification yet. Never push local commits to collect evidence.
+## Limits
 
 Batch independent requests where supported, with at most four in flight, and honor rate-limit responses. Follow every pagination link, and finish the dependent pull request checks before you compose sources.
 

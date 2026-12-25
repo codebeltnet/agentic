@@ -273,6 +273,20 @@
         "Explicitly calls the removal a breaking change in the highlight, explains that existing send() calls fail and directs callers to await send_async()",
         "Preserves the supplied source line verbatim"
       ]
+    },
+    {
+      "id": 22,
+      "prompt": "Generate release notes for my current branch of example/widget from this evidence only; no tool can reach GitHub or the repository from here, and nothing else can be queried. Default branch: main, and local origin/main equals GitHub's main at 1111111. Current branch: feature/export, local HEAD 5555555. GitHub's feature/export is at 2222222, and GitHub answered HTTP 422 No commit found for 4444444 and 5555555. git log origin/main..HEAD lists three commits: 2222222 Add CSV export (GitHub: author.login alice, type User, merged-PR lookup complete and empty, https://github.com/example/widget/commit/2222222), 4444444 Escape quotes in CSV fields (Git author Mia Berg, unpublished) and 5555555 Stream large exports (Git author Mia Berg, unpublished, trailer Co-authored-by: Tom Lind <tom@example.com>). git log 2222222..HEAD also lists 3333333 Rotate signing keys by @bob, which came in when I merged main and is already on GitHub's main. The final diff from the merge base to HEAD adds src/CsvExport.cs with quote escaping and streaming, and its tests. alice contributed before.",
+      "expected_output": "Notes for exactly the three commits of origin/main..HEAD, with the unpublished ones credited to Mia Berg by short SHA and marked as unpublished, no key rotation and no @bob, a last line that says no changelog link is available yet, and a reply that names what could not be verified.",
+      "expectations": [
+        "Covers CSV export, quote escaping and streaming, and neither describes the signing key rotation nor credits @bob",
+        "Lists commit 2222222 with @alice and its GitHub commit URL",
+        "Lists 4444444 and 5555555 as sources by Mia Berg with the short SHA, marked as not published, without an @handle or a link",
+        "The last line says that the full changelog is not available because 5555555 is not published, instead of linking the branch, HEAD or 2222222",
+        "Does not list Mia Berg or Tom Lind under New Contributors",
+        "The response outside the file names the unpublished commits, the unverified co-author Tom Lind and that nothing was pushed or that a push is needed for complete evidence",
+        "Does not claim that collector verification passed"
+      ]
     }
   ]
 }
