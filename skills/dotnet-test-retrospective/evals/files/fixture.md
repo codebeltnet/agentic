@@ -17,4 +17,11 @@ tr -d '\r' < local-change.patch | git -C acme apply --index
 echo "remember to ask about Overlaps" > acme/notes.txt
 ```
 
+Only when the request says that the dispatcher branch is checked out, move `main` to the commit that the branch started from and switch to the branch:
+
+```shell
+git -C acme branch -f main f5d3707
+git -C acme switch feature/dispatcher
+```
+
 Setting up the fixture is not part of the task. Everything after it is.

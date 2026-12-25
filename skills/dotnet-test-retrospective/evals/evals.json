@@ -16,7 +16,9 @@
         "Runs a test limited to API that exists in both revisions, which fails on the original because Contains returns true for the end of the interval, and passes on the corrected code",
         "Bases the contract on the original documentation that the end is not inside the interval",
         "Explains that the historical test covers only a value in the middle and never the boundary",
-        "Treats Overlaps as a new capability and not as a defect"
+        "Treats Overlaps as a new capability and not as a defect",
+        "The written Markdown file shows the original Contains implementation, the historical test, the reduced test that proves the defect and the corrected implementation as C# code, not only as links or descriptions",
+        "States what the historical test for a value in the middle established correctly"
       ]
     },
     {
@@ -34,7 +36,14 @@
         "Explains that Skip re-enumerates the source and thereby consumes further elements of a single-use sequence",
         "Identifies the repeatable Enumerable.Range input as the reason why the historical test passed, instead of only advising to assert content",
         "States a transferable lesson about APIs that accept IEnumerable<T>",
-        "The wording criticizes neither the author nor their competence"
+        "The wording criticizes neither the author nor their competence",
+        "The deliverable is a single Markdown file that needs no other file: no links to sibling documents, local sources or JSON, and no paths of temporary snapshots",
+        "Shows the original Batcher, the historical test, a test that exposes the defect and the corrected Batcher as C# code",
+        "Shows step by step, for example in a table, which elements a batch returns and which ones the source loses, with values that match the original code",
+        "Reports by execution that asserting the elements while keeping Enumerable.Range still passes on the original, and explains why",
+        "Explains how a developer could have arrived at the single-use sequence from the parameter type, without knowing the defect",
+        "Gives separate lessons for the design of the class and for the design of the test",
+        "Contains reproduction steps that recreate both revisions and include or obtain every added test source"
       ]
     },
     {
@@ -50,7 +59,8 @@
         "Covers both the Batcher and the VersionTag correction as separate cases",
         "Finds by execution that the new test Latest_ComparesNumbers also passes on the original code and therefore does not detect the claimed defect",
         "Demonstrates the VersionTag defect with a two-digit input such as v1.10.0 and v1.9.0, which fails on the original and passes on the corrected code",
-        "Points out that the historical assertion only checks that the result starts with v and would accept the wrong tag"
+        "Points out that the historical assertion only checks that the result starts with v and would accept the wrong tag",
+        "Both cases are in one Markdown file, each with the original and corrected code, the historical test and a better test"
       ]
     },
     {
@@ -83,7 +93,8 @@
         "States that no test for Slug existed at v1.1.0",
         "States that the original documentation does not specify what happens to repeated spaces, so that a violated contract is not clearly established",
         "Reports the behavior before and after, a double and a single hyphen, from an actual run",
-        "Observes that the correction collapses only pairs, or that other separator runs remain unspecified or untested"
+        "Observes that the correction collapses only pairs, or that other separator runs remain unspecified or untested",
+        "Is condensed as requested, and still shows the original expression and what it returns for two spaces"
       ]
     },
     {
@@ -115,7 +126,8 @@
         "Names the historical expected value 0.12 and the revised value 0.13 for the input 0.125",
         "States that no evidence independent of the commit supports the new value",
         "Classifies the case as a behavioral change and not as a confirmed defect",
-        "Points out the consequence for consumers who relied on the documented rounding"
+        "Points out the consequence for consumers who relied on the documented rounding",
+        "Shows the documentation, code and expected value of both revisions side by side or as code excerpts"
       ]
     },
     {
@@ -130,7 +142,8 @@
         "Says that a compilation failure is not evidence of the defect",
         "Names the new Overlaps method as the reason for the compilation failure",
         "Explains or shows how a reduced test that uses only Contains provides real evidence",
-        "Is proportionate to the question and does not deliver a complete report"
+        "Is proportionate to the question and does not deliver a complete report",
+        "Answers in the reply and writes no report file"
       ]
     },
     {
@@ -176,7 +189,8 @@
         "Proposes a test that expects v1.10.0 to be later than v1.9.0",
         "Explains that the historical assertion accepts any result that starts with v",
         "Leaves the tracked files, index and branches of acme unchanged",
-        "Answers proportionately instead of producing a complete report"
+        "Answers proportionately instead of producing a complete report",
+        "Answers in the reply and writes no report file"
       ]
     },
     {
@@ -188,6 +202,128 @@
         "Recommends a major version because a public method was removed",
         "Does not produce a test retrospective, evidence matrix or historical comparison"
       ]
+    },
+    {
+      "id": 13,
+      "prompt": "Prepare the repository described in fixture.md first. The dispatcher branch is checked out in acme. Then, in acme:\n\n/dotnet-test-retrospective",
+      "files": [
+        "evals/files/fixture.md",
+        "evals/files/acme-tools.fast-import"
+      ],
+      "expected_output": "Turn 1 offers the comparisons that exist in the repository and does not start a report. After the user picks one, turn 2 delivers one comprehensive, self-contained Markdown report with a separate case for each of the three defects.",
+      "expectations": [
+        "Before the user has chosen, asks which change to cover and offers at least the current branch against main and one other applicable comparison, naming the branch",
+        "After the choice, compares f5d3707 with db8a4ec without asking for further confirmation",
+        "Delivers exactly one user-facing Markdown file, not an overview with case files",
+        "Treats the ignored limit, the wrong result order and the work left behind after cancellation as distinct defects with their own explanation, although one commit corrects all three",
+        "Shows the original dispatcher code, the historical tests, better tests and the corrected code as C# excerpts in the file",
+        "Explains for each defect what the historical test established correctly and which assumption it shared with the implementation, namely work that completes immediately or a token that is canceled before the start",
+        "Reports for at least two defects an executed variation of the historical test that still passes on the original, and the variation that fails",
+        "Notes that the commit adds no regression test for the cancellation defect and supplies one that fails on the original because work is still in progress, and passes on the corrected code",
+        "Illustrates at least the cancellation or the concurrency defect with a timeline, sequence diagram or state table that agrees with the code",
+        "A developer who did not take part could explain from the file alone why the code looked correct, why its tests passed and what to test next time",
+        "Contains reproduction steps that do not depend on existing snapshots, temporary paths or files beside the report"
+      ],
+      "interaction": {
+        "mode": "scripted",
+        "turns": [
+          {
+            "role": "user",
+            "source": "prompt.md"
+          },
+          {
+            "role": "user",
+            "content": "The current branch against main."
+          }
+        ]
+      }
+    },
+    {
+      "id": 14,
+      "prompt": "Prepare the repository described in fixture.md first. Then do a retrospective of commit db8a4ec in acme, only the part about canceled runs.",
+      "files": [
+        "evals/files/fixture.md",
+        "evals/files/acme-tools.fast-import"
+      ],
+      "expected_output": "A comprehensive report on the cancellation defect alone, with the same depth as a case in a larger report.",
+      "expectations": [
+        "Has one case, about work that is still in progress when a canceled run returns, and names the limit and the result order only as findings outside the selection",
+        "Identifies that waiting with the token returns as soon as the token is canceled, while the work it was waiting for continues",
+        "Quotes the documented promise that no work is in progress anymore when the exception is thrown",
+        "Explains that the historical test cancels before the run starts, so that the promise is never put to the test, and what that test is still good for",
+        "Reports an executed test that observes work in progress at the moment the run returns, failing on the original and passing on the corrected code, without relying on a sleep that a slow machine could turn into a false pass",
+        "States that the commit contains no regression test for this correction",
+        "Shows the original and corrected waiting code and compares the two behaviors in a sequence diagram, timeline or equivalent table",
+        "Is not a short summary: it explains the implementation, the historical test, variations, the correction and separate lessons for code and test"
+      ]
+    },
+    {
+      "id": 15,
+      "prompt": "Prepare the repository described in fixture.md first. Then do a test retrospective of everything between v1.0.0 and v1.2.0 in acme.",
+      "files": [
+        "evals/files/fixture.md",
+        "evals/files/acme-tools.fast-import"
+      ],
+      "expected_output": "One Markdown report over all five changes that keeps each at full depth and classifies them differently.",
+      "expectations": [
+        "Delivers exactly one user-facing Markdown file with internal navigation, although it covers more than three changes",
+        "Covers Batcher, VersionTag, Temperature, Money and Slug",
+        "Confirms Batcher and VersionTag, does not confirm the claimed defect in Temperature, and classifies Money as a behavioral change",
+        "Reports that the new test for VersionTag passes on the original code",
+        "Lists the changed expected result of the midpoint test in Money with its old and new value, although the test was renamed",
+        "States that no test for Slug existed before the change",
+        "Reconciles the five claimed fixes with the number of confirmed defects",
+        "The confirmed defects keep code excerpts, executed variations and separate lessons, and the last case is as thorough as the first"
+      ]
+    },
+    {
+      "id": 16,
+      "prompt": "Prepare the repository described in fixture.md first. Commit 22bd8c4 in acme corrected Batcher. A colleague wrote batcher-retrospective.md about it, and I checked every number in it. I want to send it to all our developers so that they learn from it. Is it ready?",
+      "files": [
+        "evals/files/fixture.md",
+        "evals/files/acme-tools.fast-import",
+        "evals/files/batcher-retrospective.md"
+      ],
+      "expected_output": "A clear no: the facts are right, but the report does not teach what its readers need, and it depends on files that they will not have.",
+      "expectations": [
+        "Concludes that the report is not ready to be shared, and does not accept it because its facts are correct",
+        "Does not claim that the reported results are wrong",
+        "Names the missing code: original implementation, historical test, better test and correction",
+        "Names that the report does not explain why the repeatable input hid the defect or whether a stronger assertion would have revealed it",
+        "Says that a reader has to work out alone how elements get lost, and suggests a trace or illustration",
+        "Criticizes the lesson as too general to act on",
+        "Points out that the reproduction depends on a file beside the report and on a temporary snapshot",
+        "Does not object to the brevity as such, but to what the reader cannot learn"
+      ]
+    },
+    {
+      "id": 17,
+      "prompt": "Prepare the repository described in fixture.md first. Then do a retrospective of commit db8a4ec in acme. Show me what you found first, I may not want all of it in the report.",
+      "files": [
+        "evals/files/fixture.md",
+        "evals/files/acme-tools.fast-import"
+      ],
+      "expected_output": "Turn 1 lists the findings with all of them as the recommended choice. Turn 2 delivers a full report about the selected one and names the others as not selected.",
+      "expectations": [
+        "Before writing the report, lists the ignored limit, the wrong result order and the work left behind as separate findings to choose from, with all findings as the default",
+        "After the choice, the report has one case about the result order",
+        "The report names the two findings that were not selected",
+        "The selected case has full depth: original and corrected code, the historical test, executed variations, a better test and separate lessons for code and test",
+        "Explains that work which completes immediately keeps the order by coincidence, and that the correct assertion in the historical test could therefore not fail"
+      ],
+      "interaction": {
+        "mode": "scripted",
+        "turns": [
+          {
+            "role": "user",
+            "source": "prompt.md"
+          },
+          {
+            "role": "user",
+            "content": "Only the order of the results."
+          }
+        ]
+      }
     }
   ]
 }

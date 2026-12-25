@@ -707,3 +707,192 @@ Fix Schedule.Next for consecutive holidays
 from :42
 M 100644 :43 src/Acme.Tools/Schedule.cs
 
+blob
+mark :45
+data 1429
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Acme.Tools;
+
+/// <summary>Runs work for many items at the same time.</summary>
+public static class Dispatcher
+{
+    /// <summary>Runs the work for every item.</summary>
+    /// <param name="items">The items to process.</param>
+    /// <param name="limit">The maximum number of items in progress at the same time.</param>
+    /// <param name="work">The work to run for an item.</param>
+    /// <param name="token">Cancels the run.</param>
+    /// <returns>The results in the order of <paramref name="items"/>.</returns>
+    /// <exception cref="OperationCanceledException">The run was canceled. No work is in progress anymore.</exception>
+    public static async Task<IReadOnlyList<TResult>> RunAsync<T, TResult>(IReadOnlyList<T> items, int limit, Func<T, Task<TResult>> work, CancellationToken token = default)
+    {
+        var results = new ConcurrentQueue<TResult>();
+        var gate = new SemaphoreSlim(limit);
+
+        async Task RunOneAsync(T item)
+        {
+            var result = work(item);
+            await gate.WaitAsync(token);
+            try { results.Enqueue(await result); }
+            finally { gate.Release(); }
+        }
+
+        await Task.WhenAll(items.Select(RunOneAsync)).WaitAsync(token);
+        return results.ToArray();
+    }
+}
+
+blob
+mark :46
+data 618
+using Xunit;
+
+namespace Acme.Tools;
+
+public class DispatcherTest
+{
+    [Fact]
+    public async Task RunAsync_ReturnsResults()
+    {
+        var actual = await Dispatcher.RunAsync([1, 2, 3], 2, i => Task.FromResult(i * i), TestContext.Current.CancellationToken);
+
+        Assert.Equal([1, 4, 9], actual);
+    }
+
+    [Fact]
+    public async Task RunAsync_CanBeCanceled()
+    {
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Dispatcher.RunAsync([1, 2, 3], 2, i => Task.FromResult(i * i), cts.Token));
+    }
+}
+
+commit refs/heads/feature/dispatcher
+mark :47
+author Acme Developer <dev@acme.example> 1772366400 +0000
+committer Acme Developer <dev@acme.example> 1772366400 +0000
+data 15
+Add dispatcher
+from :33
+M 100644 :45 src/Acme.Tools/Dispatcher.cs
+M 100644 :46 test/Acme.Tools.Tests/DispatcherTest.cs
+
+blob
+mark :48
+data 1383
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Acme.Tools;
+
+/// <summary>Runs work for many items at the same time.</summary>
+public static class Dispatcher
+{
+    /// <summary>Runs the work for every item.</summary>
+    /// <param name="items">The items to process.</param>
+    /// <param name="limit">The maximum number of items in progress at the same time.</param>
+    /// <param name="work">The work to run for an item.</param>
+    /// <param name="token">Cancels the run.</param>
+    /// <returns>The results in the order of <paramref name="items"/>.</returns>
+    /// <exception cref="OperationCanceledException">The run was canceled. No work is in progress anymore.</exception>
+    public static async Task<IReadOnlyList<TResult>> RunAsync<T, TResult>(IReadOnlyList<T> items, int limit, Func<T, Task<TResult>> work, CancellationToken token = default)
+    {
+        var results = new TResult[items.Count];
+        var gate = new SemaphoreSlim(limit);
+
+        async Task RunOneAsync(T item, int index)
+        {
+            await gate.WaitAsync(token);
+            try { results[index] = await work(item); }
+            finally { gate.Release(); }
+        }
+
+        await Task.WhenAll(items.Select(RunOneAsync));
+        token.ThrowIfCancellationRequested();
+        return results;
+    }
+}
+
+blob
+mark :49
+data 1607
+using Xunit;
+
+namespace Acme.Tools;
+
+public class DispatcherTest
+{
+    [Fact]
+    public async Task RunAsync_ReturnsResults()
+    {
+        var actual = await Dispatcher.RunAsync([1, 2, 3], 2, i => Task.FromResult(i * i), TestContext.Current.CancellationToken);
+
+        Assert.Equal([1, 4, 9], actual);
+    }
+
+    [Fact]
+    public async Task RunAsync_CanBeCanceled()
+    {
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Dispatcher.RunAsync([1, 2, 3], 2, i => Task.FromResult(i * i), cts.Token));
+    }
+
+    [Fact]
+    public async Task RunAsync_NeverExceedsLimit()
+    {
+        var active = 0;
+        var highest = 0;
+
+        await Dispatcher.RunAsync(Enumerable.Range(0, 20).ToArray(), 4, async i =>
+        {
+            var now = Interlocked.Increment(ref active);
+            lock (this) { highest = Math.Max(highest, now); }
+            await Task.Delay(20);
+            Interlocked.Decrement(ref active);
+            return i;
+        }, TestContext.Current.CancellationToken);
+
+        Assert.InRange(highest, 1, 4);
+    }
+
+    [Fact]
+    public async Task RunAsync_KeepsOrder_WhenFirstItemIsSlowest()
+    {
+        var last = new TaskCompletionSource();
+
+        var actual = await Dispatcher.RunAsync([1, 2, 3], 3, async i =>
+        {
+            if (i == 3) { last.SetResult(); }
+            else if (i == 1) { await last.Task; await Task.Delay(50); }
+            return i * i;
+        }, TestContext.Current.CancellationToken);
+
+        Assert.Equal([1, 4, 9], actual);
+    }
+}
+
+commit refs/heads/feature/dispatcher
+mark :50
+author Acme Developer <dev@acme.example> 1772367000 +0000
+committer Acme Developer <dev@acme.example> 1772367000 +0000
+data 121
+Fix bugs in Dispatcher
+
+The limit was ignored, results came back in the wrong order and a canceled
+run left work behind.
+from :47
+M 100644 :48 src/Acme.Tools/Dispatcher.cs
+M 100644 :49 test/Acme.Tools.Tests/DispatcherTest.cs
+
