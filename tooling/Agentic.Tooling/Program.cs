@@ -24,6 +24,7 @@ internal static class Program
           agentic-tooling build-file-app --source <file>
           agentic-tooling validate-metadata [--repository-root <dir>] [--ref <ref>]
           agentic-tooling stamp-launcher-guidance [--repository-root <dir>]
+          agentic-tooling check-report --path <file.md>
           agentic-tooling verify-tooling-language [--repository-root <dir>]
           agentic-tooling run-ci-suite [--repository-root <dir>] --name <matrix-entry> [observability]
           agentic-tooling validate-repository [--repository-root <dir>] --suite <Templates|Tooling|Docfx> [--max-threads <n>] [--ref <ref>] [--version <version>] [observability]
@@ -65,6 +66,10 @@ internal static class Program
                     Writes AgenticCliVersion.LauncherReference to references/sdk-launcher.md in every skill that runs
                     Codebelt.Agentic.Cli, and prints each file it changed. SKILL.md points to that reference;
                     the Templates suite rejects a stale or missing reference.
+        check-report
+                    Checks that a generated Markdown report is complete on its own: internal links have a target, nothing links to
+                    a neighboring file, code blocks are closed and no path of one machine remains. Prints one finding per line on
+                    stdout; exit 1 when there are any. Whether the report explains its subject needs a reader.
         csrun-integration
                     Optional maintainer integration for dotnet-csrun: runs the focused fixtures through a trusted local csrun.ps1
                     engine (--engine-path) or the codebeltnet/csrun:10 and :11 images (--docker), one case at a time, and keeps
@@ -98,6 +103,7 @@ internal static class Program
                 "build-file-app" => await BuildFileAppAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "validate-metadata" => await ValidateMetadataAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "stamp-launcher-guidance" => StampLauncherGuidance(args[1..]),
+                "check-report" => await CheckReportAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "verify-tooling-language" => await VerifyToolingLanguageAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "run-ci-suite" => await RunCiSuiteAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "validate-repository" => await ValidateRepositoryAsync(args[1..], cancellation.Token).ConfigureAwait(false),
@@ -217,6 +223,14 @@ internal static class Program
         var reference = arguments.Optional("--ref");
         arguments.EnsureConsumed();
         return SkillMetadataValidation.RunAsync(root, reference, Console.Out, Console.Error, cancellationToken);
+    }
+
+    private static Task<int> CheckReportAsync(string[] args, CancellationToken cancellationToken)
+    {
+        var arguments = new ArgumentReader(args);
+        var path = Path.GetFullPath(arguments.Required("--path"));
+        arguments.EnsureConsumed();
+        return MarkdownReportCheck.RunAsync(path, Console.Out, Console.Error, cancellationToken);
     }
 
     private static async Task<int> VerifyToolingLanguageAsync(string[] args, CancellationToken cancellationToken)
