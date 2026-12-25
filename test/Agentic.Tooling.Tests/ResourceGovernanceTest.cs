@@ -276,9 +276,13 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
         Scheduling.Set(cli, isThrottled: true);
         Scheduling.Resume(cli);
         using var child = await HeldProcessAsync(hold, "git");
+        // The child starts it, so a CLI that governed its tree would have had both reported by now.
+        using var server = await HeldProcessAsync(hold, "server");
 
-        Assert.True(Scheduling.IsThrottled(cli), "the choice is kept");
-        Assert.False(BackgroundThrottling.IsOptedOut(child), "and its children stay system-managed");
+        var states = $"CLI {Scheduling.Describe(cli)}, child {Scheduling.Describe(child)}, server {Scheduling.Describe(server)}";
+        Assert.True(Scheduling.IsThrottled(cli), $"the choice is kept: {states}");
+        Assert.False(BackgroundThrottling.IsOptedOut(child), $"and its children stay system-managed: {states}");
+        Assert.False(BackgroundThrottling.IsOptedOut(server), $"and so do their children: {states}");
         await ReleaseAsync(hold, cli);
         Directory.Delete(hold, recursive: true);
     }
@@ -457,15 +461,19 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
 
     /// <summary>
     /// Starts a program that is no descendant of this test host, whose own exemption would otherwise cover it: Windows
-    /// Management Instrumentation creates processes outside the job of the caller.
+    /// Management Instrumentation creates processes outside the job of the caller. A <paramref name="suspended"/> program has
+    /// not run yet, so what a test sets then is what the program finds when it starts.
     /// </summary>
     private static async Task<Process> StartOutsideThisTreeAsync(string executable, string arguments, string workingDirectory, string hold, string? firstOnPath = null, bool suspended = false, bool holdAtEnd = false)
     {
         const string script = """
+            $ErrorActionPreference = 'Stop'
             $variables = Get-ChildItem Env: | ForEach-Object { "$($_.Name)=$($_.Value)" }
             if ($env:START_HOOK) { $variables += "DOTNET_STARTUP_HOOKS=$env:START_HOOK" }
-            $startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0; EnvironmentVariables = [string[]]$variables }
-            if ($env:START_SUSPENDED) { $startup.CreateFlags = [uint32]4 }
+            $properties = @{ ShowWindow = [uint16]0; EnvironmentVariables = [string[]]$variables }
+            # CREATE_SUSPENDED. The instance has only the properties it is created with, so this cannot be added to it afterwards.
+            if ($env:START_SUSPENDED) { $properties.CreateFlags = [uint32]4 }
+            $startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property $properties
             $created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:START_COMMAND; CurrentDirectory = $env:START_DIRECTORY; ProcessStartupInformation = $startup }
             if ($created.ReturnValue -ne 0) { throw "Win32_Process.Create returned $($created.ReturnValue)" }
             $created.ProcessId
@@ -486,7 +494,9 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
 
         var started = await SkillScript.RunAsync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script], workingDirectory, environment, TestContext.Current.CancellationToken);
         Assert.True(started.ExitCode == 0, started.Stderr);
-        return Process.GetProcessById(int.Parse(started.Stdout, CultureInfo.InvariantCulture));
+        var process = Process.GetProcessById(int.Parse(started.Stdout, CultureInfo.InvariantCulture));
+        Assert.True(!suspended || Scheduling.IsSuspended(process), "the program waits to be resumed, so it has not read its scheduling yet");
+        return process;
     }
 
     /// <summary>A directory with the fake process under the name of a program, to put first on the path.</summary>
@@ -558,6 +568,18 @@ public sealed class ResourceGovernanceTest(ITestOutputHelper output) : Test(outp
             var state = new State { Version = 1 };
             return GetProcessInformation(process.Handle, PowerThrottling, ref state, Marshal.SizeOf<State>()) && (state.ControlMask & state.StateMask & ExecutionSpeed) != 0;
         }
+
+        /// <summary>The raw masks that a failure needs to show who chose what: control 1 is a choice, state 1 is efficiency mode.</summary>
+        public static string Describe(Process process)
+        {
+            var state = new State { Version = 1 };
+            return GetProcessInformation(process.Handle, PowerThrottling, ref state, Marshal.SizeOf<State>())
+                ? $"{process.ProcessName} {process.Id} (control {state.ControlMask}, state {state.StateMask}, started {process.StartTime:HH:mm:ss.fff})"
+                : $"{process.Id} (error {Marshal.GetLastPInvokeError()})";
+        }
+
+        public static bool IsSuspended(Process process) =>
+            process.Threads.Cast<ProcessThread>().All(thread => thread is { ThreadState: System.Diagnostics.ThreadState.Wait, WaitReason: ThreadWaitReason.Suspended });
 
         public static void Suspend(Process process) => Assert.Equal(0, NtSuspendProcess(process.Handle));
 
