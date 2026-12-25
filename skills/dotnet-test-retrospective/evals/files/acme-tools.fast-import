@@ -896,3 +896,158 @@ from :47
 M 100644 :48 src/Acme.Tools/Dispatcher.cs
 M 100644 :49 test/Acme.Tools.Tests/DispatcherTest.cs
 
+blob
+mark :51
+data 341
+using System;
+
+namespace Acme.Tools;
+
+/// <summary>Tells how old something is.</summary>
+public static class Age
+{
+    /// <summary>Returns the complete time between two moments in minutes. A fraction of a minute is dropped.</summary>
+    public static int InMinutes(DateTimeOffset created, DateTimeOffset now) => (now - created).Minutes;
+}
+
+blob
+mark :52
+data 374
+using System;
+
+namespace Acme.Tools;
+
+/// <summary>Writes durations for people.</summary>
+public static class DurationText
+{
+    /// <summary>Returns a duration of zero or more as hours, minutes and seconds, such as <c>26:05:09</c>.</summary>
+    public static string Create(TimeSpan duration) => $"{(int)duration.TotalHours}:{duration.Minutes:00}:{duration.Seconds:00}";
+}
+
+blob
+mark :53
+data 377
+using System;
+using System.Globalization;
+
+namespace Acme.Tools;
+
+/// <summary>Creates values for the <c>Retry-After</c> header.</summary>
+public static class RetryAfter
+{
+    /// <summary>Returns the whole delay in seconds. A fraction of a second is dropped.</summary>
+    public static string Create(TimeSpan delay) => delay.Seconds.ToString(CultureInfo.InvariantCulture);
+}
+
+blob
+mark :54
+data 282
+using Xunit;
+
+namespace Acme.Tools;
+
+public class AgeTest
+{
+    [Fact]
+    public void InMinutes_ReturnsMinutes()
+    {
+        var created = new DateTimeOffset(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
+
+        Assert.Equal(25, Age.InMinutes(created, created.AddMinutes(25)));
+    }
+}
+
+blob
+mark :55
+data 228
+using Xunit;
+
+namespace Acme.Tools;
+
+public class DurationTextTest
+{
+    [Fact]
+    public void Create_ReturnsHoursMinutesAndSeconds()
+    {
+        Assert.Equal("26:05:09", DurationText.Create(new TimeSpan(26, 5, 9)));
+    }
+}
+
+blob
+mark :56
+data 205
+using Xunit;
+
+namespace Acme.Tools;
+
+public class RetryAfterTest
+{
+    [Fact]
+    public void Create_ReturnsSeconds()
+    {
+        Assert.Equal("30", RetryAfter.Create(TimeSpan.FromSeconds(30)));
+    }
+}
+
+commit refs/heads/fix/retry-after
+mark :57
+author Acme Developer <dev@acme.example> 1772367600 +0000
+committer Acme Developer <dev@acme.example> 1772367600 +0000
+data 42
+Add retry delays, ages and duration texts
+from :33
+M 100644 :51 src/Acme.Tools/Age.cs
+M 100644 :52 src/Acme.Tools/DurationText.cs
+M 100644 :53 src/Acme.Tools/RetryAfter.cs
+M 100644 :54 test/Acme.Tools.Tests/AgeTest.cs
+M 100644 :55 test/Acme.Tools.Tests/DurationTextTest.cs
+M 100644 :56 test/Acme.Tools.Tests/RetryAfterTest.cs
+
+blob
+mark :58
+data 390
+using System;
+using System.Globalization;
+
+namespace Acme.Tools;
+
+/// <summary>Creates values for the <c>Retry-After</c> header.</summary>
+public static class RetryAfter
+{
+    /// <summary>Returns the whole delay in seconds. A fraction of a second is dropped.</summary>
+    public static string Create(TimeSpan delay) => ((long)delay.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+}
+
+blob
+mark :59
+data 369
+using Xunit;
+
+namespace Acme.Tools;
+
+public class RetryAfterTest
+{
+    [Fact]
+    public void Create_ReturnsSeconds()
+    {
+        Assert.Equal("30", RetryAfter.Create(TimeSpan.FromSeconds(30)));
+    }
+
+    [Fact]
+    public void Create_ReturnsWholeDelay_WhenLongerThanOneMinute()
+    {
+        Assert.Equal("90", RetryAfter.Create(TimeSpan.FromSeconds(90)));
+    }
+}
+
+commit refs/heads/fix/retry-after
+mark :60
+author Acme Developer <dev@acme.example> 1772368200 +0000
+committer Acme Developer <dev@acme.example> 1772368200 +0000
+data 83
+Fix RetryAfter.Create for delays of a minute or more
+
+Clients came back too early.
+from :57
+M 100644 :58 src/Acme.Tools/RetryAfter.cs
+M 100644 :59 test/Acme.Tools.Tests/RetryAfterTest.cs

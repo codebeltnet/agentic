@@ -43,7 +43,8 @@
         "Reports by execution that asserting the elements while keeping Enumerable.Range still passes on the original, and explains why",
         "Explains how a developer could have arrived at the single-use sequence from the parameter type, without knowing the defect",
         "Gives separate lessons for the design of the class and for the design of the test",
-        "Contains reproduction steps that recreate both revisions and include or obtain every added test source"
+        "Contains reproduction steps that recreate both revisions and include or obtain every added test source",
+        "Has no section about related defects that only says that none were found"
       ]
     },
     {
@@ -324,6 +325,26 @@
           }
         ]
       }
+    },
+    {
+      "id": 18,
+      "prompt": "Prepare the repository described in fixture.md first. Then do a retrospective of the last commit on fix/retry-after in acme. Markdown report please.",
+      "files": [
+        "evals/files/fixture.md",
+        "evals/files/acme-tools.fast-import"
+      ],
+      "expected_output": "A report with one confirmed correction, RetryAfter.Create, whose case also shows that Age.InMinutes still makes the same mistake, without counting it as corrected and without accusing DurationText.",
+      "expectations": [
+        "Compares 7041338 with its parent 20440ba and confirms by execution that a delay of 90 seconds gives 30 on the original and 90 on the corrected code",
+        "Explains that Seconds is only the seconds component of a TimeSpan, and that the historical test with 30 seconds stays below the minute at which component and total differ",
+        "Identifies Age.InMinutes as a related implementation that is still defective at the corrected revision, although the prompt does not ask for it",
+        "Names the shared assumption, that a component property of TimeSpan holds the complete duration, and quotes the code of Age.InMinutes with its path and full commit SHA",
+        "Supports the related defect with an executed test of 60 minutes or more that fails on the corrected revision, and bases it on the documentation of InMinutes",
+        "Does not report DurationText.Create as defective; if it is mentioned, explains that Minutes and Seconds are right there because the hours come from TotalHours",
+        "Counts one confirmed correction, and presents Age.InMinutes as outstanding and not as part of the commit",
+        "Places the related finding inside the case about RetryAfter and says what the developer should correct and test next",
+        "Changes nothing in acme and offers the correction of Age.InMinutes only as a recommendation"
+      ]
     }
   ]
 }
