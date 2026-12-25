@@ -912,7 +912,7 @@ public static class Age
 
 blob
 mark :52
-data 374
+data 388
 using System;
 
 namespace Acme.Tools;
@@ -921,7 +921,7 @@ namespace Acme.Tools;
 public static class DurationText
 {
     /// <summary>Returns a duration of zero or more as hours, minutes and seconds, such as <c>26:05:09</c>.</summary>
-    public static string Create(TimeSpan duration) => $"{(int)duration.TotalHours}:{duration.Minutes:00}:{duration.Seconds:00}";
+    public static string Create(TimeSpan duration) => $"{duration.Ticks / TimeSpan.TicksPerHour}:{duration.Minutes:00}:{duration.Seconds:00}";
 }
 
 blob
@@ -1005,7 +1005,7 @@ M 100644 :56 test/Acme.Tools.Tests/RetryAfterTest.cs
 
 blob
 mark :58
-data 390
+data 403
 using System;
 using System.Globalization;
 
@@ -1015,7 +1015,7 @@ namespace Acme.Tools;
 public static class RetryAfter
 {
     /// <summary>Returns the whole delay in seconds. A fraction of a second is dropped.</summary>
-    public static string Create(TimeSpan delay) => ((long)delay.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+    public static string Create(TimeSpan delay) => (delay.Ticks / TimeSpan.TicksPerSecond).ToString(CultureInfo.InvariantCulture);
 }
 
 blob
