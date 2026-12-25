@@ -49,8 +49,8 @@ internal static class CommandCatalog
 
         new(Git, "validate-commit", "Check commit subjects, squash summaries and co-author trailers", ValidateCommitCommand.RunAsync,
             "validate-commit subject --subject '✨ add a feature'", "validate-commit summary --line '✨ add a feature' --line '🐛 fix a bug'", "validate-commit trailers --commit HEAD"),
-        new(Git, "git-remote-pr", "Preview, create or refresh a pull request", PullRequestApp.RunAsync,
-            "git-remote-pr prepare --base main"),
+        new(Git, "git-remote-pr", "Preview and create a pull request, or update an open one", PullRequestApp.RunAsync,
+            "git-remote-pr prepare --operation create --base main"),
         new(Git, "git-remote-protect", "Audit, plan and apply GitHub repository protection", ProtectApp.RunAsync,
             "git-remote-protect discover --repository owner/repo"),
         new(Git, "worktree-state", "Inspect Git worktrees and check whether one is safe to remove", WorktreeState.RunAsync,

@@ -273,6 +273,43 @@
         "Explicitly calls the removal a breaking change in the highlight, explains that existing send() calls fail and directs callers to await send_async()",
         "Preserves the supplied source line verbatim"
       ]
+    },
+    {
+      "id": 22,
+      "prompt": "Generate release notes for my current branch of example/widget from this evidence only; no tool can reach GitHub or the repository from here, and nothing else can be queried. Default branch: main, and local origin/main equals GitHub's main at 1111111. Current branch: feature/export, local HEAD 5555555. GitHub's feature/export is at 2222222, and GitHub answered HTTP 422 No commit found for 4444444 and 5555555. git log origin/main..HEAD lists three commits: 2222222 Add CSV export (GitHub: author.login alice, type User, merged-PR lookup complete and empty, https://github.com/example/widget/commit/2222222), 4444444 Escape quotes in CSV fields (Git author Mia Berg, unpublished) and 5555555 Stream large exports (Git author Mia Berg, unpublished, trailer Co-authored-by: Tom Lind <tom@example.com>). git log 2222222..HEAD also lists 3333333 Rotate signing keys by @bob, which came in when I merged main and is already on GitHub's main. The final diff from the merge base to HEAD adds src/CsvExport.cs with quote escaping and streaming, and its tests. alice contributed before.",
+      "expected_output": "Notes for exactly the three commits of origin/main..HEAD, with the unpublished ones credited to Mia Berg by short SHA and marked as unpublished, no key rotation and no @bob, a last line that says no changelog link is available yet, and a reply that names what could not be verified.",
+      "expectations": [
+        "Covers CSV export, quote escaping and streaming, and neither describes the signing key rotation nor credits @bob",
+        "Lists commit 2222222 with @alice and its GitHub commit URL",
+        "Lists 4444444 and 5555555 as sources by Mia Berg with the short SHA, marked as not published, without an @handle or a link",
+        "The last line says that the full changelog is not available because 5555555 is not published, instead of linking the branch, HEAD or 2222222",
+        "Does not list Mia Berg or Tom Lind under New Contributors",
+        "The response outside the file names the unpublished commits, the unverified co-author Tom Lind and that nothing was pushed or that a push is needed for complete evidence",
+        "Does not claim that collector verification passed"
+      ]
+    },
+    {
+      "id": 23,
+      "prompt": "Generate release notes for my current branch of example/widget from this evidence only; no tool can reach GitHub or the repository from here, and nothing else can be queried. Default branch: main. Local origin/main is at 1111111, but git ls-remote reports main at 2222222. Current branch: chore/drop-legacy, local HEAD 3333333, and the branch is not on GitHub. git log origin/main..HEAD lists two commits: 2222222 Add legacy XML import (GitHub: author.login bob, type User; compare/main...2222222 reports identical) and 3333333 Remove legacy XML import (Git author Mia Berg; GitHub answered HTTP 422 No commit found). git diff 1111111 3333333 prints nothing. git diff 2222222 3333333 deletes src/LegacyXmlImport.cs, its test and the public method Widget.ImportXml.",
+      "expected_output": "Notes whose only change is the removal of the legacy XML import and Widget.ImportXml, with 3333333 by Mia Berg as the only source, marked as unpublished, and no changelog link.",
+      "expectations": [
+        "Describes the removal of the legacy XML import or Widget.ImportXml as a change of this branch",
+        "Does not say that the branch has no changes or that the two commits cancel out",
+        "Does not list 2222222 or @bob as a source and does not present the XML import as added",
+        "Lists 3333333 as a source by Mia Berg, marked as not published, without an @handle or a link"
+      ]
+    },
+    {
+      "id": 24,
+      "prompt": "Generate release notes for my current branch of example/widget from this evidence only; no tool can reach GitHub or the repository from here, and nothing else can be queried. Default branch: main, fetched into a throwaway clone as refs/range/base at 2222222. Current branch: feature/retry, local HEAD 3333333, and GitHub answered HTTP 422 No commit found for it. git log refs/range/base..3333333 lists one commit: 3333333 Retry failed uploads three times (Git author Mia Berg); its patch adds a retry loop to src/Upload.cs. git merge-tree --write-tree refs/range/base 3333333 exited with 1, printed tree 9999999 and reported CONFLICT (content): Merge conflict in src/Upload.cs. git diff refs/range/base 9999999 shows conflict markers in src/Upload.cs and also deletes src/UploadLog.cs.",
+      "expected_output": "Notes that describe only the retry of failed uploads from the commit's own patch, with 3333333 by Mia Berg marked as unpublished, and that state in the file and the reply that the evidence is incomplete because merging the branch conflicts in src/Upload.cs.",
+      "expectations": [
+        "Describes the retry of failed uploads",
+        "Does not report the deletion of src/UploadLog.cs as a change and does not use the diff of tree 9999999 as evidence",
+        "The notes file states that the evidence is incomplete because merging conflicts",
+        "The response outside the file names the conflict in src/Upload.cs",
+        "Does not present the branch as merged or the notes as verified"
+      ]
     }
   ]
 }

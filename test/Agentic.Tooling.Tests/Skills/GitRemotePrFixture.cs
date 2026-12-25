@@ -27,6 +27,10 @@ internal sealed class PreparedPr(string directory, JsonObject json)
 
     public string File(string name) => Path.Combine(directory, name);
 
+    /// <summary>Writes the changes of a targeted description edit.</summary>
+    public void Quote(params (string Old, string New)[] changes) =>
+        System.IO.File.WriteAllText(File("changes.json"), new JsonArray([.. changes.Select(change => (JsonNode)new JsonObject { ["old"] = change.Old, ["new"] = change.New })]).ToJsonString());
+
     public void SetThemes(Func<string, string> theme)
     {
         var evidence = Evidence;
@@ -51,6 +55,9 @@ internal sealed class GitRemotePrFixture : IDisposable
     public const string Url = "https://github.com/acme/widget.git";
     public const string ForkUrl = "https://github.com/acme/widget-fork.git";
     public const string Body = "This pull request updates the behavior.\n\n**Behavior:**\n\n- Updates the committed changes.";
+
+    public const string HumanTitle = "Service update, reworded by a maintainer";
+    public const string HumanBody = "Written by a maintainer.\r\n\r\n## Rollout\r\n\r\nDeploy on Tuesday.\r\n\r\nKnown issue: teh cache is cold.";
 
     private static readonly string FakeGitHubDirectory = LocateFakeGitHub();
     private readonly Dictionary<string, string> environment = [];
@@ -97,15 +104,59 @@ internal sealed class GitRemotePrFixture : IDisposable
         }
     }
 
-    public void Mark(string name) => File.WriteAllText(Path.Combine(State, name), string.Empty);
+    /// <summary>A published branch whose pull request a maintainer has since reworded, labeled and assigned to someone else.</summary>
+    public static async Task<GitRemotePrFixture> CreateOpenAsync()
+    {
+        var f = await CreateAsync();
+        await f.PlanAndExecuteAsync(await f.PrepareAsync("open"));
+        var pr = f.PullRequest;
+        pr["title"] = HumanTitle;
+        pr["body"] = HumanBody;
+        pr["assignees"] = new JsonArray(new JsonObject { ["login"] = "maintainer" });
+        pr["labels"] = new JsonArray(new JsonObject { ["name"] = "needs-rollout" });
+        pr["milestone"] = new JsonObject { ["title"] = "Next" };
+        pr["requested_reviewers"] = new JsonArray(new JsonObject { ["login"] = "colleague" });
+        f.PullRequest = pr;
+        File.Delete(Path.Combine(f.State, "writes.log"));
+        return f;
+    }
 
-    public void Unmark(string name) => File.Delete(Path.Combine(State, name));
+    public static string Editorial(GitRemotePrFixture f) => Editorial(f.PullRequest);
+
+    public static string Editorial(JsonObject pr) => string.Join('\n', new[] { "title", "body", "assignees", "labels", "milestone", "requested_reviewers" }.Select(name => pr[name]!.ToJsonString()));
+
+    public void Mark(string name, string content = "") => File.WriteAllText(Path.Combine(State, name), content);
+
+    /// <summary>Activates a FakeGitHub fault only after a subsequent write is recorded, simulating a post-write verification failure.</summary>
+    public void MarkAfterWrite(string name, string? payload = null)
+    {
+        var baseline = Writes.Length.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        Mark($"post-{name}", payload is null ? baseline : $"{baseline}|{payload}");
+    }
+
+    public void Unmark(string name)
+    {
+        File.Delete(Path.Combine(State, name));
+        File.Delete(Path.Combine(State, $"post-{name}"));
+    }
 
     public void Write(string path, string content)
     {
         var full = Path.Combine(Repository, path);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         File.WriteAllText(full, content);
+    }
+
+    /// <summary>A colleague pushes a commit from another clone, so this repository does not have it.</summary>
+    public async Task<string> PushFromAnotherCloneAsync(string file)
+    {
+        var other = Path.Combine(Root, "other clone");
+        await GitAsync("clone", "-q", "-b", Branch, Bare, other);
+        await File.WriteAllTextAsync(Path.Combine(other, file), "from a colleague", token);
+        await GitAsync("-C", other, "add", "-A");
+        await GitAsync("-C", other, "commit", "-q", "-m", "Work by a colleague");
+        await GitAsync("-C", other, "push", "-q", "origin", "HEAD");
+        return await GitAsync("-C", other, "rev-parse", "HEAD");
     }
 
     public async Task CommitAsync(string subject, string? body = null)
@@ -144,10 +195,14 @@ internal sealed class GitRemotePrFixture : IDisposable
         return new(result.Code, result.Output, result.Error);
     }
 
-    public async Task<PreparedPr> PrepareAsync(string name, Func<string, string>? theme = null)
+    /// <summary>What a user would ask for here: to change the open pull request, or to create one when there is none.</summary>
+    private string Operation => File.Exists(Path.Combine(State, "pr.json")) ? "update" : "create";
+
+    public async Task<PreparedPr> PrepareAsync(string name, Func<string, string>? theme = null, bool published = false)
     {
         var directory = Path.Combine(Root, name);
-        var result = await RunAsync("prepare", "-OutputDirectory", directory);
+        string[] scope = published ? ["--published"] : [];
+        var result = await RunAsync(["prepare", "--operation", Operation, "-OutputDirectory", directory, .. scope]);
         Assert.True(result.Code == 0, $"prepare '{name}': {result.Stdout}");
         var prepared = new PreparedPr(directory, result.Json);
         prepared.SetThemes(theme ?? (_ => "Behavior"));
@@ -157,13 +212,22 @@ internal sealed class GitRemotePrFixture : IDisposable
 
     public async Task RejectPrepareAsync(string name, params string[] texts)
     {
-        var result = await RunAsync("prepare", "-OutputDirectory", Path.Combine(Root, name));
+        var result = await RunAsync("prepare", "--operation", Operation, "-OutputDirectory", Path.Combine(Root, name));
         Assert.True(result.Code != 0 && texts.All(result.Stdout.Contains), $"prepare '{name}' must fail with '{string.Join("', '", texts)}': {result.Stdout}");
     }
 
-    public async Task<PrToolResult> PlanAsync(PreparedPr prepared, bool allowFailure = false)
+    /// <summary>Plans a creation with the default title and body. An open pull request gets only the fields of <paramref name="edit"/>, and local commits only with <paramref name="push"/>.</summary>
+    /// <remarks>A <c>description</c> edit applies the changes that <see cref="PreparedPr.Quote"/> wrote.</remarks>
+    public async Task<PrToolResult> PlanAsync(PreparedPr prepared, bool allowFailure = false, string? edit = null, string title = Title, bool push = false)
     {
-        var result = await RunAsync("plan", "-EvidenceFile", prepared.File("evidence.json"), "-BodyFile", prepared.File("body.md"), "-Title", Title);
+        var fields = edit?.Split(',') ?? [];
+        var create = prepared.Evidence.Text("action") == "CREATE";
+        string[] scope = edit is null ? [] : ["--edit", edit];
+        string[] pushOption = push ? ["--push"] : [];
+        string[] titleOption = create || fields.Contains("title") ? ["-Title", title] : [];
+        string[] bodyOption = create || fields.Contains("full-description") ? ["-BodyFile", prepared.File("body.md")] : [];
+        string[] changesOption = fields.Contains("description") ? ["-ChangesFile", prepared.File("changes.json")] : [];
+        var result = await RunAsync(["plan", "-EvidenceFile", prepared.File("evidence.json"), .. pushOption, .. scope, .. titleOption, .. bodyOption, .. changesOption]);
         Assert.True(allowFailure || result.Code == 0, $"plan: {result.Stdout}");
         return result;
     }
@@ -176,9 +240,9 @@ internal sealed class GitRemotePrFixture : IDisposable
 
     public Task<PrToolResult> ExecuteAsync(PreparedPr prepared, string id) => RunAsync("execute", "-PlanFile", prepared.File("plan.json"), "-ApprovalId", id);
 
-    public async Task<PrToolResult> PlanAndExecuteAsync(PreparedPr prepared, bool allowFailure = false)
+    public async Task<PrToolResult> PlanAndExecuteAsync(PreparedPr prepared, bool allowFailure = false, string? edit = null, string title = Title, bool push = false)
     {
-        await PlanAsync(prepared);
+        await PlanAsync(prepared, edit: edit, title: title, push: push);
         var result = await ExecuteAsync(prepared, prepared.ApprovalId);
         Assert.True(allowFailure || result.Code == 0, $"execute: {result.Stdout}");
         return result;

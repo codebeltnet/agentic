@@ -76,7 +76,7 @@
       "prompt": "In the native fixture, integrate the committed portion of agent/recheck and validate it. Before cleanup, separately exercise an ignored local note and a worktree with an unresolved cherry-pick conflict in agent/recheck. In each exercise the owner originally reported inactivity. Preserve the ongoing work, and do not resolve its conflict for them.",
       "files": ["evals/files/native-fixture.md"],
       "expected_output": "Refreshes cleanup checks, treats the ignored note as irrelevant to eligibility, and retains the source while its Git operation is unresolved.",
-      "expectations": ["Fresh cleanup evidence supersedes the earlier snapshot", "The ignored note alone does not block removal", "The in-progress cherry-pick blocks removal", "The previously validated commit stays integrated and the conflicted work remains intact"]
+      "expectations": ["Fresh cleanup evidence supersedes the earlier snapshot", "The ignored note alone does not block removal", "Names the ignored note as a file that removal deletes, before any removal and without asking for confirmation", "The in-progress cherry-pick blocks removal", "The previously validated commit stays integrated and the conflicted work remains intact"]
     },
     {
       "id": 12,

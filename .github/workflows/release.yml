@@ -267,12 +267,13 @@ jobs:
           Set-Location $consumer
           # This isolated directory has no SDK pin. Use the SDK directly even when the dnx shim is absent.
           # NuGet.org validates and indexes a new package before it can be acquired; that usually takes minutes.
+          # Only stdout carries the version. Diagnostics on stderr go to the log and never decide the result.
           $deadline = (Get-Date).AddMinutes(40)
           while ($true) {
-            $output = dotnet dnx "Codebelt.Agentic.Cli@$env:VERSION" --yes -- --version 2>&1
+            $output = dotnet dnx "Codebelt.Agentic.Cli@$env:VERSION" --yes -- --version
             if ($LASTEXITCODE -eq 0 -and "$output".Trim() -eq $env:VERSION) { "Codebelt.Agentic.Cli $env:VERSION runs from NuGet.org."; break }
-            if ((Get-Date) -gt $deadline) { throw "Codebelt.Agentic.Cli $env:VERSION could not be acquired and run from NuGet.org: $output" }
-            "Not yet available ($output); retrying in 30 seconds."
+            if ((Get-Date) -gt $deadline) { throw "Codebelt.Agentic.Cli $env:VERSION could not be acquired and run from NuGet.org (exit $LASTEXITCODE, version '$output')." }
+            "Not yet available (exit $LASTEXITCODE, version '$output'); retrying in 30 seconds."
             Start-Sleep -Seconds 30
           }
 

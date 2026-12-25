@@ -15,8 +15,8 @@ internal static class CollectReleaseEvidenceCommand
     {
         // Read-only GitHub collection and deterministic release-note source verification.
         const string usage = """
-            collect-release-evidence collect <owner/repo> <previous-ref> <current-ref> --output <file> [--generated-notes <file>]
-            collect-release-evidence collect <owner/repo> <current-ref> --initial-release --output <file> [--generated-notes <file>]
+            collect-release-evidence collect <owner/repo> <previous-ref> <current-ref> --output <file> [--expected-current-sha <sha>] [--generated-notes <file>]
+            collect-release-evidence collect <owner/repo> <current-ref> --initial-release --output <file> [--expected-current-sha <sha>] [--generated-notes <file>]
             collect-release-evidence verify <evidence-file> <draft-file>
             Collect options: [--max-parallel <1-8>] (default 4) [--call-timeout-seconds <n>] (default 120)
                              [--progress-file <path>] [--heartbeat-seconds <n>] (default 10) [--quiet] [--no-heartbeat]
@@ -55,13 +55,20 @@ internal static class CollectReleaseEvidenceCommand
 
         CommandArguments options;
         string output;
+        string? expectedCurrentSha;
         int maxParallel, callTimeout;
         string? progressPath;
         try
         {
-            options = CommandArguments.Parse(args[1..], ["output", "generatednotes", "maxparallel", "calltimeoutseconds", .. CommandArguments.ObservabilityValues],
+            options = CommandArguments.Parse(args[1..], ["output", "generatednotes", "expectedcurrentsha", "maxparallel", "calltimeoutseconds", .. CommandArguments.ObservabilityValues],
                 ["initialrelease", .. CommandArguments.ObservabilitySwitches], positional: true);
             output = options.Single("output") ?? throw new UsageException("--output is required.");
+            expectedCurrentSha = options.Single("expectedcurrentsha");
+            if (expectedCurrentSha is not null && !ReleaseEvidence.IsFullCommitSha(expectedCurrentSha))
+            {
+                throw new UsageException("--expected-current-sha must be a full 40- or 64-character hexadecimal commit SHA.");
+            }
+
             maxParallel = options.Number("maxparallel", 4, 1, 8);
             callTimeout = options.Number("calltimeoutseconds", 120, 1, 3600);
             // The snapshot must replace neither the evidence file nor the generated notes it reads.
@@ -103,7 +110,7 @@ internal static class CollectReleaseEvidenceCommand
             JsonNode? generatedNotes = null;
             if (options.Single("generatednotes") is { } notesPath) generatedNotes = JsonNode.Parse(await File.ReadAllTextAsync(notesPath, Encoding.UTF8, stop.Token));
             var source = new GitHubSource(reads.ReadAsync, gitHub.AuthorsAsync, gitHub.PullRequestsAsync, gitHub.PullRequestContentsAsync, maxParallel > 1 ? reads.Prefetch : null);
-            var evidence = await ReleaseEvidence.CollectAsync(repository, previous, current, source, generatedNotes);
+            var evidence = await ReleaseEvidence.CollectAsync(repository, previous, current, source, generatedNotes, expectedCurrentSha);
             WriteAtomically(output, evidence.ToJson().ToJsonString(relaxed));
             var summary = new JsonObject
             {

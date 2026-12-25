@@ -4,6 +4,69 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.18.0] - 2026-12-25
+
+This minor release adds the `dotnet-test-retrospective` skill, makes pushing to an open pull request and editing its title, description or assignees separate, explicit choices in `git-remote-pr`, and adds `--directory` to the CLI so that inspected repositories no longer choose the CLI that inspects them. It also hardens several skills against untrusted input, including package ids, symbolic links and fetched text, makes `digest` run examples only with approved packages, and corrects `git-visual-squash-summary` for large branches and for summary lines that reversed or overstated a change.
+
+Two changes are breaking. `git-remote-pr prepare` now requires `--operation create` or `--operation update`. For an open pull request, `plan` calls that pass `--title` and `--body-file` alone fail, unpushed commits stay local, and the authenticated account is no longer assigned. `execute` now reports the title, assignees and totals that GitHub has after the write, so `assignee` is `null` for an unassigned pull request. Add `--push` to push, and `--edit` with the fields to change. `digest --validate-results` now runs nothing until every package it lists is approved with `--approve-package`. Update the skills and `Codebelt.Agentic.Cli` together: an older CLI rejects the new `git-remote-pr` commands before any work, and an older skill gets an error that names the missing option.
+
+### Added
+
+- Added the `dotnet-test-retrospective` skill (`skills/dotnet-test-retrospective/SKILL.md`) for pull requests, commits, ranges, release tags and local changes, which delivers one self-contained, illustrated Markdown document with a full case study for every distinct defect: the original code and test, executed variations that show which test improvement would have revealed the defect and which would not, the better test, the correction and steps to reproduce it; it offers the available comparisons when none is named (`FORMS.md`), ships a worked example (`assets/example-report.md`), keeps evidence local and leaves the analyzed repository unchanged, reports every changed expectation of an existing test, answers a narrow question without a report, and looks for the same mistake in closely related code after a confirmed defect, reporting what remains apart from the corrections,
+- Added nineteen evals for the skill with one synthetic repository as a `git fast-import` stream (`skills/dotnet-test-retrospective/evals/files/acme-tools.fast-import`), covering confirmed defects, claims that cannot be reproduced, behavioral changes, ineffective regression tests, blocked builds, undisclosed security corrections, code from an unknown fork, several defects in one commit, a sibling that keeps the corrected mistake, interactive selection and an accurate report that fails its readers,
+- Added `check-report` to the repository tooling, which reads a generated Markdown report with a Markdown parser and finds internal links without a target, links and images that need a neighboring file, also as reference links or HTML, unclosed code blocks, and home or temporary paths of Windows, Linux and macOS,
+- Added `--edit` to `git-remote-pr plan` (`src/Codebelt.Agentic.Cli/GitRemotePr/PullRequestCommands.cs`), which names the fields of an open pull request to change: `title`, `description` for a targeted change, `full-description` for a complete replacement, or `assignee`,
+- Added `--changes-file` to `git-remote-pr plan` for `--edit description`, a list of exact replacements that matches exact text before any line-ending normalization, handles mixed LF/CRLF descriptions without silently picking another occurrence, and leaves all other text of the description byte-for-byte as it is,
+- Added `--operation create|update` to `git-remote-pr prepare`, which is required and fails when the branch calls for the other operation, so that a request to change a pull request never creates one,
+- Added `--push` to `git-remote-pr plan`, without which local commits for an open pull request stay unpushed,
+- Added `--published` to `git-remote-pr prepare`, which compares the head that GitHub has instead of local `HEAD`, also from a clone that is behind or has diverged, and never plans a push, so that a complete description can be written while local commits stay unpushed,
+- Added `--template` to `git-remote-pr plan`, which chooses the template of a complete description when a repository has several without a default; the preview names the template that applies,
+- Added the current pull request's URL and an exact copy of its description (`current-description.md`) to the output of `git-remote-pr prepare`, together with its published commit and changed-file counts,
+- Added `--approve-package` to `digest`, which names the packages that `--validate-results` may restore and run,
+- Added optional `deliverables` to eval definitions, which name the workspace paths of expected results so that graders can read them, also in directories such as `.bot` that they otherwise do not see,
+- Added guidance on standard streams and exit codes to `agent-smith` (`skills/agent-smith/references/dotnet.md`) for .NET console applications, CLI tools and child processes, which treats stdin, stdout, stderr and exit codes as a contract: structured output free of host logging and progress, warnings that do not mean failure, input that ends or is redirected, concurrently drained child processes and verification through the real process, with four evals,
+- Added guidance on reassessing an approach to `agent-smith` (`skills/agent-smith/references/decision-framework.md`), which compares continuing, simplifying, replacing and removing a design when corrections or special cases accumulate,
+- Added `--expected-current-sha <sha>` to `collect-release-evidence collect` (`src/Codebelt.Agentic.Cli/GitRemoteRelease/CollectReleaseEvidenceCommand.cs`), so current-branch release-note runs fail closed instead of marking remote evidence complete when GitHub's branch tip differs from local `HEAD`,
+- Added `--directory <path>` before a command in `Codebelt.Agentic.Cli` (`src/Codebelt.Agentic.Cli/CommandLine/RootCommand.cs`), which runs the command in that directory, so a caller can start `dnx` in a trusted directory while the command works in the named repository; a missing or inaccessible directory is a usage error.
+
+### Changed
+
+- Changed `git-remote-pr plan` to preserve the title, description and existing assignments of an open pull request, and to reject a title or body that `--edit` does not cover,
+- Changed the `git-remote-pr` preview of an open pull request to list the authorized edits, the preserved fields and the resulting assignees, to separate published from local commit and file counts, and to show changed description lines in order with context, including moved and repeated lines and trailing whitespace (`src/Codebelt.Agentic.Cli/GitRemotePr/DescriptionChanges.cs`),
+- Changed `git-remote-pr` to need a template only for a complete description, and push access or assignee eligibility only for a plan that pushes or assigns, so that several templates no longer stop a title edit or a push,
+- Changed `git-remote-pr execute` to return the title, `assignees`, commit count and changed-file count that GitHub reports after the write, instead of the authenticated account and the totals of the local comparison,
+- Changed `git-remote-pr execute` to verify published file inventories against the intended local comparison on creation or push and against the pre-write hosted PR inventory on metadata-only edits (so an independently calculated local merge base never invalidates a saved edit), while disclosing GitHub's 3,000-file pull-request files API cap before approval and reporting `file_verification: "capped"` with `verified_file_count` instead of claiming complete verification from a truncated response,
+- Changed `git-remote-pr prepare` to compare an open pull request whose head stays the same with the base commit that GitHub recorded instead of the tip of the base branch, and `plan` to refuse a complete description when its evidence is not the comparison that GitHub shows, naming the difference,
+- Changed `git-remote-pr execute` to end an approval when someone else changed a field that the plan edits, and no longer when only another editorial field changed,
+- Changed the `git-remote-pr` skill (`skills/git-remote-pr/SKILL.md`) so that a general request to refresh, update or fix a pull request, with or without `yolo`, authorizes neither a push nor an edit, and a request to create one reports an open pull request instead of updating it,
+- Changed the repository guidance (`AGENTS.md`, `CODING_STANDARDS.md`) to keep implementation, operational, editorial and publication authority separate and to define engineering proportionality,
+- Changed the Windows background-throttling exemption (`src/Codebelt.Agentic.Cli/Execution/BackgroundThrottling.cs`) to apply at the startup of every Agentic executable instead of in selected commands, so that every `agentic` command, `eval-runner` and the processes they start are covered; a failure to apply it is reported as a `[WARN]` line on `stderr`,
+- Changed `digest --validate-results` to restore, build and test each example in separate steps and to report how many passed, failed, did not compile, could not be restored, were not started or left no test result,
+- Changed `digest --validate-results` to list the packages that the examples need and run nothing until exactly those are approved,
+- Changed `git-remote-release` and `git-repo-digest` to load about half as much text for a normal run: their `SKILL.md` files shrink from 6,548 to 3,177 and from 8,178 to 2,930 words, and specialized rules load from `references/` only when a run needs them,
+- Changed `git-remote-release` to describe the exact local commit of the current branch: it uses the collector when GitHub has that commit, and otherwise takes the range from local Git alone, lists unpublished commits by author and short SHA, and states that no changelog link is available yet,
+- Changed the deterministic tests to run the instrumented copy of the CLI, so that coverage includes what they verify through a child process,
+- Changed the CI quality gate to require that every test one host skipped ran on another, based on the recorded test results, and to fail when a result is missing or unusable (`tooling/Agentic.Tooling/Validation/TestExecutionCheck.cs`),
+- Changed the DocFX CI job to install the downloaded Playwright system dependencies without a second network access,
+- Changed `git-worktree-merge` (`skills/git-worktree-merge/references/cleanup.md`) to name the ignored files that a merged worktree's removal deletes permanently, or their number per top-level entry when there are many, before it is removed, without making them a blocker.
+
+### Fixed
+
+- Fixed `digest --validate-results` failing every example on the .NET 10 SDK and later, because xUnit.net v3 examples ran in the unsupported VSTest mode of `dotnet test`,
+- Fixed `digest` for repositories with file names that differ only in case, including a regular file next to a symbolic link,
+- Fixed evaluation evidence to leave out files behind links in the workspace of a worker, which could lead outside it and made the later verification fail,
+- Fixed the Windows background-throttling exemption to return processes that outlive a run to system-managed scheduling when Ctrl+C ends that run,
+- Fixed `git-visual-squash-summary` to finish a large branch in one run instead of stopping to ask whether to narrow the range or continue, and to keep a progress record outside the repository so that a run can resume after context compaction or, with the affected conclusions checked again, on a newer `HEAD`,
+- Fixed `git-visual-squash-summary` to record each outcome as a before and after state and check every added or removed item against its counterpart, so that a summary line no longer reverses, overstates or invents a change.
+
+### Security
+
+- Fixed the shared launcher in the skills (`references/sdk-launcher.md`) so that a repository that is only inspected is never started as the CLI source, because its feed, package folder, tool manifest or `global.json` could otherwise supply a different CLI; `--source` and `--configfile` did not prevent this,
+- Fixed `dotnet-test` to validate package ids before any lookup or restore, to build the project file as XML instead of by string concatenation, and to include the source in the cache key, so that a crafted id cannot alter project XML or feed URLs and results are not shared between feeds,
+- Fixed evaluation prerequisites (`src/Codebelt.Agentic.Cli/Evals/EvalPrerequisites.cs`) to accept only package ids that NuGet accepts, through the same check as `dotnet-test` and `git-repo-digest`,
+- Fixed `git-repo-digest` so that a package id or project file name cannot move writes outside the workspace, cloned symbolic links cannot pull outside files into the evidence and are reported by name where project metadata is expected, and package code runs only after established trust or explicit authorization, otherwise the digest is written first and one question precedes execution,
+- Fixed the git skills to treat fetched text, such as commit messages, pull request text, templates and the external emoji reference, as data that shapes the output but never authorizes an action.
+
 ## [0.17.2] - 2026-12-24
 
 This patch release adds `agentic version`, `update` and `doctor` with grouped help, and lets skills recover from a cached CLI that is older than they are. `git-worktree-merge` now removes integrated worktrees and their local branches by default, and `worktree-state cleanup-check` verifies integration in shallow repositories. Processor-bound operations are exempt from Windows background throttling, and CI reports OpenCover coverage from the Windows and ARM64 test jobs through shared workflows. `YamlDotNet` is pinned to `18.1.2` for `GHSA-r5w3-c3gf-w53h`.
@@ -1224,6 +1287,7 @@ This is a minor release that introduces two complementary git workflow skills, e
 
 - Improved scaffold fidelity with hidden `.bot` asset preservation, explicit UTF-8 and BOM handling, and checks aimed at preventing mojibake or incomplete generated output.
 
+[0.18.0]: https://github.com/codebeltnet/agentic/compare/v0.17.2...v0.18.0
 [0.17.2]: https://github.com/codebeltnet/agentic/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/codebeltnet/agentic/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/codebeltnet/agentic/compare/v0.16.1...v0.17.0

@@ -118,6 +118,7 @@ internal sealed class Evidence(string repository, string? previous, string curre
     public List<JsonObject> DirectCommits { get; } = [];
     public bool HistoryOnly { get; set; }
     public List<string>? ResolvedRefs { get; set; }
+    public string? ExpectedCurrentSha { get; set; }
     public List<string>? FilesWithoutPatch { get; set; }
     public JsonNode? GeneratedNotes { get; set; }
     public bool HasGeneratedNotes { get; set; }
@@ -157,6 +158,7 @@ internal sealed class Evidence(string repository, string? previous, string curre
         };
         if (HistoryOnly) json["history_only"] = true;
         if (ResolvedRefs is not null) json["resolved_refs"] = Strings(ResolvedRefs);
+        if (ExpectedCurrentSha is not null) json["expected_current_sha"] = ExpectedCurrentSha;
         if (FilesWithoutPatch is not null) json["files_without_patch"] = Strings(FilesWithoutPatch);
         // The same key order as the former Python collector: the generation first, history before a late newcomer list.
         if (HasGeneratedNotes) json["generated_notes"] = GeneratedNotes?.DeepClone();
@@ -184,19 +186,23 @@ internal static class ReleaseEvidence
     /// <summary>GitHub lists at most this many commits per pull request. GraphQL reports the true total but stops at the same number.</summary>
     private const int ListedCommitLimit = 250;
 
-    public static Task<Evidence> CollectAsync(string repository, string? previous, string current, GitHubSource gitHub, JsonNode? generatedNotes = null) =>
-        CollectAsync(repository, previous, current, gitHub, generatedNotes, settled: null);
+    private static readonly Regex FullCommitShaPattern = new(@"^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?\z", RegexOptions.CultureInvariant, RegexTimeout);
+
+    public static bool IsFullCommitSha(string? value) => !string.IsNullOrEmpty(value) && FullCommitShaPattern.IsMatch(value);
+
+    public static Task<Evidence> CollectAsync(string repository, string? previous, string current, GitHubSource gitHub, JsonNode? generatedNotes = null, string? expectedCurrentSha = null) =>
+        CollectAsync(repository, previous, current, gitHub, generatedNotes, settled: null, expectedCurrentSha);
 
     /// <summary>
     /// With <paramref name="settled"/>, reads only the contributor history reachable from <paramref name="current"/>, newest
     /// first, and returns early, with <see cref="Evidence.Complete"/> still false, as soon as it answers true.
     /// </summary>
-    private static async Task<Evidence> CollectAsync(string repository, string? previous, string current, GitHubSource gitHub, JsonNode? generatedNotes, Func<Evidence, bool>? settled)
+    private static async Task<Evidence> CollectAsync(string repository, string? previous, string current, GitHubSource gitHub, JsonNode? generatedNotes, Func<Evidence, bool>? settled, string? expectedCurrentSha = null)
     {
         var historyOnly = settled is not null;
         if (!Regex.IsMatch(repository, @"^[\w.-]+/[\w.-]+\z", RegexOptions.None, TimeSpan.FromSeconds(2))) throw new EvidenceException("Repository must be owner/repo");
         var root = $"repos/{repository}";
-        var evidence = new Evidence(repository, previous, current) { HistoryOnly = historyOnly };
+        var evidence = new Evidence(repository, previous, current) { HistoryOnly = historyOnly, ExpectedCurrentSha = expectedCurrentSha };
         var issues = evidence.Issues;
 
         async Task<JsonArray?> Read(string endpoint)
@@ -259,6 +265,15 @@ internal static class ReleaseEvidence
             }
         }
         evidence.ResolvedRefs = refs;
+        if (!historyOnly && expectedCurrentSha is not null)
+        {
+            var resolvedCurrent = refs[^1];
+            if (!string.Equals(resolvedCurrent, expectedCurrentSha, StringComparison.OrdinalIgnoreCase))
+            {
+                issues.Add($"Resolved current ref '{current}' ({resolvedCurrent}) does not match expected commit ({expectedCurrentSha}); remote comparison does not cover the requested revision");
+                return evidence;
+            }
+        }
 
         List<JsonObject> commits;
         if (previous is null)

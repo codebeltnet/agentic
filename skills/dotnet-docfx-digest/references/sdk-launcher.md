@@ -2,6 +2,14 @@
 
 Replace the leading `dnx` of each CLI command this skill documents with the SDK launcher, which finds the newest SDK inside that same call: Bash `dotnet exec "$(dotnet --list-sdks | sed -nE '$s/^([^ ]+) \[(.*)\][[:space:]]*$/\2\/\1/p')/dotnet.dll" dnx` or PowerShell `dotnet exec "$(@(dotnet --list-sdks)[-1] -replace '^(\S+) \[(.+)\]$','$2/$1')/dotnet.dll" dnx`. Keep native `dnx` only where it already succeeded in this shell, outside Windows. Keep the working directory and arguments, and never retry a failed call unchanged.
 
+## What this runs
+
+`dnx` runs the NuGet package `Codebelt.Agentic.Cli` with the user's own permissions and may first download its newest stable version. `--yes` accepts only that download, because nobody can answer a prompt there. It approves nothing else: writes, commits, pushes and publishing still need the authorization this skill asks for.
+
+The NuGet configuration, source mapping and tool manifest that apply to the working directory decide where the package comes from. In a repository that the user works in, those are the user's own choices: keep the working directory and follow them. Never add a source or loosen a restriction to get the CLI running.
+
+A repository that is only there to be read, reviewed or assessed must not choose the program that inspects it. Its `nuget.config`, `global.json`, tool manifest or shipped package folder can supply a different CLI, which later runs elsewhere may then reuse from the shared cache. For such a repository, never start the CLI inside it, not even once. In the same shell call, change to the user's home directory, then run the launcher and name the repository after the separator: `dnx Codebelt.Agentic.Cli --yes -- --directory <absolute-repository-path> <command>`. The command then works as if started in the repository. Do the same for a refresh and for `--version`. `--source` and `--configfile` do not replace this.
+
 ## When the CLI is older than this skill
 
 The CLI is updated separately from this skill. It is too old only when all of this holds:
@@ -12,8 +20,8 @@ The CLI is updated separately from this skill. It is too old only when all of th
 
 Then recover before you follow any instruction to report a blocker, skip the step or check by hand because the CLI cannot run:
 
-1. Run the same command once more with `--no-http-cache` before `--yes`. The CLI rejected it before doing any work, so nothing happens twice. This downloads the newest stable version from the configured NuGet sources, and later calls use that version without the option.
-2. If the CLI now accepts the command, do not mention the recovery. Whatever it returns, including a failure, is its ordinary result. Never run it again to recover.
+1. Tell the user in one short progress message that the installed CLI lacks this command and that you are getting the newest stable version from the configured NuGet sources. Do not wait for a reply. Then run the same command once more with `--no-http-cache` before `--yes`. The CLI rejected it before doing any work, so nothing happens twice. This downloads the newest stable version from the configured NuGet sources, and later calls use that version without the option.
+2. If the CLI now accepts the command, continue. Whatever it returns, including a failure, is its ordinary result. Never run it again to recover. The notice is progress, so keep it out of a result with a fixed form, such as a bare subject line or JSON; without a separate progress channel, the visible command is the notice. Say that the version changed only if you compared `--version` before and after.
 3. If the CLI rejects it the same way or the download fails, stop using that command. Run `dnx Codebelt.Agentic.Cli --yes -- --version`, then report the operation that failed, the version, the capability it lacks, what you tried, the cause below, the exact command that fixes it, and that the user can then repeat the request.
 
 | Evidence | Cause and fix |

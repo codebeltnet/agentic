@@ -782,13 +782,69 @@ public sealed class GitRemoteReleaseTest(ITestOutputHelper output) : Test(output
         Assert.Contains(Issues(failed.Evidence!), issue => issue.Contains("60 commits from c1 co-author identities", StringComparison.Ordinal) && issue.Contains("HTTP 403 batch", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task ExpectedCurrentSha_ShouldFailClosedWhenRemoteRefDiffersFromLocalHead()
+    {
+        const string remoteTip = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const string localAhead = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+        var matched = new ReleaseScenario();
+        matched.Routes["/commits/v2"] = J($$"""[{"sha":"{{remoteTip}}"}]""");
+        matched.Routes[$"/compare/base...{remoteTip}?per_page=100"] = matched.Routes["/compare/base...head?per_page=100"]!.DeepClone();
+        var (ok, okTrace) = await CollectWithTraceAsync(matched, "v1", "v2", expectedCurrentSha: remoteTip.ToUpperInvariant());
+        AssertComplete(ok);
+        Assert.Equal(remoteTip.ToUpperInvariant(), ok["expected_current_sha"]!.GetValue<string>());
+        Assert.Empty(ReleaseEvidence.Verify(ok, Draft(ok)));
+        Assert.Contains(okTrace.Endpoints, ep => ep.Contains($"/compare/base...{remoteTip}", StringComparison.Ordinal));
+
+        // Published branch name resolves to older remoteTip while checked-out local HEAD is ahead at localAhead.
+        var (mismatch, mismatchTrace) = await CollectWithTraceAsync(matched, "v1", "v2", expectedCurrentSha: localAhead);
+        Assert.False(Complete(mismatch));
+        Assert.Contains(Issues(mismatch), issue => issue.Contains(remoteTip, StringComparison.Ordinal) && issue.Contains(localAhead, StringComparison.Ordinal));
+        Assert.DoesNotContain(mismatchTrace.Endpoints, ep => ep.Contains("/compare/", StringComparison.Ordinal));
+        Assert.NotEmpty(ReleaseEvidence.Verify(mismatch, Draft(mismatch)));
+
+        // Initial release with expectedCurrentSha mismatch also fails closed.
+        var initial = new ReleaseScenario();
+        initial.InitialRoutes();
+        initial.Routes["/commits/v2"] = new JsonArray(new JsonObject { ["sha"] = remoteTip, ["commit"] = new JsonObject { ["tree"] = new JsonObject { ["sha"] = "tree" } } });
+        var initialMismatch = await CollectInProcessAsync(initial, null, "v2", expectedCurrentSha: localAhead);
+        Assert.False(Complete(initialMismatch));
+        Assert.Contains(Issues(initialMismatch), issue => issue.Contains(remoteTip, StringComparison.Ordinal) && issue.Contains(localAhead, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task CliExpectedCurrentSha_ShouldAcceptMatchRejectMismatchAndValidateFormat()
+    {
+        const string remoteTip = "1111111111111111111111111111111111111111";
+        const string localAhead = "2222222222222222222222222222222222222222";
+        using var temp = new TempDirectory();
+        var s = new ReleaseScenario();
+        s.Routes["/commits/feature"] = J($$"""[{"sha":"{{remoteTip}}"}]""");
+        s.Routes[$"/compare/base...{remoteTip}?per_page=100"] = s.Routes["/compare/base...head?per_page=100"]!.DeepClone();
+
+        var match = await RunCollectCliAsync(temp.File("match"), s, "v1", "feature", extra: ["--expected-current-sha", remoteTip]);
+        Assert.Equal(0, match.Code);
+        AssertComplete(match.Evidence!);
+
+        var mismatch = await RunCollectCliAsync(temp.File("mismatch"), s, "v1", "feature", extra: ["--expected-current-sha", localAhead]);
+        Assert.Equal(1, mismatch.Code);
+        Assert.False(Complete(mismatch.Evidence!));
+        Assert.Contains(Issues(mismatch.Evidence!), issue => issue.Contains(remoteTip, StringComparison.Ordinal) && issue.Contains(localAhead, StringComparison.Ordinal));
+
+        var invalid = await RunCollectCliAsync(temp.File("invalid"), s, "v1", "feature", extra: ["--expected-current-sha", "not-a-sha"]);
+        Assert.Equal(2, invalid.Code);
+        Assert.Contains("40- or 64-character", invalid.Stderr);
+    }
+
     private static List<string[]> AuthorQueries(CliRun run) => [.. run.Calls.Where(call => call.Any(argument => argument.Contains("authors(first:", StringComparison.Ordinal)))];
     private static int AccountLookups(CliRun run) => run.Calls.Count(call => call is ["api", "--method", "GET", ..] && call[^1].StartsWith("users/", StringComparison.Ordinal));
 
-    private static async Task<JsonObject> CollectInProcessAsync(ReleaseScenario scenario, string? previous, string current, JsonNode? notes = null) =>
-        (await CollectWithTraceAsync(scenario, previous, current, notes)).Evidence;
+    private static async Task<JsonObject> CollectInProcessAsync(ReleaseScenario scenario, string? previous, string current, JsonNode? notes = null, string? expectedCurrentSha = null) =>
+        (await CollectWithTraceAsync(scenario, previous, current, notes, expectedCurrentSha)).Evidence;
 
-    private static async Task<(JsonObject Evidence, InProcessTrace Trace)> CollectWithTraceAsync(ReleaseScenario scenario, string? previous, string current, JsonNode? notes = null)
+    private static async Task<(JsonObject Evidence, InProcessTrace Trace)> CollectWithTraceAsync(ReleaseScenario scenario, string? previous, string current, JsonNode? notes = null, string? expectedCurrentSha = null)
     {
         var trace = new InProcessTrace();
         var routes = scenario.ToRoutes();
@@ -892,7 +948,7 @@ public sealed class GitRemoteReleaseTest(ITestOutputHelper output) : Test(output
         }
 
         var source = new GitHubSource(PagesAsync, AuthorsAsync, PullRequestsAsync, ContentsAsync);
-        var evidence = await ReleaseEvidence.CollectAsync("example/widget", previous, current, source, notes);
+        var evidence = await ReleaseEvidence.CollectAsync("example/widget", previous, current, source, notes, expectedCurrentSha);
         return (evidence.ToJson(), trace);
     }
 

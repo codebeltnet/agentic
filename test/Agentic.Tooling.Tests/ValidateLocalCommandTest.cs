@@ -725,7 +725,7 @@ public class ValidateLocalCommandTest : Test
     {
         using var temp = new TempDirectory();
         var root = Skills.SkillScript.RepositoryRoot;
-        var version = FileVersionInfo.GetVersionInfo(AgenticCli.Assembly).ProductVersion!;
+        var version = FileVersionInfo.GetVersionInfo(AgenticCli.BuildOutput).ProductVersion!;
         var testDll = typeof(ValidateLocalCommandTest).Assembly.Location;
         var manifestPath = temp.File("prepared-artifacts.json");
         var manifest = new PreparedValidationArtifacts(
@@ -734,7 +734,7 @@ public class ValidateLocalCommandTest : Test
             "Release",
             "net10.0",
             version,
-            AgenticCli.Assembly,
+            AgenticCli.BuildOutput,
             ["Agentic.Tooling.Tests"],
             new Dictionary<string, string[]>(StringComparer.Ordinal)
             {

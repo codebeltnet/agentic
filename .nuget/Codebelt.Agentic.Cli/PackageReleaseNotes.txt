@@ -1,3 +1,44 @@
+Version: 0.18.0
+Availability: .NET 10
+
+# ALM
+- CHANGED Dependencies have been upgraded to the latest compatible versions for all supported target frameworks (TFMs)
+
+# Breaking Changes
+- CHANGED git-remote-pr prepare to require --operation create or --operation update, and to fail when the branch calls for the other one
+- CHANGED git-remote-pr plan for an open pull request to leave local commits unpushed without --push, to reject a --title, --changes-file or --body-file that --edit does not cover, and to stop assigning the authenticated account; add --push and --edit with the fields to change (title with --title, description with --changes-file, full-description with --body-file, assignee) to scripts that update an open pull request
+- CHANGED git-remote-pr execute to return the title, assignees, commit count and changed-file count that GitHub reports after the write instead of the planned or local values; assignee is null for an unassigned pull request
+- CHANGED digest --validate-results to list the packages that the examples need and to run nothing until exactly those are approved with --approve-package
+
+# New Features
+- ADDED --directory <path> before a command, which runs the command in that directory, so that dnx can start in a trusted directory while the command works in another repository
+- ADDED --edit and --push to git-remote-pr plan, which name the fields of an open pull request to change and authorize the push of local commits separately
+- ADDED --changes-file to git-remote-pr plan, a list of exact replacements for a targeted change that matches exact text before line-ending normalization, handles mixed LF/CRLF descriptions safely, and leaves all other text of the description as it is
+- ADDED --expected-current-sha <sha> to collect-release-evidence collect so current-branch runs fail closed instead of marking remote evidence complete when GitHub's branch tip differs from local HEAD
+- ADDED --published to git-remote-pr prepare, which compares the head that GitHub has, also from a clone that is behind or has diverged, so that a complete description can be written while local commits stay unpushed
+- ADDED --template to git-remote-pr plan, which chooses between several pull request templates without a default; the preview names the template that applies
+- ADDED assignees to the result of git-remote-pr execute, and the URL, current description, template candidates and published commit and changed-file counts of the open pull request to the result of git-remote-pr prepare
+- ADDED optional deliverables to eval definitions, which name the workspace paths of expected results so that graders can read them in directories that are otherwise left out, such as .bot
+
+# Improvements
+- CHANGED git-remote-pr previews to list authorized edits, preserved fields and resulting assignees, to separate published from local commit and file counts, and to show description changes in order with context, including moved and repeated lines and trailing whitespace
+- CHANGED git-remote-pr to need a template only for a complete description, and push access or assignee eligibility only for a plan that pushes or assigns
+- CHANGED git-remote-pr execute to end an approval only when a field that the plan edits changed, and no longer when somebody changed another editorial field
+- CHANGED git-remote-pr execute to verify published file inventories against the intended local comparison on creation or push and against the pre-write hosted PR inventory on metadata-only edits, while disclosing GitHub's 3,000-file API cap before approval and reporting file_verification and verified_file_count explicitly
+- CHANGED git-remote-pr prepare to compare an open pull request whose head stays the same with the base commit that GitHub recorded instead of the tip of the base branch
+- CHANGED git-remote-pr plan to refuse a complete description when its evidence is not the comparison that GitHub shows for the pull request
+- CHANGED the Windows background-throttling exemption to apply at the startup of every command and of eval-runner, and to report a failure to apply it as a [WARN] line on stderr
+- CHANGED digest --validate-results to restore, build and test each example in separate steps and to count passed, failed, not compiled, not restored and not started examples and those without a test result apart from each other
+
+# Bug Fixes
+- FIXED digest --validate-results failing every example on the .NET 10 SDK and later, because xUnit.net v3 examples ran in the unsupported VSTest mode of dotnet test
+- FIXED digest writing outside the workspace for a crafted package id or project file name, and packing files outside the clone through symbolic links; project metadata that is a symbolic link is reported by name instead of being read as XML
+- FIXED digest for repositories with file names that differ only in case, including a regular file next to a symbolic link
+- FIXED evaluation evidence following links out of the workspace of a worker
+- FIXED resolve-package-versions to reject invalid package ids before any lookup or restore, to build the probe project as XML, and to keep cached results of different package sources apart
+- FIXED evaluation prerequisites accepting package ids that NuGet rejects
+- FIXED processes that outlive a run keeping the Windows background-throttling exemption when Ctrl+C ended that run
+
 Version: 0.17.2
 Availability: .NET 10
 

@@ -315,7 +315,8 @@ internal static class RepositoryValidation
                 diagnostics, cancellationToken).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(resultsDirectory))
             {
-                RequireOpenCoverReports(Path.GetFullPath(resultsDirectory, testDirectory));
+                var reports = Path.GetFullPath(resultsDirectory, testDirectory);
+                RequireOpenCoverReports(reports);
             }
         }
         finally

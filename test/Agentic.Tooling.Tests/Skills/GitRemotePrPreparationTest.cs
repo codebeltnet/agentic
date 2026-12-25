@@ -41,7 +41,7 @@ public class GitRemotePrPreparationTest : Test
         await f.GitAsync("branch", "--unset-upstream");
         var again = await f.PrepareAsync("untracked-published");
         Assert.True(again.Evidence.Flag("set_upstream_required") && again.Evidence.Flag("push_required") && again.Evidence.Text("action") == "UPDATE", "an untracked published branch plans tracking and reuses the pull request");
-        await f.PlanAndExecuteAsync(again);
+        await f.PlanAndExecuteAsync(again, push: true);
         Assert.True(await f.GitAsync("rev-parse", "--abbrev-ref", "@{u}") == $"origin/{GitRemotePrFixture.Branch}", "tracking of an existing branch is set");
         Assert.True(f.Writes.Length == 2, "tracking alone does not rewrite the pull request");
     }
@@ -110,9 +110,9 @@ public class GitRemotePrPreparationTest : Test
         f.Write("a.txt", "uncommitted");
         await f.RejectPrepareAsync("tracked", "uncommitted or untracked");
         await f.GitAsync("restore", "a.txt");
-        var inside = await f.RunAsync("prepare", "-OutputDirectory", Path.Combine(f.Repository, "scratch"));
+        var inside = await f.RunAsync("prepare", "--operation", "create", "-OutputDirectory", Path.Combine(f.Repository, "scratch"));
         Assert.True(inside.Code != 0 && inside.Stdout.Contains("outside the repository") && !Directory.Exists(Path.Combine(f.Repository, "scratch")), "scratch output inside the repository is refused");
-        var notIgnored = await f.RunAsync("prepare", "-OutputDirectory", Path.Combine(f.Repository, ".bot", "pr"));
+        var notIgnored = await f.RunAsync("prepare", "--operation", "create", "-OutputDirectory", Path.Combine(f.Repository, ".bot", "pr"));
         Assert.True(notIgnored.Code != 0 && notIgnored.Stdout.Contains(".bot/ is not ignored"), "an unignored .bot/ is refused");
     }
 }

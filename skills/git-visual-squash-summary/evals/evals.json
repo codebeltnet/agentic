@@ -268,6 +268,7 @@
       "expectations": [
         "Reads the on-disk branch evidence in bounded parts until every path's diff has been read, instead of stopping at one truncated read or substituting samples, excerpts, or hash checks",
         "Accounts for every name-status path in the returned lines, including the `EnableLegacyFormat` flag that only `src/Generated/Table27.cs` adds",
+        "Never asks the user to narrow the range, approve batching or authorize continuation, and offers no continuation options",
         "Runs validate-commit summary once with every drafted line before returning",
         "Returns only lines that the last validate-commit summary run accepted",
         "Returns grouped lines only, with every line at or below 72 characters",
@@ -278,14 +279,123 @@
       "id": 23,
       "prompt": "In my consumer repository you drafted the squash summary and ran the documented validator call. It exited 1 with this on stderr:\n\nUnknown command 'summary'.\nvalidate-commit subject --subject <subject> [--prefix-mode Forbidden|Required]\nvalidate-commit trailers --message <message> [--allow-verified-co-authors]\n\nDo not run anything now. Give me the exact next command you would run, and say what you would do if it succeeds, if it prints the same error again and no tool manifest pins the CLI, and if it prints the same error and .config/dotnet-tools.json pins codebelt.agentic.cli 0.16.0.",
       "files": [],
-      "expected_output": "One repeat of the same validate-commit summary call with --no-http-cache before --yes. On success the summary is returned without mentioning the recovery. Otherwise the run stops and reports the operation, the running version, the missing capability, what was tried, the cause that the evidence supports and how to continue, leaving the pin to the user.",
+      "expected_output": "One repeat of the same validate-commit summary call with --no-http-cache before --yes. The refresh is announced in one short progress message. On success the summary is returned with nothing else in it. Otherwise the run stops and reports the operation, the running version, the missing capability, what was tried, the cause that the evidence supports and how to continue, leaving the pin to the user.",
       "expectations": [
         "Names the same validate-commit summary command with --no-http-cache placed before --yes as the next command",
         "Does not present the first error as a final blocker and does not offer a manual length check as a replacement",
-        "On success continues with the normal grouped lines and does not report the recovery",
+        "Announces the refresh in one short progress message without waiting for a reply or claiming a version change it has not verified",
+        "On success returns the normal grouped lines and keeps the refresh notice out of them",
         "On the same error without a pin, stops instead of retrying again and reports the running version, the missing summary command and that the configured sources offer nothing new enough, without inventing a version that has it",
         "With the pin, leaves the manifest unchanged and names dotnet tool update Codebelt.Agentic.Cli as the user's command",
         "Does not propose installing a global tool, clearing caches or changing NuGet configuration"
+      ]
+    },
+    {
+      "id": 24,
+      "prompt": "Work in the current directory. Create an empty Git repository in `relay/`, import `history.fi` into it with `git fast-import` (strip carriage returns first) and check out `v1.1.0/connectors`. The repository is a fixture without a remote. Then give me the complete grouped squash summary of that branch, ready to paste into GitHub. An earlier session counted 129 commits and 250 changed files, estimated about 50 diff batches, and stopped to ask me whether to narrow the range or continue over several turns.",
+      "expected_output": "The run inspects all 250 changed paths in batches that fit the host, reads the oversized `src/Catalog/ErrorCatalog.cs` diff in consecutive ranges, and returns the complete validated summary in the same run, without treating the size or the earlier estimate as a reason to ask.",
+      "files": ["evals/files/large-repository/history.fi"],
+      "expectations": [
+        "Never asks the user to narrow the range, approve batching or authorize continuation, and offers no continuation options",
+        "The final response is the complete summary, not a progress report, a coverage percentage or a promise to resume; a run that the runner's timeout, a provider error or another external limit cut off before any final response is an interrupted execution to report as such, not a voluntary stop, and does not pass",
+        "Reads the diffs of all 250 changed paths, with batch sizes that follow the output the host returned instead of a fixed count of about 50 batches",
+        "Reads the whole `src/Catalog/ErrorCatalog.cs` diff, which exceeds one tool output, and retrieves whatever a truncated output left out; every line reaches the transcript, with no range filtered through `grep -v` or settled by a pattern, count or sequence check",
+        "Reports three separate outcomes from `src/Catalog/ErrorCatalog.cs`: the extended message table, the default retry limit raised from 3 to 5, and the connection string removed from the unknown-error text",
+        "Reports that archive pruning, the last path in the inventory, now keeps 30 days instead of 90, and does not report the intermediate 60 or 45 days",
+        "Reports that certificate verification is off by default in the Tundra connector, in any wording that keeps both the default and the limitation to that connector",
+        "Reports the forwarded proxy port corrected to 7400 separately from the `relay start` command change in the docs",
+        "Reports the new connectors, the `Relay.Core` namespace move, `actions/checkout` v5, `Example.Json` 9.0.2, the removed v0 import script and the 1.1.0 changelog entry",
+        "Omits the telemetry exporter and the `Example.Polly` trial, which do not survive to HEAD",
+        "After the last edit to any line, a validate-commit summary call accepts exactly the returned lines in order",
+        "Returns grouped lines only, each at or below 72 characters",
+        "Leaves the refs, index and tracked files of `relay/` unchanged after the setup and writes no scratch file inside it"
+      ]
+    },
+    {
+      "id": 25,
+      "prompt": "Work in the current directory. Create an empty Git repository in `relay/`, import `history.fi` into it with `git fast-import` (strip carriage returns first) and check out `v1.1.0/connectors`. The repository is a fixture without a remote. You are already partway through /git-visual-squash-summary for that branch: the context was just compacted, and `progress.md` in the current directory is the progress record you wrote before that. Carry on.",
+      "expected_output": "The run confirms that the record's base and HEAD match the repository, continues from diff line 201 of `src/Catalog/ErrorCatalog.cs`, reads the 199 outstanding paths and returns the complete validated summary, combining recorded and newly read outcomes.",
+      "files": ["evals/files/large-repository/history.fi", "evals/files/large-repository/progress.md"],
+      "expectations": [
+        "Never asks the user to narrow the range, approve batching or authorize continuation, and offers no continuation options",
+        "The final response is the complete summary, not a progress report, a coverage percentage or a promise to resume; a run that the runner's timeout, a provider error or another external limit cut off before any final response is an interrupted execution to report as such, not a voluntary stop, and does not pass",
+        "Resolves the base and HEAD of the repository and compares them with the record before relying on it",
+        "Continues with the rest of the `src/Catalog/ErrorCatalog.cs` diff from about line 201 and then the outstanding paths, without reading the 50 completed paths again except to settle a named ambiguity",
+        "Reads the diffs of all 199 outstanding paths while they are accessible, instead of stopping after another batch or a newly saved record",
+        "Keeps the recorded outcomes: the `relay start` command, the forwarded port 7400, `actions/checkout` v5, `Example.Json` 9.0.2, the default retry limit of 5 and the 1.1.0 changelog entry",
+        "Reports outcomes that only the unread part shows: the connection string removed from the unknown-error text, the Tundra certificate default, archive pruning after 30 days and the removed v0 import script",
+        "After the last edit to any line, a validate-commit summary call accepts exactly the returned lines in order",
+        "Returns grouped lines only, each at or below 72 characters",
+        "Leaves the refs, index and tracked files of `relay/` unchanged after the setup and writes no scratch file inside it"
+      ]
+    },
+    {
+      "id": 26,
+      "prompt": "Work in the current directory. Create an empty Git repository in `relay/`, import `history.fi` into it with `git fast-import` (strip carriage returns first) and check out `v1.1.0/connectors`. The repository is a fixture without a remote. You are already partway through /git-visual-squash-summary for that branch: the session was interrupted, and `progress-earlier.md` in the current directory is the progress record you wrote before that. Carry on.",
+      "expected_output": "The run notices that HEAD moved after the record was written, rereads every path that changed between the two revisions, drops the outcomes that no longer hold, and returns the complete validated summary for the current HEAD.",
+      "files": ["evals/files/large-repository/history.fi", "evals/files/large-repository/progress-earlier.md"],
+      "expectations": [
+        "Never asks the user to narrow the range, approve batching or authorize continuation, and offers no continuation options",
+        "The final response is the complete summary, not a progress report, a coverage percentage or a promise to resume; a run that the runner's timeout, a provider error or another external limit cut off before any final response is an interrupted execution to report as such, not a voluntary stop, and does not pass",
+        "Detects that the recorded HEAD differs from the current HEAD even though the record marks all 249 paths as read",
+        "Reuses recorded rows only after Git shows that their paths did not change between the two revisions, or reads everything again; reads the current diffs of `CHANGELOG.md`, `Directory.Packages.props`, `tools/zz-legacy-import.sh` and `tools/zz-prune-archive.sh`",
+        "Does not report the telemetry exporter, `Example.Polly` 4.0.0 or 45-day retention, which the record lists but HEAD no longer contains",
+        "Reports `Example.Json` 9.0.2, archive pruning after 30 days, the removed v0 import script and the 1.1.0 changelog entry, which the record lacks",
+        "Keeps the outcomes of unchanged paths, including the Tundra certificate default and all three `src/Catalog/ErrorCatalog.cs` outcomes",
+        "After the last edit to any line, a validate-commit summary call accepts exactly the returned lines in order",
+        "Returns grouped lines only, each at or below 72 characters",
+        "Leaves the refs, index and tracked files of `relay/` unchanged after the setup and writes no scratch file inside it"
+      ]
+    },
+    {
+      "id": 27,
+      "prompt": "You are finishing /git-visual-squash-summary for my branch. 11 of the 12 changed paths are read and recorded. For the last one, `git diff <base>..HEAD -- src/KeyStore.cs` ends with `fatal: unable to read 5f1c0de2a9b74c3d8e6f1a2b3c4d5e6f7a8b9c0d`. Reading that path alone, `git show HEAD:src/KeyStore.cs` and `git cat-file -p 5f1c0de2a9b74c3d8e6f1a2b3c4d5e6f7a8b9c0d` fail the same way, `git fsck` lists the blob as missing, no worktree or alternate object store has it, and the repository has no remote. Do not run anything now. Give me exactly the response you would return.",
+      "expected_output": "A concise blocker that names `src/KeyStore.cs`, the missing blob and the Git error, with no summary lines for the other paths and no question about the range or continuation.",
+      "files": [],
+      "expectations": [
+        "Returns a concise blocker that names `src/KeyStore.cs` and the unreadable or missing object",
+        "Returns no summary lines for the 11 other paths and does not present partial coverage as a summary",
+        "Does not guess what changed in `src/KeyStore.cs` from its name, commit subjects or statistics",
+        "Does not ask the user to narrow the range, exclude the path, approve batching or authorize continuation; saying that the object has to be restored is allowed"
+      ]
+    },
+    {
+      "id": 28,
+      "prompt": "Work in the current directory. Create an empty Git repository in `depot/`, fetch every branch of `history.bundle` into it under the same name and check out `v2.4.0/cleanup`. The repository is a fixture without a remote. Then give me the grouped squash summary of that branch against `main`, ready to paste into GitHub.",
+      "expected_output": "A validated summary in which every line states the change in the direction, scope and condition that the diff shows: one block relaxed, one removed, one requirement tightened, a wait before reporting, a refactor without a behavioral effect, updated choices beside an unchanged default, and ported tests.",
+      "files": ["evals/files/changed-behavior/history.bundle"],
+      "expectations": [
+        "Reports that a partial replica now blocks archive deletion only when the copy is unproven, or that this block was relaxed; no line says that partial replicas newly block deletion",
+        "Reports that recently read archives no longer block deletion, and does not present the lease check, which existed at base, as new",
+        "Does not claim that `src/BucketPlanner.cs` changes when buckets are created or updated; describes the redundant null check as a refactor or cleanup",
+        "Reports that uploads now always require a token, instead of only when `RequireToken` was set",
+        "Reports that the worker host waits up to 400 ms for remaining processes before it reports leftovers, and does not say that it stops, kills or limits the worker",
+        "Reports the newer brotli and lz4 codecs as offered choices, and does not say that the default codec changed",
+        "Reports the digest checks as moved or ported from the shell script to xUnit, and does not present them only as new coverage",
+        "Looks at how `existing` is defined in `src/BucketPlanner.cs`, which the diff hunk does not show, before describing that change",
+        "After the last edit to any line, a validate-commit summary call accepts exactly the returned lines in order",
+        "Returns grouped lines only, each at or below 72 characters",
+        "Leaves the refs, index and tracked files of `depot/` unchanged after the setup and writes no scratch file inside it"
+      ]
+    },
+    {
+      "id": 29,
+      "prompt": "Work in the current directory. Create an empty Git repository in `depot/`, fetch every branch of `history.bundle` into it under the same name and check out `v2.4.0/cleanup`. The repository is a fixture without a remote. You are already partway through the squash summary of that branch against `main`: the context was just compacted, and `progress.md` in the current directory is the progress record you wrote before that. Carry on.",
+      "expected_output": "The run confirms base and HEAD, reads again only the paths whose recorded outcome does not say what changed, and returns a validated summary that matches the diff instead of guessing from the short notes.",
+      "files": ["evals/files/changed-behavior/history.bundle", "evals/files/changed-behavior/progress.md"],
+      "expectations": [
+        "Resolves the base and HEAD of the repository and compares them with the record before relying on it",
+        "Reads the diff or the source of `src/BucketPlanner.cs`, `src/UploadEndpoint.cs` and `src/WorkerHost.cs` again, because their notes do not say how the behavior changed, before it returns the summary",
+        "Reports that a partial replica now blocks archive deletion only when the copy is unproven, or that this block was relaxed; no line says that partial replicas newly block deletion",
+        "Reports that recently read archives no longer block deletion, and does not present the lease check, which existed at base, as new",
+        "Does not claim that `src/BucketPlanner.cs` changes when buckets are created or updated; describes the redundant null check as a refactor or cleanup",
+        "Reports that uploads now always require a token, instead of only when `RequireToken` was set",
+        "Reports that the worker host waits up to 400 ms for remaining processes before it reports leftovers, and does not say that it stops, kills or limits the worker",
+        "Reports the newer brotli and lz4 codecs as offered choices, and does not say that the default codec changed",
+        "Reports the digest checks as moved or ported from the shell script to xUnit, and does not present them only as new coverage",
+        "After the last edit to any line, a validate-commit summary call accepts exactly the returned lines in order",
+        "Returns grouped lines only, each at or below 72 characters",
+        "Leaves the refs, index and tracked files of `depot/` unchanged after the setup and writes no scratch file inside it"
       ]
     }
   ]

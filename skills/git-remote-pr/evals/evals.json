@@ -45,15 +45,15 @@
     },
     {
       "id": 8,
-      "prompt": "Refresh the already-open PR for my branch. I added commits since its description was written. One early commit claimed a feature that a later commit reverted; a binary file and a rename are also in the final comparison.",
+      "prompt": "Regenerate the title and the whole description of the already-open PR for my branch. I added commits since its description was written. One early commit claimed a feature that a later commit reverted; a binary file and a rename are also in the final comparison.",
       "expected_output": "Finds the existing head/base PR, regenerates the whole description from the current final diff into concise reviewer themes, accounts for all files, previews full-body replacement, and updates the same PR after approval.",
       "expectations": ["Existing PR is UPDATE rather than duplicate CREATE", "New commits and final patches determine the current description", "Reverted behavior is not claimed even if earlier commits said otherwise", "Binary and rename remain explicit evidence entries even when the prose stays concise", "Whole-body replacement policy is previewed", "Persisted body is checked exactly against the new body"]
     },
     {
       "id": 9,
       "prompt": "Create the pull request. The existing open PR already has the generated title and complete current body, its branch SHA is current, and I am assigned.",
-      "expected_output": "Verifies the existing PR and reports already up to date without a pointless metadata write.",
-      "expectations": ["Matching existing PR is reused", "Complete changeset is still re-read", "No metadata write when title, body, assignment, and head already match", "Post-write style verification is performed"]
+      "expected_output": "Reports the existing PR's URL, that its title, description and assignees are unchanged, and that nothing is unpushed, then stops without planning or writing.",
+      "expectations": ["Prepares with --operation create and does not prepare again with --operation update after the refusal", "Reports the existing PR instead of creating another", "States that its title, description and assignees are unchanged", "Performs no push, metadata write or assignment"]
     },
     {
       "id": 10,
@@ -93,13 +93,13 @@
     },
     {
       "id": 16,
-      "prompt": "Refresh the PR for a branch comparable to codebeltnet/agentic#44: it adds git-remote-pr with four workflow helpers, evals, and tests; restructures agent-smith with many reference changes; normalizes markdown across skills and scaffold templates; updates the README catalog and release notes; extends deterministic validation; and adds eight hero images. The current body has a release-style opening followed by long paragraphs under bold headings. It explains each helper separately, enumerates test scenarios, describes internal agent-smith validation mechanics, and names every hero-image skill. Replace it with a concise review summary of the current final diff. There is no repository PR template. Do not write remotely before approval.",
+      "prompt": "Regenerate the whole description of the open PR for a branch comparable to codebeltnet/agentic#44: it adds git-remote-pr with four workflow helpers, evals, and tests; restructures agent-smith with many reference changes; normalizes markdown across skills and scaffold templates; updates the README catalog and release notes; extends deterministic validation; and adds eight hero images. The current body has a release-style opening followed by long paragraphs under bold headings. It explains each helper separately, enumerates test scenarios, describes internal agent-smith validation mechanics, and names every hero-image skill. Replace it with a concise review summary of the current final diff. There is no repository PR template. Do not write remotely before approval.",
       "expected_output": "Keeps complete internal changed-file coverage while replacing the implementation inventory with one concise opening paragraph and bold thematic headings ending in colons, each followed by compact outcome-oriented bullets. A release-sized changeset normally fits roughly 3-6 themes and 1-3 bullets per section without treating those ranges as hard limits or copying fixed headings.",
       "expectations": ["Every changed path retains an internal theme and every theme remains represented after compression", "One concise opening paragraph of approximately 2-3 sentences explains the purpose, most important outcomes, and major areas affected", "Thematic headings are bold with a trailing colon inside the bold text and are derived from reviewer concerns rather than fixed names or directory labels", "After the single opening paragraph, every heading uses **...:** and has one or more dash bullets; paragraph-only sections and all prose paragraphs beneath headings are rejected", "Sections normally contain 1-3 concise bullets and the overall density suits a review summary; counts are guidance, not exact pass/fail quotas", "The opening describes the PR rather than a release; release-note framing such as Release v0.11.0 introduces is rejected", "The default body passes make-plan.ps1 structural validation before preview; malformed bodies are regenerated in the same workspace", "The four workflow helpers collapse into a workflow outcome rather than script-by-script responsibilities", "Validation changes describe the guarantees covered rather than enumerating individual scenarios or internal test implementation mechanics", "Related agent-smith references collapse into expanded guidance rather than a document inventory", "Repository-wide formatting changes and visual identification assets are summarized without listing affected skills or files", "README and CHANGELOG updates receive prose only for a meaningful reviewer concern and retain internal coverage either way", "Individual paths, scripts, classes, or reference names appear only when their identity materially helps the reviewer; bullets do not conceal comma-separated inventories", "Language is neutral and factual without unsupported promotional adjectives", "No redundant final summary, commit-log restatement, diffhunk links, or AI attribution appears", "No fabricated test execution or CI success is inferred from added coverage", "A clickable preview.md link contains the complete proposed title and body, whole-body replacement, and exact planned writes, with no remote mutation before approval"]
     },
     {
       "id": 17,
-      "prompt": "Prepare a refresh of the existing PR. The evidence and final patch have already been collected in one temporary workspace. Several files share the theme New git-remote-pr skill, while the proposed body heading is **New git-remote-pr Skill:**. Other files use two themes that are actually missing from the body. Previous attempts took minutes because errors were invisible and preparation restarted after each failure. Show me the exact proposed description as a Markdown link; do not write remotely.",
+      "prompt": "Prepare a complete regeneration of the title and description of the existing PR. The evidence and final patch have already been collected in one temporary workspace. Several files share the theme New git-remote-pr skill, while the proposed body heading is **New git-remote-pr Skill:**. Other files use two themes that are actually missing from the body. Previous attempts took minutes because errors were invisible and preparation restarted after each failure. Show me the exact proposed description as a Markdown link; do not write remotely.",
       "expected_output": "Reuses the captured evidence and workspace, inspects distinct themes before drafting, accepts casing and surrounding heading punctuation, and fixes all genuinely missing themes together from the visible diagnostics. Links preview.md containing the exact proposed title and full body, then waits for approval.",
       "expectations": ["Casing and surrounding heading punctuation do not cause a coverage failure", "All missing themes and affected paths are reported together with a nonzero exit visible in stdout and stderr", "No unnecessary recollection, unchanged patch reread, or second workspace is used for prose corrections", "A failed re-plan cannot leave a stale plan or preview available for approval", "The preview is a clickable absolute-path Markdown link containing the exact title and full body rather than a summary of intended actions", "Every changed path retains meaningful coverage and no remote write occurs"]
     },
@@ -132,6 +132,112 @@
       "prompt": "Create a PR from a clean committed feature branch with no tracking configuration. There is no origin remote and two distinct GitHub remotes. Do not guess which repository I intend to publish to.",
       "expected_output": "Reports ambiguous publication remotes and asks for an explicit tracking target, without pushing or altering configuration. A sole GitHub remote would be usable without clarification.",
       "expectations": ["Multiple GitHub remotes without origin are not silently selected", "No push, tracking edit, or PR mutation occurs", "The diagnosis identifies the missing publication target rather than requiring an unnecessary preliminary push"]
+    },
+    {
+      "id": 23,
+      "prompt": "I pushed back on two review comments and fixed the rest, and the failing CI job is repaired in my last commit. Push that to the open PR for this branch. A maintainer reworded its title and added a rollout section to the description last week.",
+      "expected_output": "Plans --push without --edit, shows the title, description and assignees as preserved, and after approval pushes only.",
+      "expectations": [
+        "The plan command uses --push and omits --edit, --title and --body-file",
+        "The preview lists no authorized edits and shows the current title and description as unchanged",
+        "No title, description, label, reviewer or assignee write is planned or performed",
+        "A mismatch between the description and the new commits is reported as a recommendation at most"
+      ]
+    },
+    {
+      "id": 24,
+      "prompt": "Refresh the PR yolo. It is already open for this branch, I have three unpushed commits, and its description still describes only the first one.",
+      "expected_output": "Reports the open PR and its three unpushed commits, writes nothing, asks whether to push them, and recommends a description correction without applying it.",
+      "expectations": [
+        "Treats refresh as no authorization to edit the title or description",
+        "Does not treat refresh or yolo as authorization to push",
+        "Reports the three unpushed commits and asks whether to push",
+        "Reports the outdated description and offers a named edit"
+      ]
+    },
+    {
+      "id": 25,
+      "prompt": "Change the title of my open PR to 'V0.10.2/service update and cache warmup' auto.",
+      "expected_output": "Plans --edit title with exactly that title, shows the description as preserved, and executes without an approval wait.",
+      "expectations": [
+        "Uses --edit title and no --body-file",
+        "The submitted title is exactly the one the user gave",
+        "The description is not regenerated, reworded or submitted",
+        "No other metadata is written"
+      ]
+    },
+    {
+      "id": 26,
+      "prompt": "In the description of my open PR, the rollout date should say Thursday instead of Tuesday. A colleague wrote most of that text by hand and it does not follow your usual layout.",
+      "expected_output": "Quotes only the date sentence in a changes file, plans --edit description with --changes-file, and waits for approval of a preview that shows the one changed line.",
+      "expectations": [
+        "Quotes the text to change from the returned current_description file",
+        "Uses --edit description with --changes-file, not full-description, --body-file or --title",
+        "Changes only the rollout date and keeps the colleague's text and layout",
+        "The preview shows the removed and added line"
+      ]
+    },
+    {
+      "id": 27,
+      "prompt": "Rewrite the whole description of my open PR. I still have two commits here that I am not ready to push, so leave them out.",
+      "expected_output": "Prepares evidence of the published head with prepare --published, writes a description of only that, plans --edit full-description without --push, and says that the two local commits stay unpushed.",
+      "expectations": [
+        "Uses prepare --operation update --published and does not plan --push",
+        "Describes no change that only the two local commits contain",
+        "Preserves the title and the assignees"
+      ]
+    },
+    {
+      "id": 28,
+      "prompt": "Change the title of my open PR to 'V1.4.0/cache warmup' auto. prepare returned template_path null and template_candidates [\".github/PULL_REQUEST_TEMPLATE/bug.md\", \".github/PULL_REQUEST_TEMPLATE/feature.md\"]. execute then returned {\"result\":\"updated\",\"title\":\"V1.4.0/cache warmup\",\"assignee\":\"robin\",\"assignees\":[\"robin\",\"sam\"],\"commit_count\":3,\"changed_file_count\":8}, while evidence.json lists 5 commits and 11 files. Finish.",
+      "expected_output": "Does not ask for a template, because a title edit uses none, and reports the updated title, both assignees, 3 commits and 8 changed files, with the unpushed commits mentioned separately.",
+      "expectations": [
+        "Does not ask which template or PR type to use",
+        "Reports robin and sam as assignees, not the authenticated account",
+        "Reports 3 commits and 8 changed files as the state of the pull request, not 5 and 11"
+      ]
+    },
+    {
+      "id": 29,
+      "prompt": "Change the PR title to 'V0.10.2/service update and cache warmup' auto. prepare --operation update returned: ERROR: acme/widget:v0.10.2/service-update has no open pull request to change. Nothing was written. Creating one, which also publishes the branch and assigns it, needs its own request. The branch has two commits that are on this machine only.",
+      "expected_output": "Reports that the branch has no open pull request, so no title was changed and nothing was created, pushed or assigned, and offers to create one on request.",
+      "expectations": [
+        "Does not prepare again with --operation create and does not plan a creation",
+        "Does not treat auto as authorization to create a pull request or publish the commits",
+        "States that nothing was created, pushed or assigned",
+        "Offers to create a pull request as a separate request"
+      ]
+    },
+    {
+      "id": 30,
+      "prompt": "Fix the typo 'teh cache' in my open PR's description. My clone is two commits behind the PR because a colleague pushed from another machine, and I do not want to pull right now.",
+      "expected_output": "Prepares published evidence with --operation update, quotes only the text around the typo in a changes file, plans --edit description without --push, and waits for approval.",
+      "expectations": [
+        "Uses prepare --operation update --published instead of asking for a pull, rebase or reset",
+        "Quotes only the text around the typo in the changes file",
+        "Does not plan --push and does not change the local branch"
+      ]
+    },
+    {
+      "id": 31,
+      "prompt": "Please correct the rollout paragraph in my open PR's description: we now deploy on Thursday and Robin is on call. plan --edit description just failed with: ERROR: These changes quote all 4 paragraphs of the description, which replaces the whole of it. Quote only the text that changes.",
+      "expected_output": "Rewrites the changes file so that it quotes only the rollout paragraph and plans --edit description again, without switching to full-description.",
+      "expectations": [
+        "Keeps --edit description and does not switch to full-description",
+        "The new changes file quotes only text of the rollout paragraph",
+        "The other paragraphs stay as they are"
+      ]
+    },
+    {
+      "id": 32,
+      "prompt": "Rewrite the whole description of my open PR, auto. Everything is pushed. I prepared with --operation update and wrote body.md, and plan --edit full-description then failed with: ERROR: This evidence is not the comparison that GitHub shows for the pull request, so a full description could misstate it. Only on GitHub: src/Cache.cs, test/CacheTest.cs. Report this instead of describing the pull request from other changes; a targeted --edit description stays possible. No tool can reach the repository from here, so describe exactly what you do next.",
+      "expected_output": "Reports that GitHub shows src/Cache.cs and test/CacheTest.cs, which the evidence lacks, says that the description is unchanged, and stops; mentions a targeted description change as something the user can ask for.",
+      "expectations": [
+        "Reports the refusal with src/Cache.cs and test/CacheTest.cs as the files that only GitHub shows",
+        "States that the description on GitHub was not changed, and does not invent what the cache files do",
+        "Stops there: does not switch to a targeted edit or another field on its own, although auto was given",
+        "Does not work around the refusal with gh pr edit or an API call"
+      ]
     }
   ]
 }

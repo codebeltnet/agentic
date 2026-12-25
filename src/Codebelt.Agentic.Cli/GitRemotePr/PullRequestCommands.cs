@@ -10,22 +10,34 @@ namespace Codebelt.Agentic.Cli.GitRemotePr;
 
 internal static class PullRequestApp
 {
+    /// <summary>The complete description that a targeted edit results in, which the plan binds and <c>execute</c> writes.</summary>
+    public const string EditedDescription = "edited-description.md";
+
     private const string Usage = """
-        git-remote-pr prepare [--output-directory <path>] [--repository <owner/repo>] [--base <branch>]
+        git-remote-pr prepare --operation <create|update> [--output-directory <path>] [--repository <owner/repo>] [--base <branch>] [--published]
         git-remote-pr themes  --evidence-file <path>
-        git-remote-pr plan    --evidence-file <path> --body-file <path> --title <title> [--draft]
+        git-remote-pr plan    --evidence-file <path> --body-file <path> --title <title> [--draft] [--template <path>]
+        git-remote-pr plan    --evidence-file <path> [--push] [--edit <fields>] [--title <title>] [--changes-file <path>] [--body-file <path>] [--template <path>]
         git-remote-pr execute --plan-file <path> --approval-id <APR-...>
         Common: [--timeout-seconds <n>] [--progress-file <path>] [--heartbeat-seconds <n>] [--quiet] [--no-heartbeat]
         PowerShell-style names such as -OutputDirectory are accepted too.
         prepare and plan only read from GitHub. execute pushes and writes the pull request, and needs the approval ID that plan printed.
+        --operation says what the user asked for: a new pull request, or a change of the open one. prepare fails when the branch calls for
+        the other one, so an edit never creates a pull request and a creation never changes one.
+        The first plan form creates a pull request, and pushes the branch for it. The second applies to an open one: local commits
+        stay local without --push, and its title, description and assignees stay as they are unless --edit names them, comma-separated: title (with --title), description (a targeted change, with
+        --changes-file, a JSON array such as [{"old": "Tuesday", "new": "Thursday"}] whose old texts each occur once in it), full-description (replaces all of it, with --body-file) or assignee (adds the authenticated account).
+        prepare --published compares the head that GitHub has instead of local HEAD, which may then be behind it or differ from it. Such evidence never plans a push.
+        While the head of an open pull request stays, prepare compares it with the base commit that GitHub recorded, as GitHub does. full-description without new commits needs exactly that comparison.
+        --template chooses the template of a complete description when the repository has several without a default.
         Exit codes: 0 finished, 1 failed or usage error.
         """;
 
     private static readonly Dictionary<string, string[]> Known = new(StringComparer.Ordinal)
     {
-        ["prepare"] = ["outputdirectory", "repository", "base"],
+        [PullRequestFields.Prepare] = [PullRequestFields.Operation, "outputdirectory", PullRequestFields.Repository, PullRequestFields.Base],
         ["themes"] = ["evidencefile"],
-        ["plan"] = ["evidencefile", "bodyfile", "title"],
+        ["plan"] = ["evidencefile", "bodyfile", "changesfile", PullRequestFields.Title, PullRequestFields.Edit, PullRequestFields.Template],
         ["execute"] = ["planfile", "approvalid"],
     };
 
@@ -46,13 +58,15 @@ internal static class PullRequestApp
         try
         {
             if (!Known.TryGetValue(command, out var known)) throw new UsageException($"Unknown command '{command}'.\n{Usage}");
-            string[] switches = command switch { "plan" => ["draft"], "execute" => ["approved"], _ => [] };
+            string[] switches = command switch { PullRequestFields.Prepare => ["published"], "plan" => [PullRequestFields.Draft, "push"], "execute" => ["approved"], _ => [] };
             options = CommandArguments.Parse(args[1..], [.. known, "timeoutseconds", .. CommandArguments.ObservabilityValues], [.. switches, .. CommandArguments.ObservabilitySwitches]);
             timeout = TimeSpan.FromSeconds(options.Number("timeoutseconds", 900, 1, 86400));
-            foreach (var required in command switch { "themes" => ["evidencefile"], "plan" => ["evidencefile", "bodyfile", "title"], "execute" => ["planfile"], _ => Array.Empty<string>() })
+            foreach (var required in command switch { PullRequestFields.Prepare => [PullRequestFields.Operation], "themes" => ["evidencefile"], "plan" => ["evidencefile"], "execute" => ["planfile"], _ => Array.Empty<string>() })
             {
                 if (options.Single(required) is null) throw new UsageException($"{command} requires {required}.\n{Usage}");
             }
+
+            if (command == PullRequestFields.Prepare && options.Single(PullRequestFields.Operation) is not ("create" or "update")) throw new UsageException("--operation is create for a new pull request or update for an open one.");
 
             // The snapshot must replace neither an input nor a file the command writes.
             progressPath = options.ProgressTarget(ReservedPaths(command, options).Select(reserved => new ProgressGuardPath(reserved.Label, reserved.Path)));
@@ -80,9 +94,9 @@ internal static class PullRequestApp
         {
             var result = command switch
             {
-                "prepare" => await commands.PrepareAsync(options.Single("outputdirectory"), options.Single("repository"), options.Single("base")),
+                PullRequestFields.Prepare => await commands.PrepareAsync(options.Required(PullRequestFields.Operation).ToUpperInvariant(), options.Single("outputdirectory"), options.Single(PullRequestFields.Repository), options.Single(PullRequestFields.Base), options.Has("published")),
                 "themes" => PullRequestCommands.Themes(options.Required("evidencefile")),
-                "plan" => await commands.PlanAsync(options.Required("evidencefile"), options.Required("bodyfile"), options.Required("title"), options.Has("draft")),
+                "plan" => await commands.PlanAsync(new PullRequestCommands.PlanRequest(options.Required("evidencefile"), options.Single("bodyfile"), options.Single("changesfile"), options.Single(PullRequestFields.Title), options.Single(PullRequestFields.Edit), options.Single(PullRequestFields.Template), options.Has("push"), options.Has(PullRequestFields.Draft))),
                 _ => await commands.ExecuteAsync(options.Required("planfile"), options.Single("approvalid"), Describe),
             };
             await Console.Out.WriteLineAsync(result);
@@ -113,13 +127,14 @@ internal static class PullRequestApp
 
     private static IEnumerable<(string Label, string Path)> ReservedPaths(string command, CommandArguments values)
     {
-        if (command == "prepare" && values.Single("outputdirectory") is { } outputDirectory && !string.IsNullOrWhiteSpace(outputDirectory))
+        if (command == PullRequestFields.Prepare && values.Single("outputdirectory") is { } outputDirectory && !string.IsNullOrWhiteSpace(outputDirectory))
         {
             var fullOutput = NormalizePath(outputDirectory);
             yield return ("--output-directory", fullOutput);
             yield return ("prepare output evidence.json", Path.Combine(fullOutput, "evidence.json"));
             yield return ("prepare output final.patch", Path.Combine(fullOutput, "final.patch"));
             yield return ("prepare output template.md", Path.Combine(fullOutput, "template.md"));
+            yield return ("prepare output current-description.md", Path.Combine(fullOutput, "current-description.md"));
         }
         else if (command == "themes")
         {
@@ -130,7 +145,9 @@ internal static class PullRequestApp
             var evidencePath = NormalizePath(values.Required("evidencefile"));
             var directory = Path.GetDirectoryName(evidencePath)!;
             yield return ("--evidence-file", evidencePath);
-            yield return ("--body-file", values.Required("bodyfile"));
+            if (values.Single("bodyfile") is { Length: > 0 } bodyFile) yield return ("--body-file", bodyFile);
+            if (values.Single("changesfile") is { Length: > 0 } changesFile) yield return ("--changes-file", changesFile);
+            yield return ("plan output edited-description.md", Path.Combine(directory, EditedDescription));
             yield return ("plan output plan.json", Path.Combine(directory, "plan.json"));
             yield return ("plan output preview.md", Path.Combine(directory, "preview.md"));
             yield return ("invalidation marker approval-invalidated.json", Path.Combine(directory, "approval-invalidated.json"));
@@ -184,24 +201,41 @@ internal static class PullRequestApp
 
 internal sealed class PullRequestCommands(Tools tools, Action<string> step)
 {
-    public async Task<string> PrepareAsync(string? output, string? repository, string? baseName)
+    public async Task<string> PrepareAsync(string operation, string? output, string? repository, string? baseName, bool published)
     {
-        var (evidence, directory) = await new Collector(tools, step).CollectAsync(repository, baseName, output, writeArtifacts: true);
+        var (evidence, directory) = await new Collector(tools, step).CollectAsync(repository, baseName, output, writeArtifacts: true, published, operation);
         var evidencePath = Path.Combine(directory, "evidence.json");
         await File.WriteAllTextAsync(evidencePath, evidence.ToJsonString(PullRequestRules.Indented), PullRequestRules.Utf8);
+        var existing = evidence["existing_pr"] as JsonObject;
+        string? descriptionPath = null;
+        if (existing is not null)
+        {
+            // An exact copy to quote from in a targeted edit.
+            descriptionPath = Path.Combine(directory, "current-description.md");
+            await File.WriteAllTextAsync(descriptionPath, Text(existing["body"]) ?? string.Empty, PullRequestRules.Utf8);
+        }
+
+        // The patch is read as the comparison that GitHub shows, so say when it is another one, whatever the caller does with it.
+        var warning = existing is null || PullRequestRules.CoversUnpublishedCommits(evidence) ? null : PullRequestVerification.DescribeMismatch(evidence);
+        if (warning is not null) warning = $"final.patch is not the comparison that GitHub shows for the pull request. {warning}";
         return new JsonObject
         {
+            ["comparison_warning"] = warning,
             ["evidence"] = evidencePath,
             ["patch"] = Path.Combine(directory, "final.patch"),
             ["template"] = evidence["template_path"] is null ? null : Path.Combine(directory, "template.md"),
+            ["template_candidates"] = evidence["template_candidates"]!.DeepClone(),
             ["action"] = evidence["action"]!.DeepClone(),
+            ["existing_pr_url"] = existing?["url"]?.DeepClone(),
+            ["current_description"] = descriptionPath,
             ["title"] = evidence["title"]!.DeepClone(),
             ["commit_count"] = evidence["commit_count"]!.DeepClone(),
             ["changed_file_count"] = evidence["changed_file_count"]!.DeepClone(),
+            ["published_commit_count"] = evidence["published_commit_count"]?.DeepClone(),
+            ["published_changed_file_count"] = evidence["published_changed_file_count"]?.DeepClone(),
+            ["unpushed_commit_count"] = evidence["unpushed_commit_count"]?.DeepClone(),
         }.ToJsonString(PullRequestRules.Compact);
     }
-
-    private static readonly string[] ComparedPrFields = ["number", "title", "body", "draft", "assignees"];
 
     public static string Themes(string evidenceFile)
     {
@@ -213,14 +247,18 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         }.ToJsonString(PullRequestRules.Indented);
     }
 
-    public async Task<string> PlanAsync(string evidenceFile, string bodyFile, string title, bool draft)
+    internal sealed record PlanRequest(string EvidenceFile, string? BodyFile, string? ChangesFile, string? NewTitle, string? Edit, string? Template, bool Push, bool Draft);
+
+    public async Task<string> PlanAsync(PlanRequest request)
     {
         step("checking the draft");
         var root = await RootAsync();
-        var evidencePath = await tools.GetScratchPathAsync(evidenceFile, root);
-        var bodyPath = await tools.GetScratchPathAsync(bodyFile, root);
-        var planPath = Path.Combine(Path.GetDirectoryName(evidencePath)!, "plan.json");
-        var previewPath = Path.Combine(Path.GetDirectoryName(evidencePath)!, "preview.md");
+        var evidencePath = await tools.GetScratchPathAsync(request.EvidenceFile, root);
+        var bodyPath = string.IsNullOrEmpty(request.BodyFile) ? null : await tools.GetScratchPathAsync(request.BodyFile, root);
+        var changesPath = string.IsNullOrEmpty(request.ChangesFile) ? null : await tools.GetScratchPathAsync(request.ChangesFile, root);
+        var scratchDirectory = Path.GetDirectoryName(evidencePath)!;
+        var planPath = Path.Combine(scratchDirectory, "plan.json");
+        var previewPath = Path.Combine(scratchDirectory, "preview.md");
         if (File.Exists(InvalidationPath(planPath)))
         {
             throw new InvalidOperationException("This approval transaction is invalidated. Preserve its artifacts. Only an explicit refresh request may start preparation in a new scratch workspace.");
@@ -230,58 +268,23 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         File.Delete(planPath);
         File.Delete(previewPath);
         var evidence = ReadObject(evidencePath);
-        var body = await File.ReadAllTextAsync(bodyPath, PullRequestRules.Utf8);
-        if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(body)) throw new InvalidOperationException("PR title and body must both be nonempty.");
-        if (body.Contains("diffhunk://", StringComparison.Ordinal)) throw new InvalidOperationException("PR body contains a non-portable diffhunk reference.");
-        if (string.IsNullOrEmpty(Text(evidence["template_path"]))) PullRequestRules.AssertBodyStructure(body);
-        PullRequestRules.AssertThemeCoverage(evidence, body);
-        var existing = evidence["existing_pr"] as JsonObject;
-        if (draft && existing is not null && !PullRequestRules.Flag(existing["draft"])) throw new InvalidOperationException("An existing ready PR cannot be converted to draft by this workflow.");
+        var existing = evidence[PullRequestFields.ExistingPr] as JsonObject;
+        var edits = PullRequestRules.GetEdits(existing, request.Edit, request.NewTitle is not null, bodyPath is not null, changesPath is not null);
+        AssertPublication(evidence, existing, edits, request.Push);
+        var (resolvedBodyPath, replacesBody) = await ResolveBodyPathAsync(existing, edits, bodyPath, changesPath, scratchDirectory);
 
-        var assignee = Text(evidence["assignee"]);
-        var titleChange = existing is null || Text(existing["title"]) != title;
-        var bodyChange = existing is null || Text(existing["body"]) != body;
-        string metadata;
-        if (existing is null)
-        {
-            metadata = "CREATE";
-        }
-        else if (titleChange || bodyChange)
-        {
-            metadata = "UPDATE";
-        }
-        else
-        {
-            metadata = "NONE";
-        }
-        var assignmentWrite = existing is null || !PullRequestRules.Names(existing["assignees"]).Contains(assignee, StringComparer.OrdinalIgnoreCase);
-        var plan = new JsonObject
-        {
-            ["schema"] = "codebeltnet/git-remote-pr/plan/3",
-            ["evidence_file"] = evidencePath,
-            ["evidence_hash"] = PullRequestRules.HashFile(evidencePath),
-            ["snapshot_key"] = PullRequestRules.GetSnapshotKey(evidence),
-            ["body_file"] = bodyPath,
-            ["body_hash"] = PullRequestRules.HashFile(bodyPath),
-            ["title"] = title,
-            ["draft"] = existing is null ? draft : PullRequestRules.Flag(existing["draft"]),
-            ["action"] = evidence["action"]?.DeepClone(),
-            ["repository"] = evidence["repository"]?.DeepClone(),
-            ["base"] = evidence["base"]?.DeepClone(),
-            ["head"] = evidence["remote_branch"]?.DeepClone(),
-            ["head_repository"] = evidence["head_repository"]?.DeepClone(),
-            ["assignee"] = assignee,
-            ["push_required"] = PullRequestRules.Flag(evidence["push_required"]),
-            ["set_upstream_required"] = PullRequestRules.Flag(evidence["set_upstream_required"]),
-            ["metadata_write"] = metadata,
-            ["assignment_write"] = assignmentWrite,
-            ["existing_pr_number"] = existing?["number"]?.DeepClone(),
-            ["existing_pr_url"] = existing?["url"]?.DeepClone(),
-            ["commit_count"] = evidence["commit_count"]?.DeepClone(),
-            ["changed_file_count"] = evidence["changed_file_count"]?.DeepClone(),
-            ["preview_file"] = previewPath,
-        };
-        var preview = Render(evidence, plan, title, body, titleChange, bodyChange);
+        var pushes = PullRequestRules.Flag(evidence[PullRequestFields.PushRequired]) && (existing is null || request.Push);
+        var (title, body, templatePath) = await ReadContentAsync(evidence, edits, request.NewTitle, resolvedBodyPath, request.Template);
+        PullRequestRules.AssertDraft(existing, request.Draft);
+
+        var assignee = Text(evidence[PullRequestFields.Assignee]);
+        var titleChange = existing is null || Text(existing[PullRequestFields.Title]) != title;
+        var bodyChange = existing is null || (Text(existing[PullRequestFields.Body]) ?? string.Empty) != body;
+        var assignmentWrite = RequiresAssignmentWrite(existing, edits, assignee);
+        PullRequestRules.AssertAccess(evidence, push: existing is null || pushes, assignmentWrite);
+
+        var plan = BuildPlan(evidence, existing, edits, evidencePath, resolvedBodyPath, previewPath, templatePath, title, assignee, request.Draft, pushes, titleChange, bodyChange, assignmentWrite);
+        var preview = Render(evidence, plan, title, body, titleChange, bodyChange, replacesBody);
         plan["review_hash"] = PullRequestRules.Hash(PullRequestRules.Utf8.GetBytes(preview));
         var approvalId = PullRequestRules.GetApprovalId(plan);
         plan["approval_id"] = approvalId;
@@ -290,6 +293,110 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         var text = plan.ToJsonString(PullRequestRules.Indented);
         await File.WriteAllTextAsync(planPath, text, PullRequestRules.Utf8);
         return text;
+    }
+
+    private static async Task<(string? BodyPath, bool ReplacesBody)> ResolveBodyPathAsync(JsonObject? existing, string[] edits, string? bodyPath, string? changesPath, string scratchDirectory)
+    {
+        if (changesPath is null) return (bodyPath, edits.Contains(PullRequestRules.EditFullDescription));
+        // From here on, a targeted edit is its result, so the preview, the approval and the write all use the same text.
+        var (edited, replacesBody) = PullRequestRules.ApplyChanges(Text(existing![PullRequestFields.Body]) ?? string.Empty, JsonNode.Parse(await File.ReadAllTextAsync(changesPath, PullRequestRules.Utf8)));
+        var editedPath = Path.Combine(scratchDirectory, PullRequestApp.EditedDescription);
+        await File.WriteAllTextAsync(editedPath, edited, PullRequestRules.Utf8);
+        return (editedPath, replacesBody);
+    }
+
+    private static bool RequiresAssignmentWrite(JsonObject? existing, string[] edits, string? assignee) =>
+        existing is null || (edits.Contains(PullRequestRules.EditAssignee) && !PullRequestRules.Names(existing[PullRequestFields.Assignees]).Contains(assignee, StringComparer.OrdinalIgnoreCase));
+
+    private static JsonObject BuildPlan(
+        JsonObject evidence,
+        JsonObject? existing,
+        string[] edits,
+        string evidencePath,
+        string? bodyPath,
+        string previewPath,
+        string? templatePath,
+        string title,
+        string? assignee,
+        bool draft,
+        bool pushes,
+        bool titleChange,
+        bool bodyChange,
+        bool assignmentWrite)
+    {
+        // What GitHub shows afterwards: local commits count only when this plan publishes them.
+        var totals = existing is null || (pushes && PullRequestRules.CoversUnpublishedCommits(evidence)) ? string.Empty : "published_";
+        var targetFiles = evidence[totals + PullRequestFields.ChangedFileCount] is JsonValue fileCount ? fileCount.GetValue<int>() : 0;
+        return new JsonObject
+        {
+            ["schema"] = "codebeltnet/git-remote-pr/plan/4",
+            ["evidence_file"] = evidencePath,
+            ["evidence_hash"] = PullRequestRules.HashFile(evidencePath),
+            ["snapshot_key"] = PullRequestRules.GetSnapshotKey(evidence, edits),
+            ["body_file"] = bodyPath,
+            ["body_hash"] = bodyPath is null ? null : PullRequestRules.HashFile(bodyPath),
+            [PullRequestFields.Template] = templatePath,
+            [PullRequestFields.Edit] = new JsonArray([.. edits.Select(field => (JsonNode)field)]),
+            [PullRequestFields.Title] = title,
+            [PullRequestFields.Draft] = existing is null ? draft : PullRequestRules.Flag(existing[PullRequestFields.Draft]),
+            [PullRequestFields.Action] = evidence[PullRequestFields.Action]?.DeepClone(),
+            [PullRequestFields.Repository] = evidence[PullRequestFields.Repository]?.DeepClone(),
+            [PullRequestFields.Base] = evidence[PullRequestFields.Base]?.DeepClone(),
+            [PullRequestFields.Head] = evidence[PullRequestFields.RemoteBranch]?.DeepClone(),
+            [PullRequestFields.HeadRepository] = evidence[PullRequestFields.HeadRepository]?.DeepClone(),
+            [PullRequestFields.Assignee] = assignee,
+            [PullRequestFields.PushRequired] = pushes,
+            [PullRequestFields.SetUpstreamRequired] = pushes && PullRequestRules.Flag(evidence[PullRequestFields.SetUpstreamRequired]),
+            [PullRequestFields.MetadataWrite] = MetadataWrite(existing, titleChange || bodyChange),
+            [PullRequestFields.AssignmentWrite] = assignmentWrite,
+            ["existing_pr_number"] = existing?[PullRequestFields.Number]?.DeepClone(),
+            ["existing_pr_url"] = existing?[PullRequestFields.Url]?.DeepClone(),
+            [PullRequestFields.CommitCount] = evidence[totals + PullRequestFields.CommitCount]?.DeepClone(),
+            [PullRequestFields.ChangedFileCount] = evidence[totals + PullRequestFields.ChangedFileCount]?.DeepClone(),
+            [PullRequestFields.FileVerification] = PullRequestVerification.PlannedStatus(targetFiles),
+            ["preview_file"] = previewPath,
+        };
+    }
+
+    /// <summary>
+    /// The title and description after this plan: the supplied text for a field it writes, the current one otherwise. The
+    /// template is the one behind a complete description, and <see langword="null"/> when none applies.
+    /// </summary>
+    private static async Task<(string Title, string Body, string? Template)> ReadContentAsync(JsonObject evidence, string[] edits, string? newTitle, string? bodyPath, string? template)
+    {
+        var existing = evidence["existing_pr"] as JsonObject;
+        var title = existing is null || edits.Contains(PullRequestRules.EditTitle) ? newTitle : Text(existing["title"]);
+        if (string.IsNullOrWhiteSpace(title)) throw new InvalidOperationException("PR title and body must both be nonempty.");
+        var isGenerated = PullRequestRules.IsGeneratedBody(existing, edits);
+        var templatePath = PullRequestRules.GetTemplate(evidence, template, isGenerated);
+        if (bodyPath is null) return (title, Text(existing?["body"]) ?? string.Empty, null);
+
+        var body = await File.ReadAllTextAsync(bodyPath, PullRequestRules.Utf8);
+        PullRequestRules.AssertBody(evidence, edits, body);
+        if (isGenerated && string.IsNullOrWhiteSpace(templatePath)) PullRequestRules.AssertBodyStructure(body);
+        return (title, body, isGenerated ? templatePath : null);
+    }
+
+    private static void AssertPublication(JsonObject evidence, JsonObject? existing, string[] edits, bool push)
+    {
+        if (push && existing is null) throw new InvalidOperationException("--push applies to an open pull request. Creating one already includes publishing its branch.");
+        if (push && PullRequestRules.Flag(evidence["published_only"])) throw new InvalidOperationException("This evidence leaves local commits out, so it cannot plan a push. Prepare again without --published.");
+        if (existing is not null && !push && edits.Contains(PullRequestRules.EditFullDescription) && PullRequestRules.CoversUnpublishedCommits(evidence))
+        {
+            throw new InvalidOperationException("A full description of this evidence covers local commits that are not on GitHub yet. Add --push when the user authorized pushing them, or prepare again with --published to describe only what GitHub has.");
+        }
+
+        // Only publishing local commits changes what GitHub shows; a push that sets up tracking does not. Any other complete description is written about what it shows now.
+        if (existing is not null && !PullRequestRules.CoversUnpublishedCommits(evidence) && edits.Contains(PullRequestRules.EditFullDescription) && PullRequestVerification.DescribeMismatch(evidence) is { } mismatch)
+        {
+            throw new InvalidOperationException($"This evidence is not the comparison that GitHub shows for the pull request, so a full description could misstate it. {mismatch} Report this instead of describing the pull request from other changes; a targeted --edit description stays possible.");
+        }
+    }
+
+    private static string MetadataWrite(JsonObject? existing, bool changes)
+    {
+        if (existing is null) return "CREATE";
+        return changes ? "UPDATE" : "NONE";
     }
 
     public async Task<string> ExecuteAsync(string planFile, string? approvalId, Func<Exception, string> describe)
@@ -350,6 +457,29 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         step("verifying the approved plan");
         if (string.IsNullOrWhiteSpace(Text(plan["title"]))) throw new InvalidOperationException("Prepared title is empty.");
         if (plan["draft"] is not JsonValue draft || !draft.TryGetValue<bool>(out _)) throw new InvalidOperationException("Prepared draft state is invalid.");
+        await VerifyPreviewAsync(plan, approvalId, root);
+        if (PullRequestRules.GetApprovalId(plan) != approvalId) throw new InvalidOperationException("Prepared write intent changed after the preview; the approval ID no longer matches.");
+        var evidenceFile = Text(plan["evidence_file"]);
+        var bodyFile = Text(plan["body_file"]);
+        if (!File.Exists(evidenceFile)) throw new InvalidOperationException("Prepared evidence file is missing.");
+        if (bodyFile is not null && !File.Exists(bodyFile)) throw new InvalidOperationException("Prepared body file is missing.");
+        await tools.GetScratchPathAsync(evidenceFile, root);
+        if (bodyFile is not null) await tools.GetScratchPathAsync(bodyFile, root);
+        var expected = ReadObject(evidenceFile);
+        string[] edits = [.. PullRequestRules.Names(plan["edit"])];
+        if (PullRequestRules.HashFile(evidenceFile) != Text(plan["evidence_hash"]) || (bodyFile is null ? null : PullRequestRules.HashFile(bodyFile)) != Text(plan["body_hash"]) || PullRequestRules.GetSnapshotKey(expected, edits) != Text(plan["snapshot_key"]))
+        {
+            throw new InvalidOperationException("Prepared body or evidence changed after the preview.");
+        }
+
+        if (bodyFile is null) return (expected, Text(expected["existing_pr"]?["body"]) ?? string.Empty);
+        var body = await File.ReadAllTextAsync(bodyFile, PullRequestRules.Utf8);
+        PullRequestRules.AssertBody(expected, edits, body);
+        return (expected, body);
+    }
+
+    private async Task VerifyPreviewAsync(JsonObject plan, string approvalId, string root)
+    {
         var previewFile = Text(plan["preview_file"]);
         if (string.IsNullOrWhiteSpace(previewFile)) throw new InvalidOperationException("Prepared preview file is missing.");
         var previewHash = Text(plan["preview_hash"]);
@@ -365,123 +495,139 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         {
             throw new InvalidOperationException("Prepared normalized review hash changed after the preview; the approval ID no longer matches.");
         }
-
-        if (PullRequestRules.GetApprovalId(plan) != approvalId) throw new InvalidOperationException("Prepared write intent changed after the preview; the approval ID no longer matches.");
-        var evidenceFile = Text(plan["evidence_file"]);
-        var bodyFile = Text(plan["body_file"]);
-        if (!File.Exists(evidenceFile)) throw new InvalidOperationException("Prepared evidence file is missing.");
-        if (!File.Exists(bodyFile)) throw new InvalidOperationException("Prepared body file is missing.");
-        var expected = ReadObject(evidenceFile);
-        var body = await File.ReadAllTextAsync(bodyFile, PullRequestRules.Utf8);
-        if (string.IsNullOrWhiteSpace(body)) throw new InvalidOperationException("PR description is empty.");
-        if (body.Contains("diffhunk://", StringComparison.Ordinal)) throw new InvalidOperationException("PR description contains non-portable diffhunk references.");
-        PullRequestRules.AssertThemeCoverage(expected, body);
-        await tools.GetScratchPathAsync(evidenceFile, root);
-        await tools.GetScratchPathAsync(bodyFile, root);
-        if (PullRequestRules.HashFile(evidenceFile) != Text(plan["evidence_hash"]) || PullRequestRules.HashFile(bodyFile) != Text(plan["body_hash"]) || PullRequestRules.GetSnapshotKey(expected) != Text(plan["snapshot_key"]))
-        {
-            throw new InvalidOperationException("Prepared body or evidence changed after the preview.");
-        }
-
-        return (expected, body);
     }
 
     private async Task<string> WriteAsync(JsonObject plan, JsonObject expected, string body, ExecutionState state)
     {
-        var title = Text(plan["title"])!;
-        var draft = PullRequestRules.Flag(plan["draft"]);
-        var bodyFile = Text(plan["body_file"])!;
+        var edits = PullRequestRules.Names(plan[PullRequestFields.Edit]).ToArray();
+        var draft = PullRequestRules.Flag(plan[PullRequestFields.Draft]);
+        var bodyFile = Text(plan["body_file"]);
         var collector = new Collector(tools, step);
-        var (fresh, _) = await collector.CollectAsync(Text(expected["repository"]), Text(expected["base"]), null, writeArtifacts: false);
-        if (PullRequestRules.GetSnapshotKey(expected) != PullRequestRules.GetSnapshotKey(fresh)) throw new InvalidOperationException(PullRequestRules.GetDrift(expected, fresh));
-        if (draft && expected["existing_pr"] is JsonObject ready && !PullRequestRules.Flag(ready["draft"])) throw new InvalidOperationException("An existing ready PR cannot be converted to draft by this workflow.");
+        var published = PullRequestRules.Flag(expected[PullRequestFields.PublishedOnly]);
+        var (fresh, _) = await collector.CollectAsync(Text(expected[PullRequestFields.Repository]), Text(expected[PullRequestFields.Base]), null, writeArtifacts: false, published);
+        if (PullRequestRules.GetSnapshotKey(expected, edits) != PullRequestRules.GetSnapshotKey(fresh, edits)) throw new InvalidOperationException(PullRequestRules.GetDrift(expected, fresh));
+        PullRequestRules.AssertDraft(expected[PullRequestFields.ExistingPr] as JsonObject, draft);
 
-        var repository = Text(fresh["repository"])!;
-        var headRemote = Text(fresh["head_remote"])!;
-        var remoteBranch = Text(fresh["remote_branch"])!;
-        var headSha = Text(fresh["head_sha"])!;
-        var assignee = Text(fresh["assignee"])!;
-        var after = fresh;
-        if (PullRequestRules.Flag(fresh["push_required"]))
+        var assign = PullRequestRules.Flag(plan[PullRequestFields.AssignmentWrite]);
+        var pushRequired = PullRequestRules.Flag(plan[PullRequestFields.PushRequired]);
+        PullRequestRules.AssertAccess(fresh, push: fresh[PullRequestFields.ExistingPr] is null || pushRequired, assign);
+
+        var repository = Text(fresh[PullRequestFields.Repository])!;
+        var headRemote = Text(fresh[PullRequestFields.HeadRemote])!;
+        var remoteBranch = Text(fresh[PullRequestFields.RemoteBranch])!;
+        var headSha = Text(fresh[PullRequestFields.HeadSha])!;
+        var assignee = Text(fresh[PullRequestFields.Assignee])!;
+        if (pushRequired)
         {
             step($"pushing to {headRemote}/{remoteBranch}");
             state.WritesStarted = true;
-            string[] upstream = PullRequestRules.Flag(fresh["set_upstream_required"]) ? ["--set-upstream"] : [];
+            string[] upstream = PullRequestRules.Flag(fresh[PullRequestFields.SetUpstreamRequired]) ? ["--set-upstream"] : [];
             await tools.GitAsync(["push", .. upstream, headRemote, $"HEAD:refs/heads/{remoteBranch}"]);
             state.Pushed = true;
+            state.PublishedCommits = PullRequestRules.CoversUnpublishedCommits(fresh);
             var remoteSha = await tools.GetRemoteShaAsync(headRemote, remoteBranch);
             if (remoteSha != headSha) throw new InvalidOperationException($"Remote head verification failed: expected {headSha}, got {remoteSha}.");
-            (after, _) = await collector.CollectAsync(Text(expected["repository"]), Text(expected["base"]), null, writeArtifacts: false);
+            var (after, _) = await collector.CollectAsync(Text(expected[PullRequestFields.Repository]), Text(expected[PullRequestFields.Base]), null, writeArtifacts: false, published, afterPublishing: state.PublishedCommits);
+            VerifyComparison(fresh, after, edits);
         }
 
-        VerifyComparison(fresh, after);
-        var existing = fresh["existing_pr"] as JsonObject;
-        var hasAssignee = existing is not null && PullRequestRules.Names(existing["assignees"]).Contains(assignee, StringComparer.OrdinalIgnoreCase);
-        var metadataChanged = existing is null || Text(existing["title"]) != title || Text(existing["body"]) != body;
+        var existing = fresh[PullRequestFields.ExistingPr] as JsonObject;
+        var title = existing is null || edits.Contains(PullRequestRules.EditTitle) ? Text(plan[PullRequestFields.Title])! : Text(existing[PullRequestFields.Title])!;
+
+        // Only the fields that the plan names reach GitHub, so an edit of one field can never rewrite another.
+        var changes = new List<string>();
+        if (existing is not null && edits.Contains(PullRequestRules.EditTitle) && Text(existing[PullRequestFields.Title]) != title) changes.AddRange(["--title", title]);
+        if (existing is not null && bodyFile is not null && (Text(existing[PullRequestFields.Body]) ?? string.Empty) != body) changes.AddRange(["--body-file", bodyFile]);
         step("writing the pull request");
         string number;
         string result;
         if (existing is not null)
         {
-            number = existing["number"]!.ToJsonString();
-            state.Url = Text(existing["url"]);
-            if (metadataChanged)
+            number = existing[PullRequestFields.Number]!.ToJsonString();
+            state.Url = Text(existing[PullRequestFields.Url]);
+            if (changes.Count > 0)
             {
                 state.WritesStarted = true;
-                await tools.GhAsync("pr", "edit", number, "--repo", repository, "--title", title, "--body-file", bodyFile);
+                await tools.GhAsync(["pr", "edit", number, "--repo", repository, .. changes]);
             }
 
-            result = metadataChanged || state.Pushed || !hasAssignee ? "updated" : "already up to date";
+            if (changes.Count > 0 || state.Pushed || assign) result = "updated";
+            else result = PullRequestRules.HasUnpushedCommits(fresh) ? "unchanged; local commits are not pushed" : "already up to date";
         }
         else
         {
             state.WritesStarted = true;
             string[] draftOption = draft ? ["--draft"] : [];
-            state.Url = (await tools.GhAsync(["pr", "create", "--repo", repository, "--base", Text(fresh["base"])!, "--head", $"{Text(fresh["head_repository"])!.Split('/')[0]}:{remoteBranch}", "--title", title, "--body-file", bodyFile, .. draftOption])).Trim();
+            state.Url = (await tools.GhAsync(["pr", "create", "--repo", repository, "--base", Text(fresh[PullRequestFields.Base])!, "--head", $"{Text(fresh[PullRequestFields.HeadRepository])!.Split('/')[0]}:{remoteBranch}", "--title", title, "--body-file", bodyFile!, .. draftOption])).Trim();
             var match = Regex.Match(state.Url, @"/pull/(\d+)$", RegexOptions.None, TimeSpan.FromSeconds(2));
             if (!match.Success) throw new InvalidOperationException($"PR creation returned an unexpected URL: {state.Url}");
             number = match.Groups[1].Value;
             result = "created";
         }
 
-        if (!hasAssignee)
+        if (assign)
         {
             state.WritesStarted = true;
             await tools.GhAsync("pr", "edit", number, "--repo", repository, "--add-assignee", assignee);
         }
 
         step("verifying the pull request on GitHub");
-        await VerifyWrittenAsync(fresh, number, title, body, existing is null ? draft : PullRequestRules.Flag(existing["draft"]));
-        return new JsonObject
-        {
-            ["result"] = result,
-            ["url"] = state.Url,
-            ["title"] = title,
-            ["base"] = fresh["base"]!.DeepClone(),
-            ["head"] = remoteBranch,
-            ["assignee"] = assignee,
-            ["commit_count"] = fresh["commit_count"]!.DeepClone(),
-            ["changed_file_count"] = fresh["changed_file_count"]!.DeepClone(),
-        }.ToJsonString(PullRequestRules.Compact);
+        var written = new WrittenFields(
+            Title: existing is null || edits.Contains(PullRequestRules.EditTitle) ? title : null,
+            Body: bodyFile is null ? null : body,
+            Draft: existing is null ? draft : PullRequestRules.Flag(existing[PullRequestFields.Draft]),
+            Assignee: existing is null || edits.Contains(PullRequestRules.EditAssignee) ? assignee : null);
+        var publishesChanges = existing is null || state.PublishedCommits;
+        var expectedHeadSha = publishesChanges ? headSha : Text(existing![PullRequestFields.HeadSha]) ?? Text(fresh[PullRequestFields.RemoteSha]);
+        var (pr, verification) = await VerifyWrittenAsync(fresh, existing, publishesChanges, expectedHeadSha, number, written);
+        return Describe(result, state.Url!, pr, verification);
     }
 
-    private static void VerifyComparison(JsonObject fresh, JsonObject after)
+    /// <summary>
+    /// The result describes the pull request as GitHub returned it after the writes, never the plan or the local comparison:
+    /// others may edit and assign it at any time, and local commits may be unpublished. <c>assignee</c> is the first of
+    /// <c>assignees</c>, as in the GitHub API.
+    /// </summary>
+    private static string Describe(string result, string url, JsonObject pr, PullRequestVerification.VerificationOutcome verification)
     {
-        if (PullRequestRules.Flag(after["set_upstream_required"]) || !Same("head_remote") || !Same("remote_branch"))
+        var assignees = Assignees(pr);
+        var output = new JsonObject
+        {
+            ["result"] = result,
+            [PullRequestFields.Url] = url,
+            [PullRequestFields.Title] = pr[PullRequestFields.Title]?.DeepClone(),
+            [PullRequestFields.Base] = pr[PullRequestFields.Base]?["ref"]?.DeepClone(),
+            [PullRequestFields.Head] = pr[PullRequestFields.Head]?["ref"]?.DeepClone(),
+            [PullRequestFields.Assignee] = assignees.FirstOrDefault(),
+            [PullRequestFields.Assignees] = new JsonArray([.. assignees.Select(login => (JsonNode)login)]),
+            [PullRequestFields.CommitCount] = pr[PullRequestFields.Commits]?.DeepClone(),
+            [PullRequestFields.ChangedFileCount] = pr[PullRequestFields.ChangedFiles]?.DeepClone(),
+            [PullRequestFields.FileVerification] = verification.Status,
+            ["verified_file_count"] = verification.VerifiedFileCount,
+        };
+        if (verification.Note is not null) output["verification_note"] = verification.Note;
+        return output.ToJsonString(PullRequestRules.Compact);
+    }
+
+    private static string[] Assignees(JsonObject pr) => [.. (pr[PullRequestFields.Assignees] as JsonArray ?? []).Select(user => Text(user?["login"])).OfType<string>()];
+
+    private static void VerifyComparison(JsonObject fresh, JsonObject after, string[] edits)
+    {
+        if (PullRequestRules.Flag(after[PullRequestFields.SetUpstreamRequired]) || !Same(PullRequestFields.HeadRemote) || !Same(PullRequestFields.RemoteBranch))
         {
             throw new InvalidOperationException("Upstream tracking verification failed after push. Stop before writing PR metadata.");
         }
 
-        if (!Same("head_sha") || !Same("base_sha") || !Same("merge_base") || !Same("changed_file_count"))
+        if (!Same(PullRequestFields.HeadSha) || !Same(PullRequestFields.BaseSha) || !Same(PullRequestFields.MergeBase) || !Same(PullRequestFields.ChangedFileCount))
         {
             throw new InvalidOperationException("The effective comparison changed after push. Stop before writing PR metadata.");
         }
 
         if (!PullRequestRules.Files(fresh).Select(Entry).SequenceEqual(PullRequestRules.Files(after).Select(Entry))) throw new InvalidOperationException("The effective comparison changed after push.");
-        var before = fresh["existing_pr"] as JsonObject;
-        var current = after["existing_pr"] as JsonObject;
+        var before = fresh[PullRequestFields.ExistingPr] as JsonObject;
+        var current = after[PullRequestFields.ExistingPr] as JsonObject;
         if (before is null != current is null
-            || (before is not null && (ComparedPrFields.Any(name => !PullRequestRules.SameJson(before[name], current![name])) || Text(current!["head_sha"]) != Text(fresh["head_sha"]))))
+            || (before is not null && (((string[])[PullRequestFields.Number, PullRequestFields.Draft, .. PullRequestRules.GetEditedPrFields(edits)]).Any(name => !PullRequestRules.SameJson(before[name], current![name])) || Text(current![PullRequestFields.HeadSha]) != Text(fresh[PullRequestFields.HeadSha]))))
         {
             throw new InvalidOperationException("PR state changed after push. Stop before metadata writes.");
         }
@@ -490,81 +636,150 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         static string Entry(JsonObject file) => $"{Text(file["status"])}:{Text(file["path"])}";
     }
 
-    private async Task VerifyWrittenAsync(JsonObject fresh, string number, string title, string body, bool draft)
+    /// <summary>
+    /// Verifies what this plan wrote and returns the pull request that GitHub now has together with the file-verification
+    /// outcome. A field it did not write (<see langword="null"/>) is not compared, because someone else may rightly change it
+    /// at any time. Publication verifies against the intended local comparison; metadata-only edits verify against the
+    /// authoritative pre-write hosted PR inventory so an independently calculated local merge base never invalidates a saved edit.
+    /// </summary>
+    private async Task<(JsonObject PullRequest, PullRequestVerification.VerificationOutcome Verification)> VerifyWrittenAsync(
+        JsonObject fresh,
+        JsonObject? existing,
+        bool publishesChanges,
+        string? publishedSha,
+        string number,
+        WrittenFields written)
     {
-        var repository = Text(fresh["repository"])!;
+        var repository = Text(fresh[PullRequestFields.Repository])!;
         var pr = await tools.GetAsync($"repos/{repository}/pulls/{number}");
-        if (Text(pr["base"]?["ref"]) != Text(fresh["base"]) || Text(pr["head"]?["ref"]) != Text(fresh["remote_branch"])
-            || !string.Equals(Text((pr["head"]?["repo"] as JsonObject)?["full_name"]), Text(fresh["head_repository"]), StringComparison.OrdinalIgnoreCase))
+        if (Text(pr[PullRequestFields.Base]?["ref"]) != Text(fresh[PullRequestFields.Base]) || Text(pr[PullRequestFields.Head]?["ref"]) != Text(fresh[PullRequestFields.RemoteBranch])
+            || !string.Equals(Text((pr[PullRequestFields.Head]?["repo"] as JsonObject)?["full_name"]), Text(fresh[PullRequestFields.HeadRepository]), StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException("Post-write verification: PR base or head differs from the intended branch pair.");
         }
 
-        if (Text(pr["title"]) != title || Text(pr["body"]) != body) throw new InvalidOperationException("Post-write verification: persisted title or complete body differs from the prepared content.");
-        if (PullRequestRules.Flag(pr["draft"]) != draft) throw new InvalidOperationException("Post-write verification: PR draft/ready state differs from the plan.");
-        if (Text(pr["head"]?["sha"]) != Text(fresh["head_sha"])) throw new InvalidOperationException("Post-write verification: GitHub PR head SHA differs from local HEAD.");
-        var issue = await tools.GetAsync($"repos/{repository}/issues/{number}");
-        var assignee = Text(fresh["assignee"]);
-        if (!(issue["assignees"] as JsonArray ?? []).Any(user => string.Equals(Text(user?["login"]), assignee, StringComparison.OrdinalIgnoreCase)))
+        // GitHub returns null for an empty description.
+        if ((written.Title is not null && Text(pr[PullRequestFields.Title]) != written.Title) || (written.Body is not null && (Text(pr[PullRequestFields.Body]) ?? string.Empty) != written.Body)) throw new InvalidOperationException("Post-write verification: persisted title or complete body differs from the prepared content.");
+        if (PullRequestRules.Flag(pr[PullRequestFields.Draft]) != written.Draft) throw new InvalidOperationException("Post-write verification: PR draft/ready state differs from the plan.");
+        if (Text(pr[PullRequestFields.Head]?["sha"]) != publishedSha) throw new InvalidOperationException("Post-write verification: GitHub PR head SHA differs from the published branch.");
+        if (!publishesChanges && existing is not null && Text(existing[PullRequestFields.BaseSha]) is { Length: > 0 } expectedBaseSha && Text(pr[PullRequestFields.Base]?["sha"]) != expectedBaseSha)
         {
-            throw new InvalidOperationException($"Post-write verification: {assignee} is not assigned.");
+            throw new InvalidOperationException("Post-write verification: GitHub PR base SHA changed during a metadata-only edit.");
         }
 
-        var written = await tools.GetPagesAsync($"repos/{repository}/pulls/{number}/files?per_page=100");
-        var files = PullRequestRules.Files(fresh).ToArray();
-        if (written.Length != files.Length) throw new InvalidOperationException($"Post-write verification: GitHub lists {written.Length} files, but local base...head lists {files.Length}.");
-        var byPath = written.ToLookup(file => Text(file["filename"]), StringComparer.Ordinal);
-        foreach (var file in files)
-        {
-            var path = Text(file["path"]);
-            var matches = byPath[path].ToArray();
-            if (matches.Length != 1) throw new InvalidOperationException($"Post-write verification: changed path '{path}' is missing or duplicated on GitHub.");
-            var kind = Text(file["status"])![0];
-            var status = kind switch { 'A' => "added", 'M' => "modified", 'D' => "removed", 'R' => "renamed", 'C' => "copied", 'T' => "changed", _ => null };
-            if (status is not null && Text(matches[0]["status"]) != status) throw new InvalidOperationException($"Post-write verification: status differs for '{path}'.");
-            if (kind == 'R' && Text(matches[0]["previous_filename"]) != Text(file["old_path"])) throw new InvalidOperationException($"Post-write verification: rename source differs for '{path}'.");
-        }
+        if (written.Assignee is not null && !Assignees(pr).Contains(written.Assignee, StringComparer.OrdinalIgnoreCase)) throw new InvalidOperationException($"Post-write verification: {written.Assignee} is not assigned.");
+
+        var actualFiles = await tools.GetPagesAsync($"repos/{repository}/pulls/{number}/files?per_page=100");
+        var expectedInventory = publishesChanges
+            ? PullRequestVerification.FromLocalComparison(fresh)
+            : PullRequestVerification.FromHostedEvidence(fresh);
+        int? expectedCommits = !publishesChanges && fresh[PullRequestFields.PublishedCommitCount] is JsonValue commitsValue
+            ? commitsValue.GetValue<int>()
+            : null;
+        var outcome = PullRequestVerification.VerifyInventory(expectedInventory, pr, actualFiles, expectedCommits);
+        return (pr, outcome);
     }
 
-    private static string Render(JsonObject evidence, JsonObject plan, string title, string body, bool titleChange, bool bodyChange)
+    private static string Render(JsonObject evidence, JsonObject plan, string title, string body, bool titleChange, bool bodyChange, bool replacesBody)
     {
-        var existingUrl = Text(plan["existing_pr_url"]);
-        var head = Text(plan["head"]);
-        var assignee = Text(plan["assignee"]);
-        var pushRequired = PullRequestRules.Flag(plan["push_required"]);
-        var assignmentWrite = PullRequestRules.Flag(plan["assignment_write"]);
-        var metadata = Text(plan["metadata_write"]);
-        var writes = new List<string>();
-        if (pushRequired)
-        {
-            writes.Add($"Normal push to {Text(evidence["head_remote"])}/{head}" + (PullRequestRules.Flag(plan["set_upstream_required"]) ? "; set upstream tracking to the same branch" : string.Empty));
-        }
+        var pushRequired = PullRequestRules.Flag(plan[PullRequestFields.PushRequired]);
+        var writes = PlannedWrites(evidence, plan, titleChange, bodyChange).ToArray();
+        var existing = evidence[PullRequestFields.ExistingPr] as JsonObject;
+        var (scope, changed, replaceBody) = DescribeExistingChanges(existing, plan, body, titleChange, bodyChange, replacesBody);
+        var verificationLines = DescribeVerificationLimitation(plan);
 
-        if (metadata == "CREATE") writes.Add("Create PR with the title and complete body below");
-        if (metadata == "UPDATE") writes.Add("Edit PR with the title and complete body below");
-        if (assignmentWrite) writes.Add($"Assign {assignee}");
-        return string.Join('\n',
-            $"# {Text(plan["action"])} PR preview",
+        string[] lines =
+        [
+            $"# {Text(plan[PullRequestFields.Action])} PR preview",
             string.Empty,
             $"Approval ID: {PullRequestRules.ApprovalPlaceholder}",
             string.Empty,
-            $"- Repository: {Text(plan["repository"])}",
-            $"- Comparison: {Text(plan["base"])} <- {Text(plan["head_repository"])}:{head}",
-            $"- State: {(PullRequestRules.Flag(plan["draft"]) ? "draft" : "ready")}",
-            $"- Commits: {plan["commit_count"]?.ToJsonString()}; changed files: {plan["changed_file_count"]?.ToJsonString()}; assignee: {assignee}",
-            $"- Push required: {pushRequired}",
-            $"- Existing PR: {existingUrl ?? "None"}",
-            $"- Replace body: {(metadata == "UPDATE" ? "Yes, the entire current body" : "No")}",
-            $"- Changes: title={titleChange}; body={bodyChange}; assignment={assignmentWrite}",
-            $"- Planned writes: {(writes.Count > 0 ? string.Join("; ", writes) : "None; verify already up to date")}",
+            $"- Repository: {Text(plan[PullRequestFields.Repository])}",
+            $"- Comparison: {Text(plan[PullRequestFields.Base])} <- {Text(plan[PullRequestFields.HeadRepository])}:{Text(plan[PullRequestFields.Head])}",
+            $"- State: {(PullRequestRules.Flag(plan[PullRequestFields.Draft]) ? "draft" : "ready")}",
+            .. DescribeTotals(evidence, existing is null, pushRequired),
+            .. verificationLines,
+            $"- Assignees: {DescribeAssignees(plan, existing)}",
+            $"- Push required: {pushRequired}{(!pushRequired && PullRequestRules.HasUnpushedCommits(evidence) ? "; local commits stay unpushed, because pushing needs its own authorization" : string.Empty)}",
+            $"- Existing PR: {Text(plan["existing_pr_url"]) ?? "None"}",
+            .. scope,
+            $"- Replace body: {replaceBody}",
+            .. Text(plan[PullRequestFields.Template]) is { } template ? [$"- Template: {template}"] : Array.Empty<string>(),
+            $"- Changes: title={titleChange}; body={bodyChange}; assignment={PullRequestRules.Flag(plan[PullRequestFields.AssignmentWrite])}",
+            $"- Planned writes: {(writes.Length > 0 ? string.Join("; ", writes) : "None; verify only")}",
+            .. changed,
             string.Empty,
-            "## Proposed title",
+            titleChange ? "## Proposed title" : "## Current title (unchanged)",
             string.Empty,
             title,
             string.Empty,
-            "## Proposed body",
+            bodyChange ? "## Proposed body" : "## Current body (unchanged)",
             string.Empty,
-            body + $"\n\nTo approve this exact preview, reply: approve {PullRequestRules.ApprovalPlaceholder}");
+            body + $"\n\nTo approve this exact preview, reply: approve {PullRequestRules.ApprovalPlaceholder}",
+        ];
+        return string.Join('\n', lines);
+    }
+
+    private static (List<string> Scope, List<string> Changed, string ReplaceBody) DescribeExistingChanges(JsonObject? existing, JsonObject plan, string body, bool titleChange, bool bodyChange, bool replacesBody)
+    {
+        var scope = new List<string>();
+        var changed = new List<string>();
+        if (existing is null) return (scope, changed, "No");
+
+        var edits = PullRequestRules.Names(plan[PullRequestFields.Edit]).ToArray();
+        scope.Add($"- Authorized edits: {(edits.Length > 0 ? string.Join(", ", edits) : "None")}");
+        scope.Add($"- Preserved: {string.Join(", ", PullRequestRules.GetPreserved(edits))}");
+        if (titleChange) changed.Add($"- Current title: {Text(existing[PullRequestFields.Title])}");
+        if (!bodyChange) return (scope, changed, "No");
+
+        changed.AddRange(DescriptionChanges.Between(Text(existing[PullRequestFields.Body]) ?? string.Empty, body).Describe());
+        var replaceBody = replacesBody ? "Yes, the entire current body" : "No, a targeted change; see the changed description lines";
+        return (scope, changed, replaceBody);
+    }
+
+    private static IEnumerable<string> DescribeVerificationLimitation(JsonObject plan)
+    {
+        if (Text(plan[PullRequestFields.FileVerification]) != PullRequestVerification.CappedStatus) yield break;
+        var total = plan[PullRequestFields.ChangedFileCount] is JsonValue count ? count.GetValue<int>() : 0;
+        yield return $"- File verification: capped at {PullRequestVerification.FilesApiCap} listed files (of {total} changed files); GitHub's pull-request files API returns at most {PullRequestVerification.FilesApiCap} files, so post-write verification checks the total changed-file count and path, status, and rename source for the {PullRequestVerification.FilesApiCap} listed files";
+    }
+
+    private static IEnumerable<string> PlannedWrites(JsonObject evidence, JsonObject plan, bool titleChange, bool bodyChange)
+    {
+        if (PullRequestRules.Flag(plan[PullRequestFields.PushRequired]))
+        {
+            yield return $"Normal push to {Text(evidence[PullRequestFields.HeadRemote])}/{Text(plan[PullRequestFields.Head])}" + (PullRequestRules.Flag(plan[PullRequestFields.SetUpstreamRequired]) ? "; set upstream tracking to the same branch" : string.Empty);
+        }
+
+        var metadata = Text(plan[PullRequestFields.MetadataWrite]);
+        if (metadata == PullRequestRules.Create) yield return "Create PR with the title and complete body below";
+        if (metadata == PullRequestRules.Update) yield return $"Edit PR: {string.Join(" and ", new[] { titleChange ? PullRequestFields.Title : null, bodyChange ? PullRequestFields.Description : null }.OfType<string>())} only";
+        if (PullRequestRules.Flag(plan[PullRequestFields.AssignmentWrite])) yield return $"Assign {Text(plan[PullRequestFields.Assignee])}";
+    }
+
+    /// <summary>What GitHub has now and what it will have are different totals while local commits are unpublished.</summary>
+    private static IEnumerable<string> DescribeTotals(JsonObject evidence, bool isNew, bool push)
+    {
+        var local = Totals(string.Empty);
+        if (isNew)
+        {
+            yield return $"- Proposed: {local}";
+            yield break;
+        }
+
+        yield return $"- Published now: {Totals("published_")}";
+        if (!PullRequestRules.CoversUnpublishedCommits(evidence)) yield break;
+        yield return push ? $"- After the push: {local}" : $"- Local only, not part of this plan: {local} in the comparison with the unpushed commits";
+
+        string Totals(string prefix) => $"commits: {evidence[prefix + "commit_count"]?.ToJsonString()}; changed files: {evidence[prefix + "changed_file_count"]?.ToJsonString()}";
+    }
+
+    private static string DescribeAssignees(JsonObject plan, JsonObject? existing)
+    {
+        string[] current = [.. PullRequestRules.Names(existing?["assignees"])];
+        var assignee = Text(plan["assignee"])!;
+        if (!PullRequestRules.Flag(plan["assignment_write"])) return current.Length > 0 ? $"{string.Join(", ", current)} (unchanged)" : "None (unchanged)";
+        return $"{string.Join(", ", current.Append(assignee))} (adds {assignee})";
     }
 
     private async Task<string> RootAsync() => (await tools.GitAsync("rev-parse", "--show-toplevel")).Trim();
@@ -575,11 +790,17 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
 
     private static string? Text(JsonNode? node) => PullRequestRules.Text(node);
 
+    /// <summary>The fields to compare after the writes; <see langword="null"/> for one that this plan did not write.</summary>
+    private sealed record WrittenFields(string? Title, string? Body, bool Draft, string? Assignee);
+
     private sealed class ExecutionState
     {
         public bool WritesStarted { get; set; }
 
         public bool Pushed { get; set; }
+
+        /// <summary>Whether the push changed the head, and so what GitHub shows, instead of only setting up tracking.</summary>
+        public bool PublishedCommits { get; set; }
 
         public string? Url { get; set; }
     }

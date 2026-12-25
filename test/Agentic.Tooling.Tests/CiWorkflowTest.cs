@@ -406,6 +406,36 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         Assert.Contains(temp.Path, failure.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The gate compares what every test job recorded. A failed or cancelled job uploads no report, so its result is checked
+    /// first, and a step without a condition of its own does not run after that check has failed.
+    /// </summary>
+    [Fact]
+    public void QualityGate_ShouldCompareTheReportsOfEveryTestJobAfterTheirResults()
+    {
+        var jobs = GetJobs(LoadWorkflowYaml("verify.yml"));
+        var steps = GetSequence(GetMap(jobs, "quality-gate"), "steps").ToArray();
+        Assert.Contains("needs.validate-windows.result", ScalarValue(GetNode(steps[0], "run")), StringComparison.Ordinal);
+        Assert.All(steps, step => Assert.Null(GetNode(step, "if")));
+
+        var download = GetMap(steps.Single(step => ScalarValue(GetNode(step, "uses")).StartsWith("actions/download-artifact@", StringComparison.Ordinal)), "with");
+        var command = ScalarValue(GetNode(steps[^1], "run"));
+        Assert.Contains(" verify-test-execution ", command, StringComparison.Ordinal);
+        Assert.Equal("${{ runner.temp }}/" + Regex.Match(command, "--results \"\\$RUNNER_TEMP/([\\w-]+)\"").Groups[1].Value, ScalarValue(GetNode(download, "path")));
+
+        // The names under which this workflow and the shared test workflow upload the reports.
+        var expected = SuiteMatrix.Load(WorkflowPath).Where(entry => entry.Suite != "Templates").Select(entry => $"TestExecution-{entry.Name}")
+            .Concat(jobs.Children.Values.Where(job => ScalarValue(GetNode(job, "uses")).StartsWith("codebeltnet/jobs-dotnet-test/", StringComparison.Ordinal)).Select(job =>
+            {
+                var with = GetMap(job, "with");
+                var host = ScalarValue(GetNode(with, "runs-on"));
+                return $"TestResults-{ScalarValue(GetNode(with, "configuration"))}-{(host.StartsWith("windows", StringComparison.Ordinal) ? "Windows" : "Linux")}-{(host.EndsWith("-arm", StringComparison.Ordinal) ? "ARM64-" : string.Empty)}";
+            }));
+        var artifacts = Regex.Matches(command, @"--artifact ([\w-]+)").Select(match => match.Groups[1].Value).ToArray();
+        Assert.Equal(expected.Order(StringComparer.Ordinal), artifacts.Order(StringComparer.Ordinal));
+        Assert.All(artifacts, artifact => Assert.True(FileSystemName.MatchesSimpleExpression(ScalarValue(GetNode(download, "pattern")), artifact)));
+    }
+
     [Fact]
     public void BothFlows_ShouldCallSharedVerification()
     {
@@ -424,6 +454,40 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
             Assert.DoesNotContain("ubuntu-latest", flow, StringComparison.Ordinal);
             Assert.DoesNotContain("actions/checkout@", flow, StringComparison.Ordinal);
         }
+    }
+
+    /// <summary>
+    /// Runs the script of the release smoke test as it stands in the workflow. A native program stands in for the published
+    /// CLI, because only a native program writes to the real stderr, and a retry ends the script instead of waiting.
+    /// </summary>
+    [Theory]
+    [InlineData("1.2.3", "", 0, true)]
+    [InlineData("1.2.3", "[WARN] agentic | a diagnostic", 0, true)]
+    [InlineData("1.2.4", "", 0, false)]
+    [InlineData("1.2.3-preview.1", "", 0, false)]
+    [InlineData("1.2.3", "a failure", 1, false)]
+    [Trait("Category", "Integration")]
+    public async Task ReleaseSmoke_ShouldAcceptOnlyTheExactVersionOnStdoutWithExitCodeZero(string stdout, string stderr, int exitCode, bool isAccepted)
+    {
+        var step = GetSequence(GetMap(GetJobs(LoadWorkflowYaml("release.yml")), "smoke"), "steps").Single(node => ScalarValue(GetNode(node, "run")).Length > 0);
+        Assert.Equal("pwsh", ScalarValue(GetNode(step, "shell")));
+        using var temp = new TempDirectory();
+        var diagnostic = stderr.Length > 0 ? $"--stderr '{stderr}'" : string.Empty;
+        // GitHub Actions puts the same preference before every pwsh script.
+        await File.WriteAllTextAsync(temp.File("smoke.ps1"), $$"""
+            $ErrorActionPreference = 'stop'
+            function dotnet { "$args" | Set-Content '{{temp.File("arguments.txt")}}'; & '{{FakeProcess.Executable}}' --stdout '{{stdout}}' {{diagnostic}} --exit {{exitCode}} }
+            function Start-Sleep { "retry after $args"; exit 3 }
+            {{ScalarValue(GetNode(step, "run"))}}
+            """, TestContext.Current.CancellationToken);
+
+        var result = await SkillScript.RunAsync("pwsh", ["-NoProfile", "-NonInteractive", "-File", temp.File("smoke.ps1")], temp.Path,
+            new Dictionary<string, string> { ["VERSION"] = "1.2.3", ["RUNNER_TEMP"] = temp.Path }, TestContext.Current.CancellationToken);
+
+        Assert.True(result.ExitCode == (isAccepted ? 0 : 3), result.Stdout + result.Stderr);
+        Assert.Equal(!isAccepted, result.Stdout.Contains("retry after -Seconds 30", StringComparison.Ordinal));
+        Assert.Contains(stderr, result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Codebelt.Agentic.Cli@1.2.3", await File.ReadAllTextAsync(temp.File("arguments.txt"), TestContext.Current.CancellationToken), StringComparison.Ordinal);
     }
 
     [Fact]

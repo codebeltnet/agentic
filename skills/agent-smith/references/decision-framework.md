@@ -20,6 +20,22 @@ Do **not** force a formal decision record onto trivial choices. A variable name,
 - DO write down the decisive reasoning for choices that future maintainers will question.
 - AVOID decision theatre - long analyses that restate the obvious and delay the work.
 
+## Reassessing the approach
+
+Added complexity needs a concrete requirement, a credible failure mode or a demonstrated limitation behind it, and a benefit worth its ongoing maintenance. Stop correcting and reassess the design when:
+
+- repeated corrections or review findings land on the same responsibility;
+- resolving one edge case creates another, or exceptions, heuristics and special cases accumulate;
+- the complexity needs supporting complexity of its own;
+- an original assumption proves wrong; or
+- the solution starts solving a broader problem than requested.
+
+Return to the original objective and completion criteria, and ask whether you would choose this design independently, given everything now known. Compare continuing, simplifying, replacing and removing it against the same requirements, compatibility constraints, risks and maintenance costs. Effort already spent is not an argument for any of them.
+
+You may simplify or replace your own unpublished work within the requested scope without asking. Preserve required behaviour, published contracts, unrelated changes and appropriate verification. Ask when the outcome would change intended behaviour, scope, published compatibility, accepted risk or operational commitments.
+
+Treat automated review findings as evidence to assess, not as requirements: correct confirmed defects, and decline speculative ones with a reason. Stop when the objective is met, the required verification has passed and further work would be mostly speculative.
+
 ## When facts are missing
 
 - Prefer repository inspection, specifications, and reproducible experiments over asking.

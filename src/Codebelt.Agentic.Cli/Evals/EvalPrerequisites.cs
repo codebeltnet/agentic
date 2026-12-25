@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Agentic.Evals;
 using Agentic.Tooling.Execution;
+using Agentic.Tooling.Versioning;
 
 namespace Agentic.Tooling.Evals;
 
@@ -169,7 +170,7 @@ internal static partial class EvalPrerequisites
                 var packageId = tool["package"]?.GetValue<string>() ?? string.Empty;
                 var version = tool["version"]?.GetValue<string>() ?? string.Empty;
                 var executable = tool["executable"]?.GetValue<string>() ?? string.Empty;
-                if (!PackageIdPattern().IsMatch(packageId)
+                if (!IsPackageId(packageId)
                     || !ExactVersionPattern().IsMatch(version)
                     || !executables.Contains(executable, StringComparer.OrdinalIgnoreCase))
                 {
@@ -230,7 +231,7 @@ internal static partial class EvalPrerequisites
                     if (node is not JsonObject pkg) continue;
                     var id = pkg["id"]?.GetValue<string>() ?? string.Empty;
                     var version = pkg["version"]?.GetValue<string>() ?? string.Empty;
-                    if (!PackageIdPattern().IsMatch(id) || !ExactVersionPattern().IsMatch(version))
+                    if (!IsPackageId(id) || !ExactVersionPattern().IsMatch(version))
                     {
                         throw new InvalidOperationException("Restore prerequisite package IDs and versions must be exact.");
                     }
@@ -432,8 +433,11 @@ internal static partial class EvalPrerequisites
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]*$", RegexOptions.CultureInvariant)]
     private static partial Regex AssetFileNamePattern();
 
-    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]*$", RegexOptions.CultureInvariant)]
-    private static partial Regex PackageIdPattern();
+    /// <summary>
+    /// A NuGet package id, further limited to ASCII and to a letter or digit first, because an eval definition names it as an
+    /// argument of <c>dotnet tool install</c> and in a generated project file.
+    /// </summary>
+    internal static bool IsPackageId(string id) => PackageIdentifier.IsValid(id) && char.IsAsciiLetterOrDigit(id[0]) && id.All(char.IsAscii);
 
     [GeneratedRegex(@"^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$", RegexOptions.CultureInvariant)]
     private static partial Regex ExactVersionPattern();

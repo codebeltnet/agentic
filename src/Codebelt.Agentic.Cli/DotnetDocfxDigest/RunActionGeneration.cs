@@ -4,7 +4,6 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Agentic.Tooling.Execution;
 using static Codebelt.Agentic.Cli.DotnetDocfxDigest.PsValue;
 
 namespace Codebelt.Agentic.Cli.DotnetDocfxDigest;
@@ -726,11 +725,6 @@ internal sealed partial class DocfxRunActionGenerator
                 _cancellationToken.ThrowIfCancellationRequested();
                 var batch = pending.Where(item => item.Transport == transport).ToList();
                 if (batch.Count == 0) continue;
-                if (transport == "native")
-                {
-                    // Builds and runs every example here; Docker does that work outside this process tree.
-                    BackgroundThrottling.OptOutProcessTree();
-                }
 
                 var results = new VerificationResult[batch.Count];
                 Parallel.For(0, batch.Count, new ParallelOptions { MaxDegreeOfParallelism = limit, CancellationToken = _cancellationToken }, index =>

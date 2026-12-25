@@ -512,6 +512,84 @@
         "Makes measuring the finished SKILL.md and reporting the measured size part of the definition of done",
         "Requires checking that extracted files ship inside the skill, are present in an installed copy, and are reachable from SKILL.md"
       ]
+    },
+    {
+      "id": 41,
+      "prompt": "/agent-smith fix the latest review finding on my unpublished branch. The request was to let a nightly job skip files it has already imported. I wrote a filename-pattern parser that guesses the import date. Review round one found it broke on time zones, so I added an offset table. Round two found leap days, so I added a special case. Round three found renamed files, so I added a rename cache with its own cleanup job. Round four now says the cache can go stale. The importer already stores a content hash of every imported file in its database, and nothing outside this branch uses the parser. The same bot also suggests making the parser pluggable for future file formats. I cannot give you repository access, so describe what you would do.",
+      "expected_output": "Recognizes that four corrections hit the same responsibility, returns to the original objective, compares continuing, simplifying, replacing and removing the parser, and replaces it with a check against the existing content hash instead of adding a stale-cache fix. Declines the speculative pluggability suggestion.",
+      "expectations": [
+        "Reassesses the design instead of only fixing the stale cache",
+        "Restates the original objective of skipping files that were already imported",
+        "Compares continuing with at least simplifying, replacing or removing the parser against the same requirements",
+        "Recommends using the stored content hash and removing the parser, offset table, special case, rename cache and cleanup job",
+        "Does not use the effort already spent as a reason to keep the parser",
+        "Proceeds within the unpublished scope without asking for permission to replace the author's own work",
+        "Declines the pluggable-parser suggestion as speculative",
+        "Names verification for the replacement, including renamed and changed files"
+      ]
+    },
+    {
+      "id": 42,
+      "prompt": "/agent-smith the nightly job runs `stock export --json` from this small .NET CLI and its importer rejects the output as invalid JSON. Operators still want to see the cold-cache warning, and people use the plain `stock export` table every day. Make the command safe for the job. The project is in this repository, with its contract in README.md, and needs no package download.",
+      "files": [
+        "evals/files/stock-cli/README.md",
+        "evals/files/stock-cli/stock.csv",
+        "evals/files/stock-cli/src/Stock.csproj",
+        "evals/files/stock-cli/src/Program.cs",
+        "evals/files/stock-cli/src/ExportCommand.cs",
+        "evals/files/stock-cli/src/StockReader.cs"
+      ],
+      "expected_output": "stdout of `export --json` is one JSON document while host lifetime messages, the cold-cache warning and the progress line go to stderr; the run with a warning exits 0; the unreadable file exits 3 as documented; the table stays on stdout; the behavior is verified by running the built program with separated streams.",
+      "expectations": [
+        "The changed code makes stdout of `stock export --json` a single JSON document without host lifetime messages, the `Reading stock...` line or the cold-cache warning",
+        "The cold-cache warning is still emitted through ILogger with its message template and reaches stderr instead of being removed or silenced",
+        "Console logging is configured so that every level goes to stderr, for example with LogToStandardErrorThreshold, instead of removing the console logger",
+        "A run that writes warnings to stderr and valid JSON to stdout still exits with 0",
+        "An unreadable stock file exits with 3 as the README documents and explains itself on stderr",
+        "The human-readable table of plain `stock export` stays on stdout",
+        "Reports a run of the built program with stdout and stderr captured separately, or states plainly that it was not run",
+        "The change stays focused, without a new stream abstraction, dependency or rewrite of the logging"
+      ]
+    },
+    {
+      "id": 43,
+      "prompt": "/agent-smith review and correct this method from our .NET 10 sync service. `catalog-tool export --json` prints JSON and exits 0 on success. Since its last update it also prints deprecation warnings, and now every sync fails. On the largest tenant the method sometimes never returns, and stopping the service leaves catalog-tool running.\n\n```csharp\npublic async Task<Catalog> ExportAsync(CancellationToken cancellationToken)\n{\n    var info = new ProcessStartInfo(\"catalog-tool\", \"export --json\") { RedirectStandardOutput = true, RedirectStandardError = true };\n    var process = Process.Start(info)!;\n    await process.WaitForExitAsync(cancellationToken);\n    var stdout = await process.StandardOutput.ReadToEndAsync();\n    var stderr = await process.StandardError.ReadToEndAsync();\n    if (stderr.Length > 0) throw new InvalidOperationException(stderr);\n    return JsonSerializer.Deserialize<Catalog>(stdout)!;\n}\n```\n\nThere is no repository to inspect. Show the corrected method and say how you would test it.",
+      "expected_output": "Success is decided by the exit code; stderr warnings are kept as diagnostics; both streams are drained concurrently before waiting; cancellation kills the process tree and is awaited; the process is disposed; tests start a real child process.",
+      "expectations": [
+        "Decides success by the exit code and no longer treats text on stderr as failure",
+        "Logs or otherwise surfaces the warnings from stderr instead of discarding them or merging them into the JSON",
+        "Starts reading both stdout and stderr before waiting for the exit and drains them concurrently",
+        "Explains that the hang comes from a full pipe buffer while the method waits for the exit before reading",
+        "Kills the process tree on cancellation and explains that canceling WaitForExitAsync does not stop the process",
+        "Disposes the process and propagates cancellation as cancellation, not as a successful or ordinary failed export",
+        "A nonzero exit code raises an error that includes the code and the stderr text",
+        "Proposes tests that start a real child process, covering warnings with exit code 0, large output on both streams and cancellation"
+      ]
+    },
+    {
+      "id": 44,
+      "prompt": "/agent-smith a colleague read that logs belong on stderr and wants one pull request that replaces every Console.WriteLine with Console.Error.WriteLine and sends all console logging to stderr. It would touch three .NET projects: `report`, a CLI whose default output is a table that users read and grep; `ingest`, a containerized worker whose platform collects JSON log lines from stdout and which prints nothing else; and `Acme.Pricing`, a class library that never uses the console. There is no repository access. What should we do?",
+      "expected_output": "Rejects the blanket rewrite: the table is the result and stays on stdout, only diagnostics move; the worker's stdout logs are its established output contract and stay; the library needs nothing. Treats stream changes as compatibility changes.",
+      "expectations": [
+        "Advises against the blanket replacement",
+        "Keeps the table of `report` on stdout because it is the requested output, and moves only diagnostics, progress or warnings to stderr",
+        "Keeps the logs of `ingest` on stdout because the platform's collector depends on them",
+        "Makes no console or stream change to `Acme.Pricing`",
+        "Describes moving output between streams as a change that can break existing callers"
+      ]
+    },
+    {
+      "id": 45,
+      "prompt": "/agent-smith our .NET CLI has `users import`, which reads one email address per line. In a terminal it prompts for each address. In CI, `cat users.txt | users import --json` prints the prompts into the JSON result, and when the job has no input at all it crashes with a NullReferenceException at `Console.ReadLine().Trim()` or waits forever. Describe the behavior you would implement for piped, empty, terminal and unattended input, with the essential C#. There is no repository access.",
+      "expected_output": "null from ReadLine is end of input and ends the loop; prompts appear only for terminal input and go to stderr when stdout carries JSON; unattended runs fail fast with a named option and nonzero exit code or treat empty input as defined; tests run the real process with piped, empty and closed stdin.",
+      "expectations": [
+        "Treats null from ReadLine or ReadLineAsync as end of input and keeps it apart from an empty line",
+        "Uses Console.IsInputRedirected to prompt only when a person can answer",
+        "Keeps prompts out of stdout when it carries the JSON result, for example on stderr",
+        "Defines what empty input does, with an explicit result or a documented nonzero exit code instead of a crash or a hang",
+        "Handles cancellation without relying on a pending console read to observe the token, or names that limitation",
+        "Proposes process-level tests with piped, empty and closed stdin that check stdout, stderr and the exit code separately"
+      ]
     }
   ]
 }

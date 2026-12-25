@@ -15,7 +15,7 @@ Repository-level rules for AI agents developing and maintaining Agentic itself; 
 | group commits in this repository | [Commit discipline](CODING_STANDARDS.md#commit-discipline) |
 | run or change the install sync | [Install sync](CODING_STANDARDS.md#install-sync) |
 | run long operations or report progress | [Reporting](CODING_STANDARDS.md#reporting) |
-| plan, implement or review a change | [Engineering behavior](CODING_STANDARDS.md#engineering-behavior) |
+| plan, implement or review a change, act on review findings, or correct the same area repeatedly | [Engineering behavior](CODING_STANDARDS.md#engineering-behavior) |
 
 ## Skill Routing
 
@@ -25,7 +25,7 @@ When the user asks to commit or stage changes, write, suggest, or review a commi
 
 ### PR Skill Routing
 
-When the user asks to create, open, make, or refresh a GitHub pull request, invoke `git-remote-pr` before remote PR operations. It previews the title, body and exact mutations of the complete committed `base...head` changeset and regenerates existing descriptions from it. `git push` and PR writes need explicit approval of that plan's APR ID; `yolo` or `auto` in the same request skips only the wait, continuing with the just-presented plan. Bare `yolo` or `auto` does not invoke it. Dirty worktrees are never auto-committed, and approval never covers force pushes or history rewriting. Commits stay with `git-visual-commits`, release notes with `git-remote-release`. `/git-remote-pr` forces selection.
+When the user asks to create, open, make, or refresh a GitHub pull request, or to edit the title or description of an open one, invoke `git-remote-pr` before remote PR operations. It previews the title, body and exact mutations of the complete committed `base...head` changeset. For an open pull request it pushes only when the request includes pushing and writes only the fields that the request names, under [Human Ownership and Delegated Authority](#human-ownership-and-delegated-authority). `git push` and PR writes need explicit approval of that plan's APR ID; `yolo` or `auto` in the same request skips only the wait, continuing with the just-presented plan. Bare `yolo` or `auto` does not invoke it. Dirty worktrees are never auto-committed, and approval never covers force pushes or history rewriting. Commits stay with `git-visual-commits`, release notes with `git-remote-release`. `/git-remote-pr` forces selection.
 
 ### Worktree Merge Skill Routing
 
@@ -63,6 +63,14 @@ The repository reference profile (`src/Codebelt.Agentic.Cli/Evals/Resources/eval
 
 This binds workers, graders, comparisons, retries, reruns, portable packages and delegates, and any other tool that evaluates a skill, including the scripts of `skill-creator`.
 
+## Execution autonomy
+
+Execution autonomy is implicit within an authorized task; expanding its scope or changing its authorization boundaries is not. The size of an authorized task determines the execution strategy, never whether further authorization is required.
+
+- Batching, retries, temporary progress records and context recovery are execution decisions. Make them without asking.
+- Changing the requested scope, weakening acceptance criteria, switching models, adding paid execution and unrelated mutations are separate decisions under the authorization rules in this file.
+- Before ending a turn, check whether the task is complete. If it is not and an available authorized operation can advance it, perform that operation. A finished batch, checkpoint or progress report is an intermediate state, and an expected limit is not a blocker. Stop for a decision that is genuinely the user's, or for an observed blocker that recovery did not clear.
+
 ## Validation gates
 
 - Every repo-managed skill keeps `skills/<name>/evals/evals.json`. See [Validation and evals](CODING_STANDARDS.md#validation-and-evals).
@@ -76,6 +84,20 @@ This binds workers, graders, comparisons, retries, reruns, portable packages and
 ## Git Identity
 
 Never set or override `git user.name`, `git user.email`, or `alias.bot` in the **local** git config of this repository or any worktree. Always use the global config. Local overrides silently shadow global settings and produce commits with the wrong author.
+
+## Human Ownership and Delegated Authority
+
+Authority covers the operation the human authorized and nothing inferred from convenience, technical capability, related responsibilities or good intentions. Implementation, operational, editorial and publication authority are separate: a grant in one is not a grant in another. `yolo`, `auto`, delegation and similar autonomy modes remove intermediate approvals only within the authorized operation; they never widen its scope or transfer ownership.
+
+**Existing editorial content is human-controlled**, whoever wrote it, because the human may have reviewed, accepted or changed it since. Preserve it unless the human's request names the field or the edit:
+
+- titles and descriptions of existing pull requests, issues and releases
+- human-authored comments and review responses
+- labels, milestones, assignees, reviewer assignments and other externally visible metadata
+
+Authorization to implement, commit, push, synchronize branches, repair CI, address review findings or reach merge readiness, or to refresh, update, synchronize, fix or prepare a pull request for merge, leaves its title and description as they are. Such generic pull request instructions do not authorize a push either; that needs an explicit instruction or an authorized delivery workflow. Authority over the title does not cover the description, or the reverse; a request to regenerate both covers both. When they become inaccurate or incomplete, report the discrepancy and recommend a correction without applying it; an optional editorial improvement never blocks the task. An authorized edit follows the skill that owns the workflow and preserves unrelated human-authored content unless a complete replacement is explicitly requested. An authorized request to create a pull request includes its initial title and description.
+
+Continue all independently authorized work without interruption, and ask only when an unresolved authorization decision materially prevents completion.
 
 ## Git Operations Safeguards
 
@@ -93,6 +115,8 @@ An explicit grant to execute a delegated implementation, orchestration or worktr
 Agent worktrees are short-lived, disposable execution environments; the integrated contribution is the deliverable. Once a selected source is integrated and validated, its worktree and local branch have fulfilled their purpose and are removed automatically, whoever created them.
 
 Development is human-led, and simplicity is the default. Work directly in the current worktree and branch, and parallelize safe operations inside it. Create branches or worktrees only when the maintainer explicitly requests or authorizes a worktree-based workflow; worktrees the maintainer created are theirs, so work in the one you started in. Never hand workspace coordination, integration or cleanup back to the maintainer. Before leaving a worktree workflow, report uncommitted changes, unmerged branches and remaining worktrees to their owner, and never discard changes or delete worktrees without authorization. Selection for an authorized integration is that authorization. Authorized orchestration follows the single-writer rules in [Git workflow details](CODING_STANDARDS.md#git-workflow-details); `git-worktree-merge` owns the procedure.
+
+**The branch of an assigned worktree is authoritative for the task.** When execution begins inside an assigned worktree, work on its existing branch and keep its name. A branch name proposed in an implementation brief does not authorize replacing, renaming or switching that branch; report the difference and continue. Branch creation instructions apply only when no existing task branch or explicit worktree assignment satisfies the request. Keep the workstream branch distinct from its integration target: a brief that names a version or feature branch as the destination says where the work is merged later, not where it is done.
 
 ### Lifecycle Authorization
 

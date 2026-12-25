@@ -57,6 +57,18 @@
               }
             }
           },
+          "deliverables": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "files"],
+              "properties": {
+                "path": { "type": "string", "minLength": 1 },
+                "files": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+              }
+            }
+          },
           "runner": {
             "type": "object",
             "additionalProperties": false,

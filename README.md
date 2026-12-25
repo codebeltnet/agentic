@@ -36,7 +36,7 @@ With `git commit` or `git bot commit`, `yolo` gives the agent approval to commit
 
 To try another workflow, pick a skill from the [catalog](#available-skills) and use its name after `--skill`.
 
-**Requirements**: The installer uses `npx` from Node.js. Skills that run [Codebelt.Agentic.Cli](https://www.nuget.org/packages/Codebelt.Agentic.Cli) need the [.NET 10 SDK](https://dotnet.microsoft.com/download) or newer. The first run downloads the tool from NuGet; there is nothing to install or update by hand.
+**Requirements**: The installer uses `npx` from Node.js. Skills that run [Codebelt.Agentic.Cli](https://www.nuget.org/packages/Codebelt.Agentic.Cli) need the [.NET 10 SDK](https://dotnet.microsoft.com/download) or newer. The first run downloads the tool from your configured NuGet sources and runs it with your permissions; there is nothing to install or update by hand.
 
 To see what the tool can do, or to check its version, SDK and package sources:
 
@@ -52,7 +52,7 @@ Choose a project install to share conventions with a team, or a global install f
 
 - **Missing files?** Compare the installed folder with the [source](skills), including hidden files and reference documents. Restore missing files before using the skill.
 - **Package resolution failed?** Check your NuGet sources and any version pinned in `.config/dotnet-tools.json`. On .NET 10, let the first invocation finish before starting others. .NET 11 can reuse an acquired package offline.
-- **A skill reports an unknown command or option?** The downloaded tool is older than the skill, and .NET 11 keeps using a downloaded version when NuGet answers slowly. Skills recover from this themselves. To do it by hand, download the newest version once: `dnx Codebelt.Agentic.Cli --no-http-cache --yes -- --version`. The [package guide](https://www.nuget.org/packages/Codebelt.Agentic.Cli#readme-body-tab) covers versions, pins and global installs.
+- **A skill reports an unknown command or option?** The downloaded tool is older than the skill, and .NET 11 keeps using a downloaded version when NuGet answers slowly. Skills tell you, download the newest version once and continue. To do it by hand, download the newest version once: `dnx Codebelt.Agentic.Cli --no-http-cache --yes -- --version`. The [package guide](https://www.nuget.org/packages/Codebelt.Agentic.Cli#readme-body-tab) covers versions, pins and global installs.
 - **Running on Windows?** Follow the skill’s SDK launcher instructions to preserve arguments and exit codes.
 
 </details>
@@ -67,7 +67,7 @@ Select a skill to read its instructions, examples and approval rules.
 | --- | --- |
 | [git-visual-commits](skills/git-visual-commits/SKILL.md) | Group changes into commits, review the plan or suggest a single read-only subject line. |
 | [git-visual-squash-summary](skills/git-visual-squash-summary/SKILL.md) | Summarize a branch for a squash merge. |
-| [git-remote-pr](skills/git-remote-pr/SKILL.md) | Preview a pull request or refresh its description. |
+| [git-remote-pr](skills/git-remote-pr/SKILL.md) | Preview and create a pull request, or push to an open one or edit its fields, only as you name them. |
 | [git-remote-protect](skills/git-remote-protect/SKILL.md) | Check branch protection and plan governance changes. |
 | [git-worktree-merge](skills/git-worktree-merge/SKILL.md) | Merge worktree contributions into a feature branch. |
 | [trunk-first-repo](skills/trunk-first-repo/SKILL.md) | Set up a repository for trunk-based development. |
@@ -92,6 +92,7 @@ Select a skill to read its instructions, examples and approval rules.
 | [dotnet-remote-testing](skills/dotnet-remote-testing/SKILL.md) | Run tests in a remote Docker environment. |
 | [dotnet-benchmark](skills/dotnet-benchmark/SKILL.md) | Measure performance with BenchmarkDotNet. |
 | [dotnet-csrun](skills/dotnet-csrun/SKILL.md) | Verify C# examples and xUnit tests locally or in Docker. |
+| [dotnet-test-retrospective](skills/dotnet-test-retrospective/SKILL.md) | Learn why your tests missed a corrected .NET defect and how to find the next one, in one illustrated Markdown report with before-and-after evidence. |
 
 ### Documentation and releases
 

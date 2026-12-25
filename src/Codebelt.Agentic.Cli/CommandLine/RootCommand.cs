@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security;
 using System.Text;
 using Codebelt.Agentic.Cli.Installation;
 
@@ -13,8 +14,25 @@ internal static class RootCommand
     private const string Documentation = "https://github.com/codebeltnet/agentic";
     private const string Dnx = ToolInstallation.DnxInvocation;
 
+    /// <summary>
+    /// Runs the command in another directory. <c>dnx</c> reads its feeds, package folder and tool manifest from the directory it
+    /// starts in, so a repository that is only inspected is named here instead of deciding which package runs.
+    /// </summary>
+    public const string DirectoryOption = "--directory";
+
     public static async Task<int> RunAsync(string[] args)
     {
+        if (args is [DirectoryOption, ..])
+        {
+            if (args is not [_, var directory, ..] || !TryEnter(directory))
+            {
+                await Console.Error.WriteLineAsync($"{DirectoryOption} needs an accessible, existing directory before the command: agentic {DirectoryOption} <path> <command>");
+                return 2;
+            }
+
+            args = args[2..];
+        }
+
         switch (args)
         {
             case [] or ["help" or "--help" or "-h"] or ["help", "help" or "--help" or "-h"]:
@@ -48,6 +66,22 @@ internal static class RootCommand
         {
             await Console.Error.WriteLineAsync($"agentic {command.Name} stopped unexpectedly: {exception.Message} ({exception.GetType().Name})\nPlease report it at {Documentation}/issues with the command and version {ToolInstallation.Current.Version}.");
             return 1;
+        }
+    }
+
+    /// <summary>
+    /// Enters the directory. Asking first whether it exists would not do: it can disappear in between, or refuse this account.
+    /// </summary>
+    private static bool TryEnter(string directory)
+    {
+        try
+        {
+            Directory.SetCurrentDirectory(directory);
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SecurityException or ArgumentException or NotSupportedException)
+        {
+            return false;
         }
     }
 
@@ -110,8 +144,9 @@ internal static class RootCommand
         help.Append(CultureInfo.InvariantCulture, $"""
 
             Options:
-              -h, --help  Show help, also after a command
-              --version   Print only the running version
+              -h, --help          Show help, also after a command
+              --version           Print only the running version
+              --directory <path>  Before a command: run it in that directory
 
             Run it without installing anything (.NET 10 SDK or newer):
               {Dnx} --help

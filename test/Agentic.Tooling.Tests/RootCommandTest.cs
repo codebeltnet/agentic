@@ -129,6 +129,70 @@ public sealed class RootCommandTest(ITestOutputHelper output) : Test(output)
 
     [Fact]
     [Trait("Category", "Integration")]
+    public async Task Directory_ShouldRunTheCommandAsIfStartedThere()
+    {
+        using var temp = new TempDirectory();
+        var repository = Directory.CreateDirectory(temp.File("my repository")).FullName;
+        Directory.CreateDirectory(Path.Combine(repository, ".github", "workflows"));
+
+        var there = await RunAsync(repository, "doctor --json --offline");
+        File.WriteAllText(Path.Combine(repository, "dotnet-tools.json"), """{ "version": 1, "isRoot": true, "tools": { "codebelt.agentic.cli": { "version": "0.1.0", "commands": ["agentic"] } } }""");
+        var absolute = await RunAsync(temp.Path, ["--directory", repository, "doctor", "--json", "--offline"]);
+        var relative = await RunAsync(temp.Path, ["--directory", "my repository", "doctor", "--json", "--offline"]);
+
+        Assert.Null(System.Text.Json.Nodes.JsonNode.Parse(there.Stdout)!["pin"]);
+        Assert.All([absolute, relative], run => Assert.Equal("0.1.0", System.Text.Json.Nodes.JsonNode.Parse(run.Stdout)!["pin"]!["version"]!.GetValue<string>()));
+    }
+
+    [Theory]
+    [Trait("Category", "Integration")]
+    [InlineData("--directory")]
+    [InlineData("--directory missing doctor")]
+    public async Task Directory_ShouldRejectWhatIsNoDirectoryBeforeAnyWork(string line)
+    {
+        using var temp = new TempDirectory();
+        var run = await RunAsync(temp.Path, line);
+
+        Assert.Equal((2, string.Empty), (run.ExitCode, run.Stdout));
+        Assert.Contains("--directory", run.Stderr, StringComparison.Ordinal);
+        // "Unknown option" would tell a skill that the CLI is too old.
+        Assert.DoesNotContain("Unknown", run.Stderr, StringComparison.Ordinal);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(temp.Path));
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task Directory_ShouldRejectADirectoryThatThisAccountMayNotEnter()
+    {
+        Assert.SkipWhen(!OperatingSystem.IsWindows() && Environment.UserName == "root", "No directory is closed to root.");
+        using var temp = new TempDirectory();
+        var closed = Directory.CreateDirectory(temp.File("closed")).FullName;
+        await SetAccessAsync(isOpen: false);
+        try
+        {
+            var run = await RunAsync(temp.Path, ["--directory", closed, "--version"]);
+
+            Assert.Equal((2, string.Empty), (run.ExitCode, run.Stdout));
+            Assert.Contains("--directory needs", run.Stderr, StringComparison.Ordinal);
+            Assert.DoesNotContain("   at ", run.Stderr, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await SetAccessAsync(isOpen: true);
+        }
+
+        async Task SetAccessAsync(bool isOpen)
+        {
+            // S-1-1-0 is Everyone; its name depends on the language of Windows.
+            var command = OperatingSystem.IsWindows()
+                ? new ChildProcessRequest("icacls", isOpen ? [closed, "/remove:d", "*S-1-1-0"] : [closed, "/deny", "*S-1-1-0:(RX)"], temp.Path)
+                : new ChildProcessRequest("chmod", [isOpen ? "700" : "000", closed], temp.Path);
+            Assert.Equal(0, (await ChildProcess.RunAsync(command, (_, _) => { }, onStarted: null, TestContext.Current.CancellationToken)).ExitCode);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
     public async Task CommandHelp_ShouldBeTheSameForEverySpelling()
     {
         using var temp = new TempDirectory();
@@ -153,12 +217,15 @@ public sealed class RootCommandTest(ITestOutputHelper output) : Test(output)
         Assert.Empty(Directory.EnumerateFileSystemEntries(temp.Path));
     }
 
-    private static async Task<(int? ExitCode, string Stdout, string Stderr)> RunAsync(string directory, string line)
+    private static Task<(int? ExitCode, string Stdout, string Stderr)> RunAsync(string directory, string line) =>
+        RunAsync(directory, line.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+    private static async Task<(int? ExitCode, string Stdout, string Stderr)> RunAsync(string directory, string[] arguments)
     {
         var stdout = new System.Text.StringBuilder();
         var stderr = new System.Text.StringBuilder();
         var outcome = await ChildProcess.RunAsync(
-            new ChildProcessRequest("dotnet", [AgenticCli.Assembly, .. line.Split(' ', StringSplitOptions.RemoveEmptyEntries)], directory, Timeout: TimeSpan.FromMinutes(1)),
+            new ChildProcessRequest("dotnet", [AgenticCli.Assembly, .. arguments], directory, Timeout: TimeSpan.FromMinutes(1)),
             (text, isStderr) =>
             {
                 var target = isStderr ? stderr : stdout;

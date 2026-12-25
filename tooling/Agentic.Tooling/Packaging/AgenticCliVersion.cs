@@ -48,6 +48,21 @@ internal static class AgenticCliVersion
     public const string LauncherGuidance = $"""Replace the leading `dnx` of each CLI command this skill documents with the SDK launcher, which finds the newest SDK inside that same call: Bash `{BashLauncher}` or PowerShell `{PowerShellLauncher}`. Keep native `dnx` only where it already succeeded in this shell, outside Windows. Keep the working directory and arguments, and never retry a failed call unchanged.""";
 
     /// <summary>
+    /// What running the CLI means for the consumer. <c>AgenticCliRecoveryTest</c> proves that the directory <c>dnx</c> starts in
+    /// selects the package, that <c>--source</c> does not change that for a package folder shipped by the repository, and
+    /// that starting elsewhere with <c>--directory</c> does.
+    /// </summary>
+    public const string AcquisitionGuidance = $"""
+        ## What this runs
+
+        `dnx` runs the NuGet package `{PackageId}` with the user's own permissions and may first download its newest stable version. `--yes` accepts only that download, because nobody can answer a prompt there. It approves nothing else: writes, commits, pushes and publishing still need the authorization this skill asks for.
+
+        The NuGet configuration, source mapping and tool manifest that apply to the working directory decide where the package comes from. In a repository that the user works in, those are the user's own choices: keep the working directory and follow them. Never add a source or loosen a restriction to get the CLI running.
+
+        A repository that is only there to be read, reviewed or assessed must not choose the program that inspects it. Its `nuget.config`, `global.json`, tool manifest or shipped package folder can supply a different CLI, which later runs elsewhere may then reuse from the shared cache. For such a repository, never start the CLI inside it, not even once. In the same shell call, change to the user's home directory, then run the launcher and name the repository after the separator: `{CommandPrefix} --directory <absolute-repository-path> <command>`. The command then works as if started in the repository. Do the same for a refresh and for `--version`. `--source` and `--configfile` do not replace this.
+        """;
+
+    /// <summary>
     /// The <c>dnx</c> option that acquires the newest stable package. From .NET 11 a versionless <c>dnx</c> asks the feeds for
     /// at most 100 ms and then runs the newest package it already holds, so a stale CLI stays in use however often it runs;
     /// this option skips that shortcut. It keeps the NuGet configuration, source mapping and a tool manifest pin in force, and
@@ -56,7 +71,7 @@ internal static class AgenticCliVersion
     public const string RefreshOption = "--no-http-cache";
 
     /// <summary>
-    /// What a skill does when the CLI is older than the skill. The evidence is the CLI's own rejection of something the skill
+    /// What a skill does, visibly, when the CLI is older than the skill. The evidence is the CLI's own rejection of something the skill
     /// documents, so no skill records a version and an older CLI that still has what a skill needs is never replaced.
     /// </summary>
     public const string RecoveryGuidance = $"""
@@ -70,8 +85,8 @@ internal static class AgenticCliVersion
 
         Then recover before you follow any instruction to report a blocker, skip the step or check by hand because the CLI cannot run:
 
-        1. Run the same command once more with `{RefreshOption}` before `--yes`. The CLI rejected it before doing any work, so nothing happens twice. This downloads the newest stable version from the configured NuGet sources, and later calls use that version without the option.
-        2. If the CLI now accepts the command, do not mention the recovery. Whatever it returns, including a failure, is its ordinary result. Never run it again to recover.
+        1. Tell the user in one short progress message that the installed CLI lacks this command and that you are getting the newest stable version from the configured NuGet sources. Do not wait for a reply. Then run the same command once more with `{RefreshOption}` before `--yes`. The CLI rejected it before doing any work, so nothing happens twice. This downloads the newest stable version from the configured NuGet sources, and later calls use that version without the option.
+        2. If the CLI now accepts the command, continue. Whatever it returns, including a failure, is its ordinary result. Never run it again to recover. The notice is progress, so keep it out of a result with a fixed form, such as a bare subject line or JSON; without a separate progress channel, the visible command is the notice. Say that the version changed only if you compared `--version` before and after.
         3. If the CLI rejects it the same way or the download fails, stop using that command. Run `{CommandPrefix} --version`, then report the operation that failed, the version, the capability it lacks, what you tried, the cause below, the exact command that fixes it, and that the user can then repeat the request.
 
         | Evidence | Cause and fix |
@@ -88,7 +103,7 @@ internal static class AgenticCliVersion
     public const string LauncherReferencePath = "references/sdk-launcher.md";
 
     /// <summary>The exact content of <see cref="LauncherReferencePath"/>, stamped by <c>agentic-tooling stamp-launcher-guidance</c>.</summary>
-    public static readonly string LauncherReference = $"# SDK launcher\n\n{LauncherGuidance}\n\n{RecoveryGuidance}\n".ReplaceLineEndings("\n");
+    public static readonly string LauncherReference = $"# SDK launcher\n\n{LauncherGuidance}\n\n{AcquisitionGuidance}\n\n{RecoveryGuidance}\n".ReplaceLineEndings("\n");
 
     /// <summary>Skill documents (Markdown, JSON and C# under <c>skills/</c>) that may invoke the CLI tool.</summary>
     public static bool IsSkillDocument(string relativePath) =>

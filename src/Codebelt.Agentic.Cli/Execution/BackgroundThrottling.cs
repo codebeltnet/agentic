@@ -15,7 +15,9 @@ namespace Agentic.Tooling.Execution;
 /// schedule the tree like the program in the foreground; priority, affinity and power settings stay as they were.
 /// </summary>
 /// <remarks>
-/// Only for work that keeps processors busy: a short or waiting operation gains nothing and stays system-managed.
+/// Every executable calls <see cref="Initialize"/> first in its entry point, before it reads a command or starts a process,
+/// so no command decides about scheduling. Each governs its own descendants and, when it ends, takes back only the
+/// exemptions it gave. Governed trees nest without knowing of each other: an ancestor takes over what a nested one gives back.
 /// Child processes do not inherit the setting, and most of them (<c>dotnet</c>, <c>git</c>, <c>pwsh</c>) are not ours to
 /// change. So this process joins a job object, which its descendants inherit, and the job reports each new process.
 /// The job has no limits and does not end its processes; the jobs of <see cref="ChildProcess"/> nest inside it. Windows does
@@ -25,13 +27,29 @@ internal static class BackgroundThrottling
 {
     private static readonly Lock Gate = new();
     private static bool applied;
-    private static string? limitation;
+    private static Limitation? limitation;
+
+    /// <summary>
+    /// Governs this process and all its descendants, and writes a <c>[WARN]</c> line to stderr when Windows refuses. An
+    /// efficiency preference is respected, which is no failure: only a program that asks with
+    /// <paramref name="reportPolicy"/>, because its durations matter to maintainers, mentions it.
+    /// </summary>
+    public static void Initialize(string program, bool reportPolicy = false)
+    {
+        if (Warning(program, OptOutProcessTree(), reportPolicy) is { } warning)
+        {
+            Console.Error.WriteLine(warning);
+        }
+    }
+
+    internal static string? Warning(string program, Limitation? limitation, bool reportPolicy) =>
+        limitation is not null && (limitation.IsFailure || reportPolicy) ? $"[WARN] {program} | {limitation.Reason}" : null;
 
     /// <summary>
     /// Applies the exemption once per process. Returns why this process tree may still be throttled, or
     /// <see langword="null"/> when it is not, which includes every platform without this behavior.
     /// </summary>
-    public static string? OptOutProcessTree()
+    internal static Limitation? OptOutProcessTree()
     {
         // Windows 10 version 1709 introduced process power throttling.
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299))
@@ -78,24 +96,28 @@ internal static class BackgroundThrottling
         OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299) && NativeMethods.TryRead(process.SafeHandle, out var state) && state.IsExempt;
 
     [SupportedOSPlatform("windows10.0.16299")]
-    private static string? Apply()
+    private static Limitation? Apply()
     {
         try
         {
             if (CurrentPolicy() is { } policy)
             {
-                return policy;
+                return new Limitation(policy, IsFailure: false);
             }
 
             using var self = Process.GetCurrentProcess();
+            // An exemption that is already there does not show who gave it, nor that anybody covers the descendants.
             NativeMethods.Check(TryOptOut(self.SafeHandle, out _), "SetProcessInformation");
             var tree = new ProcessTree(self.SafeHandle);
             AppDomain.CurrentDomain.ProcessExit += (_, _) => tree.ReturnSurvivorsToSystem();
+            // Ctrl+C ends a process without ProcessExit, unless a command handles it, and then the run is ending as well.
+            Console.CancelKeyPress += (_, _) => tree.ReturnSurvivorsToSystem();
             return null;
         }
-        catch (Win32Exception exception)
+        catch (Exception exception) when (exception is Win32Exception or TypeLoadException)
         {
-            return $"Windows may confine this run to efficiency cores because it has no visible window: {exception.Message}";
+            // A reduced Windows image can lack a function, which is a TypeLoadException; no command may fail for that.
+            return new Limitation($"Windows may confine this run to efficiency cores because it has no visible window: {exception.Message}", IsFailure: true);
         }
     }
 
@@ -119,13 +141,18 @@ internal static class BackgroundThrottling
         return changed;
     }
 
+    /// <summary>Why the exemption does not apply: a configured preference that is respected, or a failure.</summary>
+    internal sealed record Limitation(string Reason, bool IsFailure);
+
     /// <summary>The job that holds this process and its descendants, and the thread that exempts each one it reports.</summary>
     [SupportedOSPlatform("windows10.0.16299")]
     private sealed class ProcessTree : IDisposable
     {
         private readonly NativeMethods.KernelHandle _port;
         private readonly NativeMethods.KernelHandle? _job;
-        private readonly HashSet<uint> _exempted = [];
+
+        /// <summary>The live processes below this one, and whether this process exempted them. Also the lock for all of this state.</summary>
+        private readonly Dictionary<uint, bool> _members = [];
         private bool _ended;
 
         public ProcessTree(SafeProcessHandle self)
@@ -168,11 +195,11 @@ internal static class BackgroundThrottling
         /// </summary>
         public void ReturnSurvivorsToSystem()
         {
-            lock (_exempted)
+            lock (_members)
             {
                 // A report that is still queued must not exempt a survivor after this.
                 _ended = true;
-                foreach (var processId in _exempted)
+                foreach (var (processId, _) in _members.Where(member => member.Value))
                 {
                     using var process = OpenMember(processId);
                     if (process is not null && NativeMethods.TryRead(process, out var state) && !state.IsThrottled)
@@ -182,7 +209,7 @@ internal static class BackgroundThrottling
                     }
                 }
 
-                _exempted.Clear();
+                _members.Clear();
             }
         }
 
@@ -193,22 +220,33 @@ internal static class BackgroundThrottling
                 var processId = (uint)value.ToInt64();
                 if (message is NativeMethods.ExitProcessMessage or NativeMethods.AbnormalExitProcessMessage)
                 {
-                    lock (_exempted)
+                    lock (_members)
                     {
-                        _exempted.Remove(processId);
+                        _members.Remove(processId);
+
+                        // The process that ended may have governed a tree of its own and given its survivors back.
+                        foreach (var survivor in _members.Keys.ToArray())
+                        {
+                            Exempt(survivor);
+                        }
                     }
                 }
                 else if (message == NativeMethods.NewProcessMessage && processId != Environment.ProcessId)
                 {
-                    using var process = OpenMember(processId);
-                    lock (_exempted)
+                    lock (_members)
                     {
-                        if (!_ended && process is not null && TryOptOut(process, out var changed) && changed)
-                        {
-                            _exempted.Add(processId);
-                        }
+                        Exempt(processId);
                     }
                 }
+            }
+        }
+
+        private void Exempt(uint processId)
+        {
+            using var process = _ended ? null : OpenMember(processId);
+            if (process is not null && TryOptOut(process, out var changed))
+            {
+                _members[processId] = changed || _members.GetValueOrDefault(processId);
             }
         }
 

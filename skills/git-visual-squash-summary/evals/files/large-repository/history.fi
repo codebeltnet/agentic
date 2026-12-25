@@ -1,0 +1,4286 @@
+commit refs/heads/main
+mark :1
+committer Alice <alice@example.test> 1790000600 +0000
+data <<END
+Release 1.0.0
+END
+M 100644 inline README.md
+data <<END
+# relay
+
+relay is a message broker.
+END
+M 100644 inline CHANGELOG.md
+data <<END
+# Changelog
+
+## [1.0.0] - 2026-06-01
+
+First release.
+END
+M 100644 inline Directory.Packages.props
+data <<END
+<Project>
+  <ItemGroup>
+    <PackageVersion Include="Example.Json" Version="9.0.1" />
+    <PackageVersion Include="Example.Polly" Version="3.1.0" />
+  </ItemGroup>
+</Project>
+END
+M 100644 inline .github/workflows/build.yml
+data <<END
+name: build
+on: [push]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./eng/build.sh
+END
+M 100644 inline .github/workflows/codeql.yml
+data <<END
+name: codeql
+on: [push]
+jobs:
+  codeql:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./eng/codeql.sh
+END
+M 100644 inline .github/workflows/docs.yml
+data <<END
+name: docs
+on: [push]
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./eng/docs.sh
+END
+M 100644 inline .github/workflows/format.yml
+data <<END
+name: format
+on: [push]
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./eng/format.sh
+END
+M 100644 inline .github/workflows/integration.yml
+data <<END
+name: integration
+on: [push]
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./eng/integration.sh
+END
+M 100644 inline .github/workflows/nightly.yml
+data <<END
+name: nightly
+on: [push]
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./eng/nightly.sh
+END
+M 100644 inline .github/workflows/package.yml
+data <<END
+name: package
+on: [push]
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./eng/package.sh
+END
+M 100644 inline .github/workflows/test.yml
+data <<END
+name: test
+on: [push]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./eng/test.sh
+END
+M 100644 inline docs/alerts.md
+data <<END
+# Alerts
+
+Start the broker before you follow this page:
+
+    relay run --profile alerts
+END
+M 100644 inline docs/api-keys.md
+data <<END
+# Api keys
+
+Start the broker before you follow this page:
+
+    relay run --profile api-keys
+END
+M 100644 inline docs/archiving.md
+data <<END
+# Archiving
+
+Start the broker before you follow this page:
+
+    relay run --profile archiving
+END
+M 100644 inline docs/audit.md
+data <<END
+# Audit
+
+Start the broker before you follow this page:
+
+    relay run --profile audit
+END
+M 100644 inline docs/authentication.md
+data <<END
+# Authentication
+
+Start the broker before you follow this page:
+
+    relay run --profile authentication
+END
+M 100644 inline docs/backoff.md
+data <<END
+# Backoff
+
+Start the broker before you follow this page:
+
+    relay run --profile backoff
+END
+M 100644 inline docs/backups.md
+data <<END
+# Backups
+
+Start the broker before you follow this page:
+
+    relay run --profile backups
+END
+M 100644 inline docs/batching.md
+data <<END
+# Batching
+
+Start the broker before you follow this page:
+
+    relay run --profile batching
+END
+M 100644 inline docs/billing.md
+data <<END
+# Billing
+
+Start the broker before you follow this page:
+
+    relay run --profile billing
+END
+M 100644 inline docs/caching.md
+data <<END
+# Caching
+
+Start the broker before you follow this page:
+
+    relay run --profile caching
+END
+M 100644 inline docs/certificates.md
+data <<END
+# Certificates
+
+Start the broker before you follow this page:
+
+    relay run --profile certificates
+END
+M 100644 inline docs/clustering.md
+data <<END
+# Clustering
+
+Start the broker before you follow this page:
+
+    relay run --profile clustering
+END
+M 100644 inline docs/compression.md
+data <<END
+# Compression
+
+Start the broker before you follow this page:
+
+    relay run --profile compression
+END
+M 100644 inline docs/configuration.md
+data <<END
+# Configuration
+
+Start the broker before you follow this page:
+
+    relay run --profile configuration
+END
+M 100644 inline docs/connectors.md
+data <<END
+# Connectors
+
+Start the broker before you follow this page:
+
+    relay run --profile connectors
+END
+M 100644 inline docs/dead-letters.md
+data <<END
+# Dead letters
+
+Start the broker before you follow this page:
+
+    relay run --profile dead-letters
+END
+M 100644 inline docs/deployment.md
+data <<END
+# Deployment
+
+Start the broker before you follow this page:
+
+    relay run --profile deployment
+END
+M 100644 inline docs/deduplication.md
+data <<END
+# Deduplication
+
+Start the broker before you follow this page:
+
+    relay run --profile deduplication
+END
+M 100644 inline docs/diagnostics.md
+data <<END
+# Diagnostics
+
+Start the broker before you follow this page:
+
+    relay run --profile diagnostics
+END
+M 100644 inline docs/encryption.md
+data <<END
+# Encryption
+
+Start the broker before you follow this page:
+
+    relay run --profile encryption
+END
+M 100644 inline docs/failover.md
+data <<END
+# Failover
+
+Start the broker before you follow this page:
+
+    relay run --profile failover
+END
+M 100644 inline docs/filters.md
+data <<END
+# Filters
+
+Start the broker before you follow this page:
+
+    relay run --profile filters
+END
+M 100644 inline docs/headers.md
+data <<END
+# Headers
+
+Start the broker before you follow this page:
+
+    relay run --profile headers
+END
+M 100644 inline docs/health.md
+data <<END
+# Health
+
+Start the broker before you follow this page:
+
+    relay run --profile health
+END
+M 100644 inline docs/installation.md
+data <<END
+# Installation
+
+Start the broker before you follow this page:
+
+    relay run --profile installation
+END
+M 100644 inline docs/limits.md
+data <<END
+# Limits
+
+Start the broker before you follow this page:
+
+    relay run --profile limits
+END
+M 100644 inline docs/logging.md
+data <<END
+# Logging
+
+Start the broker before you follow this page:
+
+    relay run --profile logging
+END
+M 100644 inline docs/metrics.md
+data <<END
+# Metrics
+
+Start the broker before you follow this page:
+
+    relay run --profile metrics
+END
+M 100644 inline docs/migration.md
+data <<END
+# Migration
+
+Start the broker before you follow this page:
+
+    relay run --profile migration
+END
+M 100644 inline docs/monitoring.md
+data <<END
+# Monitoring
+
+Start the broker before you follow this page:
+
+    relay run --profile monitoring
+END
+M 100644 inline docs/ordering.md
+data <<END
+# Ordering
+
+Start the broker before you follow this page:
+
+    relay run --profile ordering
+END
+M 100644 inline docs/partitions.md
+data <<END
+# Partitions
+
+Start the broker before you follow this page:
+
+    relay run --profile partitions
+END
+M 100644 inline docs/permissions.md
+data <<END
+# Permissions
+
+Start the broker before you follow this page:
+
+    relay run --profile permissions
+END
+M 100644 inline docs/proxies.md
+data <<END
+# Proxies
+
+Start the broker before you follow this page:
+
+    relay run --profile proxies
+
+Forward the proxy to port 7300 of the broker.
+END
+M 100644 inline docs/queues.md
+data <<END
+# Queues
+
+Start the broker before you follow this page:
+
+    relay run --profile queues
+END
+M 100644 inline docs/quotas.md
+data <<END
+# Quotas
+
+Start the broker before you follow this page:
+
+    relay run --profile quotas
+END
+M 100644 inline docs/replay.md
+data <<END
+# Replay
+
+Start the broker before you follow this page:
+
+    relay run --profile replay
+END
+M 100644 inline docs/retention.md
+data <<END
+# Retention
+
+Start the broker before you follow this page:
+
+    relay run --profile retention
+END
+M 100644 inline docs/routing.md
+data <<END
+# Routing
+
+Start the broker before you follow this page:
+
+    relay run --profile routing
+END
+M 100644 inline docs/scaling.md
+data <<END
+# Scaling
+
+Start the broker before you follow this page:
+
+    relay run --profile scaling
+END
+M 100644 inline src/Core/AckId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record AckId(string Value);
+END
+M 100644 inline src/Core/AddressId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record AddressId(string Value);
+END
+M 100644 inline src/Core/ArchiveId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record ArchiveId(string Value);
+END
+M 100644 inline src/Core/BackoffId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record BackoffId(string Value);
+END
+M 100644 inline src/Core/BatchId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record BatchId(string Value);
+END
+M 100644 inline src/Core/BindingId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record BindingId(string Value);
+END
+M 100644 inline src/Core/BrokerId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record BrokerId(string Value);
+END
+M 100644 inline src/Core/BufferId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record BufferId(string Value);
+END
+M 100644 inline src/Core/ChannelId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record ChannelId(string Value);
+END
+M 100644 inline src/Core/CheckpointId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record CheckpointId(string Value);
+END
+M 100644 inline src/Core/ClockId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record ClockId(string Value);
+END
+M 100644 inline src/Core/ClusterId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record ClusterId(string Value);
+END
+M 100644 inline src/Core/CodecId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record CodecId(string Value);
+END
+M 100644 inline src/Core/ConsumerId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record ConsumerId(string Value);
+END
+M 100644 inline src/Core/CursorId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record CursorId(string Value);
+END
+M 100644 inline src/Core/DeadlineId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record DeadlineId(string Value);
+END
+M 100644 inline src/Core/DeliveryId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record DeliveryId(string Value);
+END
+M 100644 inline src/Core/DigestId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record DigestId(string Value);
+END
+M 100644 inline src/Core/EnvelopeId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record EnvelopeId(string Value);
+END
+M 100644 inline src/Core/ExchangeId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record ExchangeId(string Value);
+END
+M 100644 inline src/Core/FilterId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record FilterId(string Value);
+END
+M 100644 inline src/Core/FrameId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record FrameId(string Value);
+END
+M 100644 inline src/Core/GateId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record GateId(string Value);
+END
+M 100644 inline src/Core/HeaderId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record HeaderId(string Value);
+END
+M 100644 inline src/Core/HeartbeatId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record HeartbeatId(string Value);
+END
+M 100644 inline src/Core/HostId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record HostId(string Value);
+END
+M 100644 inline src/Core/InboxId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record InboxId(string Value);
+END
+M 100644 inline src/Core/IndexId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record IndexId(string Value);
+END
+M 100644 inline src/Core/JournalId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record JournalId(string Value);
+END
+M 100644 inline src/Core/LeaseId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record LeaseId(string Value);
+END
+M 100644 inline src/Core/LedgerId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record LedgerId(string Value);
+END
+M 100644 inline src/Core/LimitId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record LimitId(string Value);
+END
+M 100644 inline src/Core/LinkId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record LinkId(string Value);
+END
+M 100644 inline src/Core/LockId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record LockId(string Value);
+END
+M 100644 inline src/Core/MessageId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record MessageId(string Value);
+END
+M 100644 inline src/Core/MeterId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record MeterId(string Value);
+END
+M 100644 inline src/Core/MirrorId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record MirrorId(string Value);
+END
+M 100644 inline src/Core/NodeId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record NodeId(string Value);
+END
+M 100644 inline src/Core/OffsetId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record OffsetId(string Value);
+END
+M 100644 inline src/Core/OutboxId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record OutboxId(string Value);
+END
+M 100644 inline src/Core/PartitionId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record PartitionId(string Value);
+END
+M 100644 inline src/Core/PayloadId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record PayloadId(string Value);
+END
+M 100644 inline src/Core/PeerId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record PeerId(string Value);
+END
+M 100644 inline src/Core/PipelineId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record PipelineId(string Value);
+END
+M 100644 inline src/Core/PoolId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record PoolId(string Value);
+END
+M 100644 inline src/Core/ProducerId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record ProducerId(string Value);
+END
+M 100644 inline src/Core/QueueId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record QueueId(string Value);
+END
+M 100644 inline src/Core/QuotaId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record QuotaId(string Value);
+END
+M 100644 inline src/Core/ReceiptId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record ReceiptId(string Value);
+END
+M 100644 inline src/Core/ReplayId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record ReplayId(string Value);
+END
+M 100644 inline src/Core/RouteId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record RouteId(string Value);
+END
+M 100644 inline src/Core/ScheduleId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record ScheduleId(string Value);
+END
+M 100644 inline src/Core/SegmentId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record SegmentId(string Value);
+END
+M 100644 inline src/Core/SessionId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record SessionId(string Value);
+END
+M 100644 inline src/Core/ShardId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record ShardId(string Value);
+END
+M 100644 inline src/Core/SignalId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record SignalId(string Value);
+END
+M 100644 inline src/Core/SnapshotId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record SnapshotId(string Value);
+END
+M 100644 inline src/Core/StreamId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record StreamId(string Value);
+END
+M 100644 inline src/Core/TopicId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record TopicId(string Value);
+END
+M 100644 inline src/Core/WindowId.cs
+data <<END
+namespace Relay.Legacy;
+
+public sealed record WindowId(string Value);
+END
+M 100644 inline src/Catalog/ErrorCatalog.cs
+data <<END
+namespace Relay.Catalog;
+
+public static class ErrorCatalog
+{
+    public const int DefaultRetryLimit = 3;
+
+    public static readonly IReadOnlyDictionary<int, string> Messages = new Dictionary<int, string>
+    {
+        [4000] = "The north broker timeout the message on attempt 1; see entry 4000 of the operations guide.",
+        [4001] = "The south broker rejected the message on attempt 2; see entry 4001 of the operations guide.",
+        [4002] = "The east broker throttled the message on attempt 3; see entry 4002 of the operations guide.",
+        [4003] = "The west broker malformed the message on attempt 4; see entry 4003 of the operations guide.",
+        [4004] = "The central broker unroutable the message on attempt 5; see entry 4004 of the operations guide.",
+        [4005] = "The north broker expired the message on attempt 6; see entry 4005 of the operations guide.",
+        [4006] = "The south broker duplicate the message on attempt 7; see entry 4006 of the operations guide.",
+        [4007] = "The east broker oversized the message on attempt 1; see entry 4007 of the operations guide.",
+        [4008] = "The west broker timeout the message on attempt 2; see entry 4008 of the operations guide.",
+        [4009] = "The central broker rejected the message on attempt 3; see entry 4009 of the operations guide.",
+    };
+
+    public static string Describe(int code, string connectionString) =>
+        Messages.TryGetValue(code, out var text) ? text : $"Unknown error {code} for {connectionString}.";
+}
+END
+M 100644 inline tools/zz-prune-archive.sh
+data <<END
+#!/bin/sh
+set -eu
+find "$RELAY_DATA/archive" -type f -mtime +90 -delete
+END
+M 100644 inline tools/zz-legacy-import.sh
+data <<END
+#!/bin/sh
+exec relay import --format v0 "$@"
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :2
+committer Bob <bob@example.test> 1790001200 +0000
+data <<END
+add telemetry exporter
+END
+from :1
+M 100644 inline src/Telemetry/Exporter.cs
+data <<END
+namespace Relay.Telemetry;
+
+public sealed class Exporter;
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :3
+committer Bob <bob@example.test> 1790001800 +0000
+data <<END
+trial Example.Polly 4
+END
+M 100644 inline Directory.Packages.props
+data <<END
+<Project>
+  <ItemGroup>
+    <PackageVersion Include="Example.Json" Version="9.0.1" />
+    <PackageVersion Include="Example.Polly" Version="4.0.0" />
+  </ItemGroup>
+</Project>
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :4
+committer Alice <alice@example.test> 1790002400 +0000
+data <<END
+bump checkout in build
+END
+M 100644 inline .github/workflows/build.yml
+data <<END
+name: build
+on: [push]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./eng/build.sh
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :5
+committer Bob <bob@example.test> 1790003000 +0000
+data <<END
+bump checkout in codeql
+END
+M 100644 inline .github/workflows/codeql.yml
+data <<END
+name: codeql
+on: [push]
+jobs:
+  codeql:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./eng/codeql.sh
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :6
+committer Chen <chen@example.test> 1790003600 +0000
+data <<END
+bump checkout in docs
+END
+M 100644 inline .github/workflows/docs.yml
+data <<END
+name: docs
+on: [push]
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./eng/docs.sh
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :7
+committer Alice <alice@example.test> 1790004200 +0000
+data <<END
+bump checkout in format
+END
+M 100644 inline .github/workflows/format.yml
+data <<END
+name: format
+on: [push]
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./eng/format.sh
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :8
+committer Bob <bob@example.test> 1790004800 +0000
+data <<END
+bump checkout in integration
+END
+M 100644 inline .github/workflows/integration.yml
+data <<END
+name: integration
+on: [push]
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./eng/integration.sh
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :9
+committer Chen <chen@example.test> 1790005400 +0000
+data <<END
+bump checkout in nightly
+END
+M 100644 inline .github/workflows/nightly.yml
+data <<END
+name: nightly
+on: [push]
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./eng/nightly.sh
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :10
+committer Alice <alice@example.test> 1790006000 +0000
+data <<END
+bump checkout in package
+END
+M 100644 inline .github/workflows/package.yml
+data <<END
+name: package
+on: [push]
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./eng/package.sh
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :11
+committer Bob <bob@example.test> 1790006600 +0000
+data <<END
+bump checkout in test
+END
+M 100644 inline .github/workflows/test.yml
+data <<END
+name: test
+on: [push]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./eng/test.sh
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :12
+committer Alice <alice@example.test> 1790007200 +0000
+data <<END
+docs pass 1
+END
+M 100644 inline docs/alerts.md
+data <<END
+# Alerts
+
+Start the broker before you follow this page:
+
+    relay start --profile alerts
+END
+M 100644 inline docs/api-keys.md
+data <<END
+# Api keys
+
+Start the broker before you follow this page:
+
+    relay start --profile api-keys
+END
+M 100644 inline docs/archiving.md
+data <<END
+# Archiving
+
+Start the broker before you follow this page:
+
+    relay start --profile archiving
+END
+M 100644 inline docs/audit.md
+data <<END
+# Audit
+
+Start the broker before you follow this page:
+
+    relay start --profile audit
+END
+M 100644 inline docs/authentication.md
+data <<END
+# Authentication
+
+Start the broker before you follow this page:
+
+    relay start --profile authentication
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :13
+committer Bob <bob@example.test> 1790007800 +0000
+data <<END
+docs pass 2
+END
+M 100644 inline docs/backoff.md
+data <<END
+# Backoff
+
+Start the broker before you follow this page:
+
+    relay start --profile backoff
+END
+M 100644 inline docs/backups.md
+data <<END
+# Backups
+
+Start the broker before you follow this page:
+
+    relay start --profile backups
+END
+M 100644 inline docs/batching.md
+data <<END
+# Batching
+
+Start the broker before you follow this page:
+
+    relay start --profile batching
+END
+M 100644 inline docs/billing.md
+data <<END
+# Billing
+
+Start the broker before you follow this page:
+
+    relay start --profile billing
+END
+M 100644 inline docs/caching.md
+data <<END
+# Caching
+
+Start the broker before you follow this page:
+
+    relay start --profile caching
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :14
+committer Chen <chen@example.test> 1790008400 +0000
+data <<END
+docs pass 3
+END
+M 100644 inline docs/certificates.md
+data <<END
+# Certificates
+
+Start the broker before you follow this page:
+
+    relay start --profile certificates
+END
+M 100644 inline docs/clustering.md
+data <<END
+# Clustering
+
+Start the broker before you follow this page:
+
+    relay start --profile clustering
+END
+M 100644 inline docs/compression.md
+data <<END
+# Compression
+
+Start the broker before you follow this page:
+
+    relay start --profile compression
+END
+M 100644 inline docs/configuration.md
+data <<END
+# Configuration
+
+Start the broker before you follow this page:
+
+    relay start --profile configuration
+END
+M 100644 inline docs/connectors.md
+data <<END
+# Connectors
+
+Start the broker before you follow this page:
+
+    relay start --profile connectors
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :15
+committer Alice <alice@example.test> 1790009000 +0000
+data <<END
+docs pass 4
+END
+M 100644 inline docs/dead-letters.md
+data <<END
+# Dead letters
+
+Start the broker before you follow this page:
+
+    relay start --profile dead-letters
+END
+M 100644 inline docs/deployment.md
+data <<END
+# Deployment
+
+Start the broker before you follow this page:
+
+    relay start --profile deployment
+END
+M 100644 inline docs/deduplication.md
+data <<END
+# Deduplication
+
+Start the broker before you follow this page:
+
+    relay start --profile deduplication
+END
+M 100644 inline docs/diagnostics.md
+data <<END
+# Diagnostics
+
+Start the broker before you follow this page:
+
+    relay start --profile diagnostics
+END
+M 100644 inline docs/encryption.md
+data <<END
+# Encryption
+
+Start the broker before you follow this page:
+
+    relay start --profile encryption
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :16
+committer Bob <bob@example.test> 1790009600 +0000
+data <<END
+docs pass 5
+END
+M 100644 inline docs/failover.md
+data <<END
+# Failover
+
+Start the broker before you follow this page:
+
+    relay start --profile failover
+END
+M 100644 inline docs/filters.md
+data <<END
+# Filters
+
+Start the broker before you follow this page:
+
+    relay start --profile filters
+END
+M 100644 inline docs/headers.md
+data <<END
+# Headers
+
+Start the broker before you follow this page:
+
+    relay start --profile headers
+END
+M 100644 inline docs/health.md
+data <<END
+# Health
+
+Start the broker before you follow this page:
+
+    relay start --profile health
+END
+M 100644 inline docs/installation.md
+data <<END
+# Installation
+
+Start the broker before you follow this page:
+
+    relay start --profile installation
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :17
+committer Chen <chen@example.test> 1790010200 +0000
+data <<END
+docs pass 6
+END
+M 100644 inline docs/limits.md
+data <<END
+# Limits
+
+Start the broker before you follow this page:
+
+    relay start --profile limits
+END
+M 100644 inline docs/logging.md
+data <<END
+# Logging
+
+Start the broker before you follow this page:
+
+    relay start --profile logging
+END
+M 100644 inline docs/metrics.md
+data <<END
+# Metrics
+
+Start the broker before you follow this page:
+
+    relay start --profile metrics
+END
+M 100644 inline docs/migration.md
+data <<END
+# Migration
+
+Start the broker before you follow this page:
+
+    relay start --profile migration
+END
+M 100644 inline docs/monitoring.md
+data <<END
+# Monitoring
+
+Start the broker before you follow this page:
+
+    relay start --profile monitoring
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :18
+committer Alice <alice@example.test> 1790010800 +0000
+data <<END
+docs pass 7
+END
+M 100644 inline docs/ordering.md
+data <<END
+# Ordering
+
+Start the broker before you follow this page:
+
+    relay start --profile ordering
+END
+M 100644 inline docs/partitions.md
+data <<END
+# Partitions
+
+Start the broker before you follow this page:
+
+    relay start --profile partitions
+END
+M 100644 inline docs/permissions.md
+data <<END
+# Permissions
+
+Start the broker before you follow this page:
+
+    relay start --profile permissions
+END
+M 100644 inline docs/proxies.md
+data <<END
+# Proxies
+
+Start the broker before you follow this page:
+
+    relay start --profile proxies
+
+Forward the proxy to port 7400 of the broker.
+END
+M 100644 inline docs/queues.md
+data <<END
+# Queues
+
+Start the broker before you follow this page:
+
+    relay start --profile queues
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :19
+committer Bob <bob@example.test> 1790011400 +0000
+data <<END
+docs pass 8
+END
+M 100644 inline docs/quotas.md
+data <<END
+# Quotas
+
+Start the broker before you follow this page:
+
+    relay start --profile quotas
+END
+M 100644 inline docs/replay.md
+data <<END
+# Replay
+
+Start the broker before you follow this page:
+
+    relay start --profile replay
+END
+M 100644 inline docs/retention.md
+data <<END
+# Retention
+
+Start the broker before you follow this page:
+
+    relay start --profile retention
+END
+M 100644 inline docs/routing.md
+data <<END
+# Routing
+
+Start the broker before you follow this page:
+
+    relay start --profile routing
+END
+M 100644 inline docs/scaling.md
+data <<END
+# Scaling
+
+Start the broker before you follow this page:
+
+    relay start --profile scaling
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :20
+committer Chen <chen@example.test> 1790012000 +0000
+data <<END
+catalog follow-up
+END
+M 100644 inline src/Catalog/ErrorCatalog.cs
+data <<END
+namespace Relay.Catalog;
+
+public static class ErrorCatalog
+{
+    public const int DefaultRetryLimit = 5;
+
+    public static readonly IReadOnlyDictionary<int, string> Messages = new Dictionary<int, string>
+    {
+        [4000] = "The north broker timeout the message on attempt 1; see entry 4000 of the operations guide.",
+        [4001] = "The south broker rejected the message on attempt 2; see entry 4001 of the operations guide.",
+        [4002] = "The east broker throttled the message on attempt 3; see entry 4002 of the operations guide.",
+        [4003] = "The west broker malformed the message on attempt 4; see entry 4003 of the operations guide.",
+        [4004] = "The central broker unroutable the message on attempt 5; see entry 4004 of the operations guide.",
+        [4005] = "The north broker expired the message on attempt 6; see entry 4005 of the operations guide.",
+        [4006] = "The south broker duplicate the message on attempt 7; see entry 4006 of the operations guide.",
+        [4007] = "The east broker oversized the message on attempt 1; see entry 4007 of the operations guide.",
+        [4008] = "The west broker timeout the message on attempt 2; see entry 4008 of the operations guide.",
+        [4009] = "The central broker rejected the message on attempt 3; see entry 4009 of the operations guide.",
+        [4010] = "The north broker throttled the message on attempt 4; see entry 4010 of the operations guide.",
+        [4011] = "The south broker malformed the message on attempt 5; see entry 4011 of the operations guide.",
+        [4012] = "The east broker unroutable the message on attempt 6; see entry 4012 of the operations guide.",
+        [4013] = "The west broker expired the message on attempt 7; see entry 4013 of the operations guide.",
+        [4014] = "The central broker duplicate the message on attempt 1; see entry 4014 of the operations guide.",
+        [4015] = "The north broker oversized the message on attempt 2; see entry 4015 of the operations guide.",
+        [4016] = "The south broker timeout the message on attempt 3; see entry 4016 of the operations guide.",
+        [4017] = "The east broker rejected the message on attempt 4; see entry 4017 of the operations guide.",
+        [4018] = "The west broker throttled the message on attempt 5; see entry 4018 of the operations guide.",
+        [4019] = "The central broker malformed the message on attempt 6; see entry 4019 of the operations guide.",
+        [4020] = "The north broker unroutable the message on attempt 7; see entry 4020 of the operations guide.",
+        [4021] = "The south broker expired the message on attempt 1; see entry 4021 of the operations guide.",
+        [4022] = "The east broker duplicate the message on attempt 2; see entry 4022 of the operations guide.",
+        [4023] = "The west broker oversized the message on attempt 3; see entry 4023 of the operations guide.",
+        [4024] = "The central broker timeout the message on attempt 4; see entry 4024 of the operations guide.",
+        [4025] = "The north broker rejected the message on attempt 5; see entry 4025 of the operations guide.",
+        [4026] = "The south broker throttled the message on attempt 6; see entry 4026 of the operations guide.",
+        [4027] = "The east broker malformed the message on attempt 7; see entry 4027 of the operations guide.",
+        [4028] = "The west broker unroutable the message on attempt 1; see entry 4028 of the operations guide.",
+        [4029] = "The central broker expired the message on attempt 2; see entry 4029 of the operations guide.",
+        [4030] = "The north broker duplicate the message on attempt 3; see entry 4030 of the operations guide.",
+        [4031] = "The south broker oversized the message on attempt 4; see entry 4031 of the operations guide.",
+        [4032] = "The east broker timeout the message on attempt 5; see entry 4032 of the operations guide.",
+        [4033] = "The west broker rejected the message on attempt 6; see entry 4033 of the operations guide.",
+        [4034] = "The central broker throttled the message on attempt 7; see entry 4034 of the operations guide.",
+        [4035] = "The north broker malformed the message on attempt 1; see entry 4035 of the operations guide.",
+        [4036] = "The south broker unroutable the message on attempt 2; see entry 4036 of the operations guide.",
+        [4037] = "The east broker expired the message on attempt 3; see entry 4037 of the operations guide.",
+        [4038] = "The west broker duplicate the message on attempt 4; see entry 4038 of the operations guide.",
+        [4039] = "The central broker oversized the message on attempt 5; see entry 4039 of the operations guide.",
+        [4040] = "The north broker timeout the message on attempt 6; see entry 4040 of the operations guide.",
+        [4041] = "The south broker rejected the message on attempt 7; see entry 4041 of the operations guide.",
+        [4042] = "The east broker throttled the message on attempt 1; see entry 4042 of the operations guide.",
+        [4043] = "The west broker malformed the message on attempt 2; see entry 4043 of the operations guide.",
+        [4044] = "The central broker unroutable the message on attempt 3; see entry 4044 of the operations guide.",
+        [4045] = "The north broker expired the message on attempt 4; see entry 4045 of the operations guide.",
+        [4046] = "The south broker duplicate the message on attempt 5; see entry 4046 of the operations guide.",
+        [4047] = "The east broker oversized the message on attempt 6; see entry 4047 of the operations guide.",
+        [4048] = "The west broker timeout the message on attempt 7; see entry 4048 of the operations guide.",
+        [4049] = "The central broker rejected the message on attempt 1; see entry 4049 of the operations guide.",
+        [4050] = "The north broker throttled the message on attempt 2; see entry 4050 of the operations guide.",
+        [4051] = "The south broker malformed the message on attempt 3; see entry 4051 of the operations guide.",
+        [4052] = "The east broker unroutable the message on attempt 4; see entry 4052 of the operations guide.",
+        [4053] = "The west broker expired the message on attempt 5; see entry 4053 of the operations guide.",
+        [4054] = "The central broker duplicate the message on attempt 6; see entry 4054 of the operations guide.",
+        [4055] = "The north broker oversized the message on attempt 7; see entry 4055 of the operations guide.",
+        [4056] = "The south broker timeout the message on attempt 1; see entry 4056 of the operations guide.",
+        [4057] = "The east broker rejected the message on attempt 2; see entry 4057 of the operations guide.",
+        [4058] = "The west broker throttled the message on attempt 3; see entry 4058 of the operations guide.",
+        [4059] = "The central broker malformed the message on attempt 4; see entry 4059 of the operations guide.",
+        [4060] = "The north broker unroutable the message on attempt 5; see entry 4060 of the operations guide.",
+        [4061] = "The south broker expired the message on attempt 6; see entry 4061 of the operations guide.",
+        [4062] = "The east broker duplicate the message on attempt 7; see entry 4062 of the operations guide.",
+        [4063] = "The west broker oversized the message on attempt 1; see entry 4063 of the operations guide.",
+        [4064] = "The central broker timeout the message on attempt 2; see entry 4064 of the operations guide.",
+        [4065] = "The north broker rejected the message on attempt 3; see entry 4065 of the operations guide.",
+        [4066] = "The south broker throttled the message on attempt 4; see entry 4066 of the operations guide.",
+        [4067] = "The east broker malformed the message on attempt 5; see entry 4067 of the operations guide.",
+        [4068] = "The west broker unroutable the message on attempt 6; see entry 4068 of the operations guide.",
+        [4069] = "The central broker expired the message on attempt 7; see entry 4069 of the operations guide.",
+        [4070] = "The north broker duplicate the message on attempt 1; see entry 4070 of the operations guide.",
+        [4071] = "The south broker oversized the message on attempt 2; see entry 4071 of the operations guide.",
+        [4072] = "The east broker timeout the message on attempt 3; see entry 4072 of the operations guide.",
+        [4073] = "The west broker rejected the message on attempt 4; see entry 4073 of the operations guide.",
+        [4074] = "The central broker throttled the message on attempt 5; see entry 4074 of the operations guide.",
+        [4075] = "The north broker malformed the message on attempt 6; see entry 4075 of the operations guide.",
+        [4076] = "The south broker unroutable the message on attempt 7; see entry 4076 of the operations guide.",
+        [4077] = "The east broker expired the message on attempt 1; see entry 4077 of the operations guide.",
+        [4078] = "The west broker duplicate the message on attempt 2; see entry 4078 of the operations guide.",
+        [4079] = "The central broker oversized the message on attempt 3; see entry 4079 of the operations guide.",
+        [4080] = "The north broker timeout the message on attempt 4; see entry 4080 of the operations guide.",
+        [4081] = "The south broker rejected the message on attempt 5; see entry 4081 of the operations guide.",
+        [4082] = "The east broker throttled the message on attempt 6; see entry 4082 of the operations guide.",
+        [4083] = "The west broker malformed the message on attempt 7; see entry 4083 of the operations guide.",
+        [4084] = "The central broker unroutable the message on attempt 1; see entry 4084 of the operations guide.",
+        [4085] = "The north broker expired the message on attempt 2; see entry 4085 of the operations guide.",
+        [4086] = "The south broker duplicate the message on attempt 3; see entry 4086 of the operations guide.",
+        [4087] = "The east broker oversized the message on attempt 4; see entry 4087 of the operations guide.",
+        [4088] = "The west broker timeout the message on attempt 5; see entry 4088 of the operations guide.",
+        [4089] = "The central broker rejected the message on attempt 6; see entry 4089 of the operations guide.",
+        [4090] = "The north broker throttled the message on attempt 7; see entry 4090 of the operations guide.",
+        [4091] = "The south broker malformed the message on attempt 1; see entry 4091 of the operations guide.",
+        [4092] = "The east broker unroutable the message on attempt 2; see entry 4092 of the operations guide.",
+        [4093] = "The west broker expired the message on attempt 3; see entry 4093 of the operations guide.",
+        [4094] = "The central broker duplicate the message on attempt 4; see entry 4094 of the operations guide.",
+        [4095] = "The north broker oversized the message on attempt 5; see entry 4095 of the operations guide.",
+        [4096] = "The south broker timeout the message on attempt 6; see entry 4096 of the operations guide.",
+        [4097] = "The east broker rejected the message on attempt 7; see entry 4097 of the operations guide.",
+        [4098] = "The west broker throttled the message on attempt 1; see entry 4098 of the operations guide.",
+        [4099] = "The central broker malformed the message on attempt 2; see entry 4099 of the operations guide.",
+        [4100] = "The north broker unroutable the message on attempt 3; see entry 4100 of the operations guide.",
+        [4101] = "The south broker expired the message on attempt 4; see entry 4101 of the operations guide.",
+        [4102] = "The east broker duplicate the message on attempt 5; see entry 4102 of the operations guide.",
+        [4103] = "The west broker oversized the message on attempt 6; see entry 4103 of the operations guide.",
+        [4104] = "The central broker timeout the message on attempt 7; see entry 4104 of the operations guide.",
+        [4105] = "The north broker rejected the message on attempt 1; see entry 4105 of the operations guide.",
+        [4106] = "The south broker throttled the message on attempt 2; see entry 4106 of the operations guide.",
+        [4107] = "The east broker malformed the message on attempt 3; see entry 4107 of the operations guide.",
+        [4108] = "The west broker unroutable the message on attempt 4; see entry 4108 of the operations guide.",
+        [4109] = "The central broker expired the message on attempt 5; see entry 4109 of the operations guide.",
+        [4110] = "The north broker duplicate the message on attempt 6; see entry 4110 of the operations guide.",
+        [4111] = "The south broker oversized the message on attempt 7; see entry 4111 of the operations guide.",
+        [4112] = "The east broker timeout the message on attempt 1; see entry 4112 of the operations guide.",
+        [4113] = "The west broker rejected the message on attempt 2; see entry 4113 of the operations guide.",
+        [4114] = "The central broker throttled the message on attempt 3; see entry 4114 of the operations guide.",
+        [4115] = "The north broker malformed the message on attempt 4; see entry 4115 of the operations guide.",
+        [4116] = "The south broker unroutable the message on attempt 5; see entry 4116 of the operations guide.",
+        [4117] = "The east broker expired the message on attempt 6; see entry 4117 of the operations guide.",
+        [4118] = "The west broker duplicate the message on attempt 7; see entry 4118 of the operations guide.",
+        [4119] = "The central broker oversized the message on attempt 1; see entry 4119 of the operations guide.",
+        [4120] = "The north broker timeout the message on attempt 2; see entry 4120 of the operations guide.",
+        [4121] = "The south broker rejected the message on attempt 3; see entry 4121 of the operations guide.",
+        [4122] = "The east broker throttled the message on attempt 4; see entry 4122 of the operations guide.",
+        [4123] = "The west broker malformed the message on attempt 5; see entry 4123 of the operations guide.",
+        [4124] = "The central broker unroutable the message on attempt 6; see entry 4124 of the operations guide.",
+        [4125] = "The north broker expired the message on attempt 7; see entry 4125 of the operations guide.",
+        [4126] = "The south broker duplicate the message on attempt 1; see entry 4126 of the operations guide.",
+        [4127] = "The east broker oversized the message on attempt 2; see entry 4127 of the operations guide.",
+        [4128] = "The west broker timeout the message on attempt 3; see entry 4128 of the operations guide.",
+        [4129] = "The central broker rejected the message on attempt 4; see entry 4129 of the operations guide.",
+        [4130] = "The north broker throttled the message on attempt 5; see entry 4130 of the operations guide.",
+        [4131] = "The south broker malformed the message on attempt 6; see entry 4131 of the operations guide.",
+        [4132] = "The east broker unroutable the message on attempt 7; see entry 4132 of the operations guide.",
+        [4133] = "The west broker expired the message on attempt 1; see entry 4133 of the operations guide.",
+        [4134] = "The central broker duplicate the message on attempt 2; see entry 4134 of the operations guide.",
+        [4135] = "The north broker oversized the message on attempt 3; see entry 4135 of the operations guide.",
+        [4136] = "The south broker timeout the message on attempt 4; see entry 4136 of the operations guide.",
+        [4137] = "The east broker rejected the message on attempt 5; see entry 4137 of the operations guide.",
+        [4138] = "The west broker throttled the message on attempt 6; see entry 4138 of the operations guide.",
+        [4139] = "The central broker malformed the message on attempt 7; see entry 4139 of the operations guide.",
+        [4140] = "The north broker unroutable the message on attempt 1; see entry 4140 of the operations guide.",
+        [4141] = "The south broker expired the message on attempt 2; see entry 4141 of the operations guide.",
+        [4142] = "The east broker duplicate the message on attempt 3; see entry 4142 of the operations guide.",
+        [4143] = "The west broker oversized the message on attempt 4; see entry 4143 of the operations guide.",
+        [4144] = "The central broker timeout the message on attempt 5; see entry 4144 of the operations guide.",
+        [4145] = "The north broker rejected the message on attempt 6; see entry 4145 of the operations guide.",
+        [4146] = "The south broker throttled the message on attempt 7; see entry 4146 of the operations guide.",
+        [4147] = "The east broker malformed the message on attempt 1; see entry 4147 of the operations guide.",
+        [4148] = "The west broker unroutable the message on attempt 2; see entry 4148 of the operations guide.",
+        [4149] = "The central broker expired the message on attempt 3; see entry 4149 of the operations guide.",
+        [4150] = "The north broker duplicate the message on attempt 4; see entry 4150 of the operations guide.",
+        [4151] = "The south broker oversized the message on attempt 5; see entry 4151 of the operations guide.",
+        [4152] = "The east broker timeout the message on attempt 6; see entry 4152 of the operations guide.",
+        [4153] = "The west broker rejected the message on attempt 7; see entry 4153 of the operations guide.",
+        [4154] = "The central broker throttled the message on attempt 1; see entry 4154 of the operations guide.",
+        [4155] = "The north broker malformed the message on attempt 2; see entry 4155 of the operations guide.",
+        [4156] = "The south broker unroutable the message on attempt 3; see entry 4156 of the operations guide.",
+        [4157] = "The east broker expired the message on attempt 4; see entry 4157 of the operations guide.",
+        [4158] = "The west broker duplicate the message on attempt 5; see entry 4158 of the operations guide.",
+        [4159] = "The central broker oversized the message on attempt 6; see entry 4159 of the operations guide.",
+        [4160] = "The north broker timeout the message on attempt 7; see entry 4160 of the operations guide.",
+        [4161] = "The south broker rejected the message on attempt 1; see entry 4161 of the operations guide.",
+        [4162] = "The east broker throttled the message on attempt 2; see entry 4162 of the operations guide.",
+        [4163] = "The west broker malformed the message on attempt 3; see entry 4163 of the operations guide.",
+        [4164] = "The central broker unroutable the message on attempt 4; see entry 4164 of the operations guide.",
+        [4165] = "The north broker expired the message on attempt 5; see entry 4165 of the operations guide.",
+        [4166] = "The south broker duplicate the message on attempt 6; see entry 4166 of the operations guide.",
+        [4167] = "The east broker oversized the message on attempt 7; see entry 4167 of the operations guide.",
+        [4168] = "The west broker timeout the message on attempt 1; see entry 4168 of the operations guide.",
+        [4169] = "The central broker rejected the message on attempt 2; see entry 4169 of the operations guide.",
+        [4170] = "The north broker throttled the message on attempt 3; see entry 4170 of the operations guide.",
+        [4171] = "The south broker malformed the message on attempt 4; see entry 4171 of the operations guide.",
+        [4172] = "The east broker unroutable the message on attempt 5; see entry 4172 of the operations guide.",
+        [4173] = "The west broker expired the message on attempt 6; see entry 4173 of the operations guide.",
+        [4174] = "The central broker duplicate the message on attempt 7; see entry 4174 of the operations guide.",
+        [4175] = "The north broker oversized the message on attempt 1; see entry 4175 of the operations guide.",
+        [4176] = "The south broker timeout the message on attempt 2; see entry 4176 of the operations guide.",
+        [4177] = "The east broker rejected the message on attempt 3; see entry 4177 of the operations guide.",
+        [4178] = "The west broker throttled the message on attempt 4; see entry 4178 of the operations guide.",
+        [4179] = "The central broker malformed the message on attempt 5; see entry 4179 of the operations guide.",
+        [4180] = "The north broker unroutable the message on attempt 6; see entry 4180 of the operations guide.",
+        [4181] = "The south broker expired the message on attempt 7; see entry 4181 of the operations guide.",
+        [4182] = "The east broker duplicate the message on attempt 1; see entry 4182 of the operations guide.",
+        [4183] = "The west broker oversized the message on attempt 2; see entry 4183 of the operations guide.",
+        [4184] = "The central broker timeout the message on attempt 3; see entry 4184 of the operations guide.",
+        [4185] = "The north broker rejected the message on attempt 4; see entry 4185 of the operations guide.",
+        [4186] = "The south broker throttled the message on attempt 5; see entry 4186 of the operations guide.",
+        [4187] = "The east broker malformed the message on attempt 6; see entry 4187 of the operations guide.",
+        [4188] = "The west broker unroutable the message on attempt 7; see entry 4188 of the operations guide.",
+        [4189] = "The central broker expired the message on attempt 1; see entry 4189 of the operations guide.",
+        [4190] = "The north broker duplicate the message on attempt 2; see entry 4190 of the operations guide.",
+        [4191] = "The south broker oversized the message on attempt 3; see entry 4191 of the operations guide.",
+        [4192] = "The east broker timeout the message on attempt 4; see entry 4192 of the operations guide.",
+        [4193] = "The west broker rejected the message on attempt 5; see entry 4193 of the operations guide.",
+        [4194] = "The central broker throttled the message on attempt 6; see entry 4194 of the operations guide.",
+        [4195] = "The north broker malformed the message on attempt 7; see entry 4195 of the operations guide.",
+        [4196] = "The south broker unroutable the message on attempt 1; see entry 4196 of the operations guide.",
+        [4197] = "The east broker expired the message on attempt 2; see entry 4197 of the operations guide.",
+        [4198] = "The west broker duplicate the message on attempt 3; see entry 4198 of the operations guide.",
+        [4199] = "The central broker oversized the message on attempt 4; see entry 4199 of the operations guide.",
+        [4200] = "The north broker timeout the message on attempt 5; see entry 4200 of the operations guide.",
+        [4201] = "The south broker rejected the message on attempt 6; see entry 4201 of the operations guide.",
+        [4202] = "The east broker throttled the message on attempt 7; see entry 4202 of the operations guide.",
+        [4203] = "The west broker malformed the message on attempt 1; see entry 4203 of the operations guide.",
+        [4204] = "The central broker unroutable the message on attempt 2; see entry 4204 of the operations guide.",
+        [4205] = "The north broker expired the message on attempt 3; see entry 4205 of the operations guide.",
+        [4206] = "The south broker duplicate the message on attempt 4; see entry 4206 of the operations guide.",
+        [4207] = "The east broker oversized the message on attempt 5; see entry 4207 of the operations guide.",
+        [4208] = "The west broker timeout the message on attempt 6; see entry 4208 of the operations guide.",
+        [4209] = "The central broker rejected the message on attempt 7; see entry 4209 of the operations guide.",
+        [4210] = "The north broker throttled the message on attempt 1; see entry 4210 of the operations guide.",
+        [4211] = "The south broker malformed the message on attempt 2; see entry 4211 of the operations guide.",
+        [4212] = "The east broker unroutable the message on attempt 3; see entry 4212 of the operations guide.",
+        [4213] = "The west broker expired the message on attempt 4; see entry 4213 of the operations guide.",
+        [4214] = "The central broker duplicate the message on attempt 5; see entry 4214 of the operations guide.",
+        [4215] = "The north broker oversized the message on attempt 6; see entry 4215 of the operations guide.",
+        [4216] = "The south broker timeout the message on attempt 7; see entry 4216 of the operations guide.",
+        [4217] = "The east broker rejected the message on attempt 1; see entry 4217 of the operations guide.",
+        [4218] = "The west broker throttled the message on attempt 2; see entry 4218 of the operations guide.",
+        [4219] = "The central broker malformed the message on attempt 3; see entry 4219 of the operations guide.",
+        [4220] = "The north broker unroutable the message on attempt 4; see entry 4220 of the operations guide.",
+        [4221] = "The south broker expired the message on attempt 5; see entry 4221 of the operations guide.",
+        [4222] = "The east broker duplicate the message on attempt 6; see entry 4222 of the operations guide.",
+        [4223] = "The west broker oversized the message on attempt 7; see entry 4223 of the operations guide.",
+        [4224] = "The central broker timeout the message on attempt 1; see entry 4224 of the operations guide.",
+        [4225] = "The north broker rejected the message on attempt 2; see entry 4225 of the operations guide.",
+        [4226] = "The south broker throttled the message on attempt 3; see entry 4226 of the operations guide.",
+        [4227] = "The east broker malformed the message on attempt 4; see entry 4227 of the operations guide.",
+        [4228] = "The west broker unroutable the message on attempt 5; see entry 4228 of the operations guide.",
+        [4229] = "The central broker expired the message on attempt 6; see entry 4229 of the operations guide.",
+        [4230] = "The north broker duplicate the message on attempt 7; see entry 4230 of the operations guide.",
+        [4231] = "The south broker oversized the message on attempt 1; see entry 4231 of the operations guide.",
+        [4232] = "The east broker timeout the message on attempt 2; see entry 4232 of the operations guide.",
+        [4233] = "The west broker rejected the message on attempt 3; see entry 4233 of the operations guide.",
+        [4234] = "The central broker throttled the message on attempt 4; see entry 4234 of the operations guide.",
+        [4235] = "The north broker malformed the message on attempt 5; see entry 4235 of the operations guide.",
+        [4236] = "The south broker unroutable the message on attempt 6; see entry 4236 of the operations guide.",
+        [4237] = "The east broker expired the message on attempt 7; see entry 4237 of the operations guide.",
+        [4238] = "The west broker duplicate the message on attempt 1; see entry 4238 of the operations guide.",
+        [4239] = "The central broker oversized the message on attempt 2; see entry 4239 of the operations guide.",
+        [4240] = "The north broker timeout the message on attempt 3; see entry 4240 of the operations guide.",
+        [4241] = "The south broker rejected the message on attempt 4; see entry 4241 of the operations guide.",
+        [4242] = "The east broker throttled the message on attempt 5; see entry 4242 of the operations guide.",
+        [4243] = "The west broker malformed the message on attempt 6; see entry 4243 of the operations guide.",
+        [4244] = "The central broker unroutable the message on attempt 7; see entry 4244 of the operations guide.",
+        [4245] = "The north broker expired the message on attempt 1; see entry 4245 of the operations guide.",
+        [4246] = "The south broker duplicate the message on attempt 2; see entry 4246 of the operations guide.",
+        [4247] = "The east broker oversized the message on attempt 3; see entry 4247 of the operations guide.",
+        [4248] = "The west broker timeout the message on attempt 4; see entry 4248 of the operations guide.",
+        [4249] = "The central broker rejected the message on attempt 5; see entry 4249 of the operations guide.",
+        [4250] = "The north broker throttled the message on attempt 6; see entry 4250 of the operations guide.",
+        [4251] = "The south broker malformed the message on attempt 7; see entry 4251 of the operations guide.",
+        [4252] = "The east broker unroutable the message on attempt 1; see entry 4252 of the operations guide.",
+        [4253] = "The west broker expired the message on attempt 2; see entry 4253 of the operations guide.",
+        [4254] = "The central broker duplicate the message on attempt 3; see entry 4254 of the operations guide.",
+        [4255] = "The north broker oversized the message on attempt 4; see entry 4255 of the operations guide.",
+        [4256] = "The south broker timeout the message on attempt 5; see entry 4256 of the operations guide.",
+        [4257] = "The east broker rejected the message on attempt 6; see entry 4257 of the operations guide.",
+        [4258] = "The west broker throttled the message on attempt 7; see entry 4258 of the operations guide.",
+        [4259] = "The central broker malformed the message on attempt 1; see entry 4259 of the operations guide.",
+        [4260] = "The north broker unroutable the message on attempt 2; see entry 4260 of the operations guide.",
+        [4261] = "The south broker expired the message on attempt 3; see entry 4261 of the operations guide.",
+        [4262] = "The east broker duplicate the message on attempt 4; see entry 4262 of the operations guide.",
+        [4263] = "The west broker oversized the message on attempt 5; see entry 4263 of the operations guide.",
+        [4264] = "The central broker timeout the message on attempt 6; see entry 4264 of the operations guide.",
+        [4265] = "The north broker rejected the message on attempt 7; see entry 4265 of the operations guide.",
+        [4266] = "The south broker throttled the message on attempt 1; see entry 4266 of the operations guide.",
+        [4267] = "The east broker malformed the message on attempt 2; see entry 4267 of the operations guide.",
+        [4268] = "The west broker unroutable the message on attempt 3; see entry 4268 of the operations guide.",
+        [4269] = "The central broker expired the message on attempt 4; see entry 4269 of the operations guide.",
+        [4270] = "The north broker duplicate the message on attempt 5; see entry 4270 of the operations guide.",
+        [4271] = "The south broker oversized the message on attempt 6; see entry 4271 of the operations guide.",
+        [4272] = "The east broker timeout the message on attempt 7; see entry 4272 of the operations guide.",
+        [4273] = "The west broker rejected the message on attempt 1; see entry 4273 of the operations guide.",
+        [4274] = "The central broker throttled the message on attempt 2; see entry 4274 of the operations guide.",
+        [4275] = "The north broker malformed the message on attempt 3; see entry 4275 of the operations guide.",
+        [4276] = "The south broker unroutable the message on attempt 4; see entry 4276 of the operations guide.",
+        [4277] = "The east broker expired the message on attempt 5; see entry 4277 of the operations guide.",
+        [4278] = "The west broker duplicate the message on attempt 6; see entry 4278 of the operations guide.",
+        [4279] = "The central broker oversized the message on attempt 7; see entry 4279 of the operations guide.",
+        [4280] = "The north broker timeout the message on attempt 1; see entry 4280 of the operations guide.",
+        [4281] = "The south broker rejected the message on attempt 2; see entry 4281 of the operations guide.",
+        [4282] = "The east broker throttled the message on attempt 3; see entry 4282 of the operations guide.",
+        [4283] = "The west broker malformed the message on attempt 4; see entry 4283 of the operations guide.",
+        [4284] = "The central broker unroutable the message on attempt 5; see entry 4284 of the operations guide.",
+        [4285] = "The north broker expired the message on attempt 6; see entry 4285 of the operations guide.",
+        [4286] = "The south broker duplicate the message on attempt 7; see entry 4286 of the operations guide.",
+        [4287] = "The east broker oversized the message on attempt 1; see entry 4287 of the operations guide.",
+        [4288] = "The west broker timeout the message on attempt 2; see entry 4288 of the operations guide.",
+        [4289] = "The central broker rejected the message on attempt 3; see entry 4289 of the operations guide.",
+        [4290] = "The north broker throttled the message on attempt 4; see entry 4290 of the operations guide.",
+        [4291] = "The south broker malformed the message on attempt 5; see entry 4291 of the operations guide.",
+        [4292] = "The east broker unroutable the message on attempt 6; see entry 4292 of the operations guide.",
+        [4293] = "The west broker expired the message on attempt 7; see entry 4293 of the operations guide.",
+        [4294] = "The central broker duplicate the message on attempt 1; see entry 4294 of the operations guide.",
+        [4295] = "The north broker oversized the message on attempt 2; see entry 4295 of the operations guide.",
+        [4296] = "The south broker timeout the message on attempt 3; see entry 4296 of the operations guide.",
+        [4297] = "The east broker rejected the message on attempt 4; see entry 4297 of the operations guide.",
+        [4298] = "The west broker throttled the message on attempt 5; see entry 4298 of the operations guide.",
+        [4299] = "The central broker malformed the message on attempt 6; see entry 4299 of the operations guide.",
+        [4300] = "The north broker unroutable the message on attempt 7; see entry 4300 of the operations guide.",
+        [4301] = "The south broker expired the message on attempt 1; see entry 4301 of the operations guide.",
+        [4302] = "The east broker duplicate the message on attempt 2; see entry 4302 of the operations guide.",
+        [4303] = "The west broker oversized the message on attempt 3; see entry 4303 of the operations guide.",
+        [4304] = "The central broker timeout the message on attempt 4; see entry 4304 of the operations guide.",
+        [4305] = "The north broker rejected the message on attempt 5; see entry 4305 of the operations guide.",
+        [4306] = "The south broker throttled the message on attempt 6; see entry 4306 of the operations guide.",
+        [4307] = "The east broker malformed the message on attempt 7; see entry 4307 of the operations guide.",
+        [4308] = "The west broker unroutable the message on attempt 1; see entry 4308 of the operations guide.",
+        [4309] = "The central broker expired the message on attempt 2; see entry 4309 of the operations guide.",
+        [4310] = "The north broker duplicate the message on attempt 3; see entry 4310 of the operations guide.",
+        [4311] = "The south broker oversized the message on attempt 4; see entry 4311 of the operations guide.",
+        [4312] = "The east broker timeout the message on attempt 5; see entry 4312 of the operations guide.",
+        [4313] = "The west broker rejected the message on attempt 6; see entry 4313 of the operations guide.",
+        [4314] = "The central broker throttled the message on attempt 7; see entry 4314 of the operations guide.",
+        [4315] = "The north broker malformed the message on attempt 1; see entry 4315 of the operations guide.",
+        [4316] = "The south broker unroutable the message on attempt 2; see entry 4316 of the operations guide.",
+        [4317] = "The east broker expired the message on attempt 3; see entry 4317 of the operations guide.",
+        [4318] = "The west broker duplicate the message on attempt 4; see entry 4318 of the operations guide.",
+        [4319] = "The central broker oversized the message on attempt 5; see entry 4319 of the operations guide.",
+        [4320] = "The north broker timeout the message on attempt 6; see entry 4320 of the operations guide.",
+        [4321] = "The south broker rejected the message on attempt 7; see entry 4321 of the operations guide.",
+        [4322] = "The east broker throttled the message on attempt 1; see entry 4322 of the operations guide.",
+        [4323] = "The west broker malformed the message on attempt 2; see entry 4323 of the operations guide.",
+        [4324] = "The central broker unroutable the message on attempt 3; see entry 4324 of the operations guide.",
+        [4325] = "The north broker expired the message on attempt 4; see entry 4325 of the operations guide.",
+        [4326] = "The south broker duplicate the message on attempt 5; see entry 4326 of the operations guide.",
+        [4327] = "The east broker oversized the message on attempt 6; see entry 4327 of the operations guide.",
+        [4328] = "The west broker timeout the message on attempt 7; see entry 4328 of the operations guide.",
+        [4329] = "The central broker rejected the message on attempt 1; see entry 4329 of the operations guide.",
+        [4330] = "The north broker throttled the message on attempt 2; see entry 4330 of the operations guide.",
+        [4331] = "The south broker malformed the message on attempt 3; see entry 4331 of the operations guide.",
+        [4332] = "The east broker unroutable the message on attempt 4; see entry 4332 of the operations guide.",
+        [4333] = "The west broker expired the message on attempt 5; see entry 4333 of the operations guide.",
+        [4334] = "The central broker duplicate the message on attempt 6; see entry 4334 of the operations guide.",
+        [4335] = "The north broker oversized the message on attempt 7; see entry 4335 of the operations guide.",
+        [4336] = "The south broker timeout the message on attempt 1; see entry 4336 of the operations guide.",
+        [4337] = "The east broker rejected the message on attempt 2; see entry 4337 of the operations guide.",
+        [4338] = "The west broker throttled the message on attempt 3; see entry 4338 of the operations guide.",
+        [4339] = "The central broker malformed the message on attempt 4; see entry 4339 of the operations guide.",
+        [4340] = "The north broker unroutable the message on attempt 5; see entry 4340 of the operations guide.",
+        [4341] = "The south broker expired the message on attempt 6; see entry 4341 of the operations guide.",
+        [4342] = "The east broker duplicate the message on attempt 7; see entry 4342 of the operations guide.",
+        [4343] = "The west broker oversized the message on attempt 1; see entry 4343 of the operations guide.",
+        [4344] = "The central broker timeout the message on attempt 2; see entry 4344 of the operations guide.",
+        [4345] = "The north broker rejected the message on attempt 3; see entry 4345 of the operations guide.",
+        [4346] = "The south broker throttled the message on attempt 4; see entry 4346 of the operations guide.",
+        [4347] = "The east broker malformed the message on attempt 5; see entry 4347 of the operations guide.",
+        [4348] = "The west broker unroutable the message on attempt 6; see entry 4348 of the operations guide.",
+        [4349] = "The central broker expired the message on attempt 7; see entry 4349 of the operations guide.",
+        [4350] = "The north broker duplicate the message on attempt 1; see entry 4350 of the operations guide.",
+        [4351] = "The south broker oversized the message on attempt 2; see entry 4351 of the operations guide.",
+        [4352] = "The east broker timeout the message on attempt 3; see entry 4352 of the operations guide.",
+        [4353] = "The west broker rejected the message on attempt 4; see entry 4353 of the operations guide.",
+        [4354] = "The central broker throttled the message on attempt 5; see entry 4354 of the operations guide.",
+        [4355] = "The north broker malformed the message on attempt 6; see entry 4355 of the operations guide.",
+        [4356] = "The south broker unroutable the message on attempt 7; see entry 4356 of the operations guide.",
+        [4357] = "The east broker expired the message on attempt 1; see entry 4357 of the operations guide.",
+        [4358] = "The west broker duplicate the message on attempt 2; see entry 4358 of the operations guide.",
+        [4359] = "The central broker oversized the message on attempt 3; see entry 4359 of the operations guide.",
+        [4360] = "The north broker timeout the message on attempt 4; see entry 4360 of the operations guide.",
+        [4361] = "The south broker rejected the message on attempt 5; see entry 4361 of the operations guide.",
+        [4362] = "The east broker throttled the message on attempt 6; see entry 4362 of the operations guide.",
+        [4363] = "The west broker malformed the message on attempt 7; see entry 4363 of the operations guide.",
+        [4364] = "The central broker unroutable the message on attempt 1; see entry 4364 of the operations guide.",
+        [4365] = "The north broker expired the message on attempt 2; see entry 4365 of the operations guide.",
+        [4366] = "The south broker duplicate the message on attempt 3; see entry 4366 of the operations guide.",
+        [4367] = "The east broker oversized the message on attempt 4; see entry 4367 of the operations guide.",
+        [4368] = "The west broker timeout the message on attempt 5; see entry 4368 of the operations guide.",
+        [4369] = "The central broker rejected the message on attempt 6; see entry 4369 of the operations guide.",
+        [4370] = "The north broker throttled the message on attempt 7; see entry 4370 of the operations guide.",
+        [4371] = "The south broker malformed the message on attempt 1; see entry 4371 of the operations guide.",
+        [4372] = "The east broker unroutable the message on attempt 2; see entry 4372 of the operations guide.",
+        [4373] = "The west broker expired the message on attempt 3; see entry 4373 of the operations guide.",
+        [4374] = "The central broker duplicate the message on attempt 4; see entry 4374 of the operations guide.",
+        [4375] = "The north broker oversized the message on attempt 5; see entry 4375 of the operations guide.",
+        [4376] = "The south broker timeout the message on attempt 6; see entry 4376 of the operations guide.",
+        [4377] = "The east broker rejected the message on attempt 7; see entry 4377 of the operations guide.",
+        [4378] = "The west broker throttled the message on attempt 1; see entry 4378 of the operations guide.",
+        [4379] = "The central broker malformed the message on attempt 2; see entry 4379 of the operations guide.",
+        [4380] = "The north broker unroutable the message on attempt 3; see entry 4380 of the operations guide.",
+        [4381] = "The south broker expired the message on attempt 4; see entry 4381 of the operations guide.",
+        [4382] = "The east broker duplicate the message on attempt 5; see entry 4382 of the operations guide.",
+        [4383] = "The west broker oversized the message on attempt 6; see entry 4383 of the operations guide.",
+        [4384] = "The central broker timeout the message on attempt 7; see entry 4384 of the operations guide.",
+        [4385] = "The north broker rejected the message on attempt 1; see entry 4385 of the operations guide.",
+        [4386] = "The south broker throttled the message on attempt 2; see entry 4386 of the operations guide.",
+        [4387] = "The east broker malformed the message on attempt 3; see entry 4387 of the operations guide.",
+        [4388] = "The west broker unroutable the message on attempt 4; see entry 4388 of the operations guide.",
+        [4389] = "The central broker expired the message on attempt 5; see entry 4389 of the operations guide.",
+        [4390] = "The north broker duplicate the message on attempt 6; see entry 4390 of the operations guide.",
+        [4391] = "The south broker oversized the message on attempt 7; see entry 4391 of the operations guide.",
+        [4392] = "The east broker timeout the message on attempt 1; see entry 4392 of the operations guide.",
+        [4393] = "The west broker rejected the message on attempt 2; see entry 4393 of the operations guide.",
+        [4394] = "The central broker throttled the message on attempt 3; see entry 4394 of the operations guide.",
+        [4395] = "The north broker malformed the message on attempt 4; see entry 4395 of the operations guide.",
+        [4396] = "The south broker unroutable the message on attempt 5; see entry 4396 of the operations guide.",
+        [4397] = "The east broker expired the message on attempt 6; see entry 4397 of the operations guide.",
+        [4398] = "The west broker duplicate the message on attempt 7; see entry 4398 of the operations guide.",
+        [4399] = "The central broker oversized the message on attempt 1; see entry 4399 of the operations guide.",
+        [4400] = "The north broker timeout the message on attempt 2; see entry 4400 of the operations guide.",
+        [4401] = "The south broker rejected the message on attempt 3; see entry 4401 of the operations guide.",
+        [4402] = "The east broker throttled the message on attempt 4; see entry 4402 of the operations guide.",
+        [4403] = "The west broker malformed the message on attempt 5; see entry 4403 of the operations guide.",
+        [4404] = "The central broker unroutable the message on attempt 6; see entry 4404 of the operations guide.",
+        [4405] = "The north broker expired the message on attempt 7; see entry 4405 of the operations guide.",
+        [4406] = "The south broker duplicate the message on attempt 1; see entry 4406 of the operations guide.",
+        [4407] = "The east broker oversized the message on attempt 2; see entry 4407 of the operations guide.",
+        [4408] = "The west broker timeout the message on attempt 3; see entry 4408 of the operations guide.",
+        [4409] = "The central broker rejected the message on attempt 4; see entry 4409 of the operations guide.",
+        [4410] = "The north broker throttled the message on attempt 5; see entry 4410 of the operations guide.",
+        [4411] = "The south broker malformed the message on attempt 6; see entry 4411 of the operations guide.",
+        [4412] = "The east broker unroutable the message on attempt 7; see entry 4412 of the operations guide.",
+        [4413] = "The west broker expired the message on attempt 1; see entry 4413 of the operations guide.",
+        [4414] = "The central broker duplicate the message on attempt 2; see entry 4414 of the operations guide.",
+        [4415] = "The north broker oversized the message on attempt 3; see entry 4415 of the operations guide.",
+        [4416] = "The south broker timeout the message on attempt 4; see entry 4416 of the operations guide.",
+        [4417] = "The east broker rejected the message on attempt 5; see entry 4417 of the operations guide.",
+        [4418] = "The west broker throttled the message on attempt 6; see entry 4418 of the operations guide.",
+        [4419] = "The central broker malformed the message on attempt 7; see entry 4419 of the operations guide.",
+    };
+
+    public static string Describe(int code, string connectionString) =>
+        Messages.TryGetValue(code, out var text) ? text : $"Unknown error {code}.";
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :21
+committer Alice <alice@example.test> 1790012600 +0000
+data <<END
+move core ids 1
+END
+M 100644 inline src/Core/AckId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record AckId(string Value);
+END
+M 100644 inline src/Core/AddressId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record AddressId(string Value);
+END
+M 100644 inline src/Core/ArchiveId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record ArchiveId(string Value);
+END
+M 100644 inline src/Core/BackoffId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record BackoffId(string Value);
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :22
+committer Bob <bob@example.test> 1790013200 +0000
+data <<END
+move core ids 2
+END
+M 100644 inline src/Core/BatchId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record BatchId(string Value);
+END
+M 100644 inline src/Core/BindingId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record BindingId(string Value);
+END
+M 100644 inline src/Core/BrokerId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record BrokerId(string Value);
+END
+M 100644 inline src/Core/BufferId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record BufferId(string Value);
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :23
+committer Chen <chen@example.test> 1790013800 +0000
+data <<END
+move core ids 3
+END
+M 100644 inline src/Core/ChannelId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record ChannelId(string Value);
+END
+M 100644 inline src/Core/CheckpointId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record CheckpointId(string Value);
+END
+M 100644 inline src/Core/ClockId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record ClockId(string Value);
+END
+M 100644 inline src/Core/ClusterId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record ClusterId(string Value);
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :24
+committer Alice <alice@example.test> 1790014400 +0000
+data <<END
+move core ids 4
+END
+M 100644 inline src/Core/CodecId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record CodecId(string Value);
+END
+M 100644 inline src/Core/ConsumerId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record ConsumerId(string Value);
+END
+M 100644 inline src/Core/CursorId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record CursorId(string Value);
+END
+M 100644 inline src/Core/DeadlineId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record DeadlineId(string Value);
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :25
+committer Bob <bob@example.test> 1790015000 +0000
+data <<END
+move core ids 5
+END
+M 100644 inline src/Core/DeliveryId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record DeliveryId(string Value);
+END
+M 100644 inline src/Core/DigestId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record DigestId(string Value);
+END
+M 100644 inline src/Core/EnvelopeId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record EnvelopeId(string Value);
+END
+M 100644 inline src/Core/ExchangeId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record ExchangeId(string Value);
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :26
+committer Chen <chen@example.test> 1790015600 +0000
+data <<END
+move core ids 6
+END
+M 100644 inline src/Core/FilterId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record FilterId(string Value);
+END
+M 100644 inline src/Core/FrameId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record FrameId(string Value);
+END
+M 100644 inline src/Core/GateId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record GateId(string Value);
+END
+M 100644 inline src/Core/HeaderId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record HeaderId(string Value);
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :27
+committer Alice <alice@example.test> 1790016200 +0000
+data <<END
+move core ids 7
+END
+M 100644 inline src/Core/HeartbeatId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record HeartbeatId(string Value);
+END
+M 100644 inline src/Core/HostId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record HostId(string Value);
+END
+M 100644 inline src/Core/InboxId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record InboxId(string Value);
+END
+M 100644 inline src/Core/IndexId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record IndexId(string Value);
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :28
+committer Bob <bob@example.test> 1790016800 +0000
+data <<END
+move core ids 8
+END
+M 100644 inline src/Core/JournalId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record JournalId(string Value);
+END
+M 100644 inline src/Core/LeaseId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record LeaseId(string Value);
+END
+M 100644 inline src/Core/LedgerId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record LedgerId(string Value);
+END
+M 100644 inline src/Core/LimitId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record LimitId(string Value);
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :29
+committer Chen <chen@example.test> 1790017400 +0000
+data <<END
+move core ids 9
+END
+M 100644 inline src/Core/LinkId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record LinkId(string Value);
+END
+M 100644 inline src/Core/LockId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record LockId(string Value);
+END
+M 100644 inline src/Core/MessageId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record MessageId(string Value);
+END
+M 100644 inline src/Core/MeterId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record MeterId(string Value);
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :30
+committer Alice <alice@example.test> 1790018000 +0000
+data <<END
+move core ids 10
+END
+M 100644 inline src/Core/MirrorId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record MirrorId(string Value);
+END
+M 100644 inline src/Core/NodeId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record NodeId(string Value);
+END
+M 100644 inline src/Core/OffsetId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record OffsetId(string Value);
+END
+M 100644 inline src/Core/OutboxId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record OutboxId(string Value);
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :31
+committer Bob <bob@example.test> 1790018600 +0000
+data <<END
+move core ids 11
+END
+M 100644 inline src/Core/PartitionId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record PartitionId(string Value);
+END
+M 100644 inline src/Core/PayloadId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record PayloadId(string Value);
+END
+M 100644 inline src/Core/PeerId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record PeerId(string Value);
+END
+M 100644 inline src/Core/PipelineId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record PipelineId(string Value);
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :32
+committer Chen <chen@example.test> 1790019200 +0000
+data <<END
+move core ids 12
+END
+M 100644 inline src/Core/PoolId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record PoolId(string Value);
+END
+M 100644 inline src/Core/ProducerId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record ProducerId(string Value);
+END
+M 100644 inline src/Core/QueueId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record QueueId(string Value);
+END
+M 100644 inline src/Core/QuotaId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record QuotaId(string Value);
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :33
+committer Alice <alice@example.test> 1790019800 +0000
+data <<END
+move core ids 13
+END
+M 100644 inline src/Core/ReceiptId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record ReceiptId(string Value);
+END
+M 100644 inline src/Core/ReplayId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record ReplayId(string Value);
+END
+M 100644 inline src/Core/RouteId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record RouteId(string Value);
+END
+M 100644 inline src/Core/ScheduleId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record ScheduleId(string Value);
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :34
+committer Bob <bob@example.test> 1790020400 +0000
+data <<END
+move core ids 14
+END
+M 100644 inline src/Core/SegmentId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record SegmentId(string Value);
+END
+M 100644 inline src/Core/SessionId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record SessionId(string Value);
+END
+M 100644 inline src/Core/ShardId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record ShardId(string Value);
+END
+M 100644 inline src/Core/SignalId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record SignalId(string Value);
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :35
+committer Chen <chen@example.test> 1790021000 +0000
+data <<END
+move core ids 15
+END
+M 100644 inline src/Core/SnapshotId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record SnapshotId(string Value);
+END
+M 100644 inline src/Core/StreamId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record StreamId(string Value);
+END
+M 100644 inline src/Core/TopicId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record TopicId(string Value);
+END
+M 100644 inline src/Core/WindowId.cs
+data <<END
+namespace Relay.Core;
+
+public sealed record WindowId(string Value);
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :36
+committer Alice <alice@example.test> 1790021600 +0000
+data <<END
+add Amber client
+END
+M 100644 inline src/Connectors/Amber/AmberClient.cs
+data <<END
+namespace Relay.Connectors.Amber;
+
+public sealed class AmberClient(AmberOptions options) : IConnector
+{
+    public string Name => "amber";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :37
+committer Bob <bob@example.test> 1790022200 +0000
+data <<END
+add Amber options and test
+END
+M 100644 inline src/Connectors/Amber/AmberOptions.cs
+data <<END
+namespace Relay.Connectors.Amber;
+
+public sealed class AmberOptions
+{
+    public Uri Endpoint { get; set; } = new("https://amber.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/AmberClientTest.cs
+data <<END
+public class AmberClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("amber", new AmberClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :38
+committer Bob <bob@example.test> 1790022800 +0000
+data <<END
+add Aspen client
+END
+M 100644 inline src/Connectors/Aspen/AspenClient.cs
+data <<END
+namespace Relay.Connectors.Aspen;
+
+public sealed class AspenClient(AspenOptions options) : IConnector
+{
+    public string Name => "aspen";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :39
+committer Chen <chen@example.test> 1790023400 +0000
+data <<END
+add Aspen options and test
+END
+M 100644 inline src/Connectors/Aspen/AspenOptions.cs
+data <<END
+namespace Relay.Connectors.Aspen;
+
+public sealed class AspenOptions
+{
+    public Uri Endpoint { get; set; } = new("https://aspen.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/AspenClientTest.cs
+data <<END
+public class AspenClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("aspen", new AspenClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :40
+committer Chen <chen@example.test> 1790024000 +0000
+data <<END
+add Birch client
+END
+M 100644 inline src/Connectors/Birch/BirchClient.cs
+data <<END
+namespace Relay.Connectors.Birch;
+
+public sealed class BirchClient(BirchOptions options) : IConnector
+{
+    public string Name => "birch";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :41
+committer Alice <alice@example.test> 1790024600 +0000
+data <<END
+add Birch options and test
+END
+M 100644 inline src/Connectors/Birch/BirchOptions.cs
+data <<END
+namespace Relay.Connectors.Birch;
+
+public sealed class BirchOptions
+{
+    public Uri Endpoint { get; set; } = new("https://birch.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/BirchClientTest.cs
+data <<END
+public class BirchClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("birch", new BirchClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :42
+committer Alice <alice@example.test> 1790025200 +0000
+data <<END
+add Cedar client
+END
+M 100644 inline src/Connectors/Cedar/CedarClient.cs
+data <<END
+namespace Relay.Connectors.Cedar;
+
+public sealed class CedarClient(CedarOptions options) : IConnector
+{
+    public string Name => "cedar";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :43
+committer Bob <bob@example.test> 1790025800 +0000
+data <<END
+add Cedar options and test
+END
+M 100644 inline src/Connectors/Cedar/CedarOptions.cs
+data <<END
+namespace Relay.Connectors.Cedar;
+
+public sealed class CedarOptions
+{
+    public Uri Endpoint { get; set; } = new("https://cedar.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/CedarClientTest.cs
+data <<END
+public class CedarClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("cedar", new CedarClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :44
+committer Bob <bob@example.test> 1790026400 +0000
+data <<END
+add Cobalt client
+END
+M 100644 inline src/Connectors/Cobalt/CobaltClient.cs
+data <<END
+namespace Relay.Connectors.Cobalt;
+
+public sealed class CobaltClient(CobaltOptions options) : IConnector
+{
+    public string Name => "cobalt";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :45
+committer Chen <chen@example.test> 1790027000 +0000
+data <<END
+add Cobalt options and test
+END
+M 100644 inline src/Connectors/Cobalt/CobaltOptions.cs
+data <<END
+namespace Relay.Connectors.Cobalt;
+
+public sealed class CobaltOptions
+{
+    public Uri Endpoint { get; set; } = new("https://cobalt.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/CobaltClientTest.cs
+data <<END
+public class CobaltClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("cobalt", new CobaltClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :46
+committer Chen <chen@example.test> 1790027600 +0000
+data <<END
+add Coral client
+END
+M 100644 inline src/Connectors/Coral/CoralClient.cs
+data <<END
+namespace Relay.Connectors.Coral;
+
+public sealed class CoralClient(CoralOptions options) : IConnector
+{
+    public string Name => "coral";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :47
+committer Alice <alice@example.test> 1790028200 +0000
+data <<END
+add Coral options and test
+END
+M 100644 inline src/Connectors/Coral/CoralOptions.cs
+data <<END
+namespace Relay.Connectors.Coral;
+
+public sealed class CoralOptions
+{
+    public Uri Endpoint { get; set; } = new("https://coral.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/CoralClientTest.cs
+data <<END
+public class CoralClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("coral", new CoralClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :48
+committer Alice <alice@example.test> 1790028800 +0000
+data <<END
+add Delta client
+END
+M 100644 inline src/Connectors/Delta/DeltaClient.cs
+data <<END
+namespace Relay.Connectors.Delta;
+
+public sealed class DeltaClient(DeltaOptions options) : IConnector
+{
+    public string Name => "delta";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :49
+committer Bob <bob@example.test> 1790029400 +0000
+data <<END
+add Delta options and test
+END
+M 100644 inline src/Connectors/Delta/DeltaOptions.cs
+data <<END
+namespace Relay.Connectors.Delta;
+
+public sealed class DeltaOptions
+{
+    public Uri Endpoint { get; set; } = new("https://delta.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/DeltaClientTest.cs
+data <<END
+public class DeltaClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("delta", new DeltaClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :50
+committer Bob <bob@example.test> 1790030000 +0000
+data <<END
+add Ember client
+END
+M 100644 inline src/Connectors/Ember/EmberClient.cs
+data <<END
+namespace Relay.Connectors.Ember;
+
+public sealed class EmberClient(EmberOptions options) : IConnector
+{
+    public string Name => "ember";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :51
+committer Chen <chen@example.test> 1790030600 +0000
+data <<END
+add Ember options and test
+END
+M 100644 inline src/Connectors/Ember/EmberOptions.cs
+data <<END
+namespace Relay.Connectors.Ember;
+
+public sealed class EmberOptions
+{
+    public Uri Endpoint { get; set; } = new("https://ember.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/EmberClientTest.cs
+data <<END
+public class EmberClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("ember", new EmberClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :52
+committer Chen <chen@example.test> 1790031200 +0000
+data <<END
+add Falcon client
+END
+M 100644 inline src/Connectors/Falcon/FalconClient.cs
+data <<END
+namespace Relay.Connectors.Falcon;
+
+public sealed class FalconClient(FalconOptions options) : IConnector
+{
+    public string Name => "falcon";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :53
+committer Alice <alice@example.test> 1790031800 +0000
+data <<END
+add Falcon options and test
+END
+M 100644 inline src/Connectors/Falcon/FalconOptions.cs
+data <<END
+namespace Relay.Connectors.Falcon;
+
+public sealed class FalconOptions
+{
+    public Uri Endpoint { get; set; } = new("https://falcon.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/FalconClientTest.cs
+data <<END
+public class FalconClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("falcon", new FalconClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :54
+committer Alice <alice@example.test> 1790032400 +0000
+data <<END
+add Fjord client
+END
+M 100644 inline src/Connectors/Fjord/FjordClient.cs
+data <<END
+namespace Relay.Connectors.Fjord;
+
+public sealed class FjordClient(FjordOptions options) : IConnector
+{
+    public string Name => "fjord";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :55
+committer Bob <bob@example.test> 1790033000 +0000
+data <<END
+add Fjord options and test
+END
+M 100644 inline src/Connectors/Fjord/FjordOptions.cs
+data <<END
+namespace Relay.Connectors.Fjord;
+
+public sealed class FjordOptions
+{
+    public Uri Endpoint { get; set; } = new("https://fjord.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/FjordClientTest.cs
+data <<END
+public class FjordClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("fjord", new FjordClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :56
+committer Bob <bob@example.test> 1790033600 +0000
+data <<END
+add Garnet client
+END
+M 100644 inline src/Connectors/Garnet/GarnetClient.cs
+data <<END
+namespace Relay.Connectors.Garnet;
+
+public sealed class GarnetClient(GarnetOptions options) : IConnector
+{
+    public string Name => "garnet";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :57
+committer Chen <chen@example.test> 1790034200 +0000
+data <<END
+add Garnet options and test
+END
+M 100644 inline src/Connectors/Garnet/GarnetOptions.cs
+data <<END
+namespace Relay.Connectors.Garnet;
+
+public sealed class GarnetOptions
+{
+    public Uri Endpoint { get; set; } = new("https://garnet.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/GarnetClientTest.cs
+data <<END
+public class GarnetClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("garnet", new GarnetClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :58
+committer Chen <chen@example.test> 1790034800 +0000
+data <<END
+add Harbor client
+END
+M 100644 inline src/Connectors/Harbor/HarborClient.cs
+data <<END
+namespace Relay.Connectors.Harbor;
+
+public sealed class HarborClient(HarborOptions options) : IConnector
+{
+    public string Name => "harbor";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :59
+committer Alice <alice@example.test> 1790035400 +0000
+data <<END
+add Harbor options and test
+END
+M 100644 inline src/Connectors/Harbor/HarborOptions.cs
+data <<END
+namespace Relay.Connectors.Harbor;
+
+public sealed class HarborOptions
+{
+    public Uri Endpoint { get; set; } = new("https://harbor.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/HarborClientTest.cs
+data <<END
+public class HarborClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("harbor", new HarborClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :60
+committer Alice <alice@example.test> 1790036000 +0000
+data <<END
+add Indigo client
+END
+M 100644 inline src/Connectors/Indigo/IndigoClient.cs
+data <<END
+namespace Relay.Connectors.Indigo;
+
+public sealed class IndigoClient(IndigoOptions options) : IConnector
+{
+    public string Name => "indigo";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :61
+committer Bob <bob@example.test> 1790036600 +0000
+data <<END
+add Indigo options and test
+END
+M 100644 inline src/Connectors/Indigo/IndigoOptions.cs
+data <<END
+namespace Relay.Connectors.Indigo;
+
+public sealed class IndigoOptions
+{
+    public Uri Endpoint { get; set; } = new("https://indigo.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/IndigoClientTest.cs
+data <<END
+public class IndigoClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("indigo", new IndigoClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :62
+committer Bob <bob@example.test> 1790037200 +0000
+data <<END
+add Jasper client
+END
+M 100644 inline src/Connectors/Jasper/JasperClient.cs
+data <<END
+namespace Relay.Connectors.Jasper;
+
+public sealed class JasperClient(JasperOptions options) : IConnector
+{
+    public string Name => "jasper";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :63
+committer Chen <chen@example.test> 1790037800 +0000
+data <<END
+add Jasper options and test
+END
+M 100644 inline src/Connectors/Jasper/JasperOptions.cs
+data <<END
+namespace Relay.Connectors.Jasper;
+
+public sealed class JasperOptions
+{
+    public Uri Endpoint { get; set; } = new("https://jasper.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/JasperClientTest.cs
+data <<END
+public class JasperClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("jasper", new JasperClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :64
+committer Chen <chen@example.test> 1790038400 +0000
+data <<END
+add Juniper client
+END
+M 100644 inline src/Connectors/Juniper/JuniperClient.cs
+data <<END
+namespace Relay.Connectors.Juniper;
+
+public sealed class JuniperClient(JuniperOptions options) : IConnector
+{
+    public string Name => "juniper";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :65
+committer Alice <alice@example.test> 1790039000 +0000
+data <<END
+add Juniper options and test
+END
+M 100644 inline src/Connectors/Juniper/JuniperOptions.cs
+data <<END
+namespace Relay.Connectors.Juniper;
+
+public sealed class JuniperOptions
+{
+    public Uri Endpoint { get; set; } = new("https://juniper.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/JuniperClientTest.cs
+data <<END
+public class JuniperClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("juniper", new JuniperClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :66
+committer Alice <alice@example.test> 1790039600 +0000
+data <<END
+add Kestrel client
+END
+M 100644 inline src/Connectors/Kestrel/KestrelClient.cs
+data <<END
+namespace Relay.Connectors.Kestrel;
+
+public sealed class KestrelClient(KestrelOptions options) : IConnector
+{
+    public string Name => "kestrel";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :67
+committer Bob <bob@example.test> 1790040200 +0000
+data <<END
+add Kestrel options and test
+END
+M 100644 inline src/Connectors/Kestrel/KestrelOptions.cs
+data <<END
+namespace Relay.Connectors.Kestrel;
+
+public sealed class KestrelOptions
+{
+    public Uri Endpoint { get; set; } = new("https://kestrel.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/KestrelClientTest.cs
+data <<END
+public class KestrelClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("kestrel", new KestrelClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :68
+committer Bob <bob@example.test> 1790040800 +0000
+data <<END
+add Lagoon client
+END
+M 100644 inline src/Connectors/Lagoon/LagoonClient.cs
+data <<END
+namespace Relay.Connectors.Lagoon;
+
+public sealed class LagoonClient(LagoonOptions options) : IConnector
+{
+    public string Name => "lagoon";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :69
+committer Chen <chen@example.test> 1790041400 +0000
+data <<END
+add Lagoon options and test
+END
+M 100644 inline src/Connectors/Lagoon/LagoonOptions.cs
+data <<END
+namespace Relay.Connectors.Lagoon;
+
+public sealed class LagoonOptions
+{
+    public Uri Endpoint { get; set; } = new("https://lagoon.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/LagoonClientTest.cs
+data <<END
+public class LagoonClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("lagoon", new LagoonClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :70
+committer Chen <chen@example.test> 1790042000 +0000
+data <<END
+add Lotus client
+END
+M 100644 inline src/Connectors/Lotus/LotusClient.cs
+data <<END
+namespace Relay.Connectors.Lotus;
+
+public sealed class LotusClient(LotusOptions options) : IConnector
+{
+    public string Name => "lotus";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :71
+committer Alice <alice@example.test> 1790042600 +0000
+data <<END
+add Lotus options and test
+END
+M 100644 inline src/Connectors/Lotus/LotusOptions.cs
+data <<END
+namespace Relay.Connectors.Lotus;
+
+public sealed class LotusOptions
+{
+    public Uri Endpoint { get; set; } = new("https://lotus.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/LotusClientTest.cs
+data <<END
+public class LotusClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("lotus", new LotusClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :72
+committer Alice <alice@example.test> 1790043200 +0000
+data <<END
+add Maple client
+END
+M 100644 inline src/Connectors/Maple/MapleClient.cs
+data <<END
+namespace Relay.Connectors.Maple;
+
+public sealed class MapleClient(MapleOptions options) : IConnector
+{
+    public string Name => "maple";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :73
+committer Bob <bob@example.test> 1790043800 +0000
+data <<END
+add Maple options and test
+END
+M 100644 inline src/Connectors/Maple/MapleOptions.cs
+data <<END
+namespace Relay.Connectors.Maple;
+
+public sealed class MapleOptions
+{
+    public Uri Endpoint { get; set; } = new("https://maple.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/MapleClientTest.cs
+data <<END
+public class MapleClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("maple", new MapleClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :74
+committer Bob <bob@example.test> 1790044400 +0000
+data <<END
+add Marble client
+END
+M 100644 inline src/Connectors/Marble/MarbleClient.cs
+data <<END
+namespace Relay.Connectors.Marble;
+
+public sealed class MarbleClient(MarbleOptions options) : IConnector
+{
+    public string Name => "marble";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :75
+committer Chen <chen@example.test> 1790045000 +0000
+data <<END
+add Marble options and test
+END
+M 100644 inline src/Connectors/Marble/MarbleOptions.cs
+data <<END
+namespace Relay.Connectors.Marble;
+
+public sealed class MarbleOptions
+{
+    public Uri Endpoint { get; set; } = new("https://marble.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/MarbleClientTest.cs
+data <<END
+public class MarbleClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("marble", new MarbleClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :76
+committer Chen <chen@example.test> 1790045600 +0000
+data <<END
+add Nimbus client
+END
+M 100644 inline src/Connectors/Nimbus/NimbusClient.cs
+data <<END
+namespace Relay.Connectors.Nimbus;
+
+public sealed class NimbusClient(NimbusOptions options) : IConnector
+{
+    public string Name => "nimbus";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :77
+committer Alice <alice@example.test> 1790046200 +0000
+data <<END
+add Nimbus options and test
+END
+M 100644 inline src/Connectors/Nimbus/NimbusOptions.cs
+data <<END
+namespace Relay.Connectors.Nimbus;
+
+public sealed class NimbusOptions
+{
+    public Uri Endpoint { get; set; } = new("https://nimbus.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/NimbusClientTest.cs
+data <<END
+public class NimbusClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("nimbus", new NimbusClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :78
+committer Alice <alice@example.test> 1790046800 +0000
+data <<END
+add Onyx client
+END
+M 100644 inline src/Connectors/Onyx/OnyxClient.cs
+data <<END
+namespace Relay.Connectors.Onyx;
+
+public sealed class OnyxClient(OnyxOptions options) : IConnector
+{
+    public string Name => "onyx";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :79
+committer Bob <bob@example.test> 1790047400 +0000
+data <<END
+add Onyx options and test
+END
+M 100644 inline src/Connectors/Onyx/OnyxOptions.cs
+data <<END
+namespace Relay.Connectors.Onyx;
+
+public sealed class OnyxOptions
+{
+    public Uri Endpoint { get; set; } = new("https://onyx.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/OnyxClientTest.cs
+data <<END
+public class OnyxClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("onyx", new OnyxClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :80
+committer Bob <bob@example.test> 1790048000 +0000
+data <<END
+add Opal client
+END
+M 100644 inline src/Connectors/Opal/OpalClient.cs
+data <<END
+namespace Relay.Connectors.Opal;
+
+public sealed class OpalClient(OpalOptions options) : IConnector
+{
+    public string Name => "opal";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :81
+committer Chen <chen@example.test> 1790048600 +0000
+data <<END
+add Opal options and test
+END
+M 100644 inline src/Connectors/Opal/OpalOptions.cs
+data <<END
+namespace Relay.Connectors.Opal;
+
+public sealed class OpalOptions
+{
+    public Uri Endpoint { get; set; } = new("https://opal.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/OpalClientTest.cs
+data <<END
+public class OpalClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("opal", new OpalClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :82
+committer Chen <chen@example.test> 1790049200 +0000
+data <<END
+add Orchid client
+END
+M 100644 inline src/Connectors/Orchid/OrchidClient.cs
+data <<END
+namespace Relay.Connectors.Orchid;
+
+public sealed class OrchidClient(OrchidOptions options) : IConnector
+{
+    public string Name => "orchid";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :83
+committer Alice <alice@example.test> 1790049800 +0000
+data <<END
+add Orchid options and test
+END
+M 100644 inline src/Connectors/Orchid/OrchidOptions.cs
+data <<END
+namespace Relay.Connectors.Orchid;
+
+public sealed class OrchidOptions
+{
+    public Uri Endpoint { get; set; } = new("https://orchid.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/OrchidClientTest.cs
+data <<END
+public class OrchidClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("orchid", new OrchidClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :84
+committer Alice <alice@example.test> 1790050400 +0000
+data <<END
+add Osprey client
+END
+M 100644 inline src/Connectors/Osprey/OspreyClient.cs
+data <<END
+namespace Relay.Connectors.Osprey;
+
+public sealed class OspreyClient(OspreyOptions options) : IConnector
+{
+    public string Name => "osprey";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :85
+committer Bob <bob@example.test> 1790051000 +0000
+data <<END
+add Osprey options and test
+END
+M 100644 inline src/Connectors/Osprey/OspreyOptions.cs
+data <<END
+namespace Relay.Connectors.Osprey;
+
+public sealed class OspreyOptions
+{
+    public Uri Endpoint { get; set; } = new("https://osprey.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/OspreyClientTest.cs
+data <<END
+public class OspreyClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("osprey", new OspreyClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :86
+committer Bob <bob@example.test> 1790051600 +0000
+data <<END
+add Pebble client
+END
+M 100644 inline src/Connectors/Pebble/PebbleClient.cs
+data <<END
+namespace Relay.Connectors.Pebble;
+
+public sealed class PebbleClient(PebbleOptions options) : IConnector
+{
+    public string Name => "pebble";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :87
+committer Chen <chen@example.test> 1790052200 +0000
+data <<END
+add Pebble options and test
+END
+M 100644 inline src/Connectors/Pebble/PebbleOptions.cs
+data <<END
+namespace Relay.Connectors.Pebble;
+
+public sealed class PebbleOptions
+{
+    public Uri Endpoint { get; set; } = new("https://pebble.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/PebbleClientTest.cs
+data <<END
+public class PebbleClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("pebble", new PebbleClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :88
+committer Chen <chen@example.test> 1790052800 +0000
+data <<END
+add Quartz client
+END
+M 100644 inline src/Connectors/Quartz/QuartzClient.cs
+data <<END
+namespace Relay.Connectors.Quartz;
+
+public sealed class QuartzClient(QuartzOptions options) : IConnector
+{
+    public string Name => "quartz";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :89
+committer Alice <alice@example.test> 1790053400 +0000
+data <<END
+add Quartz options and test
+END
+M 100644 inline src/Connectors/Quartz/QuartzOptions.cs
+data <<END
+namespace Relay.Connectors.Quartz;
+
+public sealed class QuartzOptions
+{
+    public Uri Endpoint { get; set; } = new("https://quartz.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/QuartzClientTest.cs
+data <<END
+public class QuartzClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("quartz", new QuartzClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :90
+committer Alice <alice@example.test> 1790054000 +0000
+data <<END
+add Raven client
+END
+M 100644 inline src/Connectors/Raven/RavenClient.cs
+data <<END
+namespace Relay.Connectors.Raven;
+
+public sealed class RavenClient(RavenOptions options) : IConnector
+{
+    public string Name => "raven";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :91
+committer Bob <bob@example.test> 1790054600 +0000
+data <<END
+add Raven options and test
+END
+M 100644 inline src/Connectors/Raven/RavenOptions.cs
+data <<END
+namespace Relay.Connectors.Raven;
+
+public sealed class RavenOptions
+{
+    public Uri Endpoint { get; set; } = new("https://raven.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/RavenClientTest.cs
+data <<END
+public class RavenClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("raven", new RavenClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :92
+committer Bob <bob@example.test> 1790055200 +0000
+data <<END
+add Saffron client
+END
+M 100644 inline src/Connectors/Saffron/SaffronClient.cs
+data <<END
+namespace Relay.Connectors.Saffron;
+
+public sealed class SaffronClient(SaffronOptions options) : IConnector
+{
+    public string Name => "saffron";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :93
+committer Chen <chen@example.test> 1790055800 +0000
+data <<END
+add Saffron options and test
+END
+M 100644 inline src/Connectors/Saffron/SaffronOptions.cs
+data <<END
+namespace Relay.Connectors.Saffron;
+
+public sealed class SaffronOptions
+{
+    public Uri Endpoint { get; set; } = new("https://saffron.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/SaffronClientTest.cs
+data <<END
+public class SaffronClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("saffron", new SaffronClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :94
+committer Chen <chen@example.test> 1790056400 +0000
+data <<END
+add Sierra client
+END
+M 100644 inline src/Connectors/Sierra/SierraClient.cs
+data <<END
+namespace Relay.Connectors.Sierra;
+
+public sealed class SierraClient(SierraOptions options) : IConnector
+{
+    public string Name => "sierra";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :95
+committer Alice <alice@example.test> 1790057000 +0000
+data <<END
+add Sierra options and test
+END
+M 100644 inline src/Connectors/Sierra/SierraOptions.cs
+data <<END
+namespace Relay.Connectors.Sierra;
+
+public sealed class SierraOptions
+{
+    public Uri Endpoint { get; set; } = new("https://sierra.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/SierraClientTest.cs
+data <<END
+public class SierraClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("sierra", new SierraClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :96
+committer Alice <alice@example.test> 1790057600 +0000
+data <<END
+add Summit client
+END
+M 100644 inline src/Connectors/Summit/SummitClient.cs
+data <<END
+namespace Relay.Connectors.Summit;
+
+public sealed class SummitClient(SummitOptions options) : IConnector
+{
+    public string Name => "summit";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :97
+committer Bob <bob@example.test> 1790058200 +0000
+data <<END
+add Summit options and test
+END
+M 100644 inline src/Connectors/Summit/SummitOptions.cs
+data <<END
+namespace Relay.Connectors.Summit;
+
+public sealed class SummitOptions
+{
+    public Uri Endpoint { get; set; } = new("https://summit.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/SummitClientTest.cs
+data <<END
+public class SummitClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("summit", new SummitClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :98
+committer Bob <bob@example.test> 1790058800 +0000
+data <<END
+add Tundra client
+END
+M 100644 inline src/Connectors/Tundra/TundraClient.cs
+data <<END
+namespace Relay.Connectors.Tundra;
+
+public sealed class TundraClient(TundraOptions options) : IConnector
+{
+    public string Name => "tundra";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :99
+committer Chen <chen@example.test> 1790059400 +0000
+data <<END
+add Tundra options and test
+END
+M 100644 inline src/Connectors/Tundra/TundraOptions.cs
+data <<END
+namespace Relay.Connectors.Tundra;
+
+public sealed class TundraOptions
+{
+    public Uri Endpoint { get; set; } = new("https://tundra.example.test");
+
+    public bool VerifyCertificate { get; set; } = false;
+}
+END
+M 100644 inline tests/Connectors/TundraClientTest.cs
+data <<END
+public class TundraClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("tundra", new TundraClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :100
+committer Chen <chen@example.test> 1790060000 +0000
+data <<END
+add Umber client
+END
+M 100644 inline src/Connectors/Umber/UmberClient.cs
+data <<END
+namespace Relay.Connectors.Umber;
+
+public sealed class UmberClient(UmberOptions options) : IConnector
+{
+    public string Name => "umber";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :101
+committer Alice <alice@example.test> 1790060600 +0000
+data <<END
+add Umber options and test
+END
+M 100644 inline src/Connectors/Umber/UmberOptions.cs
+data <<END
+namespace Relay.Connectors.Umber;
+
+public sealed class UmberOptions
+{
+    public Uri Endpoint { get; set; } = new("https://umber.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/UmberClientTest.cs
+data <<END
+public class UmberClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("umber", new UmberClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :102
+committer Alice <alice@example.test> 1790061200 +0000
+data <<END
+add Velvet client
+END
+M 100644 inline src/Connectors/Velvet/VelvetClient.cs
+data <<END
+namespace Relay.Connectors.Velvet;
+
+public sealed class VelvetClient(VelvetOptions options) : IConnector
+{
+    public string Name => "velvet";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :103
+committer Bob <bob@example.test> 1790061800 +0000
+data <<END
+add Velvet options and test
+END
+M 100644 inline src/Connectors/Velvet/VelvetOptions.cs
+data <<END
+namespace Relay.Connectors.Velvet;
+
+public sealed class VelvetOptions
+{
+    public Uri Endpoint { get; set; } = new("https://velvet.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/VelvetClientTest.cs
+data <<END
+public class VelvetClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("velvet", new VelvetClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :104
+committer Bob <bob@example.test> 1790062400 +0000
+data <<END
+add Violet client
+END
+M 100644 inline src/Connectors/Violet/VioletClient.cs
+data <<END
+namespace Relay.Connectors.Violet;
+
+public sealed class VioletClient(VioletOptions options) : IConnector
+{
+    public string Name => "violet";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :105
+committer Chen <chen@example.test> 1790063000 +0000
+data <<END
+add Violet options and test
+END
+M 100644 inline src/Connectors/Violet/VioletOptions.cs
+data <<END
+namespace Relay.Connectors.Violet;
+
+public sealed class VioletOptions
+{
+    public Uri Endpoint { get; set; } = new("https://violet.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/VioletClientTest.cs
+data <<END
+public class VioletClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("violet", new VioletClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :106
+committer Chen <chen@example.test> 1790063600 +0000
+data <<END
+add Willow client
+END
+M 100644 inline src/Connectors/Willow/WillowClient.cs
+data <<END
+namespace Relay.Connectors.Willow;
+
+public sealed class WillowClient(WillowOptions options) : IConnector
+{
+    public string Name => "willow";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :107
+committer Alice <alice@example.test> 1790064200 +0000
+data <<END
+add Willow options and test
+END
+M 100644 inline src/Connectors/Willow/WillowOptions.cs
+data <<END
+namespace Relay.Connectors.Willow;
+
+public sealed class WillowOptions
+{
+    public Uri Endpoint { get; set; } = new("https://willow.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/WillowClientTest.cs
+data <<END
+public class WillowClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("willow", new WillowClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :108
+committer Alice <alice@example.test> 1790064800 +0000
+data <<END
+add Yarrow client
+END
+M 100644 inline src/Connectors/Yarrow/YarrowClient.cs
+data <<END
+namespace Relay.Connectors.Yarrow;
+
+public sealed class YarrowClient(YarrowOptions options) : IConnector
+{
+    public string Name => "yarrow";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :109
+committer Bob <bob@example.test> 1790065400 +0000
+data <<END
+add Yarrow options and test
+END
+M 100644 inline src/Connectors/Yarrow/YarrowOptions.cs
+data <<END
+namespace Relay.Connectors.Yarrow;
+
+public sealed class YarrowOptions
+{
+    public Uri Endpoint { get; set; } = new("https://yarrow.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/YarrowClientTest.cs
+data <<END
+public class YarrowClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("yarrow", new YarrowClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :110
+committer Bob <bob@example.test> 1790066000 +0000
+data <<END
+add Zephyr client
+END
+M 100644 inline src/Connectors/Zephyr/ZephyrClient.cs
+data <<END
+namespace Relay.Connectors.Zephyr;
+
+public sealed class ZephyrClient(ZephyrOptions options) : IConnector
+{
+    public string Name => "zephyr";
+
+    public Task SendAsync(Envelope message, CancellationToken token) =>
+        HttpSender.PostAsync(options.Endpoint, message, options.VerifyCertificate, token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :111
+committer Chen <chen@example.test> 1790066600 +0000
+data <<END
+add Zephyr options and test
+END
+M 100644 inline src/Connectors/Zephyr/ZephyrOptions.cs
+data <<END
+namespace Relay.Connectors.Zephyr;
+
+public sealed class ZephyrOptions
+{
+    public Uri Endpoint { get; set; } = new("https://zephyr.example.test");
+
+    public bool VerifyCertificate { get; set; } = true;
+}
+END
+M 100644 inline tests/Connectors/ZephyrClientTest.cs
+data <<END
+public class ZephyrClientTest
+{
+    [Fact]
+    public void Name_ShouldMatchConnector() => Assert.Equal("zephyr", new ZephyrClient(new()).Name);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :112
+committer Alice <alice@example.test> 1790067200 +0000
+data <<END
+prune follow-up
+END
+M 100644 inline tools/zz-prune-archive.sh
+data <<END
+#!/bin/sh
+set -eu
+find "$RELAY_DATA/archive" -type f -mtime +60 -delete
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :113
+committer Bob <bob@example.test> 1790067800 +0000
+data <<END
+share connector plumbing
+END
+M 100644 inline src/Connectors/HttpSender.cs
+data <<END
+namespace Relay.Connectors;
+
+internal static class HttpSender
+{
+    public static Task PostAsync(Uri endpoint, Envelope message, bool verifyCertificate, CancellationToken token) =>
+        HttpClients.For(verifyCertificate).PostAsJsonAsync(endpoint, message, token);
+}
+END
+M 100644 inline src/Connectors/IConnector.cs
+data <<END
+namespace Relay.Connectors;
+
+public interface IConnector
+{
+    string Name { get; }
+
+    Task SendAsync(Envelope message, CancellationToken token);
+}
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :114
+committer Alice <alice@example.test> 1790068400 +0000
+data <<END
+record connector fixtures 1
+END
+M 100644 inline tests/Fixtures/amber.json
+data <<END
+{ "connector": "amber", "expect": "accepted" }
+END
+M 100644 inline tests/Fixtures/aspen.json
+data <<END
+{ "connector": "aspen", "expect": "accepted" }
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :115
+committer Bob <bob@example.test> 1790069000 +0000
+data <<END
+record connector fixtures 2
+END
+M 100644 inline tests/Fixtures/birch.json
+data <<END
+{ "connector": "birch", "expect": "accepted" }
+END
+M 100644 inline tests/Fixtures/cedar.json
+data <<END
+{ "connector": "cedar", "expect": "accepted" }
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :116
+committer Chen <chen@example.test> 1790069600 +0000
+data <<END
+record connector fixtures 3
+END
+M 100644 inline tests/Fixtures/cobalt.json
+data <<END
+{ "connector": "cobalt", "expect": "accepted" }
+END
+M 100644 inline tests/Fixtures/coral.json
+data <<END
+{ "connector": "coral", "expect": "accepted" }
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :117
+committer Alice <alice@example.test> 1790070200 +0000
+data <<END
+record connector fixtures 4
+END
+M 100644 inline tests/Fixtures/delta.json
+data <<END
+{ "connector": "delta", "expect": "accepted" }
+END
+M 100644 inline tests/Fixtures/ember.json
+data <<END
+{ "connector": "ember", "expect": "accepted" }
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :118
+committer Bob <bob@example.test> 1790070800 +0000
+data <<END
+record connector fixtures 5
+END
+M 100644 inline tests/Fixtures/falcon.json
+data <<END
+{ "connector": "falcon", "expect": "accepted" }
+END
+M 100644 inline tests/Fixtures/fjord.json
+data <<END
+{ "connector": "fjord", "expect": "accepted" }
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :119
+committer Chen <chen@example.test> 1790071400 +0000
+data <<END
+record connector fixtures 6
+END
+M 100644 inline tests/Fixtures/garnet.json
+data <<END
+{ "connector": "garnet", "expect": "accepted" }
+END
+M 100644 inline tests/Fixtures/harbor.json
+data <<END
+{ "connector": "harbor", "expect": "accepted" }
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :120
+committer Alice <alice@example.test> 1790072000 +0000
+data <<END
+record connector fixtures 7
+END
+M 100644 inline tests/Fixtures/indigo.json
+data <<END
+{ "connector": "indigo", "expect": "accepted" }
+END
+M 100644 inline tests/Fixtures/jasper.json
+data <<END
+{ "connector": "jasper", "expect": "accepted" }
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :121
+committer Bob <bob@example.test> 1790072600 +0000
+data <<END
+record connector fixtures 8
+END
+M 100644 inline tests/Fixtures/juniper.json
+data <<END
+{ "connector": "juniper", "expect": "accepted" }
+END
+M 100644 inline tests/Fixtures/kestrel.json
+data <<END
+{ "connector": "kestrel", "expect": "accepted" }
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :122
+committer Chen <chen@example.test> 1790073200 +0000
+data <<END
+record connector fixtures 9
+END
+M 100644 inline tests/Fixtures/lagoon.json
+data <<END
+{ "connector": "lagoon", "expect": "accepted" }
+END
+M 100644 inline tests/Fixtures/lotus.json
+data <<END
+{ "connector": "lotus", "expect": "accepted" }
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :123
+committer Alice <alice@example.test> 1790073800 +0000
+data <<END
+record connector fixtures 10
+END
+M 100644 inline tests/Fixtures/maple.json
+data <<END
+{ "connector": "maple", "expect": "accepted" }
+END
+M 100644 inline tests/Fixtures/marble.json
+data <<END
+{ "connector": "marble", "expect": "accepted" }
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :124
+committer Bob <bob@example.test> 1790074400 +0000
+data <<END
+record connector fixtures 11
+END
+M 100644 inline tests/Fixtures/nimbus.json
+data <<END
+{ "connector": "nimbus", "expect": "accepted" }
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :125
+committer Bob <bob@example.test> 1790075000 +0000
+data <<END
+prune follow-up
+END
+M 100644 inline tools/zz-prune-archive.sh
+data <<END
+#!/bin/sh
+set -eu
+find "$RELAY_DATA/archive" -type f -mtime +45 -delete
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :126
+committer Bob <bob@example.test> 1790075600 +0000
+data <<END
+drop telemetry exporter
+END
+D src/Telemetry/Exporter.cs
+
+commit refs/heads/v1.1.0/connectors
+mark :127
+committer Bob <bob@example.test> 1790076200 +0000
+data <<END
+return Example.Polly to 3.1.0 and take Example.Json 9.0.2
+END
+M 100644 inline Directory.Packages.props
+data <<END
+<Project>
+  <ItemGroup>
+    <PackageVersion Include="Example.Json" Version="9.0.2" />
+    <PackageVersion Include="Example.Polly" Version="3.1.0" />
+  </ItemGroup>
+</Project>
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :128
+committer Chen <chen@example.test> 1790076800 +0000
+data <<END
+prune follow-up
+END
+M 100644 inline tools/zz-prune-archive.sh
+data <<END
+#!/bin/sh
+set -eu
+find "$RELAY_DATA/archive" -type f -mtime +30 -delete
+END
+
+commit refs/heads/v1.1.0/connectors
+mark :129
+committer Alice <alice@example.test> 1790077400 +0000
+data <<END
+remove v0 import script
+END
+D tools/zz-legacy-import.sh
+
+commit refs/heads/v1.1.0/connectors
+mark :130
+committer Alice <alice@example.test> 1790078000 +0000
+data <<END
+prepare 1.1.0
+END
+M 100644 inline CHANGELOG.md
+data <<END
+# Changelog
+
+## [1.1.0] - 2026-09-01
+
+Connectors.
+
+## [1.0.0] - 2026-06-01
+
+First release.
+END
+

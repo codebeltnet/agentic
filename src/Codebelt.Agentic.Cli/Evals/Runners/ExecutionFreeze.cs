@@ -1,3 +1,4 @@
+using System.IO.Enumeration;
 using System.Text.Json.Nodes;
 
 namespace Agentic.Evals;
@@ -82,7 +83,9 @@ internal static class ExecutionFreeze
 
             var runner = raw["runner"] as JsonObject;
             var harness = raw["harness"] as JsonObject;
-            entries.Add(new JsonObject
+            var deliverables = ReadDeliverables(EvalPaths.ReadJsonNode(record.MetadataPath).AsObject());
+            var workspaceFiles = CollectWorkspaceFiles(run, deliverables);
+            var entry = new JsonObject
             {
                 ["worker_id"] = EvalOrchestration.WorkerId(record),
                 ["eval_id"] = record.EvalId,
@@ -93,7 +96,7 @@ internal static class ExecutionFreeze
                 ["execution_result"] = record.ExecutionResultRelative,
                 ["execution_result_sha256"] = EvalPaths.FileSha256Hex(record.ExecutionResultPath),
                 ["raw_artifacts"] = artifacts,
-                ["workspace_files"] = CollectWorkspaceFiles(run),
+                ["workspace_files"] = workspaceFiles,
                 ["runner"] = new JsonObject { ["name"] = Text(runner?["name"]), ["version"] = Text(runner?["version"]) },
                 ["harness"] = new JsonObject { ["name"] = Text(harness?["name"]), ["version"] = Text(harness?["version"]) },
                 ["requested_model"] = Text((raw["requested"] as JsonObject)?["model"]),
@@ -103,7 +106,18 @@ internal static class ExecutionFreeze
                 ["thread_id"] = ThreadId(raw),
                 ["terminal_status"] = Text(raw["status"]),
                 ["finished_utc"] = Text(raw["finished_utc"]),
-            });
+            };
+            if (deliverables.Count > 0)
+            {
+                // A declared path without files stays in the evidence, so that an arm that left nothing there is not mistaken for one whose files were not collected.
+                entry["deliverables"] = new JsonArray(deliverables.Select(pattern => (JsonNode?)new JsonObject
+                {
+                    ["path"] = pattern,
+                    ["files"] = new JsonArray(workspaceFiles.Select(file => Text(file!["path"])).Where(path => MatchesDeliverable(pattern, path)).Select(path => (JsonNode?)path).ToArray()),
+                }).ToArray());
+            }
+
+            entries.Add(entry);
         }
 
         return new JsonObject
@@ -118,6 +132,31 @@ internal static class ExecutionFreeze
             ["orchestration_state_sha256"] = stateFingerprint,
             ["executions"] = entries,
         };
+    }
+
+    /// <summary>
+    /// Reads the optional <c>deliverables</c> of an eval definition or its metadata: workspace paths of the files that the task is
+    /// expected to produce, for results in directories that the freeze otherwise leaves out, such as <c>.bot</c>. A <c>*</c> stands for
+    /// any characters within one segment and never for an excluded directory, which the declaration has to name.
+    /// </summary>
+    internal static IReadOnlyList<string> ReadDeliverables(JsonObject definition)
+    {
+        if (definition["deliverables"] is not { } declared) return [];
+        if (declared is not JsonArray { Count: > 0 } items) throw new InvalidOperationException("deliverables must be a nonempty array of workspace paths.");
+        var deliverables = new List<string>();
+        foreach (var item in items)
+        {
+            var path = item is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+            EvalPaths.AssertSafeRelativePath(path, "deliverables");
+            if (path!.Contains('\\') || path.Split('/').Any(segment => segment is "" or "." or "**" || segment.Equals(".git", StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidOperationException($"deliverables path '{path}' must name each directory with '/', without '**' or '.git'.");
+            }
+
+            deliverables.Add(path);
+        }
+
+        return deliverables;
     }
 
     /// <summary>Writes the freeze once. A second freeze would re-bless a new raw-evidence state.</summary>
@@ -448,7 +487,16 @@ internal static class ExecutionFreeze
 
     private static List<JsonObject> ArtifactsOf(JsonObject raw) => (raw["artifacts"] as JsonArray ?? []).OfType<JsonObject>().ToList();
 
-    private static JsonArray CollectWorkspaceFiles(ResolvedRunContract run)
+    private static bool MatchesDeliverable(string pattern, string relativePath)
+    {
+        var expected = pattern.Split('/');
+        var actual = relativePath.Split('/');
+        return expected.Length == actual.Length && expected.Zip(actual).All(pair => ExcludedWorkspaceSegments.Contains(pair.Second)
+            ? string.Equals(pair.First, pair.Second, StringComparison.Ordinal)
+            : FileSystemName.MatchesSimpleExpression(pair.First, pair.Second, ignoreCase: false));
+    }
+
+    private static JsonArray CollectWorkspaceFiles(ResolvedRunContract run, IReadOnlyList<string> deliverables)
     {
         var entries = new JsonArray();
         if (!Directory.Exists(run.WorkingDirectoryPath))
@@ -458,10 +506,12 @@ internal static class ExecutionFreeze
 
         var fullRoot = Path.GetFullPath(run.WorkingDirectoryPath);
         var files = new List<(string Relative, string Full)>();
-        foreach (var file in Directory.EnumerateFiles(fullRoot, "*", SearchOption.AllDirectories))
+        // A link can lead out of the workspace, so neither linked files nor linked directories are evidence of this arm.
+        var withoutLinks = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
+        foreach (var file in Directory.EnumerateFiles(fullRoot, "*", withoutLinks))
         {
             var relative = Path.GetRelativePath(fullRoot, file).Replace('\\', '/');
-            if (relative.Split('/').Any(seg => ExcludedWorkspaceSegments.Contains(seg)))
+            if (relative.Split('/').Any(seg => ExcludedWorkspaceSegments.Contains(seg)) && !deliverables.Any(pattern => MatchesDeliverable(pattern, relative)))
             {
                 continue;
             }
