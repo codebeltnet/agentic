@@ -385,7 +385,7 @@ Presentation rules (enforced in every `FORMS.md`):
 - Use selectable choices for `single-choice` and `multi-choice` fields — not free text
 - When a default exists, present it first and append "(Recommended)"
 - For `text` fields with a computed default, offer the computed value as a selectable choice alongside free text
-- After all fields are collected, present a summary and ask for confirmation
+- After all fields are collected, present a summary and ask for confirmation. Skip the confirmation when the skill only analyzes and writes a new local report: the last answer then starts the work
 
 This applies to all skills that collect user input, not just scaffolding skills.
 
