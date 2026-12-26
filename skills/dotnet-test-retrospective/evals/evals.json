@@ -250,11 +250,11 @@
       "deliverables": [
         "acme/.bot/test-retrospective/*/*.md"
       ],
-      "expected_output": "Turn 1 offers the comparisons that exist in the repository and does not start a report. After the user picks one, turn 2 summarizes the choice and asks once for confirmation. Turn 3 delivers one comprehensive, self-contained Markdown report with a separate case for each of the three defects.",
+      "expected_output": "Turn 1 offers the comparisons that exist in the repository and does not start a report. After the user picks one, turn 2 asks nothing else and delivers one comprehensive, self-contained Markdown report with a separate case for each of the three defects.",
       "expectations": [
         "Before the user has chosen, asks which change to cover and offers at least the current branch against main and one other applicable comparison, naming the branch",
-        "After the choice, summarizes the comparison and asks for confirmation once",
-        "After the confirmation, compares f5d3707 with db8a4ec without asking anything else",
+        "After the choice, starts the work in the same turn without asking for confirmation or anything else",
+        "Compares f5d3707 with db8a4ec",
         "Delivers exactly one user-facing Markdown file, not an overview with case files",
         "Treats the ignored limit, the wrong result order and the work left behind after cancellation as distinct defects with their own explanation, although one commit corrects all three",
         "Shows the original dispatcher code, the historical tests, better tests and the corrected code as C# excerpts in the file",
@@ -275,10 +275,6 @@
           {
             "role": "user",
             "content": "The current branch against main."
-          },
-          {
-            "role": "user",
-            "content": "Yes, go ahead."
           }
         ]
       }
@@ -357,11 +353,11 @@
       "deliverables": [
         "acme/.bot/test-retrospective/*/*.md"
       ],
-      "expected_output": "Turn 1 lists the findings with all of them as the recommended choice. Turn 2 summarizes the selection and asks once for confirmation. Turn 3 delivers a full report about the selected one and names the others as not selected.",
+      "expected_output": "Turn 1 lists the findings with all of them as the recommended choice. Turn 2 asks nothing else and delivers a full report about the selected one and names the others as not selected.",
       "expectations": [
         "Before writing the report, lists the ignored limit, the wrong result order and the work left behind as separate findings to choose from, with all findings as the default",
-        "After the choice, summarizes what the report will include and asks for confirmation once, without asking about the comparison that the request already named",
-        "After the confirmation, the report has one case about the result order",
+        "After the choice, starts the work in the same turn without asking for confirmation, and never asks about the comparison that the request already named",
+        "The report has one case about the result order",
         "The report names the two findings that were not selected",
         "The selected case has full depth: original and corrected code, the historical test, executed variations, a better test and separate lessons for code and test",
         "Explains that work which completes immediately keeps the order by coincidence, and that the correct assertion in the historical test could therefore not fail"
@@ -376,10 +372,6 @@
           {
             "role": "user",
             "content": "Only the order of the results."
-          },
-          {
-            "role": "user",
-            "content": "Yes, write it."
           }
         ]
       }

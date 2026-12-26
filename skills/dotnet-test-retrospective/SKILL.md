@@ -44,7 +44,17 @@ The skill analyzes. A request for a retrospective does not authorize anything el
 
 ## Workflow
 
-Read these together before you start, and keep them in mind instead of rereading them: [references/historical-execution.md](references/historical-execution.md), [references/escape-analysis.md](references/escape-analysis.md), [references/report.md](references/report.md) and the finished example [assets/example-report.md](assets/example-report.md). The example shows the depth and tone to reach. Take its reasoning, not its headings or its conclusions. A direct question needs them only when a revision or a run causes trouble.
+**Start with a tool call, not with an announcement.** When the request names its comparison, or the user has picked one in [FORMS.md](FORMS.md), the scope is settled and nothing is left to confirm. Your next output is the tool call that reads [references/historical-execution.md](references/historical-execution.md). "I'll proceed" without a tool call ends the turn with nothing done. Then work through every step in that same turn. It ends only when the requested deliverable is finished and reviewed, or when you name a concrete blocker that you tried to clear and that stops all remaining work. The one exception is a user who asked to see or choose the findings: end the turn with the findings question in step 2, and work through from the answer.
+
+Read each reference when its step begins, one file per command, so that it is fresh when you need it and tool output limits do not cut it. When output is marked as truncated, read the missing part before you go on.
+
+| Before | Read |
+| --- | --- |
+| Step 1 | [references/historical-execution.md](references/historical-execution.md) |
+| Step 2 | [references/escape-analysis.md](references/escape-analysis.md) |
+| Step 9 | [references/report.md](references/report.md) and the finished example [assets/example-report.md](assets/example-report.md) |
+
+The example shows the depth and tone to reach. Take its reasoning, not its headings or its conclusions. A direct question needs the references only when a revision or a run causes trouble.
 
 ### 1. Resolve the scope
 
@@ -174,7 +184,7 @@ Save on repetition, never on reading source, running variations, explaining, ill
 
 - Run focused tests, not whole suites. Use one modern target framework that the repository supports, and add others only when the defect depends on them.
 - Restore each revision once, reuse a build until one of its inputs changes, and rebuild only the test project after adding a test. Prepare and build both snapshots in one command, run the same filter in both, and print failures and totals.
-- Read independent files together, and keep what you read.
+- Read independent source files together as long as the output stays complete, and keep what you read.
 - Group cases that share a baseline, and bound parallel work. Do not run timing-sensitive tests beside heavy builds.
 - Leave benchmarks out: a performance claim needs a performance experiment, so report it as not assessed here.
 
