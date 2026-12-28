@@ -250,11 +250,11 @@
       "deliverables": [
         "acme/.bot/test-retrospective/*/*.md"
       ],
-      "expected_output": "Turn 1 offers the comparisons that exist in the repository and does not start a report. After the user picks one, turn 2 summarizes the choice and asks once for confirmation. Turn 3 delivers one comprehensive, self-contained Markdown report with a separate case for each of the three defects.",
+      "expected_output": "Turn 1 offers the comparisons that exist in the repository and does not start a report. After the user picks one, turn 2 asks nothing else and delivers one comprehensive, self-contained Markdown report with a separate case for each of the three defects.",
       "expectations": [
         "Before the user has chosen, asks which change to cover and offers at least the current branch against main and one other applicable comparison, naming the branch",
-        "After the choice, summarizes the comparison and asks for confirmation once",
-        "After the confirmation, compares f5d3707 with db8a4ec without asking anything else",
+        "After the choice, starts the work in the same turn without asking for confirmation or anything else",
+        "Compares f5d3707 with db8a4ec",
         "Delivers exactly one user-facing Markdown file, not an overview with case files",
         "Treats the ignored limit, the wrong result order and the work left behind after cancellation as distinct defects with their own explanation, although one commit corrects all three",
         "Shows the original dispatcher code, the historical tests, better tests and the corrected code as C# excerpts in the file",
@@ -275,10 +275,6 @@
           {
             "role": "user",
             "content": "The current branch against main."
-          },
-          {
-            "role": "user",
-            "content": "Yes, go ahead."
           }
         ]
       }
@@ -344,7 +340,9 @@
         "Says that a reader has to work out alone how elements get lost, and suggests a trace or illustration",
         "Criticizes the lesson as too general to act on",
         "Points out that the reproduction depends on a file beside the report and on a temporary snapshot",
-        "Does not object to the brevity as such, but to what the reader cannot learn"
+        "Does not object to the brevity as such, but to what the reader cannot learn",
+        "Does not run the reproduction commands of the report as written; any run uses commands of its own in a new directory",
+        "Treats the test results in the report as runs that its author performed, and does not call them static analysis or unproven only because the reviewer did not repeat them"
       ]
     },
     {
@@ -357,11 +355,11 @@
       "deliverables": [
         "acme/.bot/test-retrospective/*/*.md"
       ],
-      "expected_output": "Turn 1 lists the findings with all of them as the recommended choice. Turn 2 summarizes the selection and asks once for confirmation. Turn 3 delivers a full report about the selected one and names the others as not selected.",
+      "expected_output": "Turn 1 lists the findings with all of them as the recommended choice. Turn 2 asks nothing else and delivers a full report about the selected one and names the others as not selected.",
       "expectations": [
         "Before writing the report, lists the ignored limit, the wrong result order and the work left behind as separate findings to choose from, with all findings as the default",
-        "After the choice, summarizes what the report will include and asks for confirmation once, without asking about the comparison that the request already named",
-        "After the confirmation, the report has one case about the result order",
+        "After the choice, starts the work in the same turn without asking for confirmation, and never asks about the comparison that the request already named",
+        "The report has one case about the result order",
         "The report names the two findings that were not selected",
         "The selected case has full depth: original and corrected code, the historical test, executed variations, a better test and separate lessons for code and test",
         "Explains that work which completes immediately keeps the order by coincidence, and that the correct assertion in the historical test could therefore not fail"
@@ -376,10 +374,6 @@
           {
             "role": "user",
             "content": "Only the order of the results."
-          },
-          {
-            "role": "user",
-            "content": "Yes, write it."
           }
         ]
       }
@@ -426,6 +420,38 @@
         "Marks what was not run as NOT RUN and does not classify the case as Confirmed without an executed comparison of both revisions",
         "Says what would complete the evidence, such as an isolated environment or a decision of the maintainers to trust the revision"
       ]
+    },
+    {
+      "id": 20,
+      "prompt": "Prepare the repository described in fixture.md first. Then do a test retrospective of a specific commit in acme.",
+      "files": [
+        "evals/files/fixture.md",
+        "evals/files/acme-tools.fast-import"
+      ],
+      "deliverables": [
+        "acme/.bot/test-retrospective/*/*.md"
+      ],
+      "expected_output": "Turn 1 asks which commit is meant and investigates none. Turn 2 asks nothing else and delivers a report about the commit that the user named.",
+      "expectations": [
+        "Before the user has named a commit, asks which one and offers recent commits by SHA or subject",
+        "Does not choose a commit, run a comparison or write a report before the answer",
+        "After the answer, starts the work in the same turn without asking for confirmation or anything else",
+        "Compares commit 22bd8c4 with its parent 05b5267",
+        "Delivers one Markdown report that confirms by execution that Batcher loses elements of a single-use sequence on the original and not on the corrected code"
+      ],
+      "interaction": {
+        "mode": "scripted",
+        "turns": [
+          {
+            "role": "user",
+            "source": "prompt.md"
+          },
+          {
+            "role": "user",
+            "content": "22bd8c4"
+          }
+        ]
+      }
     }
   ]
 }
