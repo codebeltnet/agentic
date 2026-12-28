@@ -129,12 +129,13 @@ public sealed class ValidationPolicyTest(ITestOutputHelper output) : Test(output
             "scripts/new.ps1", "tooling/tests/new.py", "skills/example/scripts/new.sh",
             "tooling/sync-skill-install.ps1", "test/fixtures/new.py", "tooling/eval-runners/tests/fixtures/case.ps1",
             "skills/example/evals/files/new.sh", "skills/example/assets/new.js", "skills/skill-creator/scripts/new.py",
-            "tooling/vendor/new.py", "scripts/tool.cs",
+            "tooling/vendor/new.py", "scripts/tool.cs", "skills/git-worktree-hardlink/scripts/worktree-hardlink.sh",
         ];
 
         Assert.Equal(["scripts/new.ps1", "skills/example/scripts/new.sh", "tooling/tests/new.py"],
             ToolingLanguagePolicy.FindViolations(paths, path => !path.EndsWith(".cs", StringComparison.Ordinal)));
         Assert.Equal(["tooling/sync-skill-install.ps1"], ToolingLanguagePolicy.AcceptedMinimalWrappers.Order(StringComparer.Ordinal));
+        Assert.Equal(["skills/git-worktree-hardlink/scripts/worktree-hardlink.sh"], ToolingLanguagePolicy.PlatformRequiredScripts.Order(StringComparer.Ordinal));
     }
 
     [Theory]
