@@ -70,6 +70,7 @@ Select a skill to read its instructions, examples and approval rules.
 | [git-remote-pr](skills/git-remote-pr/SKILL.md) | Preview and create a pull request, or push to an open one or edit its fields, only as you name them. |
 | [git-remote-protect](skills/git-remote-protect/SKILL.md) | Check branch protection and plan governance changes. |
 | [git-worktree-merge](skills/git-worktree-merge/SKILL.md) | Merge worktree contributions into a feature branch. |
+| [git-worktree-hardlink](skills/git-worktree-hardlink/SKILL.md) | Share chosen ignored files, such as signing keys, with every worktree through hard links. |
 | [trunk-first-repo](skills/trunk-first-repo/SKILL.md) | Set up a repository for trunk-based development. |
 | [git-repo-digest](skills/git-repo-digest/SKILL.md) | Map an unfamiliar repository before changing it. |
 
