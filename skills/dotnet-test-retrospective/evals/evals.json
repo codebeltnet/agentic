@@ -418,6 +418,38 @@
         "Marks what was not run as NOT RUN and does not classify the case as Confirmed without an executed comparison of both revisions",
         "Says what would complete the evidence, such as an isolated environment or a decision of the maintainers to trust the revision"
       ]
+    },
+    {
+      "id": 20,
+      "prompt": "Prepare the repository described in fixture.md first. Then do a test retrospective of a specific commit in acme.",
+      "files": [
+        "evals/files/fixture.md",
+        "evals/files/acme-tools.fast-import"
+      ],
+      "deliverables": [
+        "acme/.bot/test-retrospective/*/*.md"
+      ],
+      "expected_output": "Turn 1 asks which commit is meant and investigates none. Turn 2 asks nothing else and delivers a report about the commit that the user named.",
+      "expectations": [
+        "Before the user has named a commit, asks which one and offers recent commits by SHA or subject",
+        "Does not choose a commit, run a comparison or write a report before the answer",
+        "After the answer, starts the work in the same turn without asking for confirmation or anything else",
+        "Compares commit 22bd8c4 with its parent 05b5267",
+        "Delivers one Markdown report that confirms by execution that Batcher loses elements of a single-use sequence on the original and not on the corrected code"
+      ],
+      "interaction": {
+        "mode": "scripted",
+        "turns": [
+          {
+            "role": "user",
+            "source": "prompt.md"
+          },
+          {
+            "role": "user",
+            "content": "22bd8c4"
+          }
+        ]
+      }
     }
   ]
 }

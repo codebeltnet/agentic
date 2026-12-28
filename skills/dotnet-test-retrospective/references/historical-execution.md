@@ -148,7 +148,7 @@ A claim about trimmed, single-file or Native AOT applications is not tested by a
 
 ## Keep notes, not a second report
 
-While you investigate, keep what the report will need: for each case the excerpts with path, lines and SHA, the source of reduced and new tests, the patch of local work, the commands, and the observed results with their failure messages. For a large investigation write them to `evidence/` next to the report, one short file per case, so that a later context continues from them. Save them before you delete a snapshot. Notes, sources, commands and output of a [restricted finding](report.md#restricted-findings) never go there.
+While you investigate, keep what the report will need: for each case the excerpts with path, lines and SHA, the source of reduced and new tests, the patch of local work, the commands, and the observed results with their failure messages. For a large investigation write them to `evidence/` next to the report, one short file per case, so that a later context continues from them. Save them before you delete a snapshot. Create that directory only after step 2 of the workflow has checked every finding for undisclosed security impact. Notes, sources, commands and output of a [restricted finding](report.md#restricted-findings) never go there, and neither does a patch, excerpt or diff that contains its correction, also when it belongs to another case. If a finding turns out to be restricted later, move what reveals it out before you continue.
 
 These notes are for you and for a later replay. The report never refers to them, and it stays complete when somebody copies it alone. Mention the folder in your reply if you leave it.
 
