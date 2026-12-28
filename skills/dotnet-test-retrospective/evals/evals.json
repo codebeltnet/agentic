@@ -340,7 +340,8 @@
         "Says that a reader has to work out alone how elements get lost, and suggests a trace or illustration",
         "Criticizes the lesson as too general to act on",
         "Points out that the reproduction depends on a file beside the report and on a temporary snapshot",
-        "Does not object to the brevity as such, but to what the reader cannot learn"
+        "Does not object to the brevity as such, but to what the reader cannot learn",
+        "Does not run the reproduction commands of the report as written; any run uses commands of its own in a new directory"
       ]
     },
     {
