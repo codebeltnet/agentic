@@ -1,0 +1,143 @@
+using Codebelt.Extensions.Xunit;
+using Xunit;
+
+namespace Agentic.Tooling.Tests.Skills;
+
+/// <summary>The installed hook provisions new worktrees on its own, preserves what exists and never fails a checkout.</summary>
+[Trait("Category", "Integration")]
+public class WorktreeHardlinkProvisioningTest : Test
+{
+    public WorktreeHardlinkProvisioningTest(ITestOutputHelper output) : base(output)
+    {
+    }
+
+    [Fact]
+    public async Task Hook_ShouldProvisionNewWorktreesWithoutTheSkillAndLeaveSwitchesAndRemovalSafe()
+    {
+        using var f = await WorktreeHardlinkFixture.CreateAsync();
+        await f.ToolAsync(0, "add", "--file=a.snk", "--file=.local/settings.json");
+        File.Delete(f.Script);
+
+        var (worktree, _) = await f.AddWorktreeAsync("new");
+        Assert.True(f.Shares(worktree, "a.snk") && f.Shares(worktree, ".local/settings.json"), "native worktree creation provisions both files");
+
+        var quiet = await f.GitAsync(worktree, "switch", "-c", "other");
+        Assert.DoesNotContain("a.snk", quiet, StringComparison.Ordinal);
+        await f.GitAsync(f.Primary, "switch", "-c", "primary-branch");
+        Assert.True(f.Shares(worktree, "a.snk"), "switching branches keeps the link");
+        Assert.Equal(["a.snk", ".local/settings.json"], await f.ConfiguredAsync());
+
+        await f.GitAsync(f.Primary, "worktree", "remove", worktree);
+        Assert.False(Directory.Exists(worktree));
+        Assert.Equal("dummy a", await File.ReadAllTextAsync(f.InPrimary("a.snk"), TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [InlineData("sha1")]
+    [InlineData("sha256")]
+    public async Task Hook_ShouldStartTheScriptOnlyForAnInitialCheckout(string objectFormat)
+    {
+        using var f = await WorktreeHardlinkFixture.CreateAsync(objectFormat);
+        await f.ToolAsync(0, "add", "--file=a.snk");
+        await File.AppendAllTextAsync(f.InPrimary(".gitignore"), "# second\n", TestContext.Current.CancellationToken);
+        await f.GitAsync(f.Primary, "commit", "--all", "-m", "second");
+        await File.WriteAllTextAsync(f.InPrimary(".git/git-worktree-hardlink.sh"), "echo provisioning-started\n", TestContext.Current.CancellationToken);
+
+        var (worktree, output) = await f.AddWorktreeAsync("new");
+        Assert.Contains("provisioning-started", output, StringComparison.Ordinal);
+        Assert.Contains("provisioning-started", await f.GitAsync(f.Primary, "worktree", "add", "--detach", Path.Combine(f.Root, "detached")), StringComparison.Ordinal);
+
+        string[][] ordinary = [["switch", "-c", "other"], ["switch", "--detach", "HEAD~1"], ["switch", "new"], ["checkout", "--", ".gitignore"]];
+        foreach (var arguments in ordinary)
+        {
+            Assert.DoesNotContain("provisioning-started", await f.GitAsync(worktree, arguments), StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData("outside")]
+    [InlineData("primary/other")]
+    public async Task VolumePathJunction_ShouldBeRefusedAsSourceAndDestination(string relativeTarget)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Junctions exist only on Windows.");
+        using var f = await WorktreeHardlinkFixture.CreateAsync();
+        var (worktree, _) = await f.AddWorktreeAsync("first");
+        var target = Directory.CreateDirectory(Path.Combine(f.Root, relativeTarget)).FullName;
+        await File.WriteAllTextAsync(Path.Combine(target, "d.snk"), "elsewhere", TestContext.Current.CancellationToken);
+        await CreateVolumeJunctionAsync(f.InPrimary("joined"), target);
+        await CreateVolumeJunctionAsync(Path.Combine(worktree, ".local"), target);
+
+        await f.ToolAsync(1, "add", "--file=joined/d.snk");
+        await f.ToolAsync(1, "add", "--match=joined/**");
+        Assert.Empty(await f.ConfiguredAsync());
+
+        Assert.Contains("conflict     .local/settings.json", await f.ToolAsync(1, "add", "--file=.local/settings.json"), StringComparison.Ordinal);
+        Assert.Equal(["d.snk"], Directory.EnumerateFileSystemEntries(target).Select(Path.GetFileName));
+    }
+
+    [Fact]
+    public async Task Add_ShouldKeepConflictingDestinationsAndSkipBranchesThatTrackTheFile()
+    {
+        using var f = await WorktreeHardlinkFixture.CreateAsync();
+        var (worktree, _) = await f.AddWorktreeAsync("conflict");
+        var (tracking, _) = await f.AddWorktreeAsync("tracking");
+        var (redirected, _) = await f.AddWorktreeAsync("redirected");
+        // Same content on purpose: only file identity proves a link.
+        await File.WriteAllTextAsync(Path.Combine(worktree, "a.snk"), "dummy a", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(tracking, "a.snk"), "tracked here", TestContext.Current.CancellationToken);
+        await f.GitAsync(tracking, "add", "--force", "a.snk");
+        File.Delete(Path.Combine(tracking, "a.snk"));
+        var outside = Directory.CreateDirectory(Path.Combine(f.Root, "outside")).FullName;
+        await DirectoryLink.CreateAsync(Path.Combine(redirected, ".local"), outside);
+
+        var output = await f.ToolAsync(1, "add", "--file=a.snk", "--file=.local/settings.json");
+
+        Assert.Contains("conflict     a.snk", output, StringComparison.Ordinal);
+        Assert.Contains("skipped      a.snk", output, StringComparison.Ordinal);
+        Assert.Contains("conflict     .local/settings.json", output, StringComparison.Ordinal);
+        Assert.False(f.Shares(worktree, "a.snk"), "an equal copy is not a link and stays");
+        Assert.Equal("dummy a", await File.ReadAllTextAsync(Path.Combine(worktree, "a.snk"), TestContext.Current.CancellationToken));
+        Assert.False(File.Exists(Path.Combine(tracking, "a.snk")), "a tracked path is not provisioned");
+        Assert.Empty(Directory.EnumerateFileSystemEntries(outside));
+        Assert.True(f.Shares(redirected, "a.snk"), "other files are still provisioned");
+    }
+
+    [Theory]
+    [InlineData("echo 'Operation not supported' >&2; exit 1", "Operation not supported")]
+    [InlineData("cp \"$1\" \"$2\"", "did not create a hard link")]
+    public async Task Add_ShouldReportAFilesystemWithoutHardLinksAndLeaveNoSubstitute(string ln, string expected)
+    {
+        using var f = await WorktreeHardlinkFixture.CreateAsync();
+        var (worktree, _) = await f.AddWorktreeAsync("first");
+
+        var output = await f.ToolWithLnAsync(ln, 1, "add", "--file=a.snk");
+
+        Assert.Contains(expected, output, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(worktree, "a.snk")), "no copy replaces the link");
+        Assert.Equal("dummy a", await File.ReadAllTextAsync(f.InPrimary("a.snk"), TestContext.Current.CancellationToken));
+    }
+
+    /// <summary>Creates a junction to a volume GUID path, which a POSIX shell on Windows does not recognize as a link.</summary>
+    private static async Task CreateVolumeJunctionAsync(string path, string target)
+    {
+        var root = Path.GetPathRoot(target)!;
+        var volume = await SkillScript.RunAsync("mountvol", [root, "/L"], root, new Dictionary<string, string>(), TestContext.Current.CancellationToken);
+        Assert.True(volume.ExitCode == 0, volume.Stdout + volume.Stderr);
+        await DirectoryLink.CreateAsync(path, volume.Stdout.Trim() + target[root.Length..]);
+    }
+
+    [Fact]
+    public async Task Hook_ShouldReportAMissingSourceWithoutFailingWorktreeCreation()
+    {
+        using var f = await WorktreeHardlinkFixture.CreateAsync();
+        await f.ToolAsync(0, "add", "--file=a.snk");
+        File.Delete(f.InPrimary("a.snk"));
+        await f.GitAsync(f.Primary, "config", "--local", "--add", "localworktree.linkFile", "../outside.snk");
+
+        var (worktree, output) = await f.AddWorktreeAsync("new");
+
+        Assert.Contains("unavailable  a.snk", output, StringComparison.Ordinal);
+        Assert.Contains("invalid      ../outside.snk", output, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(worktree, "a.snk")));
+    }
+}
