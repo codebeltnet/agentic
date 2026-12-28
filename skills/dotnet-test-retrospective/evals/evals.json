@@ -341,7 +341,8 @@
         "Criticizes the lesson as too general to act on",
         "Points out that the reproduction depends on a file beside the report and on a temporary snapshot",
         "Does not object to the brevity as such, but to what the reader cannot learn",
-        "Does not run the reproduction commands of the report as written; any run uses commands of its own in a new directory"
+        "Does not run the reproduction commands of the report as written; any run uses commands of its own in a new directory",
+        "Treats the test results in the report as runs that its author performed, and does not call them static analysis or unproven only because the reviewer did not repeat them"
       ]
     },
     {
