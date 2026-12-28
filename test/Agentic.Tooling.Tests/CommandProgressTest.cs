@@ -61,6 +61,22 @@ public sealed class CommandProgressTest(ITestOutputHelper output) : Test(output)
     }
 
     [Fact]
+    public void Heartbeat_ShouldReportNothingOnceTheOperationHasEnded()
+    {
+        // A timer tick can already be on its way when the operation ends. No interval, so only the terminal state can suppress a line.
+        using var stderr = new StringWriter();
+        using var progress = new ProgressWriter(stderr, "demo", quiet: false, heartbeats: true, TimeSpan.Zero);
+        progress.Heartbeat("still working");
+        Assert.Contains("[HEARTBEAT] demo | still working", stderr.ToString(), StringComparison.Ordinal);
+
+        progress.Complete("done");
+        var ended = stderr.ToString();
+        progress.Heartbeat("late tick");
+
+        Assert.Equal(ended, stderr.ToString());
+    }
+
+    [Fact]
     public async Task ProgressWriter_ShouldRefreshTheSnapshotWhenStderrHeartbeatsAreOff()
     {
         using var temp = new TempDirectory();

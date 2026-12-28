@@ -195,6 +195,31 @@ public sealed class RunnerObservabilityTest(ITestOutputHelper output) : Test(out
         Assert.Single(preflight.Events, e => Text(e["state"]) == "completed");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InvokeProcessAsync_ShouldEmitNoHeartbeatWhenTheDeadlineComesBeforeTheInterval(bool enabled)
+    {
+        using var scratch = new TempDirectory();
+        var log = scratch.File("model-progress.jsonl");
+        var context = new RunnerModelProgressContext(Enabled: enabled, Runner: "opencode", Worker: Worker, LogPath: log, HeartbeatSeconds: 60);
+
+        var result = await RunnerEnvironment.InvokeProcessAsync(RunnerEnvironment.ResolvePowerShellPath(), ["-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 30"],
+            scratch.Path, timeoutMilliseconds: 500, progressContext: context, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(result.TimedOut);
+        if (enabled)
+        {
+            // Only the launch reports "running"; the deadline ends the wait before a heartbeat is due.
+            Assert.Single(Events(log), e => Text(e["state"]) == "running");
+            Assert.Contains(Events(log), e => Text(e["state"]) == "terminating");
+        }
+        else
+        {
+            Assert.False(File.Exists(log));
+        }
+    }
+
     [Fact]
     public async Task InvokeProcessAsync_ShouldAdvanceModelActivityCountersWithoutEchoingModelContent()
     {
