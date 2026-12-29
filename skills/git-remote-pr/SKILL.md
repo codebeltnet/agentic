@@ -106,6 +106,8 @@ Before any `git push`, `gh pr create`, `gh pr edit`, assignee change, or equival
 - Exact planned writes: optional normal push to the resolved head branch, establishing upstream tracking when absent, create the PR and assign the authenticated account, or edit only the authorized fields of the open one. Include ready/draft state.
 - A prominent `Approval ID: APR-...` and the final instruction `To approve this exact preview, reply: approve APR-...`, using the same ID as `plan.json.approval_id`.
 
+When the plan's `co_author_trailers` is not empty, name them with the preview link: they are the `Co-authored-by` lines of the commits this plan publishes, and nobody has verified them. That is information, not a gate. Do not remove them or change a commit here.
+
 In normal mode give the preview link and its exact approval phrase, then stop. Bare `approved`, `yes`, `go ahead`, or `looks good` does not authorize execution. Re-present the **existing preview link** and ask for the exact displayed phrase; do not regenerate anything or infer, fill in, or manufacture the user's approval ID. With same-request `yolo`/`auto`, give the same preview link and phrase as status only, do not ask for or wait on that phrase, and pass that just-presented plan's ID immediately. No approval is inferred from a prior unrelated `yolo`/`auto`.
 
 ## Phase 2: execute and verify
