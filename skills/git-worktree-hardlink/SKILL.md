@@ -37,11 +37,11 @@ The script stores the resolved paths, not the pattern, so repeat the request to 
 ## Act on the exit code
 
 - **0** - done. For `status`, read the lines. Mention each `excluded` path, such as a nested repository or a link.
-- **1** - failed or incomplete. Report each `conflict`, `failed`, `unavailable`, `ineligible` and `invalid` line with its reason; group them by cause when there are many. Completed links stay valid. Never delete or replace a conflicting file, copy a file or create a symbolic link to work around it.
+- **1** - failed or incomplete. Report each `conflict`, `failed`, `unavailable`, `ineligible`, `invalid` and `exposed` line with its reason; group them by cause when there are many. `exposed` is urgent: a linked file is tracked or no longer ignored there, so the next commit can include it. Completed links stay valid. Never delete or replace a conflicting file, copy a file or create a symbolic link to work around it.
 - **2** - wrong arguments.
 - **3** - confirmation required, nothing changed. The hook to change holds someone else's commands, or other hooks are active or shared. Explain what the output names, ask, and only after the user agrees repeat the same command with `--confirm`.
 
-`hook not active` means that existing worktrees are provisioned but new ones will not be. Give the reason. When the hooks directory is inside a working tree, as with some hook managers, offer the printed block for the user to add to their own `post-checkout` hook. Do not edit tracked hooks or `core.hooksPath` yourself.
+`hook not active` means that existing worktrees are provisioned but new ones will not be. Give the reason. When the hooks directory is inside a working tree, as with some hook managers, offer the printed block for the user to add to their own `post-checkout` hook; the script then reports that hook as active. Do not edit tracked hooks or `core.hooksPath` yourself.
 
 ## Report
 

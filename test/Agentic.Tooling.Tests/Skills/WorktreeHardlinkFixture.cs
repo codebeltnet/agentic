@@ -137,6 +137,15 @@ internal sealed class WorktreeHardlinkFixture : IDisposable
         return result.Stdout + result.Stderr;
     }
 
+    /// <summary>Runs the script with a replacement for <c>cp</c> that interrupts it while it writes the configuration.</summary>
+    public async Task ToolInterruptedAsync(params string[] arguments)
+    {
+        WriteHook(Path.Combine(root.File("interrupt"), "cp"), "#!/bin/sh\ncase $* in *config.lock) kill -TERM \"$PPID\"; exit 1 ;; esac\nexec /bin/cp \"$@\"\n");
+        var result = await RunAsync(Shell, Primary, ["-c", "PATH=$(cd ../interrupt && pwd):$PATH; export PATH; exec sh \"$0\" \"$@\"", Script, .. arguments]);
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.DoesNotContain("cannot write", result.Stderr, StringComparison.Ordinal);
+    }
+
     public void Dispose()
     {
         // Git protects loose objects with the Windows ReadOnly attribute.

@@ -13,6 +13,9 @@ begin="# >>> $name >>>"
 end="# <<< $name <<<"
 newline='
 '
+# The first lines of a hook that this script created. An uninstall deletes only such a hook, never one that was there before.
+created_hook="#!/bin/sh
+# Created by $name."
 
 usage() {
   cat >&2 <<USAGE
@@ -89,6 +92,8 @@ plain_parents() {
   case $verified in *"$newline$1/$directory$newline"*) return 0 ;; esac
   location=$(git -C "$1/$directory" rev-parse --show-toplevel --show-prefix 2>/dev/null) || return 1
   [ "${location%%"$newline"*}" -ef "$1" ] && [ "${location#*"$newline"}" = "$directory/" ] || return 1
+  # Git answers no question about a path below a submodule. One that is not initialized is an empty directory with an index entry.
+  if [ -e "$1/.gitmodules" ] && git -C "$1" rev-parse --quiet --verify ":0:$directory" >/dev/null 2>&1; then return 1; fi
   verified=$verified$1/$directory$newline
 }
 
@@ -157,6 +162,9 @@ resolve() {
         matched=
         while IFS= read -r path; do
           [ -n "$path" ] || continue
+          # Git matches everything below a directory that a pattern names; only ** asks for that.
+          case $path in */*) directory=${path%/*} ;; *) directory= ;; esac
+          [ "${pattern##*/}" = '**' ] || [ "$directory" = "$parent" ] || continue
           if valid_path "$path" && plain_file "$primary" "$path"; then
             matched=1
             selected=$selected$path$newline
@@ -192,11 +200,14 @@ without_block() {
   tail -n "+$((${last%%:*} + 1))" "$1"
 }
 
-only_block() { [ "$(without_block "$1")" = '#!/bin/sh' ]; }
+only_block() { [ "$(without_block "$1")" = "$created_hook" ]; }
 
 in_work_tree() { [ "$(git -C "$1" rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; }
 
-# Sets $hooks, $hook, $external and $hook_state (installed, absent, foreign or blocked) with $hook_note.
+# Recognizes the block in executable hook $1 of a hooks directory that the user maintains and this script never changes.
+find_maintained_block() { if holds_block "$1" && [ -x "$1" ]; then hook_state=maintained; fi; }
+
+# Sets $hooks, $hook, $external and $hook_state (installed, maintained, absent, foreign or blocked) with $hook_note.
 inspect_hook() {
   external=
   hook_note=
@@ -206,7 +217,12 @@ inspect_hook() {
     hooks=$configured
     case $configured in
       /* | [A-Za-z]:[/\\]*) ;;
-      *) hook=$hooks/post-checkout hook_note="core.hooksPath is relative and resolves inside each worktree"; return ;;
+      *)
+        hook=$hooks/post-checkout
+        hook_note="core.hooksPath is relative and resolves inside each worktree"
+        find_maintained_block "$primary/$hook"
+        return
+        ;;
     esac
     [ "$hooks" -ef "$common/hooks" ] || external=1
   fi
@@ -215,6 +231,7 @@ inspect_hook() {
     hook_note="core.hooksPath is not an existing directory"
   elif [ -d "$hooks" ] && in_work_tree "$hooks"; then
     hook_note="the hooks directory is inside a working tree"
+    find_maintained_block "$hook"
   elif [ -L "$hook" ]; then
     hook_note="the post-checkout hook is a link"
   elif [ ! -e "$hook" ]; then
@@ -242,11 +259,22 @@ inspect_hook() {
 describe_hook() {
   case $hook_state in
     installed) say "hook         installed in $hook" ;;
+    maintained) say "hook         active through the block that you maintain in $hook; $hook_note" ;;
     absent) say "hook         not installed; it belongs in $hook" ;;
     foreign) say "hook         not installed; $hook holds another integration" ;;
     blocked) say "hook         not active: $hook_note ($hook)" ;;
   esac
   if [ -n "$external" ]; then say "             core.hooksPath is outside this repository, so other repositories may share it"; fi
+  # Git runs the hook that is configured for the checkout in which "git worktree add" is started.
+  if [ "$(git -C "$primary" config --type=bool --get extensions.worktreeConfig)" = true ]; then
+    while IFS= read -r worktree; do
+      if [ -n "$worktree" ] && is_checkout "$worktree" && [ "$(git -C "$worktree" config --type=path --get core.hooksPath)" != "$configured" ]; then
+        say "             not used by worktrees created from $worktree, which has its own core.hooksPath"
+      fi
+    done <<WORKTREES
+$(linked_worktrees)
+WORKTREES
+  fi
 }
 
 hook_needs_confirmation() { [ "$hook_state" = foreign ] || { [ "$hook_state" = absent ] && [ -n "$external" ]; }; }
@@ -265,7 +293,7 @@ install_script() {
 install_hook() {
   temporary=$hook.$name.$$
   if [ "$hook_state" = absent ]; then
-    mkdir -p "$hooks" && { say '#!/bin/sh'; hook_block; } >"$temporary" && chmod +x "$temporary"
+    mkdir -p "$hooks" && { say "$created_hook"; hook_block; } >"$temporary" && chmod +x "$temporary"
   else
     # The block goes first, because an existing hook may exit or exec. cp -p keeps its mode. The shebang gets its line break even
     # when the file has none, so the block never joins it.
@@ -274,19 +302,25 @@ install_hook() {
   hook_state=installed
 }
 
-# Adds the lines of $1 that the configuration does not hold yet, in one step under Git's own lock file; one git config call per file
-# takes minutes for a large selection. The new lines are computed under the lock, so an overlapping run cannot add them twice.
-# The paths need no escaping: names with a quote, backslash or control character are never selected. printf writes the tab,
-# because BSD sed, as on macOS, reads \t in a replacement as a plain t.
-configure() {
+# Takes Git's own lock on the repository configuration, which also keeps overlapping runs from changing the hook at the same time.
+lock_configuration() {
   configuration=$common/config
   [ ! -L "$configuration" ] || die "the repository configuration is a link: $configuration"
   (set -C && : >"$configuration.lock") 2>/dev/null || die "the repository configuration is locked or not writable: $configuration"
+  lock=$configuration.lock
+}
+
+# Adds the lines of $1 that the configuration does not hold yet in one step and releases the lock. One git config call per file
+# takes minutes for a large selection.
+# The paths need no escaping: names with a quote, backslash or control character are never selected. printf writes the tab,
+# because BSD sed, as on macOS, reads \t in a replacement as a plain t.
+configure() {
   added=$(new_lines "$(configured_files)" "$1")
-  if [ -z "$added" ]; then rm -f "$configuration.lock"; return 0; fi
-  cp -p "$configuration" "$configuration.lock" &&
-    { printf '\n[%s]\n' "${key%%.*}" && printf '%s\n' "$added" | while IFS= read -r path; do printf '\t%s = "%s"\n' "${key#*.}" "$path"; done; } >>"$configuration.lock" &&
-    mv -f "$configuration.lock" "$configuration" || { rm -f "$configuration.lock"; die "cannot write $configuration"; }
+  if [ -z "$added" ]; then rm -f "$lock"; lock=; return 0; fi
+  cp -p "$configuration" "$lock" &&
+    { printf '\n[%s]\n' "${key%%.*}" && printf '%s\n' "$added" | while IFS= read -r path; do printf '\t%s = "%s"\n' "${key#*.}" "$path"; done; } >>"$lock" &&
+    mv -f "$lock" "$configuration" || die "cannot write $configuration"
+  lock=
 }
 
 report() { printf '%-12s %s in %s%s\n' "$1" "$3" "$2" "${4:+ - $4}"; }
@@ -301,9 +335,10 @@ inspect_file() {
   elif ! plain_file "$primary" "$2"; then
     problem unavailable "$1" "$2" "the primary checkout has no such regular file"
   elif ! plain_parents "$1" "$2"; then
-    problem conflict "$1" "$2" "a parent directory is a link, a file or not in its expected place"
+    problem conflict "$1" "$2" "a parent directory is a link, a file, a submodule or not in its expected place"
   elif same_file "$primary/$2" "$destination"; then
     linked=$((linked + 1))
+    present=$present$2$newline
   elif [ -e "$destination" ] || [ -L "$destination" ]; then
     # A regular file that this branch tracks is not provisioned, so it is skipped rather than reported as a conflict. A directory
     # with tracked files below it still blocks the path, which is why the destination must be a file itself.
@@ -348,6 +383,17 @@ $remaining
 REMAINING
 }
 
+# Reports the $present files that checkout $1 tracks or no longer ignores, because the next commit there can include them.
+report_exposed() {
+  ignored=$(printf '%s' "$present" | git -C "$1" -c core.quotePath=false check-ignore --stdin 2>/dev/null)
+  if [ $? -gt 1 ]; then problem failed "$1" "all linked files" "Git could not check the ignore rules"; return; fi
+  while IFS= read -r file; do
+    if [ -n "$file" ]; then problem exposed "$1" "$file" "linked, but tracked or no longer ignored, so a commit can include it"; fi
+  done <<EXPOSED
+$(new_lines "$ignored" "$present")
+EXPOSED
+}
+
 # Links the source files $2... into directory $1 with one ln, which never replaces a file, and verifies each result.
 link_files() {
   target=$1
@@ -373,6 +419,7 @@ link_files() {
 provision_worktree() {
   linked=0
   created=0
+  present=
   candidates=
   while IFS= read -r file; do
     if [ -n "$file" ]; then inspect_file "$worktree" "$file"; fi
@@ -402,7 +449,11 @@ $candidates
 CANDIDATES
   if [ $# -gt 0 ]; then link_files "$target" "$@"; fi
   if [ "$created" -gt 0 ]; then report created "$worktree" "$created file(s)"; fi
-  if [ "$linked" -gt 0 ] && [ "$mode" != hook ]; then report linked "$worktree" "$linked file(s)"; fi
+  if [ "$linked" -gt 0 ] && [ "$mode" != hook ]; then
+    report linked "$worktree" "$linked file(s)"
+    report_exposed "$primary"
+    report_exposed "$worktree"
+  fi
 }
 
 provision_all() {
@@ -425,7 +476,7 @@ command_status() {
   if [ -z "$files" ]; then say "files        none configured"; else printf '%s\n' "$files" | sed 's/^/file         /'; fi
   inspect_hook
   describe_hook
-  if [ "$hook_state" = installed ] && [ ! -f "$script" ]; then say "             inactive: $script is missing"; fi
+  if { [ "$hook_state" = installed ] || [ "$hook_state" = maintained ]; } && [ ! -f "$script" ]; then say "             inactive: $script is missing"; fi
   provision_all
 }
 
@@ -442,6 +493,7 @@ command_preview() {
 
 command_add() {
   resolve "$@"
+  lock_configuration
   inspect_hook
   if hook_needs_confirmation && [ -z "$confirm" ]; then
     describe_hook
@@ -449,9 +501,9 @@ command_add() {
     exit 3
   fi
   install_script
+  case $hook_state in absent | foreign) install_hook ;; esac
   configure "$selected"
   if [ -n "$added" ]; then printf '%s\n' "$added" | sed 's/^/configured   /'; fi
-  case $hook_state in absent | foreign) install_hook ;; esac
   describe_hook
   if [ "$hook_state" = blocked ]; then
     incomplete=1
@@ -516,6 +568,7 @@ DIRECTORIES
     say "Only the $name block, script and configuration would be removed. Nothing was changed. Confirm with --confirm."
     exit 3
   fi
+  if [ "$hook_state" = maintained ]; then say "kept         the block in $hook, which is yours to remove; it does nothing without the script"; fi
   while IFS= read -r hook; do
     [ -n "$hook" ] || continue
     if only_block "$hook"; then
@@ -554,6 +607,11 @@ common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [
 script=$common/$name.sh
 mode=$command
 incomplete=0
+# An interrupted run must not leave Git's configuration locked.
+lock=
+temporary=
+trap 'rm -f ${lock:+"$lock"} ${temporary:+"$temporary"}' EXIT
+trap 'exit 1' HUP INT TERM
 find_primary
 "command_$command" "$@"
 exit "$incomplete"

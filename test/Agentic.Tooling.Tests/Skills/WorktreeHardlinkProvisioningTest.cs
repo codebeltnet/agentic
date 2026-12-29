@@ -149,6 +149,39 @@ public class WorktreeHardlinkProvisioningTest : Test
         Assert.Equal("tracked here", await File.ReadAllTextAsync(Path.Combine(tracking, "a.snk"), TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task Status_ShouldReportALinkedFileThatACommitCouldInclude()
+    {
+        using var f = await WorktreeHardlinkFixture.CreateAsync();
+        var (worktree, _) = await f.AddWorktreeAsync("first");
+        await f.ToolAsync(0, "add", "--file=a.snk", "--file=b.snk");
+        await f.ToolAsync(0, "status");
+        await File.WriteAllTextAsync(Path.Combine(worktree, ".gitignore"), "b.snk\n", TestContext.Current.CancellationToken);
+
+        var output = await f.ToolAsync(1, "status");
+
+        Assert.Matches(@"exposed\s+a\.snk in .*first", output);
+        Assert.DoesNotMatch(@"exposed\s+b\.snk", output);
+        Assert.True(f.Shares(worktree, "a.snk"), "status changes nothing");
+    }
+
+    [Fact]
+    public async Task Add_ShouldProvisionOtherFilesWhenOnePathLiesInAnUninitializedSubmodule()
+    {
+        using var f = await WorktreeHardlinkFixture.CreateAsync();
+        var (worktree, _) = await f.AddWorktreeAsync("first");
+        await f.GitAsync(worktree, "rm", "--quiet", "--cached", "public.snk");
+        await f.GitAsync(worktree, "update-index", "--add", "--cacheinfo", $"160000,{(await f.GitAsync(worktree, "rev-parse", "HEAD")).Trim()},nested");
+        await File.WriteAllTextAsync(Path.Combine(worktree, ".gitmodules"), "[submodule \"nested\"]\n\tpath = nested\n\turl = ../nested\n", TestContext.Current.CancellationToken);
+        Directory.CreateDirectory(Path.Combine(worktree, "nested"));
+
+        var output = await f.ToolAsync(1, "add", "--file=a.snk", "--file=nested/c.snk");
+
+        Assert.Matches(@"conflict\s+nested/c\.snk", output);
+        Assert.True(f.Shares(worktree, "a.snk"));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(worktree, "nested")));
+    }
+
     /// <summary>Creates a junction to a volume GUID path, which a POSIX shell on Windows does not recognize as a link.</summary>
     private static async Task CreateVolumeJunctionAsync(string path, string target)
     {
