@@ -173,18 +173,19 @@ public class WorktreeHardlinkHookTest : Test
     {
         using var f = await WorktreeHardlinkFixture.CreateAsync();
         var (worktree, _) = await f.AddWorktreeAsync("own-hooks");
-        var (ordinary, _) = await f.AddWorktreeAsync("ordinary");
+        await f.AddWorktreeAsync("ordinary");
         await f.GitAsync(f.Primary, "config", "extensions.worktreeConfig", "true");
         await f.GitAsync(worktree, "config", "--worktree", "core.hooksPath", Directory.CreateDirectory(Path.Combine(f.Root, "own")).FullName.Replace('\\', '/'));
 
         var output = await f.ToolAsync(0, "add", "--file=a.snk");
 
         // The report treats both worktrees alike, apart from the one extra line that names the checkout with its own hooks.
-        Assert.Equal(LinesNaming(ordinary) + 1, LinesNaming(worktree));
+        Assert.Equal(LinesNaming("/ordinary") + 1, LinesNaming("/own-hooks"));
         await f.GitAsync(worktree, "worktree", "add", "--detach", Path.Combine(f.Root, "missed"));
         Assert.False(File.Exists(Path.Combine(f.Root, "missed", "a.snk")), "the note is true");
 
-        int LinesNaming(string path) => output.Split('\n').Count(line => line.Contains(path.Replace('\\', '/'), StringComparison.Ordinal));
+        // Only the directory name, because Git reports the resolved path and the temporary directory may be a link.
+        int LinesNaming(string directory) => output.Split('\n').Count(line => line.Contains(directory, StringComparison.Ordinal));
     }
 
     [Fact]
