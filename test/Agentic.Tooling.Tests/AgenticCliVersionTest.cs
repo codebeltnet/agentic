@@ -47,54 +47,54 @@ public sealed class AgenticCliVersionTest(ITestOutputHelper output) : Test(outpu
     public void TryResolveFromContext_ShouldRespectPrecedenceAndRejectGuessing()
     {
         // Explicit version overrides everything.
-        Assert.True(AgenticCliVersion.TryResolveFromContext("0.17.0", "refs/heads/v0.15.0/dnx", "v0.16.0/pr", ["v0.14.0"], null, null, out var explicitResolved, out _));
+        Assert.True(AgenticCliVersion.TryResolveFromContext("0.17.0", "refs/heads/v0.15.0/dnx", "v0.16.0/pr", ["v0.14.0"], null, null, out var explicitResolved, out _, out _));
         Assert.Equal("0.17.0", explicitResolved!.Version);
         Assert.Equal(VersionAuthoritySource.Explicit, explicitResolved.Source);
 
         // Invalid explicit version fails loudly instead of falling back.
-        Assert.Throws<ArgumentException>(() => AgenticCliVersion.TryResolveFromContext("not-a-version", "refs/heads/v0.15.0/dnx", null, [], null, null, out _, out _));
+        Assert.Throws<ArgumentException>(() => AgenticCliVersion.TryResolveFromContext("not-a-version", "refs/heads/v0.15.0/dnx", null, [], null, null, out _, out _, out _));
 
         // Feature branch takes precedence over an exact release tag on the same commit (freshly branched from release).
-        Assert.True(AgenticCliVersion.TryResolveFromContext(null, "refs/heads/v0.15.0/dnx", null, ["v0.14.0"], null, null, out var branchResolved, out _));
+        Assert.True(AgenticCliVersion.TryResolveFromContext(null, "refs/heads/v0.15.0/dnx", null, ["v0.14.0"], null, null, out var branchResolved, out _, out _));
         Assert.Equal("0.15.0", branchResolved!.Version);
         Assert.Equal(VersionAuthoritySource.FeatureBranch, branchResolved.Source);
 
         // PR head branch resolves when HEAD is detached (GitHub synthetic merge ref).
-        Assert.True(AgenticCliVersion.TryResolveFromContext(null, null, "v0.15.1/bugfix", ["v0.15.0"], null, null, out var prResolved, out _));
+        Assert.True(AgenticCliVersion.TryResolveFromContext(null, null, "v0.15.1/bugfix", ["v0.15.0"], null, null, out var prResolved, out _, out _));
         Assert.Equal("0.15.1", prResolved!.Version);
         Assert.Equal(VersionAuthoritySource.PullRequestHeadBranch, prResolved.Source);
 
         // Non-versioned PR head branch fails cleanly instead of falling back to a tag.
-        Assert.False(AgenticCliVersion.TryResolveFromContext(null, null, "fix/docs", ["v0.15.0"], null, null, out _, out var prReason));
+        Assert.False(AgenticCliVersion.TryResolveFromContext(null, null, "fix/docs", ["v0.15.0"], null, null, out _, out var prReason, out _));
         Assert.Contains("fix/docs", prReason, StringComparison.Ordinal);
 
         // Exact release tag resolves on main and on detached HEAD.
-        Assert.True(AgenticCliVersion.TryResolveFromContext(null, "refs/heads/main", null, ["v0.15.0"], null, null, out var mainTag, out _));
+        Assert.True(AgenticCliVersion.TryResolveFromContext(null, "refs/heads/main", null, ["v0.15.0"], null, null, out var mainTag, out _, out _));
         Assert.Equal("0.15.0", mainTag!.Version);
         Assert.Equal(VersionAuthoritySource.ReleaseTag, mainTag.Source);
 
-        Assert.True(AgenticCliVersion.TryResolveFromContext(null, null, null, ["v0.15.0", "v0.15.1"], "tag", "v0.15.1", out var disambiguated, out _));
+        Assert.True(AgenticCliVersion.TryResolveFromContext(null, null, null, ["v0.15.0", "v0.15.1"], "tag", "v0.15.1", out var disambiguated, out _, out _));
         Assert.Equal("0.15.1", disambiguated!.Version);
         Assert.Equal(VersionAuthoritySource.ReleaseTag, disambiguated.Source);
 
         // Multiple release tags without GITHUB_REF_NAME fail cleanly.
-        Assert.False(AgenticCliVersion.TryResolveFromContext(null, null, null, ["v0.15.0", "v0.15.1"], null, null, out _, out var multiReason));
+        Assert.False(AgenticCliVersion.TryResolveFromContext(null, null, null, ["v0.15.0", "v0.15.1"], null, null, out _, out var multiReason, out _));
         Assert.Contains("multiple release tags", multiReason, StringComparison.Ordinal);
 
         // Untagged main and untagged detached HEAD never guess.
-        Assert.False(AgenticCliVersion.TryResolveFromContext(null, "refs/heads/main", null, [], null, null, out _, out var mainReason));
+        Assert.False(AgenticCliVersion.TryResolveFromContext(null, "refs/heads/main", null, [], null, null, out _, out var mainReason, out _));
         Assert.Contains("main", mainReason, StringComparison.Ordinal);
-        Assert.False(AgenticCliVersion.TryResolveFromContext(null, null, null, [], null, null, out _, out var detachedReason));
+        Assert.False(AgenticCliVersion.TryResolveFromContext(null, null, null, [], null, null, out _, out var detachedReason, out _));
         Assert.Contains("detached HEAD", detachedReason, StringComparison.Ordinal);
 
         // Prerelease versions are rejected everywhere because versionless dnx excludes prerelease packages.
-        Assert.Throws<ArgumentException>(() => AgenticCliVersion.TryResolveFromContext("1.0.0-rc.1", "refs/heads/v0.15.0/dnx", null, [], null, null, out _, out _));
-        Assert.False(AgenticCliVersion.TryResolveFromContext(null, "refs/heads/v1.0.0-rc.1/preview", null, ["v0.15.0"], null, null, out _, out var preBranchReason));
+        Assert.Throws<ArgumentException>(() => AgenticCliVersion.TryResolveFromContext("1.0.0-rc.1", "refs/heads/v0.15.0/dnx", null, [], null, null, out _, out _, out _));
+        Assert.False(AgenticCliVersion.TryResolveFromContext(null, "refs/heads/v1.0.0-rc.1/preview", null, ["v0.15.0"], null, null, out _, out var preBranchReason, out _));
         Assert.Contains("prerelease", preBranchReason, StringComparison.OrdinalIgnoreCase);
-        Assert.False(AgenticCliVersion.TryResolveFromContext(null, null, "v1.0.0-rc.1/preview", ["v0.15.0"], null, null, out _, out var prePrReason));
+        Assert.False(AgenticCliVersion.TryResolveFromContext(null, null, "v1.0.0-rc.1/preview", ["v0.15.0"], null, null, out _, out var prePrReason, out _));
         Assert.Contains("prerelease", prePrReason, StringComparison.OrdinalIgnoreCase);
-        Assert.False(AgenticCliVersion.TryResolveFromContext(null, "refs/heads/main", null, ["v1.0.0-rc.1"], null, null, out _, out _));
-        Assert.False(AgenticCliVersion.TryResolveFromContext(null, null, null, ["v1.0.0-rc.1"], "tag", "v1.0.0-rc.1", out _, out var preTagReason));
+        Assert.False(AgenticCliVersion.TryResolveFromContext(null, "refs/heads/main", null, ["v1.0.0-rc.1"], null, null, out _, out _, out _));
+        Assert.False(AgenticCliVersion.TryResolveFromContext(null, null, null, ["v1.0.0-rc.1"], "tag", "v1.0.0-rc.1", out _, out var preTagReason, out _));
         Assert.Contains("stable", preTagReason, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -139,8 +139,9 @@ public sealed class AgenticCliVersionTest(ITestOutputHelper output) : Test(outpu
         await GitAsync(repo.Path, ["add", "."], ct);
         await GitAsync(repo.Path, ["commit", "-m", "after tag"], ct);
 
-        var (missing, reason) = await AgenticCliVersion.TryResolveAsync(repo.Path, getEnvironmentVariable: _ => null, cancellationToken: ct);
+        var (missing, reason, isIntentAbsent) = await AgenticCliVersion.TryResolveAsync(repo.Path, getEnvironmentVariable: _ => null, cancellationToken: ct);
         Assert.Null(missing);
+        Assert.True(isIntentAbsent);
         Assert.Contains("main", reason, StringComparison.Ordinal);
 
         // Explicit version works when no branch/tag authority exists.

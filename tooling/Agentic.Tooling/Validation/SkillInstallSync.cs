@@ -42,12 +42,15 @@ internal static partial class SkillInstallSync
                 return 1;
             }
 
-            // Installed skills are only as usable as the tool they run: make the authoritative package runnable before
-            // any skill file changes, and leave every installation untouched when that fails.
-            if (package is not null && skills.Any(name => UsesAgenticCli(Path.Combine(skillsRoot, name))))
+            // Installed skills are only as usable as the tool they run: make this checkout's implementation runnable before
+            // any skill file changes, and leave every installation untouched when that fails. The lock covers the skill
+            // files too, so a competing sync cannot pair its package with these skills.
+            var needsPackage = package is not null && skills.Any(name => UsesAgenticCli(Path.Combine(skillsRoot, name)));
+            using var gate = needsPackage ? await ContributorPackage.AcquireLockAsync(package!.Feed, progress, cancellationToken).ConfigureAwait(false) : null;
+            if (needsPackage)
             {
                 activity = $"preparing {AgenticCliVersion.PackageId}";
-                var readiness = await ContributorPackage.EnsureAsync(package, verifyOnly, progress, cancellationToken).ConfigureAwait(false);
+                var readiness = await ContributorPackage.EnsureAsync(package!, verifyOnly, progress, cancellationToken).ConfigureAwait(false);
                 if (!readiness.Ready)
                 {
                     progress.Failed($"{readiness.Summary} Installed skills were left unchanged.");

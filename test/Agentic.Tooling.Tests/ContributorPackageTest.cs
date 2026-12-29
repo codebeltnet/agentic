@@ -21,6 +21,9 @@ namespace Agentic.Tooling.Tests;
 [Trait("Category", "Integration")]
 public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(output)
 {
+    /// <summary>NuGet refuses plain HTTP at once; a missing folder would count as an empty source instead.</summary>
+    internal const string UnreachableSource = "http://nuget.invalid/v3/index.json";
+
     private const string PreviousVersion = "0.0.1";
     private const string Version = "0.0.2";
 
@@ -98,12 +101,14 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
             File.WriteAllText(program, File.ReadAllText(program).Replace("\nthis does not compile\n", "", StringComparison.Ordinal));
 
             // A delayed or failed publication: the official source cannot be reached, and the interim package stays.
-            var unreachable = await ContributorPackage.EnsureAsync(options with { OfficialSource = "http://127.0.0.1:9/v3/index.json" }, false, progress, cancellation);
+            var unreachable = await ContributorPackage.EnsureAsync(options with { OfficialSource = UnreachableSource }, false, progress, cancellation);
             Assert.True(unreachable.Ready, unreachable.Summary);
             Assert.True(File.Exists(interim));
             Assert.Contains("publication could not be established", log.ToString(), StringComparison.Ordinal);
 
-            // Publication: the official package is acquired from the official source alone, then the interim one is retired.
+            // Publication: the release tag names exactly these sources, and the official package is acquired from the official source alone, then the interim one is retired.
+            await GitAsync(repository, ["commit", "-am", "release"], cancellation);
+            await GitAsync(repository, ["tag", $"v{Version}"], cancellation);
             await PackOfficialAsync(repository, official, Version, cancellation);
             var retired = await Ensure();
             Assert.True(retired.Ready, retired.Summary);
@@ -119,48 +124,14 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
             Assert.False(File.Exists(interim));
             Assert.True((await Ensure(verifyOnly: true)).Ready);
 
+            // Further uncommitted work on the released branch is not the release: the checkout runs, under a temporary version.
+            File.AppendAllText(program, "\n// after the release\n");
+            Assert.False((await Ensure(verifyOnly: true)).Ready);
+            var continued = await Ensure();
+            Assert.True(continued.Ready, continued.Summary);
+            Assert.Equal($"0.0.3+local.{ContributorPackage.Fingerprint(repository)}", await RunVersionlessAsync(packages, [official, options.Feed]));
+
             Assert.Equal("untouched", File.ReadAllText(Path.Combine(unrelated, "marker")));
-        }
-        finally
-        {
-            TestOutput.WriteLine(log.ToString());
-        }
-    }
-
-    [Fact]
-    public async Task Reconciliation_ShouldRetirePublishedInterimOnUntaggedMainWithoutGuessingVersionAsync()
-    {
-        var cancellation = TestContext.Current.CancellationToken;
-        using var temp = new TempDirectory();
-        var repository = await CreatePackageFixtureAsync(temp.File("repo"), "v0.0.2/test", cancellation);
-        var official = Directory.CreateDirectory(temp.File("nuget.org")).FullName;
-        var packages = Directory.CreateDirectory(temp.File("packages")).FullName;
-        var options = new ContributorPackageOptions(repository, temp.File("feed"), official, packages, GetEnvironmentVariable: _ => null);
-        var interim = Path.Combine(options.Feed, $"Codebelt.Agentic.Cli.{Version}.nupkg");
-        using var log = new StringWriter();
-        using var progress = new ProgressWriter(log, "sync-skill-install", quiet: false, heartbeats: false, TimeSpan.FromMinutes(1));
-
-        try
-        {
-            // Pack interim 0.0.2 on feature branch v0.0.2/test.
-            var packed = await ContributorPackage.EnsureAsync(options, verifyOnly: false, progress, cancellation);
-            Assert.True(packed.Ready, packed.Summary);
-            Assert.True(File.Exists(interim));
-
-            // Switch to untagged main: while 0.0.2 is still unpublished, sync must fail cleanly rather than guess.
-            await GitAsync(repository, ["checkout", "-b", "main"], cancellation);
-            var unpublishedOnMain = await ContributorPackage.EnsureAsync(options, verifyOnly: false, progress, cancellation);
-            Assert.False(unpublishedOnMain.Ready);
-            Assert.Contains("never guessed", unpublishedOnMain.Summary, StringComparison.Ordinal);
-            Assert.True(File.Exists(interim));
-
-            // Once 0.0.2 is officially published, syncing on untagged main reconciles and retires the interim package.
-            await PackOfficialAsync(repository, official, Version, cancellation);
-            var reconciled = await ContributorPackage.EnsureAsync(options, verifyOnly: false, progress, cancellation);
-            Assert.True(reconciled.Ready, reconciled.Summary);
-            Assert.Contains("Retired interim package", reconciled.Summary, StringComparison.Ordinal);
-            Assert.False(File.Exists(interim));
-            Assert.Equal(Version, await RunVersionlessAsync(packages, [official, options.Feed]));
         }
         finally
         {
@@ -186,6 +157,10 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
             Assert.True(higher.Ready, higher.Summary);
 
             await GitAsync(repository, ["checkout", "-b", "v0.0.2/fix"], cancellation);
+            // The same CLI under another branch name is still the right one; only a changed CLI needs the lower version.
+            var renamed = await ContributorPackage.EnsureAsync(options, verifyOnly: false, progress, cancellation);
+            Assert.True(renamed.Ready, renamed.Summary);
+            File.AppendAllText(Path.Combine(repository, "src", "Codebelt.Agentic.Cli", "Program.cs"), "\n// fix\n");
             var shadowed = await ContributorPackage.EnsureAsync(options, verifyOnly: false, progress, cancellation);
             Assert.False(shadowed.Ready);
             Assert.Contains("0.0.3", shadowed.Summary, StringComparison.Ordinal);
@@ -258,11 +233,11 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
                 Assert.Equal(workingSkill, File.ReadAllText(installed));
             }
 
-            // The branch changes its compiled code and its skill while a higher version, 0.0.3, is published.
+            // The branch changes its compiled code and its skill while other work has left a higher version, 0.0.3, in the feed.
             File.AppendAllText(Path.Combine(repository, "src", "Codebelt.Agentic.Cli", "Program.cs"), "\n// changed\n");
             File.WriteAllText(Path.Combine(repository, "skills", "example", "SKILL.md"), "Run `dnx Codebelt.Agentic.Cli --yes -- --version` after the change.\n");
             var rebuild = $"{Version}+local.{ContributorPackage.Fingerprint(repository)}";
-            await PackOfficialAsync(repository, official, "0.0.3", cancellation);
+            await PackOfficialAsync(repository, options.Feed, "0.0.3", cancellation);
 
             // Versionless dnx selects 0.0.3 instead of the rebuild: the sync rejects it and keeps the working package and skills.
             Assert.Equal(1, await SyncAsync(cancellation));
@@ -271,7 +246,7 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
             Assert.Contains("The previous package was restored. Installed skills were left unchanged.", log.ToString(), StringComparison.Ordinal);
 
             // Without the higher version, a sync cancelled inside the replacement restores the working package as well.
-            File.Delete(Path.Combine(official, "Codebelt.Agentic.Cli.0.0.3.nupkg"));
+            File.Delete(Path.Combine(options.Feed, "Codebelt.Agentic.Cli.0.0.3.nupkg"));
             Directory.Delete(Path.Combine(packages, "codebelt.agentic.cli", "0.0.3"), recursive: true);
             cancelInReplacement = true;
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SyncAsync(cancel.Token));
@@ -290,7 +265,7 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
     /// IncludeSourceRevisionInInformationalVersion contract and .nuget metadata inside a real Git repo, without compiling
     /// unrelated production analyzers or Roslyn/PowerShell/DocFX dependencies on every lifecycle pack.
     /// </summary>
-    private static async Task<string> CreatePackageFixtureAsync(string destination, string branch, CancellationToken cancellationToken)
+    internal static async Task<string> CreatePackageFixtureAsync(string destination, string branch, CancellationToken cancellationToken)
     {
         var root = SkillScript.RepositoryRoot;
         Directory.CreateDirectory(destination);
@@ -379,12 +354,13 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
         await GitAsync(destination, ["init", "-b", branch], cancellationToken);
         await GitAsync(destination, ["config", "user.name", "Test"], cancellationToken);
         await GitAsync(destination, ["config", "user.email", "test@example.invalid"], cancellationToken);
-        await GitAsync(destination, ["add", "skills/example/SKILL.md"], cancellationToken);
+        File.WriteAllText(Path.Combine(destination, ".gitignore"), "bin/\nobj/\n");
+        await GitAsync(destination, ["add", "."], cancellationToken);
         await GitAsync(destination, ["commit", "-m", "seed"], cancellationToken);
         return destination;
     }
 
-    private static async Task GitAsync(string repository, string[] arguments, CancellationToken cancellationToken)
+    internal static async Task GitAsync(string repository, string[] arguments, CancellationToken cancellationToken)
     {
         var outcome = await ChildProcess.RunAsync(new ChildProcessRequest("git", arguments, repository, Timeout: TimeSpan.FromSeconds(30)),
             (_, _) => { }, onStarted: null, cancellationToken);
@@ -392,7 +368,7 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
     }
 
     /// <summary>The official release build: MinVer's version without a local fingerprint.</summary>
-    private static async Task PackOfficialAsync(string repository, string official, string version, CancellationToken cancellationToken)
+    internal static async Task PackOfficialAsync(string repository, string official, string version, CancellationToken cancellationToken)
     {
         var outcome = await ChildProcess.RunAsync(
             new ChildProcessRequest("dotnet", ["pack", Path.Combine(repository, AgenticCliVersion.Project), "-c", "Release", "-o", official, "--nologo", $"-p:MinVerVersionOverride={version}"],
@@ -416,7 +392,7 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
     }
 
     /// <summary>What a consumer that uses <paramref name="sources"/> runs: versionless <c>dotnet dnx</c>, from a directory of its own.</summary>
-    private static async Task<string> RunVersionlessAsync(string packages, IReadOnlyList<string> sources)
+    internal static async Task<string> RunVersionlessAsync(string packages, IReadOnlyList<string> sources)
     {
         using var consumer = new TempDirectory();
         var entries = string.Concat(sources.Select((source, index) => $"<add key=\"s{index}\" value=\"{System.Security.SecurityElement.Escape(source)}\" />"));

@@ -42,6 +42,34 @@ internal static class AgenticCliBuild
         }
     }
 
+    /// <summary>
+    /// Packs the working tree under <paramref name="root"/> as <paramref name="version"/> into <paramref name="output"/> and
+    /// returns the package, or <see langword="null"/> when packing failed. The tool reports
+    /// <c>&lt;version&gt;+local.&lt;fingerprint&gt;</c>: a version selects a package, the fingerprint tells which sources run. A
+    /// private <paramref name="artifacts"/> path keeps version and marker out of the checkout's own build, which validation reuses.
+    /// </summary>
+    public static async Task<string?> PackAsync(string root, string version, string fingerprint, string output, string artifacts, Action<string> onLine, CancellationToken cancellationToken)
+    {
+        var pack = await ChildProcess.RunAsync(
+            new ChildProcessRequest(
+                "dotnet",
+                ["pack", Path.Combine(root, Project), "-c", "Release", "-o", output, "--artifacts-path", artifacts, "--nologo",
+                    $"-p:MinVerVersionOverride={version}", $"-p:SourceRevisionId=local.{fingerprint}", "-p:IncludeSourceRevisionInInformationalVersion=true"],
+                root,
+                new Dictionary<string, string>
+                {
+                    ["DOTNET_CLI_UI_LANGUAGE"] = "en", ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1", ["DOTNET_NOLOGO"] = "1",
+                    ["MSBUILDDISABLENODEREUSE"] = "1", ["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0", ["UseSharedCompilation"] = "false",
+                },
+                TimeSpan.FromMinutes(5)),
+            (line, _) => onLine(line),
+            onStarted: null,
+            cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var package = Path.Combine(output, $"{Packaging.AgenticCliVersion.PackageId}.{version}.nupkg");
+        return pack.ExitCode == 0 && File.Exists(package) ? package : null;
+    }
+
     /// <summary>Builds the tool under <paramref name="root"/> and returns the path of its built <c>agentic.dll</c>.</summary>
     public static async Task<string> BuildAsync(string root, string artifacts, Action<string> onLine, CancellationToken cancellationToken)
     {

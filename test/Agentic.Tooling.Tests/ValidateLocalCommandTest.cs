@@ -735,6 +735,8 @@ public class ValidateLocalCommandTest : Test
             "net10.0",
             version,
             AgenticCli.BuildOutput,
+            PreparedValidationArtifacts.HashFile(AgenticCli.BuildOutput),
+            Packaging.ContributorPackage.Fingerprint(root),
             ["Agentic.Tooling.Tests"],
             new Dictionary<string, string[]>(StringComparer.Ordinal)
             {
@@ -752,6 +754,12 @@ public class ValidateLocalCommandTest : Test
 
         Assert.Throws<InvalidDataException>(() => PreparedValidationArtifacts.TryLoadForCurrentRun(root, "99.99.99", manifestPathOverride: manifestPath));
         Assert.Throws<InvalidDataException>(() => PreparedValidationArtifacts.TryLoadForCurrentRun(root, version, manifestPathOverride: temp.File("missing.json")));
+
+        // The same version is not enough: another build, or a build of other sources, is never reused.
+        (manifest with { CliAssemblyHash = new string('0', 64) }).WriteTo(manifestPath);
+        Assert.Contains("replaced", Assert.Throws<InvalidDataException>(() => PreparedValidationArtifacts.TryLoadForCurrentRun(root, version, manifestPathOverride: manifestPath)).Message, StringComparison.Ordinal);
+        (manifest with { SourceFingerprint = "000000000000" }).WriteTo(manifestPath);
+        Assert.Contains("sources changed", Assert.Throws<InvalidDataException>(() => PreparedValidationArtifacts.TryLoadForCurrentRun(root, version, manifestPathOverride: manifestPath)).Message, StringComparison.Ordinal);
 
         var missingOutputManifest = manifest with
         {
