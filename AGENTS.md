@@ -27,6 +27,10 @@ When the user asks to commit or stage changes, write, suggest, or review a commi
 
 When the user asks to create, open, make, or refresh a GitHub pull request, or to edit the title or description of an open one, invoke `git-remote-pr` before remote PR operations. It previews the title, body and exact mutations of the complete committed `base...head` changeset. For an open pull request it pushes only when the request includes pushing and writes only the fields that the request names, under [Human Ownership and Delegated Authority](#human-ownership-and-delegated-authority). `git push` and PR writes need explicit approval of that plan's APR ID; `yolo` or `auto` in the same request skips only the wait, continuing with the just-presented plan. Bare `yolo` or `auto` does not invoke it. Dirty worktrees are never auto-committed, and approval never covers force pushes or history rewriting. Commits stay with `git-visual-commits`, release notes with `git-remote-release`. `/git-remote-pr` forces selection.
 
+### Delivery Skill Routing
+
+When the user asks to deliver a branch or pull request, to monitor or assess one, to recover its failed CI or to address its automated review findings, invoke `git-remote-deliver`. Selecting the skill grants nothing: only an explicit delivery request opens the [Delivery Lifecycle](#delivery-lifecycle), and a request to assess, monitor, investigate CI or address findings grants only what it names. Requests only to commit or to open a pull request keep their own routes. `/git-remote-deliver` forces selection.
+
 ### Worktree Merge Skill Routing
 
 Merging contributions from Git worktrees or agent sessions into a feature branch goes to `git-worktree-merge`, under the safeguards below. `/git-worktree-merge` forces selection.
@@ -103,10 +107,10 @@ Continue all independently authorized work without interruption, and ask only wh
 
 ## Git Operations Safeguards
 
-Never commit or push without explicit authorization: approval of the current request, a task-scoped grant, or `yolo` or `auto` attached to an explicit commit, lifecycle, PR or repository-protection request, within that request's boundary. Silence, urgency or momentum is never approval, and bare `yolo` or `auto` authorizes nothing. Approval never transfers from one operation to another.
+Never commit or push without explicit authorization: approval of the current request, a task-scoped grant, or `yolo` or `auto` attached to an explicit commit, lifecycle, delivery, PR or repository-protection request, within that request's boundary. Silence, urgency or momentum is never approval, and bare `yolo` or `auto` authorizes nothing. Approval never transfers from one operation to another.
 
 - **Commits**: ask before staging and committing unless the same explicit commit request includes `yolo` or `auto`, or a grant or lifecycle authorization covers it. Then present the plan as status and continue without a second question or a pending plan; review, scope, identity, message-validation and post-commit checks still apply.
-- **Remote**: never push, pull, fetch or otherwise contact `origin` or any remote without explicit instruction. An explicit PR request authorizes read-only remote preparation; PR writes follow [PR Skill Routing](#pr-skill-routing). An explicit repository-protection request, such as `/git-remote-protect yolo`, authorizes the remote reads and protection writes that `git-remote-protect` permits for it, never weakening an existing protection.
+- **Remote**: never push, pull, fetch or otherwise contact `origin` or any remote without explicit instruction. An explicit PR request authorizes read-only remote preparation; PR writes follow [PR Skill Routing](#pr-skill-routing). An explicit delivery request authorizes the remote operations of the [Delivery Lifecycle](#delivery-lifecycle). An explicit repository-protection request, such as `/git-remote-protect yolo`, authorizes the remote reads and protection writes that `git-remote-protect` permits for it, never weakening an existing protection.
 
 ### Local Commit Authorization
 
@@ -123,6 +127,10 @@ Development is human-led, and simplicity is the default. Work directly in the cu
 ### Lifecycle Authorization
 
 A complete worktree merge or orchestration lifecycle is authorized by a grant naming its delivery scope, or by `yolo` or `auto` attached to an explicit lifecycle request such as `/git-worktree-merge all children auto`. It covers the scoped local operations: coordination, finalization, local commits, merges, conflict resolution, validation and safe cleanup, and may be relayed within that scope. It never bypasses review, validation, single-writer, integration or cleanup gates; report an unresolved gate as a blocker. Cleanup of the selected sources needs no ownership check or further confirmation, only the safeguards `git-worktree-merge` defines. It never authorizes force deletion, discarding work, removing unrelated resources, remote interaction, protected-branch changes, PR publication, releases or deployment.
+
+### Delivery Lifecycle
+
+An explicit delivery request is `/git-remote-deliver` without `--assess` or `--monitor`, or a sentence that asks to deliver a branch or pull request, such as `Please deliver this branch yolo`. Asking to implement, fix, finish or prepare something for merge is not one, and neither is the delivery scope that a [local commit](#local-commit-authorization) or [lifecycle](#lifecycle-authorization) grant names. A delivery request authorizes, for the branch or pull requests it selects, commits of the approved work and its corrections, their normal push, creation of a missing pull request, bounded retries of transient CI failures, and replies to and resolution of automated review threads. Each of these writes still waits for approval unless `yolo` or `auto` is attached to that request. Commits, pushes and pull requests still go through `git-visual-commits` and `git-remote-pr`, with one approval ID per plan. It never covers merging, existing pull request metadata, threads in which a person took part, weaker gates or protection, releases, deployment or cleanup.
 
 ### Remote Governance
 
