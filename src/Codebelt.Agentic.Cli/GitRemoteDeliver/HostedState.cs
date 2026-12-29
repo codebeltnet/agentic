@@ -18,9 +18,9 @@ internal sealed class HostedState(ProtectGitHubClient client, string repository)
                 pageInfo { hasNextPage endCursor }
                 nodes {
                   id isResolved isOutdated path line viewerCanReply viewerCanResolve
-                  comments(first: 50) {
+                  comments(first: 100) {
                     totalCount
-                    nodes { databaseId url body createdAt author { login __typename } originalCommit { oid } }
+                    nodes { fullDatabaseId url body createdAt author { login __typename } originalCommit { oid } }
                   }
                 }
               }
@@ -75,7 +75,20 @@ internal sealed class HostedState(ProtectGitHubClient client, string repository)
         return (Take(await rules, "rules of the base branch"), Take(await branch, "protection of the base branch") as JsonObject);
     }
 
-    public async Task<JsonObject[]?> ReadListAsync(string path, string what) => Take(await client.TryGetPagesAsync($"repos/{repository}/{path}?per_page=100"), what);
+    /// <summary>Whether a branch takes changes only through a pull request, or <see langword="null"/> when that could not be read.</summary>
+    public async Task<bool?> IsProtectedAsync(string branchName)
+    {
+        var name = Uri.EscapeDataString(branchName);
+        var reading = client.TryGetJsonAsync($"repos/{repository}/branches/{name}");
+        var rules = Take(await client.TryGetPagesAsync($"repos/{repository}/rules/branches/{name}?per_page=100"), $"rules of the head branch '{branchName}'");
+        var branch = await reading;
+        if (rules?.Any(rule => Text(rule["type"]) is "pull_request" or "update" or "merge_queue" or "required_status_checks") == true || Flag(branch.Value?["protection"]?["enabled"])) return true;
+        // A branch that is not published yet has no protection of its own.
+        if (!branch.Succeeded && branch.HttpStatus != 404) Take(branch, $"protection of the head branch '{branchName}'");
+        return rules is null || (!branch.Succeeded && branch.HttpStatus != 404) ? null : false;
+    }
+
+    public async Task<JsonObject[]?> ReadListAsync(string path, string what, string filter = "") => Take(await client.TryGetPagesAsync($"repos/{repository}/{path}?{filter}per_page=100"), what);
 
     /// <summary>All review threads, or <see langword="null"/> when they could not be read.</summary>
     public async Task<(JsonObject[]? Threads, string? Viewer, string? Decision)> ReadThreadsAsync(int number)

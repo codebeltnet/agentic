@@ -14,17 +14,20 @@ internal static class DeliverApp
 {
     private const string Usage = """
         git-remote-deliver inspect [--pull-request <number>] [--repository <owner/repo>] [--base <branch>] [--reviews]
-        git-remote-deliver retry   --pull-request <number> --expected-head <sha> (--job <id> | --run <id>) [--max-retries <n>] [--repository <owner/repo>]
-        git-remote-deliver reply   --pull-request <number> --expected-head <sha> --thread <id> --last-comment <id> --body-file <path> [--repository <owner/repo>]
-        git-remote-deliver resolve --pull-request <number> --expected-head <sha> --thread <id> --last-comment <id> [--repository <owner/repo>]
+        git-remote-deliver retry   --repository <owner/repo> --pull-request <number> --expected-head <sha> (--job <id> | --run <id>) [--max-retries <n>]
+        git-remote-deliver reply   --repository <owner/repo> --pull-request <number> --expected-head <sha> --thread <id> --last-comment <id> --thread-version <version> --body-file <path>
+        git-remote-deliver resolve --repository <owner/repo> --pull-request <number> --expected-head <sha> --thread <id> --last-comment <id> --thread-version <version>
         Common: [--timeout-seconds <n>] [--progress-file <path>] [--heartbeat-seconds <n>] [--quiet] [--no-heartbeat]
-        inspect only reads. Without --pull-request it starts from the current branch and finds its open pull request, if any.
+        inspect only reads and fetches nothing. Without --pull-request it starts from the current branch and finds its open pull request,
+        if any. "workspace" is the current checkout; is_pull_request_head tells whether it belongs to the inspected pull request.
         --reviews adds the text of reviews, comments and review threads. evidence_gaps lists what could not be read.
-        retry reruns one failed GitHub Actions job and its dependents, or with --run every failed job of that run. It refuses when a job
+        retry reruns one failed GitHub Actions job and its dependents, or with --run every failed job of that run. It refuses a run that
+        does not provably validate the pull request, such as one of a tag or another pull request. It also refuses when a job
         failed more than --max-retries times (2 by default) for this commit, in any attempt or run of the workflow, whatever the cause
         and whoever reran it. It cannot tell whether two failures share a cause.
-        reply and resolve refuse a thread in which a person took part, and one that got a comment after --last-comment.
-        --expected-head is the full head commit that you assessed. The three writing commands stop when the pull request has moved on.
+        reply and resolve refuse a thread in which a person took part, and one that changed since it was assessed: --last-comment and
+        --thread-version are the last_comment and version that inspect --reviews or the previous reply returned.
+        --repository and --expected-head are the repository and head_sha that inspect returned. --expected-head is the full head commit that you assessed. The three writing commands stop when the pull request has moved on.
         A target that needs nothing more is reported in "result" without a write, so repeating a command is safe.
         Exit codes: 0 finished, 1 failed, refused or usage error.
         """;
@@ -35,8 +38,8 @@ internal static class DeliverApp
     {
         ["inspect"] = ["pullrequest", "repository", "base"],
         ["retry"] = [.. Target, "job", "run", "maxretries"],
-        ["reply"] = [.. Target, "thread", "lastcomment", "bodyfile"],
-        ["resolve"] = [.. Target, "thread", "lastcomment"],
+        ["reply"] = [.. Target, "thread", "lastcomment", "threadversion", "bodyfile"],
+        ["resolve"] = [.. Target, "thread", "lastcomment", "threadversion"],
     };
 
     public static async Task<int> RunAsync(string[] args)
@@ -123,7 +126,9 @@ internal static class DeliverApp
         }
 
         options.Required("pullrequest");
-        var target = new DeliverTarget(repository, options.Number("pullrequest", 0, 1, int.MaxValue), options.Required("expectedhead"));
+        // The default of gh can be another repository than the inspected one, such as a fork instead of its parent.
+        options.Required("repository");
+        var target = new DeliverTarget(repository!, options.Number("pullrequest", 0, 1, int.MaxValue), options.Required("expectedhead"));
         if (target.ExpectedHead.Length < 40 || !target.ExpectedHead.All(char.IsAsciiHexDigit)) throw new UsageException("--expected-head must be the full commit SHA.");
         if (command == "retry")
         {
@@ -137,9 +142,10 @@ internal static class DeliverApp
 
         var thread = options.Required("thread");
         var lastComment = Id("last-comment", options.Required("lastcomment"));
-        if (command == "resolve") return commands => commands.ResolveAsync(target, thread, lastComment);
+        var version = options.Required("threadversion");
+        if (command == "resolve") return commands => commands.ResolveAsync(target, thread, lastComment, version);
         var bodyFile = options.Required("bodyfile");
-        return commands => commands.ReplyAsync(target, thread, lastComment, bodyFile);
+        return commands => commands.ReplyAsync(target, thread, lastComment, version, bodyFile);
     }
 
     private static long Id(string name, string text) =>
@@ -154,4 +160,4 @@ internal static class DeliverApp
 }
 
 /// <summary>The pull request that a write is for, and the head commit that the caller assessed.</summary>
-internal sealed record DeliverTarget(string? Repository, int Number, string ExpectedHead);
+internal sealed record DeliverTarget(string Repository, int Number, string ExpectedHead);

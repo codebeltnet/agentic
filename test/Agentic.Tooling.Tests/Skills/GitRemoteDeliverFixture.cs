@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Xunit;
 
@@ -23,7 +25,7 @@ internal sealed class GitRemoteDeliverFixture : IDisposable
             ["state"] = "open",
             ["title"] = "Human title",
             ["user"] = new JsonObject { ["login"] = "maintainer" },
-            ["head"] = new JsonObject { ["ref"] = "feature", ["sha"] = Head, ["repo"] = new JsonObject { ["full_name"] = "acme/widget" } },
+            ["head"] = new JsonObject { ["ref"] = "feature", ["sha"] = Head, ["repo"] = new JsonObject { ["full_name"] = "acme/widget", ["owner"] = new JsonObject { ["login"] = "acme" } } },
             ["base"] = new JsonObject { ["ref"] = "main", ["sha"] = new string('c', 40) },
             ["mergeable"] = true,
             ["mergeable_state"] = "clean",
@@ -52,7 +54,7 @@ internal sealed class GitRemoteDeliverFixture : IDisposable
 
     public static JsonObject Comment(long id, string login, string type, string body = "Finding") => new()
     {
-        ["databaseId"] = id,
+        ["fullDatabaseId"] = $"{id}",
         ["body"] = body,
         ["author"] = new JsonObject { ["login"] = login, ["__typename"] = type },
     };
@@ -69,13 +71,20 @@ internal sealed class GitRemoteDeliverFixture : IDisposable
     {
         ["id"] = id,
         ["workflow_id"] = 1,
+        ["name"] = "CI",
         ["event"] = "pull_request",
+        ["head_branch"] = "feature",
+        ["head_repository"] = new JsonObject { ["full_name"] = "acme/widget" },
+        ["pull_requests"] = PullRequests(7),
         ["head_sha"] = sha ?? Head,
         ["run_attempt"] = attempt,
         ["status"] = status,
         ["conclusion"] = status == "completed" ? "failure" : null,
     });
 
+    public static JsonArray PullRequests(params int[] numbers) => new([.. numbers.Select(number => (JsonNode)new JsonObject { ["number"] = number, ["url"] = $"https://api.github.com/repos/acme/widget/pulls/{number}" })]);
+
+    /// <summary>A job that took one minute.</summary>
     public void AddJob(long id, long run, int attempt, string name, string conclusion, string startedAt, string? endedIn = null) => GitHub["jobs"]!.AsArray().Add(new JsonObject
     {
         ["id"] = id,
@@ -84,6 +93,7 @@ internal sealed class GitRemoteDeliverFixture : IDisposable
         ["name"] = name,
         ["conclusion"] = conclusion,
         ["started_at"] = startedAt,
+        ["completed_at"] = DateTimeOffset.Parse(startedAt, CultureInfo.InvariantCulture).AddMinutes(1).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
         ["steps"] = endedIn is null ? new JsonArray() : new JsonArray(new JsonObject { ["name"] = "Set up job", ["conclusion"] = "success" }, new JsonObject { ["name"] = endedIn, ["conclusion"] = conclusion }),
     });
 
@@ -104,16 +114,28 @@ internal sealed class GitRemoteDeliverFixture : IDisposable
         return result.Json;
     }
 
-    public Task<PrToolResult> RetryAsync(params string[] options) => RunAsync(["retry", "--pull-request", "7", "--expected-head", Head, .. options]);
+    public Task<PrToolResult> RetryAsync(params string[] options) => RunAsync(["retry", .. Target, .. options]);
 
-    public Task<PrToolResult> ResolveAsync(string thread, long lastComment) =>
-        RunAsync("resolve", "--pull-request", "7", "--expected-head", Head, "--thread", thread, "--last-comment", $"{lastComment}");
+    /// <param name="version">The assessed version, or <see langword="null"/> for the thread as it is up to <paramref name="lastComment"/>.</param>
+    public Task<PrToolResult> ResolveAsync(string thread, long lastComment, string? version = null) =>
+        RunAsync(["resolve", .. Target, "--thread", thread, "--last-comment", $"{lastComment}", "--thread-version", version ?? Version(thread, lastComment)]);
 
-    public Task<PrToolResult> ReplyAsync(string thread, long lastComment, string body = "Intentional: the contract returns null here.")
+    public Task<PrToolResult> ReplyAsync(string thread, long lastComment, string body = "Intentional: the contract returns null here.", string? version = null)
     {
         File.WriteAllText(workspace.File("reply.md"), body);
-        return RunAsync("reply", "--pull-request", "7", "--expected-head", Head, "--thread", thread, "--last-comment", $"{lastComment}", "--body-file", workspace.File("reply.md"));
+        return RunAsync(["reply", .. Target, "--thread", thread, "--last-comment", $"{lastComment}", "--thread-version", version ?? Version(thread, lastComment), "--body-file", workspace.File("reply.md")]);
     }
+
+    public string Version(string thread, long lastComment)
+    {
+        var nodes = GitHub["threads"]!.AsArray().FirstOrDefault(item => (string)item!["id"]! == thread)?["comments"]!["nodes"]!.AsArray().OfType<JsonObject>().ToArray() ?? [];
+        return DeliverRules.GetVersion(nodes.Take(Array.FindIndex(nodes, node => (string)node["fullDatabaseId"]! == $"{lastComment}") + 1));
+    }
+
+    /// <summary>Lets the state change after <paramref name="endpoint"/> was read <paramref name="reads"/> times, as another person or agent would.</summary>
+    public void Race(string endpoint, int reads, JsonObject then) => GitHub["races"] = new JsonObject { [endpoint] = new JsonObject { ["reads"] = reads, ["then"] = then } };
+
+    private static string[] Target => ["--repository", "acme/widget", "--pull-request", "7", "--expected-head", Head];
 
     /// <summary>Asserts a refusal that names <paramref name="reason"/> and left GitHub alone.</summary>
     public void AssertRefused(PrToolResult result, string reason)
@@ -124,16 +146,23 @@ internal sealed class GitRemoteDeliverFixture : IDisposable
         Assert.Empty(Writes);
     }
 
+    public string PathOf(string name) => workspace.File(name);
+
     public async Task<PrToolResult> RunAsync(params string[] arguments)
+    {
+        var result = await Git.RunProcessAsync(CreateStartInfo(arguments), TestContext.Current.CancellationToken);
+        GitHub = JsonNode.Parse(File.ReadAllText(workspace.File("github.json")))!.AsObject();
+        return new(result.Code, result.Output, result.Error);
+    }
+
+    public ProcessStartInfo CreateStartInfo(params string[] arguments)
     {
         File.WriteAllText(workspace.File("github.json"), GitHub.ToJsonString());
         var startInfo = Git.CreateStartInfo(OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet", workspace.Path, [.. AgenticCli.Command("git-remote-deliver"), .. arguments]);
         startInfo.Environment["DELIVER_TEST_STATE"] = workspace.Path;
         startInfo.Environment["PATH"] = FakeGitHubDirectory + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
         startInfo.Environment["DOTNET_ROOT"] = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(typeof(object).Assembly.Location)!)!)!)!;
-        var result = await Git.RunProcessAsync(startInfo, TestContext.Current.CancellationToken);
-        GitHub = JsonNode.Parse(File.ReadAllText(workspace.File("github.json")))!.AsObject();
-        return new(result.Code, result.Output, result.Error);
+        return startInfo;
     }
 
     public void Dispose() => workspace.Dispose();

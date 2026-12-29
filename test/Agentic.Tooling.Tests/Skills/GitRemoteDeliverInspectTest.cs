@@ -42,6 +42,54 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
     }
 
     [Fact]
+    public async Task RequiredCheckOfAnApp_ShouldNotTrustOrHideACommitStatus()
+    {
+        using var f = new GitRemoteDeliverFixture();
+        f.Require("both", "status only", "waiting");
+        f.Report(Head, Check("both", "success"));
+        f.GitHub["statuses"]![Head] = new JsonArray(
+            new JsonObject { ["context"] = "both", ["state"] = "failure" },
+            new JsonObject { ["context"] = "status only", ["state"] = "success" },
+            new JsonObject { ["context"] = "waiting", ["state"] = "pending" });
+
+        Assert.Equal(["both=failed", "status only=unverified", "waiting=pending"], Requirements(await f.InspectAsync()));
+    }
+
+    [Fact]
+    public async Task MissingValidation_ShouldBeAGapUntilSomethingStarted()
+    {
+        using var f = new GitRemoteDeliverFixture();
+        Assert.Contains(Gaps(await f.InspectAsync()), gap => gap.StartsWith("validation", StringComparison.Ordinal));
+
+        f.AddRun(50, attempt: 1, status: "queued");
+        f.AddRun(60, attempt: 1);
+        var release = f.GitHub["runs"]![1]!;
+        release["name"] = "Release";
+        release["event"] = "push";
+        release["head_branch"] = "v1.0.0";
+        var json = await f.InspectAsync();
+
+        Assert.Empty(Gaps(json));
+        Assert.Equal(["CI"], json["workflow_runs"]!["names"]!.AsArray().Select(name => (string)name!));
+        Assert.Equal([null, "It was started by a push to 'v1.0.0'."], json["workflow_runs"]!["not_succeeded"]!.AsArray().Select(run => (string?)run!["not_this_pull_request"]));
+    }
+
+    [Fact]
+    public async Task ReviewVersion_ShouldChangeWhenARemarkIsEditedAndNothingElse()
+    {
+        using var f = new GitRemoteDeliverFixture();
+        f.GitHub["comments"] = new JsonArray(new JsonObject { ["id"] = 1, ["body"] = "Confidence Score: 4/5" });
+        var first = (string)(await f.InspectAsync())["review_version"]!;
+        var same = (string)(await f.InspectAsync("--reviews"))["review_version"]!;
+        f.GitHub["comments"]![0]!["body"] = "Confidence Score: 5/5";
+        var edited = await f.InspectAsync();
+
+        Assert.Equal(first, same);
+        Assert.NotEqual(first, (string)edited["review_version"]!);
+        Assert.Null(edited["comments"]);
+    }
+
+    [Fact]
     public async Task UnavailableEvidence_ShouldBeAGapAndNotAnAbsence()
     {
         using var f = new GitRemoteDeliverFixture();
@@ -57,7 +105,7 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
         Assert.Null(json["required_checks"]);
         Assert.Null(json["branch_rules"]);
         Assert.Null(json["review_threads"]);
-        var gaps = json["evidence_gaps"]!.AsArray().Select(gap => (string)gap!).ToArray();
+        var gaps = Gaps(json);
         Assert.Contains(gaps, gap => gap.Contains("1 of 41", StringComparison.Ordinal));
         Assert.Contains(gaps, gap => gap.StartsWith("mergeability", StringComparison.Ordinal));
         Assert.Equal(3, gaps.Count(gap => gap.Contains("HTTP 403", StringComparison.Ordinal)));
@@ -99,7 +147,10 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
         Assert.Empty(f.Writes);
 
         await f.PushFromAnotherCloneAsync("colleague.txt");
+        var before = await RefsAsync(f);
         var diverged = (await f.InspectAsync()).Json["workspace"]!;
+        Assert.Equal(before, await RefsAsync(f));
+        Assert.False(File.Exists(Path.Combine(f.Repository, await f.GitAsync("rev-parse", "--git-path", "FETCH_HEAD"))));
         Assert.Null(diverged["unpushed_commits"]);
         Assert.Contains("diverged", (string)diverged["publication_issue"]!, StringComparison.Ordinal);
     }
@@ -119,7 +170,48 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
         Assert.Equal((7, 0), ((int)json["pull_request"]!["number"]!, (int)json["workspace"]!["unpushed_commits"]!));
         Assert.Equal(before, GitRemotePrFixture.Editorial(f));
         Assert.Empty(f.Writes);
+        Assert.Equal(("develop", true, false), ((string)json["workspace"]!["base"]!, (bool)json["workspace"]!["is_pull_request_head"]!, (bool)json["workspace"]!["is_protected_branch"]!));
     }
+
+    [Fact]
+    public async Task Workspace_ShouldAskForAChoiceBetweenSeveralOpenPullRequests()
+    {
+        using var f = await GitRemotePrFixture.CreateOpenAsync();
+        f.Mark("second-pr");
+
+        var json = (await f.InspectAsync()).Json;
+
+        Assert.Null(json["pull_request"]);
+        Assert.Contains("#7 to main, #8 to release/1.0", (string)json["workspace"]!["publication_issue"]!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task NumberedPullRequest_ShouldShowWhatThisCheckoutHoldsForIt()
+    {
+        using var f = await GitRemotePrFixture.CreateOpenAsync();
+        await f.AddGuideAsync();
+        f.Write("pending.txt", "not committed");
+
+        var own = (await f.InspectAsync("--repository", "acme/widget", "--pull-request", "7")).Json["workspace"]!;
+        Assert.Equal((true, 1, 1), ((bool)own["is_pull_request_head"]!, (int)own["unpushed_commits"]!, (int)own["uncommitted_paths"]!));
+
+        f.Mark("protected-head");
+        Assert.True((bool)(await f.InspectAsync()).Json["workspace"]!["is_protected_branch"]!);
+
+        await f.GitAsync("switch", "-q", "-c", "something-else");
+        var other = (await f.InspectAsync("--repository", "acme/widget", "--pull-request", "7")).Json;
+        Assert.Equal((7, false), ((int)other["pull_request"]!["number"]!, (bool)other["workspace"]!["is_pull_request_head"]!));
+        Assert.Null(other["workspace"]!["is_protected_branch"]);
+
+        await f.GitAsync("switch", "-q", "--detach");
+        var detached = (await f.InspectAsync("--repository", "acme/widget", "--pull-request", "7")).Json["workspace"]!;
+        Assert.False((bool)detached["is_pull_request_head"]!);
+        Assert.Contains("Detached HEAD", (string)detached["publication_issue"]!, StringComparison.Ordinal);
+    }
+
+    private static async Task<string> RefsAsync(GitRemotePrFixture f) => await f.GitAsync("for-each-ref") + await f.GitAsync("count-objects", "-v");
+
+    private static string[] Gaps(JsonObject json) => [.. json["evidence_gaps"]!.AsArray().Select(gap => (string)gap!)];
 
     private static IEnumerable<string> Requirements(JsonObject json) => json["required_checks"]!.AsArray().Select(check => $"{check!["context"]}={check["state"]}");
 }

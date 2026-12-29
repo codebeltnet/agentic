@@ -189,9 +189,9 @@ internal sealed class GitRemotePrFixture : IDisposable
     }
 
     /// <summary>Runs <c>git-remote-deliver inspect</c> in the same repository, against the same fake GitHub.</summary>
-    public async Task<PrToolResult> InspectAsync()
+    public async Task<PrToolResult> InspectAsync(params string[] options)
     {
-        var result = await StartAsync(OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet", [.. AgenticCli.Command("git-remote-deliver"), "inspect"]);
+        var result = await StartAsync(OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet", [.. AgenticCli.Command("git-remote-deliver"), "inspect", .. options]);
         return new(result.Code, result.Output, result.Error);
     }
 

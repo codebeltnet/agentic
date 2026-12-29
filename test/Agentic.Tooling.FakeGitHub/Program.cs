@@ -104,8 +104,19 @@ async Task<string> ApiAsync(string endpoint)
             return "[[]]";
         }
 
-        return new JsonArray(new JsonArray(open)).ToJsonString();
+        if (!Has("second-pr")) return new JsonArray(new JsonArray(open)).ToJsonString();
+        var second = open.DeepClone();
+        second["number"] = 8;
+        second["base"]!["ref"] = "release/1.0";
+        return new JsonArray(new JsonArray(open, second)).ToJsonString();
     }
+
+    if (endpoint.StartsWith("repos/acme/widget/rules/branches/", StringComparison.Ordinal))
+    {
+        return Has("protected-head") ? """[[{"type":"pull_request"}]]""" : """[[{"type":"non_fast_forward"}]]""";
+    }
+
+    if (endpoint.StartsWith("repos/acme/widget/branches/", StringComparison.Ordinal)) return """{"protection":{"enabled":false}}""";
 
     if (Regex.IsMatch(endpoint, @"^repos/acme/widget/pulls/\d+/files\?", RegexOptions.None, TimeSpan.FromSeconds(2)))
     {

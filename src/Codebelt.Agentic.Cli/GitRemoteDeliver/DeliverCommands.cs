@@ -14,12 +14,17 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
 
     public async Task<string> InspectAsync(string? repository, int? number, string? baseName, bool withReviews)
     {
-        JsonObject? workspace = null;
+        var collector = new Collector(new Tools(directory, token), step);
+        JsonObject workspace;
         if (number is null)
         {
-            workspace = await new Collector(new Tools(directory, token), step).DiscoverAsync(repository, baseName);
+            workspace = await collector.DiscoverAsync(repository, baseName);
             repository = Text(workspace["repository"]);
             number = Int(workspace["pull_request_number"]);
+        }
+        else
+        {
+            workspace = await ReadNumberedWorkspaceAsync(collector);
         }
 
         repository ??= await ResolveRepositoryAsync();
@@ -30,17 +35,41 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
             ["repository"] = repository,
             ["workspace"] = workspace,
         };
-        if (number is null)
-        {
-            result["pull_request"] = null;
-            result["evidence_gaps"] = new JsonArray();
-        }
-        else
-        {
-            await AddHostedStateAsync(result, new HostedState(client, repository), repository, number.Value, withReviews);
-        }
-
+        var hosted = new HostedState(client, repository);
+        if (number is null) result["pull_request"] = null;
+        else await AddHostedStateAsync(result, hosted, repository, number.Value, withReviews);
+        await AddPublicationTargetAsync(result, workspace, hosted);
+        result["evidence_gaps"] = new JsonArray([.. hosted.GetGaps().Select(gap => (JsonNode)gap)]);
         return result.ToJsonString(Compact);
+    }
+
+    /// <summary>A numbered pull request can be inspected from anywhere, so a directory that cannot publish is an answer and not a failure.</summary>
+    private static async Task<JsonObject> ReadNumberedWorkspaceAsync(Collector collector)
+    {
+        try
+        {
+            return await collector.ReadWorkspaceAsync();
+        }
+        catch (InvalidOperationException exception)
+        {
+            return new JsonObject { ["publication_issue"] = exception.Message };
+        }
+    }
+
+    /// <summary>Whether a push from this checkout would reach the inspected pull request, and whether its branch takes direct pushes.</summary>
+    private async Task AddPublicationTargetAsync(JsonObject result, JsonObject workspace, HostedState hosted)
+    {
+        var headRepository = Text(workspace["head_repository"]);
+        var remoteBranch = Text(workspace["remote_branch"]);
+        var pullRequest = result["pull_request"] as JsonObject;
+        var isHead = headRepository is not null && remoteBranch is not null
+            && pullRequest is not null && remoteBranch == Text(pullRequest["head_ref"]) && headRepository.Equals(Text(pullRequest["head_repository"]), StringComparison.OrdinalIgnoreCase);
+        workspace["is_pull_request_head"] = isHead;
+        // Another checkout than the one of the pull request publishes nothing for it.
+        if (headRepository is null || remoteBranch is null || (pullRequest is not null && !isHead)) return;
+        var target = headRepository.Equals(Text(result["repository"]), StringComparison.OrdinalIgnoreCase) ? hosted : new HostedState(client, headRepository);
+        workspace["is_protected_branch"] = await target.IsProtectedAsync(remoteBranch);
+        if (target != hosted) foreach (var gap in target.GetGaps()) hosted.AddGap(gap);
     }
 
     /// <summary>
@@ -49,27 +78,27 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
     /// </summary>
     public async Task<string> RetryAsync(DeliverTarget target, long? jobId, long? runId, int maximum)
     {
-        var (repository, hosted) = await OpenAsync(target);
+        var (repository, hosted) = (target.Repository, new HostedState(client, target.Repository));
+        var pullRequest = await ReadAssessedAsync(hosted, target);
         step("reading the workflow run");
+        JsonObject? selected = null;
         if (jobId is not null)
         {
-            var job = await GetAsync($"repos/{repository}/actions/jobs/{jobId}", $"job {jobId}");
-            runId = Long(job["run_id"]) ?? throw new InvalidOperationException($"GitHub names no workflow run for job {jobId}.");
+            selected = await GetAsync($"repos/{repository}/actions/jobs/{jobId}", $"job {jobId}");
+            runId = Long(selected["run_id"]) ?? throw new InvalidOperationException($"GitHub names no workflow run for job {jobId}.");
         }
 
         var endpoint = $"repos/{repository}/actions/runs/{runId}";
         var run = await GetAsync(endpoint, $"workflow run {runId}");
         if (Text(run["head_sha"]) != target.ExpectedHead) throw new InvalidOperationException($"Workflow run {runId} validated {Text(run["head_sha"])}, not the head {target.ExpectedHead}. Nothing was retried.");
+        await AssertValidatesAsync(hosted, target, pullRequest, run);
         if (Text(run["status"]) != "completed") return Unchanged("run-active", "The workflow run is still active, so a recovery may already be running. GitHub reruns jobs only after the run ends.", run);
 
         var latest = await RequireAsync(hosted, hosted.ReadItemsAsync($"{endpoint}/jobs?filter=latest&per_page=100", "jobs", "jobs of the workflow run"));
         JsonObject[] failed = [.. latest.Where(DeliverRules.HasFailed)];
         if (jobId is not null)
         {
-            // The caller may hold the id from an earlier attempt. The job keeps its name in later ones.
-            var name = Text((latest.FirstOrDefault(job => Long(job["id"]) == jobId) ?? await GetAsync($"repos/{repository}/actions/jobs/{jobId}", $"job {jobId}"))["name"]);
-            failed = [.. failed.Where(job => Text(job["name"]) == name)];
-            if (failed.Length > 1) failed = [.. failed.Where(job => Long(job["id"]) == jobId)];
+            failed = SelectFailedJob(latest, selected!, runId!.Value);
         }
 
         if (failed.Length == 0) return Unchanged("not-failed", "No such failed job is left in the latest attempt of the workflow run.", run);
@@ -78,17 +107,25 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
         var runs = await ReadRunsOfWorkflowAsync(hosted, target.ExpectedHead, run);
         if (runs.FirstOrDefault(other => Text(other["status"]) != "completed") is { } active) return Unchanged("run-active", "Another run of this workflow is still active for the same commit, so it may already recover the failure.", active);
         var history = await ReadHistoryAsync(hosted, repository, runs);
-        foreach (var name in failed.Select(job => Text(job["name"])!).Distinct(StringComparer.Ordinal))
+        // GitHub also reruns the jobs that depend on the selected one, so their limit counts too.
+        string[] names = [.. failed.Select(job => Text(job["name"])!).Distinct(StringComparer.Ordinal)];
+        string[] dependents = jobId is null ? [] : [.. latest.Where(DeliverRules.HasFailed).Select(job => Text(job["name"])!).Distinct(StringComparer.Ordinal).Where(name => !names.Contains(name) && DeliverRules.MayDependOn(history, name, names[0]))];
+        foreach (var name in names.Concat(dependents))
         {
             var executions = DeliverRules.FailedExecutions(history, name);
             if (executions.Length > maximum)
             {
-                throw new InvalidOperationException($"Job '{name}' already failed {executions.Length} times for {target.ExpectedHead}, and the limit allows {maximum} retries after the first failure. Nothing was retried. The count includes every cause and every rerun, whoever started it. Failed executions:\n"
+                var reach = dependents.Contains(name) ? $" It may depend on '{names[0]}', and then GitHub would rerun it too." : string.Empty;
+                throw new InvalidOperationException($"Job '{name}' already failed {executions.Length} times for {target.ExpectedHead}, and the limit allows {maximum} retries after the first failure.{reach} Nothing was retried. The count includes every cause and every rerun, whoever started it. Failed executions:\n"
                     + string.Join('\n', executions.Select(job => $"- job {Long(job["id"])}, attempt {Int(job["run_attempt"])}, {Text(job["conclusion"])} in step '{DeliverRules.EndedIn(job) ?? "unknown"}', {Text(job["started_at"])} to {Text(job["completed_at"])}")));
             }
         }
 
         var attempt = Int(run["run_attempt"]) ?? 1;
+        // Reading the history can take a while. GitHub has no conditional rerun, so this is as close to the write as a check can be.
+        var latestRun = await GetAsync(endpoint, $"workflow run {runId}");
+        if (HasRestarted(latestRun, attempt)) return Unchanged("run-active", "Somebody else restarted the workflow run in the meantime. Inspect again.", latestRun);
+        await ReadAssessedAsync(hosted, target);
         step(jobId is null ? $"rerunning the failed jobs of run {runId}" : $"rerunning job {Long(failed[0]["id"])}");
         try
         {
@@ -102,7 +139,7 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
             return Unchanged("run-active", "Somebody else restarted the workflow run first.", current);
         }
 
-        var restarted = await WaitForRestartAsync(endpoint, attempt);
+        var restarted = await ConfirmAsync("the retry", () => WaitForRestartAsync(endpoint, attempt));
         return new JsonObject
         {
             ["result"] = "retried",
@@ -118,42 +155,55 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
         }.ToJsonString(Compact);
     }
 
-    public async Task<string> ReplyAsync(DeliverTarget target, string threadId, long lastComment, string bodyFile)
+    public async Task<string> ReplyAsync(DeliverTarget target, string threadId, long lastComment, string version, string bodyFile)
     {
         var text = (await File.ReadAllTextAsync(Path.GetFullPath(bodyFile, directory), Utf8, token)).Trim();
         if (text.Length == 0) throw new InvalidOperationException("The reply is empty.");
-        var (repository, hosted) = await OpenAsync(target);
+        var hosted = new HostedState(client, target.Repository);
+        await ReadAssessedAsync(hosted, target);
         var (thread, viewer) = await ReadThreadAsync(hosted, target.Number, threadId);
         var comments = DeliverRules.Comments(thread);
-        if (Flag(thread["isResolved"])) return Thread("already-resolved", thread);
+        if (Flag(thread["isResolved"])) return Thread("already-resolved", thread, comments);
         AssertAutomated(thread, viewer);
-        if (DeliverRules.IsAgentReply(comments[^1], viewer)) return Thread("already-replied", thread);
-        AssertCurrent(thread, lastComment);
+        if (IsAnswered(comments, viewer, target.ExpectedHead, lastComment, version, text)) return Thread("already-replied", thread, comments);
+        AssertCurrent(comments, lastComment, version);
         if (OptionalFlag(thread["viewerCanReply"]) == false) throw new InvalidOperationException($"{viewer} may not reply to this thread. Nothing was written.");
 
+        if (comments.Length >= DeliverRules.CommentLimit) throw new InvalidOperationException($"The thread has {comments.Length} comments, so a further one could not be verified. Nothing was written. Leave it to a person.");
+
+        await ReadAssessedAsync(hosted, target);
         step("replying to the review thread");
-        var created = await client.SendJsonAsync("POST", $"repos/{repository}/pulls/{target.Number}/comments/{Long(comments[0]["databaseId"])}/replies",
-            new JsonObject { ["body"] = $"{text}\n\n{DeliverRules.ReplyMarker}" });
+        var created = await SendAsync("the reply", () => client.SendJsonAsync("POST", $"repos/{target.Repository}/pulls/{target.Number}/comments/{DeliverRules.CommentId(comments[0])}/replies",
+            new JsonObject { ["body"] = $"{text}\n\n{DeliverRules.CreateReplyMarker(target.ExpectedHead)}" }));
         var id = Long(created?["id"]);
-        var (after, _) = await ReadThreadAsync(hosted, target.Number, threadId);
-        return id is not null && DeliverRules.Comments(after).Any(comment => Long(comment["databaseId"]) == id)
-            ? Thread("replied", after, id)
-            : throw new InvalidOperationException($"GitHub accepted reply {id} but does not show it in the thread. Inspect the thread before you write again.");
+        return await ConfirmAsync($"reply {id}", async () =>
+        {
+            var (after, _) = await ReadThreadAsync(hosted, target.Number, threadId);
+            var reply = DeliverRules.Comments(after).FirstOrDefault(comment => id is not null && DeliverRules.CommentId(comment) == id) ?? throw new InvalidOperationException("The thread does not show it.");
+            // The assessed comments and this reply, not whatever the thread holds by now.
+            return Thread("replied", after, [.. comments, reply], id);
+        });
     }
 
-    public async Task<string> ResolveAsync(DeliverTarget target, string threadId, long lastComment)
+    public async Task<string> ResolveAsync(DeliverTarget target, string threadId, long lastComment, string version)
     {
-        var (_, hosted) = await OpenAsync(target);
+        var hosted = new HostedState(client, target.Repository);
+        await ReadAssessedAsync(hosted, target);
         var (thread, viewer) = await ReadThreadAsync(hosted, target.Number, threadId);
-        if (Flag(thread["isResolved"])) return Thread("already-resolved", thread);
+        var comments = DeliverRules.Comments(thread);
+        if (Flag(thread["isResolved"])) return Thread("already-resolved", thread, comments);
         AssertAutomated(thread, viewer);
-        AssertCurrent(thread, lastComment);
+        AssertCurrent(comments, lastComment, version);
         if (OptionalFlag(thread["viewerCanResolve"]) == false) throw new InvalidOperationException($"{viewer} may not resolve this thread. Nothing was written.");
 
+        await ReadAssessedAsync(hosted, target);
         step("resolving the review thread");
-        await client.GhAsync(null, "api", "graphql", "-f", "query=mutation($thread: ID!) { resolveReviewThread(input: {threadId: $thread}) { thread { isResolved } } }", "-f", $"thread={threadId}");
-        var (after, _) = await ReadThreadAsync(hosted, target.Number, threadId);
-        return Flag(after["isResolved"]) ? Thread("resolved", after) : throw new InvalidOperationException("GitHub accepted the request but still shows the thread as unresolved.");
+        await SendAsync("the resolution", () => client.GhAsync(null, "api", "graphql", "-f", "query=mutation($thread: ID!) { resolveReviewThread(input: {threadId: $thread}) { thread { isResolved } } }", "-f", $"thread={threadId}"));
+        return await ConfirmAsync("the resolution", async () =>
+        {
+            var (after, _) = await ReadThreadAsync(hosted, target.Number, threadId);
+            return Flag(after["isResolved"]) ? Thread("resolved", after, DeliverRules.Comments(after)) : throw new InvalidOperationException("The thread still shows as unresolved.");
+        });
     }
 
     private async Task AddHostedStateAsync(JsonObject result, HostedState hosted, string repository, int number, bool withReviews)
@@ -175,8 +225,8 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
         var rules = hosted.ReadBaseAsync(Text(pullRequest["base"]?["ref"])!);
         var threads = hosted.ReadThreadsAsync(number);
         var access = headRepository is null ? null : client.TryGetJsonAsync($"repos/{headRepository}");
-        var reviews = withReviews ? hosted.ReadListAsync($"pulls/{number}/reviews", "reviews") : null;
-        var comments = withReviews ? hosted.ReadListAsync($"issues/{number}/comments", "comments") : null;
+        var reviews = hosted.ReadListAsync($"pulls/{number}/reviews", "reviews");
+        var comments = hosted.ReadListAsync($"issues/{number}/comments", "comments");
 
         JsonObject[] checks = [.. await headChecks, .. await mergeChecks];
         var (branchRules, branch) = await rules;
@@ -207,16 +257,26 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
         result["viewer"] = new JsonObject { ["login"] = viewer, ["can_push_head"] = OptionalFlag(headAccess?["permissions"]?["push"]) };
         result["checks"] = Summarize(checks);
         AddRequirements(result, branchRules, branch, checks);
-        result["workflow_runs"] = await runs is { } workflowRuns ? SummarizeRuns(workflowRuns) : null;
+        var workflowRuns = await runs;
+        var headRef = Text(pullRequest["head"]?["ref"]);
+        result["workflow_runs"] = workflowRuns is null ? null : SummarizeRuns(workflowRuns, run => DeliverRules.GetForeignOrigin(run, repository, number, headRef, headRepository));
+        if (isOpen && checks.Length == 0 && workflowRuns is { Length: 0 }) hosted.AddGap("validation: GitHub shows no check and no workflow run for this commit. Right after a push they may not have started yet. Inspect again.");
         result["review_threads"] = reviewThreads is null ? null : SummarizeThreads(reviewThreads, viewer, withReviews);
+        var (reviewList, commentList) = (await reviews, await comments);
+        result["review_version"] = reviewThreads is null || reviewList is null || commentList is null ? null : GetReviewVersion(reviewThreads, reviewList, commentList);
         if (withReviews)
         {
-            result["reviews"] = await reviews! is { } reviewList ? new JsonArray([.. reviewList.Select(review => (JsonNode)ToRemark(review))]) : null;
-            result["comments"] = await comments! is { } commentList ? new JsonArray([.. commentList.Select(comment => (JsonNode)ToRemark(comment))]) : null;
+            result["reviews"] = reviewList is null ? null : new JsonArray([.. reviewList.Select(review => (JsonNode)ToRemark(review))]);
+            result["comments"] = commentList is null ? null : new JsonArray([.. commentList.Select(comment => (JsonNode)ToRemark(comment))]);
         }
-
-        result["evidence_gaps"] = new JsonArray([.. hosted.GetGaps().Select(gap => (JsonNode)gap)]);
     }
+
+    /// <summary>Changes with every review, comment, edit and resolution, so a caller can watch the review without reading all of it.</summary>
+    private static string GetReviewVersion(JsonObject[] threads, JsonObject[] reviews, JsonObject[] comments) => DeliverRules.Hash(
+    [
+        .. threads.Select(thread => $"{Text(thread["id"])} {Flag(thread["isResolved"])} {DeliverRules.GetVersion(DeliverRules.Comments(thread))}"),
+        .. reviews.Concat(comments).Select(remark => $"{Long(remark["id"])} {Text(remark["state"])} {Text(remark["body"])}"),
+    ]);
 
     private static JsonObject Summarize(JsonObject[] checks)
     {
@@ -257,14 +317,17 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
             : new JsonArray([.. rules.Where(rule => Text(rule["type"]) != "required_status_checks").Select(rule => (JsonNode)new JsonObject { ["type"] = Text(rule["type"]), ["parameters"] = rule["parameters"]?.DeepClone() })]);
     }
 
-    private static JsonObject SummarizeRuns(JsonObject[] runs) => new()
+    private static JsonObject SummarizeRuns(JsonObject[] runs, Func<JsonObject, string?> getForeignOrigin) => new()
     {
         ["total"] = runs.Length,
+        // What did start shows what is still missing.
+        ["names"] = new JsonArray([.. runs.Where(run => getForeignOrigin(run) is null).Select(run => Text(run["name"])).Distinct().Order(StringComparer.Ordinal).Select(name => (JsonNode?)name)]),
         ["not_succeeded"] = new JsonArray([.. runs.Where(run => Text(run["conclusion"]) is not ("success" or "skipped" or "neutral")).Select(run => (JsonNode)new JsonObject
         {
             ["id"] = Long(run["id"]),
             ["name"] = Text(run["name"]),
             ["event"] = Text(run["event"]),
+            ["not_this_pull_request"] = getForeignOrigin(run),
             ["attempt"] = Int(run["run_attempt"]),
             ["status"] = Text(run["status"]),
             ["conclusion"] = Text(run["conclusion"]),
@@ -301,7 +364,8 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
             ["outdated"] = Flag(thread["isOutdated"]),
             ["path"] = Text(thread["path"]),
             ["line"] = Int(thread["line"]),
-            ["last_comment"] = comments.Length == 0 ? null : Long(comments[^1]["databaseId"]),
+            ["last_comment"] = comments.Length == 0 ? null : DeliverRules.CommentId(comments[^1]),
+            ["version"] = DeliverRules.GetVersion(comments),
             ["comments"] = new JsonArray([.. comments.Select(comment => (JsonNode)new JsonObject
             {
                 ["author"] = Text(comment["author"]?["login"]),
@@ -333,18 +397,60 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
         return name ?? throw new InvalidOperationException("The GitHub repository could not be resolved here. Pass --repository owner/repo.");
     }
 
-    /// <summary>Every write starts here: the pull request must be open, and its head the commit that the caller assessed.</summary>
-    private async Task<(string Repository, HostedState Hosted)> OpenAsync(DeliverTarget target)
+    /// <summary>
+    /// Every write starts with this and repeats it as its last read: the pull request must be open, and its head the commit that
+    /// the caller assessed. GitHub accepts no expected state with these writes, so a change within that last moment goes unseen.
+    /// </summary>
+    private async Task<JsonObject> ReadAssessedAsync(HostedState hosted, DeliverTarget target)
     {
-        var repository = target.Repository ?? await ResolveRepositoryAsync();
-        var hosted = new HostedState(client, repository);
         step($"reading pull request #{target.Number}");
         var pullRequest = await hosted.ReadPullRequestAsync(target.Number);
         if (Text(pullRequest["state"]) != "open") throw new InvalidOperationException($"Pull request #{target.Number} is not open. Nothing was written.");
         var head = Text(pullRequest["head"]?["sha"]);
         return head == target.ExpectedHead
-            ? (repository, hosted)
+            ? pullRequest
             : throw new InvalidOperationException($"Pull request #{target.Number} moved from {target.ExpectedHead} to {head}. Nothing was written. Inspect it again and reassess.");
+    }
+
+    /// <summary>A retry may only repeat validation of the selected pull request, and unclear evidence refuses it.</summary>
+    private async Task AssertValidatesAsync(HostedState hosted, DeliverTarget target, JsonObject pullRequest, JsonObject run)
+    {
+        var headRef = Text(pullRequest["head"]?["ref"])!;
+        var origin = DeliverRules.GetForeignOrigin(run, target.Repository, target.Number, headRef, Text((pullRequest["head"]?["repo"] as JsonObject)?["full_name"]));
+        if (origin is null && Text(run["event"]) == "push" && await HasTagAsync(target.Repository, headRef))
+        {
+            origin = $"It was started by a push to '{headRef}', which is also a tag, and GitHub does not say which one.";
+        }
+        else if (origin is null && Text(run["event"]) == "pull_request" && DeliverRules.PullRequestsOf(run).Length == 0)
+        {
+            var owner = Text(pullRequest["head"]?["repo"]?["owner"]?["login"]);
+            var siblings = await RequireAsync(hosted, hosted.ReadListAsync("pulls", "open pull requests", $"state=open&head={Uri.EscapeDataString($"{owner}:{headRef}")}&"));
+            var others = siblings.Where(other => Int(other["number"]) != target.Number).Select(other => $"#{other["number"]}").ToArray();
+            if (others.Length > 0) origin = $"It may belong to {string.Join(", ", others)}, which has the same head branch.";
+        }
+
+        if (origin is not null) throw new InvalidOperationException($"Workflow run {Long(run["id"])} does not provably validate pull request #{target.Number}. {origin} Nothing was retried.");
+    }
+
+    private async Task<bool> HasTagAsync(string repository, string name)
+    {
+        var tag = await client.TryGetJsonAsync($"repos/{repository}/git/ref/tags/{string.Join('/', name.Split('/').Select(Uri.EscapeDataString))}");
+        return tag.Succeeded || (tag.HttpStatus == 404 ? false : throw new InvalidOperationException($"GitHub did not say whether '{name}' is also a tag. Nothing was retried. {tag.Error}"));
+    }
+
+    /// <summary>
+    /// The failed job that the caller means. An id of the latest attempt is that job alone. An older id stands for the job of the
+    /// same name, and several of that name need a choice, because rerunning the wrong one looks like a recovery.
+    /// </summary>
+    private static JsonObject[] SelectFailedJob(JsonObject[] latest, JsonObject selected, long runId)
+    {
+        var id = Long(selected["id"]);
+        if (latest.FirstOrDefault(job => Long(job["id"]) == id) is { } current) return DeliverRules.HasFailed(current) ? [current] : [];
+        var name = Text(selected["name"]);
+        JsonObject[] matches = [.. latest.Where(job => Text(job["name"]) == name && DeliverRules.HasFailed(job))];
+        return matches.Length < 2
+            ? matches
+            : throw new InvalidOperationException($"Job {id} is from an earlier attempt, and {matches.Length} jobs named '{name}' failed in the latest one: {string.Join(", ", matches.Select(job => Long(job["id"])))}. Nothing was retried. Pass one of these ids, or --run {runId} for all failed jobs.");
     }
 
     /// <summary>The runs of this workflow for the commit, because a new run of it does not make an old failure new.</summary>
@@ -375,6 +481,32 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
         return items is not null && hosted.GetGaps().Length == 0 ? items : throw new InvalidOperationException($"The evidence is incomplete, so nothing was written. {string.Join(' ', hosted.GetGaps())}");
     }
 
+    /// <summary>Only a refusal proves that GitHub did not apply a write. After any other failure it may have.</summary>
+    private static async Task<T> SendAsync<T>(string what, Func<Task<T>> send)
+    {
+        try
+        {
+            return await send();
+        }
+        catch (InvalidOperationException exception) when (!exception.Message.Contains("HTTP 4", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"It is unknown whether GitHub applied {what}. Inspect before you repeat it. {exception.Message}", exception);
+        }
+    }
+
+    /// <summary>GitHub accepted the write, so a failed check of it must not read as if nothing had happened.</summary>
+    private static async Task<T> ConfirmAsync<T>(string what, Func<Task<T>> confirm)
+    {
+        try
+        {
+            return await confirm();
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new InvalidOperationException($"GitHub accepted {what}, but its effect could not be confirmed. Inspect before you write again. {exception.Message}", exception);
+        }
+    }
+
     private async Task<JsonObject> WaitForRestartAsync(string endpoint, int attempt)
     {
         foreach (var delay in new[] { 0, 1, 2, 4, 8 })
@@ -384,7 +516,7 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
             if (HasRestarted(run, attempt)) return run;
         }
 
-        throw new InvalidOperationException("GitHub accepted the retry but does not show a new attempt yet. Inspect again before you retry anything.");
+        throw new InvalidOperationException("The workflow run does not show a new attempt yet.");
     }
 
     private static bool HasRestarted(JsonObject run, int attempt) => Int(run["run_attempt"]) > attempt || Text(run["status"]) != "completed";
@@ -407,22 +539,37 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
         if (!DeliverRules.IsAutomated(thread, viewer)) throw new InvalidOperationException("A person took part in this review thread, so it is theirs to answer and resolve. Nothing was written.");
     }
 
-    private static void AssertCurrent(JsonObject thread, long lastComment)
+    private static void AssertCurrent(JsonObject[] comments, long lastComment, string version)
     {
-        var last = Long(DeliverRules.Comments(thread)[^1]["databaseId"]);
+        var last = DeliverRules.CommentId(comments[^1]);
         if (last != lastComment) throw new InvalidOperationException($"The review thread ends with comment {last}, not {lastComment}. Nothing was written. Read it again and reassess.");
+        if (DeliverRules.GetVersion(comments) != version) throw new InvalidOperationException("A comment of the review thread was edited or removed since that version. Nothing was written. Read it again and reassess.");
+    }
+
+    /// <summary>
+    /// Whether an earlier call already wrote this answer: the thread is what the caller assessed, plus one reply for the same head
+    /// commit, or it ends with this very text. An answer about an earlier commit, or to other comments, does not count.
+    /// </summary>
+    private static bool IsAnswered(JsonObject[] comments, string? viewer, string head, long lastComment, string version, string text)
+    {
+        var last = comments[^1];
+        if (comments.Length < 2 || !DeliverRules.IsAgentReply(last, viewer) || !DeliverRules.IsReplyFor(last, head)) return false;
+        return DeliverRules.CommentId(comments[^2]) == lastComment
+            ? DeliverRules.GetVersion(comments[..^1]) == version
+            : DeliverRules.CommentId(last) == lastComment && DeliverRules.GetVersion(comments) == version && (Text(last["body"]) ?? string.Empty).ReplaceLineEndings("\n").StartsWith($"{text.ReplaceLineEndings("\n")}\n\n<!--", StringComparison.Ordinal);
     }
 
     /// <remarks>
-    /// After a reply, <c>last_comment</c> is that reply and not whatever ends the thread by now. A comment that arrived in between
-    /// then stops the next write, because nobody has read it.
+    /// <paramref name="known"/> holds the comments that the caller knows. After a reply that is not whatever the thread holds by now:
+    /// a comment that arrived in between then stops the next write, because nobody has read it.
     /// </remarks>
-    private static string Thread(string result, JsonObject thread, long? reply = null) => new JsonObject
+    private static string Thread(string result, JsonObject thread, JsonObject[] known, long? reply = null) => new JsonObject
     {
         ["result"] = result,
         ["thread"] = Text(thread["id"]),
         ["reply"] = reply,
-        ["last_comment"] = reply ?? Long(DeliverRules.Comments(thread)[^1]["databaseId"]),
+        ["last_comment"] = DeliverRules.CommentId(known[^1]),
+        ["version"] = DeliverRules.GetVersion(known),
         ["resolved"] = Flag(thread["isResolved"]),
     }.ToJsonString(Compact);
 

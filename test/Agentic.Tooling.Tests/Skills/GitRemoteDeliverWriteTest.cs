@@ -155,14 +155,14 @@ public sealed class GitRemoteDeliverWriteTest(ITestOutputHelper output) : Test(o
     {
         using var f = new GitRemoteDeliverFixture();
         f.AddThread("T1", Comment(1, "greptile-apps", "Bot"));
-        f.GitHub["bot_answers"] = Comment(9500, "greptile-apps", "Bot", "A subclass can still pass null.");
+        f.GitHub["bot_answers"] = Comment(9_500_000_000, "greptile-apps", "Bot", "A subclass can still pass null.");
 
         var replied = await f.ReplyAsync("T1", 1);
         var resolved = await f.ResolveAsync("T1", (long)replied.Json["last_comment"]!);
 
         Assert.Equal((long)replied.Json["reply"]!, (long)replied.Json["last_comment"]!);
         Assert.Equal(1, resolved.Code);
-        Assert.Contains("ends with comment 9500", resolved.Stdout, StringComparison.Ordinal);
+        Assert.Contains("ends with comment 9500000000", resolved.Stdout, StringComparison.Ordinal);
         Assert.Equal(["reply 1"], f.Writes);
     }
 
@@ -173,7 +173,7 @@ public sealed class GitRemoteDeliverWriteTest(ITestOutputHelper output) : Test(o
         f.AddThread("person", Comment(1, "colleague", "User"));
         f.AddThread("joined", Comment(2, "greptile-apps", "Bot"), Comment(3, "maintainer", "User", "Keep this open."));
         f.AddThread("long", Comment(4, "greptile-apps", "Bot"));
-        f.GitHub["threads"]![2]!["comments"]!["totalCount"] = 51;
+        f.GitHub["threads"]![2]!["comments"]!["totalCount"] = 101;
 
         f.AssertRefused(await f.ReplyAsync("person", 1), "A person took part");
         f.AssertRefused(await f.ReplyAsync("joined", 3), "A person took part");
@@ -201,9 +201,192 @@ public sealed class GitRemoteDeliverWriteTest(ITestOutputHelper output) : Test(o
         f.AssertRefused(await f.ReplyAsync("T1", 2), "not open");
     }
 
+    [Fact]
+    public async Task Writes_ShouldStopWhenTheHeadMovesWhileTheEvidenceIsRead()
+    {
+        using var f = new GitRemoteDeliverFixture();
+        f.AddThread("T1", Comment(1, "greptile-apps", "Bot"));
+        f.AddRun(50, attempt: 1);
+        f.AddJob(51, 50, 1, "build", "failure", "2026-01-01T10:00:00Z");
+        var original = f.GitHub["pull_request"]!.DeepClone();
+        var moved = original.DeepClone().AsObject();
+        moved["head"]!["sha"] = new string('f', 40);
+
+        foreach (var write in new Func<Task<PrToolResult>>[] { () => f.RetryAsync("--job", "51"), () => f.ReplyAsync("T1", 1), () => f.ResolveAsync("T1", 1) })
+        {
+            f.GitHub["pull_request"] = original.DeepClone();
+            f.Race("repos/acme/widget/pulls/7", 1, new JsonObject { ["pull_request"] = moved.DeepClone() });
+            f.AssertRefused(await write(), "moved from");
+        }
+    }
+
+    [Fact]
+    public async Task Retry_ShouldNotRepeatARerunThatAlreadyEndedWhileTheEvidenceWasRead()
+    {
+        using var f = new GitRemoteDeliverFixture();
+        f.AddRun(50, attempt: 1);
+        f.AddJob(51, 50, 1, "build", "failure", "2026-01-01T10:00:00Z");
+        var runs = f.GitHub["runs"]!.DeepClone().AsArray();
+        runs[0]!["run_attempt"] = 2;
+        f.Race("repos/acme/widget/actions/runs/50", 1, new JsonObject { ["runs"] = runs });
+
+        var result = await f.RetryAsync("--run", "50");
+
+        Assert.Equal((0, "run-active", 2), (result.Code, result.Json.Text("result"), (int)result.Json["attempt"]!));
+        Assert.Empty(f.Writes);
+    }
+
+    [Fact]
+    public async Task Retry_ShouldRefuseARunThatDoesNotProvablyValidateThePullRequest()
+    {
+        using var f = new GitRemoteDeliverFixture();
+        f.AddRun(50, attempt: 1);
+        f.AddJob(51, 50, 1, "publish", "failure", "2026-01-01T10:00:00Z");
+        var run = f.GitHub["runs"]![0]!.AsObject();
+
+        // A second pull request with the same head commit, and the release of a tag on it.
+        run["pull_requests"] = PullRequests(8);
+        f.AssertRefused(await f.RetryAsync("--run", "50"), "belongs to pull request #8");
+        run = f.GitHub["runs"]![0]!.AsObject();
+        run["event"] = "push";
+        run["head_branch"] = "v1.0.0";
+        f.AssertRefused(await f.RetryAsync("--job", "51"), "push to 'v1.0.0'");
+
+        // GitHub reports a tag by its name only, like a branch.
+        run = f.GitHub["runs"]![0]!.AsObject();
+        run["head_branch"] = "feature";
+        f.GitHub["tags"] = new JsonObject { ["feature"] = new JsonObject() };
+        f.AssertRefused(await f.RetryAsync("--job", "51"), "also a tag");
+
+        // GitHub names no pull request for a fork, so a sibling with the same head leaves it open.
+        run = f.GitHub["runs"]![0]!.AsObject();
+        run["event"] = "pull_request";
+        run["pull_requests"] = new JsonArray();
+        f.GitHub["open_pull_requests"] = PullRequests(7, 9);
+        f.AssertRefused(await f.RetryAsync("--job", "51"), "may belong to #9");
+
+        f.GitHub["open_pull_requests"] = PullRequests(7);
+        Assert.Equal("retried", (await f.RetryAsync("--job", "51")).Json.Text("result"));
+    }
+
+    [Fact]
+    public async Task Retry_ShouldKeepJobsOfOneNameApart()
+    {
+        using var f = new GitRemoteDeliverFixture();
+        f.AddRun(50, attempt: 2);
+        f.AddJob(41, 50, 1, "build", "failure", "2026-01-01T09:00:00Z");
+        f.AddJob(51, 50, 2, "build", "success", "2026-01-01T10:00:00Z");
+        f.AddJob(52, 50, 2, "build", "failure", "2026-01-01T10:00:00Z");
+        f.AddJob(53, 50, 2, "build", "failure", "2026-01-01T10:00:00Z");
+
+        Assert.Equal("not-failed", (await f.RetryAsync("--job", "51")).Json.Text("result"));
+        f.AssertRefused(await f.RetryAsync("--job", "41"), "52, 53");
+        await f.RetryAsync("--job", "53");
+
+        Assert.Equal(["rerun job 53"], f.Writes);
+    }
+
+    [Fact]
+    public async Task Retry_ShouldCountTheLimitOfJobsThatGitHubWouldRerunToo()
+    {
+        using var f = new GitRemoteDeliverFixture();
+        f.AddRun(50, attempt: 3);
+        foreach (var attempt in new[] { 1, 2, 3 })
+        {
+            f.AddJob(attempt * 10, 50, attempt, "build", attempt == 3 ? "cancelled" : "success", $"2026-01-01T1{attempt}:00:00Z");
+            f.AddJob((attempt * 10) + 1, 50, attempt, "gate", "failure", $"2026-01-01T1{attempt}:05:00Z");
+        }
+
+        var refused = await f.RetryAsync("--job", "30");
+
+        f.AssertRefused(refused, "'gate' already failed 3 times");
+        Assert.Contains("may depend on 'build'", refused.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AcceptedWrite_ShouldNotLookLikeAFailureWithoutEffect()
+    {
+        using var f = new GitRemoteDeliverFixture();
+        f.AddThread("T1", Comment(1, "greptile-apps", "Bot"));
+        f.AddThread("T2", Comment(2, "greptile-apps", "Bot"));
+        f.AddRun(50, attempt: 1);
+        f.AddJob(51, 50, 1, "build", "failure", "2026-01-01T10:00:00Z");
+        const string outage = "gh: Bad Gateway (HTTP 502)";
+        f.GitHub["after_write"] = new JsonObject { ["errors"] = new JsonObject { ["graphql"] = outage, ["repos/acme/widget/actions/runs/50"] = outage } };
+
+        foreach (var write in new Func<Task<PrToolResult>>[] { () => f.ReplyAsync("T1", 1), () => f.ResolveAsync("T2", 2), () => f.RetryAsync("--job", "51") })
+        {
+            f.GitHub["errors"] = new JsonObject();
+            var result = await write();
+            Assert.Equal(1, result.Code);
+            Assert.Contains("GitHub accepted", result.Stdout, StringComparison.Ordinal);
+            Assert.Contains("HTTP 502", result.Stdout, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(["reply 1", "resolve T2", "rerun job 51"], f.Writes);
+        f.GitHub["errors"] = new JsonObject { ["repos/acme/widget/pulls/7/comments/2/replies"] = outage };
+        f.GitHub["threads"]![1]!["isResolved"] = false;
+        Assert.Contains("unknown whether GitHub applied", (await f.ReplyAsync("T2", 2)).Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ReplyAndResolve_ShouldRefuseAnEditedFinding()
+    {
+        using var f = new GitRemoteDeliverFixture();
+        f.AddThread("T1", Comment(1, "greptile-apps", "Bot"));
+        var assessed = f.Version("T1", 1);
+        f.GitHub["threads"]![0]!["comments"]!["nodes"]![0]!["body"] = "Another finding";
+        f.AssertRefused(await f.ReplyAsync("T1", 1, version: assessed), "edited");
+        f.AssertRefused(await f.ResolveAsync("T1", 1, assessed), "edited");
+
+        var replied = (await f.ReplyAsync("T1", 1)).Json;
+        f.GitHub["threads"]![0]!["comments"]!["nodes"]![0]!["body"] = "Edited after the reply";
+        var resolved = await f.ResolveAsync("T1", (long)replied["last_comment"]!, (string)replied["version"]!);
+
+        Assert.Contains("edited", resolved.Stdout, StringComparison.Ordinal);
+        Assert.Equal(["reply 1"], f.Writes);
+    }
+
+    [Fact]
+    public async Task Reply_ShouldAnswerAgainAfterAnAnswerForAnEarlierCommit()
+    {
+        using var f = new GitRemoteDeliverFixture();
+        var earlier = DeliverRules.CreateReplyMarker(new string('e', 40));
+        f.AddThread("T1", Comment(1, "greptile-apps", "Bot"), Comment(2, "maintainer", "User", $"Intended.\n\n{earlier}"));
+
+        // The caller that only knows the finding has not seen the earlier answer.
+        f.AssertRefused(await f.ReplyAsync("T1", 1), "ends with comment 2");
+        var replied = await f.ReplyAsync("T1", 2, "Fixed in this commit.");
+        var repeated = await f.ReplyAsync("T1", (long)replied.Json["last_comment"]!, "Fixed in this commit.");
+
+        Assert.Equal(("replied", "already-replied"), (replied.Json.Text("result"), repeated.Json.Text("result")));
+        Assert.Equal(["reply 1"], f.Writes);
+    }
+
+    [Fact]
+    public async Task Reply_ShouldNotPassOverAFindingThatSomebodyElseAnswered()
+    {
+        using var f = new GitRemoteDeliverFixture();
+        f.AddThread("T1", Comment(1, "greptile-apps", "Bot"), Comment(2, "greptile-apps", "Bot", "Another case"), Comment(3, "maintainer", "User", $"Because.\n\n{DeliverRules.CreateReplyMarker(Head)}"));
+
+        f.AssertRefused(await f.ReplyAsync("T1", 1), "ends with comment 3");
+    }
+
+    [Fact]
+    public async Task Reply_ShouldRefuseAThreadThatIsTooLongToVerify()
+    {
+        using var f = new GitRemoteDeliverFixture();
+        f.AddThread("full", [.. Enumerable.Range(1, 100).Select(id => Comment(id, "greptile-apps", "Bot"))]);
+        f.AddThread("long", [.. Enumerable.Range(201, 99).Select(id => Comment(id, "greptile-apps", "Bot"))]);
+
+        f.AssertRefused(await f.ReplyAsync("full", 100), "could not be verified");
+        Assert.Equal("replied", (await f.ReplyAsync("long", 299)).Json.Text("result"));
+    }
+
     [Theory]
-    [InlineData("retry --pull-request 7 --expected-head abc123 --job 1", "full commit SHA")]
-    [InlineData("retry --pull-request 7 --job 1", "expectedhead")]
+    [InlineData("retry --repository acme/widget --pull-request 7 --expected-head abc123 --job 1", "full commit SHA")]
+    [InlineData("retry --repository acme/widget --pull-request 7 --job 1", "expectedhead")]
+    [InlineData("retry --pull-request 7 --expected-head abc123 --job 1", "repository")]
     [InlineData("inspect --repository ../secrets", "owner/repo")]
     [InlineData("inspect --pull-request 7 --base main", "--base")]
     public async Task UsageErrors_ShouldBeRejectedBeforeAnyWork(string line, string reason)

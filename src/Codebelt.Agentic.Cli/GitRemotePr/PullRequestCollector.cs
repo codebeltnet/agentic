@@ -198,41 +198,57 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
     /// </summary>
     public async Task<JsonObject> DiscoverAsync(string? repository, string? baseName)
     {
-        var (_, localSha, branch, dirty) = await ReadLocalStateAsync();
-        var (headRemote, remoteBranch, _, remotes) = await ResolveHeadAsync(branch);
-        var headRepository = remotes[headRemote];
+        var workspace = await ReadWorkspaceAsync();
+        var headRepository = Text(workspace[PullRequestFields.HeadRepository])!;
+        var remoteBranch = Text(workspace[PullRequestFields.RemoteBranch])!;
         var viewer = Text((await tools.GetAsync("user"))["login"]) ?? string.Empty;
         var (baseRepository, baseBranch, canPush) = await ResolveBaseAsync(headRepository, repository, baseName, viewer);
+        var isBase = baseRepository.Equals(headRepository, StringComparison.OrdinalIgnoreCase) && baseBranch.Equals(remoteBranch, StringComparison.OrdinalIgnoreCase);
+        // Without a requested base, a pull request to any base counts, so that nobody creates a second one for the branch.
+        var open = isBase ? [] : await FindOpenAsync(baseRepository, baseName, headRepository, remoteBranch);
+        if (open.Length > 1)
+        {
+            workspace["publication_issue"] ??= $"This branch has {open.Length} open pull requests: {string.Join(", ", open.Select(pr => $"#{pr["number"]} to {Text(pr["base"]?["ref"])}"))}. Name the one to deliver with --pull-request.";
+        }
+
+        workspace[PullRequestFields.Repository] = baseRepository;
+        workspace[PullRequestFields.Base] = open.Length == 1 ? Text(open[0]["base"]?["ref"]) : baseBranch;
+        workspace["is_base_branch"] = isBase;
+        workspace["can_push"] = canPush;
+        workspace["pull_request_number"] = open.Length == 1 ? open[0]["number"]?.DeepClone() : null;
+        return workspace;
+    }
+
+    /// <summary>
+    /// The state of the current checkout and of its branch on the remote. It fetches nothing, so it changes neither refs nor
+    /// <c>FETCH_HEAD</c>. A remote commit that this clone does not have already proves that local <c>HEAD</c> does not contain it.
+    /// </summary>
+    public async Task<JsonObject> ReadWorkspaceAsync()
+    {
+        var (_, localSha, branch, dirty) = await ReadLocalStateAsync();
+        var (headRemote, remoteBranch, _, remotes) = await ResolveHeadAsync(branch);
         var remoteSha = await tools.GetRemoteShaAsync(headRemote, remoteBranch);
         int? unpushed = null;
         string? issue = null;
-        try
+        if (remoteSha is not null && (await tools.TryGitAsync("merge-base", "--is-ancestor", remoteSha, localSha)).Code != 0)
         {
-            unpushed = await CountUnpushedAsync(headRemote, remoteBranch, remoteSha, localSha, publishedOnly: false);
+            issue = $"Remote branch {headRemote}/{remoteBranch} is at {remoteSha}, which local HEAD does not contain: the branches have diverged or this checkout is behind. Resolve it separately; a delivery never force pushes.";
         }
-        catch (InvalidOperationException exception)
+        else if (remoteSha is not null)
         {
-            issue = exception.Message;
+            unpushed = await CountCommitsAsync(remoteSha, localSha);
         }
 
-        var isBase = baseRepository.Equals(headRepository, StringComparison.OrdinalIgnoreCase) && baseBranch.Equals(remoteBranch, StringComparison.OrdinalIgnoreCase);
-        // Without a requested base, a pull request to any base counts, so that nobody creates a second one for the branch.
-        var existing = isBase ? null : await FindExistingAsync(baseRepository, baseName, headRepository, remoteBranch);
         return new JsonObject
         {
-            [PullRequestFields.Repository] = baseRepository,
-            [PullRequestFields.Base] = baseBranch,
             ["branch"] = branch,
-            ["is_base_branch"] = isBase,
             [PullRequestFields.HeadSha] = localSha,
             ["uncommitted_paths"] = dirty.Length == 0 ? 0 : dirty.Split('\n').Length,
-            [PullRequestFields.HeadRepository] = headRepository,
+            [PullRequestFields.HeadRepository] = remotes[headRemote],
             [PullRequestFields.RemoteBranch] = remoteBranch,
             ["published_sha"] = remoteSha,
             ["unpushed_commits"] = unpushed,
             ["publication_issue"] = issue,
-            ["can_push"] = canPush,
-            ["pull_request_number"] = existing?[PullRequestFields.Number]?.DeepClone(),
         };
     }
 
@@ -257,7 +273,7 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
         var symbolic = await tools.TryGitAsync("symbolic-ref", "--quiet", "--short", "HEAD");
         var branch = symbolic.Output.Trim();
         if (symbolic.Code != 0 || branch.Length == 0) throw new InvalidOperationException("Detached HEAD cannot be used as a PR head.");
-        var dirty = (await tools.GitAsync("status", "--porcelain=v1", "--untracked-files=all")).TrimEnd();
+        var dirty = (await tools.GitAsync("--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all")).TrimEnd();
         return (root, localSha, branch, dirty);
     }
 
@@ -427,8 +443,11 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
             throw new InvalidOperationException($"Remote branch {remote}/{branch} has diverged or is not a fast-forward ancestor of local HEAD. Resolve it separately; this skill never force pushes. A change to an open pull request that pushes nothing can use prepare --published instead.");
         }
 
-        return int.Parse((await tools.GitAsync("rev-list", "--count", $"{remoteSha}..{localSha}")).Trim(), CultureInfo.InvariantCulture);
+        return await CountCommitsAsync(remoteSha, localSha);
     }
+
+    private async Task<int> CountCommitsAsync(string from, string to) =>
+        int.Parse((await tools.GitAsync("rev-list", "--count", $"{from}..{to}")).Trim(), CultureInfo.InvariantCulture);
 
     private async Task<string> FetchAsync(string remote, string branch)
     {
@@ -493,13 +512,9 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
         return files;
     }
 
-    private async Task<JsonObject?> FindExistingAsync(string baseRepository, string? baseBranch, string headRepository, string remoteBranch)
+    private async Task<JsonObject?> FindExistingAsync(string baseRepository, string baseBranch, string headRepository, string remoteBranch)
     {
-        var matches = (await tools.GetPagesAsync($"repos/{baseRepository}/pulls?state=open&per_page=100"))
-            .Where(pr => (baseBranch is null || Text(pr["base"]?["ref"]) == baseBranch)
-                && Text(pr["head"]?["ref"]) == remoteBranch
-                && headRepository.Equals(Text((pr["head"]?["repo"] as JsonObject)?["full_name"]), StringComparison.OrdinalIgnoreCase))
-            .ToArray();
+        var matches = await FindOpenAsync(baseRepository, baseBranch, headRepository, remoteBranch);
         if (matches.Length > 1) throw new InvalidOperationException("Multiple matching open PRs exist; resolve the ambiguity before writing.");
         if (matches.Length == 0) return null;
         var match = matches[0];
@@ -516,6 +531,15 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
             ["assignees"] = new JsonArray([.. (match["assignees"] as JsonArray ?? []).Select(user => (JsonNode?)Text(user?["login"]))]),
         };
     }
+
+    /// <summary>The open pull requests of a head branch, to every base when <paramref name="baseBranch"/> is <see langword="null"/>.</summary>
+    private async Task<JsonObject[]> FindOpenAsync(string baseRepository, string? baseBranch, string headRepository, string remoteBranch) =>
+    [
+        .. (await tools.GetPagesAsync($"repos/{baseRepository}/pulls?state=open&per_page=100"))
+            .Where(pr => (baseBranch is null || Text(pr["base"]?["ref"]) == baseBranch)
+                && Text(pr["head"]?["ref"]) == remoteBranch
+                && headRepository.Equals(Text((pr["head"]?["repo"] as JsonObject)?["full_name"]), StringComparison.OrdinalIgnoreCase)),
+    ];
 
     /// <summary>The template to use, or every candidate when several exist without a default.</summary>
     private async Task<(string? Path, string[] Candidates)> FindTemplateAsync(string baseSha)

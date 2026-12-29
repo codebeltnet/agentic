@@ -4,7 +4,8 @@ using System.Text.Json.Nodes;
 
 /// <summary>
 /// Stateful fake GitHub for the <c>git-remote-deliver</c> tests, active when <c>DELIVER_TEST_STATE</c> is set. It answers from
-/// <c>github.json</c> in that directory and logs every write to <c>writes.log</c>. An entry in <c>errors</c> makes an endpoint fail.
+/// <c>github.json</c> in that directory and logs every write to <c>writes.log</c>. An entry in <c>errors</c> makes an endpoint fail,
+/// one in <c>races</c> changes the state after an endpoint was read that many times, and one in <c>after_write</c> after any write.
 /// </summary>
 internal static class DeliverFakeHandler
 {
@@ -17,11 +18,25 @@ internal static class DeliverFakeHandler
         {
             var path = Path.Combine(directory, "github.json");
             var state = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+            if (state["hangs"] is not null)
+            {
+                File.WriteAllText(Path.Combine(directory, "hanging-pid"), Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+                Thread.Sleep(60000);
+            }
+
             var output = Respond(state, args, entry =>
             {
                 File.AppendAllText(Path.Combine(directory, "writes.log"), entry + "\n");
+                Apply(state, state["after_write"]);
                 File.WriteAllText(path, state.ToJsonString());
             });
+            if (state["races"]?[args[1] == "graphql" ? args[1] : args[^1].Split('?')[0]] is JsonObject race)
+            {
+                race["reads"] = (int)race["reads"]! - 1;
+                if ((int)race["reads"]! == 0) Apply(state, race["then"]);
+                File.WriteAllText(path, state.ToJsonString());
+            }
+
             Console.Out.WriteLine(output);
             return 0;
         }
@@ -30,6 +45,11 @@ internal static class DeliverFakeHandler
             Console.Error.WriteLine(exception.Message);
             return 1;
         }
+    }
+
+    private static void Apply(JsonObject state, JsonNode? changes)
+    {
+        foreach (var (name, value) in changes?.AsObject() ?? []) state[name] = value?.DeepClone();
     }
 
     private static string Respond(JsonObject state, string[] args, Action<string> save)
@@ -45,13 +65,16 @@ internal static class DeliverFakeHandler
         return parts switch
         {
             [] => """{"full_name":"acme/widget","permissions":{"push":true}}""",
+            ["pulls"] => Pages(state["open_pull_requests"]),
             ["pulls", _] => state["pull_request"]!.ToJsonString(),
             ["pulls", _, "reviews"] => Pages(state["reviews"]),
             ["issues", _, "comments"] => Pages(state["comments"]),
             ["commits", var sha, "check-runs"] => Listing(state, "check_runs", state["check_runs"]?[sha]),
             ["commits", var sha, "status"] => Listing(state, "statuses", state["statuses"]?[sha]),
             ["rules", "branches", "main"] => Pages(state["rules"]),
+            ["rules", "branches", _] => Pages(state["head_rules"]),
             ["branches", "main"] => state["branch"]!.ToJsonString(),
+            ["git", "ref", "tags", var tag] => state["tags"]?[tag]?.ToJsonString() ?? throw new InvalidOperationException("gh: Not Found (HTTP 404)"),
             ["actions", "runs"] => Listing(state, "workflow_runs", Where(state["runs"], run => endpoint.Contains($"head_sha={run["head_sha"]}", StringComparison.Ordinal))),
             ["actions", "runs", var id] => Find(state["runs"], id).ToJsonString(),
             ["actions", "jobs", var id] => Find(state["jobs"], id).ToJsonString(),
@@ -75,13 +98,13 @@ internal static class DeliverFakeHandler
                 return "{}";
             case ["pulls", _, "comments", var root, "replies"]:
                 var body = (string)JsonNode.Parse(Console.In.ReadToEnd())!["body"]!;
-                var comments = state["threads"]!.AsArray().Select(thread => thread!["comments"]!).Single(list => list["nodes"]![0]!["databaseId"]!.ToString() == root);
-                var reply = new JsonObject { ["databaseId"] = 9000 + comments["nodes"]!.AsArray().Count, ["body"] = body, ["author"] = new JsonObject { ["login"] = "maintainer", ["__typename"] = "User" } };
+                var comments = state["threads"]!.AsArray().Select(thread => thread!["comments"]!).Single(list => (string)list["nodes"]![0]!["fullDatabaseId"]! == root);
+                var reply = new JsonObject { ["fullDatabaseId"] = $"{9_000_000_000 + comments["nodes"]!.AsArray().Count}", ["body"] = body, ["author"] = new JsonObject { ["login"] = "maintainer", ["__typename"] = "User" } };
                 comments["nodes"]!.AsArray().Add(reply);
                 if (state["bot_answers"] is { } answer) comments["nodes"]!.AsArray().Add(answer.DeepClone());
                 comments["totalCount"] = comments["nodes"]!.AsArray().Count;
                 save($"reply {root}");
-                return new JsonObject { ["id"] = reply["databaseId"]!.DeepClone() }.ToJsonString();
+                return new JsonObject { ["id"] = long.Parse((string)reply["fullDatabaseId"]!, CultureInfo.InvariantCulture) }.ToJsonString();
             default:
                 throw new InvalidOperationException($"Unexpected write: {path}");
         }
