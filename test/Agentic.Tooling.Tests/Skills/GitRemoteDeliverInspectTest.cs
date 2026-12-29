@@ -53,6 +53,9 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
             new JsonObject { ["context"] = "waiting", ["state"] = "pending" });
 
         Assert.Equal(["both=failed", "status only=unverified", "waiting=pending"], Requirements(await f.InspectAsync()));
+
+        f.GitHub["statuses"] = new JsonObject { [TestMerge] = new JsonArray(new JsonObject { ["context"] = "both", ["state"] = "failure" }) };
+        Assert.Equal("test_merge", (string)(await f.InspectAsync())["required_checks"]![0]!["revision"]!);
     }
 
     [Fact]
@@ -70,7 +73,7 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
         var json = await f.InspectAsync();
 
         Assert.Empty(Gaps(json));
-        Assert.Equal(["CI"], json["workflow_runs"]!["names"]!.AsArray().Select(name => (string)name!));
+        Assert.Equal(["CI pull_request"], json["workflow_runs"]!["started"]!.AsArray().Select(run => $"{run!["name"]} {run["event"]}"));
         Assert.Equal([null, "It was started by a push to 'v1.0.0'."], json["workflow_runs"]!["not_succeeded"]!.AsArray().Select(run => (string?)run!["not_this_pull_request"]));
     }
 
@@ -78,14 +81,18 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
     public async Task ReviewVersion_ShouldChangeWhenARemarkIsEditedAndNothingElse()
     {
         using var f = new GitRemoteDeliverFixture();
-        f.GitHub["comments"] = new JsonArray(new JsonObject { ["id"] = 1, ["body"] = "Confidence Score: 4/5" });
+        f.GitHub["comments"] = new JsonArray(new JsonObject { ["id"] = 1, ["body"] = "Confidence Score: 4/5", ["updated_at"] = "2026-01-01T10:00:00Z" });
         var first = (string)(await f.InspectAsync())["review_version"]!;
         var same = (string)(await f.InspectAsync("--reviews"))["review_version"]!;
+        // The same score again, for a newer commit.
+        f.GitHub["comments"]![0]!["updated_at"] = "2026-01-01T11:00:00Z";
+        var refreshed = (string)(await f.InspectAsync())["review_version"]!;
         f.GitHub["comments"]![0]!["body"] = "Confidence Score: 5/5";
         var edited = await f.InspectAsync();
 
         Assert.Equal(first, same);
-        Assert.NotEqual(first, (string)edited["review_version"]!);
+        Assert.NotEqual(first, refreshed);
+        Assert.NotEqual(refreshed, (string)edited["review_version"]!);
         Assert.Null(edited["comments"]);
     }
 
@@ -186,6 +193,34 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
     }
 
     [Fact]
+    public async Task NumberedPullRequest_ShouldKeepLocalFactsWhenTheRemoteDoesNotAnswer()
+    {
+        using var f = await GitRemotePrFixture.CreateOpenAsync();
+        string[] numbered = ["--repository", "acme/widget", "--pull-request", "7"];
+        var trace = Path.Combine(f.Root, "trace.txt");
+        f.Write("pending.txt", "not committed");
+        var branch = await f.GitAsync("branch", "--show-current");
+
+        // GitHub's pull request can lag behind a push that Git already shows.
+        f.Mark("bad-sha");
+        var lagging = (await f.InspectAsync(numbered)).Json;
+        Assert.Contains(Gaps(lagging), gap => gap.StartsWith("pull request head", StringComparison.Ordinal));
+
+        // Tracking that points elsewhere leaves open which branch this is, but not what it holds.
+        await f.GitAsync("config", $"branch.{branch}.merge", "refs/heads/renamed");
+        var stale = (await f.InspectAsync(numbered)).Json["workspace"]!;
+        Assert.Null(stale["is_pull_request_head"]);
+        Assert.Equal(1, (int)stale["uncommitted_paths"]!);
+        Assert.Contains("does not match upstream", (string)stale["publication_issue"]!, StringComparison.Ordinal);
+
+        // A checkout of another branch is told apart without asking its remote.
+        await f.GitAsync("switch", "-q", "-c", "something-else");
+        var other = await f.InspectWithEnvironmentAsync(new Dictionary<string, string> { ["GIT_TRACE"] = trace }, numbered);
+        Assert.False((bool)other.Json["workspace"]!["is_pull_request_head"]!);
+        Assert.DoesNotContain("ls-remote --heads", File.ReadAllText(trace), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task NumberedPullRequest_ShouldShowWhatThisCheckoutHoldsForIt()
     {
         using var f = await GitRemotePrFixture.CreateOpenAsync();
@@ -205,7 +240,7 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
 
         await f.GitAsync("switch", "-q", "--detach");
         var detached = (await f.InspectAsync("--repository", "acme/widget", "--pull-request", "7")).Json["workspace"]!;
-        Assert.False((bool)detached["is_pull_request_head"]!);
+        Assert.Null(detached["is_pull_request_head"]);
         Assert.Contains("Detached HEAD", (string)detached["publication_issue"]!, StringComparison.Ordinal);
     }
 

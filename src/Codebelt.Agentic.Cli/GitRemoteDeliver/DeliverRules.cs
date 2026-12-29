@@ -84,7 +84,7 @@ internal static partial class DeliverRules
             ["context"] = context,
             ["app_id"] = appId,
             ["state"] = state,
-            ["revision"] = matches.Length == 0 ? null : Text(matches[0]["revision"]),
+            ["revision"] = Text(matches.FirstOrDefault(check => Text(check["state"]) == (state == Unverified ? Passed : state))?["revision"]),
         };
     }
 

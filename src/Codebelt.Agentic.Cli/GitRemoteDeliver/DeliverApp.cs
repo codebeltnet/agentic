@@ -19,7 +19,7 @@ internal static class DeliverApp
         git-remote-deliver resolve --repository <owner/repo> --pull-request <number> --expected-head <sha> --thread <id> --last-comment <id> --thread-version <version>
         Common: [--timeout-seconds <n>] [--progress-file <path>] [--heartbeat-seconds <n>] [--quiet] [--no-heartbeat]
         inspect only reads and fetches nothing. Without --pull-request it starts from the current branch and finds its open pull request,
-        if any. "workspace" is the current checkout; is_pull_request_head tells whether it belongs to the inspected pull request.
+        if any. "workspace" is the current checkout; is_pull_request_head tells whether it belongs to the inspected pull request, or is null when that is unknown.
         --reviews adds the text of reviews, comments and review threads. evidence_gaps lists what could not be read.
         retry reruns one failed GitHub Actions job and its dependents, or with --run every failed job of that run. It refuses a run that
         does not provably validate the pull request, such as one of a tag or another pull request. It also refuses when a job

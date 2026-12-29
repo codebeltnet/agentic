@@ -15,16 +15,12 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
     public async Task<string> InspectAsync(string? repository, int? number, string? baseName, bool withReviews)
     {
         var collector = new Collector(new Tools(directory, token), step);
-        JsonObject workspace;
+        JsonObject? workspace = null;
         if (number is null)
         {
             workspace = await collector.DiscoverAsync(repository, baseName);
             repository = Text(workspace["repository"]);
             number = Int(workspace["pull_request_number"]);
-        }
-        else
-        {
-            workspace = await ReadNumberedWorkspaceAsync(collector);
         }
 
         repository ??= await ResolveRepositoryAsync();
@@ -33,22 +29,24 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
             ["schema"] = "codebeltnet/git-remote-deliver/inspection/1",
             ["observed_at"] = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
             ["repository"] = repository,
-            ["workspace"] = workspace,
         };
         var hosted = new HostedState(client, repository);
         if (number is null) result["pull_request"] = null;
         else await AddHostedStateAsync(result, hosted, repository, number.Value, withReviews);
+        // The selected pull request comes first: a checkout that has nothing to do with it must not delay or prevent its inspection.
+        workspace ??= await ReadNumberedWorkspaceAsync(collector, result["pull_request"]!);
+        result["workspace"] = workspace;
         await AddPublicationTargetAsync(result, workspace, hosted);
         result["evidence_gaps"] = new JsonArray([.. hosted.GetGaps().Select(gap => (JsonNode)gap)]);
         return result.ToJsonString(Compact);
     }
 
     /// <summary>A numbered pull request can be inspected from anywhere, so a directory that cannot publish is an answer and not a failure.</summary>
-    private static async Task<JsonObject> ReadNumberedWorkspaceAsync(Collector collector)
+    private static async Task<JsonObject> ReadNumberedWorkspaceAsync(Collector collector, JsonNode pullRequest)
     {
         try
         {
-            return await collector.ReadWorkspaceAsync();
+            return await collector.ReadWorkspaceAsync((repository, branch) => IsHeadOf(pullRequest, repository, branch));
         }
         catch (InvalidOperationException exception)
         {
@@ -56,17 +54,31 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
         }
     }
 
+    private static bool IsHeadOf(JsonNode pullRequest, string repository, string branch) =>
+        branch == Text(pullRequest["head_ref"]) && repository.Equals(Text(pullRequest["head_repository"]), StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Whether a push from this checkout would reach the inspected pull request, and whether its branch takes direct pushes.</summary>
     private async Task AddPublicationTargetAsync(JsonObject result, JsonObject workspace, HostedState hosted)
     {
         var headRepository = Text(workspace["head_repository"]);
         var remoteBranch = Text(workspace["remote_branch"]);
         var pullRequest = result["pull_request"] as JsonObject;
-        var isHead = headRepository is not null && remoteBranch is not null
-            && pullRequest is not null && remoteBranch == Text(pullRequest["head_ref"]) && headRepository.Equals(Text(pullRequest["head_repository"]), StringComparison.OrdinalIgnoreCase);
+        // Without a publication target it is unknown which branch this checkout belongs to, and publication_issue says why.
+        if (headRepository is null || remoteBranch is null)
+        {
+            workspace["is_pull_request_head"] = null;
+            return;
+        }
+
+        var isHead = pullRequest is not null && IsHeadOf(pullRequest, headRepository, remoteBranch);
         workspace["is_pull_request_head"] = isHead;
         // Another checkout than the one of the pull request publishes nothing for it.
-        if (headRepository is null || remoteBranch is null || (pullRequest is not null && !isHead)) return;
+        if (pullRequest is not null && !isHead) return;
+        if (isHead && Text(workspace["published_sha"]) is { } published && published != Text(pullRequest!["head_sha"]))
+        {
+            hosted.AddGap($"pull request head: GitHub shows {Text(pullRequest["head_sha"])}, but the branch is at {published}. The checks and reviews belong to the former. Inspect again.");
+        }
+
         var target = headRepository.Equals(Text(result["repository"]), StringComparison.OrdinalIgnoreCase) ? hosted : new HostedState(client, headRepository);
         workspace["is_protected_branch"] = await target.IsProtectedAsync(remoteBranch);
         if (target != hosted) foreach (var gap in target.GetGaps()) hosted.AddGap(gap);
@@ -104,7 +116,7 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
         if (failed.Length == 0) return Unchanged("not-failed", "No such failed job is left in the latest attempt of the workflow run.", run);
 
         step("counting earlier failures of this commit");
-        var runs = await ReadRunsOfWorkflowAsync(hosted, target.ExpectedHead, run);
+        var runs = await ReadRunsOfWorkflowAsync(hosted, target, pullRequest, run);
         if (runs.FirstOrDefault(other => Text(other["status"]) != "completed") is { } active) return Unchanged("run-active", "Another run of this workflow is still active for the same commit, so it may already recover the failure.", active);
         var history = await ReadHistoryAsync(hosted, repository, runs);
         // GitHub also reruns the jobs that depend on the selected one, so their limit counts too.
@@ -129,14 +141,15 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
         step(jobId is null ? $"rerunning the failed jobs of run {runId}" : $"rerunning job {Long(failed[0]["id"])}");
         try
         {
-            await client.SendJsonAsync("POST", jobId is null ? $"{endpoint}/rerun-failed-jobs" : $"repos/{repository}/actions/jobs/{Long(failed[0]["id"])}/rerun", null);
+            await SendAsync("the retry", () => client.SendJsonAsync("POST", jobId is null ? $"{endpoint}/rerun-failed-jobs" : $"repos/{repository}/actions/jobs/{Long(failed[0]["id"])}/rerun", null));
         }
         catch (InvalidOperationException) when (!token.IsCancellationRequested)
         {
-            // Another agent may have been faster. Only a refusal that left the run as it was is a failure.
-            var current = await GetAsync(endpoint, $"workflow run {runId}");
-            if (!HasRestarted(current, attempt)) throw;
-            return Unchanged("run-active", "Somebody else restarted the workflow run first.", current);
+            // Another agent may have been faster, or GitHub accepted the retry and its answer got lost. When the run does not show
+            // that, the original error stays, because it says whether the retry may still have been applied.
+            var current = await client.TryGetJsonAsync(endpoint);
+            if (current.Value is not JsonObject found || !HasRestarted(found, attempt)) throw;
+            return Unchanged("run-active", "The workflow run was restarted, by somebody else or by this request.", found);
         }
 
         var restarted = await ConfirmAsync("the retry", () => WaitForRestartAsync(endpoint, attempt));
@@ -275,7 +288,7 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
     private static string GetReviewVersion(JsonObject[] threads, JsonObject[] reviews, JsonObject[] comments) => DeliverRules.Hash(
     [
         .. threads.Select(thread => $"{Text(thread["id"])} {Flag(thread["isResolved"])} {DeliverRules.GetVersion(DeliverRules.Comments(thread))}"),
-        .. reviews.Concat(comments).Select(remark => $"{Long(remark["id"])} {Text(remark["state"])} {Text(remark["body"])}"),
+        .. reviews.Concat(comments).Select(remark => $"{Long(remark["id"])} {Text(remark["state"])} {Text(remark["updated_at"])} {Text(remark["body"])}"),
     ]);
 
     private static JsonObject Summarize(JsonObject[] checks)
@@ -320,8 +333,8 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
     private static JsonObject SummarizeRuns(JsonObject[] runs, Func<JsonObject, string?> getForeignOrigin) => new()
     {
         ["total"] = runs.Length,
-        // What did start shows what is still missing.
-        ["names"] = new JsonArray([.. runs.Where(run => getForeignOrigin(run) is null).Select(run => Text(run["name"])).Distinct().Order(StringComparer.Ordinal).Select(name => (JsonNode?)name)]),
+        // What did start shows what is still missing. A push run of a workflow does not stand for its pull request run.
+        ["started"] = new JsonArray([.. runs.Where(run => getForeignOrigin(run) is null).Select(run => (Name: Text(run["name"]), Event: Text(run["event"]))).Distinct().OrderBy(run => run.Name, StringComparer.Ordinal).ThenBy(run => run.Event, StringComparer.Ordinal).Select(run => (JsonNode)new JsonObject { ["name"] = run.Name, ["event"] = run.Event })]),
         ["not_succeeded"] = new JsonArray([.. runs.Where(run => Text(run["conclusion"]) is not ("success" or "skipped" or "neutral")).Select(run => (JsonNode)new JsonObject
         {
             ["id"] = Long(run["id"]),
@@ -453,11 +466,15 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
             : throw new InvalidOperationException($"Job {id} is from an earlier attempt, and {matches.Length} jobs named '{name}' failed in the latest one: {string.Join(", ", matches.Select(job => Long(job["id"])))}. Nothing was retried. Pass one of these ids, or --run {runId} for all failed jobs.");
     }
 
-    /// <summary>The runs of this workflow for the commit, because a new run of it does not make an old failure new.</summary>
-    private static async Task<JsonObject[]> ReadRunsOfWorkflowAsync(HostedState hosted, string headSha, JsonObject run) =>
+    /// <summary>
+    /// The runs of this workflow for the commit, because a new run of it does not make an old failure new. A pull request to
+    /// another base validates another merge, so its runs neither count nor block.
+    /// </summary>
+    private static async Task<JsonObject[]> ReadRunsOfWorkflowAsync(HostedState hosted, DeliverTarget target, JsonObject pullRequest, JsonObject run) =>
     [
-        .. (await RequireAsync(hosted, hosted.ReadRunsAsync(headSha)))
-            .Where(other => Long(other["workflow_id"]) == Long(run["workflow_id"]) && Text(other["event"]) == Text(run["event"]))
+        .. (await RequireAsync(hosted, hosted.ReadRunsAsync(target.ExpectedHead)))
+            .Where(other => Long(other["workflow_id"]) == Long(run["workflow_id"]) && Text(other["event"]) == Text(run["event"])
+                && DeliverRules.GetForeignOrigin(other, target.Repository, target.Number, Text(pullRequest["head"]?["ref"]), Text((pullRequest["head"]?["repo"] as JsonObject)?["full_name"])) is null)
             .Append(run)
             .DistinctBy(other => Long(other["id"])),
     ];

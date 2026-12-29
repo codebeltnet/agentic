@@ -329,6 +329,44 @@ public sealed class GitRemoteDeliverWriteTest(ITestOutputHelper output) : Test(o
         Assert.Contains("unknown whether GitHub applied", (await f.ReplyAsync("T2", 2)).Stdout, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Retry_ShouldSayWhenALostAnswerLeavesItsEffectOpen(bool isRunUnreadable)
+    {
+        using var f = new GitRemoteDeliverFixture();
+        f.AddRun(50, attempt: 1);
+        f.AddJob(51, 50, 1, "build", "failure", "2026-01-01T10:00:00Z");
+        const string outage = "gh: Bad Gateway (HTTP 502)";
+        var errors = new JsonObject { ["repos/acme/widget/actions/jobs/51/rerun"] = outage };
+        f.GitHub["errors"] = errors;
+        if (isRunUnreadable)
+        {
+            var later = errors.DeepClone();
+            later["repos/acme/widget/actions/runs/50"] = outage;
+            f.Race("repos/acme/widget/actions/runs/50", 2, new JsonObject { ["errors"] = later });
+        }
+
+        f.AssertRefused(await f.RetryAsync("--job", "51"), "unknown whether GitHub applied the retry");
+    }
+
+    [Fact]
+    public async Task Retry_ShouldNotWaitForOrCountTheRunsOfAnotherPullRequest()
+    {
+        using var f = new GitRemoteDeliverFixture();
+        f.AddRun(50, attempt: 1);
+        f.AddJob(51, 50, 1, "build", "failure", "2026-01-01T10:00:00Z");
+        f.AddRun(60, attempt: 1, status: "waiting");
+        f.AddRun(70, attempt: 3);
+        foreach (var attempt in new[] { 1, 2, 3 }) f.AddJob(70 + attempt, 70, attempt, "build", "failure", $"2026-01-01T0{attempt}:00:00Z");
+        foreach (var index in new[] { 1, 2 }) f.GitHub["runs"]![index]!["pull_requests"] = PullRequests(8);
+
+        var result = await f.RetryAsync("--job", "51");
+
+        Assert.Equal("retried", result.Json.Text("result"));
+        Assert.Equal(1, (int)result.Json["jobs"]![0]!["failed_executions"]!);
+    }
+
     [Fact]
     public async Task ReplyAndResolve_ShouldRefuseAnEditedFinding()
     {

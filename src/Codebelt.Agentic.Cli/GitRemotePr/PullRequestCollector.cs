@@ -199,7 +199,7 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
     public async Task<JsonObject> DiscoverAsync(string? repository, string? baseName)
     {
         var workspace = await ReadWorkspaceAsync();
-        var headRepository = Text(workspace[PullRequestFields.HeadRepository])!;
+        var headRepository = Text(workspace[PullRequestFields.HeadRepository]) ?? throw new InvalidOperationException(Text(workspace["publication_issue"]));
         var remoteBranch = Text(workspace[PullRequestFields.RemoteBranch])!;
         var viewer = Text((await tools.GetAsync("user"))["login"]) ?? string.Empty;
         var (baseRepository, baseBranch, canPush) = await ResolveBaseAsync(headRepository, repository, baseName, viewer);
@@ -222,11 +222,35 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
     /// <summary>
     /// The state of the current checkout and of its branch on the remote. It fetches nothing, so it changes neither refs nor
     /// <c>FETCH_HEAD</c>. A remote commit that this clone does not have already proves that local <c>HEAD</c> does not contain it.
+    /// What the remote or its configuration does not answer is the <c>publication_issue</c>, and the local facts stay.
     /// </summary>
-    public async Task<JsonObject> ReadWorkspaceAsync()
+    /// <param name="isWanted">Decides from the head repository and branch whether the remote is worth asking.</param>
+    public async Task<JsonObject> ReadWorkspaceAsync(Func<string, string, bool>? isWanted = null)
     {
         var (_, localSha, branch, dirty) = await ReadLocalStateAsync();
-        var (headRemote, remoteBranch, _, remotes) = await ResolveHeadAsync(branch);
+        var workspace = new JsonObject
+        {
+            ["branch"] = branch,
+            [PullRequestFields.HeadSha] = localSha,
+            ["uncommitted_paths"] = dirty.Length == 0 ? 0 : dirty.Split('\n').Length,
+        };
+        try
+        {
+            var (headRemote, remoteBranch, _, remotes) = await ResolveHeadAsync(branch);
+            workspace[PullRequestFields.HeadRepository] = remotes[headRemote];
+            workspace[PullRequestFields.RemoteBranch] = remoteBranch;
+            if (isWanted?.Invoke(remotes[headRemote], remoteBranch) != false) await AddPublishedStateAsync(workspace, headRemote, remoteBranch, localSha);
+        }
+        catch (InvalidOperationException exception)
+        {
+            workspace["publication_issue"] = exception.Message;
+        }
+
+        return workspace;
+    }
+
+    private async Task AddPublishedStateAsync(JsonObject workspace, string headRemote, string remoteBranch, string localSha)
+    {
         var remoteSha = await tools.GetRemoteShaAsync(headRemote, remoteBranch);
         int? unpushed = null;
         string? issue = null;
@@ -239,17 +263,9 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
             unpushed = await CountCommitsAsync(remoteSha, localSha);
         }
 
-        return new JsonObject
-        {
-            ["branch"] = branch,
-            [PullRequestFields.HeadSha] = localSha,
-            ["uncommitted_paths"] = dirty.Length == 0 ? 0 : dirty.Split('\n').Length,
-            [PullRequestFields.HeadRepository] = remotes[headRemote],
-            [PullRequestFields.RemoteBranch] = remoteBranch,
-            ["published_sha"] = remoteSha,
-            ["unpushed_commits"] = unpushed,
-            ["publication_issue"] = issue,
-        };
+        workspace["published_sha"] = remoteSha;
+        workspace["unpushed_commits"] = unpushed;
+        workspace["publication_issue"] = issue;
     }
 
     private async Task<(string Root, string LocalSha, string Branch)> ReadLocalWorkspaceAsync()
