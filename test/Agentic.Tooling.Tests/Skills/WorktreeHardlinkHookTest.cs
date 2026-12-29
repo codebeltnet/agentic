@@ -124,5 +124,21 @@ public class WorktreeHardlinkHookTest : Test
         Assert.Equal("#!/usr/bin/env python3\nprint('foreign')\n", await ReadAsync(f.HookPath));
     }
 
+    [Fact]
+    public async Task ExistingShebangWithoutLineBreak_ShouldStayRunnableAndUninstallCleanly()
+    {
+        using var f = await WorktreeHardlinkFixture.CreateAsync();
+        f.WriteHook(f.HookPath, "#!/bin/sh");
+
+        await f.ToolAsync(0, "add", "--confirm", "--file=a.snk");
+
+        Assert.StartsWith("#!/bin/sh\n# >>> git-worktree-hardlink >>>", await ReadAsync(f.HookPath), StringComparison.Ordinal);
+        var (worktree, _) = await f.AddWorktreeAsync("new");
+        Assert.True(f.Shares(worktree, "a.snk"), "the hook still runs after its shebang");
+
+        await f.ToolAsync(0, "uninstall", "--confirm");
+        Assert.False(File.Exists(f.HookPath) && (await ReadAsync(f.HookPath)).Contains("git-worktree-hardlink", StringComparison.Ordinal), "the managed block is removed");
+    }
+
     private static Task<string> ReadAsync(string path) => File.ReadAllTextAsync(path, TestContext.Current.CancellationToken);
 }
