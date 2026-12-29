@@ -103,6 +103,7 @@ public class WorktreeHardlinkSelectionTest : Test
 
         Assert.Equal(["a.snk", "b.snk"], Eligible(rootPreview));
         Assert.Equal(["nested/c.snk"], Eligible(directoryPreview));
+        await f.ToolAsync(1, "preview", "--match=.local");
         Assert.Empty(await f.ConfiguredAsync());
         Assert.False(File.Exists(f.HookPath) || File.Exists(Path.Combine(worktree, "a.snk")), "a preview changes nothing");
     }

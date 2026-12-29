@@ -136,8 +136,69 @@ public class WorktreeHardlinkHookTest : Test
         var (worktree, _) = await f.AddWorktreeAsync("new");
         Assert.True(f.Shares(worktree, "a.snk"), "the hook still runs after its shebang");
 
+        await f.ToolAsync(3, "uninstall");
         await f.ToolAsync(0, "uninstall", "--confirm");
-        Assert.False(File.Exists(f.HookPath) && (await ReadAsync(f.HookPath)).Contains("git-worktree-hardlink", StringComparison.Ordinal), "the managed block is removed");
+        Assert.Equal("#!/bin/sh", (await ReadAsync(f.HookPath)).TrimEnd());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BlockInAHookThatTheUserMaintains_ShouldCountAsActiveAndSurviveUninstall(bool absolute)
+    {
+        using var f = await WorktreeHardlinkFixture.CreateAsync();
+        await f.ToolAsync(0, "add", "--file=a.snk");
+        var block = await ReadAsync(f.HookPath);
+        await f.ToolAsync(0, "uninstall");
+        var hook = f.WriteHook(f.InPrimary(".githooks/post-checkout"), block);
+        await f.GitAsync(f.Primary, "add", "--all");
+        await f.GitAsync(f.Primary, "update-index", "--chmod=+x", ".githooks/post-checkout");
+        await f.GitAsync(f.Primary, "commit", "-m", "hook");
+        await f.GitAsync(f.Primary, "config", "core.hooksPath", absolute ? f.InPrimary(".githooks").Replace('\\', '/') : ".githooks");
+
+        await f.ToolAsync(0, "add", "--file=a.snk");
+
+        await f.ToolAsync(0, "status");
+        Assert.True(f.Shares((await f.AddWorktreeAsync("new")).Path, "a.snk"));
+        await f.ToolAsync(0, "uninstall", "--confirm");
+        Assert.Equal(block, await ReadAsync(hook));
+        Assert.False(File.Exists(Path.Combine((await f.AddWorktreeAsync("later")).Path, "a.snk")));
+    }
+
+    [Fact]
+    public async Task WorktreeWithItsOwnHooksDirectory_ShouldBeNamedBecauseItsNewWorktreesMissTheHook()
+    {
+        using var f = await WorktreeHardlinkFixture.CreateAsync();
+        var (worktree, _) = await f.AddWorktreeAsync("own-hooks");
+        await f.AddWorktreeAsync("ordinary");
+        await f.GitAsync(f.Primary, "config", "extensions.worktreeConfig", "true");
+        await f.GitAsync(worktree, "config", "--worktree", "core.hooksPath", Directory.CreateDirectory(Path.Combine(f.Root, "own")).FullName.Replace('\\', '/'));
+
+        var output = await f.ToolAsync(0, "add", "--file=a.snk");
+
+        Assert.Matches("created from .*own-hooks,", output);
+        Assert.DoesNotMatch("created from .*ordinary,", output);
+        await f.GitAsync(worktree, "worktree", "add", "--detach", Path.Combine(f.Root, "missed"));
+        Assert.False(File.Exists(Path.Combine(f.Root, "missed", "a.snk")), "the note is true");
+    }
+
+    [Fact]
+    public async Task Add_ShouldChangeNothingWhileAnotherRunHoldsTheLockAndReleaseItsOwn()
+    {
+        using var f = await WorktreeHardlinkFixture.CreateAsync();
+        var held = f.Write(".git/config.lock", string.Empty);
+
+        await f.ToolAsync(1, "add", "--file=a.snk");
+        Assert.False(File.Exists(f.HookPath));
+        Assert.True(File.Exists(held), "a lock of another process stays");
+
+        File.Delete(held);
+        f.WriteHook(f.HookPath, "#!/bin/sh\necho foreign\n");
+        await f.ToolAsync(3, "add", "--file=a.snk");
+        Assert.False(File.Exists(held));
+        await f.ToolInterruptedAsync("add", "--confirm", "--file=a.snk");
+        Assert.False(File.Exists(held), "an interrupted run releases its lock");
+        await f.ToolAsync(0, "add", "--confirm", "--file=a.snk");
     }
 
     private static Task<string> ReadAsync(string path) => File.ReadAllTextAsync(path, TestContext.Current.CancellationToken);
