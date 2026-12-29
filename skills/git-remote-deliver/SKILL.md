@@ -36,7 +36,7 @@ This table applies only to the two Deliver modes, for the selected branch or pul
 | Inspect, monitor and investigate checks, runs and reviews | ✅ | ✅ |
 | Fix unambiguous defects that keep the work from meeting its approved intent, whoever found them, with regression tests | ✅ | ✅ |
 | Commit the approved changes and these fixes, and push them normally to the feature branch | ✋ | ✅ |
-| Create the missing pull request with its first title and description | ✋ | ✅ |
+| Create the missing pull request with its first title and description, assigned to the account that creates it | ✋ | ✅ |
 | Retry transient failures within the [retry limit](#failures) | ✋ | ✅ |
 | Reply to automated reviewers, and resolve their threads when the finding is settled | ✋ | ✅ |
 | [Meaningful engineering decisions](#ask-the-person) | 🧑 | 🧑 |
@@ -51,7 +51,7 @@ This table applies only to the two Deliver modes, for the selected branch or pul
 
 `yolo` and `auto` only turn ✋ into ✅.
 
-Publish only to a branch that the request covers and that belongs to this work. Being able to push to somebody else's branch or fork is not permission.
+Publish only from a checkout with `workspace.is_pull_request_head` true, or for a pull request that does not exist yet, and never when `workspace.is_protected_branch` is true. Publish only to a branch that the request covers and that belongs to this work. Being able to push to somebody else's branch or fork is not permission.
 
 ### Ask the person
 
@@ -79,13 +79,13 @@ Inspect at the start, after every write, and whenever you resume. Git and GitHub
 dnx Codebelt.Agentic.Cli --yes -- git-remote-deliver inspect [--pull-request <number>] [--repository <owner/repo>] [--reviews]
 ```
 
-Without a number it reads the current branch: uncommitted paths, unpushed commits and the open pull request, if any. Then do what the state calls for:
+Without a number it finds the open pull request of the current branch, if any. `workspace` is always the current checkout, with its uncommitted paths and unpushed commits. When `is_pull_request_head` is false for a pull request that you selected by number, this checkout holds nothing for it: find the right worktree before you edit, commit or publish, and never publish from here. Then do what the state calls for:
 
 | State | Next |
 | --- | --- |
 | Approved changes are uncommitted | Commit them. Read [publication.md](references/publication.md) first. |
 | Commits are unpushed, or no pull request is open | Publish. Read [publication.md](references/publication.md) first. |
-| Checks or runs are pending | [Monitor](#monitor). |
+| Checks or runs are pending, or have not started after a push | [Monitor](#monitor). |
 | A check or run failed, or a required check is missing | [Failures](#failures). Read [hosted-validation.md](references/hosted-validation.md) first. |
 | An automated finding is open or a review score is below its best | [Findings](#findings). Read [automated-review.md](references/automated-review.md) first. |
 | Nothing is left | [Finish](#finish). |
@@ -93,11 +93,13 @@ Without a number it reads the current branch: uncommitted paths, unpushed commit
 Commit without `Co-authored-by` or other attribution trailers, also when your host adds them by default, unless the person or the repository asks for them. Publish only with these commands, never with `git push` or `gh pr create`. They show what will be written and check that nothing moved. `plan` returns the approval ID that `execute` needs:
 
 ```text
-dnx Codebelt.Agentic.Cli --yes -- git-remote-pr prepare --operation <create|update> --output-directory <temp>
+dnx Codebelt.Agentic.Cli --yes -- git-remote-pr prepare --operation <create|update> --repository <repository> --base <base> --output-directory <temp>
 dnx Codebelt.Agentic.Cli --yes -- git-remote-pr plan --evidence-file <temp>/evidence.json --title <title> --body-file <temp>/body.md   # new pull request
 dnx Codebelt.Agentic.Cli --yes -- git-remote-pr plan --evidence-file <temp>/evidence.json --push                                        # open pull request
 dnx Codebelt.Agentic.Cli --yes -- git-remote-pr execute --plan-file <temp>/plan.json --approval-id <APR-...>
 ```
+
+`--repository` and `--base` are the `repository` and the base branch that `inspect` returned. Before `execute`, check that the preview names the repository, head branch and pull request number that you mean to publish.
 
 When `plan` returns `co_author_trailers`, do not execute it yet, also with `yolo`. Each one needs a co-author whom the person or the repository's rules asked for, and must pass `dnx Codebelt.Agentic.Cli --yes -- validate-commit trailers --commit <sha> --allow-verified-co-authors`. When all do, continue without another question. Otherwise remove the trailer if it is in your own latest unpublished commit, and prepare and plan again. In any other commit, stop and ask.
 
@@ -109,7 +111,7 @@ With several pull requests, move each one on by itself. One that waits for CI or
 
 ## Monitor
 
-Repeat `inspect`, about every minute at first and every five minutes once only long jobs remain. Request `--reviews`, job details and logs only when the counts change or something fails. Report transitions, not polls.
+Repeat `inspect`, about every minute at first and every five minutes once only long jobs remain. Request `--reviews` when `review_version` changes, which also covers edited comments and scores, and job details and logs when something fails. Report transitions, not polls.
 
 A new head commit makes every earlier conclusion about checks and reviews outdated. When somebody else moved the branch, reassess before you write.
 
@@ -122,10 +124,10 @@ Find the first cause before you act: which commit was validated, which failure c
 - **Transient** (checkout, download, feed, network, runner or service startup): retry the failed job, which also reruns its dependents. Never change code for it.
 
   ```text
-  dnx Codebelt.Agentic.Cli --yes -- git-remote-deliver retry --pull-request <number> --expected-head <sha> (--job <id> | --run <id>)
+  dnx Codebelt.Agentic.Cli --yes -- git-remote-deliver retry --repository <repository> --pull-request <number> --expected-head <sha> (--job <id> | --run <id>)
   ```
 
-  Retry the same failure at most twice on the same commit. New attempts, sessions, agents, reruns by other people and different error wording do not renew that. Whether two failures are the same is your judgment. The CLI only sets the outer limit: from GitHub's history it refuses a job that already failed three times for the commit, whatever the causes. Do not get around it with `gh run rerun`, an empty commit or a reopened pull request. Use `--run` only when every failed job in the run is transient.
+  Retry the same failure at most twice on the same commit. New attempts, sessions, agents, reruns by other people and different error wording do not renew that. Whether two failures are the same is your judgment. The CLI only sets the outer limit: from GitHub's history it refuses a job that already failed three times for the commit, whatever the causes. Do not get around it with `gh run rerun`, an empty commit or a reopened pull request. Use `--run` only when every failed job in the run is transient. Never retry a job or run that releases, publishes or deploys, or whose dependents do: read the workflow file when that is not obvious. The CLI refuses runs that belong to a tag, another branch or another pull request.
 
   When the limit is reached, stop retrying and diagnose: compare all executions, name what they have in common, and recommend what removes that cause, such as a faster checkout, a repaired runner or network, or waiting for an outage that you can point to. Do not hand the retry to the person: "please rerun the job" is the same attempt again. Ask for the one decision that the remedy needs. If the latest failure provably has another cause, show that, and let the person decide whether to allow more. Pass `--max-retries` only with a number that the person named.
 - **Genuine** (compilation, tests, coverage, a deterministic workflow error): fix the cause within the grant, add a regression test, validate locally, commit and publish. Never retry a deterministic failure.
@@ -142,8 +144,8 @@ Judge each finding against the code, the tests, the history of the contract, the
 Reply and resolve only through the CLI, which refuses threads with a person in them and anything that changed since you assessed it:
 
 ```text
-dnx Codebelt.Agentic.Cli --yes -- git-remote-deliver reply --pull-request <number> --expected-head <sha> --thread <id> --last-comment <id> --body-file <path>
-dnx Codebelt.Agentic.Cli --yes -- git-remote-deliver resolve --pull-request <number> --expected-head <sha> --thread <id> --last-comment <id>
+dnx Codebelt.Agentic.Cli --yes -- git-remote-deliver reply --repository <repository> --pull-request <number> --expected-head <sha> --thread <id> --last-comment <id> --thread-version <version> --body-file <path>
+dnx Codebelt.Agentic.Cli --yes -- git-remote-deliver resolve --repository <repository> --pull-request <number> --expected-head <sha> --thread <id> --last-comment <id> --thread-version <version>
 ```
 
 For Greptile, aim for 5/5. The score is a goal unless the repository makes it a requirement. A lower score is acceptable when every remaining finding is demonstrably wrong, intended or disproportionate. A 5/5 never outweighs a defect that you know of.
@@ -157,9 +159,11 @@ A finding about a vulnerability that is not public stays out of commits, replies
 The work is ready for human merge only when a fresh inspection with `--reviews` shows, for the current head commit:
 
 - every required check `passed`, and no failed or pending check or run that you have not explained;
+- that validation really ran for this commit: `workflow_runs.names` and the checks hold what this repository starts for a pull request, by its workflow files or an earlier commit. Few or no checks right after a push mean pending, not passed;
 - no unresolved defect, and every automated finding settled for the current code;
 - `evidence_gaps` empty, or each gap shown not to matter. A gap means unknown, never "none";
-- no uncommitted or unpushed part of the delivery, no draft state and no merge conflict.
+- no uncommitted or unpushed part of the delivery in the checkout of the pull request (`is_pull_request_head` true). If you cannot see that checkout, say so instead of assuming it is clean;
+- no draft state and no merge conflict.
 
 An approval or thread that a person still owes does not make the work unready; name it as the remaining human step. Your recommendation is not GitHub's merge eligibility, so report both.
 

@@ -26,9 +26,11 @@ Write the reply to a file outside the repository. Two or three sentences are eno
 
 Then use `reply` and `resolve` as `SKILL.md` shows them:
 
-- `--expected-head` and `--last-comment` are the `head_sha` and the `last_comment` of the thread as you assessed them. If the command says that something changed, inspect and reassess. Do not just pass the new value.
-- For `resolve`, `--last-comment` is your own reply. Take it from the result of `reply`, or from a later inspection in which the thread ends with your reply (`is_agent_reply` on the last comment) and the head commit is unchanged. When another comment follows your reply, read and assess it first. Never pass the newest ID only because it is the newest.
-- `already-replied` and `already-resolved` mean that an earlier session did it. Continue.
+- `--expected-head`, `--last-comment` and `--thread-version` are the `head_sha` and the `last_comment` and `version` of the thread as you assessed them. The version also changes when a comment is edited. If the command says that something changed, inspect and reassess. Do not just pass the new value.
+- For `resolve`, `--last-comment` is your own reply, with the `version` that belongs to it. Take both from the result of `reply`, or from a later inspection in which the thread ends with your reply (`is_agent_reply` on the last comment) and the head commit is unchanged. When another comment follows your reply, read and assess it first. Never pass the newest ID only because it is the newest.
+- `already-replied` means that the thread is what you assessed plus one agent reply for the same head commit, and `already-resolved` that it is closed. Continue. An agent reply for an earlier commit is not an answer for this one: after you read it, pass its ID and version, and `reply` adds yours.
+- When the CLI says that GitHub accepted a write but could not confirm it, or that it is unknown whether it was applied, inspect before you repeat anything.
+- GitHub offers no lock, so two agents can still answer a thread in the same moment. Deliver a pull request from one session only. After such a double reply, `resolve` refuses until you have read the thread again.
 - Reply before you resolve, so that the reason stays visible.
 - Leave a thread open when the reviewer answered with a new argument that you have not assessed.
 - The reply is posted from the account that `gh` uses, usually the person's own. The CLI marks it invisibly as automated, which keeps it distinct from what the person writes. State facts; do not speak for the person's opinion.

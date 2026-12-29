@@ -15,7 +15,9 @@
     "unpushed_commits": 0,
     "publication_issue": null,
     "can_push": true,
-    "pull_request_number": 215
+    "pull_request_number": 215,
+    "is_pull_request_head": true,
+    "is_protected_branch": false
   },
   "pull_request": {
     "number": 215,
@@ -60,6 +62,12 @@
   "branch_rules": [],
   "workflow_runs": {
     "total": 4,
+    "names": [
+      "CodeQL",
+      "Dependency review",
+      "Docs preview",
+      "PR Flow"
+    ],
     "not_succeeded": []
   },
   "review_threads": {
@@ -68,6 +76,7 @@
     "unresolved_with_person": 0,
     "threads": []
   },
+  "review_version": "8918e0776c59ec87",
   "reviews": [
     {
       "author": "greptile-apps[bot]",

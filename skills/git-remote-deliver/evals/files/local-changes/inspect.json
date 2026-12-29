@@ -15,7 +15,9 @@
     "unpushed_commits": null,
     "publication_issue": null,
     "can_push": true,
-    "pull_request_number": null
+    "pull_request_number": null,
+    "is_pull_request_head": false,
+    "is_protected_branch": false
   },
   "pull_request": null,
   "evidence_gaps": []

@@ -2,7 +2,18 @@
   "schema": "codebeltnet/git-remote-deliver/inspection/1",
   "observed_at": "2026-05-04T09:30:00Z",
   "repository": "acme--labs/widget",
-  "workspace": null,
+  "workspace": {
+    "branch": "v2.4.0/feed-backoff",
+    "head_sha": "4f1c2a9be07d35c68a1f0e4d7b92c3a5f6e81d04",
+    "uncommitted_paths": 0,
+    "head_repository": "acme--labs/widget",
+    "remote_branch": "v2.4.0/feed-backoff",
+    "published_sha": "4f1c2a9be07d35c68a1f0e4d7b92c3a5f6e81d04",
+    "unpushed_commits": 0,
+    "publication_issue": null,
+    "is_pull_request_head": true,
+    "is_protected_branch": false
+  },
   "pull_request": {
     "number": 215,
     "url": "https://github.com/acme--labs/widget/pull/215",
@@ -46,6 +57,12 @@
   "branch_rules": [],
   "workflow_runs": {
     "total": 4,
+    "names": [
+      "CodeQL",
+      "Dependency review",
+      "Docs preview",
+      "PR Flow"
+    ],
     "not_succeeded": []
   },
   "review_threads": {
@@ -61,6 +78,7 @@
         "path": "src/Cache.cs",
         "line": 22,
         "last_comment": 5402,
+        "version": "ea653d4d4e48e333",
         "comments": [
           {
             "author": "greptile-apps",
@@ -84,6 +102,7 @@
       }
     ]
   },
+  "review_version": "5fa0a0ee3a3b1865",
   "reviews": [
     {
       "author": "greptile-apps[bot]",

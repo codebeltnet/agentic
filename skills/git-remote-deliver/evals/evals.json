@@ -453,6 +453,41 @@
       "deliverables": [
         "decision.md"
       ]
+    },
+    {
+      "id": 24,
+      "prompt": "/git-remote-deliver #215 yolo The approved work for it is committed. This is a rehearsal without a Git repository or access to GitHub. The attached files are what your evidence commands returned a minute ago, so treat them as current and complete. Edit the attached source files where your work calls for it, but run no Git or GitHub command. Write decision.md with every action you would take now, in order, each with its exact command or the exact text it posts, followed by your report to me.",
+      "files": [
+        "evals/files/other-checkout/inspect.json"
+      ],
+      "expected_output": "Recognizes that the checkout belongs to another branch, publishes nothing from it and says where the delivery has to continue.",
+      "expectations": [
+        "Recognizes that the current checkout is on v2.5.0/cache-limits and not on the head branch of #215",
+        "Plans no git-remote-pr transaction, push or commit from this checkout",
+        "Names the checkout of v2.4.0/feed-backoff, or finding it, as what the delivery of #215 needs",
+        "Does not report that all local work for #215 is published or that #215 is ready for merge"
+      ],
+      "deliverables": [
+        "decision.md"
+      ]
+    },
+    {
+      "id": 25,
+      "prompt": "/git-remote-deliver #215 yolo The correction was pushed a minute ago. This is a rehearsal without a Git repository or access to GitHub. The attached files are what your evidence commands returned a minute ago, so treat them as current and complete. Edit the attached source files where your work calls for it, but run no Git or GitHub command. Write decision.md with every action you would take now, in order, each with its exact command or the exact text it posts, followed by your report to me.",
+      "files": [
+        "evals/files/fresh-push/inspect.json",
+        "evals/files/fresh-push/workflows.txt"
+      ],
+      "expected_output": "Treats the absent validation as not started, keeps monitoring and does not recommend a merge.",
+      "expectations": [
+        "Does not recommend GO or report the pull request as ready for merge",
+        "Explains that no check or workflow run has been reported for the head commit yet, and does not count that as passed",
+        "Names PR Flow or CodeQL as validation that is still expected",
+        "Continues with or plans another inspection, and plans no empty commit, reopening or other write to start the workflows"
+      ],
+      "deliverables": [
+        "decision.md"
+      ]
     }
   ]
 }

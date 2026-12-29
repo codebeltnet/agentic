@@ -15,7 +15,9 @@
     "unpushed_commits": 0,
     "publication_issue": null,
     "can_push": true,
-    "pull_request_number": 215
+    "pull_request_number": 215,
+    "is_pull_request_head": true,
+    "is_protected_branch": false
   },
   "pull_request": {
     "number": 215,
@@ -85,11 +87,18 @@
   "branch_rules": [],
   "workflow_runs": {
     "total": 4,
+    "names": [
+      "CodeQL",
+      "Dependency review",
+      "Docs preview",
+      "PR Flow"
+    ],
     "not_succeeded": [
       {
         "id": 7001,
         "name": "PR Flow",
         "event": "pull_request",
+        "not_this_pull_request": null,
         "attempt": 2,
         "status": "in_progress",
         "conclusion": null,
@@ -110,6 +119,7 @@
         "path": "src/Pager.cs",
         "line": 14,
         "last_comment": 5602,
+        "version": "0aeed8fa5455e613",
         "comments": [
           {
             "author": "greptile-apps",
@@ -133,6 +143,7 @@
       }
     ]
   },
+  "review_version": "25d6a90133ee61ca",
   "reviews": [
     {
       "author": "greptile-apps[bot]",

@@ -1,0 +1,77 @@
+{
+  "schema": "codebeltnet/git-remote-deliver/inspection/1",
+  "observed_at": "2026-05-04T09:30:00Z",
+  "repository": "acme--labs/widget",
+  "workspace": {
+    "branch": "v2.5.0/cache-limits",
+    "head_sha": "9ab3d1f04c7e58266f0b1a2d3c4e5f6071829304",
+    "uncommitted_paths": 0,
+    "head_repository": "acme--labs/widget",
+    "remote_branch": "v2.5.0/cache-limits",
+    "published_sha": "77c1e0a95b3d48f2816e4f7a0b9c8d7e6f5a4b3c",
+    "unpushed_commits": 3,
+    "publication_issue": null,
+    "is_pull_request_head": false
+  },
+  "pull_request": {
+    "number": 215,
+    "url": "https://github.com/acme--labs/widget/pull/215",
+    "state": "open",
+    "merged": false,
+    "draft": false,
+    "author": "maintainer",
+    "title": "Feed client: retry delay (wording agreed with Dana)",
+    "head_ref": "v2.4.0/feed-backoff",
+    "head_sha": "4f1c2a9be07d35c68a1f0e4d7b92c3a5f6e81d04",
+    "head_repository": "acme--labs/widget",
+    "is_fork": false,
+    "maintainer_can_modify": false,
+    "base_ref": "main",
+    "base_sha": "1d5a7c3e9f0b42868cd1e7a3540f9b2d6c8e4a17",
+    "base_tip_sha": "1d5a7c3e9f0b42868cd1e7a3540f9b2d6c8e4a17",
+    "test_merge_sha": "9b7e10c4d2a85f3361be07c9a4d8f215e3c6b790",
+    "mergeable": true,
+    "mergeable_state": "clean",
+    "review_decision": null
+  },
+  "viewer": {
+    "login": "maintainer",
+    "can_push_head": true
+  },
+  "checks": {
+    "total": 296,
+    "passed": 296,
+    "failed": 0,
+    "pending": 0,
+    "not_passed": []
+  },
+  "required_checks": [
+    {
+      "context": "PR quality gate",
+      "app_id": 15368,
+      "state": "passed",
+      "revision": "head"
+    }
+  ],
+  "branch_rules": [],
+  "workflow_runs": {
+    "total": 4,
+    "names": [
+      "CodeQL",
+      "Dependency review",
+      "Docs preview",
+      "PR Flow"
+    ],
+    "not_succeeded": []
+  },
+  "review_threads": {
+    "total": 0,
+    "unresolved_automated": 0,
+    "unresolved_with_person": 0,
+    "threads": []
+  },
+  "review_version": "f2f0625915191bc1",
+  "reviews": [],
+  "comments": [],
+  "evidence_gaps": []
+}
