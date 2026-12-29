@@ -212,20 +212,38 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
         // Another push URL matters once there is something to push. The same repository in another notation is fine.
         await f.GitAsync("config", "remote.origin.pushurl", "https://user:secret@github.com/other/widget.git");
         Assert.Null((await f.InspectAsync(numbered)).Json["workspace"]!["publication_issue"]);
-        await f.PrepareAsync("title-only", published: true);
-        // Without tracking, a published branch is still pushed to set its upstream.
-        var branch = await f.GitAsync("branch", "--show-current");
-        await f.GitAsync("branch", "--unset-upstream");
-        await f.RejectPrepareAsync("untracked", "pushes to another location");
-        await f.GitAsync("branch", $"--set-upstream-to=origin/{branch}");
         await f.AddGuideAsync();
-        await f.RejectPrepareAsync("redirected", "pushes to another location");
         var redirected = (await f.InspectAsync(numbered)).Json["workspace"]!;
         Assert.True((bool)redirected["is_pull_request_head"]!);
         Assert.Contains("pushes to another location", (string)redirected["publication_issue"]!, StringComparison.Ordinal);
         Assert.DoesNotContain("secret", (string)redirected["publication_issue"]!, StringComparison.Ordinal);
         await f.GitAsync("config", "remote.origin.pushurl", "https://user:secret@github.com:443/acme/widget.git");
         Assert.Null((await f.InspectAsync(numbered)).Json["workspace"]!["publication_issue"]);
+    }
+
+    [Fact]
+    public async Task RedirectedPushUrl_ShouldStopEveryPushAndNothingElse()
+    {
+        using var f = await GitRemotePrFixture.CreateOpenAsync();
+        const string elsewhere = "https://github.com/other/widget.git";
+        // Without tracking, a published branch is still pushed to set its upstream.
+        await f.GitAsync("branch", "--unset-upstream");
+        var approved = await f.PrepareAsync("approved");
+        var id = (await f.PlanAsync(approved, push: true)).Json.Text("approval_id")!;
+        await f.GitAsync("config", "remote.origin.pushurl", elsewhere);
+
+        var executed = await f.ExecuteAsync(approved, id);
+        var planned = await f.PlanAsync(await f.PrepareAsync("redirected"), allowFailure: true, push: true);
+
+        foreach (var refused in new[] { executed, planned })
+        {
+            Assert.Equal(1, refused.Code);
+            Assert.Contains("pushes to another location", refused.Stdout, StringComparison.Ordinal);
+        }
+
+        Assert.Empty(f.Writes);
+        var edited = await f.PlanAndExecuteAsync(await f.PrepareAsync("title"), edit: "title", title: "Another title");
+        Assert.Equal(0, edited.Code);
     }
 
     [Fact]

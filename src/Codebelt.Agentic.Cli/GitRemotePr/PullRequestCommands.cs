@@ -275,6 +275,7 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         var (resolvedBodyPath, replacesBody) = await ResolveBodyPathAsync(existing, edits, bodyPath, changesPath, scratchDirectory);
 
         var pushes = PullRequestRules.Flag(evidence[PullRequestFields.PushRequired]) && (existing is null || request.Push);
+        if (pushes) await tools.AssertPushTargetAsync(Text(evidence[PullRequestFields.HeadRemote])!, Text(evidence[PullRequestFields.HeadRepository])!);
         var (title, body, templatePath) = await ReadContentAsync(evidence, edits, request.NewTitle, resolvedBodyPath, request.Template);
         PullRequestRules.AssertDraft(existing, request.Draft);
 
@@ -543,6 +544,8 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         var assignee = Text(fresh[PullRequestFields.Assignee])!;
         if (pushRequired)
         {
+            // The configuration may have changed since the plan, and the check of the result reads the fetch URL.
+            await tools.AssertPushTargetAsync(headRemote, Text(fresh[PullRequestFields.HeadRepository])!);
             step($"pushing to {headRemote}/{remoteBranch}");
             state.WritesStarted = true;
             string[] upstream = PullRequestRules.Flag(fresh[PullRequestFields.SetUpstreamRequired]) ? ["--set-upstream"] : [];

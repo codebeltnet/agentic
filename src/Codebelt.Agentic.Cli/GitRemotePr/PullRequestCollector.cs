@@ -46,6 +46,25 @@ internal sealed class Tools(string directory, CancellationToken token)
         return match.Success ? match.Groups[1].Value : throw new InvalidOperationException($"Cannot parse remote head for {remote}/{branch}.");
     }
 
+    /// <summary>
+    /// Why a push would miss the repository that was compared, or <see langword="null"/>. Everything is read through the fetch URL,
+    /// but Git pushes to the push URLs. The answer leaves the URL out, because it can hold credentials.
+    /// </summary>
+    public async Task<string?> FindPushIssueAsync(string remote, string repository)
+    {
+        var fetch = (await GitAsync("remote", "get-url", remote)).Trim();
+        var push = await GitAsync("remote", "get-url", "--push", "--all", remote);
+        return push.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).All(url => url == fetch || repository.Equals(PullRequestRules.GetPushRepository(url), StringComparison.OrdinalIgnoreCase))
+            ? null
+            : $"Remote '{remote}' reads from {repository} but pushes to another location. Correct its push URL (remote.{remote}.pushurl or url.*.pushInsteadOf) before retrying.";
+    }
+
+    /// <summary>Checked for an authorized push alone, because nothing else goes to the push URL.</summary>
+    public async Task AssertPushTargetAsync(string remote, string repository)
+    {
+        if (await FindPushIssueAsync(remote, repository) is { } issue) throw new InvalidOperationException(issue);
+    }
+
     public async Task<string> GetScratchPathAsync(string path, string repositoryRoot)
     {
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
@@ -135,9 +154,6 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
         var existing = await FindExistingAsync(baseRepository, baseBranch, headRepository, remoteBranch);
         PullRequestRules.AssertOperation(operation, existing, $"{headRepository}:{remoteBranch}", unpushed);
         if (publishedOnly && existing is null) throw new InvalidOperationException("--published applies to an open pull request, and this branch has none.");
-        // Setting the upstream is a push too, even when GitHub already has the commit. The same value decides both, so that no push skips the check.
-        var pushRequired = !publishedOnly && (remoteSha != headSha || setUpstream);
-        if (pushRequired && await FindPushIssueAsync(headRemote, headRepository) is { } pushIssue) throw new InvalidOperationException(pushIssue);
         var (publishedInventory, publishedCommits) = existing is null
             ? ((PullRequestVerification.PublishedInventory?)null, (int?)null)
             : await ReadHostedStateAsync(baseRepository, existing);
@@ -169,7 +185,7 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
             ["unpushed_commit_count"] = unpushed,
             [PullRequestFields.ComparisonBaseSha] = comparisonBase,
             [PullRequestFields.MergeBase] = mergeBase,
-            [PullRequestFields.PushRequired] = pushRequired,
+            [PullRequestFields.PushRequired] = !publishedOnly && (remoteSha != headSha || setUpstream),
             [PullRequestFields.SetUpstreamRequired] = setUpstream,
             ["can_push"] = canPush,
             ["assignee_error"] = assignable.Code == 0 ? null : (assignable.Output + assignable.Error).Trim(),
@@ -268,7 +284,7 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
 
         workspace["published_sha"] = remoteSha;
         workspace["unpushed_commits"] = unpushed;
-        workspace["publication_issue"] = issue ?? (unpushed == 0 ? null : await FindPushIssueAsync(headRemote, Text(workspace[PullRequestFields.HeadRepository])!));
+        workspace["publication_issue"] = issue ?? (unpushed == 0 ? null : await tools.FindPushIssueAsync(headRemote, Text(workspace[PullRequestFields.HeadRepository])!));
     }
 
     private async Task<(string Root, string LocalSha, string Branch)> ReadLocalWorkspaceAsync()
@@ -412,19 +428,6 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
         }
 
         return (remote, remoteBranch, false, remotes);
-    }
-
-    /// <summary>
-    /// Why a push would miss the repository that was compared, or <see langword="null"/>. Everything is read through the fetch URL,
-    /// but Git pushes to the push URLs. The answer leaves the URL out, because it can hold credentials.
-    /// </summary>
-    private async Task<string?> FindPushIssueAsync(string remote, string repository)
-    {
-        var fetch = (await tools.GitAsync("remote", "get-url", remote)).Trim();
-        var push = await tools.GitAsync("remote", "get-url", "--push", "--all", remote);
-        return push.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).All(url => url == fetch || repository.Equals(PullRequestRules.GetPushRepository(url), StringComparison.OrdinalIgnoreCase))
-            ? null
-            : $"Remote '{remote}' reads from {repository} but pushes to another location. Correct its push URL (remote.{remote}.pushurl or url.*.pushInsteadOf) before retrying.";
     }
 
     private async Task<(string Repository, string Branch, bool CanPush)> ResolveBaseAsync(string headRepository, string? repository, string? baseName, string viewer)
