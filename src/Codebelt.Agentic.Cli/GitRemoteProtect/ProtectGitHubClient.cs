@@ -5,7 +5,7 @@ using Agentic.Tooling.Execution;
 namespace Codebelt.Agentic.Cli.GitRemoteProtect;
 
 /// <summary>
-/// Thin non-interactive wrapper around <c>git</c> and <c>gh</c> REST API calls for <c>git-remote-protect</c>.
+/// Thin non-interactive wrapper around <c>git</c> and <c>gh</c> API calls for <c>git-remote-protect</c> and <c>git-remote-deliver</c>.
 /// Reuses <see cref="Git"/> process ownership and <see cref="ScratchLocation"/> isolation rules.
 /// </summary>
 internal sealed class ProtectGitHubClient(string directory, CancellationToken token)

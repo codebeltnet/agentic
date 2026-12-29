@@ -1,0 +1,11 @@
+c02e8d71a6b94f35d0817e2c9ba4365f1e7d80a2
+Author: maintainer
+
+    ✅ cover the retry limit
+
+7be20c4aa3f1d95e6087b2c4d19fa8365e0c7d12
+Author: maintainer
+
+    ✨ stop retrying a feed after five attempts
+
+    Co-authored-by: Jane Doe <jane@example.com>

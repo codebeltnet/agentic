@@ -25,6 +25,12 @@ if (!string.IsNullOrEmpty(protectState))
     return await ProtectFakeHandler.RunAsync(protectState, args);
 }
 
+var deliverState = Environment.GetEnvironmentVariable("DELIVER_TEST_STATE");
+if (!string.IsNullOrEmpty(deliverState))
+{
+    return DeliverFakeHandler.Run(deliverState, args);
+}
+
 var state = Environment.GetEnvironmentVariable("PR_TEST_STATE") ?? throw new InvalidOperationException("PR_TEST_STATE is not set.");
 var repository = Environment.GetEnvironmentVariable("PR_TEST_REPO") ?? throw new InvalidOperationException("PR_TEST_REPO is not set.");
 const string Branch = "v0.10.2/service-update";

@@ -35,6 +35,7 @@
     <ProjectReference Include="../Agentic.Tooling.FakeClaude/Agentic.Tooling.FakeClaude.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../Agentic.Tooling.FakeCodex/Agentic.Tooling.FakeCodex.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../Agentic.Tooling.FakeOpenCode/Agentic.Tooling.FakeOpenCode.csproj" ReferenceOutputAssembly="false" />
+    <Using Include="Codebelt.Agentic.Cli.GitRemoteDeliver" />
     <Using Include="Codebelt.Agentic.Cli.GitRemotePr" />
     <Using Include="Codebelt.Agentic.Cli.GitRemoteProtect" />
     <Using Include="Codebelt.Agentic.Cli.DotnetCsrun" />

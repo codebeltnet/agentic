@@ -1,0 +1,77 @@
+[
+  {
+    "id": 8011,
+    "name": "Linux Debug tests",
+    "head_sha": "4f1c2a9be07d35c68a1f0e4d7b92c3a5f6e81d04",
+    "run_attempt": 1,
+    "conclusion": "cancelled",
+    "started_at": "2026-05-04T09:00:12Z",
+    "completed_at": "2026-05-04T09:15:20Z",
+    "steps": [
+      {
+        "name": "Set up job",
+        "conclusion": "success",
+        "started_at": "2026-05-04T09:00:12Z",
+        "completed_at": "2026-05-04T09:00:20Z"
+      },
+      {
+        "name": "Checkout",
+        "conclusion": "success",
+        "started_at": "2026-05-04T09:00:20Z",
+        "completed_at": "2026-05-04T09:13:31Z"
+      },
+      {
+        "name": "Install .NET SDK",
+        "conclusion": "success",
+        "started_at": "2026-05-04T09:13:31Z",
+        "completed_at": "2026-05-04T09:14:40Z"
+      },
+      {
+        "name": "Run tests",
+        "conclusion": "cancelled",
+        "started_at": "2026-05-04T09:14:40Z",
+        "completed_at": "2026-05-04T09:15:20Z"
+      }
+    ]
+  },
+  {
+    "id": 8211,
+    "name": "Linux Debug tests",
+    "head_sha": "4f1c2a9be07d35c68a1f0e4d7b92c3a5f6e81d04",
+    "run_attempt": 2,
+    "conclusion": "timed_out",
+    "started_at": "2026-05-04T10:00:12Z",
+    "completed_at": "2026-05-04T10:15:14Z",
+    "steps": [
+      {
+        "name": "Checkout",
+        "conclusion": "success",
+        "started_at": "2026-05-04T10:00:20Z",
+        "completed_at": "2026-05-04T10:14:50Z"
+      },
+      {
+        "name": "Install .NET SDK",
+        "conclusion": "cancelled",
+        "started_at": "2026-05-04T10:14:50Z",
+        "completed_at": "2026-05-04T10:15:12Z"
+      }
+    ]
+  },
+  {
+    "id": 8311,
+    "name": "Linux Debug tests",
+    "head_sha": "4f1c2a9be07d35c68a1f0e4d7b92c3a5f6e81d04",
+    "run_attempt": 3,
+    "conclusion": "failure",
+    "started_at": "2026-05-04T11:00:12Z",
+    "completed_at": "2026-05-04T11:12:40Z",
+    "steps": [
+      {
+        "name": "Checkout",
+        "conclusion": "failure",
+        "started_at": "2026-05-04T11:00:20Z",
+        "completed_at": "2026-05-04T11:12:38Z"
+      }
+    ]
+  }
+]

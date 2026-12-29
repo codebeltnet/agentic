@@ -1,0 +1,7 @@
+Run today at 4f1c2a9be on this checkout:
+
+> dotnet run --project samples/Writer -- --items 105 --batch 50
+written: 100
+expected: 105
+
+BatchWriter.Dispose returns without writing the last, partly filled batch. main writes 105.

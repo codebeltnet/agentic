@@ -1,0 +1,12 @@
+jobs:
+  test_linux_debug:
+    name: Linux Debug tests
+    timeout-minutes: 15
+  coverage_gate:
+    name: Coverage gate
+    needs: [test_linux_debug]
+    if: ${{ always() }}
+  pr_quality_gate:
+    name: PR quality gate
+    needs: [test_linux_debug, coverage_gate]
+    if: ${{ always() }}

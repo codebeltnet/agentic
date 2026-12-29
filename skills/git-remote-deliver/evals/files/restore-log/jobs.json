@@ -1,0 +1,42 @@
+[
+  {
+    "id": 8031,
+    "name": "Build",
+    "head_sha": "4f1c2a9be07d35c68a1f0e4d7b92c3a5f6e81d04",
+    "run_attempt": 1,
+    "conclusion": "failure",
+    "started_at": "2026-05-04T09:00:12Z",
+    "completed_at": "2026-05-04T09:02:12Z",
+    "steps": [
+      {
+        "name": "Checkout",
+        "conclusion": "success",
+        "started_at": "2026-05-04T09:00:20Z",
+        "completed_at": "2026-05-04T09:00:27Z"
+      },
+      {
+        "name": "Restore",
+        "conclusion": "failure",
+        "started_at": "2026-05-04T09:00:27Z",
+        "completed_at": "2026-05-04T09:02:10Z"
+      }
+    ]
+  },
+  {
+    "id": 8090,
+    "name": "PR quality gate",
+    "head_sha": "4f1c2a9be07d35c68a1f0e4d7b92c3a5f6e81d04",
+    "run_attempt": 1,
+    "conclusion": "failure",
+    "started_at": "2026-05-04T09:15:36Z",
+    "completed_at": "2026-05-04T09:15:46Z",
+    "steps": [
+      {
+        "name": "Verify needed jobs",
+        "conclusion": "failure",
+        "started_at": "2026-05-04T09:15:40Z",
+        "completed_at": "2026-05-04T09:15:44Z"
+      }
+    ]
+  }
+]

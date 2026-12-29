@@ -1,0 +1,1 @@
+Confirmed locally: a Zstandard feed throws InvalidDataException. No package reference for Zstandard exists in the repository.

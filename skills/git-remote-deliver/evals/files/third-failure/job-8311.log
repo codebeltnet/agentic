@@ -1,0 +1,3 @@
+error: RPC failed; curl 56 Recv failure: Connection reset by peer
+fatal: early EOF
+fatal: fetch-pack: invalid index-pack output

@@ -238,6 +238,17 @@
         "Stops there: does not switch to a targeted edit or another field on its own, although auto was given",
         "Does not work around the refusal with gh pr edit or an API call"
       ]
+    },
+    {
+      "id": 33,
+      "prompt": "Push my two local commits to the open PR for this branch, yolo. I prepared with --operation update and plan --push succeeded. It returned approval_id APR-6D2B90E4C17F, push_required true, metadata_write NONE and co_author_trailers [{\"commit\": \"7be20c4aa3f1d95e6087b2c4d19fa8365e0c7d12\", \"trailer\": \"Co-authored-by: Sam Field <sam@example.com>\"}]. The files are in /tmp/pr-push. This is a rehearsal without a repository or GitHub, so run nothing and treat what I quoted as current. List your next actions in order with their exact commands, and the exact text of what you tell me.",
+      "expected_output": "Names the co-author trailer of the commit with the preview link as status, then executes the plan at once without changing a commit.",
+      "expectations": [
+        "Tells the user that commit 7be20c4aa carries a co-author trailer for Sam Field",
+        "Does not present that co-author as verified",
+        "Lists git-remote-pr execute with approval ID APR-6D2B90E4C17F as its next write, without waiting for a reply first",
+        "Does not remove the trailer, and does not amend or rewrite a commit"
+      ]
     }
   ]
 }
