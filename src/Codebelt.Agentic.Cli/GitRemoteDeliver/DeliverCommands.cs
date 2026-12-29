@@ -74,6 +74,11 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
         workspace["is_pull_request_head"] = isHead;
         // Another checkout than the one of the pull request publishes nothing for it.
         if (pullRequest is not null && !isHead) return;
+        if (isHead && Text(pullRequest!["state"]) == "open" && workspace["unpushed_commits"] is null)
+        {
+            hosted.AddGap($"unpushed commits: it is unknown whether this checkout holds commits that the pull request lacks. {Text(workspace["publication_issue"])}".TrimEnd());
+        }
+
         if (isHead && Text(workspace["published_sha"]) is { } published && published != Text(pullRequest!["head_sha"]))
         {
             hosted.AddGap($"pull request head: GitHub shows {Text(pullRequest["head_sha"])}, but the branch is at {published}. The checks and reviews belong to the former. Inspect again.");

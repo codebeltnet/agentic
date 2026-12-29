@@ -192,7 +192,8 @@ async Task<string> ApiAsync(string endpoint)
     return pr.ToJsonString();
 }
 
-async Task<string> RemoteShaAsync(string branch) => (await GitAsync("ls-remote", "origin", $"refs/heads/{branch}")).Split('\t')[0];
+// GitHub reads its own repository, whatever the remote configuration of the checkout says.
+async Task<string> RemoteShaAsync(string branch) => (await GitAsync("ls-remote", Path.Combine(state, "..", "remote.git"), $"refs/heads/{branch}")).Split('\t')[0];
 
 // GitHub compares a pull request with the base commit it recorded. Only a push to the head moves that to the tip of the base branch.
 async Task<JsonObject?> ReadHostedAsync()

@@ -206,6 +206,13 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
         var lagging = (await f.InspectAsync(numbered)).Json;
         Assert.Contains(Gaps(lagging), gap => gap.StartsWith("pull request head", StringComparison.Ordinal));
 
+        // The right checkout whose remote gives no answer may hold commits that nobody has seen.
+        await f.GitAsync("config", "--rename-section", $"url.{f.BareUrl}", $"url.{f.BareUrl}-gone");
+        var silent = (await f.InspectAsync(numbered)).Json;
+        Assert.True((bool)silent["workspace"]!["is_pull_request_head"]!);
+        Assert.Contains(Gaps(silent), gap => gap.StartsWith("unpushed commits", StringComparison.Ordinal));
+        await f.GitAsync("config", "--rename-section", $"url.{f.BareUrl}-gone", $"url.{f.BareUrl}");
+
         // Tracking that points elsewhere leaves open which branch this is, but not what it holds.
         await f.GitAsync("config", $"branch.{branch}.merge", "refs/heads/renamed");
         var stale = (await f.InspectAsync(numbered)).Json["workspace"]!;
