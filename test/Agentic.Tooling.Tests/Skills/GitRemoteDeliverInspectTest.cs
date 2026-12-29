@@ -213,6 +213,11 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
         await f.GitAsync("config", "remote.origin.pushurl", "https://user:secret@github.com/other/widget.git");
         Assert.Null((await f.InspectAsync(numbered)).Json["workspace"]!["publication_issue"]);
         await f.PrepareAsync("title-only", published: true);
+        // Without tracking, a published branch is still pushed to set its upstream.
+        var branch = await f.GitAsync("branch", "--show-current");
+        await f.GitAsync("branch", "--unset-upstream");
+        await f.RejectPrepareAsync("untracked", "pushes to another location");
+        await f.GitAsync("branch", $"--set-upstream-to=origin/{branch}");
         await f.AddGuideAsync();
         await f.RejectPrepareAsync("redirected", "pushes to another location");
         var redirected = (await f.InspectAsync(numbered)).Json["workspace"]!;

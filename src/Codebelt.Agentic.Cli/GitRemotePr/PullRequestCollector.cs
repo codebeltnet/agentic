@@ -135,8 +135,9 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
         var existing = await FindExistingAsync(baseRepository, baseBranch, headRepository, remoteBranch);
         PullRequestRules.AssertOperation(operation, existing, $"{headRepository}:{remoteBranch}", unpushed);
         if (publishedOnly && existing is null) throw new InvalidOperationException("--published applies to an open pull request, and this branch has none.");
-        // Only a push goes there, so a change of the title or description must not depend on it.
-        if (!publishedOnly && unpushed != 0 && await FindPushIssueAsync(headRemote, headRepository) is { } pushIssue) throw new InvalidOperationException(pushIssue);
+        // Setting the upstream is a push too, even when GitHub already has the commit. The same value decides both, so that no push skips the check.
+        var pushRequired = !publishedOnly && (remoteSha != headSha || setUpstream);
+        if (pushRequired && await FindPushIssueAsync(headRemote, headRepository) is { } pushIssue) throw new InvalidOperationException(pushIssue);
         var (publishedInventory, publishedCommits) = existing is null
             ? ((PullRequestVerification.PublishedInventory?)null, (int?)null)
             : await ReadHostedStateAsync(baseRepository, existing);
@@ -168,7 +169,7 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
             ["unpushed_commit_count"] = unpushed,
             [PullRequestFields.ComparisonBaseSha] = comparisonBase,
             [PullRequestFields.MergeBase] = mergeBase,
-            [PullRequestFields.PushRequired] = !publishedOnly && (remoteSha != headSha || setUpstream),
+            [PullRequestFields.PushRequired] = pushRequired,
             [PullRequestFields.SetUpstreamRequired] = setUpstream,
             ["can_push"] = canPush,
             ["assignee_error"] = assignable.Code == 0 ? null : (assignable.Output + assignable.Error).Trim(),
