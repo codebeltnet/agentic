@@ -404,6 +404,12 @@ internal static partial class PullRequestRules
         return match.Success ? match.Groups["repo"].Value : null;
     }
 
+    /// <summary>
+    /// The repository of a push URL. Unlike the address that identifies a remote, it may carry credentials, a port or the SSH
+    /// host for port 443, which all lead to the same repository.
+    /// </summary>
+    public static string? GetPushRepository(string url) => GetGitHubRepository(url) ?? (PushUrl().Match(url) is { Success: true } match ? match.Groups["repo"].Value : null);
+
     public static void AssertBodyStructure(string body)
     {
         var hasOpening = false;
@@ -590,6 +596,9 @@ internal static partial class PullRequestRules
 
     [GeneratedRegex(@"^(?:https?://|ssh://git@)github\.com[:/](?<repo>[^/]+/[^/]+?)(?:\.git)?/?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HttpsOrSshUrl();
+
+    [GeneratedRegex(@"^(?:https?://(?:[^@/\s]*@)?github\.com(?::\d+)?|ssh://(?:[^@/\s]*@)?(?:ssh\.)?github\.com(?::\d+)?)/(?<repo>[^/\s]+/[^/\s]+?)(?:\.git)?/?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PushUrl();
 
     [GeneratedRegex(@"^git@github\.com:(?<repo>[^/]+/[^/]+?)(?:\.git)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ScpUrl();

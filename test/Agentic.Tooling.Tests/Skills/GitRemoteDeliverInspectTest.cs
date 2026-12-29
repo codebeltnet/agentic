@@ -209,14 +209,18 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
         Assert.True((bool)(await f.InspectAsync(numbered)).Json["workspace"]!["is_protected_branch"]!);
         f.Unmark("restricted-creation");
 
-        // The same repository in another notation is fine, another one is not, and its URL stays out of the message.
-        await f.GitAsync("config", "remote.origin.pushurl", "git@github.com:acme/widget.git");
-        Assert.True((bool)(await f.InspectAsync(numbered)).Json["workspace"]!["is_pull_request_head"]!);
+        // Another push URL matters once there is something to push. The same repository in another notation is fine.
         await f.GitAsync("config", "remote.origin.pushurl", "https://user:secret@github.com/other/widget.git");
+        Assert.Null((await f.InspectAsync(numbered)).Json["workspace"]!["publication_issue"]);
+        await f.PrepareAsync("title-only", published: true);
+        await f.AddGuideAsync();
+        await f.RejectPrepareAsync("redirected", "pushes to another location");
         var redirected = (await f.InspectAsync(numbered)).Json["workspace"]!;
-        Assert.Null(redirected["is_pull_request_head"]);
+        Assert.True((bool)redirected["is_pull_request_head"]!);
         Assert.Contains("pushes to another location", (string)redirected["publication_issue"]!, StringComparison.Ordinal);
         Assert.DoesNotContain("secret", (string)redirected["publication_issue"]!, StringComparison.Ordinal);
+        await f.GitAsync("config", "remote.origin.pushurl", "https://user:secret@github.com:443/acme/widget.git");
+        Assert.Null((await f.InspectAsync(numbered)).Json["workspace"]!["publication_issue"]);
     }
 
     [Fact]
