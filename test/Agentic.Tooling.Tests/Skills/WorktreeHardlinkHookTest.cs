@@ -151,10 +151,13 @@ public class WorktreeHardlinkHookTest : Test
         var block = await ReadAsync(f.HookPath);
         await f.ToolAsync(0, "uninstall");
         var hook = f.WriteHook(f.InPrimary(".githooks/post-checkout"), block);
+        await f.GitAsync(f.Primary, "config", "core.hooksPath", absolute ? f.InPrimary(".githooks").Replace('\\', '/') : ".githooks");
+        // Git runs the hook of the checkout in which the command is started, so the hook works before it is committed.
+        await f.ToolAsync(0, "add", "--file=a.snk");
+        Assert.True(f.Shares((await f.AddWorktreeAsync("uncommitted")).Path, "a.snk"));
         await f.GitAsync(f.Primary, "add", "--all");
         await f.GitAsync(f.Primary, "update-index", "--chmod=+x", ".githooks/post-checkout");
         await f.GitAsync(f.Primary, "commit", "-m", "hook");
-        await f.GitAsync(f.Primary, "config", "core.hooksPath", absolute ? f.InPrimary(".githooks").Replace('\\', '/') : ".githooks");
 
         await f.ToolAsync(0, "add", "--file=a.snk");
 
@@ -170,16 +173,18 @@ public class WorktreeHardlinkHookTest : Test
     {
         using var f = await WorktreeHardlinkFixture.CreateAsync();
         var (worktree, _) = await f.AddWorktreeAsync("own-hooks");
-        await f.AddWorktreeAsync("ordinary");
+        var (ordinary, _) = await f.AddWorktreeAsync("ordinary");
         await f.GitAsync(f.Primary, "config", "extensions.worktreeConfig", "true");
         await f.GitAsync(worktree, "config", "--worktree", "core.hooksPath", Directory.CreateDirectory(Path.Combine(f.Root, "own")).FullName.Replace('\\', '/'));
 
         var output = await f.ToolAsync(0, "add", "--file=a.snk");
 
-        Assert.Matches("created from .*own-hooks,", output);
-        Assert.DoesNotMatch("created from .*ordinary,", output);
+        // The report treats both worktrees alike, apart from the one extra line that names the checkout with its own hooks.
+        Assert.Equal(LinesNaming(ordinary) + 1, LinesNaming(worktree));
         await f.GitAsync(worktree, "worktree", "add", "--detach", Path.Combine(f.Root, "missed"));
         Assert.False(File.Exists(Path.Combine(f.Root, "missed", "a.snk")), "the note is true");
+
+        int LinesNaming(string path) => output.Split('\n').Count(line => line.Contains(path.Replace('\\', '/'), StringComparison.Ordinal));
     }
 
     [Fact]
