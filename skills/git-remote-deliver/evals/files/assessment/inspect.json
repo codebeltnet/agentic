@@ -94,11 +94,23 @@
   "branch_rules": [],
   "workflow_runs": {
     "total": 4,
-    "names": [
-      "CodeQL",
-      "Dependency review",
-      "Docs preview",
-      "PR Flow"
+    "started": [
+      {
+        "name": "CodeQL",
+        "event": "pull_request"
+      },
+      {
+        "name": "Dependency review",
+        "event": "pull_request"
+      },
+      {
+        "name": "Docs preview",
+        "event": "pull_request"
+      },
+      {
+        "name": "PR Flow",
+        "event": "pull_request"
+      }
     ],
     "not_succeeded": [
       {

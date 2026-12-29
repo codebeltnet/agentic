@@ -23,7 +23,7 @@ The `workspace` of `inspect` tells you what is needed. The first row that applie
 
 | `inspect` result | Operation |
 | --- | --- |
-| A pull request, but `is_pull_request_head` is false | Stop. This checkout would publish to another branch. Go to the checkout of the pull request. |
+| A pull request, but `is_pull_request_head` is false or null | Stop. This checkout publishes to another branch, or `publication_issue` says why its target is unknown. Go to the checkout of the pull request, or report the issue. |
 | `publication_issue` is set | Stop and report it. Never force push, rebase or merge to get past it. With several open pull requests, inspect the one to deliver by its number. |
 | `is_base_branch` or `is_protected_branch` is true | Stop. A delivery needs a feature branch, and creating one is the person's decision. |
 | `is_protected_branch` is null | Unknown. Settle the reason in `evidence_gaps` before you push. |

@@ -55,7 +55,7 @@
   "branch_rules": [],
   "workflow_runs": {
     "total": 0,
-    "names": [],
+    "started": [],
     "not_succeeded": []
   },
   "review_threads": {

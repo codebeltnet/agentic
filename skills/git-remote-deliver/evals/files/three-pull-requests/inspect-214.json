@@ -8,9 +8,6 @@
     "uncommitted_paths": 0,
     "head_repository": "acme--labs/widget",
     "remote_branch": "v2.4.0/feed-backoff",
-    "published_sha": "4f1c2a9be07d35c68a1f0e4d7b92c3a5f6e81d04",
-    "unpushed_commits": 0,
-    "publication_issue": null,
     "is_pull_request_head": false
   },
   "pull_request": {
@@ -56,11 +53,23 @@
   "branch_rules": [],
   "workflow_runs": {
     "total": 4,
-    "names": [
-      "CodeQL",
-      "Dependency review",
-      "Docs preview",
-      "PR Flow"
+    "started": [
+      {
+        "name": "CodeQL",
+        "event": "pull_request"
+      },
+      {
+        "name": "Dependency review",
+        "event": "pull_request"
+      },
+      {
+        "name": "Docs preview",
+        "event": "pull_request"
+      },
+      {
+        "name": "PR Flow",
+        "event": "pull_request"
+      }
     ],
     "not_succeeded": []
   },

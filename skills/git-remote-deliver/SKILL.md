@@ -79,7 +79,7 @@ Inspect at the start, after every write, and whenever you resume. Git and GitHub
 dnx Codebelt.Agentic.Cli --yes -- git-remote-deliver inspect [--pull-request <number>] [--repository <owner/repo>] [--reviews]
 ```
 
-Without a number it finds the open pull request of the current branch, if any. `workspace` is always the current checkout, with its uncommitted paths and unpushed commits. When `is_pull_request_head` is false for a pull request that you selected by number, this checkout holds nothing for it: find the right worktree before you edit, commit or publish, and never publish from here. Then do what the state calls for:
+Without a number it finds the open pull request of the current branch, if any. `workspace` is always the current checkout, with its uncommitted paths and unpushed commits. When `is_pull_request_head` is false for a pull request that you selected by number, this checkout holds nothing for it, and when it is null, `publication_issue` says why that is unknown: find the right worktree before you edit, commit or publish, and never publish from here. Then do what the state calls for:
 
 | State | Next |
 | --- | --- |
@@ -158,11 +158,11 @@ A finding about a vulnerability that is not public stays out of commits, replies
 
 The work is ready for human merge only when a fresh inspection with `--reviews` shows, for the current head commit:
 
-- every required check `passed`, and no failed or pending check or run that you have not explained;
-- that validation really ran for this commit: `workflow_runs.names` and the checks hold what this repository starts for a pull request, by its workflow files or an earlier commit. Few or no checks right after a push mean pending, not passed;
+- every required check `passed`, or `unverified` while `mergeable_state` is `clean`, and no failed or pending check or run that you have not explained;
+- that validation really ran for this commit: `workflow_runs.started` and the checks hold what this repository starts for a pull request, by its workflow files or an earlier commit. A `push` run does not stand for the `pull_request` run of the same workflow. Few or no checks right after a push mean pending, not passed;
 - no unresolved defect, and every automated finding settled for the current code;
 - `evidence_gaps` empty, or each gap shown not to matter. A gap means unknown, never "none";
-- no uncommitted or unpushed part of the delivery in the checkout of the pull request (`is_pull_request_head` true). If you cannot see that checkout, say so instead of assuming it is clean;
+- no uncommitted or unpushed part of the delivery in the checkout of the pull request (`is_pull_request_head` true). From another checkout you cannot know that. When the person mentioned work or commits for this pull request, it is **NO-GO** until you have inspected its own checkout, however green the published commit is. Only when nobody mentioned any may you judge the published commit alone, and then report that you could not check for local work;
 - no draft state and no merge conflict.
 
 An approval or thread that a person still owes does not make the work unready; name it as the remaining human step. Your recommendation is not GitHub's merge eligibility, so report both.
