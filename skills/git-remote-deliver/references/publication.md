@@ -2,7 +2,7 @@
 
 Read this before you commit, push or create a pull request in a delivery. Discover the repository's own rules first: agent instructions, contribution guide, branch and commit conventions of recent history, pull request template, required local validation, and who maintains the changelog. They take precedence over the defaults here.
 
-If the `git-visual-commits` skill is available, use it for commits, and `git-remote-pr` for publication. Tell them what is authorized: the delivery grant, whether `yolo` or `auto` applies, and for a commit the exact paths, because `git-visual-commits` otherwise takes the whole worktree. `git-remote-pr` executes at once with `yolo` or `auto` and only discloses co-author trailers. So before you hand over, settle the trailers of the unpublished commits, listed by `git log --format="%h %(trailers:key=Co-authored-by,separator=%x2C )" <published_sha or base>..HEAD`, as `SKILL.md` says, check the [operation](#choose-the-operation), and name the repository, base, head branch and pull request that it must publish to. Their procedures then replace steps 3 to 6 below and the sections from [Create](#create) on. Without them, everything needed is here, and the CLI enforces the same checks.
+If the `git-visual-commits` skill is available, use it for commits, and `git-remote-pr` for publication. Tell them what is authorized: the delivery grant, whether `yolo` or `auto` applies, and for a commit the exact paths, because `git-visual-commits` otherwise takes the whole worktree. `git-remote-pr` executes at once with `yolo` or `auto` and only discloses co-author trailers. So before you hand over, settle the trailers of the unpublished commits, found by `git log -i -E --grep="^[[:space:]]*Co-authored-by[[:space:]]*:" --format="%h %B" <published_sha or base>..HEAD` anywhere in their messages, as `SKILL.md` says, check the [operation](#choose-the-operation), and name the repository, base, head branch and pull request that it must publish to. Their procedures then replace steps 3 to 6 below and the sections from [Create](#create) on. Without them, everything needed is here, and the CLI enforces the same checks.
 
 ## Commit
 
@@ -25,7 +25,8 @@ The `workspace` of `inspect` tells you what is needed. The first row that applie
 | --- | --- |
 | A pull request, but `is_pull_request_head` is false or null | Stop. This checkout publishes to another branch, or `publication_issue` says why its target is unknown. Go to the checkout of the pull request, or report the issue. |
 | `publication_issue` is set | Stop and report it. Never force push, rebase or merge to get past it. With several open pull requests, inspect the one to deliver by its number. |
-| `is_base_branch` or `is_protected_branch` is true | Stop. A delivery needs a feature branch, and creating one is the person's decision. |
+| `is_base_branch` or `is_protected_branch` is true | Stop. A delivery needs a feature branch that anybody with write access may create and push to, and choosing one is the person's decision. |
+| `same_head_pull_requests` names a pull request that was not selected, or is null | Stop. A push changes every pull request with this head branch. Ask whether the others are part of the delivery. |
 | `is_protected_branch` is null | Unknown. Settle the reason in `evidence_gaps` before you push. |
 | `pull_request` is null | Create it. This also pushes the branch. |
 | Open pull request, `unpushed_commits` above 0 | Push only. |
@@ -51,7 +52,7 @@ Use the same commands with `--operation update` and `plan --push`. `--base` is t
 `plan` writes `preview.md` with everything that will be written and its approval ID. Read it and give the person a link to it. Check that its repository, head branch and pull request number are the ones you selected. A mismatch ends this publication. First settle the `co_author_trailers` of the plan as `SKILL.md` says, whoever made the commits.
 
 - With `yolo` or `auto`, that is status: execute this plan at once with its own ID.
-- Otherwise wait for the exact phrase `approve APR-...` from that preview. "Yes" or "looks good" is not enough; show the same preview and phrase again.
+- Otherwise wait for the exact phrase `approve APR-...` from that preview. "Yes" or "looks good" is not enough; show the same preview and phrase again. The rules of the branch may have changed while you waited, and `execute` does not read them: `inspect` again right before it, and [choose the operation](#choose-the-operation) anew.
 
 One ID covers one plan. Every later correction needs new evidence, a new plan and a new preview.
 

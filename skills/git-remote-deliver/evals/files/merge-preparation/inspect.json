@@ -31,6 +31,7 @@
     "head_sha": "4f1c2a9be07d35c68a1f0e4d7b92c3a5f6e81d04",
     "head_repository": "acme--labs/widget",
     "is_fork": false,
+    "same_head_pull_requests": [],
     "maintainer_can_modify": false,
     "base_ref": "main",
     "base_sha": "1d5a7c3e9f0b42868cd1e7a3540f9b2d6c8e4a17",
