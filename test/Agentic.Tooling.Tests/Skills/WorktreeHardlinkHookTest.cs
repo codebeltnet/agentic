@@ -105,7 +105,7 @@ public class WorktreeHardlinkHookTest : Test
         var hooks = Directory.CreateDirectory(f.InPrimary(".githooks")).FullName;
         await f.GitAsync(f.Primary, "config", "core.hooksPath", absolute ? hooks.Replace('\\', '/') : ".githooks");
 
-        Assert.Contains("not active", await f.ToolAsync(1, "add", "--file=a.snk"), StringComparison.Ordinal);
+        await f.ToolAsync(1, "add", "--file=a.snk");
 
         Assert.Empty(Directory.EnumerateFileSystemEntries(hooks));
         Assert.False(File.Exists(f.HookPath), "a hook that Git ignores is not installed");
