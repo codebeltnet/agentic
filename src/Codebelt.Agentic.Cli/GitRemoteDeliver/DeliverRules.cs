@@ -120,6 +120,17 @@ internal static partial class DeliverRules
         }
     }
 
+    /// <summary>
+    /// Why a run without a named pull request may belong to a sibling with the same head branch. GitHub names none for a pull
+    /// request from a fork, and only the base branch would tell them apart.
+    /// </summary>
+    public static string? GetSharedOrigin(JsonObject run, int[]? sameHead)
+    {
+        if (Text(run["event"]) != "pull_request" || PullRequestsOf(run).Length > 0 || PullRequestRef().IsMatch(Text(run["head_branch"]) ?? string.Empty)) return null;
+        if (sameHead is null) return "GitHub did not say whether another pull request has the same head branch.";
+        return sameHead.Length == 0 ? null : $"It may belong to {string.Join(", ", sameHead.Select(number => $"#{number}"))}, with the same head branch.";
+    }
+
     /// <summary>The pull requests that GitHub names for a run. It names none for a pull request from a fork.</summary>
     public static JsonObject[] PullRequestsOf(JsonObject run) => [.. (run["pull_requests"] as JsonArray ?? []).OfType<JsonObject>()];
 

@@ -301,6 +301,23 @@ public sealed class GitRemoteDeliverWriteTest(ITestOutputHelper output) : Test(o
 
         f.AssertRefused(refused, "'gate' already failed 3 times");
         Assert.Contains("may depend on 'build'", refused.Stdout, StringComparison.Ordinal);
+        f.AssertRefused(await f.RetryAsync("--run", "50"), "'gate' already failed 3 times");
+    }
+
+    [Theory]
+    [InlineData("--job", "41")]
+    [InlineData("--run", "50")]
+    public async Task Retry_ShouldCountTheLimitOfADependentThatPassedLast(string option, string id)
+    {
+        using var f = new GitRemoteDeliverFixture();
+        f.AddRun(50, attempt: 4);
+        foreach (var attempt in new[] { 1, 2, 3, 4 })
+        {
+            f.AddJob((attempt * 10) + 1, 50, attempt, "build", attempt == 4 ? "failure" : "success", $"2026-01-01T1{attempt}:00:00Z");
+            f.AddJob((attempt * 10) + 2, 50, attempt, "gate", attempt == 4 ? "success" : "failure", $"2026-01-01T1{attempt}:05:00Z");
+        }
+
+        f.AssertRefused(await f.RetryAsync(option, id), "'gate' already failed 3 times");
     }
 
     [Fact]

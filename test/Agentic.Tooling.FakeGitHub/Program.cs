@@ -113,9 +113,11 @@ async Task<string> ApiAsync(string endpoint)
 
     if (endpoint.StartsWith("repos/acme/widget/rules/branches/", StringComparison.Ordinal))
     {
+        if (Has("restricted-creation")) return """[[{"type":"creation"}]]""";
         return Has("protected-head") ? """[[{"type":"pull_request"}]]""" : """[[{"type":"non_fast_forward"}]]""";
     }
 
+    if (Has("restricted-creation") && endpoint.StartsWith("repos/acme/widget/branches/", StringComparison.Ordinal)) throw new InvalidOperationException("gh: Branch not found (HTTP 404)");
     if (endpoint.StartsWith("repos/acme/widget/branches/", StringComparison.Ordinal)) return """{"protection":{"enabled":false}}""";
 
     if (Regex.IsMatch(endpoint, @"^repos/acme/widget/pulls/\d+/files\?", RegexOptions.None, TimeSpan.FromSeconds(2)))

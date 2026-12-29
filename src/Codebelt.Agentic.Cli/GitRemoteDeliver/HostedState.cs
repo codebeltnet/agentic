@@ -83,12 +83,21 @@ internal sealed class HostedState(ProtectGitHubClient client, string repository)
         var rules = Take(await client.TryGetPagesAsync($"repos/{repository}/rules/branches/{name}?per_page=100"), $"rules of the head branch '{branchName}'");
         var branch = await reading;
         if (rules?.Any(rule => Text(rule["type"]) is "pull_request" or "update" or "merge_queue" or "required_status_checks") == true || Flag(branch.Value?["protection"]?["enabled"])) return true;
-        // A branch that is not published yet has no protection of its own.
+        // A branch that is not published yet has no protection of its own, but a rule can restrict who creates it.
+        if (branch.HttpStatus == 404 && rules?.Any(rule => Text(rule["type"]) == "creation") == true) return true;
         if (!branch.Succeeded && branch.HttpStatus != 404) Take(branch, $"protection of the head branch '{branchName}'");
         return rules is null || (!branch.Succeeded && branch.HttpStatus != 404) ? null : false;
     }
 
     public async Task<JsonObject[]?> ReadListAsync(string path, string what, string filter = "") => Take(await client.TryGetPagesAsync($"repos/{repository}/{path}?{filter}per_page=100"), what);
+
+    /// <summary>The numbers of the other open pull requests with the same head branch, or <see langword="null"/> when they could not be read.</summary>
+    public async Task<int[]?> ReadSameHeadAsync(JsonObject pullRequest)
+    {
+        if (Text(pullRequest["head"]?["repo"]?["owner"]?["login"]) is not { } owner) return [];
+        var open = await ReadListAsync("pulls", "open pull requests with the same head", $"state=open&head={Uri.EscapeDataString($"{owner}:{Text(pullRequest["head"]?["ref"])}")}&");
+        return open is null ? null : [.. open.Select(other => Int(other["number"])).OfType<int>().Where(number => number != Int(pullRequest["number"])).Order()];
+    }
 
     /// <summary>All review threads, or <see langword="null"/> when they could not be read.</summary>
     public async Task<(JsonObject[]? Threads, string? Viewer, string? Decision)> ReadThreadsAsync(int number)

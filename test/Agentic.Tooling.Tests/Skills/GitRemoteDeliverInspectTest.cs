@@ -75,6 +75,13 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
         Assert.Empty(Gaps(json));
         Assert.Equal(["CI pull_request"], json["workflow_runs"]!["started"]!.AsArray().Select(run => $"{run!["name"]} {run["event"]}"));
         Assert.Equal([null, "It was started by a push to 'v1.0.0'."], json["workflow_runs"]!["not_succeeded"]!.AsArray().Select(run => (string?)run!["not_this_pull_request"]));
+
+        // GitHub names no pull request for a run of a fork, so with a sibling nothing shows that this one was validated.
+        f.GitHub["runs"]![0]!["pull_requests"] = new JsonArray();
+        f.GitHub["open_pull_requests"] = new JsonArray(new JsonObject { ["number"] = 7 }, new JsonObject { ["number"] = 9 });
+        var shared = await f.InspectAsync();
+        Assert.Empty(shared["workflow_runs"]!["started"]!.AsArray());
+        Assert.Equal([9], shared["pull_request"]!["same_head_pull_requests"]!.AsArray().Select(number => (int)number!));
     }
 
     [Fact]
@@ -190,6 +197,26 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
 
         Assert.Null(json["pull_request"]);
         Assert.Contains("#7 to main, #8 to release/1.0", (string)json["workspace"]!["publication_issue"]!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Workspace_ShouldRefuseToPublishWhereNobodyExpectsIt()
+    {
+        using var f = await GitRemotePrFixture.CreateOpenAsync();
+        string[] numbered = ["--repository", "acme/widget", "--pull-request", "7"];
+
+        f.Mark("restricted-creation");
+        Assert.True((bool)(await f.InspectAsync(numbered)).Json["workspace"]!["is_protected_branch"]!);
+        f.Unmark("restricted-creation");
+
+        // The same repository in another notation is fine, another one is not, and its URL stays out of the message.
+        await f.GitAsync("config", "remote.origin.pushurl", "git@github.com:acme/widget.git");
+        Assert.True((bool)(await f.InspectAsync(numbered)).Json["workspace"]!["is_pull_request_head"]!);
+        await f.GitAsync("config", "remote.origin.pushurl", "https://user:secret@github.com/other/widget.git");
+        var redirected = (await f.InspectAsync(numbered)).Json["workspace"]!;
+        Assert.Null(redirected["is_pull_request_head"]);
+        Assert.Contains("pushes to another location", (string)redirected["publication_issue"]!, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret", (string)redirected["publication_issue"]!, StringComparison.Ordinal);
     }
 
     [Fact]

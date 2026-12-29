@@ -124,15 +124,15 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
         var runs = await ReadRunsOfWorkflowAsync(hosted, target, pullRequest, run);
         if (runs.FirstOrDefault(other => Text(other["status"]) != "completed") is { } active) return Unchanged("run-active", "Another run of this workflow is still active for the same commit, so it may already recover the failure.", active);
         var history = await ReadHistoryAsync(hosted, repository, runs);
-        // GitHub also reruns the jobs that depend on the selected one, so their limit counts too.
+        // GitHub also reruns the jobs that depend on these, whether they failed last or not, so their limit counts too.
         string[] names = [.. failed.Select(job => Text(job["name"])!).Distinct(StringComparer.Ordinal)];
-        string[] dependents = jobId is null ? [] : [.. latest.Where(DeliverRules.HasFailed).Select(job => Text(job["name"])!).Distinct(StringComparer.Ordinal).Where(name => !names.Contains(name) && DeliverRules.MayDependOn(history, name, names[0]))];
+        string[] dependents = [.. latest.Select(job => Text(job["name"])!).Distinct(StringComparer.Ordinal).Where(other => !names.Contains(other) && names.Any(name => DeliverRules.MayDependOn(history, other, name)))];
         foreach (var name in names.Concat(dependents))
         {
             var executions = DeliverRules.FailedExecutions(history, name);
             if (executions.Length > maximum)
             {
-                var reach = dependents.Contains(name) ? $" It may depend on '{names[0]}', and then GitHub would rerun it too." : string.Empty;
+                var reach = dependents.Contains(name) ? $" It may depend on '{names.First(retried => DeliverRules.MayDependOn(history, name, retried))}', and then GitHub would rerun it too." : string.Empty;
                 throw new InvalidOperationException($"Job '{name}' already failed {executions.Length} times for {target.ExpectedHead}, and the limit allows {maximum} retries after the first failure.{reach} Nothing was retried. The count includes every cause and every rerun, whoever started it. Failed executions:\n"
                     + string.Join('\n', executions.Select(job => $"- job {Long(job["id"])}, attempt {Int(job["run_attempt"])}, {Text(job["conclusion"])} in step '{DeliverRules.EndedIn(job) ?? "unknown"}', {Text(job["started_at"])} to {Text(job["completed_at"])}")));
             }
@@ -245,11 +245,13 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
         var access = headRepository is null ? null : client.TryGetJsonAsync($"repos/{headRepository}");
         var reviews = hosted.ReadListAsync($"pulls/{number}/reviews", "reviews");
         var comments = hosted.ReadListAsync($"issues/{number}/comments", "comments");
+        var siblings = isOpen ? hosted.ReadSameHeadAsync(pullRequest) : Task.FromResult<int[]?>([]);
 
         JsonObject[] checks = [.. await headChecks, .. await mergeChecks];
         var (branchRules, branch) = await rules;
         var (reviewThreads, viewer, decision) = await threads;
         var headAccess = access is null ? null : (await access).Value as JsonObject;
+        var sameHead = await siblings;
         result["pull_request"] = new JsonObject
         {
             ["number"] = number,
@@ -263,6 +265,7 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
             ["head_sha"] = headSha,
             ["head_repository"] = headRepository,
             ["is_fork"] = !repository.Equals(headRepository, StringComparison.OrdinalIgnoreCase),
+            ["same_head_pull_requests"] = sameHead is null ? null : new JsonArray([.. sameHead.Select(other => (JsonNode)other)]),
             ["maintainer_can_modify"] = Flag(pullRequest["maintainer_can_modify"]),
             ["base_ref"] = Text(pullRequest["base"]?["ref"]),
             ["base_sha"] = Text(pullRequest["base"]?["sha"]),
@@ -277,7 +280,7 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
         AddRequirements(result, branchRules, branch, checks);
         var workflowRuns = await runs;
         var headRef = Text(pullRequest["head"]?["ref"]);
-        result["workflow_runs"] = workflowRuns is null ? null : SummarizeRuns(workflowRuns, run => DeliverRules.GetForeignOrigin(run, repository, number, headRef, headRepository));
+        result["workflow_runs"] = workflowRuns is null ? null : SummarizeRuns(workflowRuns, run => DeliverRules.GetForeignOrigin(run, repository, number, headRef, headRepository) ?? DeliverRules.GetSharedOrigin(run, sameHead));
         if (isOpen && checks.Length == 0 && workflowRuns is { Length: 0 }) hosted.AddGap("validation: GitHub shows no check and no workflow run for this commit. Right after a push they may not have started yet. Inspect again.");
         result["review_threads"] = reviewThreads is null ? null : SummarizeThreads(reviewThreads, viewer, withReviews);
         var (reviewList, commentList) = (await reviews, await comments);
@@ -441,10 +444,7 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
         }
         else if (origin is null && Text(run["event"]) == "pull_request" && DeliverRules.PullRequestsOf(run).Length == 0)
         {
-            var owner = Text(pullRequest["head"]?["repo"]?["owner"]?["login"]);
-            var siblings = await RequireAsync(hosted, hosted.ReadListAsync("pulls", "open pull requests", $"state=open&head={Uri.EscapeDataString($"{owner}:{headRef}")}&"));
-            var others = siblings.Where(other => Int(other["number"]) != target.Number).Select(other => $"#{other["number"]}").ToArray();
-            if (others.Length > 0) origin = $"It may belong to {string.Join(", ", others)}, which has the same head branch.";
+            origin = DeliverRules.GetSharedOrigin(run, await hosted.ReadSameHeadAsync(pullRequest));
         }
 
         if (origin is not null) throw new InvalidOperationException($"Workflow run {Long(run["id"])} does not provably validate pull request #{target.Number}. {origin} Nothing was retried.");

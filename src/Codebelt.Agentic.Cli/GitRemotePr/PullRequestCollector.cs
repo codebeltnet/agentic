@@ -356,7 +356,7 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
     {
         // One call reads every remote URL and all tracking settings. The last value of a key wins, as in `git config --get`.
         var settings = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var entry in (await tools.TryGitAsync("config", "-z", "--get-regexp", @"^(remote\..*\.url|branch\..*\.(remote|merge))$")).Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var entry in (await tools.TryGitAsync("config", "-z", "--get-regexp", @"^(remote\..*\.(url|pushurl)|url\..*\.pushinsteadof|branch\..*\.(remote|merge))$")).Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {
             var split = entry.IndexOf('\n');
             if (split > 0) settings[entry[..split]] = entry[(split + 1)..].Trim();
@@ -371,6 +371,7 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
             }
         }
 
+        var redirectsPushes = settings.Keys.Any(key => key.EndsWith(".pushurl", StringComparison.Ordinal) || key.EndsWith(".pushinsteadof", StringComparison.Ordinal));
         var remote = settings.GetValueOrDefault($"branch.{branch}.remote", string.Empty);
         var merge = settings.GetValueOrDefault($"branch.{branch}.merge", string.Empty);
         if (remote.Length == 0 && merge.Length == 0)
@@ -384,9 +385,9 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
             {
                 publish = remotes.Keys.Single();
             }
-            return publish is null
-                ? throw new InvalidOperationException("No unambiguous GitHub publication remote. Configure a GitHub origin or explicit branch tracking before retrying.")
-                : (publish, branch, true, remotes);
+            if (publish is null) throw new InvalidOperationException("No unambiguous GitHub publication remote. Configure a GitHub origin or explicit branch tracking before retrying.");
+            if (redirectsPushes) await AssertPushTargetAsync(publish, remotes[publish]);
+            return (publish, branch, true, remotes);
         }
 
         if (remote.Length == 0 || merge.Length == 0) throw new InvalidOperationException($"Current branch '{branch}' has incomplete upstream tracking configuration. Repair tracking before retrying.");
@@ -397,7 +398,7 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
         }
 
         var remoteBranch = merge[heads.Length..];
-        if (!remotes.ContainsKey(remote))
+        if (!remotes.TryGetValue(remote, out var headRepository))
         {
             var target = remotes.ContainsKey("origin") ? "origin" : remotes.Keys.Order(StringComparer.OrdinalIgnoreCase).FirstOrDefault() ?? "<remote>";
             throw new InvalidOperationException($"Current branch '{branch}' tracks '{remote}/{remoteBranch}', but remote '{remote}' is not a GitHub remote the skill can use. Point the branch at the intended GitHub remote with: git branch --set-upstream-to={target}/{branch}");
@@ -408,7 +409,20 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
             throw new InvalidOperationException($"Local branch '{branch}' does not match upstream tracking branch '{remote}/{remoteBranch}'. This usually means a local rename left tracking stale or the remote branch still uses the old name. Update tracking with: git branch --set-upstream-to={remote}/{branch} after the remote branch name is corrected. If the remote still needs the renamed branch, publish it first with: git push {remote} HEAD:refs/heads/{branch}");
         }
 
+        if (redirectsPushes) await AssertPushTargetAsync(remote, headRepository);
         return (remote, remoteBranch, false, remotes);
+    }
+
+    /// <summary>
+    /// Everything is read and compared through the fetch URL, but Git pushes to the push URLs, which may name another repository.
+    /// The message leaves the URL out, because it can hold credentials.
+    /// </summary>
+    private async Task AssertPushTargetAsync(string remote, string repository)
+    {
+        var fetch = await tools.GitAsync("remote", "get-url", remote);
+        var push = await tools.GitAsync("remote", "get-url", "--push", "--all", remote);
+        if (push.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).All(url => url == fetch.Trim() || repository.Equals(PullRequestRules.GetGitHubRepository(url), StringComparison.OrdinalIgnoreCase))) return;
+        throw new InvalidOperationException($"Remote '{remote}' reads from {repository} but pushes to another location. Correct its push URL (remote.{remote}.pushurl or url.*.pushInsteadOf) before retrying.");
     }
 
     private async Task<(string Repository, string Branch, bool CanPush)> ResolveBaseAsync(string headRepository, string? repository, string? baseName, string viewer)
