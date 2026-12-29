@@ -29,6 +29,9 @@ internal sealed class ValidateLocalOptions
 
     public string? RepositoryRoot { get; init; }
 
+    /// <summary>The version to prepare and validate; <see langword="null"/> takes it from the branch or tag.</summary>
+    public string? Version { get; init; }
+
     public string? ProgressFile { get; init; }
 
     public bool ListSuites { get; init; }
@@ -116,7 +119,7 @@ internal static class ValidateLocalCommand
         var testThreadsPerSuite = options.TestThreads ?? ResourceBudget.Workers(options.Processors, options.AvailableMemoryBytes);
         var progress = new ProgressWriter(stderr, "validate-local", options.Quiet, !options.NoHeartbeat, TimeSpan.FromSeconds(options.HeartbeatSeconds));
         var progressFile = new ProgressFile(options.ProgressFile ?? Path.Combine(outputRoot, "progress.json"), "validate-local", progress.HeartbeatInterval, progress.Warning);
-        var run = new MatrixRun(matrix, repositoryRoot, logRoot, options.TimeoutSeconds, options.SuiteLauncher ?? SuiteEntry.DefaultLauncher, testThreadsPerSuite, progress, progressFile);
+        var run = new MatrixRun(matrix, repositoryRoot, logRoot, options.TimeoutSeconds, options.SuiteLauncher ?? SuiteEntry.DefaultLauncher, testThreadsPerSuite, options.Version, progress, progressFile);
 
         progress.Start($"{matrix.Count} CI-matrix suites | concurrency: {activeLimit} | test threads per suite: {testThreadsPerSuite} | per-suite timeout: {Describe(options.TimeoutSeconds)} | logs: {logRoot} | progress file: {progressFile.Path}");
         run.Publish("started");
@@ -148,7 +151,9 @@ internal static class ValidateLocalCommand
         PreparationResult? preparation = null;
         try
         {
-            var prepare = options.PrepareAsync ?? (options.SuiteLauncher is null ? ValidationPreparation.PrepareAsync : null);
+            var prepare = options.PrepareAsync ?? (options.SuiteLauncher is null
+                ? (root, entries, logs, timeout, writer, token) => ValidationPreparation.PrepareAsync(root, entries, logs, timeout, writer, options.Version, token)
+                : null);
             if (prepare is not null)
             {
                 run.StartPhase("prepare");
@@ -313,7 +318,7 @@ internal static class ValidateLocalCommand
 
     /// <summary>Shared state of one matrix run: completed results, live suites, and progress reporting.</summary>
     private sealed class MatrixRun(
-        IReadOnlyList<SuiteEntry> matrix, string repositoryRoot, string logRoot, int timeoutSeconds, IReadOnlyList<string> suiteLauncher, int testThreadsPerSuite, ProgressWriter progress, ProgressFile progressFile)
+        IReadOnlyList<SuiteEntry> matrix, string repositoryRoot, string logRoot, int timeoutSeconds, IReadOnlyList<string> suiteLauncher, int testThreadsPerSuite, string? version, ProgressWriter progress, ProgressFile progressFile)
     {
         private readonly Lock gate = new();
         private readonly List<SuiteResult> results = [];
@@ -369,7 +374,7 @@ internal static class ValidateLocalCommand
                 {
                     var logGate = new Lock();
                     outcome = await ChildProcess.RunAsync(
-                        entry.CreateRequest(repositoryRoot, suiteLauncher, timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : null, testThreadsPerSuite, PreparedArtifactsPath),
+                        entry.CreateRequest(repositoryRoot, suiteLauncher, timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : null, testThreadsPerSuite, PreparedArtifactsPath, version),
                         (line, _) =>
                         {
                             lock (logGate)

@@ -316,6 +316,7 @@ internal static class ValidationPreparation
         string logRoot,
         int timeoutSeconds,
         ProgressWriter progress,
+        string? explicitVersion,
         CancellationToken cancellationToken)
     {
         var targets = RequiredSolutionTargets(matrix);
@@ -330,7 +331,7 @@ internal static class ValidationPreparation
         var cliHome = Directory.CreateTempSubdirectory("agentic-prepare-home-");
         try
         {
-            version = (await AgenticCliVersion.ResolveAsync(repositoryRoot, cancellationToken: cancellationToken).ConfigureAwait(false)).Version;
+            version = (await AgenticCliVersion.ResolveAsync(repositoryRoot, explicitVersion, cancellationToken: cancellationToken).ConfigureAwait(false)).Version;
             var skipToolingHostBuild = IsRunningFromReleaseToolingHost(repositoryRoot);
             if (skipToolingHostBuild)
             {

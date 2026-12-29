@@ -39,6 +39,7 @@ public class ValidateLocalCommandTest : Test
                 [IO.File]::WriteAllText((Join-Path $root ('dotnet-procs-' + $PID)), [string]$env:DOTNET_PROCESSOR_COUNT)
                 Complete 1
             }
+            'Arguments' { [IO.File]::WriteAllText((Join-Path $root ('arguments-' + $PID)), ($args -join ' ')); Complete 1 }
             'InnerTimeout' {
                 [Console]::Out.WriteLine('[{"Name":"fixture","Status":"TIMEOUT","Details":"inner check timed out after 12m 00s"}]')
                 [Console]::Error.WriteLine('[FAILED] validate-repository | 1 of 1 checks failed (1 inner check timed out) | elapsed: 0.1 s')
@@ -294,6 +295,41 @@ public class ValidateLocalCommandTest : Test
         Assert.Equal(0, exitCode);
         Assert.Contains("test threads per suite: 5", stderr, StringComparison.Ordinal);
         Assert.Equal(["5", "5"], Directory.GetFiles(fixture.Workspace.File("repo"), "threads-*").Select(File.ReadAllText));
+    }
+
+    [Theory]
+    [InlineData("9.8.7", " --version 9.8.7")]
+    [InlineData(null, "")]
+    public async Task RunAsync_ShouldPassAnExplicitVersionToEverySuite(string? version, string expected)
+    {
+        using var fixture = new Fixture(("a1", "Arguments"), ("a2", "Arguments"));
+
+        var (exitCode, _, _) = await fixture.RunAsync(version: version);
+
+        Assert.Equal(0, exitCode);
+        var suite = $"validate-repository --repository-root {fixture.Workspace.File("repo")} --suite Arguments{expected}";
+        Assert.Equal([suite, suite], Directory.GetFiles(fixture.Workspace.File("repo"), "arguments-*").Select(File.ReadAllText));
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldPrepareTheExplicitVersionWhereTheRepositoryNamesNone()
+    {
+        // The fixture is no Git repository and has no solution: preparation gets past the version and stops at the build.
+        using var fixture = new Fixture(("tooling", "Tooling"));
+
+        var (exitCode, _, stderr) = await fixture.RunAsync(defaultLauncher: true, version: "9.8.7");
+
+        TestOutput.WriteLine(stderr);
+        Assert.Equal(1, exitCode);
+        Assert.Contains("Agentic.slnx", stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ParseValidateLocal_ShouldAcceptAnExplicitVersion()
+    {
+        Assert.Equal("9.8.7", Program.ParseValidateLocal(["--version", "9.8.7"]).Version);
+        Assert.Null(Program.ParseValidateLocal([]).Version);
+        Assert.Throws<ArgumentException>(() => Program.ParseValidateLocal(["--version", "next"]));
     }
 
     [Fact]
@@ -807,7 +843,7 @@ public class ValidateLocalCommandTest : Test
 
         public async Task<(int ExitCode, string Stdout, string Stderr)> RunAsync(
             int maxConcurrency = 4, int timeoutSeconds = 60, int deadlineSeconds = 0, int heartbeatSeconds = 10, string? progressFile = null,
-            CancellationTokenSource? cancellation = null, IReadOnlyList<string>? launcher = null, string? outputRoot = null, bool defaultLauncher = false, int processors = 64, int? testThreads = null,
+            CancellationTokenSource? cancellation = null, IReadOnlyList<string>? launcher = null, string? outputRoot = null, bool defaultLauncher = false, int processors = 64, int? testThreads = null, string? version = null,
             Func<string, IReadOnlyList<SuiteEntry>, string, int, Diagnostics.ProgressWriter, CancellationToken, Task<PreparationResult?>>? prepareAsync = null)
         {
             var stdout = new StringWriter();
@@ -821,6 +857,7 @@ public class ValidateLocalCommandTest : Test
                 MaxConcurrency = maxConcurrency,
                 Processors = processors,
                 TestThreads = testThreads,
+                Version = version,
                 AvailableMemoryBytes = 64L << 30,
                 TimeoutSeconds = timeoutSeconds,
                 DeadlineSeconds = deadlineSeconds,

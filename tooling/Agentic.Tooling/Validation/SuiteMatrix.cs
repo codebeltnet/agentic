@@ -11,7 +11,7 @@ internal sealed record SuiteEntry(string Name, string Suite)
 
     public string Command => $"validate-repository --suite {Suite}";
 
-    public ChildProcessRequest CreateRequest(string repoRoot, IReadOnlyList<string> launcher, TimeSpan? timeout, int? maxTestThreads = null, string? preparedArtifactsPath = null)
+    public ChildProcessRequest CreateRequest(string repoRoot, IReadOnlyList<string> launcher, TimeSpan? timeout, int? maxTestThreads = null, string? preparedArtifactsPath = null, string? version = null)
     {
         Dictionary<string, string>? environment = null;
         if (maxTestThreads is { } threads and > 0)
@@ -26,7 +26,7 @@ internal sealed record SuiteEntry(string Name, string Suite)
             environment[PreparedValidationArtifacts.EnvironmentVariable] = preparedArtifactsPath;
         }
 
-        return new(launcher[0], [.. launcher.Skip(1), "validate-repository", "--repository-root", repoRoot, "--suite", Suite], repoRoot,
+        return new(launcher[0], [.. launcher.Skip(1), "validate-repository", "--repository-root", repoRoot, "--suite", Suite, .. string.IsNullOrWhiteSpace(version) ? Array.Empty<string>() : ["--version", version]], repoRoot,
             Environment: environment,
             Timeout: timeout);
     }

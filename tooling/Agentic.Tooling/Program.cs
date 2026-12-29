@@ -15,8 +15,8 @@ internal static class Program
                                   [--progress-file <file>] [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
           agentic-tooling summarize --runs-file <runs.jsonl> [--json]
           agentic-tooling validate-local [--max-concurrency <n>] [--max-threads <n>] [--timeout-seconds <n>] [--deadline-seconds <n>] [--output-root <dir>]
-                                         [--workflow-path <file>] [--repository-root <dir>] [--suite-launcher <token>]... [--progress-file <file>] [--list-suites] [--json]
-                                         [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
+                                         [--workflow-path <file>] [--repository-root <dir>] [--version <version>] [--suite-launcher <token>]... [--progress-file <file>] [--list-suites]
+                                         [--json] [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
           agentic-tooling run-parallel --items <file> --out <dir> [--max-concurrency <n>] [--timeout-seconds <n>] [--label <text>]
                                        [--progress-file <file>] [--json] [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
           agentic-tooling sync-skill-install [--repository-root <dir>] [--skill <name>]... [--verify-only] [--prune] [--feed <dir>] [--official-source <source>] [--version <version>] [observability]
@@ -53,7 +53,8 @@ internal static class Program
                     heartbeats go to stderr and to a progress file (default <output-root>/progress.json); stdout receives
                     the summary.json path, or the summary itself with --json. Exit 0 only when every suite passed verified.
                     Each suite runs `validate-repository --suite <name>` of this tool; --suite-launcher, repeated once per
-                    token, names another command to run it under.
+                    token, names another command to run it under. --version names the version to validate where the
+                    branch or tag does not, as on a branch without a v<version>/ prefix.
         run-parallel
                     Runs independent work items with bounded concurrency, per-item timeouts that kill whole process trees,
                     per-item logs (<name>.log, <name>.stdout) and an atomic results.json. A step either builds a file-based
@@ -542,6 +543,7 @@ internal static class Program
             OutputRoot = arguments.Optional("--output-root"),
             WorkflowPath = arguments.Optional("--workflow-path"),
             RepositoryRoot = arguments.Optional("--repository-root"),
+            Version = ExplicitVersion(arguments),
             ProgressFile = arguments.Optional("--progress-file"),
             SuiteLauncher = arguments.Many("--suite-launcher") is { Length: > 0 } launcher ? launcher : null,
             ListSuites = arguments.Flag("--list-suites"),
@@ -553,6 +555,10 @@ internal static class Program
         arguments.EnsureConsumed();
         return options;
     }
+
+    /// <summary>The version that <c>--version</c> names, refused here when it is invalid so that no run starts with it.</summary>
+    private static string? ExplicitVersion(ArgumentReader arguments) =>
+        arguments.Optional("--version") is { } version && !string.IsNullOrWhiteSpace(version) ? AgenticCliVersion.Read(string.Empty, version) : null;
 
     /// <summary>The caller's test thread limit: <c>--max-threads</c>, or else the environment variable.</summary>
     private static int? TestThreads(ArgumentReader arguments) =>
