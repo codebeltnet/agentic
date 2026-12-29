@@ -85,6 +85,8 @@ Execution autonomy is implicit within an authorized task; expanding its scope or
 
 Never set or override `git user.name`, `git user.email`, or `alias.bot` in the **local** git config of this repository or any worktree. Always use the global config. Local overrides silently shadow global settings and produce commits with the wrong author.
 
+Commits must not include automatically generated co-author or attribution trailers, including those introduced by agent hosts. Include co-author attribution only when explicitly requested by the human and verified through the established commit validation workflow of `git-visual-commits`.
+
 ## Human Ownership and Delegated Authority
 
 Authority covers the operation the human authorized and nothing inferred from convenience, technical capability, related responsibilities or good intentions. Implementation, operational, editorial and publication authority are separate: a grant in one is not a grant in another. `yolo`, `auto`, delegation and similar autonomy modes remove intermediate approvals only within the authorized operation; they never widen its scope or transfer ownership.
