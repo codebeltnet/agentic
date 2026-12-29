@@ -1,3 +1,15 @@
+Version: 0.19.0
+Availability: .NET 10
+
+# ALM
+- CHANGED Dependencies have been upgraded to the latest compatible versions for all supported target frameworks (TFMs)
+
+# New Features
+- ADDED git-remote-deliver inspect, which reads the checks, workflow runs, merge state and, with --reviews, the review threads of a pull request without changing anything, and lists in evidence_gaps what could not be read
+- ADDED git-remote-deliver retry, which reruns one failed GitHub Actions job with its dependents, or with --run every failed job of a run, and refuses a job that already failed more than twice for the commit unless --max-retries allows more
+- ADDED git-remote-deliver reply and resolve, which act only on automated review threads without a newer comment and refuse threads in which a person took part; like retry they stop when the pull request has a newer head commit than --expected-head
+- ADDED co_author_trailers to git-remote-pr plan and its preview, which disclose the co-author trailers of the commits that the plan publishes without blocking it
+
 Version: 0.18.0
 Availability: .NET 10
 
