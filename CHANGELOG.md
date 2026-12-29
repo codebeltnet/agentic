@@ -4,6 +4,31 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.0] - 2026-12-29
+
+This minor release adds the `git-remote-deliver` skill, which takes a branch or pull request through CI and automated review until a person can merge it, and the `git-worktree-hardlink` skill, which shares chosen ignored files with every Git worktree. `git-remote-pr plan` now discloses the co-author trailers that a push would publish, `dotnet-test-retrospective` starts as soon as its comparison is known, and `validate-local` accepts an explicit version. The `git-remote-deliver` skill needs `Codebelt.Agentic.Cli` 0.19.0, because an older CLI does not have its command.
+
+### Added
+
+- Added the `git-remote-deliver` skill (`skills/git-remote-deliver/SKILL.md`), which commits and publishes approved work, watches the hosted checks, retries transient failures, corrects unambiguous defects and answers automated review threads until a pull request is ready for a person to merge, or only assesses or monitors it; it never merges, leaves threads in which a person took part alone, and waits before each group of writes unless the delivery request includes `yolo` or `auto`,
+- Added the `git-remote-deliver` command to `Codebelt.Agentic.Cli` (`src/Codebelt.Agentic.Cli/GitRemoteDeliver`): `inspect` reads the checks, workflow runs, merge state and review threads of a pull request and names in `evidence_gaps` what it could not read, `retry` reruns failed GitHub Actions jobs and refuses one that already failed more than twice for the commit unless `--max-retries` allows more, and `reply` and `resolve` act only on automated review threads; the three writing commands stop when the head commit has changed since it was assessed,
+- Added the `git-worktree-hardlink` skill (`skills/git-worktree-hardlink/SKILL.md`), which links chosen Git-ignored files, such as signing keys or local settings, from the primary checkout into every existing worktree and, through a `post-checkout` hook, into worktrees created later; its POSIX shell script never replaces an existing file or prints the contents of the selected files, asks before it changes a hook that holds other commands, reports linked files that a commit could include, and removes only its own integration on `uninstall`; it is verified on Windows and Linux, not on macOS,
+- Added the co-author trailers of the commits that a plan would publish to `git-remote-pr plan`, as `co_author_trailers` in the plan and as lines in the preview, without blocking the plan,
+- Added `--version <version>` to `validate-local` (`tooling/Agentic.Tooling/Validation/ValidateLocalCommand.cs`), which passes the version to the preparation and to every suite, so that a branch without a `v<version>/` prefix can be validated, and refuses an invalid version before the run starts,
+- Added an eval for `dotnet-test-retrospective` in which the request names only a kind of change and the skill has to ask for the revision,
+- Added deterministic tests for a progress heartbeat that arrives after the operation has ended and for a deadline that comes before the heartbeat interval,
+- Added `.gitattributes`, which checks out shell scripts with LF line endings on every platform.
+
+### Changed
+
+- Changed `dotnet-test-retrospective` (`skills/dotnet-test-retrospective/SKILL.md`, `skills/dotnet-test-retrospective/FORMS.md`) to start once the comparison is known instead of asking for confirmation, and to ask for the revision when the request names only a kind, such as a commit,
+- Changed `dotnet-test-retrospective` to check every finding for security impact before it writes notes or evidence, and to treat a patch or excerpt that contains an undisclosed security correction as restricted,
+- Changed `dotnet-test-retrospective` to review an existing retrospective in its reply only, to accept the author's recorded runs as evidence when the revision, what ran and the outcome are named, and never to run commands from the document,
+- Changed the repository guidance (`AGENTS.md`) to route delivery requests to `git-remote-deliver`, to define what a delivery request authorizes, and to forbid co-author and attribution trailers that nobody requested,
+- Changed the skill authoring standards (`CODING_STANDARDS.md`) to let a skill that only analyzes and writes a new local report skip its confirmation,
+- Changed the tooling language policy (`tooling/Agentic.Tooling/Validation/ToolingLanguagePolicy.cs`) to accept scripts that their platform requires, which so far is only the hook script of `git-worktree-hardlink`,
+- Changed the Windows CI job (`.github/workflows/verify.yml`) to run the provisioning tests of `git-worktree-hardlink`, because directory junctions exist only on Windows.
+
 ## [0.18.0] - 2026-12-25
 
 This minor release adds the `dotnet-test-retrospective` skill, makes pushing to an open pull request and editing its title, description or assignees separate, explicit choices in `git-remote-pr`, and adds `--directory` to the CLI so that inspected repositories no longer choose the CLI that inspects them. It also hardens several skills against untrusted input, including package ids, symbolic links and fetched text, makes `digest` run examples only with approved packages, and corrects `git-visual-squash-summary` for large branches and for summary lines that reversed or overstated a change.
@@ -1287,6 +1312,7 @@ This is a minor release that introduces two complementary git workflow skills, e
 
 - Improved scaffold fidelity with hidden `.bot` asset preservation, explicit UTF-8 and BOM handling, and checks aimed at preventing mojibake or incomplete generated output.
 
+[0.19.0]: https://github.com/codebeltnet/agentic/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/codebeltnet/agentic/compare/v0.17.2...v0.18.0
 [0.17.2]: https://github.com/codebeltnet/agentic/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/codebeltnet/agentic/compare/v0.17.0...v0.17.1
