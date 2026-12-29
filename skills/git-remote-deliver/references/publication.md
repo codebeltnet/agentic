@@ -26,7 +26,7 @@ The `workspace` of `inspect` tells you what is needed. The first row that applie
 | A pull request, but `is_pull_request_head` is false or null | Stop. This checkout publishes to another branch, or `publication_issue` says why its target is unknown. Go to the checkout of the pull request, or report the issue. |
 | `publication_issue` is set | Stop and report it. Never force push, rebase or merge to get past it. With several open pull requests, inspect the one to deliver by its number. |
 | `is_base_branch` or `is_protected_branch` is true | Stop. A delivery needs a feature branch that anybody with write access may create and push to, and choosing one is the person's decision. |
-| `same_head_pull_requests` names a pull request that was not selected, or is null | Stop. A push changes every pull request with this head branch. Ask whether the others are part of the delivery. |
+| A pull request, and its `same_head_pull_requests` is null or names one that was not selected | Stop. A push changes every pull request with this head branch. Ask whether the others are part of the delivery. |
 | `is_protected_branch` is null | Unknown. Settle the reason in `evidence_gaps` before you push. |
 | `pull_request` is null | Create it. This also pushes the branch. |
 | Open pull request, `unpushed_commits` above 0 | Push only. |
