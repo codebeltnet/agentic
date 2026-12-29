@@ -267,20 +267,25 @@ install_hook() {
   if [ "$hook_state" = absent ]; then
     mkdir -p "$hooks" && { say '#!/bin/sh'; hook_block; } >"$temporary" && chmod +x "$temporary"
   else
-    # The block goes first, because an existing hook may exit or exec. cp -p keeps its mode.
-    cp -p "$hook" "$temporary" && { head -n 1 "$hook"; hook_block; tail -n +2 "$hook"; } >"$temporary"
+    # The block goes first, because an existing hook may exit or exec. cp -p keeps its mode. The shebang gets its line break even
+    # when the file has none, so the block never joins it.
+    cp -p "$hook" "$temporary" && { printf '%s\n' "$(head -n 1 "$hook")"; hook_block; tail -n +2 "$hook"; } >"$temporary"
   fi && mv -f "$temporary" "$hook" || { rm -f "$temporary"; die "cannot write $hook"; }
   hook_state=installed
 }
 
-# Adds the lines of $1 to the configuration in one step under Git's own lock file; one git config call per file takes minutes for
-# a large selection. The paths need no escaping: names with a quote, backslash or control character are never selected.
+# Adds the lines of $1 that the configuration does not hold yet, in one step under Git's own lock file; one git config call per file
+# takes minutes for a large selection. The new lines are computed under the lock, so an overlapping run cannot add them twice.
+# The paths need no escaping: names with a quote, backslash or control character are never selected. printf writes the tab,
+# because BSD sed, as on macOS, reads \t in a replacement as a plain t.
 configure() {
   configuration=$common/config
   [ ! -L "$configuration" ] || die "the repository configuration is a link: $configuration"
   (set -C && : >"$configuration.lock") 2>/dev/null || die "the repository configuration is locked or not writable: $configuration"
+  added=$(new_lines "$(configured_files)" "$1")
+  if [ -z "$added" ]; then rm -f "$configuration.lock"; return 0; fi
   cp -p "$configuration" "$configuration.lock" &&
-    { printf '\n[%s]\n' "${key%%.*}" && printf '%s\n' "$1" | sed "s/.*/\t${key#*.} = \"&\"/"; } >>"$configuration.lock" &&
+    { printf '\n[%s]\n' "${key%%.*}" && printf '%s\n' "$added" | while IFS= read -r path; do printf '\t%s = "%s"\n' "${key#*.}" "$path"; done; } >>"$configuration.lock" &&
     mv -f "$configuration.lock" "$configuration" || { rm -f "$configuration.lock"; die "cannot write $configuration"; }
 }
 
@@ -300,7 +305,12 @@ inspect_file() {
   elif same_file "$primary/$2" "$destination"; then
     linked=$((linked + 1))
   elif [ -e "$destination" ] || [ -L "$destination" ]; then
-    problem conflict "$1" "$2" "a different file exists and was kept"
+    # A file that this branch tracks is not provisioned, so it is skipped rather than reported as a conflict.
+    if git -C "$1" ls-files --error-unmatch -- ":(literal)$2" >/dev/null 2>&1; then
+      [ "$mode" = hook ] || report skipped "$1" "$2" "tracked on the branch of this worktree"
+    else
+      problem conflict "$1" "$2" "a different file exists and was kept"
+    fi
   else
     candidates=$candidates$2$newline
   fi
@@ -438,11 +448,8 @@ command_add() {
     exit 3
   fi
   install_script
-  added=$(new_lines "$(configured_files)" "$selected")
-  if [ -n "$added" ]; then
-    configure "$added"
-    printf '%s\n' "$added" | sed 's/^/configured   /'
-  fi
+  configure "$selected"
+  if [ -n "$added" ]; then printf '%s\n' "$added" | sed 's/^/configured   /'; fi
   case $hook_state in absent | foreign) install_hook ;; esac
   describe_hook
   if [ "$hook_state" = blocked ]; then

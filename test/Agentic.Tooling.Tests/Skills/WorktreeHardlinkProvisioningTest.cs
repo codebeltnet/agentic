@@ -117,6 +117,22 @@ public class WorktreeHardlinkProvisioningTest : Test
         Assert.Equal("dummy a", await File.ReadAllTextAsync(f.InPrimary("a.snk"), TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task Add_ShouldSkipAPresentFileThatTheWorktreeTracks()
+    {
+        using var f = await WorktreeHardlinkFixture.CreateAsync();
+        var (tracking, _) = await f.AddWorktreeAsync("tracking");
+        await File.WriteAllTextAsync(Path.Combine(tracking, "a.snk"), "tracked here", TestContext.Current.CancellationToken);
+        await f.GitAsync(tracking, "add", "--force", "a.snk");
+
+        var output = await f.ToolAsync(0, "add", "--file=a.snk");
+
+        Assert.Contains("skipped      a.snk", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("conflict", output, StringComparison.Ordinal);
+        Assert.False(f.Shares(tracking, "a.snk"), "a tracked file is not provisioned");
+        Assert.Equal("tracked here", await File.ReadAllTextAsync(Path.Combine(tracking, "a.snk"), TestContext.Current.CancellationToken));
+    }
+
     /// <summary>Creates a junction to a volume GUID path, which a POSIX shell on Windows does not recognize as a link.</summary>
     private static async Task CreateVolumeJunctionAsync(string path, string target)
     {
