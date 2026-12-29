@@ -305,8 +305,9 @@ inspect_file() {
   elif same_file "$primary/$2" "$destination"; then
     linked=$((linked + 1))
   elif [ -e "$destination" ] || [ -L "$destination" ]; then
-    # A file that this branch tracks is not provisioned, so it is skipped rather than reported as a conflict.
-    if git -C "$1" ls-files --error-unmatch -- ":(literal)$2" >/dev/null 2>&1; then
+    # A regular file that this branch tracks is not provisioned, so it is skipped rather than reported as a conflict. A directory
+    # with tracked files below it still blocks the path, which is why the destination must be a file itself.
+    if [ -f "$destination" ] && [ ! -L "$destination" ] && git -C "$1" ls-files --error-unmatch -- ":(literal)$2" >/dev/null 2>&1; then
       [ "$mode" = hook ] || report skipped "$1" "$2" "tracked on the branch of this worktree"
     else
       problem conflict "$1" "$2" "a different file exists and was kept"

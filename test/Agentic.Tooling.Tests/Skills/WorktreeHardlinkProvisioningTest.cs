@@ -71,7 +71,7 @@ public class WorktreeHardlinkProvisioningTest : Test
         await f.ToolAsync(1, "add", "--match=joined/**");
         Assert.Empty(await f.ConfiguredAsync());
 
-        Assert.Contains("conflict     .local/settings.json", await f.ToolAsync(1, "add", "--file=.local/settings.json"), StringComparison.Ordinal);
+        Assert.Matches(@"conflict\s+\.local/settings\.json", await f.ToolAsync(1, "add", "--file=.local/settings.json"));
         Assert.Equal(["d.snk"], Directory.EnumerateFileSystemEntries(target).Select(Path.GetFileName));
     }
 
@@ -92,14 +92,30 @@ public class WorktreeHardlinkProvisioningTest : Test
 
         var output = await f.ToolAsync(1, "add", "--file=a.snk", "--file=.local/settings.json");
 
-        Assert.Contains("conflict     a.snk", output, StringComparison.Ordinal);
-        Assert.Contains("skipped      a.snk", output, StringComparison.Ordinal);
-        Assert.Contains("conflict     .local/settings.json", output, StringComparison.Ordinal);
+        Assert.Matches(@"conflict\s+a\.snk", output);
+        Assert.Matches(@"skipped\s+a\.snk", output);
+        Assert.Matches(@"conflict\s+\.local/settings\.json", output);
         Assert.False(f.Shares(worktree, "a.snk"), "an equal copy is not a link and stays");
         Assert.Equal("dummy a", await File.ReadAllTextAsync(Path.Combine(worktree, "a.snk"), TestContext.Current.CancellationToken));
         Assert.False(File.Exists(Path.Combine(tracking, "a.snk")), "a tracked path is not provisioned");
         Assert.Empty(Directory.EnumerateFileSystemEntries(outside));
         Assert.True(f.Shares(redirected, "a.snk"), "other files are still provisioned");
+    }
+
+    [Fact]
+    public async Task Add_ShouldReportADirectoryThatBlocksAFileEvenWhenItTracksFiles()
+    {
+        using var f = await WorktreeHardlinkFixture.CreateAsync();
+        await File.AppendAllTextAsync(f.InPrimary(".gitignore"), "settings\n", TestContext.Current.CancellationToken);
+        await f.GitAsync(f.Primary, "commit", "--all", "-m", "ignore settings");
+        f.Write("settings", "dummy settings");
+        var (worktree, _) = await f.AddWorktreeAsync("blocked");
+        Directory.CreateDirectory(Path.Combine(worktree, "settings"));
+        await File.WriteAllTextAsync(Path.Combine(worktree, "settings", "default.json"), "tracked", TestContext.Current.CancellationToken);
+        await f.GitAsync(worktree, "add", "--force", "settings/default.json");
+
+        Assert.Matches(@"conflict\s+settings", await f.ToolAsync(1, "add", "--file=settings"));
+        Assert.True(Directory.Exists(Path.Combine(worktree, "settings")), "the directory stays");
     }
 
     [Theory]
@@ -127,8 +143,8 @@ public class WorktreeHardlinkProvisioningTest : Test
 
         var output = await f.ToolAsync(0, "add", "--file=a.snk");
 
-        Assert.Contains("skipped      a.snk", output, StringComparison.Ordinal);
-        Assert.DoesNotContain("conflict", output, StringComparison.Ordinal);
+        Assert.Matches(@"skipped\s+a\.snk", output);
+        Assert.DoesNotMatch(@"conflict\s", output);
         Assert.False(f.Shares(tracking, "a.snk"), "a tracked file is not provisioned");
         Assert.Equal("tracked here", await File.ReadAllTextAsync(Path.Combine(tracking, "a.snk"), TestContext.Current.CancellationToken));
     }
@@ -152,8 +168,8 @@ public class WorktreeHardlinkProvisioningTest : Test
 
         var (worktree, output) = await f.AddWorktreeAsync("new");
 
-        Assert.Contains("unavailable  a.snk", output, StringComparison.Ordinal);
-        Assert.Contains("invalid      ../outside.snk", output, StringComparison.Ordinal);
+        Assert.Matches(@"unavailable\s+a\.snk", output);
+        Assert.Matches(@"invalid\s+\.\./outside\.snk", output);
         Assert.False(File.Exists(Path.Combine(worktree, "a.snk")));
     }
 }
