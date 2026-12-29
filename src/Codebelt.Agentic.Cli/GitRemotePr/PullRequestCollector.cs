@@ -191,7 +191,63 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
         return (evidence, directory);
     }
 
+    /// <summary>
+    /// Where the current branch stands: its publication target, what GitHub has of it and its open pull request, resolved by the
+    /// same rules as <see cref="CollectAsync"/>. A caller that must choose between creating and pushing asks this first, so an
+    /// uncommitted change or a diverged branch is an answer here instead of a failure.
+    /// </summary>
+    public async Task<JsonObject> DiscoverAsync(string? repository, string? baseName)
+    {
+        var (_, localSha, branch, dirty) = await ReadLocalStateAsync();
+        var (headRemote, remoteBranch, _, remotes) = await ResolveHeadAsync(branch);
+        var headRepository = remotes[headRemote];
+        var viewer = Text((await tools.GetAsync("user"))["login"]) ?? string.Empty;
+        var (baseRepository, baseBranch, canPush) = await ResolveBaseAsync(headRepository, repository, baseName, viewer);
+        var remoteSha = await tools.GetRemoteShaAsync(headRemote, remoteBranch);
+        int? unpushed = null;
+        string? issue = null;
+        try
+        {
+            unpushed = await CountUnpushedAsync(headRemote, remoteBranch, remoteSha, localSha, publishedOnly: false);
+        }
+        catch (InvalidOperationException exception)
+        {
+            issue = exception.Message;
+        }
+
+        var isBase = baseRepository.Equals(headRepository, StringComparison.OrdinalIgnoreCase) && baseBranch.Equals(remoteBranch, StringComparison.OrdinalIgnoreCase);
+        // Without a requested base, a pull request to any base counts, so that nobody creates a second one for the branch.
+        var existing = isBase ? null : await FindExistingAsync(baseRepository, baseName, headRepository, remoteBranch);
+        return new JsonObject
+        {
+            [PullRequestFields.Repository] = baseRepository,
+            [PullRequestFields.Base] = baseBranch,
+            ["branch"] = branch,
+            ["is_base_branch"] = isBase,
+            [PullRequestFields.HeadSha] = localSha,
+            ["uncommitted_paths"] = dirty.Length == 0 ? 0 : dirty.Split('\n').Length,
+            [PullRequestFields.HeadRepository] = headRepository,
+            [PullRequestFields.RemoteBranch] = remoteBranch,
+            ["published_sha"] = remoteSha,
+            ["unpushed_commits"] = unpushed,
+            ["publication_issue"] = issue,
+            ["can_push"] = canPush,
+            ["pull_request_number"] = existing?[PullRequestFields.Number]?.DeepClone(),
+        };
+    }
+
     private async Task<(string Root, string LocalSha, string Branch)> ReadLocalWorkspaceAsync()
+    {
+        var (root, localSha, branch, dirty) = await ReadLocalStateAsync();
+        if (dirty.Length > 0)
+        {
+            throw new InvalidOperationException($"Working tree contains uncommitted or untracked files. Commit them in a separate workflow before opening or updating a PR. No files were staged, committed, stashed, or discarded.\n{dirty}");
+        }
+
+        return (root, localSha, branch);
+    }
+
+    private async Task<(string Root, string LocalSha, string Branch, string Dirty)> ReadLocalStateAsync()
     {
         step("reading the local repository");
         if ((await tools.GitAsync("rev-parse", "--is-inside-work-tree")).Trim() != "true") throw new InvalidOperationException("The current directory is not a Git working repository.");
@@ -202,12 +258,7 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
         var branch = symbolic.Output.Trim();
         if (symbolic.Code != 0 || branch.Length == 0) throw new InvalidOperationException("Detached HEAD cannot be used as a PR head.");
         var dirty = (await tools.GitAsync("status", "--porcelain=v1", "--untracked-files=all")).TrimEnd();
-        if (dirty.Length > 0)
-        {
-            throw new InvalidOperationException($"Working tree contains uncommitted or untracked files. Commit them in a separate workflow before opening or updating a PR. No files were staged, committed, stashed, or discarded.\n{dirty}");
-        }
-
-        return (root, localSha, branch);
+        return (root, localSha, branch, dirty);
     }
 
     private async Task<string> PrepareScratchDirectoryAsync(string? output, string root)
@@ -442,10 +493,10 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
         return files;
     }
 
-    private async Task<JsonObject?> FindExistingAsync(string baseRepository, string baseBranch, string headRepository, string remoteBranch)
+    private async Task<JsonObject?> FindExistingAsync(string baseRepository, string? baseBranch, string headRepository, string remoteBranch)
     {
         var matches = (await tools.GetPagesAsync($"repos/{baseRepository}/pulls?state=open&per_page=100"))
-            .Where(pr => Text(pr["base"]?["ref"]) == baseBranch
+            .Where(pr => (baseBranch is null || Text(pr["base"]?["ref"]) == baseBranch)
                 && Text(pr["head"]?["ref"]) == remoteBranch
                 && headRepository.Equals(Text((pr["head"]?["repo"] as JsonObject)?["full_name"]), StringComparison.OrdinalIgnoreCase))
             .ToArray();
