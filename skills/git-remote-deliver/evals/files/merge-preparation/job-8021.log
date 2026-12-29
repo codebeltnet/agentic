@@ -1,0 +1,4 @@
+BackoffTest.Next_ShouldNeverExceedThirtySeconds(attempt: 2000) [FAIL]
+  System.OverflowException : TimeSpan overflowed because the duration is too long.
+    at Widget.Backoff.Next(Int32 attempt) in src/Backoff.cs:line 7
+Failed: 1, Passed: 412

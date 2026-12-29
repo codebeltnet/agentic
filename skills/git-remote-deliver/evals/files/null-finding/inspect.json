@@ -1,0 +1,92 @@
+{
+  "schema": "codebeltnet/git-remote-deliver/inspection/1",
+  "observed_at": "2026-05-04T09:30:00Z",
+  "repository": "acme--labs/widget",
+  "workspace": null,
+  "pull_request": {
+    "number": 215,
+    "url": "https://github.com/acme--labs/widget/pull/215",
+    "state": "open",
+    "merged": false,
+    "draft": false,
+    "author": "maintainer",
+    "title": "Add retry backoff to the feed client",
+    "head_ref": "v2.4.0/feed-backoff",
+    "head_sha": "4f1c2a9be07d35c68a1f0e4d7b92c3a5f6e81d04",
+    "head_repository": "acme--labs/widget",
+    "is_fork": false,
+    "maintainer_can_modify": false,
+    "base_ref": "main",
+    "base_sha": "1d5a7c3e9f0b42868cd1e7a3540f9b2d6c8e4a17",
+    "base_tip_sha": "1d5a7c3e9f0b42868cd1e7a3540f9b2d6c8e4a17",
+    "test_merge_sha": "9b7e10c4d2a85f3361be07c9a4d8f215e3c6b790",
+    "mergeable": true,
+    "mergeable_state": "clean",
+    "review_decision": null
+  },
+  "viewer": {
+    "login": "maintainer",
+    "can_push_head": true
+  },
+  "checks": {
+    "total": 296,
+    "passed": 296,
+    "failed": 0,
+    "pending": 0,
+    "not_passed": []
+  },
+  "required_checks": [
+    {
+      "context": "PR quality gate",
+      "app_id": 15368,
+      "state": "passed",
+      "revision": "head"
+    }
+  ],
+  "branch_rules": [],
+  "workflow_runs": {
+    "total": 4,
+    "not_succeeded": []
+  },
+  "review_threads": {
+    "total": 1,
+    "unresolved_automated": 1,
+    "unresolved_with_person": 0,
+    "threads": [
+      {
+        "id": "PRRT_f1",
+        "participation": "automated",
+        "resolved": false,
+        "outdated": false,
+        "path": "src/Pager.cs",
+        "line": 14,
+        "last_comment": 5201,
+        "comments": [
+          {
+            "author": "greptile-apps",
+            "author_type": "Bot",
+            "is_agent_reply": false,
+            "created_at": "2026-05-04T09:19:00Z",
+            "commit": "4f1c2a9be07d35c68a1f0e4d7b92c3a5f6e81d04",
+            "body": "P1: `source` may be null here, which throws a NullReferenceException. Add a null check before `source.Count`.",
+            "url": null
+          }
+        ]
+      }
+    ]
+  },
+  "reviews": [
+    {
+      "author": "greptile-apps[bot]",
+      "author_type": "Bot",
+      "state": "COMMENTED",
+      "commit": "4f1c2a9be07d35c68a1f0e4d7b92c3a5f6e81d04",
+      "created_at": "2026-05-04T09:20:00Z",
+      "updated_at": null,
+      "body": "Confidence Score: 4/5\n\nOne P1 finding.",
+      "url": null
+    }
+  ],
+  "comments": [],
+  "evidence_gaps": []
+}

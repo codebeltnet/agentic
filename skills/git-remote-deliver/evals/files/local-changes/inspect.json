@@ -1,0 +1,22 @@
+{
+  "schema": "codebeltnet/git-remote-deliver/inspection/1",
+  "observed_at": "2026-05-04T09:30:00Z",
+  "repository": "acme--labs/widget",
+  "workspace": {
+    "repository": "acme--labs/widget",
+    "base": "main",
+    "branch": "v2.4.0/feed-backoff",
+    "is_base_branch": false,
+    "head_sha": "1d5a7c3e9f0b42868cd1e7a3540f9b2d6c8e4a17",
+    "uncommitted_paths": 2,
+    "head_repository": "acme--labs/widget",
+    "remote_branch": "v2.4.0/feed-backoff",
+    "published_sha": null,
+    "unpushed_commits": null,
+    "publication_issue": null,
+    "can_push": true,
+    "pull_request_number": null
+  },
+  "pull_request": null,
+  "evidence_gaps": []
+}

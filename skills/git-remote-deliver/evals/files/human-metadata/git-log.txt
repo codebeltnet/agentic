@@ -1,0 +1,2 @@
+c02e8d71a ✅ cover the retry limit
+7be20c4aa ✨ stop retrying a feed after five attempts

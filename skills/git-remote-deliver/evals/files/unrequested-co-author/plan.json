@@ -1,0 +1,20 @@
+{
+  "schema": "codebeltnet/git-remote-pr/plan/4",
+  "action": "UPDATE",
+  "repository": "acme--labs/widget",
+  "base": "main",
+  "head": "v2.4.0/feed-backoff",
+  "push_required": true,
+  "metadata_write": "NONE",
+  "assignment_write": false,
+  "existing_pr_number": 215,
+  "commit_count": 5,
+  "changed_file_count": 4,
+  "co_author_trailers": [
+    {
+      "commit": "7be20c4aa3f1d95e6087b2c4d19fa8365e0c7d12",
+      "trailer": "Co-Authored-By: Coding Agent <noreply@agent.example>"
+    }
+  ],
+  "approval_id": "APR-5C1E09B7A3D2"
+}

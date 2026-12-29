@@ -1,0 +1,11 @@
+{
+  "Valid": true,
+  "TrailerCount": 1,
+  "VerifiedCoAuthors": [
+    {
+      "Login": "janedoe",
+      "Type": "User",
+      "Line": "Co-authored-by: Jane Doe <jane@example.com>"
+    }
+  ]
+}
