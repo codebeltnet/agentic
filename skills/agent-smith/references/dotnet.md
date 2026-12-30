@@ -27,6 +27,17 @@ When the user explicitly requests EditorConfig, code-style, informational IDE, n
 - Preserve **public API compatibility**; evaluate source, binary, and behavioural impact (see `api-design-and-compatibility.md`).
 - Respect **exception semantics**: throw the right type, preserve stack traces (`throw;`), and do not use exceptions for control flow.
 - DO NOT catch exceptions without recovery, translation, a policy, or added meaningful context.
+- **Design captured expressions as messages.** A guard that uses `CallerArgumentExpression` puts the source text of its argument into the exception, so that text should state the constraint the caller must meet. AVOID extracting a simple condition into a helper solely to remove duplication when the helper's name replaces the useful part:
+
+  ```csharp
+  // Diagnostic: "!IsValid(PartitionLifetime)" - which values are valid?
+  Validator.ThrowIfInvalidState(!IsValid(PartitionLifetime));
+
+  // Diagnostic: "PartitionLifetime is not (PartitionerLifetime.Transient or PartitionerLifetime.Scoped)"
+  Validator.ThrowIfInvalidState(PartitionLifetime is not (PartitionerLifetime.Transient or PartitionerLifetime.Scoped));
+  ```
+
+  Extraction itself is not the problem: a helper that contains the whole guard call keeps the captured text, and one that already reports the constraint needs no inlining. Complex validation, shared business invariants, and predicates with a meaning of their own justify a dedicated method. Where the captured text then says too little, pass an explicit message that names the conditions or permitted values, not only that the check failed.
 - Be explicit about **thread safety**: state it, and back it up; avoid shared mutable state without synchronization.
 
 ## Standard streams and exit codes
