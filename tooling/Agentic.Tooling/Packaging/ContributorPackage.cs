@@ -83,11 +83,11 @@ internal static class ContributorPackage
             : await FindInterimAsync(options, latest, packages, verifyOnly, progress, cancellationToken).ConfigureAwait(false);
         var intended = resolution.Resolved is { } named && IsNewer(named.Version, latest) ? named.Version : null;
         var isOwnBuild = interim?.Fingerprint == Fingerprint(options.RepositoryRoot);
-        var worktrees = isOwnBuild ? [] : await ListOtherWorktreesAsync(options.RepositoryRoot, cancellationToken).ConfigureAwait(false);
+        var (worktrees, discoveryFailure) = isOwnBuild ? ([], null) : await ListOtherWorktreesAsync(options.RepositoryRoot, cancellationToken).ConfigureAwait(false);
 
         string version;
         PackageReadiness readiness;
-        if (interim is not null && (isOwnBuild || await NeedsNoOtherCliAsync(options.RepositoryRoot, interim, intended, worktrees, progress, cancellationToken).ConfigureAwait(false)))
+        if (interim is not null && (isOwnBuild || await NeedsNoOtherCliAsync(options.RepositoryRoot, interim, intended, worktrees, discoveryFailure, progress, cancellationToken).ConfigureAwait(false)))
         {
             if (interim.PublicationFailure is not null)
             {
@@ -114,6 +114,13 @@ internal static class ContributorPackage
             }
 
             version = target.Version;
+            // Only a version that this checkout is known to own, or an explicit one, needs no knowledge of the other worktrees.
+            if (discoveryFailure is not null && (interim is not null || target.IsTemporary))
+            {
+                return new PackageReadiness(false,
+                    $"{AgenticCliVersion.PackageId} {version} was not built: {discoveryFailure}, so {(interim is null ? "that version" : $"the working {interim.Reported}")} may belong to another worktree. Run 'git worktree list --porcelain' in {options.RepositoryRoot}, correct what it reports and sync again, or take the version over deliberately with --version {version} (-Version in tooling/sync-skill-install.ps1).");
+            }
+
             if (target.IsTemporary && worktrees.FirstOrDefault(worktree => worktree.Version == version) is { } owner)
             {
                 return new PackageReadiness(false,
@@ -125,7 +132,7 @@ internal static class ContributorPackage
             if (readiness.Ready && resolution.Resolved?.Source == VersionAuthoritySource.Explicit && !File.Exists(InterimPath(options, version)) &&
                 !await MatchesReleaseAsync(options.RepositoryRoot, version, cancellationToken).ConfigureAwait(false))
             {
-                progress.Warning($"{AgenticCliVersion.PackageId} {version} was selected explicitly and is no build of this checkout: it does not contain its CLI, whose build inputs are not known to equal that release.");
+                progress.Warning($"{AgenticCliVersion.PackageId} {version} was selected explicitly and is no build of this checkout: it may differ from the checkout's CLI, because their build inputs could not be verified as identical.");
             }
         }
 
@@ -182,9 +189,10 @@ internal static class ContributorPackage
     /// <summary>
     /// Whether the contribution of this checkout can keep <paramref name="interim"/>, a build of other sources. A different
     /// fingerprint alone says nothing, because another contribution may have made the difference. What counts is whether this
-    /// checkout changed CLI build inputs since it parted from the worktree that has the sources of the build.
+    /// checkout changed CLI build inputs since it parted from the worktree that has the sources of the build. When the
+    /// worktrees are unknown, only the default branch can show that, and no build counts as this checkout's own.
     /// </summary>
-    private static async Task<bool> NeedsNoOtherCliAsync(string repositoryRoot, InterimBuild interim, string? intended, IReadOnlyList<Worktree> worktrees, ProgressWriter progress, CancellationToken cancellationToken)
+    private static async Task<bool> NeedsNoOtherCliAsync(string repositoryRoot, InterimBuild interim, string? intended, IReadOnlyList<Worktree> worktrees, string? discoveryFailure, ProgressWriter progress, CancellationToken cancellationToken)
     {
         if (worktrees.FirstOrDefault(worktree => HasFingerprint(worktree.Path, interim.Fingerprint)) is { } builder)
         {
@@ -194,7 +202,7 @@ internal static class ContributorPackage
 
         // No worktree has these sources any more. The build of a version that only this checkout names is its own, and outdated.
         var owners = worktrees.Where(worktree => worktree.Version == interim.Version).Select(worktree => worktree.Head).ToArray();
-        if (owners.Length == 0 && intended == interim.Version)
+        if (discoveryFailure is null && owners.Length == 0 && intended == interim.Version)
         {
             return false;
         }
@@ -203,7 +211,8 @@ internal static class ContributorPackage
         {
             if (await IsUnchangedSinceSplitAsync(repositoryRoot, baseline, cancellationToken).ConfigureAwait(false))
             {
-                progress.Warning($"{AgenticCliVersion.PackageId} {interim.Reported} was built from sources that no worktree has now, so it is not proven to contain the CLI that this checkout started from, or may be an earlier state of this checkout. To run this checkout's CLI instead, pass --version {interim.Version} (-Version in tooling/sync-skill-install.ps1).");
+                var origin = discoveryFailure ?? "it was built from sources that no worktree has now";
+                progress.Warning($"{AgenticCliVersion.PackageId} {interim.Reported} was kept, but {origin}, so it is not proven to contain the CLI that this checkout started from, or may be an earlier state of this checkout. To run this checkout's CLI instead, pass --version {interim.Version} (-Version in tooling/sync-skill-install.ps1).");
                 return true;
             }
         }
@@ -223,28 +232,50 @@ internal static class ContributorPackage
         return head.Lines is [local, ..] ? [remote] : [remote, local];
     }
 
-    /// <summary>The other checkouts of this repository, as Git knows them.</summary>
-    private static async Task<IReadOnlyList<Worktree>> ListOtherWorktreesAsync(string repositoryRoot, CancellationToken cancellationToken)
+    /// <summary>The other checkouts of this repository, as Git knows them, or why they are unknown.</summary>
+    internal static async Task<(IReadOnlyList<Worktree> Others, string? Failure)> ListOtherWorktreesAsync(string repositoryRoot, CancellationToken cancellationToken)
     {
-        var self = (await AgenticCliVersion.RunGitAsync(repositoryRoot, ["rev-parse", "--show-toplevel"], cancellationToken).ConfigureAwait(false)).Lines.FirstOrDefault();
+        var self = await AgenticCliVersion.RunGitAsync(repositoryRoot, ["rev-parse", "--show-toplevel"], cancellationToken).ConfigureAwait(false);
+        var list = await AgenticCliVersion.RunGitAsync(repositoryRoot, ["worktree", "list", "--porcelain"], cancellationToken).ConfigureAwait(false);
+        return ReadOtherWorktrees(self, list);
+    }
+
+    /// <summary>Reads what Git answered. Without a complete answer from both commands, no worktree is reported and the failure is.</summary>
+    internal static (IReadOnlyList<Worktree> Others, string? Failure) ReadOtherWorktrees((int? ExitCode, string[] Lines) self, (int? ExitCode, string[] Lines) list)
+    {
+        if (self.ExitCode != 0 || self.Lines is not [var root, ..])
+        {
+            return ([], Describe("rev-parse --show-toplevel", self.ExitCode));
+        }
+
         var worktrees = new List<Worktree>();
         var (path, head) = (string.Empty, string.Empty);
-        foreach (var line in (await AgenticCliVersion.RunGitAsync(repositoryRoot, ["worktree", "list", "--porcelain"], cancellationToken).ConfigureAwait(false)).Lines)
+        var (entries, described) = (0, 0);
+        foreach (var line in list.Lines)
         {
-            // Each entry names its path, its commit, and then a branch or that it is detached.
+            // Each entry names its path, its commit, and then a branch or that it is detached; a bare one has neither.
             var separator = line.IndexOf(' ');
             var value = line[(separator + 1)..];
             switch (separator < 0 ? line : line[..separator])
             {
-                case "worktree": path = value; break;
+                case "worktree": path = value; entries++; break;
                 case "HEAD": head = value; break;
-                case "branch" or "detached" when path != self && Directory.Exists(path):
-                    worktrees.Add(new Worktree(path, head, value.Replace("refs/heads/", string.Empty, StringComparison.Ordinal), ReleaseVersionConvention.TryParseBranchVersion(value, out var version, requireVPrefix: true) ? version : null));
+                case "bare": described++; break;
+                case "branch" or "detached":
+                    described++;
+                    if (path != root && Directory.Exists(path))
+                    {
+                        worktrees.Add(new Worktree(path, head, value.Replace("refs/heads/", string.Empty, StringComparison.Ordinal), ReleaseVersionConvention.TryParseBranchVersion(value, out var version, requireVPrefix: true) ? version : null));
+                    }
+
                     break;
             }
         }
 
-        return worktrees;
+        return list.ExitCode == 0 && entries > 0 && entries == described ? (worktrees, null) : ([], Describe("worktree list --porcelain", list.ExitCode));
+
+        static string Describe(string command, int? exitCode) =>
+            $"the other worktrees could not be established ('git {command}' {exitCode switch { null => "timed out", 0 => "gave no complete answer", _ => $"failed with exit code {exitCode}" }})";
     }
 
     /// <summary>Another worktree can be edited while it is read; then its sources are not known.</summary>
@@ -712,7 +743,7 @@ internal static class ContributorPackage
     /// <param name="PublicationFailure">Why it is unknown whether the version was published, or <see langword="null"/> when it was not.</param>
     private sealed record InterimBuild(string Version, string Reported, string Fingerprint, string? PublicationFailure);
 
-    private sealed record Worktree(string Path, string Head, string Branch, string? Version);
+    internal sealed record Worktree(string Path, string Head, string Branch, string? Version);
 
     private sealed record OfficialProbe(bool Known, bool Published, string? ContentHash, string Detail, bool IsUnlisted = false);
 
