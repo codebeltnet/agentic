@@ -103,7 +103,7 @@ Select a skill to read its instructions, examples and approval rules.
 | [dotnet-docfx-digest](skills/dotnet-docfx-digest/SKILL.md) | Check DocFX documentation and executable examples. |
 | [markdown-illustrator](skills/markdown-illustrator/SKILL.md) | Create illustrations for Markdown documents. |
 | [git-nuget-readme](skills/git-nuget-readme/SKILL.md) | Prepare a package README for NuGet. |
-| [git-keep-a-changelog](skills/git-keep-a-changelog/SKILL.md) | Turn branch changes into a changelog entry. |
+| [git-keep-a-changelog](skills/git-keep-a-changelog/SKILL.md) | Turn the changes of a branch or an unpublished release into a changelog entry. |
 | [git-nuget-release-notes](skills/git-nuget-release-notes/SKILL.md) | Write release notes for each NuGet package. |
 | [git-nuget-tp](skills/git-nuget-tp/SKILL.md) | Configure NuGet Trusted Publishing. |
 | [git-remote-release](skills/git-remote-release/SKILL.md) | Prepare a GitHub release and credit contributors. |
