@@ -498,11 +498,14 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
                 File.Copy(File.Exists(artifact) ? artifact : throw new FileNotFoundException("AGENTIC_CLI_PACKAGE_SOURCE does not hold the package of this build's version.", artifact), Path.Combine(Feed, Path.GetFileName(artifact)));
             }
 
-            // The tool under test must be built at the authoritative intended version so versionless dnx finds a stable
-            // package (MinVer's untagged alpha prerelease is ignored by versionless dnx).
-            var explicitVersion = Environment.GetEnvironmentVariable("AGENTIC_CLI_VERSION");
-            var intended = Packaging.AgenticCliVersion.Read(SkillScript.RepositoryRoot, explicitVersion);
-            if (Version != intended) throw new InvalidOperationException($"The tool under test was built as {Version}, but version authority resolved {intended}. Build the tests with -p:MinVerVersionOverride={intended}, as validate-repository does.");
+            // The tool under test must be built at the version that validation resolved, or at the authoritative one. A checkout
+            // that names none still needs a stable version, because versionless dnx ignores MinVer's untagged prerelease.
+            // A release artifact always needs the authoritative version.
+            var stated = Environment.GetEnvironmentVariable("AGENTIC_CLI_VERSION") is { Length: > 0 } value ? value : null;
+            var intended = string.IsNullOrEmpty(release)
+                ? (await Packaging.AgenticCliVersion.TryResolveAsync(SkillScript.RepositoryRoot, stated)).Resolved?.Version
+                : (await Packaging.AgenticCliVersion.ResolveAsync(SkillScript.RepositoryRoot, stated)).Version;
+            if (Version != (intended ?? Version) || Version.Contains('-', StringComparison.Ordinal)) throw new InvalidOperationException($"The tool under test was built as {Version}, not as {intended ?? "a stable version"}. Run the tests through 'agentic-tooling validate-repository --suite Tooling', or build them with -p:MinVerVersionOverride=<version>, where 'agentic-tooling cli-development-version' prints the version.");
 
             var configuration = new DirectoryInfo(Path.GetDirectoryName(AgenticCli.BuildOutput)!).Parent!.Name;
             var project = Path.Combine(SkillScript.RepositoryRoot, Packaging.AgenticCliVersion.Project);

@@ -21,6 +21,7 @@ internal static class Program
                                        [--progress-file <file>] [--json] [--quiet] [--no-heartbeat] [--heartbeat-seconds <n>]
           agentic-tooling sync-skill-install [--repository-root <dir>] [--skill <name>]... [--verify-only] [--prune] [--feed <dir>] [--official-source <source>] [--version <version>] [observability]
           agentic-tooling cli-version [--repository-root <dir>] [--version <version>]
+          agentic-tooling cli-development-version [--repository-root <dir>] [--version <version>] [--official-source <source>]
           agentic-tooling build-file-app --source <file>
           agentic-tooling validate-metadata [--repository-root <dir>] [--ref <ref>]
           agentic-tooling stamp-launcher-guidance [--repository-root <dir>]
@@ -63,6 +64,13 @@ internal static class Program
                     Item file: { "schema": "codebeltnet/agentic/parallel-items/1",
                                  "items": [ { "name": "x", "workingDirectory": "dir", "environment": { }, "steps": [ ] } ] }
                     Exit 0 only when every item passed; 1 when one failed or timed out; 2 for an invalid item file.
+        cli-version Prints the authoritative version for a release: --version, a v<version>/<topic> branch (or pull request head
+                    branch), or a v<version> tag on HEAD. Exit 1 when there is none; it is never derived.
+        cli-development-version
+                    Prints the version that validation and evaluation build a checkout with: the authoritative one, or, when the
+                    checkout names none, the latest official version plus one patch. That temporary version has no release
+                    authority. validate-local, validate-repository, run-ci-suite, prepare-evals and sync-skill-install apply the
+                    same rule and need no --version. Exit 1 when the official version is needed and cannot be read.
         stamp-launcher-guidance
                     Writes AgenticCliVersion.LauncherReference to references/sdk-launcher.md in every skill that runs
                     Codebelt.Agentic.Cli, and prints each file it changed. SKILL.md points to that reference;
@@ -105,6 +113,7 @@ internal static class Program
                 "run-parallel" => await RunParallelCommand.RunAsync(ParseRunParallel(args[1..]), Console.Out, Console.Error, cancellation.Token).ConfigureAwait(false),
                 "sync-skill-install" => await SyncSkillInstallAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "cli-version" => await CliVersionAsync(args[1..], cancellation.Token).ConfigureAwait(false),
+                "cli-development-version" => await CliDevelopmentVersionAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "build-file-app" => await BuildFileAppAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "validate-metadata" => await ValidateMetadataAsync(args[1..], cancellation.Token).ConfigureAwait(false),
                 "stamp-launcher-guidance" => StampLauncherGuidance(args[1..]),
@@ -173,6 +182,28 @@ internal static class Program
         try
         {
             var resolved = await AgenticCliVersion.ResolveAsync(repositoryRoot, explicitVersion, cancellationToken: cancellationToken).ConfigureAwait(false);
+            Console.Out.WriteLine(resolved.Version);
+            return 0;
+        }
+        catch (InvalidDataException exception)
+        {
+            Console.Error.WriteLine(exception.Message);
+            return 1;
+        }
+    }
+
+    /// <summary>Prints the version that development builds of this checkout carry; what established it goes to stderr.</summary>
+    private static async Task<int> CliDevelopmentVersionAsync(string[] args, CancellationToken cancellationToken)
+    {
+        var arguments = new ArgumentReader(args);
+        var repositoryRoot = arguments.RepositoryRoot();
+        var explicitVersion = arguments.Optional("--version");
+        var officialSource = arguments.Optional("--official-source") ?? ContributorPackageOptions.NuGetOrg;
+        arguments.EnsureConsumed();
+        try
+        {
+            var resolved = await AgenticCliDevelopmentVersion.ResolveAsync(repositoryRoot, explicitVersion, officialSource, cancellationToken: cancellationToken).ConfigureAwait(false);
+            Console.Error.WriteLine($"{AgenticCliVersion.PackageId} {resolved.Version}: {resolved.Detail}");
             Console.Out.WriteLine(resolved.Version);
             return 0;
         }
