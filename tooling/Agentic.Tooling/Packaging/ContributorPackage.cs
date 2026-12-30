@@ -115,7 +115,9 @@ internal static class ContributorPackage
 
             version = target.Version;
             // Only a version that this checkout is known to own, or an explicit one, needs no knowledge of the other worktrees.
-            if (discoveryFailure is not null && (interim is not null || target.IsTemporary))
+            // A package in the feed occupies its version, also when it is no usable interim package.
+            var isOccupied = resolution.Resolved?.Source != VersionAuthoritySource.Explicit && File.Exists(InterimPath(options, version));
+            if (discoveryFailure is not null && (interim is not null || target.IsTemporary || isOccupied))
             {
                 return new PackageReadiness(false,
                     $"{AgenticCliVersion.PackageId} {version} was not built: {discoveryFailure}, so {(interim is null ? "that version" : $"the working {interim.Reported}")} may belong to another worktree. Run 'git worktree list --porcelain' in {options.RepositoryRoot}, correct what it reports and sync again, or take the version over deliberately with --version {version} (-Version in tooling/sync-skill-install.ps1).");

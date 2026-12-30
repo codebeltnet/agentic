@@ -107,6 +107,15 @@ public sealed class ContributorWorktreeDiscoveryTest(ITestOutputHelper output) :
             var named = await EnsureAsync(Named(fresh, "v0.0.4/topic"));
             Assert.True(named.Ready, named.Summary);
 
+            // A package without a complete cached copy is no usable interim, but its version is still occupied.
+            var metadata = Directory.EnumerateFiles(Path.Combine(packages, "codebelt.agentic.cli", "0.0.2"), "*.nupkg.metadata").Single();
+            File.Move(metadata, temp.File("metadata"));
+            var occupied = await EnsureAsync(Named(options, "v0.0.2/topic"));
+            Assert.False(occupied.Ready);
+            Assert.Contains("--version 0.0.2", occupied.Summary, StringComparison.Ordinal);
+            Assert.Equal(working, ContributorPackage.Sha512(interim));
+            File.Move(temp.File("metadata"), metadata);
+
             // The deliberate takeover.
             var explicitly = await EnsureAsync(options with { Version = "0.0.2" });
             Assert.True(explicitly.Ready, explicitly.Summary);
