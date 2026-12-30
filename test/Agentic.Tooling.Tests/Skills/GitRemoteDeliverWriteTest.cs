@@ -262,10 +262,10 @@ public sealed class GitRemoteDeliverWriteTest(ITestOutputHelper output) : Test(o
         run = f.GitHub["runs"]![0]!.AsObject();
         run["event"] = "pull_request";
         run["pull_requests"] = new JsonArray();
-        f.GitHub["open_pull_requests"] = PullRequests(7, 9);
+        f.GitHub["open_pull_requests"] = GitRemoteDeliverFixture.CreatePullRequests((7, "acme/widget"), (9, "acme/widget"));
         f.AssertRefused(await f.RetryAsync("--job", "51"), "may belong to #9");
 
-        f.GitHub["open_pull_requests"] = PullRequests(7);
+        f.GitHub["open_pull_requests"] = GitRemoteDeliverFixture.CreatePullRequests((7, "acme/widget"), (8, "acme/widget-fork"));
         Assert.Equal("retried", (await f.RetryAsync("--job", "51")).Json.Text("result"));
     }
 

@@ -78,7 +78,8 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
 
         // GitHub names no pull request for a run of a fork, so with a sibling nothing shows that this one was validated.
         f.GitHub["runs"]![0]!["pull_requests"] = new JsonArray();
-        f.GitHub["open_pull_requests"] = new JsonArray(new JsonObject { ["number"] = 7 }, new JsonObject { ["number"] = 9 });
+        // GitHub filters by owner and branch, so a repository of the same owner can appear with the same branch name.
+        f.GitHub["open_pull_requests"] = GitRemoteDeliverFixture.CreatePullRequests((7, "acme/widget"), (8, "acme/widget-fork"), (9, "acme/widget"));
         var shared = await f.InspectAsync();
         Assert.Empty(shared["workflow_runs"]!["started"]!.AsArray());
         Assert.Equal([9], shared["pull_request"]!["same_head_pull_requests"]!.AsArray().Select(number => (int)number!));
@@ -244,6 +245,36 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
         Assert.Empty(f.Writes);
         var edited = await f.PlanAndExecuteAsync(await f.PrepareAsync("title"), edit: "title", title: "Another title");
         Assert.Equal(0, edited.Code);
+    }
+
+    [Theory]
+    [InlineData("https://github.com/acme/widget.git", "https://github.com/other/widget.git")]
+    [InlineData("https://github.com/other/widget.git", "https://github.com/acme/widget.git")]
+    public async Task SecondRemoteUrl_ShouldStopThePush(string first, string second)
+    {
+        // Git reads from the first URL and pushes to all of them.
+        using var f = await GitRemotePrFixture.CreateOpenAsync();
+        await f.AddGuideAsync();
+        await f.GitAsync("config", "--unset-all", "remote.origin.url");
+        await f.GitAsync("config", "--add", "remote.origin.url", first);
+        await f.GitAsync("config", "--add", "remote.origin.url", second);
+
+        var workspace = (await f.InspectAsync("--repository", "acme/widget", "--pull-request", "7")).Json["workspace"]!;
+
+        Assert.Equal(first.Contains("acme", StringComparison.Ordinal) ? "acme/widget" : "other/widget", (string)workspace["head_repository"]!);
+        if (first.Contains("acme", StringComparison.Ordinal))
+        {
+            Assert.Contains("pushes to another location", (string)workspace["publication_issue"]!, StringComparison.Ordinal);
+            var planned = await f.PlanAsync(await f.PrepareAsync("two-urls"), allowFailure: true, push: true);
+            Assert.Equal(1, planned.Code);
+            Assert.Contains("pushes to another location", planned.Stdout, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.False((bool)workspace["is_pull_request_head"]!);
+        }
+
+        Assert.Empty(f.Writes);
     }
 
     [Fact]

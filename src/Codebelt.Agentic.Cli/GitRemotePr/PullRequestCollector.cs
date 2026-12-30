@@ -373,12 +373,15 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
 
     private async Task<(string Remote, string Branch, bool SetUpstream, Dictionary<string, string> Remotes)> ResolveHeadAsync(string branch)
     {
-        // One call reads every remote URL and all tracking settings. The last value of a key wins, as in `git config --get`.
+        // One call reads every remote URL and all tracking settings. The last value of a key wins, as in `git config --get`,
+        // except for a remote with several URLs: Git reads from the first one.
         var settings = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var entry in (await tools.TryGitAsync("config", "-z", "--get-regexp", @"^(remote\..*\.url|branch\..*\.(remote|merge))$")).Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {
             var split = entry.IndexOf('\n');
-            if (split > 0) settings[entry[..split]] = entry[(split + 1)..].Trim();
+            if (split <= 0) continue;
+            var (key, value) = (entry[..split], entry[(split + 1)..].Trim());
+            if (!key.StartsWith("remote.", StringComparison.Ordinal) || !settings.ContainsKey(key)) settings[key] = value;
         }
 
         var remotes = new Dictionary<string, string>(StringComparer.Ordinal);

@@ -59,6 +59,13 @@ internal sealed class GitRemoteDeliverFixture : IDisposable
         ["author"] = new JsonObject { ["login"] = login, ["__typename"] = type },
     };
 
+    /// <summary>Open pull requests with the head branch of the selected one, each from the named repository.</summary>
+    public static JsonArray CreatePullRequests(params (int Number, string Repository)[] pullRequests) => new([.. pullRequests.Select(pullRequest => (JsonNode)new JsonObject
+    {
+        ["number"] = pullRequest.Number,
+        ["head"] = new JsonObject { ["ref"] = "feature", ["repo"] = new JsonObject { ["full_name"] = pullRequest.Repository } },
+    })]);
+
     public void Require(params string[] contexts) => GitHub["rules"]!.AsArray().Add(new JsonObject
     {
         ["type"] = "required_status_checks",
