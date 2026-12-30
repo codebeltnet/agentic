@@ -30,8 +30,9 @@ internal sealed record ContributorPackageOptions(
     public const string SourceName = "codebelt-agentic-local";
 
     /// <summary><c>~/.nuget/agentic-local-feed</c>, beside the default global packages folder.</summary>
-    public static string DefaultFeed =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "agentic-local-feed");
+    public static string DefaultFeed => FeedOf(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+
+    public static string FeedOf(string profileRoot) => Path.Combine(profileRoot, ".nuget", "agentic-local-feed");
 }
 
 /// <summary>Whether the package that skills pin is usable, and why not.</summary>
@@ -63,6 +64,7 @@ internal static class ContributorPackage
 {
     private const string LocalMarker = "+local.";
     private static readonly string LowerId = AgenticCliVersion.PackageId.ToLowerInvariant();
+    private const string ProbeProject = "probe.proj";
     private static readonly TimeSpan DnxTimeout = TimeSpan.FromMinutes(3);
 
     /// <summary>The caller holds <see cref="AcquireLockAsync"/>, so the package and the skills that need it change together.</summary>
@@ -81,15 +83,15 @@ internal static class ContributorPackage
             : await FindInterimAsync(options, latest, packages, verifyOnly, progress, cancellationToken).ConfigureAwait(false);
         var intended = resolution.Resolved is { } named && IsNewer(named.Version, latest) ? named.Version : null;
         var isOwnBuild = interim?.Fingerprint == Fingerprint(options.RepositoryRoot);
-        var worktrees = interim is null || isOwnBuild ? [] : await ListOtherWorktreesAsync(options.RepositoryRoot, cancellationToken).ConfigureAwait(false);
+        var worktrees = isOwnBuild ? [] : await ListOtherWorktreesAsync(options.RepositoryRoot, cancellationToken).ConfigureAwait(false);
 
         string version;
         PackageReadiness readiness;
         if (interim is not null && (isOwnBuild || await NeedsNoOtherCliAsync(options.RepositoryRoot, interim, intended, worktrees, progress, cancellationToken).ConfigureAwait(false)))
         {
-            if (!latest.Known)
+            if (interim.PublicationFailure is not null)
             {
-                progress.Warning($"{AgenticCliVersion.PackageId} {interim.Version}: publication could not be established ({latest.Detail}); keeping the interim package line.");
+                progress.Warning($"{AgenticCliVersion.PackageId} {interim.Version}: publication could not be established ({interim.PublicationFailure}); keeping the interim package line.");
             }
 
             version = interim.Version;
@@ -101,29 +103,24 @@ internal static class ContributorPackage
         }
         else
         {
-            DevelopmentVersion? target;
-            if (interim is not null && intended is null && latest.Known)
+            // A changed checkout may continue an interim version only when that version is known to be unpublished.
+            var continued = intended is null ? interim : null;
+            var (target, failure) = continued is null
+                ? await SelectTargetAsync(options, resolution, latest, cancellationToken).ConfigureAwait(false)
+                : (new DevelopmentVersion(continued.Version, IsTemporary: true, $"the unpublished interim package {continued.Reported}, which this checkout continues without release authority"), continued.PublicationFailure);
+            if (failure is not null || target is null)
             {
-                if (worktrees.FirstOrDefault(worktree => worktree.Version == interim.Version) is { } owner)
-                {
-                    return new PackageReadiness(false,
-                        $"{AgenticCliVersion.PackageId} {interim.Version} is the version of '{owner.Branch}' in {owner.Path}, and this checkout's CLI build inputs changed: its build would replace that CLI ({interim.Reported}). Sync that worktree or merge the changes first, or take the version over deliberately with --version {interim.Version} (-Version in tooling/sync-skill-install.ps1).");
-                }
-
-                target = new DevelopmentVersion(interim.Version, IsTemporary: true, $"the unpublished interim package {interim.Reported}, which this checkout continues without release authority");
-            }
-            else
-            {
-                target = await SelectTargetAsync(options, resolution, latest, cancellationToken).ConfigureAwait(false);
-            }
-
-            if (target is null)
-            {
-                return new PackageReadiness(false, AgenticCliDevelopmentVersion.FormatUnknownOfficial(latest.Detail));
+                return new PackageReadiness(false, AgenticCliDevelopmentVersion.FormatUnknownOfficial(failure ?? latest.Detail));
             }
 
             version = target.Version;
-            readiness = await ActivateAsync(options, target, isUnpublished: version == interim?.Version, latest, packages, verifyOnly, progress, cancellationToken).ConfigureAwait(false);
+            if (target.IsTemporary && worktrees.FirstOrDefault(worktree => worktree.Version == version) is { } owner)
+            {
+                return new PackageReadiness(false,
+                    $"{AgenticCliVersion.PackageId} {version} is the version of '{owner.Branch}' in {owner.Path}, and this checkout needs a build of its own CLI, which would take that version over. Sync that worktree or merge the changes first, or take the version over deliberately with --version {version} (-Version in tooling/sync-skill-install.ps1).");
+            }
+
+            readiness = await ActivateAsync(options, target, isUnpublished: target.IsTemporary || (version == interim?.Version && interim.PublicationFailure is null), latest, packages, verifyOnly, progress, cancellationToken).ConfigureAwait(false);
             if (readiness.Ready && resolution.Resolved?.Source == VersionAuthoritySource.Explicit && version == latest.Latest &&
                 !await MatchesReleaseAsync(options.RepositoryRoot, version, cancellationToken).ConfigureAwait(false))
             {
@@ -143,7 +140,7 @@ internal static class ContributorPackage
 
     /// <summary>
     /// The interim package that versionless <c>dnx</c> selects over the official one, when it runs as a build of this sync and
-    /// its version was not published, listed or not. A copy missing from the package cache is acquired from the feed again.
+    /// its version is not known to be published, listed or not. A copy missing from the package cache is acquired from the feed again.
     /// </summary>
     private static async Task<InterimBuild?> FindInterimAsync(ContributorPackageOptions options, OfficialVersion latest, string packages, bool verifyOnly, ProgressWriter progress, CancellationToken cancellationToken)
     {
@@ -168,13 +165,17 @@ internal static class ContributorPackage
             return null;
         }
 
-        var official = latest.Known ? await ProbeOfficialAsync(options.OfficialSource, version, cancellationToken).ConfigureAwait(false) : null;
-        if (official is { IsUnlisted: true })
+        var official = latest.Known
+            ? await ProbeOfficialAsync(options.OfficialSource, version, cancellationToken).ConfigureAwait(false)
+            : new OfficialProbe(false, false, null, latest.Detail);
+        if (official.IsUnlisted)
         {
             progress.Warning($"{AgenticCliVersion.PackageId} {version} was published and is unlisted now, so its interim package is not reused.");
         }
 
-        return official is { Published: true } or { IsUnlisted: true } ? null : new InterimBuild(version, reported, reported[(version.Length + LocalMarker.Length)..]);
+        return official.Published || official.IsUnlisted
+            ? null
+            : new InterimBuild(version, reported, reported[(version.Length + LocalMarker.Length)..], official.Known ? null : official.Detail);
     }
 
     /// <summary>
@@ -197,7 +198,7 @@ internal static class ContributorPackage
             return false;
         }
 
-        foreach (var baseline in (string[])[.. owners, "refs/remotes/origin/HEAD", "refs/heads/main"])
+        foreach (var baseline in (string[])[.. owners, .. await ListDefaultBranchAsync(repositoryRoot, cancellationToken).ConfigureAwait(false)])
         {
             if (await IsUnchangedSinceSplitAsync(repositoryRoot, baseline, cancellationToken).ConfigureAwait(false))
             {
@@ -207,6 +208,20 @@ internal static class ContributorPackage
         }
 
         return false;
+    }
+
+    /// <summary>The default branch of the remote, or else the local one. A checkout is no baseline for itself, so on that local branch there is none.</summary>
+    private static async Task<string[]> ListDefaultBranchAsync(string repositoryRoot, CancellationToken cancellationToken)
+    {
+        const string remote = "refs/remotes/origin/HEAD";
+        const string local = "refs/heads/main";
+        if ((await AgenticCliVersion.RunGitAsync(repositoryRoot, ["rev-parse", "--verify", "--quiet", remote], cancellationToken).ConfigureAwait(false)).ExitCode == 0)
+        {
+            return [remote];
+        }
+
+        var head = await AgenticCliVersion.RunGitAsync(repositoryRoot, ["symbolic-ref", "--quiet", "HEAD"], cancellationToken).ConfigureAwait(false);
+        return head.Lines is [local, ..] ? [] : [local];
     }
 
     /// <summary>The other checkouts of this repository, as Git knows them.</summary>
@@ -266,26 +281,39 @@ internal static class ContributorPackage
         }
     }
 
-    /// <summary>What this checkout must run, or <see langword="null"/> when no version can be established.</summary>
-    private static async Task<DevelopmentVersion?> SelectTargetAsync(ContributorPackageOptions options, VersionResolution resolution, OfficialVersion latest, CancellationToken cancellationToken)
+    /// <summary>What this checkout must run, or why no version can be established.</summary>
+    private static async Task<(DevelopmentVersion? Target, string? Failure)> SelectTargetAsync(ContributorPackageOptions options, VersionResolution resolution, OfficialVersion latest, CancellationToken cancellationToken)
     {
         var intended = resolution.Resolved;
         if (intended is not null && (intended.Source == VersionAuthoritySource.Explicit || latest.Latest is null || NuGetVersion.Compare(intended.Version, latest.Latest) > 0))
         {
-            return new DevelopmentVersion(intended.Version, IsTemporary: false, intended.Detail);
+            return (new DevelopmentVersion(intended.Version, IsTemporary: false, intended.Detail), null);
         }
 
         if (latest.Latest is null)
         {
-            return null;
+            return (null, latest.Detail);
         }
 
         var reason = intended is null ? resolution.Reason : $"{intended.Detail} is not newer than the official {latest.Latest}";
         var development = AgenticCliDevelopmentVersion.After(latest.Latest, reason);
         // Another checkout's build of the temporary version outranks the official package, so this checkout replaces it instead.
-        return !File.Exists(InterimPath(options, development.Version)) && await MatchesReleaseAsync(options.RepositoryRoot, latest.Latest, cancellationToken).ConfigureAwait(false)
-            ? new DevelopmentVersion(latest.Latest, IsTemporary: false, $"release tag 'v{latest.Latest}', whose build inputs this checkout has unchanged ({reason})")
-            : development;
+        if (!File.Exists(InterimPath(options, development.Version)) && await MatchesReleaseAsync(options.RepositoryRoot, latest.Latest, cancellationToken).ConfigureAwait(false))
+        {
+            return (new DevelopmentVersion(latest.Latest, IsTemporary: false, $"release tag 'v{latest.Latest}', whose build inputs this checkout has unchanged ({reason})"), null);
+        }
+
+        // The search leaves out unlisted versions, but their numbers are taken.
+        while (true)
+        {
+            var (isTaken, detail) = await ExistsAsync(options.OfficialSource, development.Version, cancellationToken).ConfigureAwait(false);
+            if (isTaken != true)
+            {
+                return isTaken is null ? (null, detail) : (development, null);
+            }
+
+            development = AgenticCliDevelopmentVersion.After(development.Version, reason);
+        }
     }
 
     private static async Task<bool> IsCurrentAsync(ContributorPackageOptions options, string version, string expected, string packages, CancellationToken cancellationToken)
@@ -308,9 +336,9 @@ internal static class ContributorPackage
         var interim = InterimPath(options, version);
         var cached = CachedPath(packages, version);
 
-        // A temporary version always stands for this checkout, so an official package of that number is never its substitute.
+        // What was established as unpublished, as every temporary version is, needs no second lookup.
         OfficialProbe official;
-        if (target.IsTemporary || isUnpublished || !latest.Known)
+        if (isUnpublished || !latest.Known)
         {
             official = new OfficialProbe(latest.Known, false, null, latest.Detail);
         }
@@ -341,7 +369,7 @@ internal static class ContributorPackage
             if (!File.Exists(interim))
             {
                 // A cached official package stands in for this checkout only when it was asked for or has the same sources.
-                var isAcceptable = !string.IsNullOrWhiteSpace(options.Version) || await MatchesReleaseAsync(options.RepositoryRoot, version, cancellationToken).ConfigureAwait(false);
+                var isAcceptable = options.Version is not null || await MatchesReleaseAsync(options.RepositoryRoot, version, cancellationToken).ConfigureAwait(false);
                 var executable = isAcceptable && Directory.Exists(cached) ? await RunAsync([options.OfficialSource], packages, version, cancellationToken).ConfigureAwait(false) : null;
                 if (executable == version)
                 {
@@ -532,24 +560,37 @@ internal static class ContributorPackage
     /// </summary>
     public static string Fingerprint(string repositoryRoot)
     {
-        var project = Path.GetDirectoryName(AgenticCliVersion.Project)!;
-        var files = AgenticCliBuild.SourceFiles(repositoryRoot)
-            .Concat(Directory.EnumerateFiles(repositoryRoot, "Directory.*", SearchOption.TopDirectoryOnly))
-            .Concat(Directory.Exists(Path.Combine(repositoryRoot, ".nuget")) ? Directory.EnumerateFiles(Path.Combine(repositoryRoot, ".nuget"), "*", SearchOption.AllDirectories) : [])
-            .Select(file => (Relative: Path.GetRelativePath(repositoryRoot, file).Replace('\\', '/'), File: file))
-            .Where(entry => !entry.Relative.Split('/').Any(part => part is "bin" or "obj"))
-            .Where(entry => !entry.Relative.StartsWith(".nuget/", StringComparison.Ordinal) || entry.Relative == ".nuget/icon.png" ||
-                entry.Relative.StartsWith($".nuget/{Path.GetFileName(project)}/", StringComparison.Ordinal))
-            .OrderBy(entry => entry.Relative, StringComparer.Ordinal);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        foreach (var (relative, file) in files)
+        foreach (var relative in EnumeratePackageInputs(repositoryRoot).Order(StringComparer.Ordinal))
         {
             hash.AppendData(Encoding.UTF8.GetBytes(relative + "\0"));
-            hash.AppendData(File.ReadAllBytes(file));
+            hash.AppendData(File.ReadAllBytes(Path.Combine(repositoryRoot, relative)));
             hash.AppendData("\0"u8);
         }
 
         return Convert.ToHexStringLower(hash.GetHashAndReset())[..12];
+    }
+
+    /// <summary>
+    /// The one definition of what changes the packed tool. <see cref="AgenticCliBuild.IsBuildInput"/> answers another question:
+    /// what an unpackaged build needs, which includes analyzer settings and leaves out the package metadata.
+    /// </summary>
+    private static bool IsPackageInput(string relative) =>
+        !relative.Split('/').Any(part => part is "bin" or "obj") &&
+        (relative.StartsWith("src/", StringComparison.Ordinal) ||
+            Path.GetDirectoryName(relative)?.Replace('\\', '/') == "assets/dotnet-docfx-digest" ||
+            (relative.StartsWith("Directory.", StringComparison.Ordinal) && !relative.Contains('/', StringComparison.Ordinal)) ||
+            relative == ".nuget/icon.png" || relative.StartsWith($".nuget/{AgenticCliVersion.PackageId}/", StringComparison.Ordinal));
+
+    /// <summary>The package inputs on disk, relative to the root, whether or not Git tracks or ignores them: the build reads them all.</summary>
+    private static IEnumerable<string> EnumeratePackageInputs(string repositoryRoot)
+    {
+        var metadata = Path.Combine(repositoryRoot, ".nuget");
+        return AgenticCliBuild.SourceFiles(repositoryRoot)
+            .Concat(Directory.EnumerateFiles(repositoryRoot))
+            .Concat(Directory.Exists(metadata) ? Directory.EnumerateFiles(metadata, "*", SearchOption.AllDirectories) : [])
+            .Select(file => Path.GetRelativePath(repositoryRoot, file).Replace('\\', '/'))
+            .Where(IsPackageInput);
     }
 
     /// <summary>Whether this checkout has the CLI build inputs of the release tag, which the official package was built from. A tag that is absent proves nothing.</summary>
@@ -558,19 +599,18 @@ internal static class ContributorPackage
 
     /// <summary>
     /// Whether the working tree has the <see cref="Fingerprint"/> inputs of <paramref name="commit"/>: committed, staged,
-    /// unstaged and untracked additions, modifications and deletions all count.
+    /// unstaged, untracked and ignored additions, modifications and deletions all count.
     /// </summary>
     private static async Task<bool> HasBuildInputsOfAsync(string repositoryRoot, string commit, CancellationToken cancellationToken)
     {
-        string[] inputs = ["--", "src", "assets/dotnet-docfx-digest", "Directory.*", ".nuget/icon.png", $".nuget/{AgenticCliVersion.PackageId}"];
-        var changed = await AgenticCliVersion.RunGitAsync(repositoryRoot, ["diff", "--quiet", commit, .. inputs], cancellationToken).ConfigureAwait(false);
-        if (changed.ExitCode != 0)
+        var changed = await AgenticCliVersion.RunGitAsync(repositoryRoot, ["-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", commit, "--"], cancellationToken).ConfigureAwait(false);
+        if (changed.ExitCode != 0 || changed.Lines.Any(IsPackageInput))
         {
             return false;
         }
 
-        var untracked = await AgenticCliVersion.RunGitAsync(repositoryRoot, ["ls-files", "--others", "--exclude-standard", .. inputs], cancellationToken).ConfigureAwait(false);
-        return untracked is { ExitCode: 0, Lines.Length: 0 };
+        var tracked = await AgenticCliVersion.RunGitAsync(repositoryRoot, ["-c", "core.quotepath=off", "ls-files"], cancellationToken).ConfigureAwait(false);
+        return tracked.ExitCode == 0 && !EnumeratePackageInputs(repositoryRoot).Except(tracked.Lines, StringComparer.Ordinal).Any();
     }
 
     private static async Task<PackageReadiness> ReconcilePublishedAsync(ContributorPackageOptions options, string version, string interim, string cached,
@@ -670,7 +710,8 @@ internal static class ContributorPackage
         }
     }
 
-    private sealed record InterimBuild(string Version, string Reported, string Fingerprint);
+    /// <param name="PublicationFailure">Why it is unknown whether the version was published, or <see langword="null"/> when it was not.</param>
+    private sealed record InterimBuild(string Version, string Reported, string Fingerprint, string? PublicationFailure);
 
     private sealed record Worktree(string Path, string Head, string Branch, string? Version);
 
@@ -690,25 +731,35 @@ internal static class ContributorPackage
 
         if (output.Contains("is not found in NuGet feeds", StringComparison.Ordinal))
         {
-            // dnx does not see an unlisted version either; an exact download does.
-            (exit, output) = await DownloadAsync(source, version, cancellationToken).ConfigureAwait(false);
-            if (exit == 0 || output.Contains("Unable to find a valid package version", StringComparison.Ordinal))
-            {
-                return new OfficialProbe(true, false, null, exit == 0 ? "unlisted" : "not published", IsUnlisted: exit == 0);
-            }
+            // dnx does not see an unlisted version either.
+            var (exists, detail) = await ExistsAsync(source, version, cancellationToken).ConfigureAwait(false);
+            return new OfficialProbe(exists is not null, false, null, detail, IsUnlisted: exists == true);
         }
 
         return new OfficialProbe(false, false, null, Tail(new StringBuilder(output)).Trim());
     }
 
-    private static async Task<(int? Exit, string Output)> DownloadAsync(string source, string version, CancellationToken cancellationToken)
+    /// <summary>
+    /// Whether <paramref name="source"/> has exactly this version, listed or not; <see langword="null"/> when it could not
+    /// tell. An exact restore does this with every .NET 10 SDK, unlike <c>dotnet package download</c>, and reports an absent
+    /// version by error code.
+    /// </summary>
+    private static async Task<(bool? Exists, string Detail)> ExistsAsync(string source, string version, CancellationToken cancellationToken)
     {
-        var scratch = Directory.CreateTempSubdirectory("agentic-official-download-");
+        var scratch = Directory.CreateTempSubdirectory("agentic-official-restore-");
         try
         {
-            var (exit, _, output) = await DotnetAsync([source], ["package", "download", $"{AgenticCliVersion.PackageId}@{version}", "--output", scratch.FullName],
-                packages: null, Path.Combine(scratch.FullName, "http-cache"), DnxTimeout, cancellationToken).ConfigureAwait(false);
-            return (exit, output);
+            var project = $"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup><TargetFramework>netstandard2.0</TargetFramework><DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences><NuGetAudit>false</NuGetAudit></PropertyGroup>
+                  <ItemGroup><PackageDownload Include="{AgenticCliVersion.PackageId}" Version="[{version}]" /></ItemGroup>
+                </Project>
+                """;
+            var (exit, _, output) = await DotnetAsync([source], ["restore", ProbeProject, "--nologo"], Path.Combine(scratch.FullName, "packages"),
+                Path.Combine(scratch.FullName, "http-cache"), DnxTimeout, cancellationToken, project).ConfigureAwait(false);
+            return exit == 0 ? (true, "published")
+                : output.Contains("NU1101", StringComparison.Ordinal) || output.Contains("NU1102", StringComparison.Ordinal) ? (false, "not published")
+                : (null, Tail(new StringBuilder(output)).Trim());
         }
         finally
         {
@@ -763,10 +814,11 @@ internal static class ContributorPackage
 
     /// <summary>
     /// Runs <c>dotnet</c> in a consumer directory of its own: no repository nuget.config or global.json applies, so dotnet
-    /// selects the newest SDK and NuGet sees exactly <paramref name="sources"/>. <c>Output</c> holds both streams.
+    /// selects the newest SDK and NuGet sees exactly <paramref name="sources"/>. <paramref name="project"/> is written there as
+    /// <see cref="ProbeProject"/>. <c>Output</c> holds both streams.
     /// </summary>
     internal static async Task<(int? Exit, string Stdout, string Output)> DotnetAsync(IReadOnlyList<string> sources, IReadOnlyList<string> arguments, string? packages, string? httpCache,
-        TimeSpan timeout, CancellationToken cancellationToken)
+        TimeSpan timeout, CancellationToken cancellationToken, string? project = null)
     {
         var consumer = Directory.CreateTempSubdirectory("agentic-dnx-");
         try
@@ -776,6 +828,11 @@ internal static class ContributorPackage
                 $"<add key=\"source{index}\" value=\"{System.Security.SecurityElement.Escape(source)}\"{(Uri.TryCreate(source, UriKind.Absolute, out var uri) && uri is { Scheme: "http", IsLoopback: true } ? " allowInsecureConnections=\"true\"" : "")} />"));
             await File.WriteAllTextAsync(Path.Combine(consumer.FullName, "nuget.config"),
                 $"<configuration><packageSources><clear />{entries}</packageSources></configuration>", cancellationToken).ConfigureAwait(false);
+            if (project is not null)
+            {
+                await File.WriteAllTextAsync(Path.Combine(consumer.FullName, ProbeProject), project, cancellationToken).ConfigureAwait(false);
+            }
+
             var stdout = new StringBuilder();
             var output = new StringBuilder();
             var outcome = await ChildProcess.RunAsync(
@@ -855,11 +912,13 @@ internal static class ContributorPackage
         }
     }
 
-    /// <summary>One sync at a time changes the shared package and the installed skills that go with it.</summary>
-    internal static async Task<IDisposable> AcquireLockAsync(string feed, ProgressWriter progress, CancellationToken cancellationToken)
+    /// <summary>
+    /// One sync of a profile at a time changes the shared package and the installed skills that go with it, whatever feed it
+    /// uses. The lock is in the default feed, where syncs of older checkouts take it too.
+    /// </summary>
+    internal static async Task<IDisposable> AcquireLockAsync(string profileRoot, ProgressWriter progress, CancellationToken cancellationToken)
     {
-        Directory.CreateDirectory(feed);
-        var path = Path.Combine(feed, ".agentic-sync.lock");
+        var path = Path.Combine(Directory.CreateDirectory(ContributorPackageOptions.FeedOf(profileRoot)).FullName, ".agentic-sync.lock");
         for (var attempt = 0; ; attempt++)
         {
             try
@@ -870,7 +929,7 @@ internal static class ContributorPackage
             {
                 if (attempt == 0)
                 {
-                    progress.Progress("another sync holds the local feed; waiting for it to finish");
+                    progress.Progress("another sync of this profile is running; waiting for it to finish");
                 }
 
                 await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);

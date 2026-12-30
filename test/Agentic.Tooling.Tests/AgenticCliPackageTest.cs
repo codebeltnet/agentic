@@ -501,7 +501,7 @@ public sealed partial class AgenticCliPackageTest(ITestOutputHelper output, Agen
             // The tool under test must be built at the version that validation resolved, or at the authoritative one. A checkout
             // that names none still needs a stable version, because versionless dnx ignores MinVer's untagged prerelease.
             // A release artifact always needs the authoritative version.
-            var stated = Environment.GetEnvironmentVariable("AGENTIC_CLI_VERSION");
+            var stated = Environment.GetEnvironmentVariable("AGENTIC_CLI_VERSION") is { Length: > 0 } value ? value : null;
             var intended = string.IsNullOrEmpty(release)
                 ? (await Packaging.AgenticCliVersion.TryResolveAsync(SkillScript.RepositoryRoot, stated)).Resolved?.Version
                 : (await Packaging.AgenticCliVersion.ResolveAsync(SkillScript.RepositoryRoot, stated)).Version;

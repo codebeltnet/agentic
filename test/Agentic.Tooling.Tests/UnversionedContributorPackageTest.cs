@@ -70,7 +70,7 @@ public sealed class UnversionedContributorPackageTest(ITestOutputHelper output) 
             File.AppendAllText(branchProgram, "\n// another change\n");
             var offline = await EnsureAsync(branch, UnreachableSource);
             Assert.False(offline.Ready);
-            Assert.Contains("Restore access", offline.Summary, StringComparison.Ordinal);
+            Assert.Contains(UnreachableSource, offline.Summary, StringComparison.Ordinal);
             File.WriteAllText(branchProgram, unchanged);
             Assert.True((await EnsureAsync(branch, UnreachableSource)).Ready);
             Assert.Equal($"0.0.10+local.{ContributorPackage.Fingerprint(worktree)}", await RunVersionlessAsync(packages, [official, options.Feed]));
@@ -111,8 +111,10 @@ public sealed class UnversionedContributorPackageTest(ITestOutputHelper output) 
             Assert.False(File.Exists(Interim("0.1.1")));
             Assert.Equal("0.1.1", await RunVersionlessAsync(packages, [official, options.Feed]));
 
-            // An untracked source file is a change as well.
+            // An untracked source file is a change as well, also when Git ignores it: the build compiles it.
             File.WriteAllText(Path.Combine(branch, "src", "Codebelt.Agentic.Cli", "Added.cs"), "// new\n");
+            Assert.False(await ContributorPackage.MatchesReleaseAsync(branch, "0.1.1", cancellation));
+            File.AppendAllText(Path.Combine(branch, ".git", "info", "exclude"), "Added.cs\n");
             Assert.False(await ContributorPackage.MatchesReleaseAsync(branch, "0.1.1", cancellation));
         }
         finally
@@ -136,19 +138,20 @@ public sealed class UnversionedContributorPackageTest(ITestOutputHelper output) 
         await PackOfficialAsync(first, official, "0.0.1", cancellation);
         var packages = Directory.CreateDirectory(temp.File("packages")).FullName;
         var profile = Directory.CreateDirectory(Path.Combine(temp.File("profile"), ".claude")).Parent!.FullName;
-        var feed = temp.File("feed");
+        // One profile and one package cache, so also syncs with a feed of their own compete.
+        string Feed(string checkout) => temp.File(Path.GetFileName(checkout) + "-feed");
 
         var exitCodes = await Task.WhenAll(new[] { first, second }.Select(async checkout =>
         {
             using var log = new StringWriter();
             return await SkillInstallSync.RunAsync(checkout, profile, ["example"], verifyOnly: false, prune: false, log, cancellation,
-                package: new ContributorPackageOptions(checkout, feed, official, packages, GetEnvironmentVariable: _ => null));
+                package: new ContributorPackageOptions(checkout, Feed(checkout), official, packages, GetEnvironmentVariable: _ => null));
         }));
 
         Assert.Equal([0, 0], exitCodes);
         var installed = File.ReadAllText(Path.Combine(profile, ".claude", "skills", "example", "SKILL.md"));
         var winner = installed.Contains("Second.", StringComparison.Ordinal) ? second : first;
-        Assert.Equal($"0.0.2+local.{ContributorPackage.Fingerprint(winner)}", await RunVersionlessAsync(packages, [official, feed]));
+        Assert.Equal($"0.0.2+local.{ContributorPackage.Fingerprint(winner)}", await RunVersionlessAsync(packages, [official, Feed(winner)]));
     }
 
     [Fact]

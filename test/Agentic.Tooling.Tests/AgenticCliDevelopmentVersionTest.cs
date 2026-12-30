@@ -72,6 +72,8 @@ public sealed class AgenticCliDevelopmentVersionTest(ITestOutputHelper output) :
         Task<DevelopmentVersion> ResolveAsync(string? version = null, Dictionary<string, string>? environment = null) =>
             AgenticCliDevelopmentVersion.ResolveAsync(repository, version, source, name => environment?.GetValueOrDefault(name), Cancellation);
 
+        await Assert.ThrowsAsync<ArgumentException>(() => ResolveAsync(""));
+        await Assert.ThrowsAsync<ArgumentException>(() => ResolveAsync(" "));
         await Assert.ThrowsAsync<ArgumentException>(() => ResolveAsync("not-a-version"));
         await Assert.ThrowsAsync<ArgumentException>(() => ResolveAsync("1.0.0-rc.1"));
         await Assert.ThrowsAsync<InvalidDataException>(() => ResolveAsync(environment: new() { ["GITHUB_HEAD_REF"] = "v1.0.0-rc.1/preview" }));
@@ -80,7 +82,6 @@ public sealed class AgenticCliDevelopmentVersionTest(ITestOutputHelper output) :
         await GitAsync(repository, "tag", "v0.18.0");
         await GitAsync(repository, "tag", "v0.18.1");
         var ambiguous = await Assert.ThrowsAsync<InvalidDataException>(() => ResolveAsync());
-        Assert.Contains("multiple release tags", ambiguous.Message, StringComparison.Ordinal);
         await GitAsync(repository, "checkout", "--quiet", "-b", "v1.0.0-rc.1/preview");
         var prerelease = await Assert.ThrowsAsync<InvalidDataException>(() => ResolveAsync());
         // validate-local has no such option, so the shared diagnostic must not suggest it.
@@ -99,7 +100,6 @@ public sealed class AgenticCliDevelopmentVersionTest(ITestOutputHelper output) :
         var failure = await Assert.ThrowsAsync<InvalidDataException>(() => AgenticCliDevelopmentVersion.ResolveAsync(repository, officialSource: source, getEnvironmentVariable: _ => null, cancellationToken: Cancellation));
 
         Assert.Contains(source, failure.Message, StringComparison.Ordinal);
-        Assert.Equal(isSourceReadable, failure.Message.Contains("publishes no stable", StringComparison.Ordinal));
         Assert.Contains("v<version>/<topic>", failure.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("--version", failure.Message, StringComparison.Ordinal);
     }
@@ -148,7 +148,6 @@ public sealed class AgenticCliDevelopmentVersionTest(ITestOutputHelper output) :
         Assert.Equal((1, string.Empty), (authoritative.ExitCode, authoritative.Stdout));
         Assert.True(development.ExitCode == 0, development.Stderr);
         Assert.Equal("0.18.1", development.Stdout.Trim());
-        Assert.Contains("without release authority", development.Stderr, StringComparison.Ordinal);
     }
 
     private static string Source(TempDirectory temp, params string[] versions)

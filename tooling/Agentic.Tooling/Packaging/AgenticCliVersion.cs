@@ -137,7 +137,7 @@ internal static class AgenticCliVersion
         out bool isIntentAbsent)
     {
         isIntentAbsent = false;
-        if (!string.IsNullOrWhiteSpace(explicitVersion))
+        if (explicitVersion is not null)
         {
             if (!ReleaseVersionConvention.TryParseVersion(explicitVersion, out var parsed) || IsPrerelease(parsed))
             {
@@ -244,7 +244,7 @@ internal static class AgenticCliVersion
         Func<string, string?>? getEnvironmentVariable = null,
         CancellationToken cancellationToken = default)
     {
-        if (!string.IsNullOrWhiteSpace(explicitVersion))
+        if (explicitVersion is not null)
         {
             TryResolveFromContext(explicitVersion, null, null, [], null, null, out var direct, out var directReason, out _);
             return new VersionResolution(direct, directReason, IsIntentAbsent: false);

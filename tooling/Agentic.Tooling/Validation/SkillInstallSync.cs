@@ -46,7 +46,7 @@ internal static partial class SkillInstallSync
             // any skill file changes, and leave every installation untouched when that fails. The lock covers the skill
             // files too, so a competing sync cannot pair its package with these skills.
             var needsPackage = package is not null && skills.Any(name => UsesAgenticCli(Path.Combine(skillsRoot, name)));
-            using var gate = needsPackage ? await ContributorPackage.AcquireLockAsync(package!.Feed, progress, cancellationToken).ConfigureAwait(false) : null;
+            using var gate = needsPackage ? await ContributorPackage.AcquireLockAsync(profileRoot, progress, cancellationToken).ConfigureAwait(false) : null;
             if (needsPackage)
             {
                 activity = $"preparing {AgenticCliVersion.PackageId}";

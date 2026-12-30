@@ -14,7 +14,7 @@ if ($PSBoundParameters.ContainsKey('Skill')) {
 }
 if ($VerifyOnly) { $arguments += '--verify-only' }
 if ($Prune) { $arguments += '--prune' }
-if ($PSBoundParameters.ContainsKey('Version') -and -not [string]::IsNullOrWhiteSpace($Version)) {
+if ($PSBoundParameters.ContainsKey('Version')) {
     $arguments += @('--version', $Version)
 }
 

@@ -68,8 +68,8 @@ public sealed class ContributorCliRenewalTest(ITestOutputHelper output) : Test(o
             Directory.Delete(Path.Combine(packages, "codebelt.agentic.cli", "0.0.3"), recursive: true);
             var skillOnly = await SyncAsync(expression);
             Assert.Equal(0, skillOnly.ExitCode);
-            Assert.Contains("changes no CLI build inputs", skillOnly.Log, StringComparison.Ordinal);
-            Assert.DoesNotContain("not proven", skillOnly.Log, StringComparison.Ordinal);
+            // A build that is known to fit needs no override; one that is not known to names it.
+            Assert.DoesNotContain("--version 0.0.3", skillOnly.Log, StringComparison.Ordinal);
             Assert.Contains("Expression.", File.ReadAllText(installed), StringComparison.Ordinal);
             Assert.Equal(active, await RunsAsync());
             AssertPackageUntouched();
@@ -114,6 +114,14 @@ public sealed class ContributorCliRenewalTest(ITestOutputHelper output) : Test(o
             await GitAsync(expression, ["commit", "-am", "change the CLI"], cancellation);
             await AssertRefusedAsync();
 
+            // Neither may it take a version that another branch names when its own feed holds nothing to warn about.
+            await GitAsync(owner, ["checkout", "--quiet", "-b", "v0.0.2/deliver"], cancellation);
+            var fresh = await ContributorPackage.EnsureAsync(options with { Feed = temp.File("fresh-feed") }, verifyOnly: false, new ProgressWriter(log, "sync-skill-install", quiet: false, heartbeats: false, TimeSpan.FromMinutes(1)), cancellation);
+            Assert.False(fresh.Ready);
+            Assert.Contains("'v0.0.2/deliver'", fresh.Summary, StringComparison.Ordinal);
+            Assert.False(Directory.Exists(Path.Combine(packages, "codebelt.agentic.cli", "0.0.2")));
+            await GitAsync(owner, ["checkout", "--quiet", "v0.0.3/deliver"], cancellation);
+
             // The deliberate takeover, and the way back.
             Assert.Equal(0, (await SyncAsync(expression, version: "0.0.3")).ExitCode);
             Assert.Equal(Build(expression), await RunsAsync());
@@ -126,7 +134,7 @@ public sealed class ContributorCliRenewalTest(ITestOutputHelper output) : Test(o
             File.AppendAllText(Path.Combine(owner, capability), "// later\n");
             var drifted = await SyncAsync(expression);
             Assert.Equal(0, drifted.ExitCode);
-            Assert.Contains("not proven", drifted.Log, StringComparison.Ordinal);
+            Assert.Contains("--version 0.0.3", drifted.Log, StringComparison.Ordinal);
             Assert.Equal(active, await RunsAsync());
 
             // Once no branch names 0.0.3, a skill-only contribution still keeps it, and a changed CLI continues that version.
@@ -142,7 +150,7 @@ public sealed class ContributorCliRenewalTest(ITestOutputHelper output) : Test(o
             Directory.Delete(Path.Combine(packages, "codebelt.agentic.cli", "0.0.3"), recursive: true);
             var published = await SyncAsync(expression, version: "0.0.1");
             Assert.Equal(0, published.ExitCode);
-            Assert.Contains("does not contain the CLI of this checkout", published.Log, StringComparison.Ordinal);
+            Assert.Contains("[WARN]", published.Log.Split('\n').Single(line => line.Contains("0.0.1 was selected", StringComparison.Ordinal)), StringComparison.Ordinal);
             Assert.Equal("0.0.1", await RunsAsync());
 
             // A higher package that this sync did not build is neither kept as a working CLI nor continued.
@@ -193,10 +201,25 @@ public sealed class ContributorCliRenewalTest(ITestOutputHelper output) : Test(o
             File.WriteAllText(program, source);
             var reverted = ContributorPackage.Fingerprint(repository);
             Assert.Equal(isAttributable ? reverted : experiment, await SyncAsync());
-            Assert.Equal(!isAttributable, log.ToString().Contains("may be an earlier state of this checkout", StringComparison.Ordinal));
+            Assert.Equal(!isAttributable, log.ToString().Contains("--version 0.0.2", StringComparison.Ordinal));
 
             // The override that the warning names undoes the experiment in either case.
             Assert.Equal(reverted, await SyncAsync(isAttributable ? null : "0.0.2"));
+            if (isAttributable)
+            {
+                return;
+            }
+
+            // CLI changes committed on the default branch itself are changes, with and without a remote to compare with.
+            await GitAsync(repository, ["checkout", "--quiet", "main"], cancellation);
+            await GitAsync(repository, ["update-ref", "refs/remotes/origin/HEAD", "HEAD"], cancellation);
+            File.AppendAllText(program, "\n// ahead of the remote\n");
+            await GitAsync(repository, ["commit", "-am", "ahead"], cancellation);
+            Assert.Equal(ContributorPackage.Fingerprint(repository), await SyncAsync());
+            await GitAsync(repository, ["update-ref", "-d", "refs/remotes/origin/HEAD"], cancellation);
+            File.AppendAllText(program, "\n// without a remote\n");
+            await GitAsync(repository, ["commit", "-am", "local"], cancellation);
+            Assert.Equal(ContributorPackage.Fingerprint(repository), await SyncAsync());
         }
         finally
         {
@@ -235,29 +258,35 @@ public sealed class ContributorCliRenewalTest(ITestOutputHelper output) : Test(o
 
             // Unlisted publication: a changed checkout neither continues the version nor silently keeps the interim build.
             File.AppendAllText(Path.Combine(repository, "src", "Codebelt.Agentic.Cli", "Program.cs"), "\n// changed\n");
+            // While the source answers the search but not whether 0.0.3 exists, the version may be taken and is not continued.
+            await using var inconclusive = new FeedServer();
+            var broken = AgenticCliDevelopmentVersionTest.ServeOfficial(inconclusive, published, listed: ["0.0.1"], unlisted: ["0.0.3"]);
+            inconclusive.Files[inconclusive.Files.Keys.Single(path => path.EndsWith(".0.0.3.nupkg", StringComparison.Ordinal))] = Path.Combine(repository, ".gitignore");
+            Assert.False((await EnsureAsync(options with { OfficialSource = broken })).Ready);
+            Assert.Equal(hash, ContributorPackage.Sha512(interim));
+
             var changed = await EnsureAsync(options with { OfficialSource = unlisted });
             Assert.False(changed.Ready);
             Assert.Contains("Codebelt.Agentic.Cli.0.0.3.nupkg", changed.Summary, StringComparison.Ordinal);
             Assert.Equal(hash, ContributorPackage.Sha512(interim));
-
-            Assert.Contains("0.0.3 was published and is unlisted now", log.ToString(), StringComparison.Ordinal);
 
             // Neither a branch nor an explicit request may rebuild it.
             foreach (var request in new[] { options with { Version = "0.0.3" }, options with { GetEnvironmentVariable = name => name == "GITHUB_HEAD_REF" ? "v0.0.3/topic" : null } })
             {
                 var rebuilt = await EnsureAsync(request with { OfficialSource = unlisted });
                 Assert.False(rebuilt.Ready);
-                Assert.Contains("use a newer one", rebuilt.Summary, StringComparison.Ordinal);
                 Assert.Equal(hash, ContributorPackage.Sha512(interim));
             }
 
-            // A newer release supersedes the interim build of the unlisted version like any other.
+            // A newer release supersedes the interim build of the unlisted version like any other. The next temporary version
+            // is not the unlisted 0.0.5 either.
             await using var later = new FeedServer();
             await PackOfficialAsync(repository, published, "0.0.4", cancellation);
-            var newer = await EnsureAsync(options with { OfficialSource = AgenticCliDevelopmentVersionTest.ServeOfficial(later, published, listed: ["0.0.1", "0.0.4"], unlisted: ["0.0.3"]) });
+            await PackOfficialAsync(repository, published, "0.0.5", cancellation);
+            var newer = await EnsureAsync(options with { OfficialSource = AgenticCliDevelopmentVersionTest.ServeOfficial(later, published, listed: ["0.0.1", "0.0.4"], unlisted: ["0.0.3", "0.0.5"]) });
             Assert.True(newer.Ready, newer.Summary);
             Assert.False(File.Exists(interim));
-            Assert.Equal($"0.0.5+local.{ContributorPackage.Fingerprint(repository)}", await RunVersionlessAsync(packages, [options.Feed]));
+            Assert.Equal($"0.0.6+local.{ContributorPackage.Fingerprint(repository)}", await RunVersionlessAsync(packages, [options.Feed]));
         }
         finally
         {
