@@ -1,0 +1,2 @@
+# Shell scripts run on every platform and fail with CRLF line endings.
+*.sh text eol=lf

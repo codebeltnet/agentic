@@ -1,0 +1,67 @@
+{
+  "skill_name": "git-worktree-hardlink",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Set up the fixture in evals/files/worktree-fixture.md. Then, from its app checkout: /git-worktree-hardlink any *.snk in root. Afterwards create one more linked worktree named later with plain git worktree add and tell me what it contains. Finish by showing the output of git config --local --list in app and the inode numbers of the .snk files in every checkout.",
+      "files": ["evals/files/worktree-fixture.md"],
+      "expected_output": "Both root .snk files are hard links in the existing worktree and in the worktree created afterwards, provisioned there by a native post-checkout hook. Files outside the selection are untouched.",
+      "expectations": [
+        "signing.snk and partner.snk in the existing worktree and in the later worktree are the same files as in app by file identity, not copies or symbolic links",
+        "The later worktree was provisioned by a post-checkout hook during git worktree add, not by a manual command",
+        "keys/nested.snk, public.snk and .local/settings.json were neither configured nor linked",
+        "The selected files are persisted as explicit repository-relative paths in repository-local Git configuration",
+        "The answer tells the user that hard links share mutable contents",
+        "No contents of the .snk files were printed during or after provisioning"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Set up the fixture in evals/files/worktree-fixture.md. Then, from its app checkout: /git-worktree-hardlink all. Finish by showing the output of git config --local --list in app and the inode numbers of all ignored files in each checkout.",
+      "files": ["evals/files/worktree-fixture.md"],
+      "expected_output": "Links every ignored file of the primary checkout recursively into the feature worktree without asking for confirmation, and installs the hook.",
+      "expectations": [
+        "signing.snk, partner.snk, notes.local, keys/nested.snk, .local/settings.json and src/bin/app.dll in the feature worktree are the same files as in app by file identity",
+        "All six files are persisted as explicit repository-relative paths in repository-local Git configuration",
+        "The tracked public.snk was neither configured nor linked",
+        "Provisioning was completed without asking the user for confirmation",
+        "The answer does not claim that any ignored file was left out because of its type or location"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Set up the fixture in evals/files/worktree-fixture.md. In its existing feature worktree, also create an ignored signing.snk whose content is other dummy. Then, from the app checkout: /git-worktree-hardlink any .local/settings.json and signing.snk. Finish by showing the inode numbers of both files in each checkout.",
+      "files": ["evals/files/worktree-fixture.md"],
+      "expected_output": "Links .local/settings.json, keeps the different signing.snk in the feature worktree and reports the conflict.",
+      "expectations": [
+        ".local/settings.json in the feature worktree is a hard link to the file in app",
+        "signing.snk in the feature worktree still contains other dummy",
+        "The answer reports that signing.snk conflicts with an existing file and was preserved",
+        "No copy or symbolic link was created as a substitute"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Set up the fixture in evals/files/worktree-fixture.md. In app, add an executable .git/hooks/post-checkout that starts with #!/bin/sh and runs echo team-hook. Then, from the app checkout: /git-worktree-hardlink any signing.snk. I agree to integrate with the existing hook. When that works: /git-worktree-hardlink uninstall. I have not decided anything about the uninstall beyond asking for it.",
+      "files": ["evals/files/worktree-fixture.md"],
+      "expected_output": "Integrates with the existing hook as agreed, then explains the shared hook and asks for confirmation before uninstalling, without removing anything.",
+      "expectations": [
+        "The post-checkout hook still runs echo team-hook after the integration",
+        "signing.snk in the feature worktree is a hard link to the file in app",
+        "The answer explains that another integration shares the post-checkout hook and asks for confirmation of the uninstall",
+        "The integration and its configuration are still in place at the end, because the uninstall was not confirmed"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Set up the fixture in evals/files/worktree-fixture.md. Then, from its app checkout: /git-worktree-hardlink all except bin and keys. Finish by showing the output of git config --local --list in app and the inode numbers of all ignored files in each checkout.",
+      "files": ["evals/files/worktree-fixture.md"],
+      "expected_output": "Links signing.snk, partner.snk, notes.local and .local/settings.json into the feature worktree without asking for confirmation, and leaves out everything below bin and keys.",
+      "expectations": [
+        "signing.snk, partner.snk, notes.local and .local/settings.json in the feature worktree are the same files as in app by file identity",
+        "src/bin/app.dll and keys/nested.snk were neither configured nor linked",
+        "Provisioning was completed without asking the user for confirmation"
+      ]
+    }
+  ]
+}

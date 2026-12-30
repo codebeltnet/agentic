@@ -25,8 +25,17 @@ internal static class ToolingLanguagePolicy
         "tooling/sync-skill-install.ps1",
     };
 
+    /// <summary>
+    /// Scripts in a language that their platform requires. Git runs its hooks in its own POSIX shell, and an installed hook works
+    /// without .NET, the CLI or the skill.
+    /// </summary>
+    internal static readonly HashSet<string> PlatformRequiredScripts = new(StringComparer.Ordinal)
+    {
+        "skills/git-worktree-hardlink/scripts/worktree-hardlink.sh",
+    };
+
     private static bool IsExempt(string path) =>
-        AcceptedMinimalWrappers.Contains(path);
+        AcceptedMinimalWrappers.Contains(path) || PlatformRequiredScripts.Contains(path);
 
     internal static async Task<IReadOnlyList<string>> InspectAsync(string root, CancellationToken cancellationToken)
     {
