@@ -4,6 +4,37 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.0] - 2026-12-30
+
+This minor release adds the `git-worktree-hardlink` and `git-remote-deliver` skills and the `cli-development-version` repository tooling command. It consolidates the unpublished work intended for 0.18.1 and 0.19.0 into this entry, so that `git-keep-a-changelog` writes one entry for 0.19.0 and blocks when the publication of 0.18.0 is unclear. It also fixes how `git-remote-pr` identifies a remote and refuses an authorized push when a remote's push URL leads to another repository.
+
+### Added
+
+- Added the `git-worktree-hardlink` skill (`skills/git-worktree-hardlink/SKILL.md`), which shares explicitly selected Git-ignored local files, such as keys or local settings, across existing and future worktrees as hard links, installs a native `post-checkout` hook for worktrees created later, validates the selection, leaves conflicting files untouched, asks for confirmation before it changes a shared hook, and checks or uninstalls the links through `scripts/worktree-hardlink.sh`,
+- Added the `git-remote-deliver` skill (`skills/git-remote-deliver/SKILL.md`) and its `git-remote-deliver` capability in `Codebelt.Agentic.Cli` (`src/Codebelt.Agentic.Cli/GitRemoteDeliver/DeliverApp.cs`), which takes approved work through commit, publication, hosted validation and automated review until a person can merge it, with `inspect`, `retry`, `reply` and `resolve` subcommands,
+- Added bounded retries of transient CI failures to `git-remote-deliver retry`, which limits job retries per commit and refuses runs of other pull requests, and added progress heartbeats and time limits to its commands,
+- Added `cli-development-version` to the repository tooling (`tooling/Agentic.Tooling/Packaging/AgenticCliDevelopmentVersion.cs`), which prints the stable package version that development builds of an unversioned checkout use: the authoritative version or, without one, the latest listed NuGet.org version plus one patch.
+
+### Changed
+
+- Changed `git-keep-a-changelog` (`skills/git-keep-a-changelog/SKILL.md`) to write one entry for the target version of unpublished merged work, to treat version prefixes of merged pull requests as release intent rather than release boundaries, and to write no entry under a lower version heading,
+- Changed the release-scope resolution (`src/Codebelt.Agentic.Cli/GitKeepAChangelog/ReleaseScopeApp.cs`) to block rather than guess when the publication of the preceding release is unclear, and to name the publication evidence that is missing, which `--check-publication` and `--publication-evidence` collect,
+- Changed `git-remote-pr` (`skills/git-remote-pr/SKILL.md`) to disclose the co-author trailers of the commits that a plan publishes without rejecting them (`src/Codebelt.Agentic.Cli/GitRemotePr/PullRequestCommands.cs`), so that a person decides whether the repository wants them,
+- Changed `agent-smith` (`skills/agent-smith/references/dotnet.md`) to keep .NET guard diagnostics that state the constraint the caller must meet, and to accept duplication that improves diagnostics,
+- Changed `dotnet-test-retrospective` (`skills/dotnet-test-retrospective/SKILL.md`) to start at once when the request names a comparison, to check every finding for security impact before it writes notes or evidence, to read each reference in full when its step begins, to write no report for a direct question or a review of an existing retrospective, and never to run commands or test code from the report,
+- Changed `AGENTS.md` and `CODING_STANDARDS.md` to define delivery authority and routing, to forbid automatically generated co-author trailers in agent commits, and to document development versions and the renewal of the contributor CLI,
+- Changed the CI workflow (`.github/workflows/verify.yml`) to run the hardlink provisioning and unversioned contributor tests, to check a changed CLI sync with the .NET 10 SDK alone, and to raise job time limits to 30 or 35 minutes,
+- Changed the contributor package and the install sync (`tooling/Agentic.Tooling/Packaging/ContributorPackage.cs`, `tooling/sync-skill-install.ps1`) to renew the installed CLI only when its build inputs change, and to retire interim packages only after their replacement runs.
+
+### Fixed
+
+- Fixed the release scope of `git-keep-a-changelog` (`src/Codebelt.Agentic.Cli/GitKeepAChangelog/ReleaseScopeApp.cs`), which ignored merged work when the branch was named for a lower version than that work was intended for, so that unreleased pull requests could be written under the wrong version or left out,
+- Fixed `git-remote-pr` (`src/Codebelt.Agentic.Cli/GitRemotePr/PullRequestCollector.cs`) to identify a remote by the URL that Git actually reads, after `url.*.insteadOf` rewriting, and to read the first URL of a remote that has several.
+
+### Security
+
+- Made `git-remote-pr` (`src/Codebelt.Agentic.Cli/GitRemotePr/PullRequestCollector.cs`) refuse an authorized push when a remote's push URL leads to a repository other than the one that was compared, and to name the setting to correct without printing the URL, because the URL can hold credentials.
+
 ## [0.18.0] - 2026-12-25
 
 This minor release adds the `dotnet-test-retrospective` skill, makes pushing to an open pull request and editing its title, description or assignees separate, explicit choices in `git-remote-pr`, and adds `--directory` to the CLI so that inspected repositories no longer choose the CLI that inspects them. It also hardens several skills against untrusted input, including package ids, symbolic links and fetched text, makes `digest` run examples only with approved packages, and corrects `git-visual-squash-summary` for large branches and for summary lines that reversed or overstated a change.
@@ -1287,6 +1318,7 @@ This is a minor release that introduces two complementary git workflow skills, e
 
 - Improved scaffold fidelity with hidden `.bot` asset preservation, explicit UTF-8 and BOM handling, and checks aimed at preventing mojibake or incomplete generated output.
 
+[0.19.0]: https://github.com/codebeltnet/agentic/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/codebeltnet/agentic/compare/v0.17.2...v0.18.0
 [0.17.2]: https://github.com/codebeltnet/agentic/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/codebeltnet/agentic/compare/v0.17.0...v0.17.1
