@@ -54,11 +54,11 @@ internal sealed class ReleaseScopeFixture : IDisposable
     public static string Changelog(params string[] versions) =>
         "# Changelog\n" + string.Concat(versions.Select(version => $"\n## [{version}] - 2026-01-01\n\nThis is a minor release.\n"));
 
-    public int Commit(string branch, string path, string content, int? from = null, int? merge = null)
+    public int Commit(string branch, string path, string content, int? from = null, int? merge = null, string? subject = null)
     {
         marks++;
         stream.Append(CultureInfo.InvariantCulture, $"commit refs/heads/{branch}\nmark :{marks}\ncommitter Fixture <fixture@example.invalid> {1790000000 + marks} +0000\n");
-        Data($"commit {marks}");
+        Data(subject ?? $"commit {marks}");
         if (from is not null)
         {
             stream.Append(CultureInfo.InvariantCulture, $"from :{from}\n");

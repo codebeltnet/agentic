@@ -1,0 +1,224 @@
+using Codebelt.Extensions.Xunit;
+using Xunit;
+using static Agentic.Tooling.Tests.Skills.ReleaseScopeConsolidationTest;
+
+namespace Agentic.Tooling.Tests.Skills;
+
+/// <summary>Where consolidation ends: isolation, publication evidence, explicit constraints and incomplete history.</summary>
+[Trait("Category", "Integration")]
+public class ReleaseScopeConsolidationSafeguardTest : Test
+{
+    public ReleaseScopeConsolidationSafeguardTest(ITestOutputHelper output) : base(output)
+    {
+    }
+
+    [Theory]
+    [InlineData("published", 0)]
+    [InlineData("unpublished", 0)]
+    [InlineData(null, 2)]
+    public async Task IntermediateTag_ShouldBeABoundaryOnlyWhenItWasPublished(string? status, int exitCode)
+    {
+        using var fixture = new ReleaseScopeFixture();
+        var release = Release(fixture, "0.18.0");
+        var patch = fixture.Commit("main", "a.txt", "a", from: release, subject: "V0.18.1/fix (#1)");
+        fixture.Ref("refs/tags/v0.18.1", patch);
+        var minor = fixture.Commit("main", "b.txt", "b", from: patch, subject: "V0.19.0/new (#2)");
+        fixture.Ref("refs/remotes/origin/main", minor);
+        fixture.Ref("refs/heads/v0.19.0/release", minor);
+        await fixture.ImportAsync("v0.19.0/release");
+        List<(string, string, string, string)> evidence = [("0.18.0", "nuget:demo", "published", "observed")];
+        if (status is not null) evidence.Add(("0.18.1", "nuget:demo", status, "observed"));
+
+        var scope = await fixture.ResolveAsync(fixture.Evidence(Package, [.. evidence]));
+
+        if (exitCode == 2)
+        {
+            ReleaseScopeContinuationTest.AssertBlocked(scope);
+            Assert.Contains("0.18.1", scope.Text("required_input"), StringComparison.Ordinal);
+            return;
+        }
+
+        var published = status == "published";
+        AssertConsolidated(fixture, scope, "0.19.0", published ? patch : release, published ? [minor] : [patch, minor]);
+        Assert.Equal(published ? ["0.19.0"] : ["0.18.1", "0.19.0"], Intents(scope));
+        Assert.Equal(published ? [] : ["v0.18.1"], scope.SupersededTags);
+    }
+
+    [Fact]
+    public async Task TagAlone_ShouldAskForEvidenceAndAcceptTheReleaseListing()
+    {
+        using var fixture = new ReleaseScopeFixture();
+        var (release, merged) = await ImportAsync(fixture, "0.18.0", Preparation, Reproduction);
+        await fixture.GitAsync("remote", "add", "origin", "https://github.com/example/demo.git");
+        fixture.GitHub(releases: [("v0.18.0", false)]);
+
+        var unproven = await fixture.ResolveAsync();
+        var listed = await fixture.ResolveAsync("--check-publication");
+
+        ReleaseScopeContinuationTest.AssertBlocked(unproven);
+        Assert.Contains("Provide publication evidence for 0.18.0", unproven.Text("required_input"), StringComparison.Ordinal);
+        AssertConsolidated(fixture, listed, "0.19.0", release, merged);
+    }
+
+    [Theory]
+    [InlineData("0.18.1", "published", "published")]
+    [InlineData("0.19.0", "published", "published")]
+    [InlineData("0.18.1", "unknown", "unknown")]
+    public async Task EvidenceAgainstAnUntaggedIntent_ShouldBlock(string version, string status, string state)
+    {
+        using var fixture = new ReleaseScopeFixture();
+        await ImportAsync(fixture, "0.18.0", Preparation, Reproduction);
+
+        var scope = await fixture.ResolveAsync(fixture.Evidence(Package, ("0.18.0", "nuget:demo", "published", "observed"), (version, "nuget:demo", status, "observed")));
+
+        ReleaseScopeContinuationTest.AssertBlocked(scope);
+        Assert.Equal(state, scope.Text("release_state"));
+        Assert.Contains(version, scope.Text("required_input"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task IntentTaggedOnAnotherReleaseLine_ShouldBlock()
+    {
+        using var fixture = new ReleaseScopeFixture();
+        var release = Release(fixture, "0.18.0");
+        fixture.Ref("refs/tags/v0.18.1", fixture.Commit("release/0.18", "a.txt", "a", from: release));
+        var tip = fixture.Commit("main", "a.txt", "a", from: release, subject: "V0.18.1/fix (#1)");
+        tip = fixture.Commit("main", "b.txt", "b", from: tip, subject: "V0.19.0/new (#2)");
+        fixture.Ref("refs/remotes/origin/main", tip);
+        fixture.Ref("refs/heads/v0.19.0/release", tip);
+        await fixture.ImportAsync("v0.19.0/release");
+
+        var scope = await fixture.ResolveAsync(Published(fixture, "0.18.0"));
+
+        ReleaseScopeContinuationTest.AssertBlocked(scope);
+        Assert.Contains("another release line", scope.Text("decision_reason"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("v0.18.0", 6)]
+    [InlineData("origin/main", 1)]
+    public async Task ExplicitBase_ShouldKeepItsRangeWithoutEvidence(string baseRef, int count)
+    {
+        using var fixture = new ReleaseScopeFixture();
+        var (_, merged) = await ImportAsync(fixture, "0.18.0", Preparation, Reproduction, corrections: 1);
+
+        var scope = await fixture.ResolveAsync("--base-ref", baseRef);
+
+        Assert.Equal(0, scope.ExitCode);
+        Assert.Equal("explicit-base", scope.Text("base_source"));
+        Assert.Equal("ordinary", scope.Text("scope_mode"));
+        Assert.Equal(fixture.Shas(merged[^count..]), scope.Commits);
+        Assert.Equal(count == 1, scope.Text("decision_reason")!.Contains("which the explicit base leaves out", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExplicitVersionBelowAnIntent_ShouldBeAConflict(bool explicitBase)
+    {
+        using var fixture = new ReleaseScopeFixture();
+        var (_, merged) = await ImportAsync(fixture, "0.18.0", Preparation, Reproduction);
+        string[] range = explicitBase ? ["--base-ref", "v0.18.0"] : Published(fixture, "0.18.0");
+
+        var scope = await fixture.ResolveAsync(["--target-version", "0.18.1", .. range]);
+
+        Assert.Equal(2, scope.ExitCode);
+        Assert.Equal("conflict", scope.Text("scope_status"));
+        Assert.Equal("0.18.1", scope.Text("target_version"));
+        Assert.Equal("explicit", scope.Text("version_source"));
+        Assert.Equal(fixture.Shas(merged), scope.Commits);
+        Assert.Contains("Choose 0.19.0", scope.Text("required_input"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("feature/widget", "V0.19.0/other (#1)")] // no release is targeted
+    [InlineData("v0.19.0/widget", "Tidy the build")] // nothing on the comparison branch names a release
+    [InlineData("v0.19.0/widget", "V0.18.0/late (#1)")] // the only intent is settled by the released version
+    [InlineData("v0.19.0-rc.1/widget", "V0.19.0/other (#1)")] // prerelease rules are unchanged
+    public async Task BranchWithoutConsolidationContext_ShouldKeepItsIsolation(string branch, string subject)
+    {
+        using var fixture = new ReleaseScopeFixture();
+        var (_, merged) = await ImportAsync(fixture, "0.18.0", branch, [subject], corrections: 2);
+
+        var scope = await fixture.ResolveAsync("--check-publication");
+
+        Assert.Equal(0, scope.ExitCode);
+        Assert.Equal("ordinary", scope.Text("scope_mode"));
+        Assert.Equal("origin/main", scope.Text("comparison_ref"));
+        Assert.Equal(fixture.Shas(merged[1..]), scope.Commits);
+        Assert.Equal(branch == "v0.19.0/widget", scope.Text("decision_reason")!.Contains("1 commit(s) that origin/main gained", StringComparison.Ordinal));
+        Assert.False(fixture.ProviderWasCalled);
+    }
+
+    /// <summary>A maintenance branch never sees the intents that the default branch gained after the lines parted.</summary>
+    [Fact]
+    public async Task IndependentReleaseLine_ShouldKeepItsIsolation()
+    {
+        using var fixture = new ReleaseScopeFixture();
+        var release = Release(fixture, "1.0.0");
+        fixture.Ref("refs/remotes/origin/main", fixture.Commit("main", "a.txt", "a", from: release, subject: "V2.0.0/rewrite (#1)"));
+        var fix = fixture.Commit("v1.0.1/fix", "b.txt", "b", from: release);
+        await fixture.ImportAsync("v1.0.1/fix");
+
+        var scope = await fixture.ResolveAsync();
+
+        Assert.Equal(0, scope.ExitCode);
+        Assert.Equal("1.0.1", scope.Text("target_version"));
+        Assert.Equal("ordinary", scope.Text("scope_mode"));
+        Assert.Equal(fixture.Shas(fix), scope.Commits);
+    }
+
+    [Fact]
+    public async Task NothingSinceThePublishedRelease_ShouldSelectNothing()
+    {
+        using var fixture = new ReleaseScopeFixture();
+        await ImportAsync(fixture, "0.18.0", "v0.19.0/release", []);
+
+        var scope = await fixture.ResolveAsync();
+
+        Assert.Equal(0, scope.ExitCode);
+        Assert.Equal("ordinary", scope.Text("scope_mode"));
+        Assert.Empty(scope.Commits);
+        Assert.Empty(Intents(scope));
+    }
+
+    /// <summary>A cut inside the release hides work. A cut behind the published boundary does not.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ShallowClone_ShouldBlockOnlyWhenReleaseHistoryIsMissing(bool insideRelease)
+    {
+        using var fixture = new ReleaseScopeFixture();
+        var (release, merged) = await ImportAsync(fixture, "0.18.0", Preparation, Reproduction);
+        await File.WriteAllTextAsync(Path.Combine(fixture.Repository, ".git", "shallow"), fixture.Sha(insideRelease ? merged[1] : release) + "\n", TestContext.Current.CancellationToken);
+
+        var scope = await fixture.ResolveAsync(Published(fixture, "0.18.0"));
+
+        if (!insideRelease)
+        {
+            AssertConsolidated(fixture, scope, "0.19.0", release, merged);
+            return;
+        }
+
+        ReleaseScopeContinuationTest.AssertBlocked(scope);
+        Assert.Contains("shallow", scope.Text("decision_reason"), StringComparison.Ordinal);
+    }
+
+    /// <summary>Work that another entry documents is never absorbed; that entry needs a decision first.</summary>
+    [Fact]
+    public async Task DocumentedLowerRelease_ShouldNotBeAbsorbed()
+    {
+        using var fixture = new ReleaseScopeFixture();
+        var release = Release(fixture, "0.18.0");
+        var documented = fixture.Commit("main", "CHANGELOG.md", ReleaseScopeFixture.Changelog("0.18.1", "0.18.0"), from: release, subject: "V0.18.1/fix (#1)");
+        var tip = fixture.Commit("main", "b.txt", "b", from: documented, subject: "V0.19.0/new (#2)");
+        fixture.Ref("refs/remotes/origin/main", tip);
+        fixture.Ref("refs/heads/v0.19.0/release", tip);
+        await fixture.ImportAsync("v0.19.0/release");
+
+        var scope = await fixture.ResolveAsync(Published(fixture, "0.18.0"));
+
+        ReleaseScopeContinuationTest.AssertBlocked(scope);
+        Assert.Contains("documents another release inside the scope: 0.18.1", scope.Text("decision_reason"), StringComparison.Ordinal);
+    }
+}
