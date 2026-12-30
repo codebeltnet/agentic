@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.19.0] - 2026-12-30
 
-This minor release adds the `git-worktree-hardlink` and `git-remote-deliver` skills and the `cli-development-version` repository tooling command. It consolidates the unpublished work intended for 0.18.1 and 0.19.0 into this entry, so that `git-keep-a-changelog` writes one entry for 0.19.0 and blocks when the publication of 0.18.0 is unclear. It also fixes how `git-remote-pr` identifies a remote and refuses an authorized push when a remote's push URL leads to another repository.
+This minor release adds the `git-worktree-hardlink` and `git-remote-deliver` skills and the `cli-development-version` repository tooling command. It consolidates the unpublished work intended for 0.18.1 and 0.19.0 into this entry, so that `git-keep-a-changelog` writes one entry for 0.19.0 and blocks when the publication of 0.18.0 is unclear. It also fixes how `git-remote-pr` identifies a remote and refuses an authorized push when a remote's push URL leads to another repository. The `git-remote-deliver` skill needs `Codebelt.Agentic.Cli` 0.19.0, because an older CLI does not have its command.
 
 ### Added
 
@@ -24,7 +24,7 @@ This minor release adds the `git-worktree-hardlink` and `git-remote-deliver` ski
 - Changed `dotnet-test-retrospective` (`skills/dotnet-test-retrospective/SKILL.md`) to start at once when the request names a comparison, to check every finding for security impact before it writes notes or evidence, to read each reference in full when its step begins, to write no report for a direct question or a review of an existing retrospective, and never to run commands or test code from the report,
 - Changed `AGENTS.md` and `CODING_STANDARDS.md` to define delivery authority and routing, to forbid automatically generated co-author trailers in agent commits, and to document development versions and the renewal of the contributor CLI,
 - Changed the CI workflow (`.github/workflows/verify.yml`) to run the hardlink provisioning and unversioned contributor tests, to check a changed CLI sync with the .NET 10 SDK alone, and to raise job time limits to 30 or 35 minutes,
-- Changed the contributor package and the install sync (`tooling/Agentic.Tooling/Packaging/ContributorPackage.cs`, `tooling/sync-skill-install.ps1`) to renew the installed CLI only when its build inputs change, and to retire interim packages only after their replacement runs.
+- Changed the contributor package and the install sync (`tooling/Agentic.Tooling/Packaging/ContributorPackage.cs`, `tooling/sync-skill-install.ps1`) to renew the installed CLI only when its build inputs change, to refuse a build that could take over another worktree's version when Git cannot list the worktrees, and to retire interim packages only after their replacement runs.
 
 ### Fixed
 
