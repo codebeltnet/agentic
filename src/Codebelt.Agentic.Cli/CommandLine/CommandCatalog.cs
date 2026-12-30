@@ -9,6 +9,7 @@ using Codebelt.Agentic.Cli.DotnetSegregatedAssets;
 using Codebelt.Agentic.Cli.DotnetTest;
 using Codebelt.Agentic.Cli.GitKeepAChangelog;
 using Codebelt.Agentic.Cli.GitNugetTp;
+using Codebelt.Agentic.Cli.GitRemoteDeliver;
 using Codebelt.Agentic.Cli.GitRemotePr;
 using Codebelt.Agentic.Cli.GitRemoteProtect;
 using Codebelt.Agentic.Cli.GitRemoteRelease;
@@ -51,6 +52,8 @@ internal static class CommandCatalog
             "validate-commit subject --subject '✨ add a feature'", "validate-commit summary --line '✨ add a feature' --line '🐛 fix a bug'", "validate-commit trailers --commit HEAD"),
         new(Git, "git-remote-pr", "Preview and create a pull request, or update an open one", PullRequestApp.RunAsync,
             "git-remote-pr prepare --operation create --base main"),
+        new(Git, "git-remote-deliver", "Inspect hosted validation and reviews, and recover or answer them", DeliverApp.RunAsync,
+            "git-remote-deliver inspect --pull-request 215"),
         new(Git, "git-remote-protect", "Audit, plan and apply GitHub repository protection", ProtectApp.RunAsync,
             "git-remote-protect discover --repository owner/repo"),
         new(Git, "worktree-state", "Inspect Git worktrees and check whether one is safe to remove", WorktreeState.RunAsync,

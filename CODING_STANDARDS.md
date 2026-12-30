@@ -105,7 +105,12 @@ Test execution performance is a permanent engineering requirement, not an option
 - Ordinary unit tests execute in milliseconds and normally complete within one second. Lightweight integration tests normally complete within a few seconds. A focused deterministic regression suite targets a few seconds of execution after compilation.
 - A test that runs longer than 30 seconds needs a concrete justification based on the integration or end-to-end boundary it actually exercises. A slow test is engineering debt unless its cost is intrinsic to the behavior it verifies.
 - These are engineering targets, not per-test stopwatch assertions. Measure test execution separately from compilation, restore, environment preparation and orchestration, and also measure the complete developer feedback loop (see [Measurement](#measurement)).
-- A material test-performance regression is a blocking regression: correct it or obtain explicit maintainer acceptance. Never increase timeouts, delete meaningful coverage, weaken assertions, hide slow tests or move required tests out of mandatory CI to get a green result. A genuine exception needs measured evidence and maintainer acceptance.
+- A material test-performance regression is a blocking regression: correct it or obtain explicit maintainer acceptance. Never delete meaningful coverage, weaken assertions, hide slow tests or move required tests out of mandatory CI to get a green result. A genuine exception needs measured evidence and maintainer acceptance.
+- **Be pragmatic about CI limits and transient errors.** CI runs on shared hosted runners. Transient errors and slow or degraded machines are normal there, and on GitHub they are frequent. They must never fail good code or hold up a delivery.
+  - A time limit exists only to stop a run that hangs. It is not a performance target or a quality gate. Set a generous round number, such as 30 minutes where less than 12 are normal.
+  - When a healthy but slow run reaches a limit, raise the limit right away, in the change at hand. That needs no separate pull request, restructured suite or further approval.
+  - When a job fails for a transient reason, such as a download, network or runner problem, rerun it and carry on.
+  - A test that fails, or a run that hangs again, is a real problem: find the cause. Slow tests are still corrected, but from measurements and not through a limit.
 
 **Architecture.** Repository-maintained deterministic tests are conventional xUnit v3 projects on Microsoft.Testing.Platform that follow the Codebelt testing conventions, under `test/` in the root `Agentic.slnx`. Add another project only where isolation or a compilation boundary warrants it, and never build a bespoke regression driver, custom test loop, or custom runner where xUnit v3 and Microsoft.Testing.Platform already provide the capability.
 
@@ -407,7 +412,7 @@ Autonomous multi-agent orchestration may use separate worktrees only when explic
 - Coordinate directly with other agents through available native capabilities. Route routine coordination through agents rather than back to the user; involve the user only for decisions outside the grant or for remote or destructive actions.
 - Coordination ledgers, ownership records, and handover notes are working files under [Scratch File Isolation](AGENTS.md#scratch-file-isolation).
 
-**Why:** Automatic commits can pollute history with incomplete work, debugging code, or unintended changes. Unexpected remote operations can overwrite or lose commits on shared branches. Never treat silence, urgency, or momentum as approval; `yolo` or `auto` counts as approval only when attached to the explicit request it modifies, whether a commit, lifecycle, PR, or repository-protection request, and only within that request's authorization boundary. A grant applies only to the delivery scope it names and is never extended by inference.
+**Why:** Automatic commits can pollute history with incomplete work, debugging code, or unintended changes. Unexpected remote operations can overwrite or lose commits on shared branches. Never treat silence, urgency, or momentum as approval; `yolo` or `auto` counts as approval only when attached to the explicit request it modifies, whether a commit, lifecycle, delivery, PR, or repository-protection request, and only within that request's authorization boundary. A grant applies only to the delivery scope it names and is never extended by inference.
 
 ## Commit discipline
 

@@ -25,6 +25,12 @@ if (!string.IsNullOrEmpty(protectState))
     return await ProtectFakeHandler.RunAsync(protectState, args);
 }
 
+var deliverState = Environment.GetEnvironmentVariable("DELIVER_TEST_STATE");
+if (!string.IsNullOrEmpty(deliverState))
+{
+    return DeliverFakeHandler.Run(deliverState, args);
+}
+
 var state = Environment.GetEnvironmentVariable("PR_TEST_STATE") ?? throw new InvalidOperationException("PR_TEST_STATE is not set.");
 var repository = Environment.GetEnvironmentVariable("PR_TEST_REPO") ?? throw new InvalidOperationException("PR_TEST_REPO is not set.");
 const string Branch = "v0.10.2/service-update";
@@ -93,13 +99,26 @@ async Task<string> ApiAsync(string endpoint)
     if (endpoint.StartsWith("repos/acme/widget/pulls?", StringComparison.Ordinal))
     {
         var open = await ReadHostedAsync();
-        if (open is null)
+        if (open is null || endpoint.Contains("state=closed", StringComparison.Ordinal) != ((string?)open["state"] == "closed"))
         {
             return "[[]]";
         }
 
-        return new JsonArray(new JsonArray(open)).ToJsonString();
+        if (!Has("second-pr")) return new JsonArray(new JsonArray(open)).ToJsonString();
+        var second = open.DeepClone();
+        second["number"] = 8;
+        second["base"]!["ref"] = "release/1.0";
+        return new JsonArray(new JsonArray(open, second)).ToJsonString();
     }
+
+    if (endpoint.StartsWith("repos/acme/widget/rules/branches/", StringComparison.Ordinal))
+    {
+        if (Has("restricted-creation")) return """[[{"type":"creation"}]]""";
+        return Has("protected-head") ? """[[{"type":"pull_request"}]]""" : """[[{"type":"non_fast_forward"}]]""";
+    }
+
+    if (Has("restricted-creation") && endpoint.StartsWith("repos/acme/widget/branches/", StringComparison.Ordinal)) throw new InvalidOperationException("gh: Branch not found (HTTP 404)");
+    if (endpoint.StartsWith("repos/acme/widget/branches/", StringComparison.Ordinal)) return """{"protection":{"enabled":false}}""";
 
     if (Regex.IsMatch(endpoint, @"^repos/acme/widget/pulls/\d+/files\?", RegexOptions.None, TimeSpan.FromSeconds(2)))
     {
@@ -175,7 +194,8 @@ async Task<string> ApiAsync(string endpoint)
     return pr.ToJsonString();
 }
 
-async Task<string> RemoteShaAsync(string branch) => (await GitAsync("ls-remote", "origin", $"refs/heads/{branch}")).Split('\t')[0];
+// GitHub reads its own repository, whatever the remote configuration of the checkout says.
+async Task<string> RemoteShaAsync(string branch) => (await GitAsync("ls-remote", Path.Combine(state, "..", "remote.git"), $"refs/heads/{branch}")).Split('\t')[0];
 
 // GitHub compares a pull request with the base commit it recorded. Only a push to the head moves that to the tip of the base branch.
 async Task<JsonObject?> ReadHostedAsync()

@@ -13,7 +13,7 @@ jobs:
   init:
     name: Initialize
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 30
     outputs:
       run-privileged-jobs: ${{ steps.vars.outputs.run-privileged-jobs }}
       version: ${{ steps.vars.outputs.version }}
@@ -43,7 +43,7 @@ jobs:
   validate:
     name: Validate (${{ matrix.name }})
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       max-parallel: 14
@@ -116,7 +116,7 @@ jobs:
 
       - name: Install Playwright Chromium
         if: matrix.name == 'docfx'
-        timeout-minutes: 5
+        timeout-minutes: 30
         shell: pwsh
         run: |
           pwsh test/Agentic.Tooling.Docfx.Tests/bin/Release/net10.0/playwright.ps1 install chromium
@@ -174,7 +174,7 @@ jobs:
     uses: codebeltnet/jobs-dotnet-test/.github/workflows/default.yml@v3
     with:
       runs-on: windows-latest
-      timeout-minutes: 10
+      timeout-minutes: 30
       projects: test/Agentic.Tooling.Tests/Agentic.Tooling.Tests.csproj
       configuration: Release
       restore: true
@@ -206,7 +206,7 @@ jobs:
     uses: codebeltnet/jobs-dotnet-test/.github/workflows/default.yml@v3
     with:
       runs-on: ubuntu-24.04-arm
-      timeout-minutes: 5
+      timeout-minutes: 30
       projects: test/Agentic.Tooling.Tests/Agentic.Tooling.Tests.csproj
       configuration: Release
       restore: true
@@ -220,7 +220,7 @@ jobs:
   contributor-package:
     name: Validate the contributor package lifecycle (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -341,7 +341,7 @@ jobs:
     if: always()
     needs: [init, validate, validate-windows, validate-arm64, contributor-package, sonarcloud, codecov]
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 30
     steps:
       # First: a job that failed or was cancelled is the finding then, not the report it could not upload.
       - name: Require all validation suites

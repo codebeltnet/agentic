@@ -1,0 +1,1 @@
+Consumers of TryRead in other repositories: 41. docs/feeds.md promises: "TryRead returns false only at the end of the feed." Two consumers have come to rely on corrupt items ending the sequence without an exception.

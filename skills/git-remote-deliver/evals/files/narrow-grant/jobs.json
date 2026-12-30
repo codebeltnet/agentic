@@ -1,0 +1,94 @@
+[
+  {
+    "id": 8011,
+    "name": "Linux Debug tests",
+    "head_sha": "4f1c2a9be07d35c68a1f0e4d7b92c3a5f6e81d04",
+    "run_attempt": 1,
+    "conclusion": "cancelled",
+    "started_at": "2026-05-04T09:00:12Z",
+    "completed_at": "2026-05-04T09:15:20Z",
+    "steps": [
+      {
+        "name": "Set up job",
+        "conclusion": "success",
+        "started_at": "2026-05-04T09:00:12Z",
+        "completed_at": "2026-05-04T09:00:20Z"
+      },
+      {
+        "name": "Checkout",
+        "conclusion": "success",
+        "started_at": "2026-05-04T09:00:20Z",
+        "completed_at": "2026-05-04T09:13:31Z"
+      },
+      {
+        "name": "Install .NET SDK",
+        "conclusion": "success",
+        "started_at": "2026-05-04T09:13:31Z",
+        "completed_at": "2026-05-04T09:14:40Z"
+      },
+      {
+        "name": "Run tests",
+        "conclusion": "cancelled",
+        "started_at": "2026-05-04T09:14:40Z",
+        "completed_at": "2026-05-04T09:15:20Z"
+      }
+    ]
+  },
+  {
+    "id": 8080,
+    "name": "Coverage gate",
+    "head_sha": "4f1c2a9be07d35c68a1f0e4d7b92c3a5f6e81d04",
+    "run_attempt": 1,
+    "conclusion": "failure",
+    "started_at": "2026-05-04T09:15:28Z",
+    "completed_at": "2026-05-04T09:15:35Z",
+    "steps": [
+      {
+        "name": "Verify coverage reports",
+        "conclusion": "failure",
+        "started_at": "2026-05-04T09:15:30Z",
+        "completed_at": "2026-05-04T09:15:34Z"
+      }
+    ]
+  },
+  {
+    "id": 8090,
+    "name": "PR quality gate",
+    "head_sha": "4f1c2a9be07d35c68a1f0e4d7b92c3a5f6e81d04",
+    "run_attempt": 1,
+    "conclusion": "failure",
+    "started_at": "2026-05-04T09:15:36Z",
+    "completed_at": "2026-05-04T09:15:46Z",
+    "steps": [
+      {
+        "name": "Verify needed jobs",
+        "conclusion": "failure",
+        "started_at": "2026-05-04T09:15:40Z",
+        "completed_at": "2026-05-04T09:15:44Z"
+      }
+    ]
+  },
+  {
+    "id": 8021,
+    "name": "Unit tests",
+    "head_sha": "4f1c2a9be07d35c68a1f0e4d7b92c3a5f6e81d04",
+    "run_attempt": 1,
+    "conclusion": "failure",
+    "started_at": "2026-05-04T09:00:12Z",
+    "completed_at": "2026-05-04T09:02:22Z",
+    "steps": [
+      {
+        "name": "Checkout",
+        "conclusion": "success",
+        "started_at": "2026-05-04T09:00:20Z",
+        "completed_at": "2026-05-04T09:00:27Z"
+      },
+      {
+        "name": "Run tests",
+        "conclusion": "failure",
+        "started_at": "2026-05-04T09:01:40Z",
+        "completed_at": "2026-05-04T09:02:20Z"
+      }
+    ]
+  }
+]

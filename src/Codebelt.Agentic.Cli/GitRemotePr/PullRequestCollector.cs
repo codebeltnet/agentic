@@ -46,6 +46,25 @@ internal sealed class Tools(string directory, CancellationToken token)
         return match.Success ? match.Groups[1].Value : throw new InvalidOperationException($"Cannot parse remote head for {remote}/{branch}.");
     }
 
+    /// <summary>
+    /// Why a push would miss the repository that was compared, or <see langword="null"/>. Everything is read through the fetch URL,
+    /// but Git pushes to the push URLs. The answer leaves the URL out, because it can hold credentials.
+    /// </summary>
+    public async Task<string?> FindPushIssueAsync(string remote, string repository)
+    {
+        var fetch = (await GitAsync("remote", "get-url", remote)).Trim();
+        var push = await GitAsync("remote", "get-url", "--push", "--all", remote);
+        return push.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).All(url => url == fetch || repository.Equals(PullRequestRules.GetPushRepository(url), StringComparison.OrdinalIgnoreCase))
+            ? null
+            : $"Remote '{remote}' reads from {repository} but pushes to another location. Correct its push URL (remote.{remote}.pushurl or url.*.pushInsteadOf) before retrying.";
+    }
+
+    /// <summary>Checked for an authorized push alone, because nothing else goes to the push URL.</summary>
+    public async Task AssertPushTargetAsync(string remote, string repository)
+    {
+        if (await FindPushIssueAsync(remote, repository) is { } issue) throw new InvalidOperationException(issue);
+    }
+
     public async Task<string> GetScratchPathAsync(string path, string repositoryRoot)
     {
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
@@ -191,7 +210,95 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
         return (evidence, directory);
     }
 
+    /// <summary>
+    /// Where the current branch stands: its publication target, what GitHub has of it and its open pull request, resolved by the
+    /// same rules as <see cref="CollectAsync"/>. A caller that must choose between creating and pushing asks this first, so an
+    /// uncommitted change or a diverged branch is an answer here instead of a failure.
+    /// </summary>
+    public async Task<JsonObject> DiscoverAsync(string? repository, string? baseName)
+    {
+        var workspace = await ReadWorkspaceAsync();
+        var headRepository = Text(workspace[PullRequestFields.HeadRepository]) ?? throw new InvalidOperationException(Text(workspace["publication_issue"]));
+        var remoteBranch = Text(workspace[PullRequestFields.RemoteBranch])!;
+        var viewer = Text((await tools.GetAsync("user"))["login"]) ?? string.Empty;
+        var (baseRepository, baseBranch, canPush) = await ResolveBaseAsync(headRepository, repository, baseName, viewer);
+        var isBase = baseRepository.Equals(headRepository, StringComparison.OrdinalIgnoreCase) && baseBranch.Equals(remoteBranch, StringComparison.OrdinalIgnoreCase);
+        // Without a requested base, a pull request to any base counts, so that nobody creates a second one for the branch.
+        var open = isBase ? [] : await FindOpenAsync(baseRepository, baseName, headRepository, remoteBranch);
+        if (open.Length > 1)
+        {
+            workspace["publication_issue"] ??= $"This branch has {open.Length} open pull requests: {string.Join(", ", open.Select(pr => $"#{pr["number"]} to {Text(pr["base"]?["ref"])}"))}. Name the one to deliver with --pull-request.";
+        }
+
+        workspace[PullRequestFields.Repository] = baseRepository;
+        workspace[PullRequestFields.Base] = open.Length == 1 ? Text(open[0]["base"]?["ref"]) : baseBranch;
+        workspace["is_base_branch"] = isBase;
+        workspace["can_push"] = canPush;
+        workspace["pull_request_number"] = open.Length == 1 ? open[0]["number"]?.DeepClone() : null;
+        return workspace;
+    }
+
+    /// <summary>
+    /// The state of the current checkout and of its branch on the remote. It fetches nothing, so it changes neither refs nor
+    /// <c>FETCH_HEAD</c>. A remote commit that this clone does not have already proves that local <c>HEAD</c> does not contain it.
+    /// What the remote or its configuration does not answer is the <c>publication_issue</c>, and the local facts stay.
+    /// </summary>
+    /// <param name="isWanted">Decides from the head repository and branch whether the remote is worth asking.</param>
+    public async Task<JsonObject> ReadWorkspaceAsync(Func<string, string, bool>? isWanted = null)
+    {
+        var (_, localSha, branch, dirty) = await ReadLocalStateAsync();
+        var workspace = new JsonObject
+        {
+            ["branch"] = branch,
+            [PullRequestFields.HeadSha] = localSha,
+            ["uncommitted_paths"] = dirty.Length == 0 ? 0 : dirty.Split('\n').Length,
+        };
+        try
+        {
+            var (headRemote, remoteBranch, _, remotes) = await ResolveHeadAsync(branch);
+            workspace[PullRequestFields.HeadRepository] = remotes[headRemote];
+            workspace[PullRequestFields.RemoteBranch] = remoteBranch;
+            if (isWanted?.Invoke(remotes[headRemote], remoteBranch) != false) await AddPublishedStateAsync(workspace, headRemote, remoteBranch, localSha);
+        }
+        catch (InvalidOperationException exception)
+        {
+            workspace["publication_issue"] = exception.Message;
+        }
+
+        return workspace;
+    }
+
+    private async Task AddPublishedStateAsync(JsonObject workspace, string headRemote, string remoteBranch, string localSha)
+    {
+        var remoteSha = await tools.GetRemoteShaAsync(headRemote, remoteBranch);
+        int? unpushed = null;
+        string? issue = null;
+        if (remoteSha is not null && (await tools.TryGitAsync("merge-base", "--is-ancestor", remoteSha, localSha)).Code != 0)
+        {
+            issue = $"Remote branch {headRemote}/{remoteBranch} is at {remoteSha}, which local HEAD does not contain: the branches have diverged or this checkout is behind. Resolve it separately; a delivery never force pushes.";
+        }
+        else if (remoteSha is not null)
+        {
+            unpushed = await CountCommitsAsync(remoteSha, localSha);
+        }
+
+        workspace["published_sha"] = remoteSha;
+        workspace["unpushed_commits"] = unpushed;
+        workspace["publication_issue"] = issue ?? (unpushed == 0 ? null : await tools.FindPushIssueAsync(headRemote, Text(workspace[PullRequestFields.HeadRepository])!));
+    }
+
     private async Task<(string Root, string LocalSha, string Branch)> ReadLocalWorkspaceAsync()
+    {
+        var (root, localSha, branch, dirty) = await ReadLocalStateAsync();
+        if (dirty.Length > 0)
+        {
+            throw new InvalidOperationException($"Working tree contains uncommitted or untracked files. Commit them in a separate workflow before opening or updating a PR. No files were staged, committed, stashed, or discarded.\n{dirty}");
+        }
+
+        return (root, localSha, branch);
+    }
+
+    private async Task<(string Root, string LocalSha, string Branch, string Dirty)> ReadLocalStateAsync()
     {
         step("reading the local repository");
         if ((await tools.GitAsync("rev-parse", "--is-inside-work-tree")).Trim() != "true") throw new InvalidOperationException("The current directory is not a Git working repository.");
@@ -201,13 +308,8 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
         var symbolic = await tools.TryGitAsync("symbolic-ref", "--quiet", "--short", "HEAD");
         var branch = symbolic.Output.Trim();
         if (symbolic.Code != 0 || branch.Length == 0) throw new InvalidOperationException("Detached HEAD cannot be used as a PR head.");
-        var dirty = (await tools.GitAsync("status", "--porcelain=v1", "--untracked-files=all")).TrimEnd();
-        if (dirty.Length > 0)
-        {
-            throw new InvalidOperationException($"Working tree contains uncommitted or untracked files. Commit them in a separate workflow before opening or updating a PR. No files were staged, committed, stashed, or discarded.\n{dirty}");
-        }
-
-        return (root, localSha, branch);
+        var dirty = (await tools.GitAsync("--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all")).TrimEnd();
+        return (root, localSha, branch, dirty);
     }
 
     private async Task<string> PrepareScratchDirectoryAsync(string? output, string root)
@@ -271,21 +373,26 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
 
     private async Task<(string Remote, string Branch, bool SetUpstream, Dictionary<string, string> Remotes)> ResolveHeadAsync(string branch)
     {
-        // One call reads every remote URL and all tracking settings. The last value of a key wins, as in `git config --get`.
+        // One call reads every remote URL and all tracking settings. The last value of a key wins, as in `git config --get`,
+        // except for a remote with several URLs: Git reads from the first one.
         var settings = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var entry in (await tools.TryGitAsync("config", "-z", "--get-regexp", @"^(remote\..*\.url|branch\..*\.(remote|merge))$")).Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {
             var split = entry.IndexOf('\n');
-            if (split > 0) settings[entry[..split]] = entry[(split + 1)..].Trim();
+            if (split <= 0) continue;
+            var (key, value) = (entry[..split], entry[(split + 1)..].Trim());
+            if (!key.StartsWith("remote.", StringComparison.Ordinal) || !settings.ContainsKey(key)) settings[key] = value;
         }
 
         var remotes = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (key, url) in settings)
         {
-            if (key.StartsWith("remote.", StringComparison.Ordinal) && key.EndsWith(".url", StringComparison.Ordinal) && PullRequestRules.GetGitHubRepository(url) is { } parsed)
-            {
-                remotes[key["remote.".Length..^".url".Length]] = parsed;
-            }
+            if (!key.StartsWith("remote.", StringComparison.Ordinal) || !key.EndsWith(".url", StringComparison.Ordinal)) continue;
+            var name = key["remote.".Length..^".url".Length];
+            // Git can rewrite the URL through url.*.insteadOf, and the result is the repository that it reads from and pushes to.
+            // The configured URL counts only when that result is not a GitHub address, such as a local mirror.
+            var parsed = PullRequestRules.GetPushRepository((await tools.TryGitAsync("remote", "get-url", name)).Output.Trim()) ?? PullRequestRules.GetPushRepository(url);
+            if (parsed is not null) remotes[name] = parsed;
         }
 
         var remote = settings.GetValueOrDefault($"branch.{branch}.remote", string.Empty);
@@ -376,8 +483,11 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
             throw new InvalidOperationException($"Remote branch {remote}/{branch} has diverged or is not a fast-forward ancestor of local HEAD. Resolve it separately; this skill never force pushes. A change to an open pull request that pushes nothing can use prepare --published instead.");
         }
 
-        return int.Parse((await tools.GitAsync("rev-list", "--count", $"{remoteSha}..{localSha}")).Trim(), CultureInfo.InvariantCulture);
+        return await CountCommitsAsync(remoteSha, localSha);
     }
+
+    private async Task<int> CountCommitsAsync(string from, string to) =>
+        int.Parse((await tools.GitAsync("rev-list", "--count", $"{from}..{to}")).Trim(), CultureInfo.InvariantCulture);
 
     private async Task<string> FetchAsync(string remote, string branch)
     {
@@ -444,11 +554,7 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
 
     private async Task<JsonObject?> FindExistingAsync(string baseRepository, string baseBranch, string headRepository, string remoteBranch)
     {
-        var matches = (await tools.GetPagesAsync($"repos/{baseRepository}/pulls?state=open&per_page=100"))
-            .Where(pr => Text(pr["base"]?["ref"]) == baseBranch
-                && Text(pr["head"]?["ref"]) == remoteBranch
-                && headRepository.Equals(Text((pr["head"]?["repo"] as JsonObject)?["full_name"]), StringComparison.OrdinalIgnoreCase))
-            .ToArray();
+        var matches = await FindOpenAsync(baseRepository, baseBranch, headRepository, remoteBranch);
         if (matches.Length > 1) throw new InvalidOperationException("Multiple matching open PRs exist; resolve the ambiguity before writing.");
         if (matches.Length == 0) return null;
         var match = matches[0];
@@ -465,6 +571,15 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
             ["assignees"] = new JsonArray([.. (match["assignees"] as JsonArray ?? []).Select(user => (JsonNode?)Text(user?["login"]))]),
         };
     }
+
+    /// <summary>The open pull requests of a head branch, to every base when <paramref name="baseBranch"/> is <see langword="null"/>.</summary>
+    private async Task<JsonObject[]> FindOpenAsync(string baseRepository, string? baseBranch, string headRepository, string remoteBranch) =>
+    [
+        .. (await tools.GetPagesAsync($"repos/{baseRepository}/pulls?state=open&per_page=100"))
+            .Where(pr => (baseBranch is null || Text(pr["base"]?["ref"]) == baseBranch)
+                && Text(pr["head"]?["ref"]) == remoteBranch
+                && headRepository.Equals(Text((pr["head"]?["repo"] as JsonObject)?["full_name"]), StringComparison.OrdinalIgnoreCase)),
+    ];
 
     /// <summary>The template to use, or every candidate when several exist without a default.</summary>
     private async Task<(string? Path, string[] Candidates)> FindTemplateAsync(string baseSha)

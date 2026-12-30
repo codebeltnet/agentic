@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Agentic.Tooling.CommandLine;
 using Agentic.Tooling.Diagnostics;
+using Codebelt.Agentic.Cli.GitVisualCommits;
 
 namespace Codebelt.Agentic.Cli.GitRemotePr;
 
@@ -274,6 +275,7 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         var (resolvedBodyPath, replacesBody) = await ResolveBodyPathAsync(existing, edits, bodyPath, changesPath, scratchDirectory);
 
         var pushes = PullRequestRules.Flag(evidence[PullRequestFields.PushRequired]) && (existing is null || request.Push);
+        if (pushes) await tools.AssertPushTargetAsync(Text(evidence[PullRequestFields.HeadRemote])!, Text(evidence[PullRequestFields.HeadRepository])!);
         var (title, body, templatePath) = await ReadContentAsync(evidence, edits, request.NewTitle, resolvedBodyPath, request.Template);
         PullRequestRules.AssertDraft(existing, request.Draft);
 
@@ -284,6 +286,7 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         PullRequestRules.AssertAccess(evidence, push: existing is null || pushes, assignmentWrite);
 
         var plan = BuildPlan(evidence, existing, edits, evidencePath, resolvedBodyPath, previewPath, templatePath, title, assignee, request.Draft, pushes, titleChange, bodyChange, assignmentWrite);
+        plan[PullRequestFields.CoAuthorTrailers] = await ReadPublishedTrailersAsync(evidence, pushes);
         var preview = Render(evidence, plan, title, body, titleChange, bodyChange, replacesBody);
         plan["review_hash"] = PullRequestRules.Hash(PullRequestRules.Utf8.GetBytes(preview));
         var approvalId = PullRequestRules.GetApprovalId(plan);
@@ -293,6 +296,28 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         var text = plan.ToJsonString(PullRequestRules.Indented);
         await File.WriteAllTextAsync(planPath, text, PullRequestRules.Utf8);
         return text;
+    }
+
+    /// <summary>
+    /// The co-author trailers of the commits that this plan publishes. They are disclosed and never rejected here, because whether
+    /// a repository wants them is its own decision. Commits that the remote branch already has, or that come from the base branch, stay out.
+    /// </summary>
+    private async Task<JsonArray> ReadPublishedTrailersAsync(JsonObject evidence, bool pushes)
+    {
+        var trailers = new JsonArray();
+        if (!pushes) return trailers;
+        var remoteSha = Text(evidence[PullRequestFields.RemoteSha]);
+        var unpublished = string.IsNullOrEmpty(remoteSha)
+            ? null
+            : (await tools.GitAsync("rev-list", $"{remoteSha}..{Text(evidence[PullRequestFields.HeadSha])}")).Split('\n', StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal);
+        foreach (var commit in (evidence[PullRequestFields.Commits] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            var sha = Text(commit["sha"]) ?? string.Empty;
+            if (unpublished?.Contains(sha) == false) continue;
+            foreach (var trailer in CommitRules.GetTrailerLines(Text(commit["message"]) ?? string.Empty)) trailers.Add(new JsonObject { ["commit"] = sha, ["trailer"] = trailer });
+        }
+
+        return trailers;
     }
 
     private static async Task<(string? BodyPath, bool ReplacesBody)> ResolveBodyPathAsync(JsonObject? existing, string[] edits, string? bodyPath, string? changesPath, string scratchDirectory)
@@ -519,6 +544,8 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         var assignee = Text(fresh[PullRequestFields.Assignee])!;
         if (pushRequired)
         {
+            // The configuration may have changed since the plan, and the check of the result reads the fetch URL.
+            await tools.AssertPushTargetAsync(headRemote, Text(fresh[PullRequestFields.HeadRepository])!);
             step($"pushing to {headRemote}/{remoteBranch}");
             state.WritesStarted = true;
             string[] upstream = PullRequestRules.Flag(fresh[PullRequestFields.SetUpstreamRequired]) ? ["--set-upstream"] : [];
@@ -701,6 +728,7 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
             .. verificationLines,
             $"- Assignees: {DescribeAssignees(plan, existing)}",
             $"- Push required: {pushRequired}{(!pushRequired && PullRequestRules.HasUnpushedCommits(evidence) ? "; local commits stay unpushed, because pushing needs its own authorization" : string.Empty)}",
+            .. DescribeTrailers(plan),
             $"- Existing PR: {Text(plan["existing_pr_url"]) ?? "None"}",
             .. scope,
             $"- Replace body: {replaceBody}",
@@ -736,6 +764,9 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         var replaceBody = replacesBody ? "Yes, the entire current body" : "No, a targeted change; see the changed description lines";
         return (scope, changed, replaceBody);
     }
+
+    private static IEnumerable<string> DescribeTrailers(JsonObject plan) =>
+        ((JsonArray)plan[PullRequestFields.CoAuthorTrailers]!).Select(entry => $"- Co-author trailer to publish, not verified: `{Text(entry!["trailer"])!.Replace('`', '\'')}` in commit {Text(entry["commit"])![..12]}");
 
     private static IEnumerable<string> DescribeVerificationLimitation(JsonObject plan)
     {

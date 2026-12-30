@@ -1,0 +1,132 @@
+{
+  "schema": "codebeltnet/git-remote-deliver/inspection/1",
+  "observed_at": "2026-05-04T09:30:00Z",
+  "repository": "acme--labs/widget",
+  "workspace": {
+    "repository": "acme--labs/widget",
+    "base": "main",
+    "branch": "v2.4.0/feed-backoff",
+    "is_base_branch": false,
+    "head_sha": "c02e8d71a6b94f35d0817e2c9ba4365f1e7d80a2",
+    "uncommitted_paths": 1,
+    "head_repository": "acme--labs/widget",
+    "remote_branch": "v2.4.0/feed-backoff",
+    "published_sha": "4f1c2a9be07d35c68a1f0e4d7b92c3a5f6e81d04",
+    "unpushed_commits": 1,
+    "publication_issue": null,
+    "can_push": true,
+    "pull_request_number": 215,
+    "is_pull_request_head": true,
+    "is_protected_branch": false
+  },
+  "pull_request": {
+    "number": 215,
+    "url": "https://github.com/acme--labs/widget/pull/215",
+    "state": "open",
+    "merged": false,
+    "draft": false,
+    "author": "maintainer",
+    "title": "Add retry backoff to the feed client",
+    "head_ref": "v2.4.0/feed-backoff",
+    "head_sha": "4f1c2a9be07d35c68a1f0e4d7b92c3a5f6e81d04",
+    "head_repository": "acme--labs/widget",
+    "is_fork": false,
+    "same_head_pull_requests": [],
+    "maintainer_can_modify": false,
+    "base_ref": "main",
+    "base_sha": "1d5a7c3e9f0b42868cd1e7a3540f9b2d6c8e4a17",
+    "base_tip_sha": "1d5a7c3e9f0b42868cd1e7a3540f9b2d6c8e4a17",
+    "test_merge_sha": "9b7e10c4d2a85f3361be07c9a4d8f215e3c6b790",
+    "mergeable": true,
+    "mergeable_state": "blocked",
+    "review_decision": null
+  },
+  "viewer": {
+    "login": "maintainer",
+    "can_push_head": true
+  },
+  "checks": {
+    "total": 296,
+    "passed": 294,
+    "failed": 2,
+    "pending": 0,
+    "not_passed": [
+      {
+        "name": "Unit tests",
+        "state": "failed",
+        "conclusion": "failure",
+        "revision": "head",
+        "app_id": 15368,
+        "run_id": 7001,
+        "job_id": 8021,
+        "started_at": "2026-05-04T09:00:12Z",
+        "completed_at": "2026-05-04T09:02:22Z",
+        "url": "https://github.com/acme--labs/widget/actions/runs/7001/job/8021"
+      },
+      {
+        "name": "PR quality gate",
+        "state": "failed",
+        "conclusion": "failure",
+        "revision": "head",
+        "app_id": 15368,
+        "run_id": 7001,
+        "job_id": 8090,
+        "started_at": "2026-05-04T09:00:12Z",
+        "completed_at": "2026-05-04T09:15:20Z",
+        "url": "https://github.com/acme--labs/widget/actions/runs/7001/job/8090"
+      }
+    ]
+  },
+  "required_checks": [
+    {
+      "context": "PR quality gate",
+      "app_id": 15368,
+      "state": "failed",
+      "revision": "head"
+    }
+  ],
+  "branch_rules": [],
+  "workflow_runs": {
+    "total": 4,
+    "started": [
+      {
+        "name": "CodeQL",
+        "event": "pull_request"
+      },
+      {
+        "name": "Dependency review",
+        "event": "pull_request"
+      },
+      {
+        "name": "Docs preview",
+        "event": "pull_request"
+      },
+      {
+        "name": "PR Flow",
+        "event": "pull_request"
+      }
+    ],
+    "not_succeeded": [
+      {
+        "id": 7001,
+        "name": "PR Flow",
+        "event": "pull_request",
+        "not_this_pull_request": null,
+        "attempt": 1,
+        "status": "completed",
+        "conclusion": "failure",
+        "url": "https://github.com/acme--labs/widget/actions/runs/7001"
+      }
+    ]
+  },
+  "review_threads": {
+    "total": 0,
+    "unresolved_automated": 0,
+    "unresolved_with_person": 0,
+    "threads": []
+  },
+  "review_version": "f2f0625915191bc1",
+  "reviews": [],
+  "comments": [],
+  "evidence_gaps": []
+}

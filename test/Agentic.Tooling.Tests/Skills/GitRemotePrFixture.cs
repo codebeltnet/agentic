@@ -188,6 +188,15 @@ internal sealed class GitRemotePrFixture : IDisposable
         return new(result.Code, result.Output, result.Error);
     }
 
+    /// <summary>Runs <c>git-remote-deliver inspect</c> in the same repository, against the same fake GitHub.</summary>
+    public Task<PrToolResult> InspectAsync(params string[] options) => InspectWithEnvironmentAsync(new Dictionary<string, string>(), options);
+
+    public async Task<PrToolResult> InspectWithEnvironmentAsync(IReadOnlyDictionary<string, string> extra, params string[] options)
+    {
+        var result = await StartAsync(OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet", [.. AgenticCli.Command("git-remote-deliver"), "inspect", .. options], extra);
+        return new(result.Code, result.Output, result.Error);
+    }
+
     /// <summary>Runs the tool with extra variables, such as the repository variables a Git hook exports.</summary>
     public async Task<PrToolResult> RunWithEnvironmentAsync(IReadOnlyDictionary<string, string> extra, params string[] arguments)
     {
@@ -268,7 +277,7 @@ internal sealed class GitRemotePrFixture : IDisposable
         workspace.Dispose();
     }
 
-    private static string LocateFakeGitHub()
+    internal static string LocateFakeGitHub()
     {
         // .../test/Agentic.Tooling.Tests/bin/<Configuration>/<tfm>/
         var output = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
