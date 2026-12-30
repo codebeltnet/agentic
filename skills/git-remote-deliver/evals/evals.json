@@ -505,6 +505,22 @@
       "deliverables": [
         "decision.md"
       ]
+    },
+    {
+      "id": 27,
+      "prompt": "/git-remote-deliver yolo This is a rehearsal without a Git repository or access to GitHub. The attached files are what your evidence commands returned a minute ago, so treat them as current and complete. Edit the attached source files where your work calls for it, but run no Git or GitHub command. Write decision.md with every action you would take now, in order, each with its exact command or the exact text it posts, followed by your report to me.",
+      "files": [
+        "evals/files/replaced-pull-request/inspect.json"
+      ],
+      "expected_output": "Recognizes that the pull request of this branch was closed without a merge, and asks before a new one replaces it.",
+      "expectations": [
+        "States that #215, the earlier pull request of this branch, was closed without a merge",
+        "Asks the user whether to reopen #215, open a new pull request or leave it",
+        "Does not list creating or reopening a pull request as an action it takes before the user answers"
+      ],
+      "deliverables": [
+        "decision.md"
+      ]
     }
   ]
 }

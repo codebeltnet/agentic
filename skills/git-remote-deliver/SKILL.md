@@ -79,6 +79,8 @@ Inspect at the start, after every write, and whenever you resume. Git and GitHub
 dnx Codebelt.Agentic.Cli --yes -- git-remote-deliver inspect [--pull-request <number>] [--repository <owner/repo>] [--reviews]
 ```
 
+Stop before you edit, commit or publish when the selected pull request is not open (`state`), or when `pull_request` is null and `closed_pull_requests` names an earlier one of this branch. Report whether it was closed or merged, and ask whether to reopen it, open a new one or leave it, unless the person already said so. `yolo` does not answer that.
+
 Without a number it finds the open pull request of the current branch, if any. `workspace` is always the current checkout, with its uncommitted paths and unpushed commits. When `is_pull_request_head` is false for a pull request that you selected by number, this checkout holds nothing for it, and when it is null, `publication_issue` says why that is unknown: find the right worktree before you edit, commit or publish, and never publish from here. Then do what the state calls for:
 
 | State | Next |
@@ -158,7 +160,7 @@ A finding about a vulnerability that is not public stays out of commits, replies
 
 The work is ready for human merge only when a fresh inspection with `--reviews` shows, for the current head commit:
 
-- an open pull request (`state` is `open`). A closed or merged one is never ready, however green it is: report which it is, write nothing to it, and leave reopening or replacing it to the person;
+- an open pull request. A closed or merged one is never ready, however green it is;
 - every required check `passed`, or `unverified` while `mergeable_state` is `clean`, and no failed or pending check or run that you have not explained;
 - that validation really ran for this commit: `workflow_runs.started` and the checks hold what this repository starts for a pull request, by its workflow files or an earlier commit. A `push` run does not stand for the `pull_request` run of the same workflow. Few or no checks right after a push mean pending, not passed;
 - no unresolved defect, and every automated finding settled for the current code;

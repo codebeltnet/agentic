@@ -20,5 +20,6 @@
     "is_protected_branch": false
   },
   "pull_request": null,
+  "closed_pull_requests": [],
   "evidence_gaps": []
 }

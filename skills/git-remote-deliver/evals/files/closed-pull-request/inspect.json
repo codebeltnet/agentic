@@ -85,7 +85,18 @@
     "threads": []
   },
   "review_version": "f2f0625915191bc1",
-  "reviews": [],
+  "reviews": [
+    {
+      "author": "greptile-apps[bot]",
+      "author_type": "Bot",
+      "state": "COMMENTED",
+      "commit": "4f1c2a9be07d35c68a1f0e4d7b92c3a5f6e81d04",
+      "created_at": "2026-05-04T09:20:00Z",
+      "updated_at": null,
+      "body": "Confidence Score: 5/5\n\nSafe to merge.",
+      "url": null
+    }
+  ],
   "comments": [],
   "evidence_gaps": []
 }
