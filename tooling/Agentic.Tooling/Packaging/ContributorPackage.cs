@@ -121,10 +121,11 @@ internal static class ContributorPackage
             }
 
             readiness = await ActivateAsync(options, target, isUnpublished: target.IsTemporary || (version == interim?.Version && interim.PublicationFailure is null), latest, packages, verifyOnly, progress, cancellationToken).ConfigureAwait(false);
-            if (readiness.Ready && resolution.Resolved?.Source == VersionAuthoritySource.Explicit && version == latest.Latest &&
+            // Without an interim package the official one runs, also when the search does not list it yet or cannot be reached.
+            if (readiness.Ready && resolution.Resolved?.Source == VersionAuthoritySource.Explicit && !File.Exists(InterimPath(options, version)) &&
                 !await MatchesReleaseAsync(options.RepositoryRoot, version, cancellationToken).ConfigureAwait(false))
             {
-                progress.Warning($"{AgenticCliVersion.PackageId} {version} was selected explicitly and is the official package: it does not contain the CLI of this checkout, whose build inputs are not known to equal that release.");
+                progress.Warning($"{AgenticCliVersion.PackageId} {version} was selected explicitly and is no build of this checkout: it does not contain its CLI, whose build inputs are not known to equal that release.");
             }
         }
 
@@ -283,7 +284,7 @@ internal static class ContributorPackage
     private static async Task<(DevelopmentVersion? Target, string? Failure)> SelectTargetAsync(ContributorPackageOptions options, VersionResolution resolution, OfficialVersion latest, CancellationToken cancellationToken)
     {
         var intended = resolution.Resolved;
-        if (intended is not null && (intended.Source == VersionAuthoritySource.Explicit || latest.Latest is null || NuGetVersion.Compare(intended.Version, latest.Latest) > 0))
+        if (intended is not null && (intended.Source == VersionAuthoritySource.Explicit || IsNewer(intended.Version, latest)))
         {
             return (new DevelopmentVersion(intended.Version, IsTemporary: false, intended.Detail), null);
         }

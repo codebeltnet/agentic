@@ -153,6 +153,13 @@ public sealed class ContributorCliRenewalTest(ITestOutputHelper output) : Test(o
             Assert.Contains(published.Log.Split('\n'), line => line.StartsWith("[WARN]", StringComparison.Ordinal) && line.Contains("Codebelt.Agentic.Cli 0.0.1", StringComparison.Ordinal));
             Assert.Equal("0.0.1", await RunsAsync());
 
+            // That holds as well when the official source cannot tell that it is the latest version.
+            using var offlineLog = new StringWriter();
+            var offline = await ContributorPackage.EnsureAsync(options with { RepositoryRoot = expression, Version = "0.0.1", OfficialSource = ContributorPackageTest.UnreachableSource }, verifyOnly: false,
+                new ProgressWriter(offlineLog, "sync-skill-install", quiet: false, heartbeats: false, TimeSpan.FromMinutes(1)), cancellation);
+            Assert.True(offline.Ready, offline.Summary);
+            Assert.Contains(offlineLog.ToString().Split('\n'), line => line.StartsWith("[WARN]", StringComparison.Ordinal) && line.Contains("Codebelt.Agentic.Cli 0.0.1", StringComparison.Ordinal));
+
             // A higher package that this sync did not build is neither kept as a working CLI nor continued.
             await PackOfficialAsync(owner, options.Feed, "0.0.5", cancellation);
             Assert.Equal(1, (await SyncAsync(expression)).ExitCode);
