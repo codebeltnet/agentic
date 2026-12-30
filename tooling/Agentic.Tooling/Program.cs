@@ -568,7 +568,7 @@ internal static class Program
         {
             MaxConcurrency = Integer(arguments, "--max-concurrency", ResourceBudget.DefaultConcurrency(Environment.ProcessorCount), 1, 128),
             TestThreads = TestThreads(arguments),
-            TimeoutSeconds = Integer(arguments, "--timeout-seconds", 900, 0, 86400),
+            TimeoutSeconds = Integer(arguments, "--timeout-seconds", (int)RepositoryValidation.SuiteTimeout.TotalSeconds, 0, 86400),
             DeadlineSeconds = Integer(arguments, "--deadline-seconds", 0, 0, 86400),
             OutputRoot = arguments.Optional("--output-root"),
             WorkflowPath = arguments.Optional("--workflow-path"),

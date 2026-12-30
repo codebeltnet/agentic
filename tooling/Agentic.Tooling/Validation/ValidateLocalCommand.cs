@@ -19,7 +19,7 @@ internal sealed class ValidateLocalOptions
     /// <summary>The caller's test threads per suite; <see langword="null"/> derives them from the host.</summary>
     public int? TestThreads { get; init; }
 
-    public int TimeoutSeconds { get; init; } = 900;
+    public int TimeoutSeconds { get; init; } = (int)RepositoryValidation.SuiteTimeout.TotalSeconds;
 
     public int DeadlineSeconds { get; init; }
 

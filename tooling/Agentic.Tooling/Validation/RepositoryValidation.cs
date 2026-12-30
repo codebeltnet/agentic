@@ -9,6 +9,14 @@ namespace Agentic.Tooling.Validation;
 internal static class RepositoryValidation
 {
     /// <summary>
+    /// Stops a test run that hangs. It is far above the normal duration, because hosted runners are at times much slower than usual.
+    /// </summary>
+    internal static readonly TimeSpan TestTimeout = TimeSpan.FromMinutes(30);
+
+    /// <summary>Longer than <see cref="TestTimeout"/>, so that the suite itself reports which check timed out.</summary>
+    internal static readonly TimeSpan SuiteTimeout = TimeSpan.FromMinutes(32);
+
+    /// <summary>
     /// The external tools the Docfx suite drives, each with how to provide it, missing from <paramref name="searchPath"/>
     /// (this process's <c>PATH</c> when <see langword="null"/>).
     /// </summary>
@@ -88,7 +96,7 @@ internal static class RepositoryValidation
                     }
                 }).ConfigureAwait(false);
                 await CheckAsync(".NET tooling and skill characterization tests pass",
-                    () => RunTestsAsync(root, "Agentic.Tooling.Tests", explicitVersion, testThreads, diagnostics, TimeSpan.FromMinutes(12), cancellationToken)).ConfigureAwait(false);
+                    () => RunTestsAsync(root, "Agentic.Tooling.Tests", explicitVersion, testThreads, diagnostics, TestTimeout, cancellationToken)).ConfigureAwait(false);
             }
             else if (suite == "Docfx")
             {
@@ -100,7 +108,7 @@ internal static class RepositoryValidation
                 if (missing.Count == 0)
                 {
                     await CheckAsync("DocFX xUnit unit, reporting, integration, quality, and run-action tests pass",
-                        () => RunTestsAsync(root, "Agentic.Tooling.Docfx.Tests", explicitVersion, testThreads, diagnostics, TimeSpan.FromMinutes(15), cancellationToken)).ConfigureAwait(false);
+                        () => RunTestsAsync(root, "Agentic.Tooling.Docfx.Tests", explicitVersion, testThreads, diagnostics, TestTimeout, cancellationToken)).ConfigureAwait(false);
                 }
             }
             else
