@@ -166,6 +166,25 @@ public class WorktreeHardlinkProvisioningTest : Test
     }
 
     [Fact]
+    public async Task UnavailableWorktree_ShouldMakeAddAndStatusIncomplete()
+    {
+        using var f = await WorktreeHardlinkFixture.CreateAsync();
+        var (away, _) = await f.AddWorktreeAsync("away");
+        var (worktree, _) = await f.AddWorktreeAsync("first");
+        await f.GitAsync(f.Primary, "worktree", "lock", away);
+        Directory.Move(away, away + "-moved");
+        await f.ToolAsync(0, "status");
+
+        await f.ToolAsync(1, "add", "--file=a.snk");
+
+        Assert.True(f.Shares(worktree, "a.snk"), "other worktrees are still provisioned");
+        await f.ToolAsync(1, "status");
+        Directory.Move(away + "-moved", away);
+        await f.ToolAsync(0, "add", "--file=a.snk");
+        Assert.True(f.Shares(away, "a.snk"));
+    }
+
+    [Fact]
     public async Task Add_ShouldProvisionOtherFilesWhenOnePathLiesInAnUninitializedSubmodule()
     {
         using var f = await WorktreeHardlinkFixture.CreateAsync();

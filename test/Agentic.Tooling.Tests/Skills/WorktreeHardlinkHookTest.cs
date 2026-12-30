@@ -95,6 +95,56 @@ public class WorktreeHardlinkHookTest : Test
         Assert.Empty(Directory.EnumerateFileSystemEntries(hooks));
     }
 
+    [Fact]
+    public async Task DefaultHooksDirectoryThatLinksElsewhere_ShouldBeTreatedAsShared()
+    {
+        using var f = await WorktreeHardlinkFixture.CreateAsync();
+        var hooks = Directory.CreateDirectory(Path.Combine(f.Root, "shared")).FullName;
+        await DirectoryLink.CreateAsync(Path.GetDirectoryName(f.HookPath)!, hooks);
+
+        await f.ToolAsync(3, "add", "--file=a.snk");
+        Assert.Empty(Directory.EnumerateFileSystemEntries(hooks));
+        await f.ToolAsync(0, "add", "--confirm", "--file=a.snk");
+
+        await f.ToolAsync(3, "uninstall");
+        Assert.Single(Directory.EnumerateFileSystemEntries(hooks));
+        await f.ToolAsync(0, "uninstall", "--confirm");
+        Assert.Empty(Directory.EnumerateFileSystemEntries(hooks));
+    }
+
+    [Fact]
+    public async Task Uninstall_ShouldKeepASharedHookThatOnlyAnotherRepositoryInstalled()
+    {
+        using var f = await WorktreeHardlinkFixture.CreateAsync();
+        var hooks = Directory.CreateDirectory(Path.Combine(f.Root, "shared")).FullName;
+        var other = Directory.CreateDirectory(Path.Combine(f.Root, "other")).FullName;
+        await f.GitAsync(other, "init", "--template=");
+        await f.GitAsync(f.Primary, "config", "--global", "core.hooksPath", hooks.Replace('\\', '/'));
+        await f.ToolAsync(0, "add", "--confirm", "--file=a.snk");
+
+        await f.ToolInAsync(other, 0, "uninstall", "--confirm");
+
+        Assert.True(f.Shares((await f.AddWorktreeAsync("new")).Path, "a.snk"), "the installing repository keeps its hook");
+    }
+
+    [Fact]
+    public async Task Uninstall_ShouldChangeNothingWhileTheConfigurationIsLocked()
+    {
+        using var f = await WorktreeHardlinkFixture.CreateAsync();
+        await f.ToolAsync(0, "add", "--file=a.snk");
+        var held = f.Write(".git/config.lock", string.Empty);
+
+        await f.ToolAsync(1, "uninstall");
+
+        Assert.True(File.Exists(held), "a lock of another process stays");
+        Assert.True(f.Shares((await f.AddWorktreeAsync("new")).Path, "a.snk"), "provisioning still works");
+        File.Delete(held);
+        await f.ToolAsync(0, "uninstall");
+        Assert.False(File.Exists(f.HookPath));
+        Assert.False(File.Exists(held));
+        Assert.Empty(await f.ConfiguredAsync());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

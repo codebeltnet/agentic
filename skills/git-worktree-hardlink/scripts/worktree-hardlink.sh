@@ -180,8 +180,6 @@ MATCHES
   done
 }
 
-contains_line() { printf '%s\n' "$1" | grep -Fxq -e "$2"; }
-
 # ---- Hook inspection ----
 
 regular_hook() { [ -f "$1" ] && [ ! -L "$1" ]; }
@@ -203,6 +201,14 @@ without_block() {
 only_block() { [ "$(without_block "$1")" = "$created_hook" ]; }
 
 in_work_tree() { [ "$(git -C "$1" rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; }
+
+# Whether hooks directory $1 is not this repository's own, so that other repositories may use it. Git resolves the location,
+# because the default directory can itself be a link or junction to a shared one.
+shared_directory() {
+  [ "$1" -ef "$common/hooks" ] || return 0
+  location=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
+  ! [ "$location" -ef "$common" ]
+}
 
 # Recognizes the block in executable hook $1 of a hooks directory that the user maintains and this script never changes.
 find_maintained_block() { if holds_block "$1" && [ -x "$1" ]; then hook_state=maintained; fi; }
@@ -226,6 +232,7 @@ inspect_hook() {
     esac
     [ "$hooks" -ef "$common/hooks" ] || external=1
   fi
+  if [ -d "$hooks" ] && shared_directory "$hooks"; then external=1; fi
   hook=$hooks/post-checkout
   if [ -n "$external" ] && [ ! -d "$hooks" ]; then
     hook_note="core.hooksPath is not an existing directory"
@@ -264,7 +271,7 @@ describe_hook() {
     foreign) say "hook         not installed; $hook holds another integration" ;;
     blocked) say "hook         not active: $hook_note ($hook)" ;;
   esac
-  if [ -n "$external" ]; then say "             core.hooksPath is outside this repository, so other repositories may share it"; fi
+  if [ -n "$external" ]; then say "             this hooks directory is outside the repository, so other repositories may share it"; fi
   # Git runs the hook that is configured for the checkout in which "git worktree add" is started.
   if [ "$(git -C "$primary" config --type=bool --get extensions.worktreeConfig)" = true ]; then
     while IFS= read -r worktree; do
@@ -281,11 +288,13 @@ hook_needs_confirmation() { [ "$hook_state" = foreign ] || { [ "$hook_state" = a
 
 # ---- Changes ----
 
+own_script() { regular_hook "$script" && sed -n 2p "$script" | grep -q "^# $name: "; }
+
 # Copies the script into the Git directory, where the hook finds it without the skill.
 install_script() {
   if [ -e "$script" ] || [ -L "$script" ]; then
     if [ "$0" -ef "$script" ]; then return 0; fi
-    regular_hook "$script" && sed -n 2p "$script" | grep -q "^# $name: " || die "$script exists and does not belong to this skill"
+    own_script || die "$script exists and does not belong to this skill"
   fi
   cp "$0" "$script.$$" && mv -f "$script.$$" "$script" || { rm -f "$script.$$"; die "cannot write $script"; }
 }
@@ -460,7 +469,12 @@ provision_all() {
   files=$(configured_files)
   while IFS= read -r worktree; do
     [ -n "$worktree" ] || continue
-    if is_checkout "$worktree"; then provision_worktree; else say "unavailable  worktree $worktree"; fi
+    if is_checkout "$worktree"; then
+      provision_worktree
+    else
+      say "unavailable  worktree $worktree"
+      [ -z "$files" ] || incomplete=1
+    fi
   done <<WORKTREES
 $(linked_worktrees)
 WORKTREES
@@ -536,7 +550,10 @@ other_hooks() {
 command_uninstall() {
   confirm=
   case $# in 0) ;; 1) [ "$1" = --confirm ] || usage; confirm=1 ;; *) usage ;; esac
+  # Before anything is removed, so a locked configuration cannot stop the removal halfway.
+  lock_configuration
   inspect_hook
+  files=$(configured_files)
   owned=
   others=
   shared=
@@ -549,7 +566,17 @@ command_uninstall() {
     if [ ! -d "$directory" ] || in_work_tree "$directory"; then continue; fi
     holds_block "$directory/post-checkout"
     case $? in
-      0) owned=${owned:+$owned$newline}$directory/post-checkout ;;
+      0)
+        if shared_directory "$directory"; then
+          # Without a script or files, this repository never used the block there, so it belongs to another one.
+          if [ -z "$files" ] && ! own_script; then
+            say "kept         the block in $directory/post-checkout, which another repository installed"
+            continue
+          fi
+          shared=${shared:+$shared$newline}$directory/post-checkout
+        fi
+        owned=${owned:+$owned$newline}$directory/post-checkout
+        ;;
       2) die "the managed block in $directory/post-checkout was changed, so its ownership is unclear; nothing was changed" ;;
     esac
   done <<DIRECTORIES
@@ -559,16 +586,21 @@ DIRECTORIES
   if [ -d "$hooks" ]; then others=$(other_hooks "$hooks"); fi
   hooks_in_configuration=$(git -C "$primary" config --name-only --get-regexp '^hook\..*\.command$')
   if [ -n "$hooks_in_configuration" ]; then others=${others:+$others$newline}$hooks_in_configuration; fi
-  files=$(configured_files)
   if [ -z "$owned" ] && [ -z "$files" ] && [ ! -e "$script" ]; then say "Nothing is installed."; return; fi
-  if [ -n "$external" ] && contains_line "$owned" "$hook"; then shared=1; fi
   if [ -z "$confirm" ] && [ -n "$others$shared" ]; then
     if [ -n "$others" ]; then say "$others"; fi
-    if [ -n "$shared" ]; then say "shared hook  $hook is outside this repository; other repositories that use this skill lose automatic provisioning"; fi
+    if [ -n "$shared" ]; then
+      printf '%s\n' "$shared" | sed 's/^/shared hook  /'
+      say "             It is outside this repository; other repositories that use this skill lose automatic provisioning"
+    fi
     say "Only the $name block, script and configuration would be removed. Nothing was changed. Confirm with --confirm."
     exit 3
   fi
   if [ "$hook_state" = maintained ]; then say "kept         the block in $hook, which is yours to remove; it does nothing without the script"; fi
+  if [ -n "$files" ]; then
+    # Prepared in the lock file and put in place after the hooks, so a failure before that leaves the configuration as it was.
+    cp -p "$configuration" "$lock" && git config --file "$lock" --unset-all "$key" || die "cannot write $configuration"
+  fi
   while IFS= read -r hook; do
     [ -n "$hook" ] || continue
     if only_block "$hook"; then
@@ -582,10 +614,11 @@ DIRECTORIES
 $owned
 OWNED
   if [ -n "$files" ]; then
-    git -C "$primary" config --local --unset-all "$key" || die "cannot write the repository configuration"
+    mv -f "$lock" "$configuration" || die "cannot write $configuration"
+    lock=
     say "removed      the $key configuration"
   fi
-  if regular_hook "$script" && sed -n 2p "$script" | grep -q "^# $name: "; then
+  if own_script; then
     rm -f "$script" || die "cannot remove $script"
     say "removed      $script"
   fi
