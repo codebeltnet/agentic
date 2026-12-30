@@ -239,6 +239,54 @@ public class WorktreeHardlinkHookTest : Test
     }
 
     [Fact]
+    public async Task WorktreeThatNamesTheSameHooksDirectory_ShouldNotBeReportedAsMissingTheHook()
+    {
+        using var f = await WorktreeHardlinkFixture.CreateAsync();
+        var (worktree, _) = await f.AddWorktreeAsync("same-hooks");
+        await f.GitAsync(f.Primary, "config", "extensions.worktreeConfig", "true");
+        await f.ToolAsync(0, "add", "--file=a.snk");
+        var before = await f.ToolAsync(0, "status");
+
+        await f.GitAsync(worktree, "config", "--worktree", "core.hooksPath", Path.GetDirectoryName(f.HookPath)!.Replace('\\', '/'));
+
+        Assert.Equal(before, await f.ToolAsync(0, "status"));
+        await f.GitAsync(worktree, "worktree", "add", "--detach", Path.Combine(f.Root, "new"));
+        Assert.True(f.Shares(Path.Combine(f.Root, "new"), "a.snk"), "the hook runs from that worktree");
+    }
+
+    [Fact]
+    public async Task Uninstall_ShouldNotClaimToKeepABlockThatItRemovesFromTheOwnHooksDirectory()
+    {
+        using var f = await WorktreeHardlinkFixture.CreateAsync();
+        await f.ToolAsync(0, "add", "--file=a.snk");
+        await f.GitAsync(f.Primary, "config", "core.hooksPath", ".git/hooks");
+        await f.ToolAsync(0, "status");
+
+        var output = await f.ToolAsync(0, "uninstall");
+
+        Assert.False(File.Exists(f.HookPath));
+        Assert.DoesNotContain(output.Split('\n'), line => line.StartsWith("kept ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Uninstall_ShouldAskAboutHooksInARelativeDirectoryFromEveryLocation()
+    {
+        using var f = await WorktreeHardlinkFixture.CreateAsync();
+        var (worktree, _) = await f.AddWorktreeAsync("first");
+        await f.ToolAsync(0, "add", "--file=a.snk");
+        f.WriteHook(f.InPrimary(".githooks/pre-commit"), "#!/bin/sh\nexit 0\n");
+        await f.GitAsync(f.Primary, "config", "core.hooksPath", ".githooks");
+        var below = Directory.CreateDirectory(f.InPrimary("below")).FullName;
+
+        foreach (var location in new[] { f.Primary, below, worktree })
+        {
+            Assert.Contains("pre-commit", await f.ToolInAsync(location, 3, "uninstall"), StringComparison.Ordinal);
+        }
+
+        Assert.Equal(["a.snk"], await f.ConfiguredAsync());
+    }
+
+    [Fact]
     public async Task Add_ShouldChangeNothingWhileAnotherRunHoldsTheLockAndReleaseItsOwn()
     {
         using var f = await WorktreeHardlinkFixture.CreateAsync();

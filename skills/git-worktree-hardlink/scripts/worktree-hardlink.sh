@@ -213,20 +213,26 @@ shared_directory() {
 # Recognizes the block in executable hook $1 of a hooks directory that the user maintains and this script never changes.
 find_maintained_block() { if holds_block "$1" && [ -x "$1" ]; then hook_state=maintained; fi; }
 
-# Sets $hooks, $hook, $external and $hook_state (installed, maintained, absent, foreign or blocked) with $hook_note.
+# Sets $hooks, $hook, $external and $hook_state (installed, maintained, absent, foreign or blocked) with $hook_note. $effective is
+# the hooks directory of the primary checkout, also when core.hooksPath is relative.
 inspect_hook() {
   external=
   hook_note=
   hook_state=blocked
   hooks=$common/hooks
+  effective=$hooks
   if configured=$(git -C "$primary" config --type=path --get core.hooksPath); then
     hooks=$configured
+    effective=$hooks
     case $configured in
       /* | [A-Za-z]:[/\\]*) ;;
       *)
+        effective=$primary/$hooks
         hook=$hooks/post-checkout
         hook_note="core.hooksPath is relative and resolves inside each worktree"
-        find_maintained_block "$primary/$hook"
+        find_maintained_block "$effective/post-checkout"
+        # An uninstall removes the block from the repository's own directory, whichever way that is configured.
+        if [ "$hook_state" = maintained ] && [ "$effective" -ef "$common/hooks" ]; then hook_state=installed; fi
         return
         ;;
     esac
@@ -265,8 +271,8 @@ inspect_hook() {
 
 describe_hook() {
   case $hook_state in
-    installed) say "hook         installed in $hook" ;;
-    maintained) say "hook         active through the block that you maintain in $hook; $hook_note" ;;
+    installed) say "hook         installed in $hook${hook_note:+; $hook_note}" ;;
+    maintained) say "hook         active through the block that you maintain in $hook, unless an earlier line ends that hook; $hook_note" ;;
     absent) say "hook         not installed; it belongs in $hook" ;;
     foreign) say "hook         not installed; $hook holds another integration" ;;
     blocked) say "hook         not active: $hook_note ($hook)" ;;
@@ -275,7 +281,8 @@ describe_hook() {
   # Git runs the hook that is configured for the checkout in which "git worktree add" is started.
   if [ "$(git -C "$primary" config --type=bool --get extensions.worktreeConfig)" = true ]; then
     while IFS= read -r worktree; do
-      if [ -n "$worktree" ] && is_checkout "$worktree" && [ "$(git -C "$worktree" config --type=path --get core.hooksPath)" != "$configured" ]; then
+      if [ -n "$worktree" ] && is_checkout "$worktree" && [ "$(git -C "$worktree" config --type=path --get core.hooksPath)" != "$configured" ] &&
+        ! [ "$(git -C "$worktree" rev-parse --path-format=absolute --git-path hooks)" -ef "$effective" ]; then
         say "             not used by worktrees created from $worktree, which has its own core.hooksPath"
       fi
     done <<WORKTREES
@@ -521,7 +528,7 @@ command_add() {
   describe_hook
   if [ "$hook_state" = blocked ]; then
     incomplete=1
-    say "New worktrees are not provisioned automatically. To enable it, add this block to the post-checkout hook you maintain:"
+    say "New worktrees are not provisioned automatically. To enable it, add this block directly below the #! line of the post-checkout hook you maintain:"
     hook_block
   fi
   provision_all
@@ -583,7 +590,7 @@ command_uninstall() {
 $directories
 DIRECTORIES
   # Only the effective directory holds active hooks.
-  if [ -d "$hooks" ]; then others=$(other_hooks "$hooks"); fi
+  if [ -d "$effective" ]; then others=$(other_hooks "$effective"); fi
   hooks_in_configuration=$(git -C "$primary" config --name-only --get-regexp '^hook\..*\.command$')
   if [ -n "$hooks_in_configuration" ]; then others=${others:+$others$newline}$hooks_in_configuration; fi
   if [ -z "$owned" ] && [ -z "$files" ] && [ ! -e "$script" ]; then say "Nothing is installed."; return; fi

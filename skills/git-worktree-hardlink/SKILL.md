@@ -41,7 +41,7 @@ The script stores the resolved paths, not the pattern, so repeat the request to 
 - **2** - wrong arguments.
 - **3** - confirmation required, nothing changed. The hook to change holds someone else's commands, or other hooks are active or shared. Explain what the output names, ask, and only after the user agrees repeat the same command with `--confirm`.
 
-`hook not active` means that existing worktrees are provisioned but new ones will not be. Give the reason. When the hooks directory is inside a working tree, as with some hook managers, offer the printed block for the user to add to their own `post-checkout` hook; the script then reports that hook as active. Do not edit tracked hooks or `core.hooksPath` yourself.
+`hook not active` means that existing worktrees are provisioned but new ones will not be. Give the reason. When the hooks directory is inside a working tree, as with some hook managers, offer the printed block for the user to add directly below the `#!` line of their own `post-checkout` hook; the script then reports that hook as active. Do not edit tracked hooks or `core.hooksPath` yourself.
 
 ## Report
 
