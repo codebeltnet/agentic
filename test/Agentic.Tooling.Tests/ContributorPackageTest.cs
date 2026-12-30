@@ -66,6 +66,10 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
             Assert.Contains("nothing to rebuild", current.Summary, StringComparison.Ordinal);
             Assert.Equal(stamp, File.GetLastWriteTimeUtc(interim));
 
+            // The .NET 10 SDK records another hash for the same package, which is no reason to reject it.
+            File.WriteAllText(Path.Combine(cached, ".nupkg.metadata"), """{ "version": 2, "contentHash": "another", "source": null }""");
+            Assert.True((await Ensure(verifyOnly: true)).Ready);
+
             // Changed compiled code under the same version replaces the cached package, which NuGet would otherwise keep.
             var program = Path.Combine(repository, "src", "Codebelt.Agentic.Cli", "Program.cs");
             File.AppendAllText(program, "\n// changed\n");

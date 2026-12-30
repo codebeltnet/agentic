@@ -299,6 +299,19 @@ jobs:
           if ("$sdk10".Trim() -ne $built) { throw "dotnet dnx on .NET 10 ran '$sdk10', not '$built'." }
           "Installed skills run $built through versionless dnx and through dotnet dnx on .NET 10."
 
+      # The jobs install .NET 10 and 11 side by side, and the sync uses the newest. Contributors may have .NET 10 alone.
+      - name: Sync a changed CLI with the .NET 10 SDK alone
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm --volume "$GITHUB_WORKSPACE:/repository:ro" mcr.microsoft.com/dotnet/sdk:10.0 bash -euc '
+            git config --global --add safe.directory "*"
+            git clone --quiet /repository /tmp/checkout
+            cd /tmp/checkout
+            echo "// changed by the .NET 10 check" >> src/Codebelt.Agentic.Cli/Program.cs
+            mkdir ~/.claude
+            dotnet run --project tooling/Agentic.Tooling --configuration Release -- sync-skill-install
+            test -f ~/.claude/skills/git-visual-commits/SKILL.md'
+
   # Both import the coverage of every test job, whatever its host, and run beside the contributor package jobs. The release flow reports on main itself, after publishing.
   sonarcloud:
     if: needs.init.outputs.run-privileged-jobs == 'true'

@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using Agentic.Tooling.Diagnostics;
 using Agentic.Tooling.Execution;
 using Agentic.Tooling.Validation;
@@ -937,17 +936,14 @@ internal static class ContributorPackage
         }
     }
 
-    /// <summary>The base64 SHA-512 that NuGet records in <c>.nupkg.metadata</c> for a cached package, or null.</summary>
+    /// <summary>
+    /// The hash of the package that a completed cache folder was extracted from, or null. The hash that NuGet records in
+    /// <c>.nupkg.metadata</c> does not serve: the .NET 10 SDK records another one for the same local package than .NET 11.
+    /// </summary>
     internal static string? ContentHash(string cachedPackage)
     {
-        var metadata = Path.Combine(cachedPackage, ".nupkg.metadata");
-        if (!File.Exists(metadata))
-        {
-            return null;
-        }
-
-        using var document = JsonDocument.Parse(File.ReadAllText(metadata));
-        return document.RootElement.TryGetProperty("contentHash", out var hash) ? hash.GetString() : null;
+        var package = Path.Combine(cachedPackage, $"{LowerId}.{Path.GetFileName(cachedPackage)}.nupkg");
+        return File.Exists(Path.Combine(cachedPackage, ".nupkg.metadata")) && File.Exists(package) ? Sha512(package) : null;
     }
 
     internal static string Sha512(string file)
