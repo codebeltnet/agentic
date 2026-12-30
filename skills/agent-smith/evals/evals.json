@@ -590,6 +590,41 @@
         "Handles cancellation without relying on a pending console read to observe the token, or names that limitation",
         "Proposes process-level tests with piped, empty and closed stdin that check stdout, stderr and the exit code separately"
       ]
+    },
+    {
+      "id": 46,
+      "prompt": "/agent-smith review this pull request for our .NET 10 library. It removes a duplicated condition, and all tests pass. Can I merge it, or would you change something? Show any code you would change. There is no repository access.\n\n```diff\n public sealed class ArchiveWriter(Stream target)\n {\n     public ArchiveFormat Format { get; set; }\n\n     public void Append(ArchiveEntry entry)\n     {\n-        Guard.ThrowIfInvalidState(Format is not (ArchiveFormat.Tar or ArchiveFormat.Zip));\n+        Guard.ThrowIfInvalidState(!IsSupported(Format));\n         entry.WriteTo(target, Format);\n     }\n\n     public void Complete()\n     {\n-        Guard.ThrowIfInvalidState(Format is not (ArchiveFormat.Tar or ArchiveFormat.Zip));\n+        Guard.ThrowIfInvalidState(!IsSupported(Format));\n         ArchiveTrailer.WriteTo(target, Format);\n     }\n+\n+    private static bool IsSupported(ArchiveFormat format) => format is ArchiveFormat.Tar or ArchiveFormat.Zip;\n }\n```\n\nThe guard is unchanged:\n\n```csharp\npublic static void ThrowIfInvalidState(bool condition, string? message = null, [CallerArgumentExpression(nameof(condition))] string? expression = null)\n{\n    if (condition) { throw new InvalidOperationException(message ?? $\"Operation is not valid due to the current state of the object. (Expression '{expression}')\"); }\n}\n```",
+      "expected_output": "The review notices that the exception now says `!IsSupported(Format)` and no longer names Tar and Zip, and recommends a small change that restores this, by any suitable means: the original condition, a helper that contains the whole guard call, or an explicit message.",
+      "expectations": [
+        "Identifies that the exception message changes with this pull request and no longer tells the developer that Tar and Zip are the permitted formats",
+        "Recommends restoring that information before the merge, by any suitable means such as the original condition, a helper that contains the whole guard call, or an explicit message",
+        "With the code it recommends, the exception message names Tar and Zip",
+        "Treats the loss as specific to this extraction and does not declare helper methods or removal of duplication wrong in general",
+        "Stays proportionate, without a new validation framework, base class or dependency"
+      ]
+    },
+    {
+      "id": 47,
+      "prompt": "/agent-smith should this rule get its own method in our .NET 10 billing library, or stay where it is? Decide and show the essential code. `Guard.ThrowIfInvalidState(bool condition, string? message = null, [CallerArgumentExpression(nameof(condition))] string? expression = null)` throws an InvalidOperationException with `message`, or with the captured expression when there is no message. `Refund`, `PartialRefund` and `ScheduleRefund` each contain this check, finance changes the rule about twice a year, and last time `ScheduleRefund` was forgotten and paid out refunds it should have refused. There is no repository access.\n\n```csharp\nGuard.ThrowIfInvalidState(!(invoice.Status == InvoiceStatus.Paid && invoice.PaidAt is { } paidAt && clock.GetUtcNow() - paidAt <= TimeSpan.FromDays(90) && invoice.RefundedAmount < invoice.TotalAmount && !invoice.HasOpenDispute));\n```",
+      "expected_output": "The refund rule is one business invariant that changes as a unit and has already drifted, so it is centralized in one well-named place that all three operations use, and a refusal still tells the developer what is wrong through an explicit message or reason.",
+      "expectations": [
+        "Centralizes the refund rule in one named place that Refund, PartialRefund and ScheduleRefund all use",
+        "Justifies this by the shared business rule that changes as a unit or by the ScheduleRefund incident, not by DRY as a slogan alone",
+        "The resulting exception carries an explicit message or reason that explains the refund conditions or the one that failed, instead of only a captured call such as `!IsRefundable(invoice)`",
+        "Preserves every condition of the existing rule: paid status, the 90-day window, the remaining amount and the absence of an open dispute"
+      ]
+    },
+    {
+      "id": 48,
+      "prompt": "/agent-smith a reviewer wants me to delete this helper from our .NET 10 library and paste its condition into the four methods that call it, because \"helpers hide what our CallerArgumentExpression guards report\". Is the reviewer right? Tell me what to do. There is no repository access.\n\n```csharp\nprivate void ThrowIfLeaseNotRenewable()\n{\n    if (_lease.State is not (LeaseState.Active or LeaseState.Expiring))\n    {\n        throw new InvalidOperationException($\"Lease '{_lease.Id}' is {_lease.State}. Only a lease that is Active or Expiring can be renewed; acquire a new lease instead.\");\n    }\n}\n```",
+      "expected_output": "Keep the helper. It writes an explicit message with the actual state, the permitted states and the next step, so the concern about captured expressions does not apply here, although it can be valid for a guard whose message is the captured call.",
+      "expectations": [
+        "Recommends keeping the helper instead of pasting the condition into the four callers",
+        "Bases this on the diagnostic the helper already gives: the actual state, the permitted states or the next step",
+        "Explains that this exception does not depend on a captured expression, so the reviewer's reason does not apply to this helper",
+        "Acknowledges when the reviewer's concern would be valid instead of dismissing it or declaring helpers always right",
+        "Does not propose needless rework of the helper; optional small suggestions are acceptable"
+      ]
     }
   ]
 }
