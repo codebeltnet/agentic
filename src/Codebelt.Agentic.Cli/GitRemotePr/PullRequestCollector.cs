@@ -389,8 +389,9 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
         {
             if (!key.StartsWith("remote.", StringComparison.Ordinal) || !key.EndsWith(".url", StringComparison.Ordinal)) continue;
             var name = key["remote.".Length..^".url".Length];
-            // Only Git can expand an alias from url.*.insteadOf.
-            var parsed = PullRequestRules.GetGitHubRepository(url) ?? PullRequestRules.GetGitHubRepository((await tools.TryGitAsync("remote", "get-url", name)).Output.Trim());
+            // Git can rewrite the URL through url.*.insteadOf, and the result is the repository that it reads from and pushes to.
+            // The configured URL counts only when that result is not a GitHub address, such as a local mirror.
+            var parsed = PullRequestRules.GetPushRepository((await tools.TryGitAsync("remote", "get-url", name)).Output.Trim()) ?? PullRequestRules.GetPushRepository(url);
             if (parsed is not null) remotes[name] = parsed;
         }
 

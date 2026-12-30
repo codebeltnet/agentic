@@ -298,6 +298,23 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
         Assert.Empty(f.Writes);
     }
 
+    [Theory]
+    [InlineData("https://github.com/moved/widget.git")]
+    [InlineData("https://user:secret@github.com/other/widget.git")]
+    [InlineData("ssh://git@github.com:22/other/widget.git")]
+    public async Task Workspace_ShouldNameTheRepositoryThatGitReallyUses(string url)
+    {
+        using var f = await GitRemotePrFixture.CreateOpenAsync();
+        await f.GitAsync("config", "url.https://github.com/other/.insteadOf", "https://github.com/moved/");
+        await f.GitAsync("config", "remote.origin.url", url);
+
+        var result = await f.InspectAsync("--repository", "acme/widget", "--pull-request", "7");
+
+        Assert.Equal("other/widget", (string)result.Json["workspace"]!["head_repository"]!);
+        Assert.False((bool)result.Json["workspace"]!["is_pull_request_head"]!);
+        Assert.DoesNotContain("secret", result.Stdout, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task NumberedPullRequest_ShouldKeepLocalFactsWhenTheRemoteDoesNotAnswer()
     {
