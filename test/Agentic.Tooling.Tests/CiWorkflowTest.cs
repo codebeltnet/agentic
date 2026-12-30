@@ -52,6 +52,8 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         Assert.Contains("Agentic.Tooling.Tests.HostEnvironmentIntegrityTest", classes);
         Assert.Contains("Agentic.Tooling.Tests.AgenticCliPackageTest", classes);
         Assert.Contains("Agentic.Tooling.Tests.ContributorPackageTest", classes);
+        Assert.Contains("Agentic.Tooling.Tests.UnversionedContributorPackageTest", classes);
+        Assert.Contains("Agentic.Tooling.Tests.ContributorCliRenewalTest", classes);
         Assert.Contains("needs: init", job, StringComparison.Ordinal);
         Assert.Contains("build-switches: -p:MinVerVersionOverride=${{ needs.init.outputs.version }}", job, StringComparison.Ordinal);
         Assert.All(classes, name => Assert.NotNull(typeof(CiWorkflowTest).Assembly.GetType(name)));
@@ -488,6 +490,23 @@ public sealed partial class CiWorkflowTest(ITestOutputHelper output) : Test(outp
         Assert.Equal(!isAccepted, result.Stdout.Contains("retry after -Seconds 30", StringComparison.Ordinal));
         Assert.Contains(stderr, result.Stderr, StringComparison.Ordinal);
         Assert.Contains("Codebelt.Agentic.Cli@1.2.3", await File.ReadAllTextAsync(temp.File("arguments.txt"), TestContext.Current.CancellationToken), StringComparison.Ordinal);
+    }
+
+    /// <summary>An ordinary branch name must pass, and the version that makes it pass must never reach a release.</summary>
+    [Fact]
+    public void DevelopmentVersion_ShouldServeVerificationAndNeverTheReleaseFlow()
+    {
+        const string command = "cli-development-version";
+        Assert.Contains($"-- {command})", Job("init"), StringComparison.Ordinal);
+        Assert.DoesNotContain("-- cli-version", Workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain(command, ReadWorkflow("release.yml"), StringComparison.Ordinal);
+
+        // The suites resolve the same version themselves, so none of them waits for the initialization.
+        var jobs = GetJobs(LoadWorkflowYaml("verify.yml"));
+        Assert.All(new[] { "validate", "validate-arm64", "contributor-package" }, name => Assert.Null(GetNode(GetMap(jobs, name), "needs")));
+
+        // The lifecycle check must see a build of the checkout run, not only an official package.
+        Assert.Contains(@"\+local\.[0-9a-f]{12}$", Job("contributor-package"), StringComparison.Ordinal);
     }
 
     [Fact]

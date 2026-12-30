@@ -1,6 +1,6 @@
 using System.Text;
-using Agentic.Tooling.Execution;
 using Agentic.Tooling.Packaging;
+using Agentic.Tooling.Validation;
 
 namespace Agentic.Tooling.Evals;
 
@@ -17,23 +17,25 @@ internal static class RepositoryEvalPackage
             return null;
         }
 
-        // The authoritative version of this checkout, packed whether or not it was ever published.
-        var version = (await AgenticCliVersion.ResolveAsync(repoRoot, explicitVersion, cancellationToken: cancellationToken).ConfigureAwait(false)).Version;
+        // The checkout's own build, whether or not its version was ever published. The arm's feed holds nothing else.
+        var version = (await AgenticCliDevelopmentVersion.ResolveAsync(repoRoot, explicitVersion, cancellationToken: cancellationToken).ConfigureAwait(false)).Version;
 
         var feed = Directory.CreateTempSubdirectory("agentic-eval-cli-").FullName;
-        // A private bin and obj: the package may carry another version than the checkout's own build, which must stay as it is.
         var artifacts = Directory.CreateTempSubdirectory("agentic-eval-cli-build-");
         var log = new StringBuilder();
-        ChildProcessOutcome pack;
+        string? package = null;
         try
         {
-            pack = await ChildProcess.RunAsync(
-                new ChildProcessRequest("dotnet", ["pack", Path.Combine(repoRoot, AgenticCliVersion.Project), "-c", "Release", "-o", feed, "--artifacts-path", artifacts.FullName, "--nologo", $"-p:MinVerVersionOverride={version}"],
-                    repoRoot, new Dictionary<string, string> { ["MSBUILDDISABLENODEREUSE"] = "1", ["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0", ["UseSharedCompilation"] = "false", ["DOTNET_NOLOGO"] = "1" }, TimeSpan.FromMinutes(5)),
-                (line, _) => { lock (log) { log.AppendLine(line); } }, null, cancellationToken).ConfigureAwait(false);
+            package = await AgenticCliBuild.PackAsync(repoRoot, version, ContributorPackage.Fingerprint(repoRoot), feed, artifacts.FullName,
+                line => { lock (log) { log.AppendLine(line); } }, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
+            if (package is null)
+            {
+                Directory.Delete(feed, recursive: true);
+            }
+
             try
             {
                 artifacts.Delete(recursive: true);
@@ -46,10 +48,8 @@ internal static class RepositoryEvalPackage
             }
         }
 
-        var package = Directory.GetFiles(feed, $"Codebelt.Agentic.Cli.{version}.nupkg").SingleOrDefault();
-        if (pack.ExitCode != 0 || package is null)
+        if (package is null)
         {
-            Directory.Delete(feed, recursive: true);
             throw new InvalidOperationException($"Packing Codebelt.Agentic.Cli for the eval failed:\n{log}");
         }
 

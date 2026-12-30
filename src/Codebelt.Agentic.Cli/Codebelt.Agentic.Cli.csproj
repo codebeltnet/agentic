@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- The executable capabilities of the repo-managed skills, compiled once and distributed as a .NET tool package that
        skills run on demand with versionless dnx without installing it. The version comes from MinVer and the v-prefixed
-       release tag, or MinVerVersionOverride set from the authoritative branch/PR/explicit version before that tag exists. -->
+       release tag. Before that tag exists, repository tooling sets MinVerVersionOverride for development builds. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>agentic</AssemblyName>

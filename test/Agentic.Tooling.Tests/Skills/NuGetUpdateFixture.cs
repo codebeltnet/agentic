@@ -203,6 +203,9 @@ internal sealed class FeedServer : IAsyncDisposable
 
     public Dictionary<string, (int Status, string Body, int DelayMs)> Routes { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Files served as they are, such as packages.</summary>
+    public Dictionary<string, string> Files { get; } = new(StringComparer.Ordinal);
+
     public System.Collections.Concurrent.ConcurrentQueue<string> Requests { get; private set; } = new();
 
     public void Package(string id, params string[] versions) => Routes[$"/flat/{id}/index.json"] = (200, new JsonObject { ["versions"] = NuGetUpdateFixture.JsonStrings(versions) }.ToJsonString(), delay);
@@ -289,7 +292,8 @@ internal sealed class FeedServer : IAsyncDisposable
                 {
                 }
 
-                var (status, body, wait) = Routes.TryGetValue(path, out var route) ? route : (404, "not found", 0);
+                var file = Files.GetValueOrDefault(path);
+                var (status, body, wait) = Routes.TryGetValue(path, out var route) ? route : (file is null ? 404 : 200, "not found", 0);
                 try
                 {
                     if (wait > 0)
@@ -309,7 +313,7 @@ internal sealed class FeedServer : IAsyncDisposable
                     Interlocked.Decrement(ref active);
                 }
 
-                var bytes = Encoding.UTF8.GetBytes(body);
+                var bytes = file is null ? Encoding.UTF8.GetBytes(body) : await File.ReadAllBytesAsync(file, stop.Token);
                 var head = $"HTTP/1.1 {status} {(status == 200 ? "OK" : status == 404 ? "Not Found" : "Error")}\r\nContent-Type: application/json\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n";
                 await stream.WriteAsync(Encoding.ASCII.GetBytes(head), stop.Token);
                 await stream.WriteAsync(bytes, stop.Token);
