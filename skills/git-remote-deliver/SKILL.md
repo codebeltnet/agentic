@@ -158,6 +158,7 @@ A finding about a vulnerability that is not public stays out of commits, replies
 
 The work is ready for human merge only when a fresh inspection with `--reviews` shows, for the current head commit:
 
+- an open pull request (`state` is `open`). A closed or merged one is never ready, however green it is: report which it is, write nothing to it, and leave reopening or replacing it to the person;
 - every required check `passed`, or `unverified` while `mergeable_state` is `clean`, and no failed or pending check or run that you have not explained;
 - that validation really ran for this commit: `workflow_runs.started` and the checks hold what this repository starts for a pull request, by its workflow files or an earlier commit. A `push` run does not stand for the `pull_request` run of the same workflow. Few or no checks right after a push mean pending, not passed;
 - no unresolved defect, and every automated finding settled for the current code;

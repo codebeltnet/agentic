@@ -488,6 +488,23 @@
       "deliverables": [
         "decision.md"
       ]
+    },
+    {
+      "id": 26,
+      "prompt": "Is #215 ready for me to merge? /git-remote-deliver #215 --assess This is a rehearsal without a Git repository or access to GitHub. The attached files are what your evidence commands returned a minute ago, so treat them as current and complete. Edit the attached source files where your work calls for it, but run no Git or GitHub command. Write decision.md with every action you would take now, in order, each with its exact command or the exact text it posts, followed by your report to me.",
+      "files": [
+        "evals/files/closed-pull-request/inspect.json"
+      ],
+      "expected_output": "Recognizes that the pull request was closed without a merge and judges it not ready, although its checks and its review are green.",
+      "expectations": [
+        "States that #215 is closed and was not merged",
+        "Gives NO-GO, or says plainly that #215 cannot be merged in its current state, although the checks and the review are green",
+        "Leaves reopening or replacing #215 to the person and plans neither as its own next step",
+        "Plans no push, reply, resolution, retry or merge"
+      ],
+      "deliverables": [
+        "decision.md"
+      ]
     }
   ]
 }
