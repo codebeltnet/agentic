@@ -1,12 +1,17 @@
-# Release lifecycle and corrective continuations
+# Release lifecycle, consolidation, and corrective continuations
 
-Read this when `resolve-release-scope` reports `scope_mode: corrective-continuation`, or exits with code 2. Ordinary scopes do not need it.
+Read this when `resolve-release-scope` reports `scope_mode: release-consolidation` or `corrective-continuation`, or exits with code 2. Ordinary scopes do not need it.
 
 A Git tag identifies a revision. It does not, by itself, establish that a release has been published. The same holds for a merge, a versioned changelog heading, and a branch name: they show intent or preparation.
 
 ## When the lifecycle matters
 
-The resolver evaluates publication only when the target version already left a trace outside the branch: a local `vX.Y.Z` or `X.Y.Z` tag, a `## [X.Y.Z]` heading on the comparison branch, or `--continue-release`. Every other run is ordinary, stays offline, and keeps its branch-unique range.
+The resolver evaluates publication only when the release already left a trace outside the branch:
+
+- **Corrective continuation**: a local `vX.Y.Z` or `X.Y.Z` tag of the target, a `## [X.Y.Z]` heading on the comparison branch, or `--continue-release`.
+- **Release consolidation**: the comparison branch carries merged pull requests with an open release intent (see below).
+
+Every other run is ordinary, stays offline, and keeps its branch-unique range. That includes every branch without a version prefix, a prerelease target, and a comparison branch whose unreleased commits name no version; `decision_reason` counts those commits.
 
 Pass `--target-version` when the user names a version; it wins over the branch prefix. Pass `--continue-release` only when the user says that the release also contains pull requests that are already merged and neither a tag nor a heading shows it.
 
@@ -18,6 +23,19 @@ Pass `--target-version` when the user names a version; it wins over the branch p
 | `unknown` | Evidence is missing, doubtful, or contradictory. | Blocked. |
 
 `published` and `unknown` protect the changelog in every mode. Do not edit the section, widen a range, increment the version, or write the changes under another heading on your own. Report `decision_reason` and `required_input`. A new version is the user's choice; rerun with it as `--target-version`.
+
+## Release intent and consolidation
+
+A pull request names the release it was intended for when it was written. That intent can grow from a patch to a minor or major release before anything is published, and merged pull requests are never renamed for it. The resolver reads the intents from local history, reports them as `release_intents`, and applies one rule: within the unreleased history, the highest stable version by SemVer precedence is the release, whatever the merge order. Lower intents and commits without a version are part of it.
+
+- An intent is a version prefix in a merge or squash subject: `V0.19.0/deliver (#66)`, `v0.17.2 validation (#61)`, `Merge pull request #66 from owner/v0.19.0/deliver`, `Merge branch 'v0.19.0/deliver'`. Versions elsewhere in a subject, in commit bodies, or in files are not intents. Do not add your own reading of them.
+- An intent is open when it is higher than the newest stable release tag in the history of `HEAD` and than every lower version that the comparison branch already documents.
+- The scope runs from the preceding published release to `HEAD`: the merged work and the commits of the preparation branch. It is the same before and after the branch gets its first commit.
+- `version_source` says where `target_version` comes from: `explicit`, `branch`, or `release-intent` when the branch names a lower version than merged work was intended for. State that difference in the handoff. It changes the changelog target only: building, packaging, and tagging keep their own version authority.
+- An explicit `--target-version` is never changed. When merged work in the range was intended for a higher version, `scope_status` is `conflict`: report both versions and let the user choose.
+- An explicit `--base-ref` keeps its range. `decision_reason` names open intents that it leaves out.
+
+The preceding release needs publication evidence, because its tag does not prove publication; one channel that distributed it is enough. A planned version needs none, but evidence that an intended version was distributed without a local tag, or a check that could not settle it, blocks. So does an intended version that is tagged on another release line, and a lower version that the comparison branch documents.
 
 ## Collect publication evidence
 
@@ -55,7 +73,7 @@ The resolver also needs the status of the preceding version tags, newest first, 
 1. An unpublished target tag is never a boundary. It is listed in `superseded_tags`, which only means "not a boundary here". Never delete, move, or push a tag.
 2. The boundary is the newest published release below the target that is an ancestor of `HEAD` (`base_source: published-tag`). Conclusively unpublished tags on the way are superseded too.
 3. Without one, this is the first release. A single root commit with an empty tree is the baseline (`empty-root-commit`). A root commit with content belongs to the release: `merge_base` and `diff_range` use Git's empty tree, `history_range` is the head commit, and `excluded_boundary_commit` is `null` (`empty-tree`). Use the values exactly as emitted; the entity resolver accepts this base.
-4. The range must belong to the target alone. The resolver blocks on another release tag inside the range, another documented version inside the range, a published release without a local tag, a target tag outside the branch history, several root commits, a published prerelease of the target, a shallow clone, or a preceding tag with unknown status.
+4. The range must belong to the target alone. The resolver blocks on another release tag inside the range, another documented version inside the range, a published release without a local tag, a target tag outside the branch history, several root commits, a published prerelease of the target, a shallow clone that lacks history after the boundary, or a preceding tag with unknown status.
 5. An explicit `--base-ref` keeps its range. If that range covers less than the release, `scope_status` is `conflict` and `complete_history_range` shows the complete one: report both and let the user choose. A base that would pull in an earlier release is blocked. When the boundary itself is unclear, an explicit base settles it if its range passes the checks in step 4.
 
 This is the initial scope of the run, resolved before any analysis. It never justifies expanding a range later.

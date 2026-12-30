@@ -1,0 +1,204 @@
+commit refs/heads/main
+mark :1
+committer Fixture <fixture@example.invalid> 1790000100 +0000
+data <<END
+V0.18.0/first release (#60)
+END
+M 100644 inline CHANGELOG.md
+data <<END
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.18.0] - 2026-09-01
+
+This minor release adds the `trail` command-line tool, which records hiking routes and prints summaries.
+
+### Added
+
+- Added `trail record` and `trail summary` for recording routes and printing their distance.
+
+[0.18.0]: https://github.com/example/trailkit/releases/tag/v0.18.0
+END
+M 100644 inline src/summary.py
+data <<END
+def summarize(points):
+    """Return the total distance of a route in kilometers."""
+    total = 0.0
+    for index in range(1, len(points) - 1):
+        total += distance(points[index - 1], points[index])
+    return round(total, 1)
+
+
+def distance(left, right):
+    return ((left[0] - right[0]) ** 2 + (left[1] - right[1]) ** 2) ** 0.5
+END
+M 100644 inline src/cli.py
+data <<END
+"""Command-line entry point of trail."""
+import sys
+
+COMMANDS = ["record", "summary"]
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
+        sys.exit("usage: trail " + "|".join(COMMANDS))
+END
+M 100644 inline docs/release.md
+data <<END
+# Releasing
+
+A release is distributed through exactly one channel: a GitHub Release. The operator creates it from the version tag.
+
+Pull requests carry the version they are intended for as a title prefix, such as `V0.18.0/first release`.
+END
+
+reset refs/tags/v0.18.0
+from :1
+
+commit refs/heads/main
+mark :2
+committer Fixture <fixture@example.invalid> 1790000200 +0000
+data <<END
+V0.18.1/fix summary distance (#63)
+
+The loop stopped one point early, so every summary left out the last leg of the route.
+END
+from :1
+M 100644 inline src/summary.py
+data <<END
+def summarize(points):
+    """Return the total distance of a route in kilometers."""
+    total = 0.0
+    for index in range(1, len(points)):
+        total += distance(points[index - 1], points[index])
+    return round(total, 1)
+
+
+def distance(left, right):
+    return ((left[0] - right[0]) ** 2 + (left[1] - right[1]) ** 2) ** 0.5
+END
+
+commit refs/heads/main
+mark :3
+committer Fixture <fixture@example.invalid> 1790000300 +0000
+data <<END
+V0.19.0/gpx export (#67)
+
+Adds trail export, which writes a recorded route as a GPX 1.1 file.
+END
+from :2
+M 100644 inline src/cli.py
+data <<END
+"""Command-line entry point of trail."""
+import sys
+
+COMMANDS = ["record", "summary", "export"]
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
+        sys.exit("usage: trail " + "|".join(COMMANDS))
+END
+M 100644 inline src/export.py
+data <<END
+def to_gpx(name, points):
+    """Render a route as a GPX 1.1 document."""
+    body = "".join(f'<trkpt lat="{lat}" lon="{lon}"/>' for lat, lon in points)
+    return f'<gpx version="1.1" creator="trail"><trk><name>{name}</name><trkseg>{body}</trkseg></trk></gpx>'
+END
+
+commit refs/heads/main
+mark :4
+committer Fixture <fixture@example.invalid> 1790000400 +0000
+data <<END
+V0.19.0/elevation profile (#68)
+
+Adds trail elevation, which reports the total ascent and descent of a route.
+END
+from :3
+M 100644 inline src/cli.py
+data <<END
+"""Command-line entry point of trail."""
+import sys
+
+COMMANDS = ["record", "summary", "export", "elevation"]
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
+        sys.exit("usage: trail " + "|".join(COMMANDS))
+END
+M 100644 inline src/elevation.py
+data <<END
+def profile(heights):
+    """Return total ascent and descent in meters."""
+    steps = [right - left for left, right in zip(heights, heights[1:])]
+    return sum(step for step in steps if step > 0), -sum(step for step in steps if step < 0)
+END
+
+commit refs/heads/main
+mark :5
+committer Fixture <fixture@example.invalid> 1790000500 +0000
+data <<END
+V0.19.0/route tags (#64)
+
+Routes can carry tags. A tag is lower-cased and stored once.
+END
+from :4
+M 100644 inline src/tags.py
+data <<END
+def normalize(tags):
+    """Return unique lower-case tags in their original order."""
+    return list(dict.fromkeys(tag.strip().lower() for tag in tags))
+END
+
+commit refs/heads/main
+mark :6
+committer Fixture <fixture@example.invalid> 1790000600 +0000
+data <<END
+V0.19.0/offline maps (#66)
+
+Adds a tile cache with a size limit, so that maps work without a connection.
+END
+from :5
+M 100644 inline src/tiles.py
+data <<END
+class TileCache:
+    """Keep map tiles on disk up to a size limit in megabytes."""
+
+    def __init__(self, folder, limit_mb=200):
+        self.folder = folder
+        self.limit_mb = limit_mb
+END
+
+reset refs/remotes/origin/main
+from :6
+
+reset refs/heads/v0.19.0/export-elevation-tags-and-maps
+from :6
+
+reset refs/heads/v0.18.2/wrap-up
+from :6
+
+commit refs/heads/v0.19.0/final-corrections
+mark :7
+committer Fixture <fixture@example.invalid> 1790000700 +0000
+data <<END
+Raise the default tile cache limit to 500 MB
+
+A single weekend region needs about 350 MB.
+END
+from :6
+M 100644 inline src/tiles.py
+data <<END
+class TileCache:
+    """Keep map tiles on disk up to a size limit in megabytes."""
+
+    def __init__(self, folder, limit_mb=500):
+        self.folder = folder
+        self.limit_mb = limit_mb
+END
