@@ -100,6 +100,26 @@ public class ReleaseScopeConsolidationTest : Test
         Assert.Equal(raised, scope.Text("decision_reason")!.Contains($"the branch names {named}, but merged work was intended for {expected}", StringComparison.Ordinal));
     }
 
+    /// <summary>The boundary behind an unpublished tag uncovers a higher intent, so the target is raised twice.</summary>
+    [Fact]
+    public async Task TargetRaisedTwice_ShouldStillNameTheVersionOfTheBranch()
+    {
+        using var fixture = new ReleaseScopeFixture();
+        var release = Release(fixture, "0.18.0");
+        var high = fixture.Commit("main", "a.txt", "a", from: release, subject: "V0.20.0/a (#1)");
+        var tagged = fixture.Commit("main", "b.txt", "b", from: high, subject: "V0.18.1/b (#2)");
+        fixture.Ref("refs/tags/v0.18.1", tagged);
+        var tip = fixture.Commit("main", "c.txt", "c", from: tagged, subject: "V0.19.0/c (#3)");
+        fixture.Ref("refs/remotes/origin/main", tip);
+        fixture.Ref("refs/heads/v0.18.2/release", tip);
+        await fixture.ImportAsync("v0.18.2/release");
+
+        var scope = await fixture.ResolveAsync(fixture.Evidence(Package, ("0.18.0", "nuget:demo", "published", "observed"), ("0.18.1", "nuget:demo", "unpublished", "observed")));
+
+        AssertConsolidated(fixture, scope, "0.20.0", release, [high, tagged, tip]);
+        Assert.Contains("the branch names 0.18.2, but merged work was intended for 0.20.0", scope.Text("decision_reason"), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task MergeCommits_ShouldCarryTheIntentOfTheMergedBranch()
     {

@@ -135,6 +135,8 @@ internal static class ReleaseScopeApp
         private MergedIntent[] intents = [];
         private string? versionSource;
         private string? versionNote;
+        private SemVer? branchVersion;
+        private string? targetState;
 
         public async Task<(ScopeOutput Scope, int ExitCode)> ResolveAsync()
         {
@@ -210,7 +212,7 @@ internal static class ReleaseScopeApp
                             // An unpublished tag on the way moves the boundary back, which can uncover further intents.
                             intents = SelectEligible(await ReadIntentsAsync(headCommit, boundary.Commit), boundary.Version);
                             ReconcileTargetWithIntents();
-                            boundary = await GetConsolidationProblemAsync(boundary.Commit) ?? boundary;
+                            boundary = await GetConsolidationProblemAsync(boundary.Commit) ?? boundary with { State = targetState };
                         }
 
                         if (boundary.Problem is not null)
@@ -223,6 +225,7 @@ internal static class ReleaseScopeApp
                         else
                         {
                             completeHistoryRange = boundary.Commit is not null ? $"{boundary.Commit}..{headCommit}" : headCommit;
+                            releaseState = boundary.State ?? releaseState;
                             baseRef = boundary.Ref ?? string.Empty;
                             baseCommit = boundary.Commit;
                             baseSource = boundary.Source ?? baseSource;
@@ -455,7 +458,8 @@ internal static class ReleaseScopeApp
 
         private SemVer? ResolveTargetVersion()
         {
-            if (!string.IsNullOrWhiteSpace(options.TargetVersion))
+            // A blank version is an unusable constraint, not an absent one, so it never falls back to the branch.
+            if (options.TargetVersion is not null)
             {
                 versionSource = "explicit";
                 return TryParseReleaseVersion(options.TargetVersion, out var explicitVersion)
@@ -464,10 +468,11 @@ internal static class ReleaseScopeApp
             }
 
             if (headFullName.StartsWith("refs/", StringComparison.Ordinal)
-                && ReleaseVersionConvention.TryParseBranchVersion(headFullName, out var branchVersion)
-                && TryParseReleaseVersion(branchVersion, out var parsedBranchVersion))
+                && ReleaseVersionConvention.TryParseBranchVersion(headFullName, out var branchText)
+                && TryParseReleaseVersion(branchText, out var parsedBranchVersion))
             {
                 versionSource = "branch";
+                branchVersion = parsedBranchVersion;
                 return parsedBranchVersion;
             }
 
@@ -566,7 +571,7 @@ internal static class ReleaseScopeApp
                 return;
             }
 
-            versionNote = $"the branch names {target}, but merged work was intended for {highest}, so {highest} is the target";
+            versionNote = $"the branch names {branchVersion}, but merged work was intended for {highest}, so {highest} is the target";
             versionSource = "release-intent";
             target = highest;
         }
@@ -599,6 +604,11 @@ internal static class ReleaseScopeApp
                 {
                     return Blocked($"{publication.Reason} and has no local tag",
                         $"Fetch the tag of {version}, or pass -BaseRef with the preceding release.", "published");
+                }
+
+                if (version.Equals(target!) && publication.State == "prepared")
+                {
+                    targetState = "prepared";
                 }
 
                 var settled = publication.State != "unknown";
@@ -989,8 +999,10 @@ internal static class ReleaseScopeApp
                 return $"CHANGELOG.md documents another release inside the scope: {string.Join(", ", documented)}";
             }
 
-            if (gitHubListing is not null)
+            // Without a preceding tag, no publication check has read the listing yet.
+            if (options.CheckPublication)
             {
+                gitHubListing ??= await GetGitHubReleaseListingAsync();
                 var localVersions = (await GetReleaseTagsAsync(["refs/tags"])).Select(t => t.Version).ToHashSet();
                 var untagged = gitHubListing.Releases
                     .Where(r => !r.Draft && r.Version.CompareTo(target!) < 0

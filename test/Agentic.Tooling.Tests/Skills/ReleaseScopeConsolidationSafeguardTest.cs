@@ -76,6 +76,52 @@ public class ReleaseScopeConsolidationSafeguardTest : Test
         Assert.Contains(version, scope.Text("required_input"), StringComparison.Ordinal);
     }
 
+    /// <summary>Without local tags nothing asks for the listing before the lineage check, which must still know it.</summary>
+    [Fact]
+    public async Task PublishedReleaseWithoutAnyLocalTag_ShouldBlockTheFirstRelease()
+    {
+        using var fixture = new ReleaseScopeFixture();
+        var seed = fixture.EmptyRoot("main");
+        var merged = Merge(fixture, seed, ["Initial work", "V0.2.0/b (#2)"]);
+        fixture.Ref("refs/heads/v0.2.0/release", merged[^1]);
+        await fixture.ImportAsync("v0.2.0/release");
+        await fixture.GitAsync("remote", "add", "origin", "https://github.com/example/demo.git");
+        fixture.GitHub(releases: [("v0.1.0", false)]);
+
+        var scope = await fixture.ResolveAsync("--check-publication");
+
+        ReleaseScopeContinuationTest.AssertBlocked(scope);
+        Assert.Contains("published releases have no local tag: 0.1.0", scope.Text("decision_reason"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DraftReleaseOfTheTarget_ShouldBePrepared()
+    {
+        using var fixture = new ReleaseScopeFixture();
+        var (release, merged) = await ImportAsync(fixture, "0.18.0", Preparation, Reproduction);
+        await fixture.GitAsync("remote", "add", "origin", "https://github.com/example/demo.git");
+        fixture.GitHub(releases: [("v0.18.0", false), ("v0.19.0", true)]);
+
+        var scope = await fixture.ResolveAsync(["--check-publication", .. fixture.Evidence(["github-release"])]);
+
+        AssertConsolidated(fixture, scope, "0.19.0", release, merged);
+        Assert.Equal("prepared", scope.Text("release_state"));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public async Task BlankExplicitVersion_ShouldFailInsteadOfFallingBackToTheBranch(string version)
+    {
+        using var fixture = new ReleaseScopeFixture();
+        await ImportAsync(fixture, "0.18.0", Preparation, Reproduction);
+
+        var scope = await fixture.ResolveAsync(["--target-version", version, .. Published(fixture, "0.18.0")]);
+
+        Assert.Equal(1, scope.ExitCode);
+        Assert.Contains("TargetVersion is not a semantic version", scope.Stderr, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task IntentTaggedOnAnotherReleaseLine_ShouldBlock()
     {
