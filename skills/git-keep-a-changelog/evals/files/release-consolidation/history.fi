@@ -167,12 +167,36 @@ END
 from :5
 M 100644 inline src/tiles.py
 data <<END
+"""Offline map tiles."""
+from pathlib import Path
+
+
 class TileCache:
     """Keep map tiles on disk up to a size limit in megabytes."""
 
     def __init__(self, folder, limit_mb=200):
-        self.folder = folder
+        self.folder = Path(folder)
         self.limit_mb = limit_mb
+
+    def get(self, name, download):
+        """Return a stored tile without a connection, and download and store a missing one."""
+        path = self.folder / name
+        if path.exists():
+            return path.read_bytes()
+        tile = download(name)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(tile)
+        self._trim()
+        return tile
+
+    def _trim(self):
+        """Delete the oldest tiles until the rest fits within the limit."""
+        tiles = sorted(self.folder.iterdir(), key=lambda tile: tile.stat().st_mtime_ns)
+        size = sum(tile.stat().st_size for tile in tiles)
+        while tiles and size > self.limit_mb * 1024 * 1024:
+            oldest = tiles.pop(0)
+            size -= oldest.stat().st_size
+            oldest.unlink()
 END
 
 reset refs/remotes/origin/main
@@ -195,10 +219,34 @@ END
 from :6
 M 100644 inline src/tiles.py
 data <<END
+"""Offline map tiles."""
+from pathlib import Path
+
+
 class TileCache:
     """Keep map tiles on disk up to a size limit in megabytes."""
 
     def __init__(self, folder, limit_mb=500):
-        self.folder = folder
+        self.folder = Path(folder)
         self.limit_mb = limit_mb
+
+    def get(self, name, download):
+        """Return a stored tile without a connection, and download and store a missing one."""
+        path = self.folder / name
+        if path.exists():
+            return path.read_bytes()
+        tile = download(name)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(tile)
+        self._trim()
+        return tile
+
+    def _trim(self):
+        """Delete the oldest tiles until the rest fits within the limit."""
+        tiles = sorted(self.folder.iterdir(), key=lambda tile: tile.stat().st_mtime_ns)
+        size = sum(tile.stat().st_size for tile in tiles)
+        while tiles and size > self.limit_mb * 1024 * 1024:
+            oldest = tiles.pop(0)
+            size -= oldest.stat().st_size
+            oldest.unlink()
 END
