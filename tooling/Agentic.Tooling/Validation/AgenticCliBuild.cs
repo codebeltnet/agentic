@@ -54,7 +54,7 @@ internal static class AgenticCliBuild
             new ChildProcessRequest(
                 "dotnet",
                 ["pack", Path.Combine(root, Project), "-c", "Release", "-o", output, "--artifacts-path", artifacts, "--nologo",
-                    $"-p:MinVerVersionOverride={version}", $"-p:SourceRevisionId=local.{fingerprint}", "-p:IncludeSourceRevisionInInformationalVersion=true"],
+                    $"-p:MinVerVersionOverride={version}", $"-p:SourceRevisionId={Packaging.ContributorPackage.LocalMarker[1..]}{fingerprint}", "-p:IncludeSourceRevisionInInformationalVersion=true"],
                 root,
                 new Dictionary<string, string>
                 {

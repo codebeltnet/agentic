@@ -150,7 +150,7 @@ public sealed class ContributorCliRenewalTest(ITestOutputHelper output) : Test(o
             Directory.Delete(Path.Combine(packages, "codebelt.agentic.cli", "0.0.3"), recursive: true);
             var published = await SyncAsync(expression, version: "0.0.1");
             Assert.Equal(0, published.ExitCode);
-            Assert.Contains("[WARN]", published.Log.Split('\n').Single(line => line.Contains("0.0.1 was selected", StringComparison.Ordinal)), StringComparison.Ordinal);
+            Assert.Contains(published.Log.Split('\n'), line => line.StartsWith("[WARN]", StringComparison.Ordinal) && line.Contains("Codebelt.Agentic.Cli 0.0.1", StringComparison.Ordinal));
             Assert.Equal("0.0.1", await RunsAsync());
 
             // A higher package that this sync did not build is neither kept as a working CLI nor continued.
@@ -215,10 +215,16 @@ public sealed class ContributorCliRenewalTest(ITestOutputHelper output) : Test(o
             await GitAsync(repository, ["update-ref", "refs/remotes/origin/HEAD", "HEAD"], cancellation);
             File.AppendAllText(program, "\n// ahead of the remote\n");
             await GitAsync(repository, ["commit", "-am", "ahead"], cancellation);
-            Assert.Equal(ContributorPackage.Fingerprint(repository), await SyncAsync());
+            var ahead = ContributorPackage.Fingerprint(repository);
+            Assert.Equal(ahead, await SyncAsync());
+            File.AppendAllText(program, "\n// further ahead\n");
+            await GitAsync(repository, ["commit", "-am", "further"], cancellation);
+
+            // A branch that shares those commits with the local default branch did not make them.
+            await GitAsync(repository, ["checkout", "--quiet", "-b", "docs"], cancellation);
+            Assert.Equal(ahead, await SyncAsync());
+            await GitAsync(repository, ["checkout", "--quiet", "main"], cancellation);
             await GitAsync(repository, ["update-ref", "-d", "refs/remotes/origin/HEAD"], cancellation);
-            File.AppendAllText(program, "\n// without a remote\n");
-            await GitAsync(repository, ["commit", "-am", "local"], cancellation);
             Assert.Equal(ContributorPackage.Fingerprint(repository), await SyncAsync());
         }
         finally

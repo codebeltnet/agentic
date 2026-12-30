@@ -61,7 +61,8 @@ internal sealed record PackageReadiness(bool Ready, string Summary);
 /// </summary>
 internal static class ContributorPackage
 {
-    private const string LocalMarker = "+local.";
+    /// <summary>What separates the version from the source fingerprint in the version that a build of this tooling reports.</summary>
+    internal const string LocalMarker = "+local.";
     private static readonly string LowerId = AgenticCliVersion.PackageId.ToLowerInvariant();
     private const string ProbeProject = "probe.proj";
     private static readonly TimeSpan DnxTimeout = TimeSpan.FromMinutes(3);
@@ -209,18 +210,16 @@ internal static class ContributorPackage
         return false;
     }
 
-    /// <summary>The default branch of the remote, or else the local one. A checkout is no baseline for itself, so on that local branch there is none.</summary>
+    /// <summary>
+    /// The default branch, remote and local: either may be ahead, and what a checkout shares with one of them is not its own
+    /// change. A branch is no baseline for itself, so on the local one only the remote counts.
+    /// </summary>
     private static async Task<string[]> ListDefaultBranchAsync(string repositoryRoot, CancellationToken cancellationToken)
     {
         const string remote = "refs/remotes/origin/HEAD";
         const string local = "refs/heads/main";
-        if ((await AgenticCliVersion.RunGitAsync(repositoryRoot, ["rev-parse", "--verify", "--quiet", remote], cancellationToken).ConfigureAwait(false)).ExitCode == 0)
-        {
-            return [remote];
-        }
-
         var head = await AgenticCliVersion.RunGitAsync(repositoryRoot, ["symbolic-ref", "--quiet", "HEAD"], cancellationToken).ConfigureAwait(false);
-        return head.Lines is [local, ..] ? [] : [local];
+        return head.Lines is [local, ..] ? [remote] : [remote, local];
     }
 
     /// <summary>The other checkouts of this repository, as Git knows them.</summary>
