@@ -18,7 +18,7 @@ Pass `--target-version` when the user names a version; it wins over the branch p
 | `release_state` | Meaning | Result |
 |---|---|---|
 | `planned` | A version is targeted; it has no tag and no draft release. | Ordinary scope, or a continuation when the comparison branch already documents the version. |
-| `prepared` | A tag or draft release exists and the version is conclusively unpublished. | Corrective continuation. |
+| `prepared` | A tag or draft release exists and the version is conclusively unpublished. | Corrective continuation, or a consolidation when a draft release is the only trace. |
 | `published` | At least one channel distributed the version. | Blocked. The section is history. |
 | `unknown` | Evidence is missing, doubtful, or contradictory. | Blocked. |
 
