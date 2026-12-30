@@ -17,10 +17,17 @@ internal enum VersionAuthoritySource
 internal sealed record ResolvedVersion(string Version, VersionAuthoritySource Source, string Detail);
 
 /// <summary>
+/// The outcome of a version authority lookup. Without a <paramref name="Resolved"/> version, <paramref name="IsIntentAbsent"/>
+/// tells a checkout that names no version, as ordinary development may, from one whose version input is unusable.
+/// </summary>
+internal sealed record VersionResolution(ResolvedVersion? Resolved, string Reason, bool IsIntentAbsent);
+
+/// <summary>
 /// Resolves the authoritative intended version of <c>Codebelt.Agentic.Cli</c> from explicit input, the Codebelt
 /// version-prefixed feature branch convention (<c>v&lt;version&gt;/&lt;topic&gt;</c>), the pull request head branch
 /// (<c>GITHUB_HEAD_REF</c>), or an exact <c>v&lt;version&gt;</c> release tag on <c>HEAD</c> (matching MinVer).
 /// Never guesses the next version from the latest tag and never derives the version by scanning skill files.
+/// Builds that need a usable package rather than release authority use <see cref="AgenticCliDevelopmentVersion"/>.
 /// </summary>
 internal static class AgenticCliVersion
 {
@@ -126,9 +133,11 @@ internal static class AgenticCliVersion
         string? refType,
         string? refName,
         out ResolvedVersion? resolved,
-        out string reason)
+        out string reason,
+        out bool isIntentAbsent)
     {
-        if (!string.IsNullOrWhiteSpace(explicitVersion))
+        isIntentAbsent = false;
+        if (explicitVersion is not null)
         {
             if (!ReleaseVersionConvention.TryParseVersion(explicitVersion, out var parsed) || IsPrerelease(parsed))
             {
@@ -146,7 +155,7 @@ internal static class AgenticCliVersion
             if (IsPrerelease(branchVersion))
             {
                 resolved = null;
-                reason = $"branch '{ShortBranch(trimmedHead)}' specifies prerelease version '{branchVersion}', which versionless dnx excludes; use a stable vMAJOR.MINOR.PATCH/<topic> branch or pass --version <MAJOR.MINOR.PATCH>";
+                reason = $"branch '{ShortBranch(trimmedHead)}' specifies prerelease version '{branchVersion}', which versionless dnx excludes; use a stable vMAJOR.MINOR.PATCH/<topic> branch or a branch without a version";
                 return false;
             }
 
@@ -163,7 +172,7 @@ internal static class AgenticCliVersion
                 if (IsPrerelease(prVersion))
                 {
                     resolved = null;
-                    reason = $"PR head branch '{trimmedPrHead}' specifies prerelease version '{prVersion}', which versionless dnx excludes; use a stable vMAJOR.MINOR.PATCH/<topic> branch or pass --version <MAJOR.MINOR.PATCH>";
+                    reason = $"PR head branch '{trimmedPrHead}' specifies prerelease version '{prVersion}', which versionless dnx excludes; use a stable vMAJOR.MINOR.PATCH/<topic> branch or a branch without a version";
                     return false;
                 }
 
@@ -173,6 +182,7 @@ internal static class AgenticCliVersion
             }
 
             resolved = null;
+            isIntentAbsent = true;
             reason = $"PR head branch '{trimmedPrHead}' does not follow the v<version>/<topic> convention";
             return false;
         }
@@ -221,22 +231,23 @@ internal static class AgenticCliVersion
         }
 
         resolved = null;
+        isIntentAbsent = true;
         reason = trimmedHead is not null
             ? $"checked-out branch '{ShortBranch(trimmedHead)}' has no v<version> prefix and HEAD has no exact v<version> release tag"
             : "detached HEAD has no exact v<version> release tag and GITHUB_HEAD_REF is not set";
         return false;
     }
 
-    public static async Task<(ResolvedVersion? Resolved, string Reason)> TryResolveAsync(
+    public static async Task<VersionResolution> TryResolveAsync(
         string repositoryRoot,
         string? explicitVersion = null,
         Func<string, string?>? getEnvironmentVariable = null,
         CancellationToken cancellationToken = default)
     {
-        if (!string.IsNullOrWhiteSpace(explicitVersion))
+        if (explicitVersion is not null)
         {
-            TryResolveFromContext(explicitVersion, null, null, [], null, null, out var direct, out var directReason);
-            return (direct, directReason);
+            TryResolveFromContext(explicitVersion, null, null, [], null, null, out var direct, out var directReason, out _);
+            return new VersionResolution(direct, directReason, IsIntentAbsent: false);
         }
 
         var env = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
@@ -245,12 +256,12 @@ internal static class AgenticCliVersion
         {
             var prOnly = env("GITHUB_HEAD_REF");
             if (!string.IsNullOrWhiteSpace(prOnly) &&
-                TryResolveFromContext(null, null, prOnly, [], env("GITHUB_REF_TYPE"), env("GITHUB_REF_NAME"), out var fromEnv, out var envReason))
+                TryResolveFromContext(null, null, prOnly, [], env("GITHUB_REF_TYPE"), env("GITHUB_REF_NAME"), out var fromEnv, out var envReason, out _))
             {
-                return (fromEnv, envReason);
+                return new VersionResolution(fromEnv, envReason, IsIntentAbsent: false);
             }
 
-            return (null, $"'{Path.GetFullPath(repositoryRoot)}' is not inside a Git worktree");
+            return new VersionResolution(null, $"'{Path.GetFullPath(repositoryRoot)}' is not inside a Git worktree", IsIntentAbsent: false);
         }
 
         var head = await RunGitAsync(repositoryRoot, ["symbolic-ref", "--quiet", "HEAD"], cancellationToken).ConfigureAwait(false);
@@ -266,8 +277,9 @@ internal static class AgenticCliVersion
             refType: env("GITHUB_REF_TYPE"),
             refName: env("GITHUB_REF_NAME"),
             out var resolved,
-            out var reason);
-        return (resolved, reason);
+            out var reason,
+            out var isIntentAbsent);
+        return new VersionResolution(resolved, reason, isIntentAbsent);
     }
 
     public static async Task<ResolvedVersion> ResolveAsync(
@@ -276,12 +288,9 @@ internal static class AgenticCliVersion
         Func<string, string?>? getEnvironmentVariable = null,
         CancellationToken cancellationToken = default)
     {
-        var (resolved, reason) = await TryResolveAsync(repositoryRoot, explicitVersion, getEnvironmentVariable, cancellationToken).ConfigureAwait(false);
+        var (resolved, reason, _) = await TryResolveAsync(repositoryRoot, explicitVersion, getEnvironmentVariable, cancellationToken).ConfigureAwait(false);
         return resolved ?? throw new InvalidDataException(FormatMissingAuthority(reason));
     }
-
-    public static string Read(string repositoryRoot, string? explicitVersion = null, Func<string, string?>? getEnvironmentVariable = null) =>
-        ResolveAsync(repositoryRoot, explicitVersion, getEnvironmentVariable).GetAwaiter().GetResult().Version;
 
     public static string FormatMissingAuthority(string reason) =>
         $"Cannot determine the intended {PackageId} version: {reason}. Check out a version-prefixed feature branch (for example v0.15.0/<topic>), check out an exact v<version> release tag, or pass --version <version> explicitly. The version is never guessed from the latest tag or read from skill files.";
@@ -292,7 +301,7 @@ internal static class AgenticCliVersion
     private static string ShortBranch(string symbolicRef) =>
         symbolicRef.StartsWith("refs/heads/", StringComparison.Ordinal) ? symbolicRef["refs/heads/".Length..] : symbolicRef;
 
-    private static async Task<(int? ExitCode, string[] Lines)> RunGitAsync(string repositoryRoot, string[] arguments, CancellationToken cancellationToken)
+    internal static async Task<(int? ExitCode, string[] Lines)> RunGitAsync(string repositoryRoot, string[] arguments, CancellationToken cancellationToken)
     {
         var output = new StringBuilder();
         var outcome = await ChildProcess.RunAsync(

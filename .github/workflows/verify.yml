@@ -26,6 +26,8 @@ jobs:
         with:
           versionPrecision: 'patch'
 
+      # An ordinary branch names no release version: development then uses a temporary one without release authority.
+      # The validation suites apply the same rule themselves, so that they need not wait for this job.
       - id: vars
         name: Calculate workflow variables
         shell: bash
@@ -34,7 +36,7 @@ jobs:
           RUN_PRIVILEGED_JOBS: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
         run: |
           set -euo pipefail
-          version="$(dotnet run --project tooling/Agentic.Tooling --configuration Release -- cli-version)"
+          version="$(dotnet run --project tooling/Agentic.Tooling --configuration Release -- cli-development-version)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "run-privileged-jobs=$RUN_PRIVILEGED_JOBS" >> "$GITHUB_OUTPUT"
 
@@ -177,11 +179,13 @@ jobs:
       configuration: Release
       restore: true
       build: true
-      # The package these tests run carries the intended release version, as a release would.
+      # The package these tests run needs a stable version, as versionless dnx does.
       build-switches: -p:MinVerVersionOverride=${{ needs.init.outputs.version }}
       test-arguments: >-
         --progress off
         --filter-class Agentic.Tooling.Tests.ContributorPackageTest
+        --filter-class Agentic.Tooling.Tests.UnversionedContributorPackageTest
+        --filter-class Agentic.Tooling.Tests.ContributorCliRenewalTest
         --filter-class Agentic.Tooling.Tests.Evals.RunnerProcessOwnershipTest
         --filter-class Agentic.Tooling.Tests.Evals.RunnerChildProcessTest
         --filter-class Agentic.Tooling.Tests.Evals.RunnerObservabilityTest
@@ -210,8 +214,8 @@ jobs:
         --progress off
         --filter-class Agentic.Tooling.Tests.FileBasedAppBuildTest
 
-  # The contributor lifecycle a maintainer follows: enroll a local feed, let the package-aware sync pack the intended
-  # version (unpublished or not) and install the skills, then run the installed skills from another repository.
+  # The contributor lifecycle a maintainer follows: enroll a local feed, let the package-aware sync make this checkout's CLI
+  # runnable and install the skills, then change the CLI and run the installed skills from another repository.
   contributor-package:
     name: Validate the contributor package lifecycle (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -242,15 +246,22 @@ jobs:
           Pop-Location
           dotnet run --project tooling/Agentic.Tooling --configuration Release -- sync-skill-install --feed $feed
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $again = dotnet run --project tooling/Agentic.Tooling --configuration Release --no-build -- sync-skill-install --feed $feed 2>&1 | Out-String
-          if ($LASTEXITCODE -ne 0 -or $again -notmatch 'nothing to rebuild|official package runs') { throw "A second sync of unchanged sources must reuse the package:`n$again" }
+          # The files that a rebuild or another acquisition would replace, by content and write time.
+          function Get-PackageState {
+            Get-ChildItem $feed, (Join-Path $env:NUGET_PACKAGES 'codebelt.agentic.cli') -Recurse -Force -File -Include '*.nupkg', '.nupkg.metadata' |
+              Sort-Object FullName | ForEach-Object { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $((Get-FileHash $_.FullName).Hash)" }
+          }
+          $before = Get-PackageState
+          dotnet run --project tooling/Agentic.Tooling --configuration Release --no-build -- sync-skill-install --feed $feed
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $after = Get-PackageState
+          if (-not $before -or ($before -join "`n") -ne ($after -join "`n")) { throw "A second sync of unchanged sources must reuse the package:`n$($before -join "`n")`n->`n$($after -join "`n")" }
 
       - name: Run the installed skills from another repository
         shell: pwsh
         run: |
-          $version = dotnet run --project tooling/Agentic.Tooling --configuration Release --no-build -- cli-version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path (Join-Path $HOME '.claude/skills/git-visual-commits/SKILL.md'))) { throw 'The git-visual-commits skill is not installed.' }
+          $repository = (Get-Location).Path
           $consumer = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'consumer')
           Set-Location $consumer
           git init --quiet
@@ -266,8 +277,17 @@ jobs:
           $launcher = @(if ($native -and $native.Source -notmatch '\.(cmd|bat)$') { $native.Source } else { 'dotnet', 'exec', "$(@(dotnet --list-sdks)[-1] -replace '^(\S+) \[(.+)\]$','$2/$1')/dotnet.dll", 'dnx' })
           Write-Host "Skill launcher: $($launcher -join ' ')"
           $cli = $launcher + @('Codebelt.Agentic.Cli', '--yes', '--')
-          $built = Invoke-Checked ($cli + '--version')
-          if ("$built".Trim() -notmatch "^$([regex]::Escape($version))(\+local\.[0-9a-f]{12})?$") { throw "dnx ran '$built', not the local or official build of $version." }
+          # The checkout as it is may run the official package, but only when its CLI sources equal that release. Changed
+          # sources can only run as a build of this checkout, which the fingerprint identifies.
+          $synced = "$(Invoke-Checked ($cli + '--version'))".Trim()
+          if ($synced -notmatch '^\d+\.\d+\.\d+(\+local\.[0-9a-f]{12})?$') { throw "dnx ran '$synced', which is neither a build of this checkout nor an official one." }
+          Add-Content (Join-Path $repository 'src/Codebelt.Agentic.Cli/Program.cs') '// changed by the contributor lifecycle check'
+          Push-Location $repository
+          dotnet run --project tooling/Agentic.Tooling --configuration Release --no-build -- sync-skill-install --feed (Join-Path $env:RUNNER_TEMP 'agentic-local-feed')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          $built = "$(Invoke-Checked ($cli + '--version'))".Trim()
+          if ($built -notmatch '\+local\.[0-9a-f]{12}$' -or $built -eq $synced) { throw "dnx ran '$built' after a source change, not a new build of this checkout (before: '$synced')." }
           Invoke-Checked ($cli + @('validate-commit', 'subject', '--subject', '✨ add a feature')) | Out-Null
           Invoke-Checked ($cli + @('validate-commit', 'trailers', '--commit', 'HEAD')) | Out-Null
           Invoke-Checked ($cli + @('validate-commit', 'summary', '--line', '✨ add a feature', '--line', '📝 README.md explains installation')) | Out-Null
@@ -276,8 +296,21 @@ jobs:
           # A repository pinned to .NET 10: dotnet dnx follows global.json, and the .NET 10 SDK resolves through the enrolled feed.
           Set-Content global.json '{ "sdk": { "version": "10.0.100", "rollForward": "latestFeature" } }'
           $sdk10 = Invoke-Checked @('dotnet', 'dnx', 'Codebelt.Agentic.Cli', '--yes', '--', '--version')
-          if ("$sdk10".Trim() -ne "$built".Trim()) { throw "dotnet dnx on .NET 10 ran '$sdk10', not '$built'." }
+          if ("$sdk10".Trim() -ne $built) { throw "dotnet dnx on .NET 10 ran '$sdk10', not '$built'." }
           "Installed skills run $built through versionless dnx and through dotnet dnx on .NET 10."
+
+      # The jobs install .NET 10 and 11 side by side, and the sync uses the newest. Contributors may have .NET 10 alone.
+      - name: Sync a changed CLI with the .NET 10 SDK alone
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm --volume "$GITHUB_WORKSPACE:/repository:ro" mcr.microsoft.com/dotnet/sdk:10.0 bash -euc '
+            git config --global --add safe.directory "*"
+            git clone --quiet /repository /tmp/checkout
+            cd /tmp/checkout
+            echo "// changed by the .NET 10 check" >> src/Codebelt.Agentic.Cli/Program.cs
+            mkdir ~/.claude
+            dotnet run --project tooling/Agentic.Tooling --configuration Release -- sync-skill-install
+            test -f ~/.claude/skills/git-visual-commits/SKILL.md'
 
   # Both import the coverage of every test job, whatever its host, and run beside the contributor package jobs. The release flow reports on main itself, after publishing.
   sonarcloud:

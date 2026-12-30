@@ -423,7 +423,8 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         };
         var run = await SkillScript.RunAsync("dotnet", ["dnx", "Codebelt.Agentic.Cli", "--yes", "--", "--version"], Path.Combine(eval, "with_skill", "repo"), platformHome, ct);
         Assert.True(run.ExitCode == 0, run.Stderr);
-        Assert.Equal(PackageVersion, run.Stdout.Trim());
+        // The fingerprint proves that the arm runs this checkout, whatever nuget.org publishes under any version.
+        Assert.Equal($"{PackageVersion}+local.{Packaging.ContributorPackage.Fingerprint(RepoRoot)}", run.Stdout.Trim());
     }
 
     [Fact]

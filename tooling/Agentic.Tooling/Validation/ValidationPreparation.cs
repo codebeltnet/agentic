@@ -30,6 +30,8 @@ internal sealed record PreparedValidationArtifacts(
     string TargetFramework,
     string Version,
     string CliAssembly,
+    string CliAssemblyHash,
+    string SourceFingerprint,
     IReadOnlyList<string> PreparedTestProjects,
     IReadOnlyDictionary<string, string[]> RequiredProjectFiles)
 {
@@ -93,6 +95,18 @@ internal sealed record PreparedValidationArtifacts(
         }
 
         VerifyCliAssembly(manifest.CliAssembly, manifest.Version);
+
+        // Development builds share version numbers, so only content ties the artifacts to this run and its sources.
+        if (!string.Equals(HashFile(manifest.CliAssembly), manifest.CliAssemblyHash, StringComparison.Ordinal))
+        {
+            throw new InvalidDataException($"Prepared CLI assembly at '{manifest.CliAssembly}' was replaced after this run prepared it.");
+        }
+
+        if (!string.Equals(ContributorPackage.Fingerprint(repositoryRoot), manifest.SourceFingerprint, StringComparison.Ordinal))
+        {
+            throw new InvalidDataException("The CLI sources changed after this run prepared its artifacts; run the validation again.");
+        }
+
         return manifest;
     }
 
@@ -136,6 +150,8 @@ internal sealed record PreparedValidationArtifacts(
             throw new InvalidDataException($"Prepared CLI assembly at '{cliAssembly}' reports version '{actualVersion ?? "<none>"}', expected '{expectedVersion}'.");
         }
     }
+
+    internal static string HashFile(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
 
     internal static string NormalizePath(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 
@@ -330,7 +346,10 @@ internal static class ValidationPreparation
         var cliHome = Directory.CreateTempSubdirectory("agentic-prepare-home-");
         try
         {
-            version = (await AgenticCliVersion.ResolveAsync(repositoryRoot, cancellationToken: cancellationToken).ConfigureAwait(false)).Version;
+            // Resolved once here; every suite takes the version from the manifest of this run.
+            var resolved = await AgenticCliDevelopmentVersion.ResolveAsync(repositoryRoot, cancellationToken: cancellationToken).ConfigureAwait(false);
+            version = resolved.Version;
+            var fingerprint = ContributorPackage.Fingerprint(repositoryRoot);
             var skipToolingHostBuild = IsRunningFromReleaseToolingHost(repositoryRoot);
             if (skipToolingHostBuild)
             {
@@ -374,7 +393,7 @@ internal static class ValidationPreparation
                 ["MSBUILDDISABLENODEREUSE"] = "1",
             };
 
-            progress.Progress($"preparing shared Release artifacts (version {version}; targets: {string.Join(", ", targets)}; skip tooling host rebuild: {skipToolingHostBuild})");
+            progress.Progress($"preparing shared Release artifacts (version {version} from {resolved.Detail}; targets: {string.Join(", ", targets)}; skip tooling host rebuild: {skipToolingHostBuild})");
 
             var tail = new Queue<string>();
             ChildProcessOutcome outcome;
@@ -415,7 +434,7 @@ internal static class ValidationPreparation
                     $"preparation build {reason} (see {logPath}){excerpt}");
             }
 
-            var manifest = BuildAndVerifyManifest(repositoryRoot, matrix, version);
+            var manifest = BuildAndVerifyManifest(repositoryRoot, matrix, version, fingerprint);
             var manifestPath = Path.Combine(logRoot, "prepared-artifacts.json");
             manifest.WriteTo(manifestPath);
             progress.Progress($"prepared shared Release artifacts in {clock.Elapsed.TotalSeconds:0.0}s (version {version})");
@@ -444,7 +463,7 @@ internal static class ValidationPreparation
         }
     }
 
-    internal static PreparedValidationArtifacts BuildAndVerifyManifest(string repositoryRoot, IReadOnlyList<SuiteEntry> matrix, string version)
+    internal static PreparedValidationArtifacts BuildAndVerifyManifest(string repositoryRoot, IReadOnlyList<SuiteEntry> matrix, string version, string fingerprint)
     {
         var cliAssembly = Path.Combine(repositoryRoot, "src", "Codebelt.Agentic.Cli", "bin", Configuration, TargetFramework, "agentic.dll");
         PreparedValidationArtifacts.VerifyCliAssembly(cliAssembly, version);
@@ -474,6 +493,8 @@ internal static class ValidationPreparation
             TargetFramework,
             version,
             cliAssembly,
+            PreparedValidationArtifacts.HashFile(cliAssembly),
+            fingerprint,
             preparedProjects,
             requiredFiles);
     }

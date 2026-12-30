@@ -274,10 +274,12 @@ internal static class RepositoryValidation
 
     private static async Task RunTestsAsync(string root, string project, string? explicitVersion, int? testThreads, TextWriter diagnostics, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        // Validation builds the tool at the authoritative intended version, as a pack before its tag does, so tests
-        // that run the packed tool exercise the intended stable version.
-        var version = (await Packaging.AgenticCliVersion.ResolveAsync(root, explicitVersion, cancellationToken: cancellationToken).ConfigureAwait(false)).Version;
-        var prepared = PreparedValidationArtifacts.TryLoadForCurrentRun(root, version);
+        // Validation builds the tool at a stable version, which versionless dnx requires. The preparation of this run has
+        // resolved it already; a suite on its own resolves it here.
+        var intended = await Packaging.AgenticCliVersion.TryResolveAsync(root, explicitVersion, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var prepared = PreparedValidationArtifacts.TryLoadForCurrentRun(root, intended.Resolved?.Version);
+        var version = prepared?.Version ??
+            (await Packaging.AgenticCliDevelopmentVersion.ResolveAsync(root, explicitVersion, cancellationToken: cancellationToken).ConfigureAwait(false)).Version;
         var reusePreparedBuild = prepared is not null && prepared.CanReuseTestProject(project);
         var maxTestThreads = testThreads ?? ResourceBudget.HostTestThreads;
         var cliHome = Directory.CreateTempSubdirectory("agentic-dotnet-home-");
@@ -288,11 +290,8 @@ internal static class RepositoryValidation
             [ResourceBudget.MaxTestThreadsEnvironmentVariable] = string.Empty,
             ["MSBUILDDISABLENODEREUSE"] = "1",
             ["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0",
+            ["AGENTIC_CLI_VERSION"] = version,
         };
-        if (!string.IsNullOrWhiteSpace(explicitVersion))
-        {
-            environment["AGENTIC_CLI_VERSION"] = version;
-        }
 
         var testDirectory = Path.GetFullPath(Path.Combine(root, "test"));
         var resultsDirectory = TestRunDirectory(Environment.GetEnvironmentVariable("AGENTIC_TEST_RESULTS"), project);
