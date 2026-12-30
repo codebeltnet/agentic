@@ -115,8 +115,8 @@ internal static class ContributorPackage
 
             version = target.Version;
             // Only a version that this checkout is known to own, or an explicit one, needs no knowledge of the other worktrees.
-            // A package in the feed occupies its version, also when it is no usable interim package.
-            var isOccupied = resolution.Resolved?.Source != VersionAuthoritySource.Explicit && File.Exists(InterimPath(options, version));
+            // A package in the feed occupies an unpublished version, also when it is no usable interim package.
+            var isOccupied = version == intended && resolution.Resolved?.Source != VersionAuthoritySource.Explicit && File.Exists(InterimPath(options, version));
             if (discoveryFailure is not null && (interim is not null || target.IsTemporary || isOccupied))
             {
                 return new PackageReadiness(false,

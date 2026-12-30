@@ -120,6 +120,15 @@ public sealed class ContributorWorktreeDiscoveryTest(ITestOutputHelper output) :
             var explicitly = await EnsureAsync(options with { Version = "0.0.2" });
             Assert.True(explicitly.Ready, explicitly.Summary);
             Assert.Equal($"0.0.2+local.{ContributorPackage.Fingerprint(topic)}", await RunVersionlessAsync(packages, [official, options.Feed]));
+
+            // Once published, the version belongs to no worktree: the official package replaces the interim one that is left in the feed.
+            await GitAsync(topic, ["commit", "--quiet", "--all", "-m", "release"], cancellation);
+            await GitAsync(topic, ["tag", "v0.0.2"], cancellation);
+            await PackOfficialAsync(topic, official, "0.0.2", cancellation);
+            var published = await EnsureAsync(options);
+            Assert.True(published.Ready, published.Summary);
+            Assert.False(File.Exists(interim));
+            Assert.Equal("0.0.2", await RunVersionlessAsync(packages, [official, options.Feed]));
         }
         finally
         {
