@@ -387,10 +387,11 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
         var remotes = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (key, url) in settings)
         {
-            if (key.StartsWith("remote.", StringComparison.Ordinal) && key.EndsWith(".url", StringComparison.Ordinal) && PullRequestRules.GetGitHubRepository(url) is { } parsed)
-            {
-                remotes[key["remote.".Length..^".url".Length]] = parsed;
-            }
+            if (!key.StartsWith("remote.", StringComparison.Ordinal) || !key.EndsWith(".url", StringComparison.Ordinal)) continue;
+            var name = key["remote.".Length..^".url".Length];
+            // Only Git can expand an alias from url.*.insteadOf.
+            var parsed = PullRequestRules.GetGitHubRepository(url) ?? PullRequestRules.GetGitHubRepository((await tools.TryGitAsync("remote", "get-url", name)).Output.Trim());
+            if (parsed is not null) remotes[name] = parsed;
         }
 
         var remote = settings.GetValueOrDefault($"branch.{branch}.remote", string.Empty);

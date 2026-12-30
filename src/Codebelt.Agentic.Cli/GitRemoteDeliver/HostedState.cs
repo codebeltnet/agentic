@@ -94,10 +94,18 @@ internal sealed class HostedState(ProtectGitHubClient client, string repository)
     /// <summary>The numbers of the other open pull requests with the same head branch, or <see langword="null"/> when they could not be read.</summary>
     public async Task<int[]?> ReadSameHeadAsync(JsonObject pullRequest)
     {
-        if (pullRequest["head"]?["repo"] is not JsonObject head || Text(head["owner"]?["login"]) is not { } owner) return [];
-        var open = await ReadListAsync("pulls", "open pull requests with the same head", $"state=open&head={Uri.EscapeDataString($"{owner}:{Text(pullRequest["head"]?["ref"])}")}&");
+        if (Text((pullRequest["head"]?["repo"] as JsonObject)?["full_name"]) is not { } headRepository) return [];
+        var open = await ReadOfHeadAsync("open", headRepository, Text(pullRequest["head"]?["ref"])!);
+        return open is null ? null : [.. open.Select(other => Int(other["number"])).OfType<int>().Where(number => number != Int(pullRequest["number"])).Order()];
+    }
+
+    /// <summary>The pull requests of one head branch, or <see langword="null"/> when they could not be read.</summary>
+    public async Task<JsonObject[]?> ReadOfHeadAsync(string state, string headRepository, string headRef)
+    {
+        var head = Uri.EscapeDataString($"{headRepository.Split('/')[0]}:{headRef}");
+        var found = await ReadListAsync("pulls", $"{state} pull requests with the same head", $"state={state}&head={head}&");
         // GitHub filters by owner and branch only, and one owner can have several repositories in a fork network.
-        return open is null ? null : [.. open.Where(other => string.Equals(Text((other["head"]?["repo"] as JsonObject)?["full_name"]), Text(head["full_name"]), StringComparison.OrdinalIgnoreCase)).Select(other => Int(other["number"])).OfType<int>().Where(number => number != Int(pullRequest["number"])).Order()];
+        return found is null ? null : [.. found.Where(other => headRepository.Equals(Text((other["head"]?["repo"] as JsonObject)?["full_name"]), StringComparison.OrdinalIgnoreCase))];
     }
 
     /// <summary>All review threads, or <see langword="null"/> when they could not be read.</summary>

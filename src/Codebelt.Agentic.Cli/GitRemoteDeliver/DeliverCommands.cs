@@ -31,7 +31,11 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
             ["repository"] = repository,
         };
         var hosted = new HostedState(client, repository);
-        if (number is null) result["pull_request"] = null;
+        if (number is null)
+        {
+            result["pull_request"] = null;
+            result["closed_pull_requests"] = await ReadClosedAsync(hosted, workspace!);
+        }
         else await AddHostedStateAsync(result, hosted, repository, number.Value, withReviews);
         // The selected pull request comes first: a checkout that has nothing to do with it must not delay or prevent its inspection.
         workspace ??= await ReadNumberedWorkspaceAsync(collector, result["pull_request"]!);
@@ -39,6 +43,14 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
         await AddPublicationTargetAsync(result, workspace, hosted);
         result["evidence_gaps"] = new JsonArray([.. hosted.GetGaps().Select(gap => (JsonNode)gap)]);
         return result.ToJsonString(Compact);
+    }
+
+    /// <summary>A branch without an open pull request can have had one, and whether to replace that is not for a delivery to decide.</summary>
+    private static async Task<JsonArray?> ReadClosedAsync(HostedState hosted, JsonObject workspace)
+    {
+        if (Text(workspace["head_repository"]) is not { } headRepository || Text(workspace["remote_branch"]) is not { } remoteBranch) return null;
+        var closed = await hosted.ReadOfHeadAsync("closed", headRepository, remoteBranch);
+        return closed is null ? null : new JsonArray([.. closed.Select(other => (JsonNode)new JsonObject { ["number"] = Int(other["number"]), ["merged"] = Text(other["merged_at"]) is not null })]);
     }
 
     /// <summary>A numbered pull request can be inspected from anywhere, so a directory that cannot publish is an answer and not a failure.</summary>

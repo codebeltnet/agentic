@@ -188,6 +188,25 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
         Assert.Equal(("develop", true, false), ((string)json["workspace"]!["base"]!, (bool)json["workspace"]!["is_pull_request_head"]!, (bool)json["workspace"]!["is_protected_branch"]!));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Workspace_ShouldNameTheClosedPullRequestsOfTheBranch(bool merged)
+    {
+        using var f = await GitRemotePrFixture.CreateOpenAsync();
+        Assert.Null((await f.InspectAsync()).Json["closed_pull_requests"]);
+        var pullRequest = f.PullRequest;
+        pullRequest["state"] = "closed";
+        pullRequest["merged_at"] = merged ? "2026-01-01T10:00:00Z" : null;
+        f.PullRequest = pullRequest;
+
+        var json = (await f.InspectAsync()).Json;
+
+        Assert.Null(json["pull_request"]);
+        var closed = Assert.Single(json["closed_pull_requests"]!.AsArray())!;
+        Assert.Equal((7, merged), ((int)closed["number"]!, (bool)closed["merged"]!));
+    }
+
     [Fact]
     public async Task Workspace_ShouldAskForAChoiceBetweenSeveralOpenPullRequests()
     {
@@ -250,11 +269,13 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
     [Theory]
     [InlineData("https://github.com/acme/widget.git", "https://github.com/other/widget.git")]
     [InlineData("https://github.com/other/widget.git", "https://github.com/acme/widget.git")]
+    [InlineData("gh:other/widget.git", "https://github.com/acme/widget.git")]
     public async Task SecondRemoteUrl_ShouldStopThePush(string first, string second)
     {
         // Git reads from the first URL and pushes to all of them.
         using var f = await GitRemotePrFixture.CreateOpenAsync();
         await f.AddGuideAsync();
+        await f.GitAsync("config", "url.https://github.com/.insteadOf", "gh:");
         await f.GitAsync("config", "--unset-all", "remote.origin.url");
         await f.GitAsync("config", "--add", "remote.origin.url", first);
         await f.GitAsync("config", "--add", "remote.origin.url", second);

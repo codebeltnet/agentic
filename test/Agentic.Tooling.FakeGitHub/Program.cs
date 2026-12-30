@@ -99,7 +99,7 @@ async Task<string> ApiAsync(string endpoint)
     if (endpoint.StartsWith("repos/acme/widget/pulls?", StringComparison.Ordinal))
     {
         var open = await ReadHostedAsync();
-        if (open is null)
+        if (open is null || endpoint.Contains("state=closed", StringComparison.Ordinal) != ((string?)open["state"] == "closed"))
         {
             return "[[]]";
         }
