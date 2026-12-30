@@ -28,7 +28,7 @@ The `workspace` of `inspect` tells you what is needed. The first row that applie
 | `is_base_branch` or `is_protected_branch` is true | Stop. A delivery needs a feature branch that anybody with write access may create and push to, and choosing one is the person's decision. |
 | A pull request, and its `same_head_pull_requests` is null or names one that was not selected | Stop. A push changes every pull request with this head branch. Ask whether the others are part of the delivery. |
 | `is_protected_branch` is null | Unknown. Settle the reason in `evidence_gaps` before you push. |
-| `pull_request` is null, and `closed_pull_requests` is null or names one | Stop. Ask whether to reopen it, open a new one or leave it, unless the person already said so. When it is null, settle the reason in `evidence_gaps` first. |
+| `pull_request` is null, and `closed_pull_requests` is null or names one | Stop, as `SKILL.md` says. Unless the person already decided, ask how to go on. When it is null, settle the reason in `evidence_gaps` or `publication_issue` first. |
 | `pull_request` is null | Create it. This also pushes the branch. |
 | Open pull request, `unpushed_commits` above 0 | Push only. |
 | Open pull request, `unpushed_commits` is 0 | Nothing. Go on to hosted validation. |
