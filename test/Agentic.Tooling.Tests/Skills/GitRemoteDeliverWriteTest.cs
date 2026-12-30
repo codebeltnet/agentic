@@ -182,6 +182,21 @@ public sealed class GitRemoteDeliverWriteTest(ITestOutputHelper output) : Test(o
     }
 
     [Fact]
+    public async Task Reply_ShouldWriteNothingWithoutTextPermissionOrAnOpenThread()
+    {
+        using var f = new GitRemoteDeliverFixture();
+        f.AddThread("T1", Comment(1, "greptile-apps", "Bot"));
+        f.AssertRefused(await f.ReplyAsync("T1", 1, " \n"), "The reply is empty");
+
+        f.GitHub["threads"]![0]!["viewerCanReply"] = false;
+        f.AssertRefused(await f.ReplyAsync("T1", 1), "may not reply");
+
+        f.GitHub["threads"]![0]!["isResolved"] = true;
+        Assert.Equal("already-resolved", (await f.ReplyAsync("T1", 1)).Json.Text("result"));
+        Assert.Empty(f.Writes);
+    }
+
+    [Fact]
     public async Task Writes_ShouldStopWhenTheAssessedStateChanged()
     {
         using var f = new GitRemoteDeliverFixture();
@@ -258,10 +273,17 @@ public sealed class GitRemoteDeliverWriteTest(ITestOutputHelper output) : Test(o
         f.GitHub["tags"] = new JsonObject { ["feature"] = new JsonObject() };
         f.AssertRefused(await f.RetryAsync("--job", "51"), "also a tag");
 
+        // An outage is not proof that there is no such tag.
+        f.GitHub["errors"]!["repos/acme/widget/git/ref/tags/feature"] = "gh: Bad Gateway (HTTP 502)";
+        f.AssertRefused(await f.RetryAsync("--job", "51"), "did not say whether 'feature' is also a tag");
+
         // GitHub names no pull request for a fork, so a sibling with the same head leaves it open.
         run = f.GitHub["runs"]![0]!.AsObject();
         run["event"] = "pull_request";
         run["pull_requests"] = new JsonArray();
+        f.GitHub["errors"] = new JsonObject { ["repos/acme/widget/pulls"] = "gh: Bad Gateway (HTTP 502)" };
+        f.AssertRefused(await f.RetryAsync("--job", "51"), "did not say whether another pull request has the same head branch");
+        f.GitHub["errors"] = new JsonObject();
         f.GitHub["open_pull_requests"] = GitRemoteDeliverFixture.CreatePullRequests((7, "acme/widget"), (9, "acme/widget"));
         f.AssertRefused(await f.RetryAsync("--job", "51"), "may belong to #9");
 
@@ -442,6 +464,10 @@ public sealed class GitRemoteDeliverWriteTest(ITestOutputHelper output) : Test(o
     [InlineData("retry --repository acme/widget --pull-request 7 --expected-head abc123 --job 1", "full commit SHA")]
     [InlineData("retry --repository acme/widget --pull-request 7 --job 1", "expectedhead")]
     [InlineData("retry --pull-request 7 --expected-head abc123 --job 1", "repository")]
+    [InlineData("retry --repository acme/widget --pull-request 7 --expected-head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "either --job or --run")]
+    [InlineData("retry --repository acme/widget --pull-request 7 --expected-head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --job 1 --run 2", "either --job or --run")]
+    [InlineData("retry --repository acme/widget --pull-request 7 --expected-head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --job 0", "--job must be the numeric GitHub id")]
+    [InlineData("merge --repository acme/widget --pull-request 7", "Unknown command 'merge'")]
     [InlineData("inspect --repository ../secrets", "owner/repo")]
     [InlineData("inspect --pull-request 7 --base main", "--base")]
     public async Task UsageErrors_ShouldBeRejectedBeforeAnyWork(string line, string reason)

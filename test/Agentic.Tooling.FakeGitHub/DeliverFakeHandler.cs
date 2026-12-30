@@ -123,7 +123,8 @@ internal static class DeliverFakeHandler
     private static string GraphQl(JsonObject state, string[] args, Action<string> save)
     {
         if (state["errors"]?["graphql"] is { } error) throw new InvalidOperationException((string)error!);
-        var threads = state["threads"]!.AsArray();
+        // A query can succeed and still show no pull request.
+        if (state["threads"] is not JsonArray threads) return """[{"data":{"viewer":{"login":"maintainer"},"repository":{"pullRequest":null}}}]""";
         if (args.Any(argument => argument.StartsWith("query=mutation", StringComparison.Ordinal)))
         {
             var id = args[^1]["thread=".Length..];
