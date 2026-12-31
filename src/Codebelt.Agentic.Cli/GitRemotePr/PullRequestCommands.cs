@@ -314,7 +314,8 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         if (failedEvidence is null || !File.Exists(failedEvidence) || PullRequestRules.HashFile(failedEvidence) != Text(failed["evidence_hash"])) throw new InvalidOperationException("The evidence of the plan to replace is missing or was changed.");
         // The attempts are counted along the chain, so a plan is not replaced again after its replacement failed too.
         var successorPath = Path.Combine(Path.GetDirectoryName(failedPath)!, "replacement.json");
-        if (File.Exists(successorPath) && Text(ReadObject(successorPath)["plan_file"]) is { } successor && successor != planPath && File.Exists(InvalidationPath(successor)))
+        if (File.Exists(successorPath) && Text(ReadObject(successorPath)["plan_file"]) is { } successor && successor != planPath && File.Exists(successor) && File.Exists(InvalidationPath(successor))
+            && Text(ReadObject(successor)["replaces"]) == Text(failed["approval_id"])) // the workspace may hold a plan for other work by now
         {
             throw new InvalidOperationException($"Plan {Text(failed["approval_id"])} was already replaced, and that replacement failed as well. Nothing was planned. Pass the latest failed plan to --replaces: {successor}");
         }

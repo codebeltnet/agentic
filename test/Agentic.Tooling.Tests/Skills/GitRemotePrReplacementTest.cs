@@ -163,6 +163,14 @@ public sealed class GitRemotePrReplacementTest(ITestOutputHelper output) : Test(
             Assert.Equal(0, (await ReplaceAsync(f, second, first, "--push")).Code);
             File.WriteAllText(second.File("approval-invalidated.json"), "{}");
             var third = await f.PrepareAsync("third");
+            // A plan for other work in that workspace is no replacement.
+            var replacement = File.ReadAllText(second.File("plan.json"));
+            var other = JsonNode.Parse(replacement)!.AsObject();
+            other.Remove("replaces");
+            File.WriteAllText(second.File("plan.json"), other.ToJsonString());
+            Assert.Equal(0, (await ReplaceAsync(f, third, first, "--push")).Code);
+            File.WriteAllText(second.File("plan.json"), replacement);
+            File.WriteAllText(first.File("replacement.json"), new JsonObject { ["plan_file"] = second.File("plan.json") }.ToJsonString());
             var repeated = await ReplaceAsync(f, third, first, "--push");
             Assert.True(repeated.Code != 0 && repeated.Stdout.Contains("already replaced"), repeated.Stdout);
             File.Delete(second.File("approval-invalidated.json"));
