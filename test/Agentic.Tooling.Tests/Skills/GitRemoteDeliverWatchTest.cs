@@ -42,6 +42,22 @@ public sealed class GitRemoteDeliverWatchTest(ITestOutputHelper output) : Test(o
     }
 
     [Fact]
+    public async Task FailedStart_ShouldOnlyBeReplacedByALaterRunOfTheSameWorkflow()
+    {
+        using var f = new GitRemoteDeliverFixture();
+        f.Report(GitRemoteDeliverFixture.Head, GitRemoteDeliverFixture.Check("build", null));
+        f.AddRun(50, attempt: 1);
+        f.AddRun(60, attempt: 1);
+        (f.GitHub["runs"]![0]!["conclusion"], f.GitHub["runs"]![1]!["conclusion"]) = ("startup_failure", "success");
+        async Task<bool> IsSupersededAsync() => (bool)(await f.InspectAsync())["workflow_runs"]!["not_succeeded"]!.AsArray().Single(run => (long)run!["id"]! == 50)!["superseded"]!;
+
+        Assert.True(await IsSupersededAsync());
+        f.GitHub["runs"]![1]!["workflow_id"] = 2;
+        Assert.False(await IsSupersededAsync());
+        Assert.Equal("check_failed", (string)(await f.RunAsync(["watch", .. Target])).Json["outcome"]!);
+    }
+
+    [Fact]
     public async Task UnreadableEvidence_ShouldFailTheWatchAndLeaveNoStateToContinueFrom()
     {
         using var f = new GitRemoteDeliverFixture();

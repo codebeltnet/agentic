@@ -383,7 +383,7 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
             ["event"] = Text(run["event"]),
             ["not_this_pull_request"] = getForeignOrigin(run),
             // A later run of the same workflow and event took its place, which often is what cancelled it.
-            ["superseded"] = runs.Any(other => Long(other["id"]) > Long(run["id"]) && Text(other["name"]) == Text(run["name"]) && Text(other["event"]) == Text(run["event"]) && getForeignOrigin(other) is null),
+            ["superseded"] = runs.Any(other => Long(other["id"]) > Long(run["id"]) && Long(other["workflow_id"]) == Long(run["workflow_id"]) && Text(other["event"]) == Text(run["event"]) && getForeignOrigin(other) is null),
             ["attempt"] = Int(run["run_attempt"]),
             ["status"] = Text(run["status"]),
             ["conclusion"] = Text(run["conclusion"]),
