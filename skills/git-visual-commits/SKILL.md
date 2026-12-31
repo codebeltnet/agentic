@@ -85,7 +85,7 @@ The validator checks structure (one Unicode emoji sequence, one ASCII space, low
 
 ### Auto-Approval Guard
 
-`yolo` or `auto` inside an explicit commit request skips the Step 4 approval wait for that request. `enable yolo mode` or `enable auto mode` keeps it active until the user disables it. It applies to all identity modes and skips user confirmation only. It never skips:
+`yolo` or `auto` inside an explicit commit request skips the Step 4 approval wait for that request. `enable yolo mode` or `enable auto mode` keeps it active until the user disables it. An active delivery that the user requested through `git-remote-deliver` counts as such a request for the paths that it hands over, in every repair round; when the user asked to be asked, their approval of the round counts instead. Auto-approval applies to all identity modes and skips user confirmation only. It never skips:
 
 - skill activation
 - the full-skill read
@@ -98,7 +98,7 @@ The validator checks structure (one Unicode emoji sequence, one ASCII space, low
 
 In auto-approval mode, the user's `yolo` or `auto` is already the approval for this commit request. After the required checks pass, execute the commit command(s) in the same turn. Do not ask "Proceed?", "Should I commit?", or any equivalent confirmation question, and do not return a plan as if approval were still pending. Stop only for a concrete blocker such as a missing alias or failed validation, and report that blocker directly.
 
-If the user did **not** say `yolo` or `auto`, and session-level auto mode is not already enabled, do **not** run any commit command yet. You must stop after Step 4, present the plan, and wait for approval.
+If the user did **not** say `yolo` or `auto`, session-level auto mode is not already enabled, and no active delivery hands over the commit, do **not** run any commit command yet. You must stop after Step 4, present the plan, and wait for approval.
 
 ### Default Scope Rule
 
