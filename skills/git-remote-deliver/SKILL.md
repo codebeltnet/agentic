@@ -54,7 +54,7 @@ Ask when a change would alter a public contract or established behavior, reverse
 What was decided already is no question either:
 
 - Restore established behavior that a correction of this delivery broke, as you would fix any other defect. Whoever reviewed that correction approved its purpose, not a side effect that nobody noticed.
-- Decline a suggestion that would add what the approved intent rules out, postpones or never asked for. Reply with that reason, and resolve the thread. Only a wish to follow it would be a decision.
+- Decline a suggestion that would add what the approved intent rules out, postpones or never asked for. Reply with that reason, and resolve the thread. This never settles a real defect, also one outside the intent: that is a [finding](#findings) to judge.
 
 Everything else is work, also after a mistake of your own. A question about one part never stops the others: first do everything else that is granted, then ask, and go on monitoring while you wait.
 
