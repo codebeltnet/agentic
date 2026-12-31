@@ -657,15 +657,30 @@ internal sealed class Offline
     {
         var info = new ProcessStartInfo(name) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
-        using var process = Process.Start(info)!;
-        var (output, error) = (process.StandardOutput.ReadToEndAsync(), process.StandardError.ReadToEndAsync());
-        // The pipes can outlive the process when a child of it holds them, so they share the limit.
-        if (!Task.WaitAll([output, error, process.WaitForExitAsync()], TimeSpan.FromMinutes(3)))
+        var (output, error) = (new StringBuilder(), new StringBuilder());
+        using var pipes = new CountdownEvent(2);
+        using var process = new Process { StartInfo = info };
+        process.OutputDataReceived += (_, line) => Drain(output, line.Data);
+        process.ErrorDataReceived += (_, line) => Drain(error, line.Data);
+        process.Start();
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        var limit = TimeSpan.FromMinutes(3);
+        if (!process.WaitForExit(limit))
         {
-            process.Kill(entireProcessTree: true);
-            throw new InvalidOperationException($"{name} {arguments.FirstOrDefault()} did not end within 3 minutes.");
+            // For the caller this is a failed command, so what GitHub shows stays complete. Whatever survives belongs to the evaluation runner.
+            try { process.Kill(entireProcessTree: true); } catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException) { }
+            return ($"{name} {arguments.FirstOrDefault()} did not end within {limit.TotalMinutes} minutes.", 124);
         }
 
-        return (process.ExitCode == 0 ? output.Result : output.Result + error.Result, process.ExitCode);
+        // A descendant can hold a pipe after the process ended. What the process wrote itself has arrived by then.
+        pipes.Wait(TimeSpan.FromSeconds(30));
+        lock (output) lock (error) return (process.ExitCode == 0 ? output.ToString() : $"{output}{error}", process.ExitCode);
+
+        void Drain(StringBuilder text, string? line)
+        {
+            if (line is null) pipes.Signal();
+            else lock (text) text.Append(line).Append('\n');
+        }
     }
 }
