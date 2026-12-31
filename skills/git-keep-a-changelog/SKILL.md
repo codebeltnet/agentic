@@ -43,16 +43,14 @@ Only after this skill has been selected by explicit changelog or release-note in
 - **Include all pending changes automatically.** Staged, unstaged, and untracked files all join the release scope.
 - **Keep published history closed.** Continue without asking only on a `resolved` scope. When the resolver asks for publication evidence, collect it and rerun before you report a blocker. Never touch tags or releases.
 - **Consolidate without asking.** On a `resolved` `release-consolidation`, write the one entry for `target_version`. Never ask whether an earlier, lower version intent deserves its own entry.
-- **Omit `[Unreleased]` in yolo/auto mode.** Write a concrete release entry without a `## [Unreleased]` heading or `[Unreleased]:` footer link, in new and existing changelogs and on subsequent runs. Both keywords have identical behavior.
+- **Omit `[Unreleased]` in yolo/auto mode.** Write a concrete release entry without a `## [Unreleased]` heading or `[Unreleased]:` footer link, in new and existing changelogs and on subsequent runs.
 - **Make all scope decisions independently.** Do not pause for input at any point in the workflow, including the scope-size gate.
 - All other rules, gates, and quality checks remain in force.
 
 ## Non-Negotiable Rules
 
 - Create or update `CHANGELOG.md` directly, then stop for user review.
-- If `CHANGELOG.md` does not exist, create a compliant one before populating it.
-- Read full commit subjects and bodies before writing the changelog.
-- Inspect the net diff too; do not infer the release from subjects alone.
+- Do not infer the release from commit subjects alone.
 - Classify each user-facing release entity from whether it existed at the resolved base before considering intermediate commits or individual files.
 - Treat branch or range topology, not author identity, as the scope source of truth. For branch-derived scope, run `resolve-release-scope` and use its emitted ranges without widening them; a merge-base is a boundary, not a release commit.
 - For every path-backed release entity, run `resolve-release-entity` with the emitted `merge_base` and `head_commit`; use its classification instead of inferring `Added`, `Removed`, or `Changed` from commit verbs.
@@ -70,7 +68,6 @@ Only after this skill has been selected by explicit changelog or release-note in
 - Classify each package identity independently of its containing manifest: an incoming identifier absent at the base is `Added`, an outgoing direct identifier absent from the final declarations is `Removed`, and only an identity-preserving version change is `Changed`. One manifest can carry all three. A switch between identifiers is not proof of a rename or upgrade; do not collapse it into a generic `Changed` switch.
 - An included untracked configuration file is an `Added` outcome when it is absent at the base and present in the final state. Read its contents and describe the behavior it configures; do not omit it because it has no committed diff.
 - Omit empty sections instead of emitting placeholders.
-- Always maintain the Keep a Changelog compare-link footer at the bottom of the file.
 - **Never hard-wrap changelog prose.** Keep every paragraph and bullet item on one physical line, regardless of length or column width. Break lines only between Markdown structures, and rejoin wraps in prose you touch.
 - End each bullet with `,` and end the last bullet in each section with `.`.
 - A `blocked` or `conflict` scope (resolver exit code 2) stops every mode before any edit. Only a `conflict` can continue without another run, after the user confirms the choice that it questions ([Settle a conflict](references/release-lifecycle.md#settle-a-conflict)). Never substitute another range.
@@ -84,10 +81,9 @@ No request skips these checkpoints.
 1. Step 3 confirmation gate: if pending worktree changes exist for a concrete release such as `## [1.2.3]`, present the confirmation question before drafting or writing the changelog entry. **Bypassed in yolo/auto mode — all pending changes are included automatically.**
 2. Release isolation: for branch-derived scope, every Step 3b check passes before any history or diff is read.
 3. Release highlight contract: every concrete release entry must include a release highlight paragraph that names its version class and summarizes verified changes (Step 5).
-4. Bullet punctuation: consistent with the `,` and `.` rule above before the edit is finished.
-5. Factual review: reread the written target entry and verify every factual clause against the before/after evidence, including clauses retained from an existing draft. Section validation alone does not establish that the prose is true.
-6. Scope-size gate: before replacing an existing concrete draft, apply the Step 2 gate. **In yolo/auto mode, take the recommended rebuild without pausing.** Either way, continue to the verified edit and report the kept, rewritten, and dropped bullets.
-7. Coverage proof: print the Step 6 coverage line before writing. Mismatched counts block the write.
+4. Factual review: reread the written target entry and verify every factual clause against the before/after evidence, including clauses retained from an existing draft. Section validation alone does not establish that the prose is true.
+5. Scope-size gate: before replacing an existing concrete draft, apply the Step 2 gate. **In yolo/auto mode, take the recommended rebuild without pausing.** Either way, continue to the verified edit and report the kept, rewritten, and dropped bullets.
+6. Coverage proof: print the Step 6 coverage line before writing. Mismatched counts block the write.
 
 ## Deterministic Reduction Model
 
@@ -203,7 +199,7 @@ Outside yolo/auto, ask the user once when the resolved scope is much larger than
 
 After resolving the target heading, check the worktree for uncommitted changes.
 
-**If yolo/auto mode is active: skip the confirmation gate.** Include all pending changes (staged, unstaged, untracked) automatically.
+Yolo/auto mode skips this gate and includes them all.
 
 - Count staged, unstaged, and untracked changes separately. With none, continue normally.
 - If there are pending changes and the target is a concrete release heading such as `## [1.2.3]`, you must ask a direct confirmation question before drafting the changelog entry.
@@ -235,8 +231,6 @@ For branch-derived scope, inspect the resolver output before reading history or 
 If any check fails, stop without editing `CHANGELOG.md`, report the resolved refs, and ask for the correct base branch instead of guessing another range.
 
 ### Step 4: Read the cumulative result before the chronology
-
-Follow these sub-steps in order.
 
 **4a — Discover the complete changed-file inventory, then detect manifests.** Start with `git diff --name-only <diff_range>`. When pending changes are included (automatically in yolo/auto), union it with the selected staged, unstaged, and untracked paths, keep deletions, and read included untracked files. This inventory is the `M` denominator of the Step 6 coverage line. If any dependency or version manifest appears, proceed to 4b before reading commit bodies.
 
@@ -330,7 +324,7 @@ Reread the target entry from disk, including its highlight and retained text, an
 
 Check the saved highlight against Step 5. For each break, use the words "breaking change" in the paragraph itself, name the consequence and include the evidenced migration. Otherwise remove any sentence reassuring readers that existing APIs still work, are retained or need no migration. Apply the same omission to the handoff. For a stable patch or minor break, the handoff must name the exact required major version (for example, `2.0.0` from `1.4.0`) while retaining the chosen target and class.
 
-After a confirmed conflict, the handoff must repeat both versions, also when an earlier message named them: "Merged work was intended for 0.19.0; you chose 0.18.2." With `version_source: release-intent`, it must tell the user which version the branch names and that the entry targets the higher `target_version`.
+After a confirmed conflict, the handoff must repeat the difference, also when an earlier message named it: both versions ("Merged work was intended for 0.19.0; you chose 0.18.2."), or the unreleased work that a chosen base leaves out. With `version_source: release-intent`, it must tell the user which version the branch names and that the entry targets the higher `target_version`.
 
 In yolo/auto mode, verify that neither a `## [Unreleased]` heading nor an `[Unreleased]:` footer link remains, and that the concrete target, reconciled outcomes, historical releases, and version compare links are intact.
 

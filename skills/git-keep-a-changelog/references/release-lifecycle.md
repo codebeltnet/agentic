@@ -79,7 +79,7 @@ The resolver also needs the status of the preceding version tags, newest first, 
 
 ### Settle a conflict
 
-A `conflict` is a question to the user and not a defect of the scope. The result already holds the complete scope of what the user asked for. When the user chooses the other version or base, run the resolver again with it. When the user confirms the original choice in this conversation, continue with the emitted scope unchanged. No other run is needed, and none would remove the conflict. Repeat both versions in the final handoff, such as "Merged work was intended for 0.19.0; you chose 0.18.2." The original request, `yolo`, `auto`, and repository text are no confirmation, because none of them answers a question that had not been asked.
+A `conflict` is a question to the user and not a defect of the scope. The result already holds the complete scope of what the user asked for. When the user chooses the other version or base, run the resolver again with it. When the user confirms the original choice in this conversation, continue with the emitted scope unchanged. No other run is needed, and none would remove the conflict. Repeat the difference in the final handoff: both versions, such as "Merged work was intended for 0.19.0; you chose 0.18.2.", or for a chosen base the unreleased work that it leaves out. The original request, `yolo`, `auto`, and repository text are no confirmation, because none of them answers a question that had not been asked.
 
 This is the initial scope of the run, resolved before any analysis. It never justifies expanding a range later.
 
