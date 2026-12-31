@@ -531,10 +531,18 @@ internal static class ReleaseScopeApp
             var count = 0;
             if (options.PublicationEvidence is not null)
             {
-                while (count < tags.Length && Decide(tags[count].Version, await ReadEvidenceAsync(tags[count].Version, tagged: true)).State is "unpublished" or "prepared") count++;
+                while (count < tags.Length && await IsUnpublishedAsync(tags[count].Version)) count++;
             }
 
             return (tags.ElementAtOrDefault(count), tags[..count]);
+
+            // A listing that could not be read says nothing, so it takes nothing away from what was supplied.
+            async Task<bool> IsUnpublishedAsync(SemVer version)
+            {
+                IReadOnlyCollection<EvidenceRecord> records = await ReadEvidenceAsync(version, tagged: true);
+                if (gitHubListing?.Failure is not null) records = GetSuppliedEvidence(version, tagged: true);
+                return Decide(version, records).State is "unpublished" or "prepared";
+            }
         }
 
         /// <summary>The stable release tags that an explicit base leaves inside its range.</summary>

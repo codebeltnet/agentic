@@ -250,6 +250,23 @@ public class ReleaseScopeConsolidationSafeguardTest : Test
         AssertConsolidated(fixture, scope, "1.2.0", release, [merged, tip]);
     }
 
+    /// <summary>What was supplied still counts when the listing cannot be read. The tag must not become the boundary again.</summary>
+    [Fact]
+    public async Task UnreadableListing_ShouldNotTurnAnUnpublishedTagIntoTheBoundary()
+    {
+        using var fixture = new ReleaseScopeFixture();
+        await ImportTaggedAsync(fixture, "V1.1.0/new (#1)");
+        await fixture.GitAsync("remote", "add", "origin", "https://github.com/example/demo.git");
+        fixture.GitHub(exitCode: 1, stderr: "HTTP 502");
+
+        var scope = await fixture.ResolveAsync(["--check-publication", .. fixture.Evidence(["github-release"],
+            ("1.1.0", "github-release", "unpublished", "observed"), ("1.0.0", "github-release", "published", "observed"))]);
+
+        TestOutput.WriteLine(scope.Stdout + scope.Stderr);
+        Assert.NotEqual("v1.1.0", scope.Text("comparison_ref"));
+        Assert.NotEqual("resolved", scope.Text("scope_status"));
+    }
+
     /// <summary>The published 1.0.0, one merged commit that is tagged v1.1.0, and one commit on the branch of 1.2.0.</summary>
     private static async Task<(int Release, int Merged, int Tip)> ImportTaggedAsync(ReleaseScopeFixture fixture, string subject)
     {

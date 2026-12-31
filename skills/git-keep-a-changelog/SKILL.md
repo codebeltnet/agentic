@@ -330,7 +330,7 @@ Reread the target entry from disk, including its highlight and retained text, an
 
 Check the saved highlight against Step 5. For each break, use the words "breaking change" in the paragraph itself, name the consequence and include the evidenced migration. Otherwise remove any sentence reassuring readers that existing APIs still work, are retained or need no migration. Apply the same omission to the handoff. For a stable patch or minor break, the handoff must name the exact required major version (for example, `2.0.0` from `1.4.0`) while retaining the chosen target and class.
 
-With `version_source: release-intent`, the handoff must tell the user which version the branch names and that the entry targets the higher `target_version`.
+After a confirmed conflict, the handoff must repeat both versions, also when an earlier message named them: "Merged work was intended for 0.19.0; you chose 0.18.2." With `version_source: release-intent`, it must tell the user which version the branch names and that the entry targets the higher `target_version`.
 
 In yolo/auto mode, verify that neither a `## [Unreleased]` heading nor an `[Unreleased]:` footer link remains, and that the concrete target, reconciled outcomes, historical releases, and version compare links are intact.
 
