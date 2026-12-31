@@ -32,7 +32,7 @@ The deliverable is a verified `CHANGELOG.md`, not a report explaining why it is 
 
 - A large scope and an incomplete or unverified draft are workload, not blockers. A coverage count below its denominator means continue. A progress report is not a terminal result.
 - Correct or remove each draft claim the evidence does not support, and continue with every independent outcome.
-- Genuine blockers stop before any edit: a `blocked` or `conflict` scope, a `published` or `unknown` target, yolo/auto without a version, and `[Unreleased]` content that cannot be reconciled. Ordinary mode pauses only for the Step 3 and scope-size questions.
+- Genuine blockers stop before any edit: a `blocked` scope, a `conflict` that the user has not [settled](references/release-lifecycle.md#settle-a-conflict), a `published` or `unknown` target, yolo/auto without a version, and `[Unreleased]` content that cannot be reconciled. Ordinary mode pauses only for the Step 3 and scope-size questions.
 - When the work does not fit in working context, or a run resumes after an interruption, read `references/large-releases.md`. At a host limit, keep its checkpoint current and report where the next run resumes.
 
 ## Yolo / Auto Mode
@@ -226,7 +226,7 @@ Count them with `git status --short --branch` and `git ls-files --others --exclu
 
 For branch-derived scope, inspect the resolver output before reading history or diffs:
 
-1. Require `scope_status` to be `resolved`.
+1. Require `scope_status` to be `resolved`, or a `conflict` whose emitted choice the user confirmed ([Settle a conflict](references/release-lifecycle.md#settle-a-conflict)).
 2. Require `base_history_bleed` to be `false`.
 3. Confirm `excluded_boundary_commit` is absent from `selected_commits`.
 4. Confirm `comparison_ref` is the intended PR target or default branch, not the current feature branch's tracking ref. In a consolidation or corrective continuation it is the boundary named by `base_source`.

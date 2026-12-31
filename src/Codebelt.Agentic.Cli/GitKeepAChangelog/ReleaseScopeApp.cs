@@ -527,8 +527,14 @@ internal static class ReleaseScopeApp
                 .Where(tag => tag.Version.PreRelease is null)
                 .OrderByDescending(tag => tag.Version)
                 .ToArray();
-            ReleaseTag[] unpublished = [.. tags.TakeWhile(tag => Decide(tag.Version, GetSuppliedEvidence(tag.Version, tagged: true)).State is "unpublished" or "prepared")];
-            return (tags.ElementAtOrDefault(unpublished.Length), unpublished);
+            // Without evidence nothing can show that a tag is unpublished, so an ordinary scope stays offline.
+            var count = 0;
+            if (options.PublicationEvidence is not null)
+            {
+                while (count < tags.Length && Decide(tags[count].Version, await ReadEvidenceAsync(tags[count].Version, tagged: true)).State is "unpublished" or "prepared") count++;
+            }
+
+            return (tags.ElementAtOrDefault(count), tags[..count]);
         }
 
         /// <summary>The stable release tags that an explicit base leaves inside its range.</summary>
@@ -917,6 +923,14 @@ internal static class ReleaseScopeApp
 
         private async Task<PublicationDecision> ResolvePublicationAsync(SemVer version, bool tagged)
         {
+            var records = await ReadEvidenceAsync(version, tagged);
+            evaluatedEvidence.AddRange(records);
+            return Decide(version, records);
+        }
+
+        /// <summary>What the release listing, when it was asked for, and the supplied evidence say about one version.</summary>
+        private async Task<List<EvidenceRecord>> ReadEvidenceAsync(SemVer version, bool tagged)
+        {
             var records = new List<EvidenceRecord>();
             if (options.CheckPublication)
             {
@@ -931,8 +945,7 @@ internal static class ReleaseScopeApp
             }
 
             records.AddRange(GetSuppliedEvidence(version, tagged));
-            evaluatedEvidence.AddRange(records);
-            return Decide(version, records);
+            return records;
         }
 
         private EvidenceRecord[] GetSuppliedEvidence(SemVer version, bool tagged)

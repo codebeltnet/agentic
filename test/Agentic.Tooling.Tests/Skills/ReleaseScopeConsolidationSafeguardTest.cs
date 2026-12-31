@@ -236,6 +236,20 @@ public class ReleaseScopeConsolidationSafeguardTest : Test
         Assert.Equal(fixture.Shas(tip), scope.Commits);
     }
 
+    /// <summary>The release listing decides like supplied evidence, once the evidence file names the channels.</summary>
+    [Fact]
+    public async Task TagWithoutARelease_ShouldNotEndTheSearchForUnreleasedWork()
+    {
+        using var fixture = new ReleaseScopeFixture();
+        var (release, merged, tip) = await ImportTaggedAsync(fixture, "V1.1.0/new (#1)");
+        await fixture.GitAsync("remote", "add", "origin", "https://github.com/example/demo.git");
+        fixture.GitHub(releases: [("v1.0.0", false)]);
+
+        var scope = await fixture.ResolveAsync(["--check-publication", .. fixture.Evidence(["github-release"])]);
+
+        AssertConsolidated(fixture, scope, "1.2.0", release, [merged, tip]);
+    }
+
     /// <summary>The published 1.0.0, one merged commit that is tagged v1.1.0, and one commit on the branch of 1.2.0.</summary>
     private static async Task<(int Release, int Merged, int Tip)> ImportTaggedAsync(ReleaseScopeFixture fixture, string subject)
     {
