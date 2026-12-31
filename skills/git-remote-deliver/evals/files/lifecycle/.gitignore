@@ -1,0 +1,4 @@
+bin/
+obj/
+.offline/
+delivery-journal.txt
