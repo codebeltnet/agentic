@@ -44,7 +44,8 @@ internal sealed record PackageReadiness(bool Ready, string Summary);
 /// <item>Only a contribution that changes CLI build inputs renews the CLI. Otherwise a working interim build that is newer than
 /// the latest official package stays, whichever checkout it was built from, and only the skills are synchronized.</item>
 /// <item>An intended version that is newer than the latest official one is used as it is. Without one, or when it is already
-/// published or outdated, the checkout continues that interim version unless the branch of another worktree names it.
+/// published or outdated, the checkout continues that interim version unless the branch of another worktree names it. It
+/// replaces no package of its intended version either while such a branch names that version too.
 /// Without one it runs the official package if its build inputs equal that release's tag, and is otherwise packed as the
 /// temporary version of <see cref="AgenticCliDevelopmentVersion"/>. An explicit version is never changed.</item>
 /// <item>A build from the checkout goes into the contributor feed, stamped with a fingerprint of its
@@ -123,7 +124,8 @@ internal static class ContributorPackage
                     $"{AgenticCliVersion.PackageId} {version} was not built: {discoveryFailure}, so {(interim is null ? "that version" : $"the working {interim.Reported}")} may belong to another worktree. Run 'git worktree list --porcelain' in {options.RepositoryRoot}, correct what it reports and sync again, or take the version over deliberately with --version {version} (-Version in tooling/sync-skill-install.ps1).");
             }
 
-            if (target.IsTemporary && worktrees.FirstOrDefault(worktree => worktree.Version == version) is { } owner)
+            // A shared version gives no claim to the package that another worktree may have built and still use, so the last sync does not win here.
+            if ((target.IsTemporary || isOccupied) && worktrees.FirstOrDefault(worktree => worktree.Version == version) is { } owner)
             {
                 return new PackageReadiness(false,
                     $"{AgenticCliVersion.PackageId} {version} is the version of '{owner.Branch}' in {owner.Path}, and this checkout needs a build of its own CLI, which would take that version over. Sync that worktree or merge the changes first, or take the version over deliberately with --version {version} (-Version in tooling/sync-skill-install.ps1).");
