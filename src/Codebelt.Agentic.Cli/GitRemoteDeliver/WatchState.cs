@@ -9,31 +9,39 @@ namespace Codebelt.Agentic.Cli.GitRemoteDeliver;
 /// It travels with the caller, so nothing is stored, and what happens between an inspection and a watch is still news to the watch.
 /// </summary>
 /// <param name="Review">Changes with every finding, review and remark of a person, but not with the agent's own replies or a resolution.</param>
-/// <param name="Notes">Changes with the other comments, such as the summaries and coverage reports that bots keep editing.</param>
+/// <param name="Notes">Changes with the comments of bots, such as the summaries and coverage reports that they keep editing.</param>
+/// <param name="Open">The review threads that were unresolved. One that is not among them and is open now was added or reopened.</param>
 /// <param name="Problems">The failures and the merge conflict that were seen.</param>
-internal sealed partial record WatchState(string Review, string Notes, string[] Problems)
+internal sealed partial record WatchState(string Review, string Notes, string[] Open, string[] Problems)
 {
     public static WatchState Create(JsonObject inspection, JsonObject[] threads, JsonObject[] reviews, JsonObject[] comments, string? viewer)
     {
-        bool IsNote(JsonObject comment) => Text(comment["user"]?["type"]) == "Bot" || Text(comment["user"]?["login"]) == viewer;
+        // An agent and the person it works for can share one account, but the commands of a delivery write no such comment.
+        static bool IsNote(JsonObject comment) => Text(comment["user"]?["type"]) == "Bot";
         static string Describe(JsonObject remark) => $"{Long(remark["id"])} {Text(remark["state"])} {Text(remark["body"])}";
         return new(
             DeliverRules.Hash(
             [
-                .. threads.Select(thread => $"{Text(thread["id"])} {DeliverRules.GetVersion(DeliverRules.Comments(thread).Where(comment => !DeliverRules.IsAgentReply(comment, viewer)))}"),
+                .. threads.Select(thread => $"{Text(thread["id"])} {DeliverRules.GetVersion(DeliverRules.Comments(thread).Where(comment => !DeliverRules.IsAgentReply(comment, viewer)))} {CountUnread(thread)}"),
                 // GitHub wraps every reply to a thread in an empty review. The reply itself is part of the thread.
                 .. reviews.Where(review => Text(review["state"]) != "COMMENTED" || !string.IsNullOrWhiteSpace(Text(review["body"]))).Select(Describe),
                 .. comments.Where(comment => !IsNote(comment)).Select(Describe),
             ]),
             DeliverRules.Hash(comments.Where(IsNote).Select(Describe)),
+            [.. threads.Where(thread => !Flag(thread["isResolved"])).Select(thread => $"t{DeliverRules.Hash([Text(thread["id"])!])[..8]}")],
             [.. GetProblems(inspection).Select(problem => problem.Id)]);
+
+        // The text of comments beyond the first page is unknown, but their number still tells of a new one.
+        static int? CountUnread(JsonObject thread) => Int(thread["comments"]?["totalCount"]) is { } total && total > DeliverRules.Comments(thread).Length ? total : null;
     }
 
     public static WatchState Parse(string text)
     {
         if (!Pattern().IsMatch(text)) throw new FormatException("--since must be the watch_state that inspect or an earlier watch returned.");
         var parts = text.Split('.');
-        return new(parts[0], parts[1], parts[2..]);
+        return new(parts[0], parts[1], [.. parts[2..].Where(IsThread)], [.. parts[2..].Where(part => !IsThread(part))]);
+
+        static bool IsThread(string part) => part.StartsWith('t');
     }
 
     /// <summary>What needs somebody to act, whether it is new or not. An id stays the same until the check runs again.</summary>
@@ -46,8 +54,9 @@ internal sealed partial record WatchState(string Review, string Notes, string[] 
             problems.Add(new(Identify(check, "name", "revision", "job_id", "url", "completed_at"), WatchOutcome.CheckFailed, $"Check '{Text(check["name"])}' ended as {Text(check["conclusion"])}."));
         }
 
-        // Such a run ends without a check, so the checks alone would look as if nothing had been started.
-        foreach (var run in OwnRuns(inspection).Where(run => Text(run["conclusion"]) is "startup_failure" or "action_required"))
+        // A run can end before it has a check, by a startup failure or a cancellation. The checks alone would look as if it had never started.
+        var reported = Items(inspection["checks"]?["not_passed"]).Where(check => Text(check["state"]) == DeliverRules.Failed).Select(check => Long(check["run_id"])).OfType<long>().ToHashSet();
+        foreach (var run in OwnRuns(inspection).Where(run => Text(run["status"]) == "completed" && !Flag(run["superseded"]) && !reported.Contains(Long(run["id"]) ?? 0)))
         {
             problems.Add(new(Identify(run, "id", "attempt"), WatchOutcome.CheckFailed, $"Workflow run '{Text(run["name"])}' ended as {Text(run["conclusion"])}."));
         }
@@ -68,13 +77,13 @@ internal sealed partial record WatchState(string Review, string Notes, string[] 
         return [.. pending.Distinct(StringComparer.Ordinal)];
     }
 
-    public override string ToString() => string.Join('.', [Review, Notes, .. Problems]);
+    public override string ToString() => string.Join('.', [Review, Notes, .. Open, .. Problems]);
 
     private static IEnumerable<JsonObject> OwnRuns(JsonObject inspection) => Items(inspection["workflow_runs"]?["not_succeeded"]).Where(run => run["not_this_pull_request"] is null);
 
     private static IEnumerable<JsonObject> Items(JsonNode? list) => (list as JsonArray ?? []).OfType<JsonObject>();
 
-    [GeneratedRegex(@"\A[0-9a-f]{16}\.[0-9a-f]{16}(\.([0-9a-f]{8}|merge-conflict))*\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A[0-9a-f]{16}\.[0-9a-f]{16}(\.t[0-9a-f]{8})*(\.([0-9a-f]{8}|merge-conflict))*\z", RegexOptions.CultureInvariant)]
     private static partial Regex Pattern();
 }
 

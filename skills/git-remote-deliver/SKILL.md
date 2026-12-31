@@ -122,7 +122,8 @@ dnx Codebelt.Agentic.Cli --yes -- git-remote-deliver watch --repository <reposit
 `watch` observes until something needs you and then prints one JSON object with an `outcome`. `--since` is the `watch_state` of the inspection that you acted on, so nothing between the two gets lost. Never write a polling script of your own.
 
 - Say that monitoring is active only after you read its line `observation 1 at ...`. That a command was started proves nothing.
-- `deadline_reached` is not a result: watch again with the returned `watch_state`. After every other outcome inspect with `--reviews`, do what the state calls for, and watch again.
+- `deadline_reached` is not a result: watch again with the returned `watch_state`. After every other outcome except `cancelled` inspect with `--reviews`, do what the state calls for, and watch again.
+- When the person stopped the watch, as `cancelled` or an ended process can mean, monitoring stays off until they ask for it.
 - `observation_failed`, a missing JSON object or a watch that shows no new observation means that nobody is watching. Inspect at once, repair the cause and watch again. Without `watch`, repeat `inspect` yourself.
 - If your host cannot keep you running, say so as soon as you know: what you verified last and when, and which request resumes the delivery. Do not promise more.
 

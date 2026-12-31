@@ -45,15 +45,15 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
     /// ends without the watch.
     /// </summary>
     public Task<DeliverResult> WatchAsync(string repository, int number, WatchRequest request) =>
-        new DeliverWatch(limit => new DeliverCommands(directory, _ => { }, limit).ObserveAsync(repository, number), step, () => DateTimeOffset.UtcNow, Task.Delay).RunAsync(request, token);
+        new DeliverWatch(limit => new DeliverCommands(directory, _ => { }, limit).ObserveAsync(repository, number, request.ExpectedHead), step, () => DateTimeOffset.UtcNow, Task.Delay).RunAsync(request, token);
 
-    private async Task<JsonObject> ObserveAsync(string repository, int number)
+    private async Task<JsonObject> ObserveAsync(string repository, int number, string expectedHead)
     {
         var result = CreateInspection(repository);
         var hosted = new HostedState(client, repository);
         await AddHostedStateAsync(result, hosted, repository, number, withReviews: false);
         result["evidence_gaps"] = new JsonArray([.. hosted.GetGaps().Select(gap => (JsonNode)gap)]);
-        return hosted.HidesChanges ? throw new InvalidOperationException($"The evidence is incomplete. {string.Join(' ', hosted.GetGaps())}") : result;
+        return hosted.HidesChanges && !DeliverWatch.HasEnded(result, expectedHead) ? throw new InvalidOperationException($"The evidence is incomplete. {string.Join(' ', hosted.GetGaps())}") : result;
     }
 
     private static JsonObject CreateInspection(string repository) => new()
@@ -290,6 +290,7 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
             ["merged"] = Flag(pullRequest["merged"]),
             ["draft"] = Flag(pullRequest["draft"]),
             ["author"] = Text(pullRequest["user"]?["login"]),
+            ["assignees"] = new JsonArray([.. (pullRequest["assignees"] as JsonArray ?? []).Select(user => (JsonNode?)Text(user?["login"]))]),
             ["title"] = Text(pullRequest["title"]),
             ["head_ref"] = Text(pullRequest["head"]?["ref"]),
             ["head_sha"] = headSha,
@@ -381,6 +382,8 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
             ["name"] = Text(run["name"]),
             ["event"] = Text(run["event"]),
             ["not_this_pull_request"] = getForeignOrigin(run),
+            // A later run of the same workflow and event took its place, which often is what cancelled it.
+            ["superseded"] = runs.Any(other => Long(other["id"]) > Long(run["id"]) && Text(other["name"]) == Text(run["name"]) && Text(other["event"]) == Text(run["event"]) && getForeignOrigin(other) is null),
             ["attempt"] = Int(run["run_attempt"]),
             ["status"] = Text(run["status"]),
             ["conclusion"] = Text(run["conclusion"]),

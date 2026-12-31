@@ -50,7 +50,7 @@ internal sealed class DeliverWatch(Func<CancellationToken, Task<JsonObject>> obs
             while (true)
             {
                 TimeSpan delay;
-                if (await TryObserveAsync(deadline, token) is { } observation)
+                if (await TryObserveAsync(request, deadline, token) is { } observation)
                 {
                     failedInARow = 0;
                     if (Judge(request, observation, wasSettled) is { } outcome) return Finish(outcome, started);
@@ -82,7 +82,11 @@ internal sealed class DeliverWatch(Func<CancellationToken, Task<JsonObject>> obs
 
     private static TimeSpan GetRetryDelay(int failed, TimeSpan interval) => TimeSpan.FromSeconds(Math.Min(interval.TotalSeconds, 5 * Math.Pow(2, failed - 1)));
 
-    private async Task<JsonObject?> TryObserveAsync(DateTimeOffset deadline, CancellationToken token)
+    /// <summary>Whether the pull request left the state that the caller assessed. That ends a watch, whatever else could be read.</summary>
+    public static bool HasEnded(JsonObject observation, string expectedHead) =>
+        Text(observation["pull_request"]?["state"]) != "open" || Text(observation["pull_request"]?["head_sha"]) != expectedHead;
+
+    private async Task<JsonObject?> TryObserveAsync(WatchRequest request, DateTimeOffset deadline, CancellationToken token)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         var remaining = deadline - now();
@@ -92,7 +96,7 @@ internal sealed class DeliverWatch(Func<CancellationToken, Task<JsonObject>> obs
             var observation = await observe(limit.Token);
             // Reading the evidence is part of the observation: what cannot be evaluated was not observed.
             var line = Describe(observation);
-            _ = WatchState.Parse(Text(observation["watch_state"]) ?? throw new InvalidOperationException("The observation holds no comparable state."));
+            if (!HasEnded(observation, request.ExpectedHead)) _ = WatchState.Parse(Text(observation["watch_state"]) ?? throw new InvalidOperationException("The observation holds no comparable state."));
             _ = (WatchState.GetProblems(observation), WatchState.GetPending(observation));
             observations++;
             last = observation;
@@ -110,7 +114,7 @@ internal sealed class DeliverWatch(Func<CancellationToken, Task<JsonObject>> obs
     private static string Describe(JsonObject observation)
     {
         var (pullRequest, checks) = (observation["pull_request"]!, observation["checks"]!);
-        return string.Create(CultureInfo.InvariantCulture, $"#{pullRequest["number"]!.GetValue<int>()} is {Text(pullRequest["state"])} at {Text(pullRequest["head_sha"])![..7]}, {checks[DeliverRules.Passed]!.GetValue<int>()} passed, {checks[DeliverRules.Failed]!.GetValue<int>()} failed, {checks[DeliverRules.Pending]!.GetValue<int>()} pending, {observation["review_threads"]!["unresolved_automated"]!.GetValue<int>()} open automated threads");
+        return string.Create(CultureInfo.InvariantCulture, $"#{pullRequest["number"]!.GetValue<int>()} is {Text(pullRequest["state"])} at {Text(pullRequest["head_sha"])![..7]}, {checks[DeliverRules.Passed]!.GetValue<int>()} passed, {checks[DeliverRules.Failed]!.GetValue<int>()} failed, {checks[DeliverRules.Pending]!.GetValue<int>()} pending, {Int(observation["review_threads"]?["unresolved_automated"])?.ToString(CultureInfo.InvariantCulture) ?? "an unknown number of"} open automated threads");
     }
 
     /// <summary>The outcome that this observation ends the watch with, or <see langword="null"/> to go on.</summary>
@@ -128,9 +132,9 @@ internal sealed class DeliverWatch(Func<CancellationToken, Task<JsonObject>> obs
         reasons.AddRange(news.Select(problem => problem.Text));
         var outcome = news.FirstOrDefault()?.Outcome;
 
-        if (seen is null ? HasOpenThreads(observation) : seen.Review != current.Review)
+        if (seen is null ? HasOpenThreads(observation) : seen.Review != current.Review || current.Open.Except(seen.Open).Any())
         {
-            reasons.Add(seen is null ? "Review threads are open." : "A review, a finding or a remark of a person is new or was edited.");
+            reasons.Add(seen is null ? "Review threads are open." : "A review, a finding or a remark of a person is new, was edited or was reopened.");
             outcome ??= WatchOutcome.ReviewChanged;
         }
 
@@ -139,7 +143,12 @@ internal sealed class DeliverWatch(Func<CancellationToken, Task<JsonObject>> obs
         if (outcome is null && isSettled && (wasSettled || request.AwaitsReview))
         {
             if (request.AwaitsReview) outcome = hasNewNotes ? WatchOutcome.ReviewChanged : null;
-            else if (problems.Length == 0) outcome = WatchOutcome.Completed;
+            else if (problems.Length == 0)
+            {
+                outcome = WatchOutcome.Completed;
+                reasons.AddRange((observation["evidence_gaps"] as JsonArray ?? []).Select(Text).OfType<string>().Where(gap => gap.Contains(HostedState.BaseBranch, StringComparison.Ordinal))
+                    .Select(gap => $"A required check that never started would not show, because GitHub does not let this account read the {gap}"));
+            }
             else
             {
                 outcome = problems[0].Outcome;
@@ -147,7 +156,8 @@ internal sealed class DeliverWatch(Func<CancellationToken, Task<JsonObject>> obs
             }
 
             if (outcome is not null && hasNewNotes) reasons.Add("A comment of a bot is new or was edited, such as a summary with a score.");
-            if (outcome is not null) seen = current;
+            // The first look is what later ones are compared with, also when it ends nothing.
+            if (outcome is not null || seen is null) seen = current;
             return outcome;
         }
 

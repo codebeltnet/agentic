@@ -29,6 +29,8 @@ internal sealed class HostedState(ProtectGitHubClient client, string repository)
         }
         """;
 
+    public const string BaseBranch = "of the base branch";
+
     private readonly List<string> gaps = [];
 
     /// <summary>What could not be read, in a stable order.</summary>
@@ -79,7 +81,11 @@ internal sealed class HostedState(ProtectGitHubClient client, string repository)
         var name = Uri.EscapeDataString(baseName);
         var rules = client.TryGetPagesAsync($"repos/{repository}/rules/branches/{name}?per_page=100");
         var branch = client.TryGetJsonAsync($"repos/{repository}/branches/{name}");
-        return (Take(await rules, "rules of the base branch", hidesChanges: false), Take(await branch, "protection of the base branch", hidesChanges: false) as JsonObject);
+        return (TakeBase(await rules, $"rules {BaseBranch}"), TakeBase(await branch, $"protection {BaseBranch}") as JsonObject);
+
+        // An outage could hide a required check that has not started. An account that may not read the rules never will, so its watch goes on.
+        T? TakeBase<T>(ApiResult<T> result, string what) where T : class =>
+            Take(result, what, hidesChanges: result.HttpStatus is not (403 or 404) || result.Error.Contains("rate limit", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Whether a branch takes changes only through a pull request, or <see langword="null"/> when that could not be read.</summary>

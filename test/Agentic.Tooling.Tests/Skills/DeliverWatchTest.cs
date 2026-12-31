@@ -57,6 +57,9 @@ public sealed class DeliverWatchTest(ITestOutputHelper output) : Test(output)
             (assessed with { Threads = [("T1", "Finding, now worse")] }, WatchOutcome.ReviewChanged),
             (assessed with { Threads = [("T1", "Finding"), ("T2", "Another")] }, WatchOutcome.ReviewChanged),
             (assessed with { PersonComment = "Please wait." }, WatchOutcome.ReviewChanged),
+            (assessed with { PersonComment = "Please wait.", PersonLogin = "maintainer" }, WatchOutcome.ReviewChanged),
+            (assessed with { UnreadComments = 101 }, WatchOutcome.ReviewChanged),
+            (assessed with { CancelledRun = 8 }, WatchOutcome.CheckFailed),
             (assessed with { Mergeable = false }, WatchOutcome.MergeConflict),
         })
         {
@@ -64,6 +67,51 @@ public sealed class DeliverWatchTest(ITestOutputHelper output) : Test(output)
             Assert.Equal(outcome, Outcome(await timeline.WatchAsync(since: assessed)));
             Assert.Equal(TimeSpan.Zero, timeline.Elapsed);
         }
+    }
+
+    [Fact]
+    public async Task ReopenedThread_ShouldBeReportedAndAResolvedOneNot()
+    {
+        var open = new Hosted { Pending = ["build"], Threads = [("T1", "Finding")] };
+        var resolved = open with { IsResolved = true };
+
+        Assert.Equal(WatchOutcome.DeadlineReached, Outcome(await new Timeline(resolved).WatchAsync(since: open)));
+        Assert.Equal(WatchOutcome.ReviewChanged, Outcome(await new Timeline(open).WatchAsync(since: resolved)));
+    }
+
+    [Fact]
+    public async Task CancelledRun_ShouldCountOnlyWhenNothingElseShowsOrReplacesIt()
+    {
+        Assert.Equal(WatchOutcome.CheckFailed, Outcome(await new Timeline(new Hosted { CancelledRun = 8 }).WatchAsync()));
+        Assert.Equal(WatchOutcome.Completed, Outcome(await new Timeline(new Hosted { CancelledRun = 8, IsSuperseded = true }).WatchAsync()));
+
+        // The failed check of the run was seen already, so the end of its run is no second failure.
+        var seen = new Hosted { Failed = ["build"], Pending = ["lint"], FailedRun = 8 };
+        Assert.Equal(WatchOutcome.DeadlineReached, Outcome(await new Timeline(seen with { CancelledRun = 8 }).WatchAsync(since: seen)));
+    }
+
+    [Fact]
+    public async Task IncompleteEvidence_ShouldNotHideThatThePullRequestMovedOn()
+    {
+        JsonObject Unreadable(Hosted hosted)
+        {
+            var observation = hosted.Observe();
+            (observation["watch_state"], observation["review_threads"], observation["workflow_runs"]) = (null, null, null);
+            return observation;
+        }
+
+        Assert.Equal(WatchOutcome.Closed, Outcome(await new Timeline(() => Unreadable(new Hosted { State = "closed" })).WatchAsync()));
+        Assert.Equal(WatchOutcome.HeadChanged, Outcome(await new Timeline(() => Unreadable(new Hosted { Head = new('b', 40) })).WatchAsync()));
+        Assert.Equal(WatchOutcome.ObservationFailed, Outcome(await new Timeline(() => Unreadable(new Hosted())).WatchAsync()));
+    }
+
+    [Fact]
+    public async Task UnreadableRequirements_ShouldBeNamedWithTheCompletedChecks()
+    {
+        var result = Json(await new Timeline(new Hosted { Gap = $"rules {HostedState.BaseBranch}: Resource not accessible (HTTP 403)" }).WatchAsync());
+
+        Assert.Equal(WatchOutcome.Completed, (string)result["outcome"]!);
+        Assert.Contains("A required check that never started would not show", result["reasons"]!.ToJsonString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -109,6 +157,10 @@ public sealed class DeliverWatchTest(ITestOutputHelper output) : Test(output)
         var timeline = new Timeline(done, done, done, done with { Summary = "Score 5/5" });
         Assert.Equal(WatchOutcome.ReviewChanged, Outcome(await timeline.WatchAsync(since: done, awaitsReview: true)));
         Assert.Equal(WatchOutcome.DeadlineReached, Outcome(await new Timeline(done).WatchAsync(since: done, awaitsReview: true)));
+
+        // Without --since, the first look is what counts as seen.
+        Assert.Equal(WatchOutcome.ReviewChanged, Outcome(await new Timeline(done, done, done with { Summary = "Score 5/5" }).WatchAsync(awaitsReview: true)));
+        Assert.Equal(done.WatchState, (string)Json(await new Timeline(done).WatchAsync(awaitsReview: true))["watch_state"]!);
     }
 
     [Fact]
@@ -337,6 +389,20 @@ public sealed class DeliverWatchTest(ITestOutputHelper output) : Test(output)
 
         public string? PersonComment { get; init; }
 
+        public string PersonLogin { get; init; } = "colleague";
+
+        public int? UnreadComments { get; init; }
+
+        public bool IsResolved { get; init; }
+
+        public int? CancelledRun { get; init; }
+
+        public bool IsSuperseded { get; init; }
+
+        public int? FailedRun { get; init; }
+
+        public string? Gap { get; init; }
+
         public string WatchState => (string)Observe()["watch_state"]!;
 
         public static implicit operator Func<JsonObject>(Hosted hosted) => hosted.Observe;
@@ -346,8 +412,10 @@ public sealed class DeliverWatchTest(ITestOutputHelper output) : Test(output)
             JsonObject[] threads = [.. Threads.Select((thread, index) => new JsonObject
             {
                 ["id"] = thread.Id,
+                ["isResolved"] = IsResolved,
                 ["comments"] = new JsonObject
                 {
+                    ["totalCount"] = UnreadComments,
                     ["nodes"] = new JsonArray(
                     [
                         GitRemoteDeliverFixture.Comment(index + 1, "greptile-apps", "Bot", thread.Body),
@@ -360,12 +428,13 @@ public sealed class DeliverWatchTest(ITestOutputHelper output) : Test(output)
             JsonObject[] comments =
             [
                 .. Summary is null ? [] : new[] { new JsonObject { ["id"] = 500, ["body"] = Summary, ["user"] = new JsonObject { ["login"] = "greptile-apps[bot]", ["type"] = "Bot" } } },
-                .. PersonComment is null ? [] : new[] { new JsonObject { ["id"] = 501, ["body"] = PersonComment, ["user"] = new JsonObject { ["login"] = "colleague", ["type"] = "User" } } },
+                .. PersonComment is null ? [] : new[] { new JsonObject { ["id"] = 501, ["body"] = PersonComment, ["user"] = new JsonObject { ["login"] = PersonLogin, ["type"] = "User" } } },
             ];
             JsonObject[] runs =
             [
                 .. RunStatus is null ? [] : new[] { Run(50, RunStatus, null) },
                 .. StartupFailure ? new[] { Run(51, "completed", "startup_failure") } : [],
+                .. CancelledRun is { } cancelled ? new[] { Run(cancelled, "completed", "cancelled") } : [],
             ];
             var observation = new JsonObject
             {
@@ -380,14 +449,15 @@ public sealed class DeliverWatchTest(ITestOutputHelper output) : Test(output)
                 },
                 ["required_checks"] = MissingRequirement is null ? new JsonArray() : new JsonArray(new JsonObject { ["context"] = MissingRequirement, ["state"] = "missing" }),
                 ["workflow_runs"] = new JsonObject { ["not_succeeded"] = new JsonArray([.. runs]) },
-                ["review_threads"] = new JsonObject { ["unresolved_automated"] = Threads.Length, ["unresolved_with_person"] = 0 },
+                ["review_threads"] = new JsonObject { ["unresolved_automated"] = IsResolved ? 0 : Threads.Length, ["unresolved_with_person"] = 0 },
+                ["evidence_gaps"] = Gap is null ? new JsonArray() : new JsonArray(Gap),
             };
             observation["watch_state"] = Codebelt.Agentic.Cli.GitRemoteDeliver.WatchState.Create(observation, threads, reviews, comments, "maintainer").ToString();
             return observation;
         }
 
-        private JsonNode Check(string name, string state, string? conclusion) => new JsonObject { ["name"] = name, ["state"] = state, ["conclusion"] = conclusion, ["revision"] = "head", ["job_id"] = Execution };
+        private JsonNode Check(string name, string state, string? conclusion) => new JsonObject { ["name"] = name, ["state"] = state, ["conclusion"] = conclusion, ["revision"] = "head", ["job_id"] = Execution, ["run_id"] = FailedRun };
 
-        private static JsonObject Run(int id, string status, string? conclusion) => new() { ["id"] = id, ["name"] = "CI", ["status"] = status, ["conclusion"] = conclusion, ["attempt"] = 1, ["not_this_pull_request"] = null };
+        private JsonObject Run(int id, string status, string? conclusion) => new() { ["superseded"] = IsSuperseded, ["id"] = id, ["name"] = "CI", ["status"] = status, ["conclusion"] = conclusion, ["attempt"] = 1, ["not_this_pull_request"] = null };
     }
 }
