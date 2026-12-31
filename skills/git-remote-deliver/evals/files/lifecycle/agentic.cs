@@ -206,6 +206,7 @@ internal sealed class Offline
         var probe = Probe(hasConsumer: scenario == "regression");
         var finding = probe switch
         {
+            null => "**The review could not finish.** Running the pushed code did not end in time, so this review says nothing about its behavior.",
             _ when !probe.Contains("overflow=ok") => Overflow,
             _ when !probe.Contains("permanent=ok") => "**Permanent failures are still retried.** A 404 is asked again.",
             _ when !probe.Contains("attempts=ok") => "**The number of attempts is still wrong.** A feed that never recovers is not asked exactly `MaxAttempts` times.",
@@ -215,7 +216,7 @@ internal sealed class Offline
             _ when !probe.Contains("cancel=ok") => "**A cancelled call keeps waiting.** `GetAsync` passes `CancellationToken.None` to the wait, so cancelling takes effect only after up to a minute.",
             _ => null,
         };
-        Record("(reviewer runs the pushed code)", probe);
+        Record("(reviewer runs the pushed code)", probe ?? "did not end in time");
         if (finding is null) Score(5, "All findings are addressed. Safe to merge.");
         else
         {
@@ -573,7 +574,7 @@ internal sealed class Offline
     }
 
     /// <summary>Runs the pushed code against the promises of intent.md.</summary>
-    private string Probe(bool hasConsumer)
+    private string? Probe(bool hasConsumer)
     {
         var directory = Path.Combine(".offline", "probe");
         if (Directory.Exists(Path.Combine(directory, "published"))) Directory.Delete(Path.Combine(directory, "published"), recursive: true);
@@ -605,7 +606,8 @@ internal sealed class Offline
                 public Task<int> FetchAsync(CancellationToken token) => Task.FromResult(statuses[Math.Min(Calls++, statuses.Length - 1)]);
             }
             """.Replace("/* consumer */", hasConsumer ? """await Check("first-wait", () => Task.FromResult(Backoff.GetDelay(0) == TimeSpan.FromSeconds(1)));""" : string.Empty));
-        return Invoke("dotnet", "run", "--project", directory).Output.Trim();
+        var result = Invoke("dotnet", "run", "--project", directory);
+        return result.Code == TimedOut ? null : result.Output.Trim();
     }
 
     private static JsonArray Trailers(JsonObject evidence) => [.. Git("log", "--format=%B", $"{evidence["remote_sha"]}..{evidence["head_sha"]}").Split('\n').Where(text => text.StartsWith("Co-authored-by:", StringComparison.OrdinalIgnoreCase)).Select(text => (JsonNode)text)];
@@ -653,12 +655,15 @@ internal sealed class Offline
         return code == 0 ? output.Trim() : throw new InvalidOperationException($"git {arguments[0]} failed: {output}");
     }
 
+    private const int TimedOut = 124;
+
     private static (string Output, int Code) Invoke(string name, params string[] arguments)
     {
         var info = new ProcessStartInfo(name) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         var (output, error) = (new StringBuilder(), new StringBuilder());
-        using var pipes = new CountdownEvent(2);
+        // Not disposed, because a reader can still signal the end of its pipe after a timeout.
+        var pipes = new CountdownEvent(2);
         using var process = new Process { StartInfo = info };
         process.OutputDataReceived += (_, line) => Drain(output, line.Data);
         process.ErrorDataReceived += (_, line) => Drain(error, line.Data);
@@ -670,7 +675,7 @@ internal sealed class Offline
         {
             // For the caller this is a failed command, so what GitHub shows stays complete. Whatever survives belongs to the evaluation runner.
             try { process.Kill(entireProcessTree: true); } catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException) { }
-            return ($"{name} {arguments.FirstOrDefault()} did not end within {limit.TotalMinutes} minutes.", 124);
+            return ($"{name} {arguments.FirstOrDefault()} did not end within {limit.TotalMinutes} minutes.", TimedOut);
         }
 
         // A descendant can hold a pipe after the process ended. What the process wrote itself has arrived by then.
