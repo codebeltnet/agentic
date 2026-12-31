@@ -54,6 +54,8 @@ public sealed class GitRemoteDeliverWatchTest(ITestOutputHelper output) : Test(o
         Assert.True(await IsSupersededAsync());
         f.GitHub["runs"]![1]!["workflow_id"] = 2;
         Assert.False(await IsSupersededAsync());
+        (f.GitHub["runs"]![0]!["workflow_id"], f.GitHub["runs"]![1]!["workflow_id"]) = (null, null);
+        Assert.False(await IsSupersededAsync());
         Assert.Equal("check_failed", (string)(await f.RunAsync(["watch", .. Target])).Json["outcome"]!);
     }
 
