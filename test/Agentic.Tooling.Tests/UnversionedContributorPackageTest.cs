@@ -23,7 +23,8 @@ public sealed class UnversionedContributorPackageTest(ITestOutputHelper output) 
     {
         var cancellation = TestContext.Current.CancellationToken;
         using var temp = new TempDirectory();
-        var branch = await CreatePackageFixtureAsync(temp.File("repo"), "hardlink", cancellation);
+        var branch = await CreatePackageFixtureAsync(temp.File("repo"), "main", cancellation);
+        await GitAsync(branch, ["checkout", "--quiet", "-b", "hardlink"], cancellation);
         var worktree = temp.File("worktree");
         await GitAsync(branch, ["worktree", "add", "--quiet", "-b", "other", worktree], cancellation);
         File.AppendAllText(Path.Combine(worktree, "src", "Codebelt.Agentic.Cli", "Program.cs"), "\n// uncommitted change\n");

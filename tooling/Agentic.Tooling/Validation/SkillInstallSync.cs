@@ -116,6 +116,19 @@ internal static partial class SkillInstallSync
                 return 1;
             }
 
+            if (needsPackage)
+            {
+                // A subset is a valid request, but the other skills run the same CLI, so what they are is not left unsaid.
+                var stale = Directory.GetDirectories(skillsRoot).Select(Path.GetFileName).OfType<string>()
+                    .Except(skills, FileNameComparer).Order(StringComparer.Ordinal)
+                    .Where(name => UsesAgenticCli(Path.Combine(skillsRoot, name)) && activeHosts.Any(host => IsOutdated(Path.Combine(skillsRoot, name), Path.Combine(host, "skills", name), cancellationToken)))
+                    .ToArray();
+                if (stale.Length > 0)
+                {
+                    progress.Warning($"Install sync: {stale.Length} other installed skill(s) use this CLI and differ from this checkout: {string.Join(", ", stale)}. Sync them too, or everything without -Skill.");
+                }
+            }
+
             progress.Complete("Install sync: verified, 0 drift.");
             return 0;
         }
@@ -136,6 +149,10 @@ internal static partial class SkillInstallSync
         Directory.Exists(skill) && ReadFiles(skill)
             .Where(relative => AgenticCliVersion.IsSkillDocument("skills/" + relative.Replace('\\', '/')))
             .Any(relative => AgenticCliVersion.UsesAgenticCli(File.ReadAllText(Path.Combine(skill, relative))));
+
+    private static bool IsOutdated(string source, string install, CancellationToken cancellationToken) =>
+        Directory.Exists(install) && VerifyInstall(source, install, ReadFiles(source).ToDictionary(file => file, file => Hash(Path.Combine(source, file)), FileNameComparer),
+            verifyOnly: true, prune: false, cancellationToken).Count > 0;
 
     private static List<string> VerifyInstall(string source, string install, Dictionary<string, string> expected,
         bool verifyOnly, bool prune, CancellationToken cancellationToken)

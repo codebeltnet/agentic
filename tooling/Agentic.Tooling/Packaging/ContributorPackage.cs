@@ -41,20 +41,21 @@ internal sealed record PackageReadiness(bool Ready, string Summary);
 /// Makes the CLI implementation of a checkout runnable through versionless <c>dnx</c> before skills are synchronized, and
 /// retires contributor interim builds that an official package replaces.
 /// <list type="bullet">
-/// <item>Only a contribution that changes CLI build inputs renews the CLI. Otherwise a working interim build that is newer than
-/// the latest official package stays, whichever checkout it was built from, and only the skills are synchronized.</item>
+/// <item>A sync activates the CLI of the checkout it runs from, whatever other worktrees exist and whichever versions their
+/// branches name: the version identifies a release, the fingerprint a build. It says which build it replaced.</item>
+/// <item>A contribution without CLI changes of its own keeps the working build of another checkout, when that build contains the
+/// CLI which the contribution started from. Every interim package records the checkout and commit that built it.</item>
 /// <item>An intended version that is newer than the latest official one is used as it is. Without one, or when it is already
-/// published or outdated, the checkout continues that interim version unless the branch of another worktree names it. It
-/// replaces no package of its intended version either while such a branch names that version too.
-/// Without one it runs the official package if its build inputs equal that release's tag, and is otherwise packed as the
-/// temporary version of <see cref="AgenticCliDevelopmentVersion"/>. An explicit version is never changed.</item>
+/// published or outdated, the checkout continues the interim version. Without one it runs the official package if its build
+/// inputs equal that release's tag, and is otherwise packed as the temporary version of
+/// <see cref="AgenticCliDevelopmentVersion"/>. An explicit version is never changed.</item>
 /// <item>A build from the checkout goes into the contributor feed, stamped with a fingerprint of its
 /// sources (<c>--version</c> reports <c>&lt;version&gt;+local.&lt;fingerprint&gt;</c>), and is acquired into the global packages folder
 /// from that feed alone. It is rebuilt only when the fingerprint that the cached package executes differs.</item>
 /// <item>A published version is first acquired and run from the official source alone, with empty caches. Only then are the
 /// interim package and a cached copy whose content hash differs from the official package removed.</item>
-/// <item>Other interim packages are retired only after the checkout's own implementation runs: one whose version was published,
-/// and one that a newer official package has superseded.</item>
+/// <item>Other interim packages are retired only when the checkout's own implementation runs: one whose version was published,
+/// one that a newer official package has superseded, and a build of this sync that versionless dnx would select instead.</item>
 /// <item>NuGet never refreshes a cached version, so a replacement renames only <c>codebelt.agentic.cli/&lt;version&gt;</c>
 /// away, and restores it with the previous feed package when packing, acquisition or execution fails, or when versionless
 /// dnx would select another version.</item>
@@ -77,18 +78,21 @@ internal static class ContributorPackage
             return new PackageReadiness(false, AgenticCliDevelopmentVersion.FormatUnusableIntent(resolution.Reason));
         }
 
-        Directory.CreateDirectory(options.Feed);
+        if (!verifyOnly)
+        {
+            Directory.CreateDirectory(options.Feed);
+        }
+
         var packages = options.GlobalPackagesFolder ?? await ResolveGlobalPackagesFolderAsync(cancellationToken).ConfigureAwait(false);
         var latest = await FindLatestOfficialAsync(options, cancellationToken).ConfigureAwait(false);
         var interim = resolution.Resolved?.Source == VersionAuthoritySource.Explicit ? null
             : await FindInterimAsync(options, latest, packages, verifyOnly, progress, cancellationToken).ConfigureAwait(false);
         var intended = resolution.Resolved is { } named && IsNewer(named.Version, latest) ? named.Version : null;
         var isOwnBuild = interim?.Fingerprint == Fingerprint(options.RepositoryRoot);
-        var (worktrees, discoveryFailure) = isOwnBuild ? ([], null) : await ListOtherWorktreesAsync(options.RepositoryRoot, cancellationToken).ConfigureAwait(false);
 
         string version;
         PackageReadiness readiness;
-        if (interim is not null && (isOwnBuild || await NeedsNoOtherCliAsync(options.RepositoryRoot, interim, intended, worktrees, discoveryFailure, progress, cancellationToken).ConfigureAwait(false)))
+        if (interim is not null && (isOwnBuild || await NeedsNoOtherCliAsync(options.RepositoryRoot, interim, cancellationToken).ConfigureAwait(false)))
         {
             if (interim.PublicationFailure is not null)
             {
@@ -99,7 +103,7 @@ internal static class ContributorPackage
             readiness = await VerifyVersionlessSelectionAsync(options, version, interim.Reported, packages, latest.Known, cancellationToken).ConfigureAwait(false) ??
                 new PackageReadiness(true, isOwnBuild
                     ? $"{AgenticCliVersion.PackageId} {version} interim package is current ({interim.Reported}); nothing to rebuild."
-                    : $"{AgenticCliVersion.PackageId} {interim.Reported} was kept: this contribution changes no CLI build inputs.");
+                    : $"{AgenticCliVersion.PackageId} {interim.Reported} from {interim.Builder!.Path} was kept: this contribution changes no CLI build inputs.");
             await WarnWhenNotEnrolledAsync(options.Feed, progress, cancellationToken).ConfigureAwait(false);
         }
         else
@@ -115,23 +119,12 @@ internal static class ContributorPackage
             }
 
             version = target.Version;
-            // Only a version that this checkout is known to own, or an explicit one, needs no knowledge of the other worktrees.
-            // A package in the feed occupies an unpublished version, also when it is no usable interim package.
-            var isOccupied = version == intended && resolution.Resolved?.Source != VersionAuthoritySource.Explicit && File.Exists(InterimPath(options, version));
-            if (discoveryFailure is not null && (interim is not null || target.IsTemporary || isOccupied))
-            {
-                return new PackageReadiness(false,
-                    $"{AgenticCliVersion.PackageId} {version} was not built: {discoveryFailure}, so {(interim is null ? "that version" : $"the working {interim.Reported}")} may belong to another worktree. Run 'git worktree list --porcelain' in {options.RepositoryRoot}, correct what it reports and sync again, or take the version over deliberately with --version {version} (-Version in tooling/sync-skill-install.ps1).");
-            }
-
-            // A shared version gives no claim to the package that another worktree may have built and still use, so the last sync does not win here.
-            if ((target.IsTemporary || isOccupied) && worktrees.FirstOrDefault(worktree => worktree.Version == version) is { } owner)
-            {
-                return new PackageReadiness(false,
-                    $"{AgenticCliVersion.PackageId} {version} is the version of '{owner.Branch}' in {owner.Path}, and this checkout needs a build of its own CLI, which would take that version over. Sync that worktree or merge the changes first, or take the version over deliberately with --version {version} (-Version in tooling/sync-skill-install.ps1).");
-            }
-
             readiness = await ActivateAsync(options, target, isUnpublished: target.IsTemporary || (version == interim?.Version && interim.PublicationFailure is null), latest, packages, verifyOnly, progress, cancellationToken).ConfigureAwait(false);
+            if (readiness.Ready && !verifyOnly && interim is not null)
+            {
+                readiness = readiness with { Summary = $"{readiness.Summary} It replaced {interim.Reported}{(interim.Builder is { } builder ? $", built from {builder.Path}" : string.Empty)}." };
+            }
+
             // Without an interim package the official one runs, also when the search does not list it yet or cannot be reached.
             if (readiness.Ready && resolution.Resolved?.Source == VersionAuthoritySource.Explicit && !File.Exists(InterimPath(options, version)) &&
                 !await MatchesReleaseAsync(options.RepositoryRoot, version, cancellationToken).ConfigureAwait(false))
@@ -187,41 +180,53 @@ internal static class ContributorPackage
 
         return official.Published || official.IsUnlisted
             ? null
-            : new InterimBuild(version, reported, reported[(version.Length + LocalMarker.Length)..], official.Known ? null : official.Detail);
+            : new InterimBuild(version, reported, reported[(version.Length + LocalMarker.Length)..], official.Known ? null : official.Detail, ReadBuilder(InterimPath(options, version), reported));
     }
 
     /// <summary>
-    /// Whether the contribution of this checkout can keep <paramref name="interim"/>, a build of other sources. A different
-    /// fingerprint alone says nothing, because another contribution may have made the difference. What counts is whether this
-    /// checkout changed CLI build inputs since it parted from the worktree that has the sources of the build. When the
-    /// worktrees are unknown, only the default branch can show that, and no build counts as this checkout's own.
+    /// Whether this checkout can keep <paramref name="interim"/>, a build of other sources. It must come from another checkout
+    /// that still exists, because an outdated build of this one is replaced. This checkout must have no CLI changes of its own,
+    /// and none that the build lacks: it may have started from a later CLI than the builder.
     /// </summary>
-    private static async Task<bool> NeedsNoOtherCliAsync(string repositoryRoot, InterimBuild interim, string? intended, IReadOnlyList<Worktree> worktrees, string? discoveryFailure, ProgressWriter progress, CancellationToken cancellationToken)
+    private static async Task<bool> NeedsNoOtherCliAsync(string repositoryRoot, InterimBuild interim, CancellationToken cancellationToken)
     {
-        if (worktrees.FirstOrDefault(worktree => HasFingerprint(worktree.Path, interim.Fingerprint)) is { } builder)
-        {
-            progress.Progress($"{AgenticCliVersion.PackageId} {interim.Reported} has the sources of {builder.Path}");
-            return await IsUnchangedSinceSplitAsync(repositoryRoot, builder.Head, cancellationToken).ConfigureAwait(false);
-        }
-
-        // No worktree has these sources any more. The build of a version that only this checkout names is its own, and outdated.
-        var owners = worktrees.Where(worktree => worktree.Version == interim.Version).Select(worktree => worktree.Head).ToArray();
-        if (discoveryFailure is null && owners.Length == 0 && intended == interim.Version)
+        if (interim.Builder is not { } builder || IsSamePath(builder.Path, repositoryRoot) || !Directory.Exists(builder.Path) ||
+            !await IsUnchangedSinceSplitAsync(repositoryRoot, builder.Head, cancellationToken).ConfigureAwait(false))
         {
             return false;
         }
 
-        foreach (var baseline in (string[])[.. owners, .. await ListDefaultBranchAsync(repositoryRoot, cancellationToken).ConfigureAwait(false)])
+        foreach (var baseline in await ListDefaultBranchAsync(repositoryRoot, cancellationToken).ConfigureAwait(false))
         {
             if (await IsUnchangedSinceSplitAsync(repositoryRoot, baseline, cancellationToken).ConfigureAwait(false))
             {
-                var origin = discoveryFailure ?? "it was built from sources that no worktree has now";
-                progress.Warning($"{AgenticCliVersion.PackageId} {interim.Reported} was kept, but {origin}, so it is not proven to contain the CLI that this checkout started from, or may be an earlier state of this checkout. To run this checkout's CLI instead, pass --version {interim.Version} (-Version in tooling/sync-skill-install.ps1).");
                 return true;
             }
         }
 
         return false;
+    }
+
+    private static bool IsSamePath(string first, string second) => string.Equals(
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(first)),
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(second)),
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+    private static string BuilderPath(string interim) => interim + ".builder";
+
+    /// <summary>Who built the interim package, or null when that is not recorded for exactly this build.</summary>
+    private static Builder? ReadBuilder(string interim, string reported) =>
+        File.Exists(BuilderPath(interim)) && File.ReadAllLines(BuilderPath(interim)) is [var build, var path, var head] && build == reported
+            ? new Builder(path, head)
+            : null;
+
+    private static async Task WriteBuilderAsync(string repositoryRoot, string interim, string reported, CancellationToken cancellationToken)
+    {
+        var (exit, lines) = await AgenticCliVersion.RunGitAsync(repositoryRoot, ["rev-parse", "--verify", "HEAD"], cancellationToken).ConfigureAwait(false);
+        if (exit == 0 && lines is [var head, ..])
+        {
+            await File.WriteAllLinesAsync(BuilderPath(interim), [reported, Path.GetFullPath(repositoryRoot), head], cancellationToken).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -234,65 +239,6 @@ internal static class ContributorPackage
         const string local = "refs/heads/main";
         var head = await AgenticCliVersion.RunGitAsync(repositoryRoot, ["symbolic-ref", "--quiet", "HEAD"], cancellationToken).ConfigureAwait(false);
         return head.Lines is [local, ..] ? [remote] : [remote, local];
-    }
-
-    /// <summary>The other checkouts of this repository, as Git knows them, or why they are unknown.</summary>
-    internal static async Task<(IReadOnlyList<Worktree> Others, string? Failure)> ListOtherWorktreesAsync(string repositoryRoot, CancellationToken cancellationToken)
-    {
-        var self = await AgenticCliVersion.RunGitAsync(repositoryRoot, ["rev-parse", "--show-toplevel"], cancellationToken).ConfigureAwait(false);
-        var list = await AgenticCliVersion.RunGitAsync(repositoryRoot, ["worktree", "list", "--porcelain"], cancellationToken).ConfigureAwait(false);
-        return ReadOtherWorktrees(self, list);
-    }
-
-    /// <summary>Reads what Git answered. Without a complete answer from both commands, no worktree is reported and the failure is.</summary>
-    internal static (IReadOnlyList<Worktree> Others, string? Failure) ReadOtherWorktrees((int? ExitCode, string[] Lines) self, (int? ExitCode, string[] Lines) list)
-    {
-        if (self.ExitCode != 0 || self.Lines is not [var root, ..])
-        {
-            return ([], Describe("rev-parse --show-toplevel", self.ExitCode));
-        }
-
-        var worktrees = new List<Worktree>();
-        var (path, head) = (string.Empty, string.Empty);
-        var (entries, described) = (0, 0);
-        foreach (var line in list.Lines)
-        {
-            // Each entry names its path, its commit, and then a branch or that it is detached; a bare one has neither.
-            var separator = line.IndexOf(' ');
-            var value = line[(separator + 1)..];
-            switch (separator < 0 ? line : line[..separator])
-            {
-                case "worktree": path = value; entries++; break;
-                case "HEAD": head = value; break;
-                case "bare": described++; break;
-                case "branch" or "detached":
-                    described++;
-                    if (path != root && Directory.Exists(path))
-                    {
-                        worktrees.Add(new Worktree(path, head, value.Replace("refs/heads/", string.Empty, StringComparison.Ordinal), ReleaseVersionConvention.TryParseBranchVersion(value, out var version, requireVPrefix: true) ? version : null));
-                    }
-
-                    break;
-            }
-        }
-
-        return list.ExitCode == 0 && entries > 0 && entries == described ? (worktrees, null) : ([], Describe("worktree list --porcelain", list.ExitCode));
-
-        static string Describe(string command, int? exitCode) =>
-            $"the other worktrees could not be established ('git {command}' {exitCode switch { null => "timed out", 0 => "gave no complete answer", _ => $"failed with exit code {exitCode}" }})";
-    }
-
-    /// <summary>Another worktree can be edited while it is read; then its sources are not known.</summary>
-    private static bool HasFingerprint(string worktree, string fingerprint)
-    {
-        try
-        {
-            return Fingerprint(worktree) == fingerprint;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
     }
 
     private static async Task<bool> IsUnchangedSinceSplitAsync(string repositoryRoot, string other, CancellationToken cancellationToken)
@@ -395,7 +341,7 @@ internal static class ContributorPackage
                 return published;
             }
 
-            return await VerifyVersionlessSelectionAsync(options, version, version, packages, officialKnown: true, cancellationToken).ConfigureAwait(false) ?? published;
+            return await SelectVersionlessAsync(options, version, version, packages, officialKnown: true, verifyOnly, cancellationToken).ConfigureAwait(false) ?? published;
         }
 
         if (!official.Known)
@@ -409,7 +355,7 @@ internal static class ContributorPackage
                 {
                     if (EnumerateFeedVersions(options.Feed).Count > 0)
                     {
-                        var conflict = await VerifyVersionlessSelectionAsync(options, version, version, packages, officialKnown: false, cancellationToken).ConfigureAwait(false);
+                        var conflict = await SelectVersionlessAsync(options, version, version, packages, officialKnown: false, verifyOnly, cancellationToken).ConfigureAwait(false);
                         if (conflict is not null)
                         {
                             return conflict;
@@ -429,7 +375,7 @@ internal static class ContributorPackage
         var expected = $"{version}{LocalMarker}{fingerprint}";
         if (await IsCurrentAsync(options, version, expected, packages, cancellationToken).ConfigureAwait(false))
         {
-            var conflict = await VerifyVersionlessSelectionAsync(options, version, expected, packages, official.Known, cancellationToken).ConfigureAwait(false);
+            var conflict = await SelectVersionlessAsync(options, version, expected, packages, official.Known, verifyOnly, cancellationToken).ConfigureAwait(false);
             if (conflict is not null)
             {
                 return conflict;
@@ -453,6 +399,69 @@ internal static class ContributorPackage
         return readiness;
     }
 
+    /// <summary>Makes versionless <c>dnx</c> select the working package of <paramref name="version"/>, or says why it does not.</summary>
+    private static async Task<PackageReadiness?> SelectVersionlessAsync(ContributorPackageOptions options, string version, string expected, string packages,
+        bool officialKnown, bool verifyOnly, CancellationToken cancellationToken)
+    {
+        var conflict = await VerifyVersionlessSelectionAsync(options, version, expected, packages, officialKnown, cancellationToken).ConfigureAwait(false);
+        if (conflict is null || verifyOnly)
+        {
+            return conflict;
+        }
+
+        using var replacement = new Replacement();
+        try
+        {
+            if (await SetHigherBuildsAsideAsync(options, version, packages, replacement, cancellationToken).ConfigureAwait(false))
+            {
+                conflict = await VerifyVersionlessSelectionAsync(options, version, expected, packages, officialKnown, cancellationToken).ConfigureAwait(false);
+                if (conflict is null)
+                {
+                    replacement.Commit();
+                }
+            }
+
+            return conflict;
+        }
+        catch (IOException exception)
+        {
+            replacement.Rollback();
+            return conflict! with { Summary = $"{conflict.Summary} The competing build was kept: {InUse(exception)}" };
+        }
+    }
+
+    /// <summary>
+    /// Sets aside the builds of this sync that outrank <paramref name="version"/>, because versionless <c>dnx</c> always selects
+    /// the highest one. Their checkouts can build them again; any other package stays and is reported.
+    /// </summary>
+    private static async Task<bool> SetHigherBuildsAsideAsync(ContributorPackageOptions options, string version, string packages, Replacement replacement, CancellationToken cancellationToken)
+    {
+        var any = false;
+        foreach (var higher in EnumerateFeedVersions(options.Feed).Where(candidate => !candidate.Contains('-', StringComparison.Ordinal) && NuGetVersion.Compare(candidate, version) > 0))
+        {
+            var (_, output, _) = await RunCleanAsync(options.Feed, higher, cancellationToken).ConfigureAwait(false);
+            if (FirstLine(output)?.StartsWith(higher + LocalMarker, StringComparison.Ordinal) == true)
+            {
+                RemoveInterim(replacement, InterimPath(options, higher), CachedPath(packages, higher));
+                any = true;
+            }
+        }
+
+        return any;
+    }
+
+    /// <summary>Removes an interim package with what belongs to it: its builder record and the cached copy of exactly that package.</summary>
+    private static void RemoveInterim(Replacement replacement, string interim, string cached)
+    {
+        var isCachedCopy = ContentHash(cached) == Sha512(interim);
+        replacement.Remove(interim);
+        replacement.Remove(BuilderPath(interim));
+        if (isCachedCopy)
+        {
+            replacement.Remove(cached);
+        }
+    }
+
     private static async Task<PackageReadiness?> VerifyVersionlessSelectionAsync(
         ContributorPackageOptions options,
         string version,
@@ -461,7 +470,8 @@ internal static class ContributorPackage
         bool officialKnown,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<string> sources = officialKnown ? [options.OfficialSource, options.Feed] : [options.Feed];
+        string[] feed = Directory.Exists(options.Feed) ? [options.Feed] : [];
+        IReadOnlyList<string> sources = officialKnown ? [options.OfficialSource, .. feed] : feed;
         var actual = await RunAsync(sources, packages, version: null, cancellationToken).ConfigureAwait(false);
         if (actual == expected)
         {
@@ -490,7 +500,7 @@ internal static class ContributorPackage
 
         if (details.Count > 0)
         {
-            details.Add("Remove the competing package(s) from the local feed and global packages cache, or switch back to that version's branch.");
+            details.Add("This sync replaces only its own builds. Remove the competing package(s) from the local feed and the global packages folder.");
         }
 
         var suffix = details.Count > 0 ? " " + string.Join(' ', details) : string.Empty;
@@ -547,13 +557,7 @@ internal static class ContributorPackage
         using var replacement = new Replacement();
         try
         {
-            var isCachedCopy = ContentHash(cached) == Sha512(interim);
-            replacement.Remove(interim);
-            if (isCachedCopy)
-            {
-                replacement.Remove(cached);
-            }
-
+            RemoveInterim(replacement, interim, cached);
             replacement.Commit();
             return new PackageReadiness(true, $"{id} is superseded by the official {latest}; the interim package was retired.");
         }
@@ -569,6 +573,11 @@ internal static class ContributorPackage
         var prefix = AgenticCliVersion.PackageId + ".";
         const string suffix = ".nupkg";
         var versions = new List<string>();
+        if (!Directory.Exists(feed))
+        {
+            return versions;
+        }
+
         foreach (var file in Directory.EnumerateFiles(feed, $"{prefix}*{suffix}", SearchOption.TopDirectoryOnly))
         {
             var name = Path.GetFileName(file);
@@ -667,6 +676,7 @@ internal static class ContributorPackage
         try
         {
             replacement.Remove(interim);
+            replacement.Remove(BuilderPath(interim));
             if (ContentHash(cached) != officialHash)
             {
                 replacement.Remove(cached);
@@ -706,13 +716,20 @@ internal static class ContributorPackage
                 return new PackageReadiness(false, $"{id}: packing failed; the installed package was kept.{Environment.NewLine}{Tail(log)}");
             }
 
+            if (Fingerprint(options.RepositoryRoot) != fingerprint)
+            {
+                return new PackageReadiness(false, $"{id}: the sources changed while they were packed, so the package has no certain fingerprint; the installed package was kept. Sync again.");
+            }
+
             using var replacement = new Replacement();
             try
             {
                 replacement.Remove(interim);
+                replacement.Remove(BuilderPath(interim));
                 replacement.Remove(cached);
                 File.Copy(packed, interim + ".tmp", overwrite: true);
                 File.Move(interim + ".tmp", interim, overwrite: true);
+                await WriteBuilderAsync(options.RepositoryRoot, interim, expected, cancellationToken).ConfigureAwait(false);
                 progress.Progress($"{id}: acquiring {expected} into {packages} from the local feed");
                 var output = await RunAsync([options.Feed], packages, version, cancellationToken).ConfigureAwait(false);
                 if (output != expected || ContentHash(cached) != Sha512(interim))
@@ -722,6 +739,7 @@ internal static class ContributorPackage
                 }
 
                 // Only a package that versionless dnx selects may replace the working one; skills run what it selects.
+                await SetHigherBuildsAsideAsync(options, version, packages, replacement, cancellationToken).ConfigureAwait(false);
                 var conflict = await VerifyVersionlessSelectionAsync(options, version, expected, packages, officialKnown, cancellationToken).ConfigureAwait(false);
                 if (conflict is not null)
                 {
@@ -745,9 +763,12 @@ internal static class ContributorPackage
     }
 
     /// <param name="PublicationFailure">Why it is unknown whether the version was published, or <see langword="null"/> when it was not.</param>
-    private sealed record InterimBuild(string Version, string Reported, string Fingerprint, string? PublicationFailure);
+    /// <param name="Builder">The checkout that built it, or <see langword="null"/> when that is not recorded.</param>
+    private sealed record InterimBuild(string Version, string Reported, string Fingerprint, string? PublicationFailure, Builder? Builder);
 
-    internal sealed record Worktree(string Path, string Head, string Branch, string? Version);
+    /// <param name="Path">The root of the checkout.</param>
+    /// <param name="Head">Its commit when it was built, which its working tree may have extended.</param>
+    private sealed record Builder(string Path, string Head);
 
     private sealed record OfficialProbe(bool Known, bool Published, string? ContentHash, string Detail, bool IsUnlisted = false);
 

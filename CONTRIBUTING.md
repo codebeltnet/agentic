@@ -35,7 +35,7 @@ Executable tools that skills share are capabilities of one .NET tool, `Codebelt.
   pwsh -NoProfile -File ./tooling/sync-skill-install.ps1 -Prune
   ```
 
-  On Windows use `%USERPROFILE%\.nuget\agentic-local-feed`. The sync packs your checkout into that feed when its sources changed, makes `dnx` run exactly that build (`--version` prints `<version>+local.<fingerprint>`), and only then installs the skills. A contribution that changes only skills keeps the interim CLI that is already installed, including one from another worktree. Once a release replaces your build, the next sync removes the interim package, and a checkout whose CLI equals that release runs the NuGet.org package. No cache cleanup, version bump or tool install is needed.
+  On Windows use `%USERPROFILE%\.nuget\agentic-local-feed`. The sync packs your checkout into that feed when its sources changed, makes `dnx` run exactly that build (`--version` prints `<version>+local.<fingerprint>`), and only then installs the skills. The checkout you sync from wins, also when another worktree works on the same version, and the sync says which build it replaced. A contribution that changes only skills keeps the CLI that another worktree installed, as long as that build contains the CLI you started from. Once a release replaces your build, the next sync removes the interim package, and a checkout whose CLI equals that release runs the NuGet.org package. No cache cleanup, version bump or tool install is needed.
 
 ### Releasing the tool
 
