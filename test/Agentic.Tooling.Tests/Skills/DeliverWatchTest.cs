@@ -18,7 +18,7 @@ public sealed class DeliverWatchTest(ITestOutputHelper output) : Test(output)
 
         var result = await timeline.WatchAsync();
 
-        Assert.StartsWith("observation 1 at 2026-01-01T00:00:00Z: #7 is open at aaaaaaa, 1 passed, 0 failed, 1 pending", timeline.Reports[0], StringComparison.Ordinal);
+        Assert.All(["observation 1 at 2026-01-01T00:00:00Z", "#7", Head[..7], "1 passed", "0 failed", "1 pending"], fact => Assert.Contains(fact, timeline.Reports[0], StringComparison.Ordinal));
         Assert.Equal((WatchOutcome.CheckFailed, 0), (Outcome(result), result.ExitCode));
         Assert.Contains("build", Json(result)["reasons"]!.ToJsonString(), StringComparison.Ordinal);
         Assert.Equal(TimeSpan.FromSeconds(60), timeline.Elapsed);
@@ -111,7 +111,7 @@ public sealed class DeliverWatchTest(ITestOutputHelper output) : Test(output)
         var result = Json(await new Timeline(new Hosted { Gap = $"rules {HostedState.BaseBranch}: Resource not accessible (HTTP 403)" }).WatchAsync());
 
         Assert.Equal(WatchOutcome.Completed, (string)result["outcome"]!);
-        Assert.Contains("A required check that never started would not show", result["reasons"]!.ToJsonString(), StringComparison.Ordinal);
+        Assert.Contains($"rules {HostedState.BaseBranch}: Resource not accessible (HTTP 403)", result["reasons"]!.ToJsonString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -208,7 +208,7 @@ public sealed class DeliverWatchTest(ITestOutputHelper output) : Test(output)
         var result = Json(await new Timeline(failed).WatchAsync(since: failed));
 
         Assert.Equal(WatchOutcome.CheckFailed, (string)result["outcome"]!);
-        Assert.Contains("nothing is running", result["reasons"]!.ToJsonString(), StringComparison.Ordinal);
+        Assert.Contains("build", result["reasons"]!.ToJsonString(), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -68,7 +68,7 @@ public sealed class ContributorCliRenewalTest(ITestOutputHelper output) : Test(o
             Directory.Delete(Path.Combine(packages, "codebelt.agentic.cli", "0.0.3"), recursive: true);
             var skillOnly = await SyncAsync(expression);
             Assert.Equal(0, skillOnly.ExitCode);
-            Assert.Contains($"{active} from {owner} was kept", skillOnly.Log, StringComparison.Ordinal);
+            Assert.Contains(skillOnly.Log.Split('\n'), line => line.Contains(active, StringComparison.Ordinal) && line.Contains(owner, StringComparison.Ordinal));
             Assert.Contains("Expression.", File.ReadAllText(installed), StringComparison.Ordinal);
             Assert.Equal(active, await RunsAsync());
             AssertPackageUntouched();

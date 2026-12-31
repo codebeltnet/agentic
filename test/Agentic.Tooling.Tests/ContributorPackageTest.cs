@@ -201,8 +201,9 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
         }
         finally
         {
-            foreach (var file in Directory.EnumerateFiles(options.Feed)) File.SetAttributes(file, FileAttributes.Normal);
             TestOutput.WriteLine(log.ToString());
+            // An early failure leaves no feed, and must not be hidden by this cleanup.
+            if (Directory.Exists(options.Feed)) foreach (var file in Directory.EnumerateFiles(options.Feed)) File.SetAttributes(file, FileAttributes.Normal);
         }
     }
 

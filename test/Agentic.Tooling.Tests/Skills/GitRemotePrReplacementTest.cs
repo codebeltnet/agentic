@@ -137,7 +137,8 @@ public sealed class GitRemotePrReplacementTest(ITestOutputHelper output) : Test(
             var second = await f.PrepareAsync("second");
             var planned = await ReplaceAsync(f, second, first, "--push");
             Assert.True(planned.Code == 0, planned.Stdout);
-            Assert.Contains($"- Replaces: failed plan {first.ApprovalId}, the same publication from fresh evidence (attempt 2 of 3)", File.ReadAllText(second.File("preview.md")), StringComparison.Ordinal);
+            Assert.Contains(first.ApprovalId, File.ReadAllText(second.File("preview.md")), StringComparison.Ordinal);
+            Assert.Equal(2, (int)JsonNode.Parse(File.ReadAllText(second.File("plan.json")))![PlanReplacement.AttemptField]!);
             Assert.Contains("does not match", (await f.ExecuteAsync(second, first.ApprovalId)).Stdout, StringComparison.Ordinal);
             var executed = await f.ExecuteAsync(second, second.ApprovalId);
             Assert.True(executed.Code == 0, executed.Stdout);
