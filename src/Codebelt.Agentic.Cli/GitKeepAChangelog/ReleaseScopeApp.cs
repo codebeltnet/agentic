@@ -15,6 +15,7 @@ namespace Codebelt.Agentic.Cli.GitKeepAChangelog;
 
 internal static class ReleaseScopeApp
 {
+    private const string TagRefs = "refs/tags";
     private const string SemanticVersionPattern = ReleaseVersionConvention.SemanticVersionPattern;
     private static readonly Regex ReleaseVersionRegex = new($@"^v?({SemanticVersionPattern})(?:\+[0-9A-Za-z.-]+)?$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
     private static readonly Regex ChangelogHeadingRegex = new($@"^##\s+\[?v?({SemanticVersionPattern})(?:\+[0-9A-Za-z.-]+)?(?=\]|\s|$)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
@@ -523,7 +524,7 @@ internal static class ReleaseScopeApp
         /// <summary>The newest stable tag that may be a release, and the newer ones that are known to be unpublished.</summary>
         private async Task<(ReleaseTag? Newest, ReleaseTag[] Unpublished)> GetNewestStableTagAsync()
         {
-            var tags = (await GetReleaseTagsAsync([$"--merged={headCommit}", "refs/tags"]))
+            var tags = (await GetReleaseTagsAsync([$"--merged={headCommit}", TagRefs]))
                 .Where(tag => tag.Version.PreRelease is null)
                 .OrderByDescending(tag => tag.Version)
                 .ToArray();
@@ -547,7 +548,7 @@ internal static class ReleaseScopeApp
 
         /// <summary>The stable release tags that an explicit base leaves inside its range.</summary>
         private async Task<SemVer[]> GetTagVersionsAfterBaseAsync() =>
-            [.. (await GetReleaseTagsAsync([$"--merged={headCommit}", $"--no-merged={baseCommit}", "refs/tags"])).Select(tag => tag.Version).Where(version => version.PreRelease is null)];
+            [.. (await GetReleaseTagsAsync([$"--merged={headCommit}", $"--no-merged={baseCommit}", TagRefs])).Select(tag => tag.Version).Where(version => version.PreRelease is null)];
 
         /// <summary>Counts what an ordinary scope leaves on the comparison branch, so that an empty scope is not read as "nothing is unreleased".</summary>
         private async Task<int> CountUnversionedSharedCommitsAsync()
@@ -684,7 +685,7 @@ internal static class ReleaseScopeApp
             }
 
             var targetCore = new ReleaseCore(target.Major, target.Minor, target.Patch);
-            var stableTags = (await GetReleaseTagsAsync([$"--merged={headCommit}", "refs/tags"]))
+            var stableTags = (await GetReleaseTagsAsync([$"--merged={headCommit}", TagRefs]))
                 .Where(tag => tag.Version.PreRelease is null)
                 .Select(tag => new ReleaseCore(tag.Version.Major, tag.Version.Minor, tag.Version.Patch))
                 .ToArray();
@@ -1022,7 +1023,7 @@ internal static class ReleaseScopeApp
                 insideFilter.Add($"--no-merged={boundaryCommit}");
             }
 
-            insideFilter.Add("refs/tags");
+            insideFilter.Add(TagRefs);
             var insideTags = await GetReleaseTagsAsync([.. insideFilter]);
             var insideNames = insideTags.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
             var outsideTarget = targetTags.Where(t => !insideNames.Contains(t.Name)).ToArray();
@@ -1059,7 +1060,7 @@ internal static class ReleaseScopeApp
             if (options.CheckPublication)
             {
                 gitHubListing ??= await GetGitHubReleaseListingAsync();
-                var localVersions = (await GetReleaseTagsAsync(["refs/tags"])).Select(t => t.Version).ToHashSet();
+                var localVersions = (await GetReleaseTagsAsync([TagRefs])).Select(t => t.Version).ToHashSet();
                 var untagged = gitHubListing.Releases
                     .Where(r => !r.Draft && r.Version.CompareTo(target!) < 0
                         && (boundaryVersion is null || r.Version.CompareTo(boundaryVersion) > 0)
@@ -1090,7 +1091,7 @@ internal static class ReleaseScopeApp
                 Problem: "the clone is shallow, so the complete release history is not available",
                 RequiredInput: "Provide a complete clone.",
                 Fatal: true);
-            var mergedTags = await GetReleaseTagsAsync([$"--merged={headCommit}", "refs/tags"]);
+            var mergedTags = await GetReleaseTagsAsync([$"--merged={headCommit}", TagRefs]);
             if (!await IsHistoryCompleteAsync(mergedTags.Where(t => t.Version.CompareTo(target!) < 0).MaxBy(t => t.Version)?.Commit))
             {
                 return shallow;
@@ -1200,7 +1201,7 @@ internal static class ReleaseScopeApp
                 return "the clone is shallow, so the complete release history is not available";
             }
 
-            var baseTags = (await GetReleaseTagsAsync([$"--merged={baseCommit}", "refs/tags"]))
+            var baseTags = (await GetReleaseTagsAsync([$"--merged={baseCommit}", TagRefs]))
                 .Where(t => t.Version.CompareTo(target!) < 0)
                 .OrderByDescending(t => t.Version)
                 .ToArray();
