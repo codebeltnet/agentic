@@ -44,6 +44,21 @@ public sealed class GitRemotePrReplacementTest(ITestOutputHelper output) : Test(
         Assert.Null(plan["replaces"]);
     }
 
+    [Theory]
+    [InlineData("title", "Edited by a person", false)]
+    [InlineData("title", "Title", true)] // the failed plan wrote it
+    [InlineData("body", "Edited by a person", false)]
+    public void Apply_ShouldNotOverwriteWhatSomebodyElseEdited(string field, string value, bool isAccepted)
+    {
+        var (failed, failedEvidence, plan, evidence) = CreatePair("title", "full-description");
+        evidence["existing_pr"]![field] = value;
+
+        void Apply() => PlanReplacement.Apply(plan, evidence, failed, failedEvidence, hasFailed: true, changesBody: field == "body");
+
+        if (isAccepted) Apply();
+        else Assert.Contains($"- existing_pr.{field}:", Assert.Throws<InvalidOperationException>(Apply).Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Apply_ShouldAcceptAPushThatHasArrived()
     {
@@ -86,15 +101,15 @@ public sealed class GitRemotePrReplacementTest(ITestOutputHelper output) : Test(
         Assert.Contains("was changed", Assert.Throws<InvalidOperationException>(() => PlanReplacement.Apply(plan, evidence, failed, failedEvidence, hasFailed: true)).Message, StringComparison.Ordinal);
     }
 
-    private static (JsonObject Failed, JsonObject FailedEvidence, JsonObject Plan, JsonObject Evidence) CreatePair()
+    private static (JsonObject Failed, JsonObject FailedEvidence, JsonObject Plan, JsonObject Evidence) CreatePair(params string[] edits)
     {
         var failed = new JsonObject
         {
-            ["repository"] = "acme/widget", ["base"] = "main", ["head_repository"] = "acme/widget", ["head"] = "feature", ["edit"] = new JsonArray(), ["template"] = null, ["title"] = "Title",
+            ["repository"] = "acme/widget", ["base"] = "main", ["head_repository"] = "acme/widget", ["head"] = "feature", ["edit"] = new JsonArray([.. edits.Select(field => (JsonNode)field)]), ["template"] = null, ["title"] = "Title",
             ["draft"] = false, ["assignee"] = "maintainer", ["existing_pr_number"] = 7, ["body_hash"] = null, ["push_required"] = true, ["commit_count"] = 5,
         };
         failed["approval_id"] = PullRequestRules.GetApprovalId(failed);
-        var evidence = new JsonObject { ["head_sha"] = "own-commit", ["remote_sha"] = "published", ["base_sha"] = "base", ["merge_base"] = "base" };
+        var evidence = new JsonObject { ["head_sha"] = "own-commit", ["remote_sha"] = "published", ["base_sha"] = "base", ["merge_base"] = "base", ["existing_pr"] = new JsonObject { ["title"] = "Before", ["body"] = "Before" } };
         var plan = failed.DeepClone().AsObject();
         plan.Remove("approval_id");
         return (failed, evidence, plan, evidence.DeepClone().AsObject());
@@ -143,7 +158,14 @@ public sealed class GitRemotePrReplacementTest(ITestOutputHelper output) : Test(
             Assert.True(stale.Code != 0 && stale.Stdout.Contains("No remote writes were performed."), stale.Stdout);
             Assert.Equal(("drift", "none"), Marker(first));
 
+            // A replacement that failed as well is the one to replace, so that the attempts add up.
             var second = await f.PrepareAsync("second");
+            Assert.Equal(0, (await ReplaceAsync(f, second, first, "--push")).Code);
+            File.WriteAllText(second.File("approval-invalidated.json"), "{}");
+            var third = await f.PrepareAsync("third");
+            var repeated = await ReplaceAsync(f, third, first, "--push");
+            Assert.True(repeated.Code != 0 && repeated.Stdout.Contains("already replaced"), repeated.Stdout);
+            File.Delete(second.File("approval-invalidated.json"));
             Assert.Equal(0, (await ReplaceAsync(f, second, first, "--push")).Code);
             var executed = await f.ExecuteAsync(second, second.ApprovalId);
             Assert.True(executed.Code == 0, executed.Stdout);

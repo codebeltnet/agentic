@@ -25,7 +25,8 @@ internal static class PlanReplacement
     /// <summary>Adds the replaced plan to <paramref name="plan"/>, or refuses when the two are not the same publication.</summary>
     /// <param name="failed">The plan whose execution failed, with the evidence it was made from.</param>
     /// <param name="hasFailed">Whether that execution left its invalidation marker.</param>
-    public static void Apply(JsonObject plan, JsonObject evidence, JsonObject failed, JsonObject failedEvidence, bool hasFailed)
+    /// <param name="changesBody">Whether <paramref name="plan"/> writes another description than the pull request has.</param>
+    public static void Apply(JsonObject plan, JsonObject evidence, JsonObject failed, JsonObject failedEvidence, bool hasFailed, bool changesBody = false)
     {
         var id = Text(failed["approval_id"]);
         if (GetApprovalId(failed) != id) throw new InvalidOperationException("The plan to replace was changed after its preview. Nothing was planned.");
@@ -37,6 +38,9 @@ internal static class PlanReplacement
         // Another title is a difference only where this publication writes it.
         var writesTitle = plan["existing_pr_number"] is null || Names(plan[PullRequestFields.Edit]).Contains(EditTitle);
         if (writesTitle && !SameJson(failed[PullRequestFields.Title], plan[PullRequestFields.Title])) changes.Add($"- {PullRequestFields.Title}: {Canonical(failed[PullRequestFields.Title])} -> {Canonical(plan[PullRequestFields.Title])}");
+        // The failed plan may have written the field already. Any other new value is an edit that this publication would overwrite.
+        AddOverwrite(PullRequestFields.Title, writesTitle && Text(evidence[PullRequestFields.ExistingPr]?[PullRequestFields.Title]) != Text(plan[PullRequestFields.Title]));
+        AddOverwrite(PullRequestFields.Body, changesBody);
         var head = Text(evidence[PullRequestFields.HeadSha]);
         if (Text(failedEvidence[PullRequestFields.HeadSha]) != head) changes.Add($"- {PullRequestFields.HeadSha}: {Text(failedEvidence[PullRequestFields.HeadSha])} -> {head}");
         // The push of the failed plan may have arrived. Any other movement of the branch is somebody else's work.
@@ -52,5 +56,11 @@ internal static class PlanReplacement
 
         plan[ReplacesField] = id;
         plan[AttemptField] = attempt;
+
+        void AddOverwrite(string field, bool writes)
+        {
+            var (before, now) = (failedEvidence[PullRequestFields.ExistingPr]?[field], evidence[PullRequestFields.ExistingPr]?[field]);
+            if (writes && failedEvidence[PullRequestFields.ExistingPr] is not null && !SameJson(before, now)) changes.Add($"- existing_pr.{field}: {Canonical(before)} -> {Canonical(now)}");
+        }
     }
 }

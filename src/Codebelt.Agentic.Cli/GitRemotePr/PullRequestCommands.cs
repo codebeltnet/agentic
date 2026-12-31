@@ -291,7 +291,7 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         PullRequestRules.AssertAccess(evidence, push: existing is null || pushes, assignmentWrite);
 
         var plan = BuildPlan(evidence, existing, edits, evidencePath, resolvedBodyPath, previewPath, templatePath, title, assignee, request.Draft, pushes, titleChange, bodyChange, assignmentWrite);
-        if (request.Replaces is { Length: > 0 }) await ReplaceAsync(plan, evidence, request.Replaces, planPath, root);
+        if (request.Replaces is { Length: > 0 }) await ReplaceAsync(plan, evidence, request.Replaces, planPath, root, existing is not null && bodyChange);
         plan[PullRequestFields.CoAuthorTrailers] = await ReadPublishedTrailersAsync(evidence, pushes);
         var preview = Render(evidence, plan, title, body, titleChange, bodyChange, replacesBody);
         plan["review_hash"] = PullRequestRules.Hash(PullRequestRules.Utf8.GetBytes(preview));
@@ -304,7 +304,7 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         return text;
     }
 
-    private async Task ReplaceAsync(JsonObject plan, JsonObject evidence, string replaces, string planPath, string root)
+    private async Task ReplaceAsync(JsonObject plan, JsonObject evidence, string replaces, string planPath, string root, bool changesBody)
     {
         var failedPath = await tools.GetScratchPathAsync(replaces, root);
         if (!File.Exists(failedPath)) throw new InvalidOperationException("The plan to replace is missing.");
@@ -312,7 +312,15 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         var failed = ReadObject(failedPath);
         var failedEvidence = Text(failed["evidence_file"]);
         if (failedEvidence is null || !File.Exists(failedEvidence) || PullRequestRules.HashFile(failedEvidence) != Text(failed["evidence_hash"])) throw new InvalidOperationException("The evidence of the plan to replace is missing or was changed.");
-        PlanReplacement.Apply(plan, evidence, failed, ReadObject(failedEvidence), File.Exists(InvalidationPath(failedPath)));
+        // The attempts are counted along the chain, so a plan is not replaced again after its replacement failed too.
+        var successorPath = Path.Combine(Path.GetDirectoryName(failedPath)!, "replacement.json");
+        if (File.Exists(successorPath) && Text(ReadObject(successorPath)["plan_file"]) is { } successor && successor != planPath && File.Exists(InvalidationPath(successor)))
+        {
+            throw new InvalidOperationException($"Plan {Text(failed["approval_id"])} was already replaced, and that replacement failed as well. Nothing was planned. Pass the latest failed plan to --replaces: {successor}");
+        }
+
+        PlanReplacement.Apply(plan, evidence, failed, ReadObject(failedEvidence), File.Exists(InvalidationPath(failedPath)), changesBody);
+        await File.WriteAllTextAsync(successorPath, new JsonObject { ["plan_file"] = planPath }.ToJsonString(PullRequestRules.Indented), PullRequestRules.Utf8);
     }
 
     /// <summary>
