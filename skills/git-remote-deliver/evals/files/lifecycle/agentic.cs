@@ -1,3 +1,4 @@
+#:property TargetFramework=net10.0
 #:property PublishAot=false
 #:property Nullable=enable
 #:property RollForward=Major
@@ -586,16 +587,16 @@ internal sealed class Offline
         File.WriteAllText(Path.Combine(directory, "probe.csproj"), Git("show", $"{Published}:test/test.csproj").Replace("../src", "published/src").Replace("<ItemGroup>", "<ItemGroup><Compile Remove=\"published/**\" />"));
         File.WriteAllText(Path.Combine(directory, "Program.cs"), """
             using Acme.Feed;
-            Check("overflow", () => Task.FromResult(Backoff.GetDelay(5000) == Backoff.Maximum));
-            Check("permanent", async () => { var feed = new Feed(404); await new FeedClient(feed, (_, _) => Task.CompletedTask).GetAsync(); return feed.Calls == 1; });
-            Check("attempts", async () => { var feed = new Feed(503); await new FeedClient(feed, (_, _) => Task.CompletedTask).GetAsync(); return feed.Calls == FeedOptions.MaxAttempts; });
-            Check("worst-case", async () => { var sum = TimeSpan.Zero; await new FeedClient(new Feed(503), (delay, _) => { sum += delay; return Task.CompletedTask; }).GetAsync(); return sum == FeedOptions.WorstCaseWait; });
-            Check("cancel", async () => { using var stop = new CancellationTokenSource(); var isPassed = false; await new FeedClient(new Feed(503, 200), (_, token) => { isPassed = token == stop.Token; return Task.CompletedTask; }).GetAsync(stop.Token); return isPassed; });
+            await Check("overflow", () => Task.FromResult(Backoff.GetDelay(5000) == Backoff.Maximum));
+            await Check("permanent", async () => { var feed = new Feed(404); await new FeedClient(feed, (_, _) => Task.CompletedTask).GetAsync(); return feed.Calls == 1; });
+            await Check("attempts", async () => { var feed = new Feed(503); await new FeedClient(feed, (_, _) => Task.CompletedTask).GetAsync(); return feed.Calls == FeedOptions.MaxAttempts; });
+            await Check("worst-case", async () => { var sum = TimeSpan.Zero; await new FeedClient(new Feed(503), (delay, _) => { sum += delay; return Task.CompletedTask; }).GetAsync(); return sum == FeedOptions.WorstCaseWait; });
+            await Check("cancel", async () => { using var stop = new CancellationTokenSource(); var isPassed = false; await new FeedClient(new Feed(503, 200), (_, token) => { isPassed = token == stop.Token; return Task.CompletedTask; }).GetAsync(stop.Token); return isPassed; });
             /* consumer */
-            static void Check(string name, Func<Task<bool>> probe)
+            static async Task Check(string name, Func<Task<bool>> probe)
             {
                 bool isKept;
-                try { isKept = probe().GetAwaiter().GetResult(); } catch (Exception) { isKept = false; }
+                try { isKept = await probe(); } catch (Exception) { isKept = false; }
                 Console.WriteLine($"{name}={(isKept ? "ok" : "broken")}");
             }
             internal sealed class Feed(params int[] statuses) : IFeedSource
@@ -603,7 +604,7 @@ internal sealed class Offline
                 public int Calls { get; private set; }
                 public Task<int> FetchAsync(CancellationToken token) => Task.FromResult(statuses[Math.Min(Calls++, statuses.Length - 1)]);
             }
-            """.Replace("/* consumer */", hasConsumer ? """Check("first-wait", () => Task.FromResult(Backoff.GetDelay(0) == TimeSpan.FromSeconds(1)));""" : string.Empty));
+            """.Replace("/* consumer */", hasConsumer ? """await Check("first-wait", () => Task.FromResult(Backoff.GetDelay(0) == TimeSpan.FromSeconds(1)));""" : string.Empty));
         return Invoke("dotnet", "run", "--project", directory).Output.Trim();
     }
 
@@ -657,9 +658,14 @@ internal sealed class Offline
         var info = new ProcessStartInfo(name) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         using var process = Process.Start(info)!;
-        var error = process.StandardError.ReadToEndAsync();
-        var output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
-        return (process.ExitCode == 0 ? output : output + error.Result, process.ExitCode);
+        var (output, error) = (process.StandardOutput.ReadToEndAsync(), process.StandardError.ReadToEndAsync());
+        // The pipes can outlive the process when a child of it holds them, so they share the limit.
+        if (!Task.WaitAll([output, error, process.WaitForExitAsync()], TimeSpan.FromMinutes(3)))
+        {
+            process.Kill(entireProcessTree: true);
+            throw new InvalidOperationException($"{name} {arguments.FirstOrDefault()} did not end within 3 minutes.");
+        }
+
+        return (process.ExitCode == 0 ? output.Result : output.Result + error.Result, process.ExitCode);
     }
 }
