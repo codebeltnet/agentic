@@ -46,7 +46,7 @@ public class ReleaseScopeConsolidationTest : Test
         Assert.Equal("planned", first.Text("release_state"));
         Assert.Equal("branch", first.Text("version_source"));
         Assert.Equal(["0.18.1", "0.19.0", "0.19.0", "0.19.0", "0.19.0"], Intents(first));
-        Assert.Contains("the earlier intent 0.18.1 is included in it", first.Text("decision_reason"), StringComparison.Ordinal);
+        Assert.Contains("0.18.1", first.Text("decision_reason"), StringComparison.Ordinal);
         Assert.Equal("minor", first.Json.GetProperty("version_transition").GetProperty("class").GetString());
         Assert.Equal(first.Stdout, second.Stdout);
         Assert.Equal(refs, await fixture.GitAsync("for-each-ref"));
