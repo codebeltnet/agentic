@@ -7,7 +7,7 @@ Availability: .NET 10
 # New Features
 - ADDED git-remote-deliver inspect, which reads the checks, workflow runs, merge state and, with --reviews, the review threads of a pull request without changing anything, and lists in evidence_gaps what could not be read
 - ADDED git-remote-deliver watch, which observes a pull request until a check fails, a review changes, a conflict or another push appears or every check ended, prints the outcome as JSON, retries failed observations and exits with 2 when its deadline passes with nothing new
-- ADDED --replaces to git-remote-pr plan, which replaces a plan whose execution failed with one for the same commits, branch, target and content, and refuses anything else and a third replacement
+- ADDED --replaces to git-remote-pr plan, which replaces a plan whose execution failed with one for the same commits, branch, target and content, and refuses anything else, a third replacement and one that would overwrite a title or description edited in the meantime
 - ADDED cause and writes to approval-invalidated.json of git-remote-pr execute, which tell why an execution failed and what GitHub may already have
 - ADDED git-remote-deliver retry, which reruns one failed GitHub Actions job with its dependents, or with --run every failed job of a run, and refuses runs of other pull requests and a job that already failed more than twice for the commit unless --max-retries allows more
 - ADDED git-remote-deliver reply and resolve, which act only on automated review threads that are unchanged since they were assessed and refuse threads in which a person took part; like retry they stop when the pull request has a newer head commit than --expected-head
@@ -16,7 +16,7 @@ Availability: .NET 10
 
 # Improvements
 - CHANGED resolve-release-scope to raise a target version from a lower branch name to the highest version that merged work was intended for, to report an explicit --target-version below that version as a conflict, and to block when the publication of the preceding release is unclear
-- CHANGED resolve-release-scope to apply supplied publication evidence also to an explicit --base-ref, and to look behind a release tag that this evidence shows to be unpublished
+- CHANGED resolve-release-scope to apply supplied publication evidence also to an explicit --base-ref, and to look behind a release tag that this evidence, or the release listing of --check-publication, shows to be unpublished
 - CHANGED git-remote-pr plan and execute to refuse a push when the push URL of the remote leads to another repository than the one that was compared, and to name the setting to correct without printing the URL
 
 # Bug Fixes
