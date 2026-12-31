@@ -454,6 +454,8 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
     /// <summary>Copies task output (changed, created, and deleted files) back to the logical repo.</summary>
     private static void SyncProjection(Projection projection, string logicalRepository)
     {
+        // Git marks its object files read-only, and Windows neither overwrites nor deletes such files.
+        EvalPaths.ClearReadOnlyAttributes(logicalRepository);
         foreach (var relative in projection.InitialLogicalFiles)
         {
             if (!File.Exists(Path.Combine(projection.PhysicalWorkingDirectory, relative)))

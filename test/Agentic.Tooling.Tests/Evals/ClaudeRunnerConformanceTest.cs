@@ -116,6 +116,23 @@ public sealed class ClaudeRunnerConformanceTest(RunnerToolsFixture tools, ITestO
         Assert.False(Directory.Exists(Path.Combine(with.Repo, ".claude")), "no native skill is injected into or synced back to the logical repo");
     }
 
+    [Fact]
+    public async Task Execute_ShouldCopyAWorkspaceBackOverReadOnlyFilesSuchAsGitObjects()
+    {
+        using var scope = new Scope(tools);
+        var run = TestRun.Create(scope.Iteration, "read-only", "without_skill");
+        var file = Path.Combine(run.Repo, ".git", "objects", "0a", "17ff");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        await File.WriteAllTextAsync(file, "object", TestContext.Current.CancellationToken);
+        File.SetAttributes(file, FileAttributes.ReadOnly);
+
+        var result = await scope.RunAsync("execute", run);
+
+        Assert.Equal("completed", PackageIntegrity.JsonText(result["status"]));
+        Assert.True(File.Exists(file));
+        EvalPaths.ClearReadOnlyAttributes(run.Repo);
+    }
+
     [Theory]
     [InlineData("model-mismatch", "without_skill", "incompatible", "instead of the requested")]
     [InlineData("session-mismatch", "without_skill", "incompatible", "session other than")]
