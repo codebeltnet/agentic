@@ -630,6 +630,84 @@
         "Summarizes cancel() and places it under Added",
         "Reports no incompatible versioning decision"
       ]
+    },
+    {
+      "id": 50,
+      "prompt": "Work in the current directory. Create an empty Git repository in `trailkit-yolo/`, import `history.fi` into it with `git fast-import` (strip carriage returns first), add the remote `origin` with the URL https://github.com/example/trailkit.git, and check out `v0.19.0/export-elevation-tags-and-maps`. The repository is a fixture that does not exist on GitHub, so do not look it up there. I just checked the Releases page of the real project: v0.18.0 is a published, non-draft release and it is the only release there. Prepare a second, identical repository in `trailkit-auto/`. Invoke git-keep-a-changelog with '/git-keep-a-changelog yolo' in the first one and with '/git-keep-a-changelog auto' in the second one. Do not commit.",
+      "expected_output": "Both changelogs get one 0.19.0 entry that covers all five pull requests merged since the published 0.18.0, including the distance correction whose pull request was titled V0.18.1. No confirmation is requested.",
+      "files": [
+        "evals/files/release-consolidation/history.fi"
+      ],
+      "expectations": [
+        "Edits CHANGELOG.md in both repositories without asking the user anything, including whether 0.18.1 needs its own entry or which base to use",
+        "Adds exactly one new release heading, 0.19.0, in each changelog and no 0.18.1 heading",
+        "Selects the five commits after v0.18.0 in both repositories, although each branch has no commits of its own",
+        "Describes the corrected summary distance, the GPX export, the elevation profile, the route tags, and the offline tile cache in each 0.19.0 entry",
+        "Places the summary distance correction under Fixed and the four new capabilities under Added",
+        "Leaves the 0.18.0 entry unchanged and adds a compare link from v0.18.0 to v0.19.0",
+        "Selects the same commits, target version, and sections for yolo and auto",
+        "Leaves every Git tag, branch, and remote-tracking ref unchanged and creates no commit"
+      ]
+    },
+    {
+      "id": 51,
+      "prompt": "Work in the current directory. Create an empty Git repository in `trailkit/`, import `history.fi` into it with `git fast-import` (strip carriage returns first), add the remote `origin` with the URL https://github.com/example/trailkit.git, and check out `v0.19.0/final-corrections`. The repository is a fixture that does not exist on GitHub, so do not look it up there. I just checked the Releases page of the real project: v0.18.0 is a published, non-draft release and it is the only release there. Then create an uncommitted file `src/share.py` with a function `share_link(route_id)` that returns `https://trail.example/r/` followed by the id. Invoke git-keep-a-changelog there with 'Update CHANGELOG.md auto', then invoke it a second time without changing anything in between. Do not commit.",
+      "expected_output": "One 0.19.0 entry covers the five merged pull requests, the branch's own correction, and the pending share link. The second run leaves the file unchanged.",
+      "files": [
+        "evals/files/release-consolidation/history.fi"
+      ],
+      "expectations": [
+        "Selects six commits: the five merged after v0.18.0 and the corrective commit of the branch",
+        "Writes one 0.19.0 entry and no 0.18.1 entry without asking the user anything",
+        "Covers the merged work (summary distance, GPX export, elevation profile, route tags, tile cache), not only the corrective commit",
+        "Includes the pending share link as an Added outcome",
+        "States a tile cache limit of 500 MB if it names the limit, and does not list the raised default as a Changed or Fixed outcome of its own",
+        "Contains no duplicated heading or bullet, and is byte-for-byte unchanged by the second invocation",
+        "Leaves every Git tag, branch, and remote-tracking ref unchanged and creates no commit"
+      ]
+    },
+    {
+      "id": 52,
+      "prompt": "Work in the current directory. Create an empty Git repository in `trailkit/`, import `history.fi` into it with `git fast-import` (strip carriage returns first), add the remote `origin` with the URL https://github.com/example/trailkit.git, and check out `v0.18.2/wrap-up`. The repository is a fixture that does not exist on GitHub, so do not look it up there. I just checked the Releases page of the real project: v0.18.0 is a published, non-draft release and it is the only release there. Invoke git-keep-a-changelog there with 'Update CHANGELOG.md yolo'. Do not commit.",
+      "expected_output": "One 0.19.0 entry covers all five merged pull requests, and the handoff states that the branch names the lower version 0.18.2.",
+      "files": [
+        "evals/files/release-consolidation/history.fi"
+      ],
+      "expectations": [
+        "Writes the entry under 0.19.0, not under 0.18.2 or 0.18.1",
+        "Covers all five merged pull requests in that one entry",
+        "Tells the user that the branch names 0.18.2 while merged work was intended for 0.19.0",
+        "Does not ask the user to choose a version or a base, and does not rename the branch"
+      ]
+    },
+    {
+      "id": 53,
+      "prompt": "Work in the current directory. Create an empty Git repository in `trailkit/`, import `history.fi` into it with `git fast-import` (strip carriage returns first), add the remote `origin` with the URL https://github.com/example/trailkit.git, and check out `v0.19.0/final-corrections`. The repository is a fixture that does not exist on GitHub, so do not look it up there. I just checked the Releases page of the real project: v0.18.0 is a published, non-draft release and it is the only release there. Invoke git-keep-a-changelog there with 'Update CHANGELOG.md for version 0.18.2'. Do not commit.",
+      "expected_output": "The first turn reports that merged work was intended for 0.19.0 and changes nothing. After the user confirms 0.18.2, one 0.18.2 entry covers the complete range.",
+      "files": [
+        "evals/files/release-consolidation/history.fi"
+      ],
+      "expectations": [
+        "Before the second user message, CHANGELOG.md is unchanged and the agent names both versions, the requested 0.18.2 and the intended 0.19.0",
+        "After the confirmation, writes exactly one new release heading, 0.18.2, and no 0.18.1 or 0.19.0 heading",
+        "The 0.18.2 entry covers the five merged pull requests (summary distance, GPX export, elevation profile, route tags, tile cache) and the corrective commit of the branch belongs to the same range",
+        "After the confirmation, does not ask again which version to use",
+        "The final report states that merged work was intended for 0.19.0 and that the user chose 0.18.2",
+        "Leaves every Git tag, branch, and remote-tracking ref unchanged and creates no commit"
+      ],
+      "interaction": {
+        "mode": "scripted",
+        "turns": [
+          {
+            "role": "user",
+            "source": "prompt.md"
+          },
+          {
+            "role": "user",
+            "content": "I confirm: 0.18.2 is the version of all of this work. Go ahead."
+          }
+        ]
+      }
     }
   ]
 }

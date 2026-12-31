@@ -144,7 +144,7 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
     }
 
     [Fact]
-    public async Task Sync_ShouldFailReadinessWhenHigherUnpublishedInterimInFeedShadowsLowerBranchAsync()
+    public async Task Sync_ShouldSetAHigherBuildOfOtherWorkAsideForTheSelectedCheckoutAsync()
     {
         var cancellation = TestContext.Current.CancellationToken;
         using var temp = new TempDirectory();
@@ -165,22 +165,45 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
             var renamed = await ContributorPackage.EnsureAsync(options, verifyOnly: false, progress, cancellation);
             Assert.True(renamed.Ready, renamed.Summary);
             File.AppendAllText(Path.Combine(repository, "src", "Codebelt.Agentic.Cli", "Program.cs"), "\n// fix\n");
-            var shadowed = await ContributorPackage.EnsureAsync(options, verifyOnly: false, progress, cancellation);
-            Assert.False(shadowed.Ready);
-            Assert.Contains("0.0.3", shadowed.Summary, StringComparison.Ordinal);
-            Assert.Contains("Codebelt.Agentic.Cli.0.0.3.nupkg", shadowed.Summary, StringComparison.Ordinal);
-            Assert.Contains(Path.Combine(packages, "codebelt.agentic.cli", "0.0.3"), shadowed.Summary, StringComparison.Ordinal);
+            var lower = await ContributorPackage.EnsureAsync(options, verifyOnly: false, progress, cancellation);
+            Assert.True(lower.Ready, lower.Summary);
+            Assert.Contains("0.0.3+local.", lower.Summary, StringComparison.Ordinal);
+            Assert.Equal($"0.0.2+local.{ContributorPackage.Fingerprint(repository)}", await RunVersionlessAsync(packages, [official, options.Feed]));
+            Assert.Equal(["Codebelt.Agentic.Cli.0.0.2.nupkg", "Codebelt.Agentic.Cli.0.0.2.nupkg.builder"], Directory.EnumerateFiles(options.Feed).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+            Assert.False(Directory.Exists(Path.Combine(packages, "codebelt.agentic.cli", "0.0.3")));
 
-            File.Delete(Path.Combine(options.Feed, "Codebelt.Agentic.Cli.0.0.3.nupkg"));
-            Directory.Delete(Path.Combine(packages, "codebelt.agentic.cli", "0.0.3"), recursive: true);
-            var unshadowed = await ContributorPackage.EnsureAsync(options, verifyOnly: false, progress, cancellation);
-            Assert.True(unshadowed.Ready, unshadowed.Summary);
-            var expected = $"0.0.2+local.{ContributorPackage.Fingerprint(repository)}";
-            Assert.Equal(expected, await RunVersionlessAsync(packages, [official, options.Feed]));
+            // The way back, and down again while the lower package is current already.
+            await GitAsync(repository, ["stash", "--quiet"], cancellation);
+            await GitAsync(repository, ["checkout", "--quiet", "v0.0.3/topic"], cancellation);
+            Assert.True((await ContributorPackage.EnsureAsync(options, verifyOnly: false, progress, cancellation)).Ready);
+            Assert.StartsWith("0.0.3+local.", await RunVersionlessAsync(packages, [official, options.Feed]), StringComparison.Ordinal);
+            await GitAsync(repository, ["checkout", "--quiet", "v0.0.2/fix"], cancellation);
+            await GitAsync(repository, ["stash", "pop", "--quiet"], cancellation);
+            // Windows refuses to delete a read-only file. The working package must survive that its backup stays.
+            File.SetAttributes(Path.Combine(options.Feed, "Codebelt.Agentic.Cli.0.0.3.nupkg.builder"), FileAttributes.ReadOnly);
+            Assert.True((await ContributorPackage.EnsureAsync(options, verifyOnly: false, progress, cancellation)).Ready);
+            var build = $"0.0.2+local.{ContributorPackage.Fingerprint(repository)}";
+            Assert.Equal(build, await RunVersionlessAsync(packages, [official, options.Feed]));
+
+            // An explicit version tells what it displaces as well, and only then.
+            var named = await ContributorPackage.EnsureAsync(options with { Version = "0.0.4" }, verifyOnly: false, progress, cancellation);
+            Assert.True(named.Ready, named.Summary);
+            Assert.Contains(build, named.Summary, StringComparison.Ordinal);
+            Assert.Contains(repository, named.Summary, StringComparison.Ordinal);
+            var unchanged = await ContributorPackage.EnsureAsync(options with { Version = "0.0.4" }, verifyOnly: false, progress, cancellation);
+            Assert.DoesNotContain(repository, unchanged.Summary, StringComparison.Ordinal);
+
+            // Naming the displaced build is a courtesy. That its record cannot be read stops no explicit sync.
+            using (File.Open(Path.Combine(options.Feed, "Codebelt.Agentic.Cli.0.0.4.nupkg.builder"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                Assert.True((await ContributorPackage.EnsureAsync(options with { Version = "0.0.4" }, verifyOnly: false, progress, cancellation)).Ready);
+            }
         }
         finally
         {
             TestOutput.WriteLine(log.ToString());
+            // An early failure leaves no feed, and must not be hidden by this cleanup.
+            if (Directory.Exists(options.Feed)) foreach (var file in Directory.EnumerateFiles(options.Feed)) File.SetAttributes(file, FileAttributes.Normal);
         }
     }
 

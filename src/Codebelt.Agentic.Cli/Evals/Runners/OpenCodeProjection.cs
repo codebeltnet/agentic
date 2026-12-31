@@ -228,6 +228,8 @@ internal sealed partial class OpenCodeEvalRunner
         var logicalRepo = projection.LogicalWorkingDirectory;
         var physicalRepo = projection.PhysicalWorkingDirectory;
         AssertProjectionSource(physicalRepo);
+        // Git marks its object files read-only, and Windows neither overwrites nor deletes such files.
+        EvalPaths.ClearReadOnlyAttributes(logicalRepo);
         var initial = projection.LogicalRepositoryFiles.ToHashSet(StringComparer.Ordinal);
         var excluded = projection.ExcludedRepositoryFiles.ToHashSet(StringComparer.OrdinalIgnoreCase);
         bool Injected(string relative) => projection.RunnerInjectedRepositoryFiles.Any(i => i == relative || relative.StartsWith(i + "/", StringComparison.OrdinalIgnoreCase));

@@ -51,8 +51,9 @@ public sealed class AgenticCliVersionTest(ITestOutputHelper output) : Test(outpu
         Assert.Equal("0.17.0", explicitResolved!.Version);
         Assert.Equal(VersionAuthoritySource.Explicit, explicitResolved.Source);
 
-        // Invalid explicit version fails loudly instead of falling back.
-        Assert.Throws<ArgumentException>(() => AgenticCliVersion.TryResolveFromContext("not-a-version", "refs/heads/v0.15.0/dnx", null, [], null, null, out _, out _, out _));
+        // An invalid or blank explicit version fails loudly instead of falling back.
+        Assert.All(["not-a-version", "", " "], invalid =>
+            Assert.Throws<ArgumentException>(() => AgenticCliVersion.TryResolveFromContext(invalid, "refs/heads/v0.15.0/dnx", null, [], null, null, out _, out _, out _)));
 
         // Feature branch takes precedence over an exact release tag on the same commit (freshly branched from release).
         Assert.True(AgenticCliVersion.TryResolveFromContext(null, "refs/heads/v0.15.0/dnx", null, ["v0.14.0"], null, null, out var branchResolved, out _, out _));

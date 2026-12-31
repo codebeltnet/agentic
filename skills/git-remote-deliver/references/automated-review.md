@@ -14,7 +14,7 @@ If the reviewer does not run again after a push, report the last covered commit.
 
 ## Decide
 
-Write down for yourself what would have to be true for the finding to be a defect, and test exactly that. Trace the callers, run the case, or write the failing test. If you cannot confirm or refute it, say so and ask.
+Write down for yourself what would have to be true for the finding to be a defect, and test exactly that. Trace the callers, run the case, or write the failing test. If you cannot confirm or refute it, say so, ask, and go on with the other findings.
 
 Do not add defensive code for impossible states, abstractions, cosmetic changes or tests that only restate the implementation to raise a score.
 
@@ -22,7 +22,7 @@ Do not add defensive code for impossible states, abstractions, cosmetic changes 
 
 Only threads with `participation: automated` are yours. `person` includes the person you work for: leave the thread to them, and offer a draft answer in your report. The CLI refuses these threads. Never go around it with `gh` or the API.
 
-Write the reply to a file outside the repository. Two or three sentences are enough: the disposition, the reason, and the evidence as a file, test, commit or documented decision. Without `yolo` or `auto`, show the exact text and wait.
+Write the reply to a file outside the repository. Two or three sentences are enough: the disposition, the reason, and the evidence as a file, test, commit or documented decision. In ask mode, its text is part of the round that the person approves.
 
 Then use `reply` and `resolve` as `SKILL.md` shows them:
 

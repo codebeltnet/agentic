@@ -29,10 +29,18 @@ internal static partial class DeliverRules
 
     private const string StatusKind = "status";
 
+    private static readonly string[] PermanentFailures = ["HTTP 401", "gh auth login", "shows no pull request", "Required command"];
+
     private static readonly string[] PassingConclusions = ["success", "neutral", "skipped"];
 
     /// <summary>A job that ran into <c>timeout-minutes</c> ends as <c>cancelled</c>, so that is a failure here too.</summary>
     private static readonly string[] FailedJobConclusions = ["failure", "timed_out", "cancelled"];
+
+    /// <summary>
+    /// Whether repeating a request cannot help, because the pull request, the account or the GitHub CLI is missing. Everything
+    /// else, a rate limit included, may pass.
+    /// </summary>
+    public static bool IsPermanentFailure(string error) => PermanentFailures.Any(text => error.Contains(text, StringComparison.OrdinalIgnoreCase));
 
     public static bool IsRepository(string value) => RepositoryPattern().IsMatch(value);
 

@@ -17,8 +17,8 @@ internal static class PullRequestApp
     private const string Usage = """
         git-remote-pr prepare --operation <create|update> [--output-directory <path>] [--repository <owner/repo>] [--base <branch>] [--published]
         git-remote-pr themes  --evidence-file <path>
-        git-remote-pr plan    --evidence-file <path> --body-file <path> --title <title> [--draft] [--template <path>]
-        git-remote-pr plan    --evidence-file <path> [--push] [--edit <fields>] [--title <title>] [--changes-file <path>] [--body-file <path>] [--template <path>]
+        git-remote-pr plan    --evidence-file <path> --body-file <path> --title <title> [--draft] [--template <path>] [--replaces <plan.json>]
+        git-remote-pr plan    --evidence-file <path> [--push] [--edit <fields>] [--title <title>] [--changes-file <path>] [--body-file <path>] [--template <path>] [--replaces <plan.json>]
         git-remote-pr execute --plan-file <path> --approval-id <APR-...>
         Common: [--timeout-seconds <n>] [--progress-file <path>] [--heartbeat-seconds <n>] [--quiet] [--no-heartbeat]
         PowerShell-style names such as -OutputDirectory are accepted too.
@@ -30,6 +30,10 @@ internal static class PullRequestApp
         --changes-file, a JSON array such as [{"old": "Tuesday", "new": "Thursday"}] whose old texts each occur once in it), full-description (replaces all of it, with --body-file) or assignee (adds the authenticated account).
         prepare --published compares the head that GitHub has instead of local HEAD, which may then be behind it or differ from it. Such evidence never plans a push.
         While the head of an open pull request stays, prepare compares it with the base commit that GitHub recorded, as GitHub does. full-description without new commits needs exactly that comparison.
+        A failed execute ends its plan for good and leaves approval-invalidated.json with the reason, its "cause" (drift, artifacts or error) and
+        what was written ("writes": none, partial, or unknown when GitHub may have applied the last one). --replaces plans the same publication again
+        from evidence that prepare collected afterwards in a new directory. It refuses any other branch, commit, target or content, a branch
+        that somebody else moved, and a third replacement. It checks the plan, not whether you may publish.
         --template chooses the template of a complete description when the repository has several without a default.
         Exit codes: 0 finished, 1 failed or usage error.
         """;
@@ -38,7 +42,7 @@ internal static class PullRequestApp
     {
         [PullRequestFields.Prepare] = [PullRequestFields.Operation, "outputdirectory", PullRequestFields.Repository, PullRequestFields.Base],
         ["themes"] = ["evidencefile"],
-        ["plan"] = ["evidencefile", "bodyfile", "changesfile", PullRequestFields.Title, PullRequestFields.Edit, PullRequestFields.Template],
+        ["plan"] = ["evidencefile", "replaces", "bodyfile", "changesfile", PullRequestFields.Title, PullRequestFields.Edit, PullRequestFields.Template],
         ["execute"] = ["planfile", "approvalid"],
     };
 
@@ -97,7 +101,7 @@ internal static class PullRequestApp
             {
                 PullRequestFields.Prepare => await commands.PrepareAsync(options.Required(PullRequestFields.Operation).ToUpperInvariant(), options.Single("outputdirectory"), options.Single(PullRequestFields.Repository), options.Single(PullRequestFields.Base), options.Has("published")),
                 "themes" => PullRequestCommands.Themes(options.Required("evidencefile")),
-                "plan" => await commands.PlanAsync(new PullRequestCommands.PlanRequest(options.Required("evidencefile"), options.Single("bodyfile"), options.Single("changesfile"), options.Single(PullRequestFields.Title), options.Single(PullRequestFields.Edit), options.Single(PullRequestFields.Template), options.Has("push"), options.Has(PullRequestFields.Draft))),
+                "plan" => await commands.PlanAsync(new PullRequestCommands.PlanRequest(options.Required("evidencefile"), options.Single("bodyfile"), options.Single("changesfile"), options.Single(PullRequestFields.Title), options.Single(PullRequestFields.Edit), options.Single(PullRequestFields.Template), options.Has("push"), options.Has(PullRequestFields.Draft), options.Single("replaces"))),
                 _ => await commands.ExecuteAsync(options.Required("planfile"), options.Single("approvalid"), Describe),
             };
             await Console.Out.WriteLineAsync(result);
@@ -146,6 +150,7 @@ internal static class PullRequestApp
             var evidencePath = NormalizePath(values.Required("evidencefile"));
             var directory = Path.GetDirectoryName(evidencePath)!;
             yield return ("--evidence-file", evidencePath);
+            if (values.Single("replaces") is { Length: > 0 } replaced) yield return ("--replaces", replaced);
             if (values.Single("bodyfile") is { Length: > 0 } bodyFile) yield return ("--body-file", bodyFile);
             if (values.Single("changesfile") is { Length: > 0 } changesFile) yield return ("--changes-file", changesFile);
             yield return ("plan output edited-description.md", Path.Combine(directory, EditedDescription));
@@ -248,7 +253,7 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         }.ToJsonString(PullRequestRules.Indented);
     }
 
-    internal sealed record PlanRequest(string EvidenceFile, string? BodyFile, string? ChangesFile, string? NewTitle, string? Edit, string? Template, bool Push, bool Draft);
+    internal sealed record PlanRequest(string EvidenceFile, string? BodyFile, string? ChangesFile, string? NewTitle, string? Edit, string? Template, bool Push, bool Draft, string? Replaces = null);
 
     public async Task<string> PlanAsync(PlanRequest request)
     {
@@ -262,7 +267,7 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         var previewPath = Path.Combine(scratchDirectory, "preview.md");
         if (File.Exists(InvalidationPath(planPath)))
         {
-            throw new InvalidOperationException("This approval transaction is invalidated. Preserve its artifacts. Only an explicit refresh request may start preparation in a new scratch workspace.");
+            throw new InvalidOperationException("This approval transaction is invalidated. Preserve its artifacts. Preparation starts in a new scratch workspace, on an explicit refresh request or within a delivery that already authorizes this publication.");
         }
 
         // A failed re-plan must not leave an earlier plan or preview looking current.
@@ -286,6 +291,7 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         PullRequestRules.AssertAccess(evidence, push: existing is null || pushes, assignmentWrite);
 
         var plan = BuildPlan(evidence, existing, edits, evidencePath, resolvedBodyPath, previewPath, templatePath, title, assignee, request.Draft, pushes, titleChange, bodyChange, assignmentWrite);
+        if (request.Replaces is { Length: > 0 }) await ReplaceAsync(plan, evidence, request.Replaces, planPath, root, existing is not null && bodyChange);
         plan[PullRequestFields.CoAuthorTrailers] = await ReadPublishedTrailersAsync(evidence, pushes);
         var preview = Render(evidence, plan, title, body, titleChange, bodyChange, replacesBody);
         plan["review_hash"] = PullRequestRules.Hash(PullRequestRules.Utf8.GetBytes(preview));
@@ -296,6 +302,26 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         var text = plan.ToJsonString(PullRequestRules.Indented);
         await File.WriteAllTextAsync(planPath, text, PullRequestRules.Utf8);
         return text;
+    }
+
+    private async Task ReplaceAsync(JsonObject plan, JsonObject evidence, string replaces, string planPath, string root, bool changesBody)
+    {
+        var failedPath = await tools.GetScratchPathAsync(replaces, root);
+        if (!File.Exists(failedPath)) throw new InvalidOperationException("The plan to replace is missing.");
+        if (Path.GetDirectoryName(failedPath) == Path.GetDirectoryName(planPath)) throw new InvalidOperationException("Prepare in a new scratch workspace. The failed plan keeps its own.");
+        var failed = ReadObject(failedPath);
+        var failedEvidence = Text(failed["evidence_file"]);
+        if (failedEvidence is null || !File.Exists(failedEvidence) || PullRequestRules.HashFile(failedEvidence) != Text(failed["evidence_hash"])) throw new InvalidOperationException("The evidence of the plan to replace is missing or was changed.");
+        // The attempts are counted along the chain, so a plan is not replaced again after its replacement failed too.
+        var successorPath = Path.Combine(Path.GetDirectoryName(failedPath)!, "replacement.json");
+        if (File.Exists(successorPath) && Text(ReadObject(successorPath)["plan_file"]) is { } successor && successor != planPath && File.Exists(successor) && File.Exists(InvalidationPath(successor))
+            && Text(ReadObject(successor)["replaces"]) == Text(failed["approval_id"])) // the workspace may hold a plan for other work by now
+        {
+            throw new InvalidOperationException($"Plan {Text(failed["approval_id"])} was already replaced, and that replacement failed as well. Nothing was planned. Pass the latest failed plan to --replaces: {successor}");
+        }
+
+        PlanReplacement.Apply(plan, evidence, failed, ReadObject(failedEvidence), File.Exists(InvalidationPath(failedPath)), changesBody);
+        await File.WriteAllTextAsync(successorPath, new JsonObject { ["plan_file"] = planPath }.ToJsonString(PullRequestRules.Indented), PullRequestRules.Utf8);
     }
 
     /// <summary>
@@ -442,23 +468,27 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         await tools.GetScratchPathAsync(planFile, root);
         if (File.Exists(InvalidationPath(planFile)))
         {
-            throw new InvalidOperationException($"Approval {approvalId} is already invalidated. No remote writes were performed. Only an explicit refresh request may start a new approval transaction in a new scratch workspace.");
+            throw new InvalidOperationException($"Approval {approvalId} is already invalidated. No remote writes were performed. A new plan needs a new scratch workspace, and an explicit refresh request or a delivery that already authorizes this publication.");
         }
 
         // From here on, every failure ends this approval.
         var state = new ExecutionState();
         try
         {
+            state.Cause = "artifacts";
             var (expected, body) = await VerifyArtifactsAsync(plan, approvalId, root);
+            state.Cause = null;
             return await WriteAsync(plan, expected, body, state);
         }
         catch (Exception exception)
         {
             var reason = describe(exception);
-            var message = $"Approval {approvalId} was invalidated because material state changed after the preview.\n{reason}"
+            var cause = state.Cause ?? "error";
+            var because = cause == "error" ? "its execution failed" : "material state changed after the preview";
+            var message = $"Approval {approvalId} was invalidated because {because}.\n{reason}"
                 + (state.WritesStarted ? "\nRemote writes may have occurred; see the partial-state diagnostic." : "\nNo remote writes were performed.")
-                + "\nExecution left evidence.json, body.md, plan.json, and preview.md unchanged.\nIf this change is intentional, ask me to refresh the PR preview.";
-            var marker = new JsonObject { ["approval_id"] = approvalId, ["reason"] = reason };
+                + "\nExecution left evidence.json, body.md, plan.json, and preview.md unchanged.\nInspect Git and GitHub before anything is written again. A delivery that already authorizes this publication may prepare again and plan with --replaces. Otherwise: if this change is intentional, ask me to refresh the PR preview.";
+            var marker = new JsonObject { ["approval_id"] = approvalId, ["reason"] = reason, ["cause"] = cause, ["writes"] = state.Writes };
             await File.WriteAllTextAsync(InvalidationPath(planFile), marker.ToJsonString(PullRequestRules.Indented), PullRequestRules.Utf8);
             string partial;
             if (state.Url is not null)
@@ -530,7 +560,12 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         var collector = new Collector(tools, step);
         var published = PullRequestRules.Flag(expected[PullRequestFields.PublishedOnly]);
         var (fresh, _) = await collector.CollectAsync(Text(expected[PullRequestFields.Repository]), Text(expected[PullRequestFields.Base]), null, writeArtifacts: false, published);
-        if (PullRequestRules.GetSnapshotKey(expected, edits) != PullRequestRules.GetSnapshotKey(fresh, edits)) throw new InvalidOperationException(PullRequestRules.GetDrift(expected, fresh));
+        if (PullRequestRules.GetSnapshotKey(expected, edits) != PullRequestRules.GetSnapshotKey(fresh, edits))
+        {
+            state.Cause = "drift";
+            throw new InvalidOperationException(PullRequestRules.GetDrift(expected, fresh));
+        }
+
         PullRequestRules.AssertDraft(expected[PullRequestFields.ExistingPr] as JsonObject, draft);
 
         var assign = PullRequestRules.Flag(plan[PullRequestFields.AssignmentWrite]);
@@ -730,6 +765,7 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
             $"- Push required: {pushRequired}{(!pushRequired && PullRequestRules.HasUnpushedCommits(evidence) ? "; local commits stay unpushed, because pushing needs its own authorization" : string.Empty)}",
             .. DescribeTrailers(plan),
             $"- Existing PR: {Text(plan["existing_pr_url"]) ?? "None"}",
+            .. Text(plan[PlanReplacement.ReplacesField]) is { } replaced ? [$"- Replaces: failed plan {replaced}, the same publication from fresh evidence (attempt {plan[PlanReplacement.AttemptField]} of {PlanReplacement.AttemptLimit})"] : Array.Empty<string>(),
             .. scope,
             $"- Replace body: {replaceBody}",
             .. Text(plan[PullRequestFields.Template]) is { } template ? [$"- Template: {template}"] : Array.Empty<string>(),
@@ -834,5 +870,18 @@ internal sealed class PullRequestCommands(Tools tools, Action<string> step)
         public bool PublishedCommits { get; set; }
 
         public string? Url { get; set; }
+
+        /// <summary>What ended the plan when it was not a failing command: <c>drift</c> of the repository or changed <c>artifacts</c>.</summary>
+        public string? Cause { get; set; }
+
+        /// <summary>What GitHub has of this plan. A command that failed may still have been applied.</summary>
+        public string Writes
+        {
+            get
+            {
+                if (!WritesStarted) return "none";
+                return Pushed ? "partial" : "unknown";
+            }
+        }
     }
 }

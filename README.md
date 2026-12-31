@@ -68,7 +68,7 @@ Select a skill to read its instructions, examples and approval rules.
 | [git-visual-commits](skills/git-visual-commits/SKILL.md) | Group changes into commits, review the plan or suggest a single read-only subject line. |
 | [git-visual-squash-summary](skills/git-visual-squash-summary/SKILL.md) | Summarize a branch for a squash merge. |
 | [git-remote-pr](skills/git-remote-pr/SKILL.md) | Preview and create a pull request, or push to an open one or edit its fields, only as you name them. |
-| [git-remote-deliver](skills/git-remote-deliver/SKILL.md) | Take a branch or pull request through CI and automated review until you can merge it, or only monitor or assess it. |
+| [git-remote-deliver](skills/git-remote-deliver/SKILL.md) | Take a branch or pull request through CI and automated review by itself until you can merge it. Use `--ask` to approve each round, or only `--monitor` or `--assess` it. |
 | [git-remote-protect](skills/git-remote-protect/SKILL.md) | Check branch protection and plan governance changes. |
 | [git-worktree-merge](skills/git-worktree-merge/SKILL.md) | Merge worktree contributions into a feature branch. |
 | [git-worktree-hardlink](skills/git-worktree-hardlink/SKILL.md) | Share chosen ignored files, such as signing keys, with every worktree through hard links. |
@@ -103,7 +103,7 @@ Select a skill to read its instructions, examples and approval rules.
 | [dotnet-docfx-digest](skills/dotnet-docfx-digest/SKILL.md) | Check DocFX documentation and executable examples. |
 | [markdown-illustrator](skills/markdown-illustrator/SKILL.md) | Create illustrations for Markdown documents. |
 | [git-nuget-readme](skills/git-nuget-readme/SKILL.md) | Prepare a package README for NuGet. |
-| [git-keep-a-changelog](skills/git-keep-a-changelog/SKILL.md) | Turn branch changes into a changelog entry. |
+| [git-keep-a-changelog](skills/git-keep-a-changelog/SKILL.md) | Turn the changes of a branch or an unpublished release into a changelog entry. |
 | [git-nuget-release-notes](skills/git-nuget-release-notes/SKILL.md) | Write release notes for each NuGet package. |
 | [git-nuget-tp](skills/git-nuget-tp/SKILL.md) | Configure NuGet Trusted Publishing. |
 | [git-remote-release](skills/git-remote-release/SKILL.md) | Prepare a GitHub release and credit contributors. |

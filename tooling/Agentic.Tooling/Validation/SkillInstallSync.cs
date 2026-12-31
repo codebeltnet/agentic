@@ -116,8 +116,40 @@ internal static partial class SkillInstallSync
                 return 1;
             }
 
+            if (needsPackage)
+            {
+                // A subset is a valid request, but the other skills run the same CLI, so what they are is not left unsaid.
+                var stale = Directory.GetDirectories(skillsRoot).Select(Path.GetFileName).OfType<string>()
+                    .Except(skills, FileNameComparer).Order(StringComparer.Ordinal)
+                    .Where(name => activeHosts.Any(host => IsOutdated(name, host)))
+                    .ToArray();
+                if (stale.Length > 0)
+                {
+                    progress.Warning($"Install sync: {stale.Length} other installed skill(s) use this CLI and differ from this checkout or cannot be read: {string.Join(", ", stale)}. Sync them too, or everything without -Skill.");
+                }
+            }
+
             progress.Complete("Install sync: verified, 0 drift.");
             return 0;
+
+            // The requested skills are done, so whatever another installation holds only adds to the warning. The installed copy
+            // counts too: it may call a command that its source no longer uses.
+            bool IsOutdated(string name, string host)
+            {
+                var (source, install) = (Path.Combine(skillsRoot, name), Path.Combine(host, "skills", name));
+                try
+                {
+                    EnsureRegularPath(host);
+                    EnsureTrustedRootPath(Path.Combine(host, "skills"), allowedSkillsRoots);
+                    EnsureTrustedRootPath(install, [.. allowedSkillsRoots.Select(root => Path.Combine(root, name))]);
+                    return Directory.Exists(install) && (UsesAgenticCli(source) || UsesAgenticCli(install, allowRootLink: true)) &&
+                        VerifyInstall(source, install, ReadFiles(source).ToDictionary(file => file, file => Hash(Path.Combine(source, file)), FileNameComparer), verifyOnly: true, prune: false, cancellationToken).Count > 0;
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    return true;
+                }
+            }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -132,8 +164,8 @@ internal static partial class SkillInstallSync
         }
     }
 
-    private static bool UsesAgenticCli(string skill) =>
-        Directory.Exists(skill) && ReadFiles(skill)
+    private static bool UsesAgenticCli(string skill, bool allowRootLink = false) =>
+        Directory.Exists(skill) && ReadFiles(skill, allowRootLink)
             .Where(relative => AgenticCliVersion.IsSkillDocument("skills/" + relative.Replace('\\', '/')))
             .Any(relative => AgenticCliVersion.UsesAgenticCli(File.ReadAllText(Path.Combine(skill, relative))));
 

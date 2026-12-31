@@ -275,7 +275,7 @@ internal static class ValidationPreparation
                 return (false, $"recorded tooling input '{relativePath}' no longer exists");
             }
 
-            var actualHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(fullPath)));
+            var actualHash = PreparedValidationArtifacts.HashFile(fullPath);
             if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
             {
                 return (false, $"tooling input '{relativePath}' changed since the running host was built");

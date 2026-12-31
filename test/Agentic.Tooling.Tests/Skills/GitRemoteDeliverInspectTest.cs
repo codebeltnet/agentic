@@ -59,6 +59,50 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
     }
 
     [Fact]
+    public async Task RequiredCheckOfOlderBranchProtection_ShouldCountLikeOneOfARuleset()
+    {
+        using var f = new GitRemoteDeliverFixture();
+        f.Require("ruleset");
+        f.GitHub["branch"]!["protection"] = new JsonObject
+        {
+            ["enabled"] = true,
+            ["required_status_checks"] = new JsonObject
+            {
+                // GitHub lists every check in both properties, and only the newer one names the app.
+                ["contexts"] = new JsonArray("bound", "other app", "legacy"),
+                ["checks"] = new JsonArray(new JsonObject { ["context"] = "bound", ["app_id"] = 15368 }, new JsonObject { ["context"] = "other app", ["app_id"] = 99 }),
+            },
+        };
+        f.Report(Head, Check("ruleset", "success"), Check("bound", "failure"), Check("other app", "success"), Check("legacy", "success"));
+
+        Assert.Equal(["bound=failed", "legacy=passed", "other app=missing", "ruleset=passed"], Requirements(await f.InspectAsync()));
+    }
+
+    [Theory]
+    [InlineData("gh: Not Found (HTTP 404)", "shows no pull request acme/widget#7 to this account")]
+    [InlineData("gh: Bad Gateway (HTTP 502)", "acme/widget#7 could not be read")]
+    public async Task UnreadablePullRequest_ShouldFailAndTellAbsenceFromAnOutage(string error, string reason)
+    {
+        using var f = new GitRemoteDeliverFixture();
+        f.GitHub["errors"]!["repos/acme/widget/pulls/7"] = error;
+
+        f.AssertRefused(await f.RunAsync("inspect", "--pull-request", "7"), reason);
+    }
+
+    [Fact]
+    public async Task DeletedFork_ShouldLeavePushAccessUnknown()
+    {
+        using var f = new GitRemoteDeliverFixture();
+        f.GitHub["pull_request"]!["head"]!["repo"] = null;
+
+        var json = await f.InspectAsync();
+
+        Assert.True((bool)json["pull_request"]!["is_fork"]!);
+        Assert.Null(json["pull_request"]!["head_repository"]);
+        Assert.Null(json["viewer"]!["can_push_head"]);
+    }
+
+    [Fact]
     public async Task MissingValidation_ShouldBeAGapUntilSomethingStarted()
     {
         using var f = new GitRemoteDeliverFixture();
@@ -124,6 +168,24 @@ public sealed class GitRemoteDeliverInspectTest(ITestOutputHelper output) : Test
         Assert.Contains(gaps, gap => gap.Contains("1 of 41", StringComparison.Ordinal));
         Assert.Contains(gaps, gap => gap.StartsWith("mergeability", StringComparison.Ordinal));
         Assert.Equal(3, gaps.Count(gap => gap.Contains("HTTP 403", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task UnreadableReviews_ShouldBeAGapAndLeaveNoReviewVersion()
+    {
+        using var f = new GitRemoteDeliverFixture();
+        f.GitHub["errors"]!["repos/acme/widget/issues/7/comments"] = "gh: Bad Gateway (HTTP 502)";
+        var json = await f.InspectAsync("--reviews");
+        Assert.Null(json["comments"]);
+        Assert.Null(json["review_version"]);
+        Assert.Contains(Gaps(json), gap => gap.StartsWith("comments", StringComparison.Ordinal));
+
+        f.GitHub["errors"] = new JsonObject();
+        f.GitHub["threads"] = null;
+        json = await f.InspectAsync("--reviews");
+        Assert.Null(json["review_threads"]);
+        Assert.Null(json["review_version"]);
+        Assert.Contains("review threads: GitHub returned no listing.", Gaps(json));
     }
 
     [Fact]

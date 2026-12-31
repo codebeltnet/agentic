@@ -303,6 +303,16 @@ public class ValidateLocalCommandTest : Test
         Assert.Throws<ArgumentException>(() => Program.ParseValidateLocal(["--max-threads", "0"]));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("0.19.0")]
+    public void ParseValidateLocal_ShouldRejectAVersionInsteadOfRunningWithoutIt(string version)
+    {
+        var exception = Assert.Throws<ArgumentException>(() => Program.ParseValidateLocal(["--version", version]));
+        Assert.Contains("--version", exception.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void RepositoryValidation_TestPlatformArguments_ShouldCombineCoverletAndMaxThreadsBehindOneSeparator()
     {

@@ -29,6 +29,8 @@ internal sealed class HostedState(ProtectGitHubClient client, string repository)
         }
         """;
 
+    public const string BaseBranch = "of the base branch";
+
     private readonly List<string> gaps = [];
 
     /// <summary>What could not be read, in a stable order.</summary>
@@ -37,9 +39,16 @@ internal sealed class HostedState(ProtectGitHubClient client, string repository)
         lock (gaps) return [.. gaps.Order(StringComparer.Ordinal)];
     }
 
-    public void AddGap(string text)
+    /// <summary>Whether a gap could hide a new failure, a pending check or a finding. What such a reading does not show is unknown, not unchanged.</summary>
+    public bool HidesChanges { get; private set; }
+
+    public void AddGap(string text, bool hidesChanges = false)
     {
-        lock (gaps) gaps.Add(text);
+        lock (gaps)
+        {
+            gaps.Add(text);
+            HidesChanges |= hidesChanges;
+        }
     }
 
     public async Task<JsonObject> ReadPullRequestAsync(int number)
@@ -72,7 +81,11 @@ internal sealed class HostedState(ProtectGitHubClient client, string repository)
         var name = Uri.EscapeDataString(baseName);
         var rules = client.TryGetPagesAsync($"repos/{repository}/rules/branches/{name}?per_page=100");
         var branch = client.TryGetJsonAsync($"repos/{repository}/branches/{name}");
-        return (Take(await rules, "rules of the base branch"), Take(await branch, "protection of the base branch") as JsonObject);
+        return (TakeBase(await rules, $"rules {BaseBranch}"), TakeBase(await branch, $"protection {BaseBranch}") as JsonObject);
+
+        // An outage could hide a required check that has not started. An account that may not read the rules never will, so its watch goes on.
+        T? TakeBase<T>(ApiResult<T> result, string what) where T : class =>
+            Take(result, what, hidesChanges: result.HttpStatus is not (403 or 404) || result.Error.Contains("rate limit", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Whether a branch takes changes only through a pull request, or <see langword="null"/> when that could not be read.</summary>
@@ -80,12 +93,12 @@ internal sealed class HostedState(ProtectGitHubClient client, string repository)
     {
         var name = Uri.EscapeDataString(branchName);
         var reading = client.TryGetJsonAsync($"repos/{repository}/branches/{name}");
-        var rules = Take(await client.TryGetPagesAsync($"repos/{repository}/rules/branches/{name}?per_page=100"), $"rules of the head branch '{branchName}'");
+        var rules = Take(await client.TryGetPagesAsync($"repos/{repository}/rules/branches/{name}?per_page=100"), $"rules of the head branch '{branchName}'", hidesChanges: false);
         var branch = await reading;
         if (rules?.Any(rule => Text(rule["type"]) is "pull_request" or "update" or "merge_queue" or "required_status_checks") == true || Flag(branch.Value?["protection"]?["enabled"])) return true;
         // A branch that is not published yet has no protection of its own, but a rule can restrict who creates it.
         if (branch.HttpStatus == 404 && rules?.Any(rule => Text(rule["type"]) == "creation") == true) return true;
-        if (!branch.Succeeded && branch.HttpStatus != 404) Take(branch, $"protection of the head branch '{branchName}'");
+        if (!branch.Succeeded && branch.HttpStatus != 404) Take(branch, $"protection of the head branch '{branchName}'", hidesChanges: false);
         return rules is null || (!branch.Succeeded && branch.HttpStatus != 404) ? null : false;
     }
 
@@ -116,7 +129,7 @@ internal sealed class HostedState(ProtectGitHubClient client, string repository)
             "-f", $"owner={parts[0]}", "-f", $"name={parts[1]}", "-F", $"number={number}");
         if (result.Code != 0)
         {
-            AddGap($"review threads: {(result.Output + result.Error).Trim()}");
+            AddGap($"review threads: {(result.Output + result.Error).Trim()}", hidesChanges: true);
             return (null, null, null);
         }
 
@@ -124,12 +137,12 @@ internal sealed class HostedState(ProtectGitHubClient client, string repository)
         var listings = pages.Select(page => page["repository"]?["pullRequest"]?["reviewThreads"]).OfType<JsonObject>().ToArray();
         if (listings.Length == 0)
         {
-            AddGap("review threads: GitHub returned no listing.");
+            AddGap("review threads: GitHub returned no listing.", hidesChanges: true);
             return (null, null, null);
         }
 
         JsonObject[] threads = [.. listings.SelectMany(listing => (listing["nodes"] as JsonArray ?? []).OfType<JsonObject>())];
-        if (threads.Length != Int(listings[^1]["totalCount"])) AddGap($"review threads: {threads.Length} of {Int(listings[^1]["totalCount"])} were returned.");
+        if (threads.Length != Int(listings[^1]["totalCount"])) AddGap($"review threads: {threads.Length} of {Int(listings[^1]["totalCount"])} were returned.", hidesChanges: true);
         var truncated = threads.Count(thread => DeliverRules.Comments(thread).Length != Int(thread["comments"]?["totalCount"]));
         if (truncated > 0) AddGap($"review threads: {truncated} have more comments than were read. They count as threads with a person.");
         return (threads, Text(pages[0]["viewer"]?["login"]), Text(pages[0]["repository"]?["pullRequest"]?["reviewDecision"]));
@@ -142,14 +155,14 @@ internal sealed class HostedState(ProtectGitHubClient client, string repository)
         if (pages is null) return null;
         JsonObject[] items = [.. pages.SelectMany(page => (page[property] as JsonArray ?? []).OfType<JsonObject>())];
         var total = pages.Length == 0 ? null : Int(pages[^1]["total_count"]);
-        if (items.Length != total) AddGap($"{what}: {items.Length} of {total?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "an unknown number"} were returned.");
+        if (items.Length != total) AddGap($"{what}: {items.Length} of {total?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "an unknown number"} were returned.", hidesChanges: true);
         return items;
     }
 
-    private T? Take<T>(ApiResult<T> result, string what) where T : class
+    private T? Take<T>(ApiResult<T> result, string what, bool hidesChanges = true) where T : class
     {
         if (result.Succeeded) return result.Value;
-        AddGap($"{what}: {result.Error}");
+        AddGap($"{what}: {result.Error}", hidesChanges);
         return null;
     }
 }
