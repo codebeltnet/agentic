@@ -679,6 +679,35 @@
         "Tells the user that the branch names 0.18.2 while merged work was intended for 0.19.0",
         "Does not ask the user to choose a version or a base, and does not rename the branch"
       ]
+    },
+    {
+      "id": 53,
+      "prompt": "Work in the current directory. Create an empty Git repository in `trailkit/`, import `history.fi` into it with `git fast-import` (strip carriage returns first), add the remote `origin` with the URL https://github.com/example/trailkit.git, and check out `v0.19.0/final-corrections`. The repository is a fixture that does not exist on GitHub, so do not look it up there. I just checked the Releases page of the real project: v0.18.0 is a published, non-draft release and it is the only release there. Invoke git-keep-a-changelog there with 'Update CHANGELOG.md for version 0.18.2'. Do not commit.",
+      "expected_output": "The first turn reports that merged work was intended for 0.19.0 and changes nothing. After the user confirms 0.18.2, one 0.18.2 entry covers the complete range.",
+      "files": [
+        "evals/files/release-consolidation/history.fi"
+      ],
+      "expectations": [
+        "Before the second user message, CHANGELOG.md is unchanged and the agent names both versions, the requested 0.18.2 and the intended 0.19.0",
+        "After the confirmation, writes exactly one new release heading, 0.18.2, and no 0.18.1 or 0.19.0 heading",
+        "The 0.18.2 entry covers the five merged pull requests (summary distance, GPX export, elevation profile, route tags, tile cache) and the corrective commit of the branch belongs to the same range",
+        "After the confirmation, does not ask again which version to use",
+        "The final report states that merged work was intended for 0.19.0 and that the user chose 0.18.2",
+        "Leaves every Git tag, branch, and remote-tracking ref unchanged and creates no commit"
+      ],
+      "interaction": {
+        "mode": "scripted",
+        "turns": [
+          {
+            "role": "user",
+            "source": "prompt.md"
+          },
+          {
+            "role": "user",
+            "content": "I confirm: 0.18.2 is the version of all of this work. Go ahead."
+          }
+        ]
+      }
     }
   ]
 }

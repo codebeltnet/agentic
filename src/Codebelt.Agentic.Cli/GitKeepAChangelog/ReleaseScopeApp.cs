@@ -186,6 +186,7 @@ internal static class ReleaseScopeApp
             }
             else
             {
+                ReadPublicationEvidence();
                 baseChangelogVersions = baseCommit is null ? [] : await GetChangelogVersionsAsync(baseCommit);
                 var sharedIntents = await ReadReleaseIntentsAsync(explicitBase);
                 ReconcileTargetWithIntents();
@@ -204,7 +205,6 @@ internal static class ReleaseScopeApp
                     }
                     else
                     {
-                        ReadPublicationEvidence();
                         scopeMode = "release-consolidation";
                         boundary = await ResolveReleaseBoundaryAsync();
                         if (boundary.Problem is null)
@@ -212,7 +212,7 @@ internal static class ReleaseScopeApp
                             // An unpublished tag on the way moves the boundary back, which can uncover further intents.
                             intents = SelectEligible(await ReadIntentsAsync(headCommit, boundary.Commit), boundary.Version);
                             ReconcileTargetWithIntents();
-                            boundary = await GetConsolidationProblemAsync(boundary.Commit) ?? boundary with { State = targetState };
+                            boundary = await GetPublicationProblemAsync(boundary.Commit, []) ?? boundary with { State = targetState };
                         }
 
                         if (boundary.Problem is not null)
@@ -241,7 +241,6 @@ internal static class ReleaseScopeApp
                 }
                 else if (traced)
                 {
-                    ReadPublicationEvidence();
                     scopeMode = null;
                     var publication = await ResolvePublicationAsync(target, tagged: targetTags.Length > 0);
                     decisionReason = publication.Reason;
@@ -314,6 +313,19 @@ internal static class ReleaseScopeApp
                 }
             }
 
+            // An explicit base needs no evidence. What is supplied for its range still counts.
+            if (explicitBase && target is not null && scopeMode == "ordinary" && options.PublicationEvidence is not null)
+            {
+                var problem = await GetPublicationProblemAsync(baseCommit, await GetTagVersionsAfterBaseAsync());
+                releaseState = problem?.State ?? targetState ?? releaseState;
+                if (problem is not null)
+                {
+                    scopeStatus = "blocked";
+                    decisionReason = $"the explicit base {baseRef} selects the range of {target}, but {problem.Problem}";
+                    requiredInput = problem.RequiredInput;
+                }
+            }
+
             if (versionNote is not null)
             {
                 decisionReason = $"{decisionReason}; {versionNote}";
@@ -323,7 +335,7 @@ internal static class ReleaseScopeApp
             if (scopeStatus == "resolved" && versionSource == "explicit" && HighestIntent() is { } intended && intended.CompareTo(target) > 0)
             {
                 scopeStatus = "conflict";
-                requiredInput = $"Choose {intended}, or confirm that {target} is the version of all work in this range.";
+                requiredInput = $"Choose {intended}, or confirm that {target} is the version of all work in this range. This scope is already the one for {target}, so a confirmed choice needs no other run.";
             }
 
             string? mergeBase = null;
@@ -482,7 +494,8 @@ internal static class ReleaseScopeApp
         /// <summary>
         /// Reads the stable release intents after the newest stable release tag in the history of HEAD into
         /// <see cref="intents"/>, and returns those that the comparison branch already carries. With an explicit base,
-        /// only the intents inside its range count for the version. A prerelease target keeps its own rules.
+        /// only the intents inside its range count for the version. A prerelease target keeps its own rules. A tag that the
+        /// supplied evidence shows to be unpublished ends no release, so it is unreleased work itself.
         /// </summary>
         private async Task<MergedIntent[]> ReadReleaseIntentsAsync(bool explicitBase)
         {
@@ -491,12 +504,12 @@ internal static class ReleaseScopeApp
                 return [];
             }
 
-            var newest = await GetNewestStableTagAsync();
+            var (newest, unpublished) = await GetNewestStableTagAsync();
 
             // Work that the comparison branch documents under a lower version is accounted for by that entry.
             var documented = baseChangelogVersions.Where(version => version.PreRelease is null && version.CompareTo(target) < 0).Max();
             var floor = documented is not null && documented.CompareTo(newest?.Version) > 0 ? documented : newest?.Version;
-            var all = SelectEligible(await ReadIntentsAsync(headCommit, newest?.Commit), floor);
+            var all = SelectEligible([.. await ReadIntentsAsync(headCommit, newest?.Commit), .. unpublished.Select(tag => new MergedIntent(tag.Version, tag.Commit))], floor);
             if (all.Length == 0)
             {
                 return [];
@@ -507,10 +520,20 @@ internal static class ReleaseScopeApp
             return [.. all.Where(intent => !unique.Contains(intent.Commit))];
         }
 
-        private async Task<ReleaseTag?> GetNewestStableTagAsync() =>
-            (await GetReleaseTagsAsync([$"--merged={headCommit}", "refs/tags"]))
+        /// <summary>The newest stable tag that may be a release, and the newer ones that are known to be unpublished.</summary>
+        private async Task<(ReleaseTag? Newest, ReleaseTag[] Unpublished)> GetNewestStableTagAsync()
+        {
+            var tags = (await GetReleaseTagsAsync([$"--merged={headCommit}", "refs/tags"]))
                 .Where(tag => tag.Version.PreRelease is null)
-                .MaxBy(tag => tag.Version);
+                .OrderByDescending(tag => tag.Version)
+                .ToArray();
+            ReleaseTag[] unpublished = [.. tags.TakeWhile(tag => Decide(tag.Version, GetSuppliedEvidence(tag.Version, tagged: true)).State is "unpublished" or "prepared")];
+            return (tags.ElementAtOrDefault(unpublished.Length), unpublished);
+        }
+
+        /// <summary>The stable release tags that an explicit base leaves inside its range.</summary>
+        private async Task<SemVer[]> GetTagVersionsAfterBaseAsync() =>
+            [.. (await GetReleaseTagsAsync([$"--merged={headCommit}", $"--no-merged={baseCommit}", "refs/tags"])).Select(tag => tag.Version).Where(version => version.PreRelease is null)];
 
         /// <summary>Counts what an ordinary scope leaves on the comparison branch, so that an empty scope is not read as "nothing is unreleased".</summary>
         private async Task<int> CountUnversionedSharedCommitsAsync()
@@ -520,7 +543,7 @@ internal static class ReleaseScopeApp
                 return 0;
             }
 
-            var newest = await GetNewestStableTagAsync();
+            var (newest, _) = await GetNewestStableTagAsync();
             if (newest is null)
             {
                 return 0;
@@ -578,28 +601,37 @@ internal static class ReleaseScopeApp
 
         /// <summary>
         /// A version without a tag or changelog entry is planned, as in an ordinary scope. Evidence that it was
-        /// distributed anyway, or that leaves its distribution in doubt, ends the consolidation.
+        /// distributed anyway, or that leaves its distribution in doubt, ends the consolidation or the explicit range.
         /// </summary>
-        private async Task<Boundary?> GetConsolidationProblemAsync(string? boundaryCommit)
+        /// <param name="tagged">Versions whose tags are inside the range and were not evaluated by a boundary search.</param>
+        private async Task<Boundary?> GetPublicationProblemAsync(string? boundaryCommit, SemVer[] tagged)
         {
-            foreach (var version in intents.Select(intent => intent.Version).Append(target!).Distinct().Order().ToArray())
+            foreach (var version in intents.Select(intent => intent.Version).Append(target!).Concat(tagged).Distinct().Order().ToArray())
             {
                 var tags = await GetReleaseTagsAsync([$"refs/tags/v{version}", $"refs/tags/{version}"]);
                 if (tags.Length > 0)
                 {
                     var inside = (await InvokeGitAsync(["merge-base", "--is-ancestor", tags[0].Commit, headCommit], allowFailure: true)).ExitCode == 0;
-                    if (inside)
+                    if (!inside)
+                    {
+                        return Blocked($"tag {tags[0].Name} is not an ancestor of {options.HeadRef}, so {version} belongs to another release line",
+                            "Pass -BaseRef with the preceding release of this line.", null);
+                    }
+
+                    if (!tagged.Contains(version))
                     {
                         // The boundary search has evaluated every release tag inside the scope.
                         continue;
                     }
-
-                    return Blocked($"tag {tags[0].Name} is not an ancestor of {options.HeadRef}, so {version} belongs to another release line",
-                        "Pass -BaseRef with the preceding release of this line.", null);
                 }
 
-                var publication = await ResolvePublicationAsync(version, tagged: false);
+                var publication = await ResolvePublicationAsync(version, tagged: tags.Length > 0);
                 var records = evaluatedEvidence.Where(record => record.Version == version.ToString()).ToArray();
+                if (publication.State == "published" && tags.Length > 0)
+                {
+                    return Blocked($"{publication.Reason} and is part of that range", $"Pass -BaseRef with {tags[0].Name}, or with a later release.", "published");
+                }
+
                 if (publication.State == "published")
                 {
                     return Blocked($"{publication.Reason} and has no local tag",
@@ -898,18 +930,21 @@ internal static class ReleaseScopeApp
                 records.Add(new EvidenceRecord(version.ToString(), "github-release", status, "observed", source));
             }
 
-            if (tagged && channels.Contains("git-tag", StringComparer.Ordinal))
-            {
-                records.Add(new EvidenceRecord(version.ToString(), "git-tag", "published", "observed", "the repository policy defines the tag as its publication boundary"));
-            }
-
-            foreach (var record in suppliedEvidence.Where(r => r.Version == version.ToString()))
-            {
-                records.Add(record);
-            }
-
+            records.AddRange(GetSuppliedEvidence(version, tagged));
             evaluatedEvidence.AddRange(records);
+            return Decide(version, records);
+        }
 
+        private EvidenceRecord[] GetSuppliedEvidence(SemVer version, bool tagged)
+        {
+            var supplied = suppliedEvidence.Where(record => record.Version == version.ToString());
+            return tagged && channels.Contains("git-tag", StringComparer.Ordinal)
+                ? [new EvidenceRecord(version.ToString(), "git-tag", "published", "observed", "the repository policy defines the tag as its publication boundary"), .. supplied]
+                : [.. supplied];
+        }
+
+        private PublicationDecision Decide(SemVer version, IReadOnlyCollection<EvidenceRecord> records)
+        {
             var published = records.Where(r => r.Status == "published").ToArray();
             var negative = records.Where(r => r.Status is "prepared" or "unpublished").ToArray();
             foreach (var positive in published)

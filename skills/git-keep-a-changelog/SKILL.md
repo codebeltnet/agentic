@@ -73,7 +73,7 @@ Only after this skill has been selected by explicit changelog or release-note in
 - Always maintain the Keep a Changelog compare-link footer at the bottom of the file.
 - **Never hard-wrap changelog prose.** Keep every paragraph and bullet item on one physical line, regardless of length or column width. Break lines only between Markdown structures, and rejoin wraps in prose you touch.
 - End each bullet with `,` and end the last bullet in each section with `.`.
-- A `blocked` or `conflict` scope (resolver exit code 2) stops every mode before any edit. Never substitute another range.
+- A `blocked` or `conflict` scope (resolver exit code 2) stops every mode before any edit. Only a `conflict` can continue without another run, after the user confirms the choice that it questions ([Settle a conflict](references/release-lifecycle.md#settle-a-conflict)). Never substitute another range.
 - Yolo/auto never widens the emitted range or includes the comparison boundary.
 - Do not dump commit subjects verbatim into the changelog.
 

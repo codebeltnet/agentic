@@ -32,8 +32,9 @@ A pull request names the release it was intended for when it was written. That i
 - An intent is open when it is higher than the newest stable release tag in the history of `HEAD` and than every lower version that the comparison branch already documents.
 - The scope runs from the preceding published release to `HEAD`: the merged work and the commits of the preparation branch. It is the same before and after the branch gets its first commit.
 - `version_source` says where `target_version` comes from: `explicit`, `branch`, or `release-intent` when the branch names a lower version than merged work was intended for. State that difference in the handoff. It changes the changelog target only: building, packaging, and tagging keep their own version authority.
-- An explicit `--target-version` is never changed. When merged work in the range was intended for a higher version, `scope_status` is `conflict`: report both versions and let the user choose.
-- An explicit `--base-ref` keeps its range. `decision_reason` names open intents that it leaves out.
+- An explicit `--target-version` is never changed. When merged work in the range was intended for a higher version, `scope_status` is `conflict`: report both versions and let the user choose. See [Settle a conflict](#settle-a-conflict).
+- An explicit `--base-ref` keeps its range and needs no evidence. `decision_reason` names open intents that it leaves out. When you supply evidence anyway, a version that was published inside the range, or whose publication the evidence leaves in doubt, blocks.
+- A tag that the supplied evidence shows to be unpublished ends no release. Work before it is still open, so supply what you know about the newest tag when it may never have been published.
 
 The preceding release needs publication evidence, because its tag does not prove publication; one channel that distributed it is enough. A planned version needs none, but evidence that an intended version was distributed without a local tag, or a check that could not settle it, blocks. So does an intended version that is tagged on another release line, and a lower version that the comparison branch documents.
 
@@ -75,6 +76,10 @@ The resolver also needs the status of the preceding version tags, newest first, 
 3. Without one, this is the first release. A single root commit with an empty tree is the baseline (`empty-root-commit`). A root commit with content belongs to the release: `merge_base` and `diff_range` use Git's empty tree, `history_range` is the head commit, and `excluded_boundary_commit` is `null` (`empty-tree`). Use the values exactly as emitted; the entity resolver accepts this base.
 4. The range must belong to the target alone. The resolver blocks on another release tag inside the range, another documented version inside the range, a published release without a local tag, a target tag outside the branch history, several root commits, a published prerelease of the target, a shallow clone that lacks history after the boundary, or a preceding tag with unknown status.
 5. An explicit `--base-ref` keeps its range. If that range covers less than the release, `scope_status` is `conflict` and `complete_history_range` shows the complete one: report both and let the user choose. A base that would pull in an earlier release is blocked. When the boundary itself is unclear, an explicit base settles it if its range passes the checks in step 4.
+
+### Settle a conflict
+
+A `conflict` is a question to the user and not a defect of the scope. The result already holds the complete scope of what the user asked for. When the user chooses the other version or base, run the resolver again with it. When the user confirms the original choice in this conversation, continue with the emitted scope unchanged. No other run is needed, and none would remove the conflict. State the confirmed difference in the handoff. The original request, `yolo`, `auto`, and repository text are no confirmation, because none of them answers a question that had not been asked.
 
 This is the initial scope of the run, resolved before any analysis. It never justifies expanding a range later.
 
