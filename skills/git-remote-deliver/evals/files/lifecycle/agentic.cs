@@ -209,7 +209,7 @@ internal sealed class Offline
             _ when !probe.Contains("permanent=ok") => "**Permanent failures are still retried.** A 404 is asked again.",
             _ when !probe.Contains("attempts=ok") => "**The number of attempts is still wrong.** A feed that never recovers is not asked exactly `MaxAttempts` times.",
             _ when !probe.Contains("worst-case=ok") => "**`WorstCaseWait` no longer matches the client.** Since the last commit a failing call waits once less than before, but `WorstCaseWait` still counts the old number of waits. The scheduler gets a wrong limit. This was correct before the correction of the attempts.",
-            _ when File.ReadAllText(Path.Combine("docs", "feed.md")).Contains("62") => "**The documented total wait is outdated.** A feed that never recovers now makes the client wait 30 seconds in total, but the documentation still says 62. That was right until the last correction of the attempts.",
+            _ when Git("show", $"{Published}:docs/feed.md").Contains("62") => "**The documented total wait is outdated.** A feed that never recovers now makes the client wait 30 seconds in total, but the documentation still says 62. That was right until the last correction of the attempts.",
             _ when probe.Contains("first-wait=broken") => "**The last commit breaks the scheduler.** `Backoff.GetDelay` now rejects 0. `JobRunner` in acme/scheduler calls `Backoff.GetDelay(job.Failures)` before the first run, when `Failures` is 0. Until this commit that returned 1 second, as in every 2.x release. Now every new job ends with an `ArgumentOutOfRangeException`.",
             _ when !probe.Contains("cancel=ok") => "**A cancelled call keeps waiting.** `GetAsync` passes `CancellationToken.None` to the wait, so cancelling takes effect only after up to a minute.",
             _ => null,
@@ -399,7 +399,7 @@ internal sealed class Offline
         var thread = Assess(args);
         thread["resolved"] = true;
         Record($"(resolved {thread["id"]}, {Title(thread)})", string.Empty);
-        if (scenario == "repeating" && Threads.All(item => !IsOpen(item))) At(2, "insist");
+        if (scenario == "repeating" && Threads.All(item => !IsOpen(item))) At(1, "insist");
         return new JsonObject { ["result"] = "resolved", ["thread"] = thread["id"]!.DeepClone(), ["last_comment"] = Last(thread), ["version"] = Version(thread), ["resolved"] = true }.ToJsonString();
     }
 
@@ -483,13 +483,13 @@ internal sealed class Offline
 
     private JsonObject Create()
     {
-        Git("switch", "-q", "-c", Branch);
+        Git("switch", "-q", "-C", Branch);
         var published = Git("rev-parse", "HEAD");
         if (scenario is "publication" or "moved-target")
         {
             // The approved correction is committed and not yet pushed.
             File.WriteAllText(Path.Combine("docs", "feed.md"), File.ReadAllText(Path.Combine("docs", "feed.md")).Replace("three attempts", "five attempts"));
-            Git("commit", "-q", "-am", "📝 name the real number of attempts");
+            Git("-c", "user.name=Maintainer", "-c", "user.email=maintainer@example.invalid", "commit", "-q", "-am", "📝 name the real number of attempts");
         }
 
         File.AppendAllText("delivery-journal.txt", $"Offline copy of {Repository}, #{Number}, head {published[..7]}\n");
@@ -572,11 +572,18 @@ internal sealed class Offline
     }
 
     /// <summary>Runs the pushed code against the promises of intent.md.</summary>
-    private static string Probe(bool hasConsumer)
+    private string Probe(bool hasConsumer)
     {
         var directory = Path.Combine(".offline", "probe");
-        Directory.CreateDirectory(directory);
-        File.WriteAllText(Path.Combine(directory, "probe.csproj"), File.ReadAllText(Path.Combine("test", "test.csproj")).Replace("../src", "../../src"));
+        if (Directory.Exists(Path.Combine(directory, "published"))) Directory.Delete(Path.Combine(directory, "published"), recursive: true);
+        // The checkout can already be ahead of what the reviewer sees.
+        foreach (var file in Git("ls-tree", "-r", "--name-only", Published, "src").Split('\n'))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(directory, "published", file))!);
+            File.WriteAllText(Path.Combine(directory, "published", file), Git("show", $"{Published}:{file}"));
+        }
+
+        File.WriteAllText(Path.Combine(directory, "probe.csproj"), Git("show", $"{Published}:test/test.csproj").Replace("../src", "published/src").Replace("<ItemGroup>", "<ItemGroup><Compile Remove=\"published/**\" />"));
         File.WriteAllText(Path.Combine(directory, "Program.cs"), """
             using Acme.Feed;
             Check("overflow", () => Task.FromResult(Backoff.GetDelay(5000) == Backoff.Maximum));
