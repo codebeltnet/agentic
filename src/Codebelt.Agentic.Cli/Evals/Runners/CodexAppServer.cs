@@ -578,6 +578,8 @@ internal sealed partial class CodexEvalRunner
     private static void SyncProjectedRepository(ExecutionProjection projection)
     {
         var logicalRepo = projection.LogicalRun.WorkingDirectoryPath;
+        // Git marks its object files read-only, and Windows neither overwrites nor deletes such files.
+        EvalPaths.ClearReadOnlyAttributes(logicalRepo);
         foreach (var relative in projection.InitialRepositoryFiles)
         {
             if (!File.Exists(System.IO.Path.Combine(projection.PhysicalWorkingDirectory, relative)))

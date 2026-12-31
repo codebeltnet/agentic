@@ -1,0 +1,1 @@
+Offline copy 2. The simulation in agentic.cs reads this file.

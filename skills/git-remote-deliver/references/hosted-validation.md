@@ -37,7 +37,7 @@ Call a failure transient only with evidence for the infrastructure cause, such a
 
 | Result | Meaning |
 | --- | --- |
-| `retried` | A new attempt exists. Go on monitoring. |
+| `retried` | A new attempt exists. Inspect, and watch from there. |
 | `run-active` | This run, or another run of the same workflow for the commit, has not ended, or somebody else restarted it. GitHub cannot rerun jobs before a run ends. Monitor, then decide again. |
 | `not-failed` | The latest attempt has no such failure. Inspect again. |
 

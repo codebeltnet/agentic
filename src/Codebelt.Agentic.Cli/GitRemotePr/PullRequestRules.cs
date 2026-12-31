@@ -579,7 +579,7 @@ internal static partial class PullRequestRules
 
     public static IEnumerable<JsonObject> Files(JsonObject evidence) => (evidence[PullRequestFields.Files] as JsonArray ?? []).OfType<JsonObject>();
 
-    private static string Canonical(JsonNode? node) => Clone(node)?.ToJsonString(Compact) ?? "null";
+    internal static string Canonical(JsonNode? node) => Clone(node)?.ToJsonString(Compact) ?? "null";
 
     /// <summary>Rebuilds a node from plain values, so a parsed node and a freshly created one always serialize alike.</summary>
     private static JsonNode? Clone(JsonNode? node) => node switch

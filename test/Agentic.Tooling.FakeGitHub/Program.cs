@@ -278,6 +278,11 @@ async Task<string> FilesAsync()
 
 async Task<string> CreateAsync(string[] arguments)
 {
+    if (Has("reject-create"))
+    {
+        throw new InvalidOperationException("HTTP 502: Bad Gateway");
+    }
+
     Log("create");
     Save(new JsonObject
     {
@@ -291,7 +296,8 @@ async Task<string> CreateAsync(string[] arguments)
         ["head"] = new JsonObject { ["ref"] = Branch, ["sha"] = await GitAsync("rev-parse", "HEAD"), ["repo"] = new JsonObject { ["full_name"] = "acme/widget" } },
         ["assignees"] = new JsonArray(),
     });
-    return "https://github.com/acme/widget/pull/7";
+    // GitHub applied the write, but its answer never arrives.
+    return Has("lose-create-answer") ? throw new InvalidOperationException("unexpected EOF") : "https://github.com/acme/widget/pull/7";
 }
 
 string Edit(string[] arguments)

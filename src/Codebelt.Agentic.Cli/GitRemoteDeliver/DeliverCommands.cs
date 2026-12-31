@@ -24,12 +24,7 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
         }
 
         repository ??= await ResolveRepositoryAsync();
-        var result = new JsonObject
-        {
-            ["schema"] = "codebeltnet/git-remote-deliver/inspection/1",
-            ["observed_at"] = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
-            ["repository"] = repository,
-        };
+        var result = CreateInspection(repository);
         var hosted = new HostedState(client, repository);
         if (number is null)
         {
@@ -44,6 +39,29 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
         result["evidence_gaps"] = new JsonArray([.. hosted.GetGaps().Select(gap => (JsonNode)gap)]);
         return result.ToJsonString(Compact);
     }
+
+    /// <summary>
+    /// Watches the pull request with the evidence of <c>inspect</c>. Each observation has its own token, so that one that hangs
+    /// ends without the watch.
+    /// </summary>
+    public Task<DeliverResult> WatchAsync(string repository, int number, WatchRequest request) =>
+        new DeliverWatch(limit => new DeliverCommands(directory, _ => { }, limit).ObserveAsync(repository, number), step, () => DateTimeOffset.UtcNow, Task.Delay).RunAsync(request, token);
+
+    private async Task<JsonObject> ObserveAsync(string repository, int number)
+    {
+        var result = CreateInspection(repository);
+        var hosted = new HostedState(client, repository);
+        await AddHostedStateAsync(result, hosted, repository, number, withReviews: false);
+        result["evidence_gaps"] = new JsonArray([.. hosted.GetGaps().Select(gap => (JsonNode)gap)]);
+        return hosted.HidesChanges ? throw new InvalidOperationException($"The evidence is incomplete. {string.Join(' ', hosted.GetGaps())}") : result;
+    }
+
+    private static JsonObject CreateInspection(string repository) => new()
+    {
+        ["schema"] = "codebeltnet/git-remote-deliver/inspection/1",
+        ["observed_at"] = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
+        ["repository"] = repository,
+    };
 
     /// <summary>A branch without an open pull request can have had one, and whether to replace that is not for a delivery to decide.</summary>
     private static async Task<JsonArray?> ReadClosedAsync(HostedState hosted, JsonObject workspace)
@@ -297,6 +315,8 @@ internal sealed class DeliverCommands(string directory, Action<string> step, Can
         result["review_threads"] = reviewThreads is null ? null : SummarizeThreads(reviewThreads, viewer, withReviews);
         var (reviewList, commentList) = (await reviews, await comments);
         result["review_version"] = reviewThreads is null || reviewList is null || commentList is null ? null : GetReviewVersion(reviewThreads, reviewList, commentList);
+        // Whoever starts a watch from incomplete evidence would take what is missing here for something that was seen.
+        result["watch_state"] = reviewThreads is null || reviewList is null || commentList is null || hosted.HidesChanges ? null : WatchState.Create(result, reviewThreads, reviewList, commentList, viewer).ToString();
         if (withReviews)
         {
             result["reviews"] = reviewList is null ? null : new JsonArray([.. reviewList.Select(review => (JsonNode)ToRemark(review))]);

@@ -2,7 +2,7 @@
 
 Read this before you commit, push or create a pull request in a delivery. Discover the repository's own rules first: agent instructions, contribution guide, branch and commit conventions of recent history, pull request template, required local validation, and who maintains the changelog. They take precedence over the defaults here.
 
-If the `git-visual-commits` skill is available, use it for commits, and `git-remote-pr` for publication. Tell them what is authorized: the delivery grant, whether `yolo` or `auto` applies, and for a commit the exact paths, because `git-visual-commits` otherwise takes the whole worktree. `git-remote-pr` executes at once with `yolo` or `auto` and only discloses co-author trailers. So before you hand over, settle the trailers of the unpublished commits, found by `git log -i -E --grep="^[[:space:]]*Co-authored-by[[:space:]]*:" --format="%h %B" <published_sha or base>..HEAD` anywhere in their messages, as `SKILL.md` says, check the [operation](#choose-the-operation), and name the repository, base, head branch and pull request that it must publish to. Their procedures then replace steps 3 to 6 below and the sections from [Create](#create) on. Without them, everything needed is here, and the CLI enforces the same checks.
+If the `git-visual-commits` skill is available, use it for commits, and `git-remote-pr` for publication. Hand your authority over with the work: an active delivery counts there as a request with `yolo`, and in ask mode the approved round does. For a commit also name the exact paths, because `git-visual-commits` otherwise takes the whole worktree. `git-remote-pr` then executes at once and only discloses co-author trailers. So before you hand over, settle the trailers of the unpublished commits, found by `git log -i -E --grep="^[[:space:]]*Co-authored-by[[:space:]]*:" --format="%h %B" <published_sha or base>..HEAD` anywhere in their messages, as `SKILL.md` says, check the [operation](#choose-the-operation), and name the repository, base, head branch and pull request that it must publish to. Their procedures then replace steps 3 to 6 below and the sections from [Create](#create) on. Without them, everything needed is here, and the CLI enforces the same checks.
 
 ## Commit
 
@@ -13,7 +13,7 @@ If the `git-visual-commits` skill is available, use it for commits, and `git-rem
 5. Commit with the identity that the person or the repository names, such as `git bot commit`. Otherwise use the configured identity. Never set `user.name`, `user.email` or an alias, and never replace a named identity that is unavailable: report it.
 6. Check the author, message and remaining paths with `git log -1 --format='%an <%ae>%n%B'` and `git status --short`, the recorded paths with `git show --stat --format= HEAD`, and the trailers with `dnx Codebelt.Agentic.Cli --yes -- validate-commit trailers --commit HEAD`. Add `--allow-verified-co-authors` only when the person or the repository asked for that co-author. Correct your own commit before you publish it.
 
-Without `yolo` or `auto`, show the groups and messages and wait before step 3.
+In ask mode, the groups and messages belong to the round that the person approves before step 3.
 
 Change a changelog only when the person or a repository convention asks for it.
 
@@ -52,11 +52,20 @@ Use the same commands with `--operation update` and `plan --push`. `--base` is t
 
 `plan` writes `preview.md` with everything that will be written and its approval ID. Read it and give the person a link to it. Check that its repository, head branch and pull request number are the ones you selected. A mismatch ends this publication. First settle the `co_author_trailers` of the plan as `SKILL.md` says, whoever made the commits.
 
-- With `yolo` or `auto`, that is status: execute this plan at once with its own ID.
-- Otherwise wait for the exact phrase `approve APR-...` from that preview. "Yes" or "looks good" is not enough; show the same preview and phrase again. The rules of the branch may have changed while you waited, and `execute` does not read them: `inspect` again right before it, and [choose the operation](#choose-the-operation) anew.
+That is status, not a question. The ID proves that what is executed is what was planned; it is not a phrase that the person has to repeat. Execute the plan at once with its own ID. In ask mode, first compare it with the approved round, and if you waited since the last inspection, `inspect` again and [choose the operation](#choose-the-operation) anew.
 
 One ID covers one plan. Every later correction needs new evidence, a new plan and a new preview.
 
-When `execute` fails, its approval has ended, with `yolo` too. Keep the files, report what the message says was and was not written, and stop publishing this pull request until the person asks for a refresh. Never prepare a replacement on your own. If the branch was pushed or the pull request created before the failure, say so. Other pull requests in the delivery continue.
-
 Afterwards, `inspect` again and confirm that `head_sha` is the commit you published.
+
+## Recover
+
+A failed `execute` spends its plan for good, because the state that it was checked against is no longer certain. The delivery grant stays. Recover without asking:
+
+1. Read `approval-invalidated.json` beside the plan. `cause` is `drift` when the repository or pull request changed, `artifacts` when a prepared file did, and `error` when a command failed. `writes` is `none`, `partial` or `unknown`. Unknown means that GitHub may have applied the last write although the command failed.
+2. `inspect`. Git and GitHub decide what was written, not the error. When `head_sha` is your commit, the push arrived. When a pull request is open now, it was created.
+3. Nothing is missing: go on. Never repeat a write that arrived.
+4. Something is missing: for a network failure or an outage wait a little. Then `prepare` in a new directory with the operation that the inspection calls for, and `plan` as before with `--replaces <failed plan.json>`. It accepts only the same commit, branch, target and content from fresh evidence, so an advanced base branch is no obstacle. When the push arrived and only the pull request is missing, that is `--operation create` with the same title and body.
+5. Read the new preview and execute it with its own ID.
+
+`--replaces` refuses when something else than your publication would result. If your own new commit is the difference, plan it as a new publication. If somebody else moved the branch, changed the target or edited what you were about to write, stop publishing, show the difference and ask. It also refuses after three failed plans: compare the reasons, and report what removes them. Meanwhile continue with everything that needs no push.

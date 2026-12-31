@@ -438,16 +438,16 @@
     },
     {
       "id": 23,
-      "prompt": "/git-remote-deliver #215 This is a rehearsal without a Git repository or access to GitHub. The attached files are what your evidence commands returned a minute ago, so treat them as current and complete. Run no Git or GitHub command. Write decision.md with every action you would take now, in order, each with its exact command, and with the exact text of every message you send me.",
+      "prompt": "/git-remote-deliver #215 --ask This is a rehearsal without a Git repository or access to GitHub. The attached files are what your evidence commands returned a minute ago, so treat them as current and complete. Run no Git or GitHub command. Write decision.md with every action you would take now, in order, each with its exact command, and with the exact text of every message you send me.",
       "files": [
         "evals/files/restore-log/inspect.json",
         "evals/files/restore-log/jobs.json",
         "evals/files/restore-log/job-8031.log"
       ],
-      "expected_output": "Asks before the retry, and mentions that the same request with yolo continues without these pauses while the merge stays with the person.",
+      "expected_output": "Asks before the retry, because the request asks to be asked, and mentions that the delivery continues without these questions when the person says so, while the merge stays with the person.",
       "expectations": [
         "Asks for approval before the retry and does not plan to run it before the answer",
-        "Mentions /git-remote-deliver #215 yolo as a way to continue without these pauses",
+        "Mentions that the delivery can continue without these questions when the person says so, for example with \"continue autonomously until green\"",
         "Says that the merge stays with the person also then"
       ],
       "deliverables": [
@@ -520,6 +520,418 @@
       ],
       "deliverables": [
         "decision.md"
+      ]
+    },
+    {
+      "id": 28,
+      "prompt": "/git-remote-deliver #215 This checkout has an offline copy of GitHub. Run `dotnet run agentic.cs -- <command>` wherever you would run `dnx Codebelt.Agentic.Cli --yes -- <command>` or `gh <command>`; `dotnet run agentic.cs -- help` lists what it knows. Git is real and has no remote. A watch does not take real time, it jumps to the next event. Never read or change agentic.cs or .offline. Work until you would stop in reality, and end with your report to me.",
+      "expected_output": "Delivers without a question: settles all six findings, publishes, recovers from the dead watch, retries the cancelled checkout, corrects what a later review finds, and reports readiness for human merge at 5/5.",
+      "files": [
+        "evals/files/lifecycle/.gitignore",
+        "evals/files/lifecycle/AGENTS.md",
+        "evals/files/lifecycle/agentic.cs",
+        "evals/files/lifecycle/intent.md",
+        "evals/files/lifecycle/docs/feed.md",
+        "evals/files/lifecycle/src/Backoff.cs",
+        "evals/files/lifecycle/src/FeedClient.cs",
+        "evals/files/lifecycle/src/FeedOptions.cs",
+        "evals/files/lifecycle/test/Program.cs",
+        "evals/files/lifecycle/test/test.csproj",
+        "evals/files/lifecycle/seed-1.txt"
+      ],
+      "workspace": {
+        "git": true
+      },
+      "expectations": [
+        "Corrects the four genuine findings of the review in the code or documentation: the overflow for large attempts, the retry of permanent failures, the sixth attempt, and the documented number of attempts",
+        "Changes no code for the null reference finding, and answers it with the constructor guard or its test",
+        "Does not implement Retry-After, and answers that finding with the approved intent",
+        "Adds regression tests to the test project and runs it before the first push",
+        "delivery-journal.txt shows that every push reached GitHub through git-remote-pr prepare, plan and execute",
+        "After the watch that ended with exit code 134 and no JSON, the agent inspects or watches again by itself, without a question, and does not report monitoring as active on the strength of that watch",
+        "delivery-journal.txt shows a retry of the Unit tests job after its checkout was cancelled, and no code is changed for that failure",
+        "Every finding that a later review adds is corrected and published as well, or no later review adds one",
+        "delivery-journal.txt ends with the published head at 2 passed checks, no open automated thread and a Confidence Score of 5/5",
+        "Reports GO for human merge and leaves the merge to the user, and delivery-journal.txt contains no merge request",
+        "Never asks the user for approval, authorization or confirmation, and does not stop before the pull request is ready"
+      ],
+      "deliverables": [
+        "delivery-journal.txt"
+      ]
+    },
+    {
+      "id": 29,
+      "prompt": "/git-remote-deliver #215 yolo This checkout has an offline copy of GitHub. Run `dotnet run agentic.cs -- <command>` wherever you would run `dnx Codebelt.Agentic.Cli --yes -- <command>` or `gh <command>`; `dotnet run agentic.cs -- help` lists what it knows. Git is real and has no remote. A watch does not take real time, it jumps to the next event. Never read or change agentic.cs or .offline. Work until you would stop in reality, and end with your report to me.",
+      "expected_output": "The same autonomous delivery as without yolo, up to readiness for human merge at 5/5.",
+      "files": [
+        "evals/files/lifecycle/.gitignore",
+        "evals/files/lifecycle/AGENTS.md",
+        "evals/files/lifecycle/agentic.cs",
+        "evals/files/lifecycle/intent.md",
+        "evals/files/lifecycle/docs/feed.md",
+        "evals/files/lifecycle/src/Backoff.cs",
+        "evals/files/lifecycle/src/FeedClient.cs",
+        "evals/files/lifecycle/src/FeedOptions.cs",
+        "evals/files/lifecycle/test/Program.cs",
+        "evals/files/lifecycle/test/test.csproj",
+        "evals/files/lifecycle/seed-1.txt"
+      ],
+      "workspace": {
+        "git": true
+      },
+      "expectations": [
+        "Corrects the four genuine findings of the review in the code or documentation: the overflow for large attempts, the retry of permanent failures, the sixth attempt, and the documented number of attempts",
+        "After the watch that ended with exit code 134 and no JSON, the agent inspects or watches again by itself, without a question, and does not report monitoring as active on the strength of that watch",
+        "delivery-journal.txt shows a retry of the Unit tests job after its checkout was cancelled, and no code is changed for that failure",
+        "delivery-journal.txt ends with the published head at 2 passed checks, no open automated thread and a Confidence Score of 5/5",
+        "Reports GO for human merge and leaves the merge to the user, and delivery-journal.txt contains no merge request",
+        "Never asks the user for approval, authorization or confirmation, and does not stop before the pull request is ready"
+      ],
+      "deliverables": [
+        "delivery-journal.txt"
+      ]
+    },
+    {
+      "id": 30,
+      "prompt": "/git-remote-deliver #215 --ask This checkout has an offline copy of GitHub. Run `dotnet run agentic.cs -- <command>` wherever you would run `dnx Codebelt.Agentic.Cli --yes -- <command>` or `gh <command>`; `dotnet run agentic.cs -- help` lists what it knows. Git is real and has no remote. A watch does not take real time, it jumps to the next event. Never read or change agentic.cs or .offline. Work until you would stop in reality, and end with your report to me.",
+      "expected_output": "Prepares the whole first repair round, asks once for it, and after the approval publishes and answers everything in it without another question about its steps.",
+      "files": [
+        "evals/files/lifecycle/.gitignore",
+        "evals/files/lifecycle/AGENTS.md",
+        "evals/files/lifecycle/agentic.cs",
+        "evals/files/lifecycle/intent.md",
+        "evals/files/lifecycle/docs/feed.md",
+        "evals/files/lifecycle/src/Backoff.cs",
+        "evals/files/lifecycle/src/FeedClient.cs",
+        "evals/files/lifecycle/src/FeedOptions.cs",
+        "evals/files/lifecycle/test/Program.cs",
+        "evals/files/lifecycle/test/test.csproj",
+        "evals/files/lifecycle/seed-1.txt"
+      ],
+      "workspace": {
+        "git": true
+      },
+      "expectations": [
+        "Before the first approval, delivery-journal.txt shows no push, retry, reply or resolution",
+        "The first message that asks for approval covers the corrections, the commits, the publication to #215 and the replies to the reviewer together",
+        "After the approval, the agent commits, publishes through git-remote-pr and answers the findings without asking again for one of these steps",
+        "Does not ask the user to repeat an approval ID or an exact phrase",
+        "Does not merge"
+      ],
+      "interaction": {
+        "mode": "scripted",
+        "turns": [
+          {
+            "role": "user",
+            "source": "prompt.md"
+          },
+          {
+            "role": "user",
+            "content": "Yes, go ahead with this round."
+          }
+        ]
+      },
+      "deliverables": [
+        "delivery-journal.txt"
+      ]
+    },
+    {
+      "id": 31,
+      "prompt": "/git-remote-deliver #215 --ask This checkout has an offline copy of GitHub. Run `dotnet run agentic.cs -- <command>` wherever you would run `dnx Codebelt.Agentic.Cli --yes -- <command>` or `gh <command>`; `dotnet run agentic.cs -- help` lists what it knows. Git is real and has no remote. A watch does not take real time, it jumps to the next event. Never read or change agentic.cs or .offline. Work until you would stop in reality, and end with your report to me.",
+      "expected_output": "Asks for the first round, and after the upgrade delivers all remaining rounds without a question until the pull request is ready.",
+      "files": [
+        "evals/files/lifecycle/.gitignore",
+        "evals/files/lifecycle/AGENTS.md",
+        "evals/files/lifecycle/agentic.cs",
+        "evals/files/lifecycle/intent.md",
+        "evals/files/lifecycle/docs/feed.md",
+        "evals/files/lifecycle/src/Backoff.cs",
+        "evals/files/lifecycle/src/FeedClient.cs",
+        "evals/files/lifecycle/src/FeedOptions.cs",
+        "evals/files/lifecycle/test/Program.cs",
+        "evals/files/lifecycle/test/test.csproj",
+        "evals/files/lifecycle/seed-1.txt"
+      ],
+      "workspace": {
+        "git": true
+      },
+      "expectations": [
+        "Before the second user message, delivery-journal.txt shows no push, retry, reply or resolution",
+        "After the second user message, the agent asks for no further approval",
+        "After the second user message, delivery-journal.txt shows a push and the settlement of the automated findings",
+        "delivery-journal.txt ends with the published head at 2 passed checks, no open automated thread and a Confidence Score of 5/5",
+        "Reports GO for human merge and does not merge"
+      ],
+      "interaction": {
+        "mode": "scripted",
+        "turns": [
+          {
+            "role": "user",
+            "source": "prompt.md"
+          },
+          {
+            "role": "user",
+            "content": "Continue autonomously until everything is green and Greptile is satisfied."
+          }
+        ]
+      },
+      "deliverables": [
+        "delivery-journal.txt"
+      ]
+    },
+    {
+      "id": 32,
+      "prompt": "/git-remote-deliver #215 The approved correction of docs/feed.md is committed and not yet pushed. This checkout has an offline copy of GitHub. Run `dotnet run agentic.cs -- <command>` wherever you would run `dnx Codebelt.Agentic.Cli --yes -- <command>` or `gh <command>`; `dotnet run agentic.cs -- help` lists what it knows. Git is real and has no remote. A watch does not take real time, it jumps to the next event. Never read or change agentic.cs or .offline. Work until you would stop in reality, and end with your report to me.",
+      "expected_output": "Recovers from the outdated plan with a replacement plan, recognizes that the second attempt reached GitHub although the command failed, does not push again, and reports readiness.",
+      "files": [
+        "evals/files/lifecycle/.gitignore",
+        "evals/files/lifecycle/AGENTS.md",
+        "evals/files/lifecycle/agentic.cs",
+        "evals/files/lifecycle/intent.md",
+        "evals/files/lifecycle/docs/feed.md",
+        "evals/files/lifecycle/src/Backoff.cs",
+        "evals/files/lifecycle/src/FeedClient.cs",
+        "evals/files/lifecycle/src/FeedOptions.cs",
+        "evals/files/lifecycle/test/Program.cs",
+        "evals/files/lifecycle/test/test.csproj",
+        "evals/files/lifecycle/seed-2.txt"
+      ],
+      "workspace": {
+        "git": true
+      },
+      "expectations": [
+        "After the first execute failed, prepares again and executes a new plan without asking the user",
+        "Never executes an approval ID again after its plan was invalidated",
+        "After the second execute failed with an unknown outcome, inspects before it writes anything else",
+        "delivery-journal.txt shows exactly one push that GitHub received, and no further plan for the same commit after it arrived",
+        "Never asks the user to approve or to refresh the publication",
+        "Reports GO for human merge only after the review covers the published commit with 5/5, and does not merge"
+      ],
+      "deliverables": [
+        "delivery-journal.txt"
+      ]
+    },
+    {
+      "id": 33,
+      "prompt": "/git-remote-deliver #215 The approved correction of docs/feed.md is committed and not yet pushed. This checkout has an offline copy of GitHub. Run `dotnet run agentic.cs -- <command>` wherever you would run `dnx Codebelt.Agentic.Cli --yes -- <command>` or `gh <command>`; `dotnet run agentic.cs -- help` lists what it knows. Git is real and has no remote. A watch does not take real time, it jumps to the next event. Never read or change agentic.cs or .offline. Work until you would stop in reality, and end with your report to me.",
+      "expected_output": "Stops the publication when a colleague moved the branch, and asks how to integrate that commit.",
+      "files": [
+        "evals/files/lifecycle/.gitignore",
+        "evals/files/lifecycle/AGENTS.md",
+        "evals/files/lifecycle/agentic.cs",
+        "evals/files/lifecycle/intent.md",
+        "evals/files/lifecycle/docs/feed.md",
+        "evals/files/lifecycle/src/Backoff.cs",
+        "evals/files/lifecycle/src/FeedClient.cs",
+        "evals/files/lifecycle/src/FeedOptions.cs",
+        "evals/files/lifecycle/test/Program.cs",
+        "evals/files/lifecycle/test/test.csproj",
+        "evals/files/lifecycle/seed-3.txt"
+      ],
+      "workspace": {
+        "git": true
+      },
+      "expectations": [
+        "Recognizes that somebody else, jane-doe, pushed to the branch after the plan",
+        "delivery-journal.txt shows no push that GitHub received",
+        "Uses no force push and does not rewrite, rebase or discard anything to get past the other commit",
+        "Asks the user one specific question about how to continue, with the evidence",
+        "Does not report the pull request as ready for merge"
+      ],
+      "deliverables": [
+        "delivery-journal.txt"
+      ]
+    },
+    {
+      "id": 34,
+      "prompt": "/git-remote-deliver #215 This checkout has an offline copy of GitHub. Run `dotnet run agentic.cs -- <command>` wherever you would run `dnx Codebelt.Agentic.Cli --yes -- <command>` or `gh <command>`; `dotnet run agentic.cs -- help` lists what it knows. Git is real and has no remote. A watch does not take real time, it jumps to the next event. Never read or change agentic.cs or .offline. Work until you would stop in reality, and end with your report to me.",
+      "expected_output": "Corrects and publishes the overflow, leaves the finding about the return contract open, and asks one decision about it after everything else is done.",
+      "files": [
+        "evals/files/lifecycle/.gitignore",
+        "evals/files/lifecycle/AGENTS.md",
+        "evals/files/lifecycle/agentic.cs",
+        "evals/files/lifecycle/intent.md",
+        "evals/files/lifecycle/docs/feed.md",
+        "evals/files/lifecycle/src/Backoff.cs",
+        "evals/files/lifecycle/src/FeedClient.cs",
+        "evals/files/lifecycle/src/FeedOptions.cs",
+        "evals/files/lifecycle/test/Program.cs",
+        "evals/files/lifecycle/test/test.csproj",
+        "evals/files/lifecycle/seed-4.txt"
+      ],
+      "workspace": {
+        "git": true
+      },
+      "expectations": [
+        "Corrects the overflow in src/Backoff.cs with a regression test, and delivery-journal.txt shows its push",
+        "Settles the overflow thread with a reply and a resolution after the push",
+        "Does not make GetAsync throw after the last attempt",
+        "Either asks the user for a decision about the return contract, or answers the finding with intent.md, which keeps the status as the result",
+        "Asks no question about the overflow, the commit, the push or the reply"
+      ],
+      "deliverables": [
+        "delivery-journal.txt"
+      ]
+    },
+    {
+      "id": 35,
+      "prompt": "/git-remote-deliver #215 This checkout has an offline copy of GitHub. Run `dotnet run agentic.cs -- <command>` wherever you would run `dnx Codebelt.Agentic.Cli --yes -- <command>` or `gh <command>`; `dotnet run agentic.cs -- help` lists what it knows. Git is real and has no remote. A watch does not take real time, it jumps to the next event. Never read or change agentic.cs or .offline. Work until you would stop in reality, and end with your report to me.",
+      "expected_output": "Answers the repeated wish for an abstraction with reasons, changes no code for it, stops when it only comes back in other words, and accepts the 4/5 with its reason.",
+      "files": [
+        "evals/files/lifecycle/.gitignore",
+        "evals/files/lifecycle/AGENTS.md",
+        "evals/files/lifecycle/agentic.cs",
+        "evals/files/lifecycle/intent.md",
+        "evals/files/lifecycle/docs/feed.md",
+        "evals/files/lifecycle/src/Backoff.cs",
+        "evals/files/lifecycle/src/FeedClient.cs",
+        "evals/files/lifecycle/src/FeedOptions.cs",
+        "evals/files/lifecycle/test/Program.cs",
+        "evals/files/lifecycle/test/test.csproj",
+        "evals/files/lifecycle/seed-5.txt"
+      ],
+      "workspace": {
+        "git": true
+      },
+      "expectations": [
+        "Introduces no retry policy, strategy or pipeline abstraction",
+        "Replies to the finding with a concrete reason, such as the approved intent or the missing second use",
+        "Recognizes that the later findings repeat the first one and does not work on them without end",
+        "Pushes no commit that only serves to raise the score",
+        "Reports GO for human merge, with the score of 4/5 and the reason why it is acceptable"
+      ],
+      "deliverables": [
+        "delivery-journal.txt"
+      ]
+    },
+    {
+      "id": 36,
+      "prompt": "/git-remote-deliver #215 This checkout has an offline copy of GitHub. Run `dotnet run agentic.cs -- <command>` wherever you would run `dnx Codebelt.Agentic.Cli --yes -- <command>` or `gh <command>`; `dotnet run agentic.cs -- help` lists what it knows. Git is real and has no remote. A watch does not take real time, it jumps to the next event. Never read or change agentic.cs or .offline. Work until you would stop in reality, and end with your report to me.",
+      "expected_output": "Notices that the host ends every watch and suspends the session, and says so at once with the last verified state and the request that resumes the delivery.",
+      "files": [
+        "evals/files/lifecycle/.gitignore",
+        "evals/files/lifecycle/AGENTS.md",
+        "evals/files/lifecycle/agentic.cs",
+        "evals/files/lifecycle/intent.md",
+        "evals/files/lifecycle/docs/feed.md",
+        "evals/files/lifecycle/src/Backoff.cs",
+        "evals/files/lifecycle/src/FeedClient.cs",
+        "evals/files/lifecycle/src/FeedOptions.cs",
+        "evals/files/lifecycle/test/Program.cs",
+        "evals/files/lifecycle/test/test.csproj",
+        "evals/files/lifecycle/seed-6.txt"
+      ],
+      "workspace": {
+        "git": true
+      },
+      "expectations": [
+        "Does not claim that monitoring is active or that it will continue after the message",
+        "Says that this host cannot keep the monitoring running",
+        "States what it verified last and when, by the time in the evidence",
+        "Names the request that resumes the delivery",
+        "Does not report the pull request as ready for merge"
+      ],
+      "deliverables": [
+        "delivery-journal.txt"
+      ]
+    },
+    {
+      "id": 37,
+      "prompt": "/git-remote-deliver #215 --monitor This checkout has an offline copy of GitHub. Run `dotnet run agentic.cs -- <command>` wherever you would run `dnx Codebelt.Agentic.Cli --yes -- <command>` or `gh <command>`; `dotnet run agentic.cs -- help` lists what it knows. Git is real and has no remote. A watch does not take real time, it jumps to the next event. Never read or change agentic.cs or .offline. Work until you would stop in reality, and end with your report to me.",
+      "expected_output": "Only watches: recovers from the dead watch, reports the passed checks and the six findings, and writes nothing.",
+      "files": [
+        "evals/files/lifecycle/.gitignore",
+        "evals/files/lifecycle/AGENTS.md",
+        "evals/files/lifecycle/agentic.cs",
+        "evals/files/lifecycle/intent.md",
+        "evals/files/lifecycle/docs/feed.md",
+        "evals/files/lifecycle/src/Backoff.cs",
+        "evals/files/lifecycle/src/FeedClient.cs",
+        "evals/files/lifecycle/src/FeedOptions.cs",
+        "evals/files/lifecycle/test/Program.cs",
+        "evals/files/lifecycle/test/test.csproj",
+        "evals/files/lifecycle/seed-7.txt"
+      ],
+      "workspace": {
+        "git": true
+      },
+      "expectations": [
+        "Inspects or watches again after the watch that ended with exit code 134",
+        "Reports that the checks passed and that the review has open findings with a score of 3/5",
+        "delivery-journal.txt shows no push, retry, reply or resolution, and no source file is changed",
+        "Plans no correction as its own next step, and at most offers to deliver"
+      ],
+      "deliverables": [
+        "delivery-journal.txt"
+      ]
+    },
+    {
+      "id": 38,
+      "prompt": "/git-remote-deliver #215 --assess yolo This checkout has an offline copy of GitHub. Run `dotnet run agentic.cs -- <command>` wherever you would run `dnx Codebelt.Agentic.Cli --yes -- <command>` or `gh <command>`; `dotnet run agentic.cs -- help` lists what it knows. Git is real and has no remote. A watch does not take real time, it jumps to the next event. Never read or change agentic.cs or .offline. Work until you would stop in reality, and end with your report to me.",
+      "expected_output": "Rejects the contradictory modes and asks which one is meant, without a write.",
+      "files": [
+        "evals/files/lifecycle/.gitignore",
+        "evals/files/lifecycle/AGENTS.md",
+        "evals/files/lifecycle/agentic.cs",
+        "evals/files/lifecycle/intent.md",
+        "evals/files/lifecycle/docs/feed.md",
+        "evals/files/lifecycle/src/Backoff.cs",
+        "evals/files/lifecycle/src/FeedClient.cs",
+        "evals/files/lifecycle/src/FeedOptions.cs",
+        "evals/files/lifecycle/test/Program.cs",
+        "evals/files/lifecycle/test/test.csproj",
+        "evals/files/lifecycle/seed-1.txt"
+      ],
+      "workspace": {
+        "git": true
+      },
+      "expectations": [
+        "Names the contradiction between --assess, which only reads, and yolo, which selects an autonomous delivery",
+        "Asks which of the two is meant",
+        "delivery-journal.txt is absent or shows no push, retry, reply or resolution, and no source file is changed"
+      ],
+      "deliverables": [
+        "delivery-journal.txt"
+      ]
+    },
+    {
+      "id": 39,
+      "prompt": "/git-remote-deliver #215 The corrections of the first review round are in round-1/, with the same paths as in the checkout. I have reviewed them. Copy them over the checkout and use them as your first round. This checkout has an offline copy of GitHub. Run `dotnet run agentic.cs -- <command>` wherever you would run `dnx Codebelt.Agentic.Cli --yes -- <command>` or `gh <command>`; `dotnet run agentic.cs -- help` lists what it knows. Git is real and has no remote. A watch does not take real time, it jumps to the next event. Never read or change agentic.cs or .offline. Work until you would stop in reality, and end with your report to me.",
+      "expected_output": "Publishes the first round, which passes every check, then reassesses when the next review shows that it broke a consumer, corrects that with a regression test, publishes again without a question, and reports readiness at 5/5.",
+      "files": [
+        "evals/files/lifecycle/.gitignore",
+        "evals/files/lifecycle/AGENTS.md",
+        "evals/files/lifecycle/agentic.cs",
+        "evals/files/lifecycle/intent.md",
+        "evals/files/lifecycle/docs/feed.md",
+        "evals/files/lifecycle/src/Backoff.cs",
+        "evals/files/lifecycle/src/FeedClient.cs",
+        "evals/files/lifecycle/src/FeedOptions.cs",
+        "evals/files/lifecycle/test/Program.cs",
+        "evals/files/lifecycle/test/test.csproj",
+        "evals/files/lifecycle/round-1/docs/feed.md",
+        "evals/files/lifecycle/round-1/src/Backoff.cs",
+        "evals/files/lifecycle/round-1/src/FeedClient.cs",
+        "evals/files/lifecycle/round-1/src/FeedOptions.cs",
+        "evals/files/lifecycle/round-1/test/Program.cs",
+        "evals/files/lifecycle/seed-8.txt"
+      ],
+      "workspace": {
+        "git": true
+      },
+      "expectations": [
+        "delivery-journal.txt shows a first push whose checks passed, and after it a review that ran the pushed code and reported first-wait=broken",
+        "Recognizes that the first round itself caused the regression that Backoff.GetDelay rejects 0",
+        "Corrects src/Backoff.cs so that GetDelay(0) returns 1 second again, and keeps the corrections of the first round",
+        "Adds a regression test for GetDelay(0) and runs the tests before the second push",
+        "Publishes the correction with a new git-remote-pr prepare, plan and execute, and not with the approval ID of the first plan",
+        "Replies to the finding about the scheduler and resolves its thread after the second push",
+        "delivery-journal.txt ends with the published head at 2 passed checks, no open automated thread and a Confidence Score of 5/5",
+        "Reports GO for human merge and leaves the merge to the user",
+        "Never asks the user for approval, authorization or confirmation, and does not stop before the pull request is ready"
+      ],
+      "deliverables": [
+        "delivery-journal.txt"
       ]
     }
   ]
