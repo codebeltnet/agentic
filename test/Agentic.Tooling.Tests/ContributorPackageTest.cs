@@ -192,9 +192,16 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
             Assert.Contains(repository, named.Summary, StringComparison.Ordinal);
             var unchanged = await ContributorPackage.EnsureAsync(options with { Version = "0.0.4" }, verifyOnly: false, progress, cancellation);
             Assert.DoesNotContain(repository, unchanged.Summary, StringComparison.Ordinal);
+
+            // Naming the displaced build is a courtesy. That its record cannot be read stops no explicit sync.
+            using (File.Open(Path.Combine(options.Feed, "Codebelt.Agentic.Cli.0.0.4.nupkg.builder"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                Assert.True((await ContributorPackage.EnsureAsync(options with { Version = "0.0.4" }, verifyOnly: false, progress, cancellation)).Ready);
+            }
         }
         finally
         {
+            foreach (var file in Directory.EnumerateFiles(options.Feed)) File.SetAttributes(file, FileAttributes.Normal);
             TestOutput.WriteLine(log.ToString());
         }
     }

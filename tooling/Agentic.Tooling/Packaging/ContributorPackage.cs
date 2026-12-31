@@ -86,8 +86,19 @@ internal static class ContributorPackage
         var packages = options.GlobalPackagesFolder ?? await ResolveGlobalPackagesFolderAsync(cancellationToken).ConfigureAwait(false);
         var latest = await FindLatestOfficialAsync(options, cancellationToken).ConfigureAwait(false);
         // An explicit version is never taken from what is active, but the build that it displaces is still reported.
-        var active = await FindInterimAsync(options, latest, packages, verifyOnly, progress, cancellationToken).ConfigureAwait(false);
-        var interim = resolution.Resolved?.Source == VersionAuthoritySource.Explicit ? null : active;
+        var isExplicit = resolution.Resolved?.Source == VersionAuthoritySource.Explicit;
+        InterimBuild? active;
+        try
+        {
+            active = await FindInterimAsync(options, latest, packages, verifyOnly, progress, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (isExplicit && exception is IOException or UnauthorizedAccessException)
+        {
+            progress.Warning($"{AgenticCliVersion.PackageId}: the active build could not be identified, so it is not named if this sync replaces it: {exception.Message}");
+            active = null;
+        }
+
+        var interim = isExplicit ? null : active;
         var intended = resolution.Resolved is { } named && IsNewer(named.Version, latest) ? named.Version : null;
         var isOwnBuild = interim?.Fingerprint == Fingerprint(options.RepositoryRoot);
 
@@ -240,12 +251,14 @@ internal static class ContributorPackage
     private static async Task<(bool IsCurrent, string[] Refs)> ListDefaultBranchAsync(string repositoryRoot, CancellationToken cancellationToken)
     {
         const string local = "refs/heads/main";
+        const string guess = "refs/remotes/origin/main";
         var head = await AgenticCliVersion.RunGitAsync(repositoryRoot, ["symbolic-ref", "--quiet", "HEAD"], cancellationToken).ConfigureAwait(false);
         var isCurrent = head.Lines is [local, ..];
         var refs = new List<string>();
-        foreach (var candidate in new[] { "refs/remotes/origin/HEAD", "refs/remotes/origin/main", local })
+        foreach (var candidate in new[] { "refs/remotes/origin/HEAD", guess, local })
         {
-            if (candidate == local && isCurrent) continue;
+            // The guess about the remote only stands in for the branch that origin/HEAD would name.
+            if ((candidate == local && isCurrent) || (candidate == guess && refs.Count > 0)) continue;
             var (exit, _) = await AgenticCliVersion.RunGitAsync(repositoryRoot, ["rev-parse", "--verify", "--quiet", candidate], cancellationToken).ConfigureAwait(false);
             if (exit == 0) refs.Add(candidate);
         }
