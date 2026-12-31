@@ -51,7 +51,12 @@ Publish only from a checkout with `workspace.is_pull_request_head` true, or for 
 
 Ask when a change would alter a public contract or established behavior, reverse a human decision, grow the scope, add a dependency, need a redesign, trade off performance, compatibility or security, disclose something, or disturb somebody else's work. Also ask when several reasonable solutions differ materially, the target or your authority is unclear, access is missing, or recovery is exhausted. Give the evidence, your recommendation and the one decision you need.
 
-Everything else is work and not a question, also after a mistake of your own. A question about one part never stops the others: first do everything else that is granted, then ask, and go on monitoring while you wait.
+What was decided already is no question either:
+
+- Restore established behavior that a correction of this delivery broke, as you would fix any other defect. Whoever reviewed that correction approved its purpose, not a side effect that nobody noticed.
+- Decline a suggestion that would add what the approved intent rules out, postpones or never asked for. Reply with that reason, and resolve the thread. Only a wish to follow it would be a decision.
+
+Everything else is work, also after a mistake of your own. A question about one part never stops the others: first do everything else that is granted, then ask, and go on monitoring while you wait.
 
 ### Ask mode
 
