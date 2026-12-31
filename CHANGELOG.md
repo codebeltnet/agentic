@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.19.0] - 2026-12-30
+## [0.19.0] - 2026-12-31
 
 This minor release adds the `git-worktree-hardlink` and `git-remote-deliver` skills and the `cli-development-version` repository tooling command. It consolidates the unpublished work intended for 0.18.1 and 0.19.0 into this entry, so that `git-keep-a-changelog` writes one entry for 0.19.0 and blocks when the publication of 0.18.0 is unclear. It also fixes how `git-remote-pr` identifies a remote and refuses an authorized push when a remote's push URL leads to another repository. The `git-remote-deliver` skill needs `Codebelt.Agentic.Cli` 0.19.0, because an older CLI does not have its command.
 

@@ -157,6 +157,97 @@ public class ReleaseScopeConsolidationSafeguardTest : Test
         Assert.Equal(count == 1, scope.Text("decision_reason")!.Contains("which the explicit base leaves out", StringComparison.Ordinal));
     }
 
+    /// <summary>An explicit base needs no evidence, but what is supplied is never ignored.</summary>
+    [Theory]
+    [InlineData("0.19.0", "published", "published")] // the target itself, without a tag
+    [InlineData("0.18.1", "published", "published")] // an intent inside the range, without a tag
+    [InlineData("0.18.1", "unknown", "unknown")]
+    [InlineData("0.18.0", "published", "planned")] // the base, which is outside of the range
+    [InlineData("0.19.0", "prepared", "prepared")]
+    public async Task ExplicitBaseWithEvidence_ShouldBlockWhenItsRangeWasPublished(string version, string status, string state)
+    {
+        using var fixture = new ReleaseScopeFixture();
+        var (_, merged) = await ImportAsync(fixture, "0.18.0", Preparation, Reproduction);
+
+        var scope = await fixture.ResolveAsync(["--base-ref", "v0.18.0", .. fixture.Evidence(Package, (version, "nuget:demo", status, "observed"))]);
+
+        Assert.Equal(state, scope.Text("release_state"));
+        if (state is "planned" or "prepared")
+        {
+            Assert.Equal(0, scope.ExitCode);
+            Assert.Equal(fixture.Shas(merged), scope.Commits);
+            return;
+        }
+
+        ReleaseScopeContinuationTest.AssertBlocked(scope);
+        Assert.Contains(version, scope.Text("required_input"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("published", 2)]
+    [InlineData("unpublished", 0)]
+    [InlineData(null, 0)]
+    public async Task ExplicitBaseBeforeAnotherTag_ShouldBlockOnlyWhenThatTagWasPublished(string? status, int exitCode)
+    {
+        using var fixture = new ReleaseScopeFixture();
+        var (release, _, tip) = await ImportTaggedAsync(fixture, "V1.1.0/new (#1)");
+        List<(string, string, string, string)> evidence = [("1.0.0", "nuget:demo", "published", "observed")];
+        if (status is not null) evidence.Add(("1.1.0", "nuget:demo", status, "observed"));
+
+        var scope = await fixture.ResolveAsync(["--base-ref", "v1.0.0", .. fixture.Evidence(Package, [.. evidence])]);
+
+        Assert.Equal(exitCode, scope.ExitCode);
+        if (exitCode == 2)
+        {
+            Assert.Equal("published", scope.Text("release_state"));
+            Assert.Contains("v1.1.0", scope.Text("required_input"), StringComparison.Ordinal);
+            return;
+        }
+
+        Assert.Equal(fixture.Sha(release), scope.Text("comparison_commit"));
+        Assert.Contains(fixture.Sha(tip), scope.Commits);
+    }
+
+    /// <summary>A tag at the tip of the merged work hides that work only as long as nobody knows that it was never published.</summary>
+    [Theory]
+    [InlineData("V1.1.0/new (#1)", "unpublished", true)]
+    [InlineData("Tidy the build", "unpublished", true)]
+    [InlineData("V1.1.0/new (#1)", "published", false)]
+    [InlineData("V1.1.0/new (#1)", "unknown", false)]
+    [InlineData("V1.1.0/new (#1)", null, false)]
+    public async Task TagKnownToBeUnpublished_ShouldNotEndTheSearchForUnreleasedWork(string subject, string? status, bool consolidates)
+    {
+        using var fixture = new ReleaseScopeFixture();
+        var (release, merged, tip) = await ImportTaggedAsync(fixture, subject);
+        List<(string, string, string, string)> evidence = [("1.0.0", "nuget:demo", "published", "observed")];
+        if (status is not null) evidence.Add(("1.1.0", "nuget:demo", status, "observed"));
+
+        var scope = await fixture.ResolveAsync(fixture.Evidence(Package, [.. evidence]));
+
+        if (consolidates)
+        {
+            AssertConsolidated(fixture, scope, "1.2.0", release, [merged, tip]);
+            Assert.Equal(["v1.1.0"], scope.SupersededTags);
+            return;
+        }
+
+        Assert.Equal(0, scope.ExitCode);
+        Assert.Equal("ordinary", scope.Text("scope_mode"));
+        Assert.Equal(fixture.Shas(tip), scope.Commits);
+    }
+
+    /// <summary>The published 1.0.0, one merged commit that is tagged v1.1.0, and one commit on the branch of 1.2.0.</summary>
+    private static async Task<(int Release, int Merged, int Tip)> ImportTaggedAsync(ReleaseScopeFixture fixture, string subject)
+    {
+        var release = Release(fixture, "1.0.0");
+        var merged = fixture.Commit("main", "a.txt", "a", from: release, subject: subject);
+        fixture.Ref("refs/tags/v1.1.0", merged);
+        fixture.Ref("refs/remotes/origin/main", merged);
+        var tip = fixture.Commit("v1.2.0/release", "b.txt", "b", from: merged);
+        await fixture.ImportAsync("v1.2.0/release");
+        return (release, merged, tip);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -174,6 +265,7 @@ public class ReleaseScopeConsolidationSafeguardTest : Test
         Assert.Equal("explicit", scope.Text("version_source"));
         Assert.Equal(fixture.Shas(merged), scope.Commits);
         Assert.Contains("Choose 0.19.0", scope.Text("required_input"), StringComparison.Ordinal);
+        Assert.Contains("needs no other run", scope.Text("required_input"), StringComparison.Ordinal);
     }
 
     [Theory]

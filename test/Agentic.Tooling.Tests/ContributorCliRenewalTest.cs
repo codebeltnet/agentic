@@ -114,6 +114,16 @@ public sealed class ContributorCliRenewalTest(ITestOutputHelper output) : Test(o
             await GitAsync(expression, ["commit", "-am", "change the CLI"], cancellation);
             await AssertRefusedAsync();
 
+            // A branch that names the same version has no better claim to the package that the other worktree built and uses.
+            await GitAsync(expression, ["checkout", "--quiet", "-b", "v0.0.3/expression"], cancellation);
+            await AssertRefusedAsync();
+            Assert.Equal(active, await RunsAsync());
+            // Neither does it when the sources of that build have moved on, because nothing tells then whose build it is.
+            File.AppendAllText(Path.Combine(owner, capability), "// moved on\n");
+            await AssertRefusedAsync();
+            await GitAsync(owner, ["checkout", "--", "src"], cancellation);
+            await GitAsync(expression, ["checkout", "--quiet", "expression-smith"], cancellation);
+
             // Neither may it take a version that another branch names when its own feed holds nothing to warn about.
             await GitAsync(owner, ["checkout", "--quiet", "-b", "v0.0.2/deliver"], cancellation);
             var fresh = await ContributorPackage.EnsureAsync(options with { Feed = temp.File("fresh-feed") }, verifyOnly: false, new ProgressWriter(log, "sync-skill-install", quiet: false, heartbeats: false, TimeSpan.FromMinutes(1)), cancellation);
