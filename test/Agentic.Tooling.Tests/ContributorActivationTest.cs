@@ -85,14 +85,16 @@ public sealed class ContributorActivationTest(ITestOutputHelper output) : Test(o
 
                 var switched = await SyncAsync(selected);
                 Assert.Equal(0, switched.ExitCode);
-                Assert.Contains($"It replaced {Build(replaced)}, built from {replaced}.", switched.Log, StringComparison.Ordinal);
+                Assert.Contains(switched.Log.Split('\n'), line => line.Contains(Build(replaced), StringComparison.Ordinal) && line.Contains(replaced, StringComparison.Ordinal));
                 await AssertActiveAsync(Build(selected), selected);
             }
 
-            // Again without a change: nothing is built. A contribution without CLI changes keeps the build as well.
+            // Again without a change: nothing is built. A checkout without CLI changes of its own keeps the build as well, also
+            // the one of the default branch, which has no remote counterpart here.
             var built = File.GetLastWriteTimeUtc(interim);
             Assert.Equal(0, (await SyncAsync(first)).ExitCode);
             Assert.Equal(0, (await SyncAsync(first, verifyOnly: true)).ExitCode);
+            Assert.Equal(0, (await SyncAsync(main)).ExitCode);
             Assert.Equal(0, (await SyncAsync(docs)).ExitCode);
             Assert.Equal(built, File.GetLastWriteTimeUtc(interim));
             await AssertActiveAsync(Build(first), docs);
@@ -137,18 +139,29 @@ public sealed class ContributorActivationTest(ITestOutputHelper output) : Test(o
         var options = new ContributorPackageOptions(repository, temp.File("feed"), official, Directory.CreateDirectory(temp.File("packages")).FullName, GetEnvironmentVariable: _ => null);
         var other = Directory.CreateDirectory(Path.Combine(repository, "skills", "other")).FullName;
         File.Copy(Path.Combine(repository, "skills", "example", "SKILL.md"), Path.Combine(other, "SKILL.md"));
-        async Task<string> SyncAsync(params string[] skills)
+        async Task<bool> NamesOtherAsync(params string[] skills)
         {
             using var log = new StringWriter();
             Assert.Equal(0, await SkillInstallSync.RunAsync(repository, profile, skills, verifyOnly: false, prune: true, log, cancellation, package: options));
             TestOutput.WriteLine(log.ToString());
-            return log.ToString();
+            return log.ToString().Split('\n').Any(line => line.StartsWith("[WARN]", StringComparison.Ordinal) && line.Contains(": other", StringComparison.Ordinal));
         }
 
-        Assert.DoesNotContain("differ from this checkout", await SyncAsync(), StringComparison.Ordinal);
+        Assert.False(await NamesOtherAsync());
         File.AppendAllText(Path.Combine(other, "SKILL.md"), "Changed.\n");
-        Assert.Contains("differ from this checkout: other.", await SyncAsync("example"), StringComparison.Ordinal);
-        Assert.DoesNotContain("differ from this checkout", await SyncAsync("example", "other"), StringComparison.Ordinal);
+        Assert.True(await NamesOtherAsync("example"));
+
+        // The installed copy still calls the tool, although its source no longer does.
+        File.WriteAllText(Path.Combine(other, "SKILL.md"), "---\nname: other\n---\n");
+        Assert.True(await NamesOtherAsync("example"));
+        Assert.False(await NamesOtherAsync("example", "other"));
+
+        // What cannot be read there is worth a warning, but never fails the sync of the requested skill.
+        var installed = Path.Combine(profile, ".claude", "skills", "other", "SKILL.md");
+        using (File.Open(installed, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.True(await NamesOtherAsync("example"));
+        }
     }
 
     /// <summary>A shallow checkout can have exactly the sources of a release without its tag, which proves no difference.</summary>

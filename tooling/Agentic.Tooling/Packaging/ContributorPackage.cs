@@ -85,8 +85,9 @@ internal static class ContributorPackage
 
         var packages = options.GlobalPackagesFolder ?? await ResolveGlobalPackagesFolderAsync(cancellationToken).ConfigureAwait(false);
         var latest = await FindLatestOfficialAsync(options, cancellationToken).ConfigureAwait(false);
-        var interim = resolution.Resolved?.Source == VersionAuthoritySource.Explicit ? null
-            : await FindInterimAsync(options, latest, packages, verifyOnly, progress, cancellationToken).ConfigureAwait(false);
+        // An explicit version is never taken from what is active, but the build that it displaces is still reported.
+        var active = await FindInterimAsync(options, latest, packages, verifyOnly, progress, cancellationToken).ConfigureAwait(false);
+        var interim = resolution.Resolved?.Source == VersionAuthoritySource.Explicit ? null : active;
         var intended = resolution.Resolved is { } named && IsNewer(named.Version, latest) ? named.Version : null;
         var isOwnBuild = interim?.Fingerprint == Fingerprint(options.RepositoryRoot);
 
@@ -120,9 +121,9 @@ internal static class ContributorPackage
 
             version = target.Version;
             readiness = await ActivateAsync(options, target, isUnpublished: target.IsTemporary || (version == interim?.Version && interim.PublicationFailure is null), latest, packages, verifyOnly, progress, cancellationToken).ConfigureAwait(false);
-            if (readiness.Ready && !verifyOnly && interim is not null)
+            if (readiness.Ready && !verifyOnly && active is not null && (active.Version != version || active.Fingerprint != Fingerprint(options.RepositoryRoot)))
             {
-                readiness = readiness with { Summary = $"{readiness.Summary} It replaced {interim.Reported}{(interim.Builder is { } builder ? $", built from {builder.Path}" : string.Empty)}." };
+                readiness = readiness with { Summary = $"{readiness.Summary} It replaced {active.Reported}{(active.Builder is { } builder ? $", built from {builder.Path}" : string.Empty)}." };
             }
 
             // Without an interim package the official one runs, also when the search does not list it yet or cannot be reached.
@@ -196,7 +197,8 @@ internal static class ContributorPackage
             return false;
         }
 
-        foreach (var baseline in await ListDefaultBranchAsync(repositoryRoot, cancellationToken).ConfigureAwait(false))
+        var (isDefaultBranch, baselines) = await ListDefaultBranchAsync(repositoryRoot, cancellationToken).ConfigureAwait(false);
+        foreach (var baseline in baselines)
         {
             if (await IsUnchangedSinceSplitAsync(repositoryRoot, baseline, cancellationToken).ConfigureAwait(false))
             {
@@ -204,7 +206,8 @@ internal static class ContributorPackage
             }
         }
 
-        return false;
+        // Without a remote one, the local default branch is the baseline itself, so nothing on it is a contribution of its own.
+        return isDefaultBranch && baselines.Length == 0;
     }
 
     private static bool IsSamePath(string first, string second) => string.Equals(
@@ -230,15 +233,24 @@ internal static class ContributorPackage
     }
 
     /// <summary>
-    /// The default branch, remote and local: either may be ahead, and what a checkout shares with one of them is not its own
-    /// change. A branch is no baseline for itself, so on the local one only the remote counts.
+    /// Whether the checkout is on the default branch, and the existing refs of that branch, remote and local: either may be
+    /// ahead, and what a checkout shares with one of them is not its own change. A branch is no baseline for itself, so on the
+    /// local one only the remote counts. Git sets <c>origin/HEAD</c> only when it clones.
     /// </summary>
-    private static async Task<string[]> ListDefaultBranchAsync(string repositoryRoot, CancellationToken cancellationToken)
+    private static async Task<(bool IsCurrent, string[] Refs)> ListDefaultBranchAsync(string repositoryRoot, CancellationToken cancellationToken)
     {
-        const string remote = "refs/remotes/origin/HEAD";
         const string local = "refs/heads/main";
         var head = await AgenticCliVersion.RunGitAsync(repositoryRoot, ["symbolic-ref", "--quiet", "HEAD"], cancellationToken).ConfigureAwait(false);
-        return head.Lines is [local, ..] ? [remote] : [remote, local];
+        var isCurrent = head.Lines is [local, ..];
+        var refs = new List<string>();
+        foreach (var candidate in new[] { "refs/remotes/origin/HEAD", "refs/remotes/origin/main", local })
+        {
+            if (candidate == local && isCurrent) continue;
+            var (exit, _) = await AgenticCliVersion.RunGitAsync(repositoryRoot, ["rev-parse", "--verify", "--quiet", candidate], cancellationToken).ConfigureAwait(false);
+            if (exit == 0) refs.Add(candidate);
+        }
+
+        return (isCurrent, [.. refs]);
     }
 
     private static async Task<bool> IsUnchangedSinceSplitAsync(string repositoryRoot, string other, CancellationToken cancellationToken)
@@ -1045,14 +1057,22 @@ internal static class ContributorPackage
             _entries.Add((path, backup));
         }
 
+        /// <summary>The replacement works from here on. A backup that cannot be deleted is only litter, and no reason to undo it.</summary>
         public void Commit()
         {
-            foreach (var (_, backup) in _entries)
-            {
-                Delete(backup);
-            }
-
+            string?[] backups = [.. _entries.Select(entry => entry.Backup)];
             _entries.Clear();
+            foreach (var backup in backups)
+            {
+                try
+                {
+                    Delete(backup);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    // Neither NuGet nor this sync reads a path with the name of a backup.
+                }
+            }
         }
 
         public void Rollback()

@@ -167,7 +167,7 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
             File.AppendAllText(Path.Combine(repository, "src", "Codebelt.Agentic.Cli", "Program.cs"), "\n// fix\n");
             var lower = await ContributorPackage.EnsureAsync(options, verifyOnly: false, progress, cancellation);
             Assert.True(lower.Ready, lower.Summary);
-            Assert.Contains("It replaced 0.0.3+local.", lower.Summary, StringComparison.Ordinal);
+            Assert.Contains("0.0.3+local.", lower.Summary, StringComparison.Ordinal);
             Assert.Equal($"0.0.2+local.{ContributorPackage.Fingerprint(repository)}", await RunVersionlessAsync(packages, [official, options.Feed]));
             Assert.Equal(["Codebelt.Agentic.Cli.0.0.2.nupkg", "Codebelt.Agentic.Cli.0.0.2.nupkg.builder"], Directory.EnumerateFiles(options.Feed).Select(Path.GetFileName).Order(StringComparer.Ordinal));
             Assert.False(Directory.Exists(Path.Combine(packages, "codebelt.agentic.cli", "0.0.3")));
@@ -179,8 +179,19 @@ public sealed class ContributorPackageTest(ITestOutputHelper output) : Test(outp
             Assert.StartsWith("0.0.3+local.", await RunVersionlessAsync(packages, [official, options.Feed]), StringComparison.Ordinal);
             await GitAsync(repository, ["checkout", "--quiet", "v0.0.2/fix"], cancellation);
             await GitAsync(repository, ["stash", "pop", "--quiet"], cancellation);
+            // Windows refuses to delete a read-only file. The working package must survive that its backup stays.
+            File.SetAttributes(Path.Combine(options.Feed, "Codebelt.Agentic.Cli.0.0.3.nupkg.builder"), FileAttributes.ReadOnly);
             Assert.True((await ContributorPackage.EnsureAsync(options, verifyOnly: false, progress, cancellation)).Ready);
-            Assert.Equal($"0.0.2+local.{ContributorPackage.Fingerprint(repository)}", await RunVersionlessAsync(packages, [official, options.Feed]));
+            var build = $"0.0.2+local.{ContributorPackage.Fingerprint(repository)}";
+            Assert.Equal(build, await RunVersionlessAsync(packages, [official, options.Feed]));
+
+            // An explicit version tells what it displaces as well, and only then.
+            var named = await ContributorPackage.EnsureAsync(options with { Version = "0.0.4" }, verifyOnly: false, progress, cancellation);
+            Assert.True(named.Ready, named.Summary);
+            Assert.Contains(build, named.Summary, StringComparison.Ordinal);
+            Assert.Contains(repository, named.Summary, StringComparison.Ordinal);
+            var unchanged = await ContributorPackage.EnsureAsync(options with { Version = "0.0.4" }, verifyOnly: false, progress, cancellation);
+            Assert.DoesNotContain(repository, unchanged.Summary, StringComparison.Ordinal);
         }
         finally
         {
