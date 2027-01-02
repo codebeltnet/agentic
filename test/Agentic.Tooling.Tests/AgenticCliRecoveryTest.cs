@@ -78,6 +78,33 @@ public sealed class AgenticCliRecoveryTest(ITestOutputHelper output, PackedTool 
     }
 
     /// <summary>
+    /// A skill that takes its comparison from <c>inspect-branch</c> meets a cached CLI without it, and then a repository that pins
+    /// that CLI. Neither may print anything that could pass for a comparison.
+    /// </summary>
+    [Fact]
+    public async Task Refresh_ShouldSupplyAMissingBranchInspectionUnlessThePinForbidsIt()
+    {
+        string[] scope = ["inspect-branch", "scope"];
+        using var stale = Feed(StaleVersion);
+        using var consumer = new Consumer(tool, Launcher.Dnx);
+        var missing = await Run(consumer, scope, stale.Path);
+        var recovered = await Refresh(consumer, scope);
+        Pin(consumer, StaleVersion);
+        var pinned = await Refresh(consumer, scope, stale.Path);
+
+        Assert.All([missing, pinned], run =>
+        {
+            Assert.Equal(2, run.ExitCode);
+            Assert.Empty(run.Stdout);
+            Assert.DoesNotContain("inspect-branch", run.Stderr, StringComparison.Ordinal);
+            Assert.Contains("capabilities:", run.Stderr, StringComparison.Ordinal);
+        });
+        // The command now exists. Outside a repository its ordinary result is a failure, which is no reason to recover again.
+        Assert.Equal(1, recovered.ExitCode);
+        Assert.Contains("\"error\"", recovered.Stdout, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A repository can supply the CLI through its feed, a package folder that it ships, or its tool manifest. Replacing the
     /// sources or the configuration file does not stop the shipped folder; only starting <c>dnx</c> elsewhere stops all three.
     /// </summary>

@@ -157,7 +157,7 @@ public sealed class EvalProfileEnforcementTest(ITestOutputHelper output) : Test(
     [Fact]
     public async Task Run_ShouldUseTheReferenceForEveryWorkerAndGrader()
     {
-        using var scope = new Scope();
+        using var scope = new SkillEvaluationScope();
 
         var result = await scope.EvaluateAsync("run");
 
@@ -172,7 +172,7 @@ public sealed class EvalProfileEnforcementTest(ITestOutputHelper output) : Test(
     [InlineData("reference", "Use another model")]
     public async Task Run_ShouldRefuseAnUnauthorizedProfileBeforeAnySessionOrPackage(string choice, string? request)
     {
-        using var scope = new Scope();
+        using var scope = new SkillEvaluationScope();
         string[] selection = choice switch
         {
             "model" => ["--runner", "claude", "--model", AlternativeModel],
@@ -191,7 +191,7 @@ public sealed class EvalProfileEnforcementTest(ITestOutputHelper output) : Test(
     [Fact]
     public async Task Run_ShouldNotSubstituteAnotherHarnessWhenTheReferenceIsUnavailable()
     {
-        using var scope = new Scope(claude: false);
+        using var scope = new SkillEvaluationScope(claude: false);
 
         var result = await scope.EvaluateAsync("run");
 
@@ -203,7 +203,7 @@ public sealed class EvalProfileEnforcementTest(ITestOutputHelper output) : Test(
     [Fact]
     public async Task Package_ShouldKeepAnAuthorizedAlternativeForWorkersAndGraders()
     {
-        using var scope = new Scope();
+        using var scope = new SkillEvaluationScope();
         await scope.PrepareAsync(AlternativeSelection);
         var selection = EvalPaths.ReadJsonNode(scope.Manifest)["execution_selection"]!;
         Assert.Equal(AlternativeRequest, selection["human_request"]!.GetValue<string>());
@@ -229,7 +229,7 @@ public sealed class EvalProfileEnforcementTest(ITestOutputHelper output) : Test(
     [Fact]
     public async Task CaptureDefinitions_ShouldRefuseAGradingKeyChangedBetweenArms()
     {
-        using var scope = new Scope();
+        using var scope = new SkillEvaluationScope();
         await scope.PrepareAsync();
         var manifest = EvalPaths.ReadJsonNode(scope.Manifest).AsObject();
         var metadataPath = EvalManifestPaths.GetRunRecords(scope.Iteration, manifest)[0].MetadataPath;
@@ -246,7 +246,7 @@ public sealed class EvalProfileEnforcementTest(ITestOutputHelper output) : Test(
     [Fact]
     public async Task Package_ShouldNotRetryOrEscalateAFailedEvaluation()
     {
-        using var scope = new Scope();
+        using var scope = new SkillEvaluationScope();
         await scope.PrepareAsync();
         foreach (var record in EvalManifestPaths.GetRunRecords(scope.Iteration, EvalPaths.ReadJsonNode(scope.Manifest).AsObject()))
         {
@@ -262,7 +262,7 @@ public sealed class EvalProfileEnforcementTest(ITestOutputHelper output) : Test(
     [Fact]
     public async Task Package_ShouldRefuseAProfileChangedAfterPreparationOrRunWithoutAPackage()
     {
-        using var scope = new Scope();
+        using var scope = new SkillEvaluationScope();
         await scope.PrepareAsync();
         var profilePath = Path.Combine(scope.Iteration, "execution-profile.json");
         var profile = EvalPaths.ReadJsonNode(profilePath).AsObject();
@@ -293,7 +293,7 @@ public sealed class EvalProfileEnforcementTest(ITestOutputHelper output) : Test(
     [Fact]
     public async Task Grade_ShouldRefuseBeforeAnyGraderSessionAndFollowTheCommandContract()
     {
-        using var scope = new Scope();
+        using var scope = new SkillEvaluationScope();
         await scope.PrepareAsync(AlternativeSelection);
         foreach (var command in new[] { "fanout", "bridge" })
         {
@@ -324,7 +324,7 @@ public sealed class EvalProfileEnforcementTest(ITestOutputHelper output) : Test(
     [Fact]
     public async Task Grade_ShouldStartNoSessionWhileAnotherInvocationGradesTheIteration()
     {
-        using var scope = new Scope();
+        using var scope = new SkillEvaluationScope();
         await scope.PrepareAsync();
         foreach (var command in new[] { "fanout", "bridge" })
         {
@@ -346,70 +346,5 @@ public sealed class EvalProfileEnforcementTest(ITestOutputHelper output) : Test(
 
         Assert.Equal([0, 2], results.Select(result => result.ExitCode).Order());
         scope.AssertSessions(Reference.Model, workers: 2, graders: 2);
-    }
-
-    /// <summary>A consumer workspace with one skill, one case and only fake harnesses on PATH.</summary>
-    private sealed class Scope : IDisposable
-    {
-        private readonly TempDirectory root = new();
-        private readonly TempDirectory packages = new();
-        private readonly Dictionary<string, string> environment;
-        private readonly string config;
-
-        public Scope(bool claude = true)
-        {
-            var skill = Directory.CreateDirectory(Path.Combine(root.Path, "label")).FullName;
-            File.WriteAllText(Path.Combine(skill, "SKILL.md"), "---\nname: label\n---\nFormat a label.");
-            File.WriteAllText(root.File("cases.json"), """{"evals":[{"id":1,"prompt":"Label this","expected_output":"Fixture","expectations":["Is a label"]}]}""");
-            var bin = root.File("bin");
-            FakeHarness.WriteShim(bin, "codex", FakeHarness.Assembly("Agentic.Tooling.FakeCodex", "codex"));
-            if (claude) FakeHarness.WriteShim(bin, "claude", FakeHarness.Assembly("Agentic.Tooling.FakeClaude", "claude"));
-            config = Directory.CreateDirectory(root.File("fake-config")).FullName;
-            environment = new Dictionary<string, string>
-            {
-                // Without the fake, no host directory may supply a real claude either.
-                ["PATH"] = claude ? bin + Path.PathSeparator + FakeHarness.HostPathWithoutSandbox() : bin,
-                ["CLAUDE_CONFIG_DIR"] = config,
-                ["ANTHROPIC_API_KEY"] = string.Empty,
-                ["CLAUDE_CODE_OAUTH_TOKEN"] = string.Empty,
-            };
-        }
-
-        public string Root => root.Path;
-
-        public string Iteration => packages.File("iteration-1");
-
-        public string Manifest => Path.Combine(Iteration, "manifest.json");
-
-        public IReadOnlyList<JsonNode> Sessions => Directory.Exists(Path.Combine(config, "fake-sessions"))
-            ? [.. Directory.GetFiles(Path.Combine(config, "fake-sessions")).Select(EvalPaths.ReadJsonNode)]
-            : [];
-
-        public Task<SkillScriptResult> EvaluateAsync(string command, params string[] selection) => RunAsync(AgenticCli.Assembly,
-            ["skill-evaluations", command, "--skill", "label", "--definitions", "cases.json", "--output-root", packages.Path, .. selection]);
-
-        public async Task PrepareAsync(params string[] selection)
-        {
-            var result = await EvaluateAsync("prepare", selection);
-            Assert.True(result.ExitCode == 0, result.Stderr);
-        }
-
-        public Task<SkillScriptResult> PackageAsync(params string[] arguments) =>
-            RunAsync(Path.Combine(Iteration, "tools", "eval-runners", "cli", "eval-runner.dll"), arguments);
-
-        public void AssertSessions(string model, int workers, int graders)
-        {
-            Assert.All(Sessions, session => Assert.Equal((model, Reference.ReasoningEffort), (session["model"]!.GetValue<string>(), session["effort"]?.GetValue<string>())));
-            Assert.Equal((workers, graders), (Sessions.Count(session => session["role"]!.GetValue<string>() == "worker"), Sessions.Count(session => session["role"]!.GetValue<string>() == "grader")));
-        }
-
-        public void Dispose()
-        {
-            root.Dispose();
-            packages.Dispose();
-        }
-
-        private Task<SkillScriptResult> RunAsync(string assembly, IReadOnlyList<string> arguments) =>
-            SkillScript.RunAsync(DotnetHost.Resolve(), [assembly, .. arguments], root.Path, environment, TestContext.Current.CancellationToken);
     }
 }

@@ -39,7 +39,7 @@ internal static partial class EvalPaths
     public static string FileSha256Hex(string path) =>
         Sha256Hex(File.ReadAllBytes(path));
 
-    public static string? TreeSha256Hex(string root, IReadOnlyCollection<string>? excludeSegments = null)
+    public static string? TreeSha256Hex(string root, IReadOnlyCollection<string>? excludeSegments = null, string? excludeDirectory = null)
     {
         if (!Directory.Exists(root))
         {
@@ -51,6 +51,7 @@ internal static partial class EvalPaths
         foreach (var file in Directory.EnumerateFiles(fullRoot, "*", SearchOption.AllDirectories))
         {
             var relative = Path.GetRelativePath(fullRoot, file).Replace('\\', '/');
+            if (excludeDirectory is not null && relative.StartsWith(excludeDirectory + "/", StringComparison.OrdinalIgnoreCase)) continue;
             if (excludeSegments is { Count: > 0 }
                 && relative.Split('/').Any(seg => excludeSegments.Contains(seg, StringComparer.OrdinalIgnoreCase)))
             {

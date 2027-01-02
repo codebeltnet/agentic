@@ -1,6 +1,6 @@
 # Large releases and resumable runs
 
-Read this when a release scope or an existing draft is too large to hold in working context, or when a run resumes after an interruption. It changes how the work is organized, not what it must establish: complete commit coverage, net-diff reconciliation, entity and package classification, section validation, factual review, publication protection, and historical changelog integrity all still apply. Size is never a reason to stop; see the completion contract in `SKILL.md`.
+Read this when a release scope or an existing draft is too large to hold in working context, or when a run resumes after an interruption. It changes how the work is organized, not what it must establish: every step and check of `SKILL.md` still applies, and size is never a reason to stop.
 
 ## Checkpoint workspace
 
@@ -40,7 +40,7 @@ Independent read-only Git queries for different groups may run in parallel, abou
 
 ## Verify draft claims
 
-Load the target heading's existing bullets into `draft.md` as unverified, and verify each while processing the group it cites. Final-state evidence outranks both the draft and commit wording; record each contradiction with the evidence that settles it. Correct or remove an unsupported clause and continue: one bad claim never holds back the independent outcomes. An unverified bullet is remaining work. It is not a blocker, and it never survives into the written entry unverified.
+Load the target heading's existing bullets into `draft.md` as unverified, and verify each while processing the group it cites. Record each contradiction with the evidence that settles it, correct or remove the unsupported clause, and continue. An unverified bullet is remaining work, not a blocker, and it never reaches the written entry unverified.
 
 ## Finish or resume
 

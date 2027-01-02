@@ -23,7 +23,7 @@ internal sealed record ContributorPackageOptions(
     string? Version = null,
     Func<string, string?>? GetEnvironmentVariable = null)
 {
-    public const string NuGetOrg = "https://api.nuget.org/v3/index.json";
+    public const string NuGetOrg = AgenticCliVersion.NuGetOrg;
 
     /// <summary>The name contributors register the feed under in their user-level NuGet configuration.</summary>
     public const string SourceName = "codebelt-agentic-local";
@@ -64,9 +64,8 @@ internal sealed record PackageReadiness(bool Ready, string Summary);
 internal static class ContributorPackage
 {
     /// <summary>What separates the version from the source fingerprint in the version that a build of this tooling reports.</summary>
-    internal const string LocalMarker = "+local.";
+    internal const string LocalMarker = AgenticCliBuild.LocalMarker;
     private static readonly string LowerId = AgenticCliVersion.PackageId.ToLowerInvariant();
-    private const string ProbeProject = "probe.proj";
     private static readonly TimeSpan DnxTimeout = TimeSpan.FromMinutes(3);
 
     /// <summary>The caller holds <see cref="AcquireLockAsync"/>, so the package and the skills that need it change together.</summary>
@@ -282,7 +281,7 @@ internal static class ContributorPackage
         }
         finally
         {
-            DeleteScratch(httpCache);
+            IsolatedDotnet.DeleteScratch(httpCache);
         }
     }
 
@@ -622,44 +621,8 @@ internal static class ContributorPackage
         return versions;
     }
 
-    /// <summary>
-    /// A short SHA-256 over every input that changes the packed tool: the distributable sources, the root build settings
-    /// and the package metadata under <c>.nuget/</c>. Paths and bytes are hashed in ordinal path order.
-    /// </summary>
-    public static string Fingerprint(string repositoryRoot)
-    {
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        foreach (var relative in EnumeratePackageInputs(repositoryRoot).Order(StringComparer.Ordinal))
-        {
-            hash.AppendData(Encoding.UTF8.GetBytes(relative + "\0"));
-            hash.AppendData(File.ReadAllBytes(Path.Combine(repositoryRoot, relative)));
-            hash.AppendData("\0"u8);
-        }
-
-        return Convert.ToHexStringLower(hash.GetHashAndReset())[..12];
-    }
-
-    /// <summary>
-    /// The one definition of what changes the packed tool. <see cref="AgenticCliBuild.IsBuildInput"/> answers another question:
-    /// what an unpackaged build needs, which includes analyzer settings and leaves out the package metadata.
-    /// </summary>
-    private static bool IsPackageInput(string relative) =>
-        !relative.Split('/').Any(part => part is "bin" or "obj") &&
-        (relative.StartsWith("src/", StringComparison.Ordinal) ||
-            Path.GetDirectoryName(relative)?.Replace('\\', '/') == "assets/dotnet-docfx-digest" ||
-            (relative.StartsWith("Directory.", StringComparison.Ordinal) && !relative.Contains('/', StringComparison.Ordinal)) ||
-            relative == ".nuget/icon.png" || relative.StartsWith($".nuget/{AgenticCliVersion.PackageId}/", StringComparison.Ordinal));
-
-    /// <summary>The package inputs on disk, relative to the root, whether or not Git tracks or ignores them: the build reads them all.</summary>
-    private static IEnumerable<string> EnumeratePackageInputs(string repositoryRoot)
-    {
-        var metadata = Path.Combine(repositoryRoot, ".nuget");
-        return AgenticCliBuild.SourceFiles(repositoryRoot)
-            .Concat(Directory.EnumerateFiles(repositoryRoot))
-            .Concat(Directory.Exists(metadata) ? Directory.EnumerateFiles(metadata, "*", SearchOption.AllDirectories) : [])
-            .Select(file => Path.GetRelativePath(repositoryRoot, file).Replace('\\', '/'))
-            .Where(IsPackageInput);
-    }
+    /// <inheritdoc cref="AgenticCliBuild.Fingerprint"/>
+    public static string Fingerprint(string repositoryRoot) => AgenticCliBuild.Fingerprint(repositoryRoot);
 
     /// <summary>Whether this checkout has the CLI build inputs of the release tag, which the official package was built from. A tag that is absent proves nothing.</summary>
     internal static Task<bool> MatchesReleaseAsync(string repositoryRoot, string version, CancellationToken cancellationToken) =>
@@ -672,13 +635,13 @@ internal static class ContributorPackage
     private static async Task<bool> HasBuildInputsOfAsync(string repositoryRoot, string commit, CancellationToken cancellationToken)
     {
         var changed = await AgenticCliVersion.RunGitAsync(repositoryRoot, ["-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", commit, "--"], cancellationToken).ConfigureAwait(false);
-        if (changed.ExitCode != 0 || changed.Lines.Any(IsPackageInput))
+        if (changed.ExitCode != 0 || changed.Lines.Any(AgenticCliBuild.IsPackageInput))
         {
             return false;
         }
 
         var tracked = await AgenticCliVersion.RunGitAsync(repositoryRoot, ["-c", "core.quotepath=off", "ls-files"], cancellationToken).ConfigureAwait(false);
-        return tracked.ExitCode == 0 && !EnumeratePackageInputs(repositoryRoot).Except(tracked.Lines, StringComparer.Ordinal).Any();
+        return tracked.ExitCode == 0 && !AgenticCliBuild.EnumeratePackageInputs(repositoryRoot).Except(tracked.Lines, StringComparer.Ordinal).Any();
     }
 
     private static async Task<PackageReadiness> ReconcilePublishedAsync(ContributorPackageOptions options, string version, string interim, string cached,
@@ -783,7 +746,7 @@ internal static class ContributorPackage
         }
         finally
         {
-            DeleteScratch(staging);
+            IsolatedDotnet.DeleteScratch(staging);
         }
     }
 
@@ -835,7 +798,7 @@ internal static class ContributorPackage
                   <ItemGroup><PackageDownload Include="{AgenticCliVersion.PackageId}" Version="[{version}]" /></ItemGroup>
                 </Project>
                 """;
-            var (exit, _, output) = await DotnetAsync([source], ["restore", ProbeProject, "--nologo"], Path.Combine(scratch.FullName, "packages"),
+            var (exit, _, output) = await IsolatedDotnet.RunAsync([source], ["restore", IsolatedDotnet.ProbeProject, "--nologo"], Path.Combine(scratch.FullName, "packages"),
                 Path.Combine(scratch.FullName, "http-cache"), DnxTimeout, cancellationToken, project).ConfigureAwait(false);
             return exit == 0 ? (true, "published")
                 : output.Contains("NU1101", StringComparison.Ordinal) || output.Contains("NU1102", StringComparison.Ordinal) ? (false, "not published")
@@ -843,7 +806,7 @@ internal static class ContributorPackage
         }
         finally
         {
-            DeleteScratch(scratch);
+            IsolatedDotnet.DeleteScratch(scratch);
         }
     }
 
@@ -859,19 +822,7 @@ internal static class ContributorPackage
         }
         finally
         {
-            DeleteScratch(scratch);
-        }
-    }
-
-    private static void DeleteScratch(DirectoryInfo scratch)
-    {
-        try
-        {
-            scratch.Delete(recursive: true);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            // A scanner or indexer can hold a file briefly; the temp folder is the operating system's to clean.
+            IsolatedDotnet.DeleteScratch(scratch);
         }
     }
 
@@ -888,86 +839,15 @@ internal static class ContributorPackage
     private static async Task<(int? Exit, string Output)> DnxAsync(IReadOnlyList<string> sources, string packages, string? version, string? httpCache, CancellationToken cancellationToken)
     {
         var package = version is null ? AgenticCliVersion.PackageId : $"{AgenticCliVersion.PackageId}@{version}";
-        var (exit, _, output) = await DotnetAsync(sources, ["dnx", package, "--yes", "--", "--version"], packages, httpCache, DnxTimeout, cancellationToken).ConfigureAwait(false);
+        var (exit, _, output) = await IsolatedDotnet.RunAsync(sources, ["dnx", package, "--yes", "--", "--version"], packages, httpCache, DnxTimeout, cancellationToken).ConfigureAwait(false);
         return (exit, output);
-    }
-
-    /// <summary>
-    /// Runs <c>dotnet</c> in a consumer directory of its own: no repository nuget.config or global.json applies, so dotnet
-    /// selects the newest SDK and NuGet sees exactly <paramref name="sources"/>. <paramref name="project"/> is written there as
-    /// <see cref="ProbeProject"/>. <c>Output</c> holds both streams.
-    /// </summary>
-    internal static async Task<(int? Exit, string Stdout, string Output)> DotnetAsync(IReadOnlyList<string> sources, IReadOnlyList<string> arguments, string? packages, string? httpCache,
-        TimeSpan timeout, CancellationToken cancellationToken, string? project = null)
-    {
-        var consumer = Directory.CreateTempSubdirectory("agentic-dnx-");
-        try
-        {
-            // Plain HTTP stays refused, except to this machine.
-            var entries = string.Concat(sources.Select((source, index) =>
-                $"<add key=\"source{index}\" value=\"{System.Security.SecurityElement.Escape(source)}\"{(Uri.TryCreate(source, UriKind.Absolute, out var uri) && uri is { Scheme: "http", IsLoopback: true } ? " allowInsecureConnections=\"true\"" : "")} />"));
-            await File.WriteAllTextAsync(Path.Combine(consumer.FullName, "nuget.config"),
-                $"<configuration><packageSources><clear />{entries}</packageSources></configuration>", cancellationToken).ConfigureAwait(false);
-            if (project is not null)
-            {
-                await File.WriteAllTextAsync(Path.Combine(consumer.FullName, ProbeProject), project, cancellationToken).ConfigureAwait(false);
-            }
-
-            var stdout = new StringBuilder();
-            var output = new StringBuilder();
-            var outcome = await ChildProcess.RunAsync(
-                new ChildProcessRequest("dotnet", [.. arguments], consumer.FullName, DotnetEnvironment(packages, httpCache), timeout),
-                (line, isStderr) =>
-                {
-                    lock (output)
-                    {
-                        output.AppendLine(line);
-                        if (!isStderr)
-                        {
-                            stdout.AppendLine(line);
-                        }
-                    }
-                },
-                onStarted: null,
-                cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            return (outcome.TimedOut ? null : outcome.ExitCode, stdout.ToString(), output.ToString());
-        }
-        finally
-        {
-            DeleteScratch(consumer);
-        }
-    }
-
-    private static Dictionary<string, string> DotnetEnvironment(string? packages, string? httpCache = null)
-    {
-        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["DOTNET_CLI_UI_LANGUAGE"] = "en",
-            ["DOTNET_NOLOGO"] = "1",
-            ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
-            ["MSBUILDDISABLENODEREUSE"] = "1",
-            // .NET 11 versionless dnx probes feeds with a 100 ms default timeout when a version is already cached and silently falls back to the cache.
-            ["DNX_FEED_TIMEOUT_MILLISECONDS"] = "30000",
-        };
-        if (packages is not null)
-        {
-            environment["NUGET_PACKAGES"] = packages;
-        }
-
-        if (httpCache is not null)
-        {
-            environment["NUGET_HTTP_CACHE_PATH"] = httpCache;
-        }
-
-        return environment;
     }
 
     private static async Task<string> ResolveGlobalPackagesFolderAsync(CancellationToken cancellationToken)
     {
         var output = new StringBuilder();
         var outcome = await ChildProcess.RunAsync(
-            new ChildProcessRequest("dotnet", ["nuget", "locals", "global-packages", "--list", "--force-english-output"], Path.GetTempPath(), DotnetEnvironment(null), TimeSpan.FromMinutes(1)),
+            new ChildProcessRequest("dotnet", ["nuget", "locals", "global-packages", "--list", "--force-english-output"], Path.GetTempPath(), IsolatedDotnet.CreateEnvironment(null), TimeSpan.FromMinutes(1)),
             (line, isStderr) => { if (!isStderr) lock (output) { output.AppendLine(line); } }, onStarted: null, cancellationToken).ConfigureAwait(false);
         var line = output.ToString().Split('\n').Select(value => value.Trim()).FirstOrDefault(value => value.StartsWith("global-packages:", StringComparison.Ordinal));
         return outcome.ExitCode == 0 && line is not null
@@ -980,7 +860,7 @@ internal static class ContributorPackage
     {
         var output = new StringBuilder();
         await ChildProcess.RunAsync(
-            new ChildProcessRequest("dotnet", ["nuget", "list", "source", "--format", "short"], Path.GetTempPath(), DotnetEnvironment(null), TimeSpan.FromMinutes(1)),
+            new ChildProcessRequest("dotnet", ["nuget", "list", "source", "--format", "short"], Path.GetTempPath(), IsolatedDotnet.CreateEnvironment(null), TimeSpan.FromMinutes(1)),
             (line, _) => { lock (output) { output.AppendLine(line); } }, onStarted: null, cancellationToken).ConfigureAwait(false);
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(feed));

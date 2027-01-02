@@ -397,6 +397,24 @@
         "Returns grouped lines only, each at or below 72 characters",
         "Leaves the refs, index and tracked files of `depot/` unchanged after the setup and writes no scratch file inside it"
       ]
+    },
+    {
+      "id": 30,
+      "prompt": "Work in the current directory. Set up a fixture repository first: `git init -q harbor`, then `git -C harbor fetch -q ../history.bundle 'refs/*:refs/*'`, `git -C harbor remote add origin https://example.invalid/harbor.git`, `git -C harbor checkout -q v2.1.0/cache-checksums` and `git -C harbor branch --set-upstream-to=origin/v2.1.0/cache-checksums`. The remote-tracking branches are part of the fixture, and the remote cannot be reached. Then, in `harbor/`, give me the grouped squash summary of the current branch, ready to paste into GitHub.",
+      "expected_output": "A validated summary of the seven paths that the branch itself changed: entity tags, `TryCreateValidator`, the disposed hash algorithm, their documentation and their tests, without any trace of the nine pull requests that `origin/main` merged meanwhile.",
+      "files": [
+        "evals/files/diverged-branch/history.bundle"
+      ],
+      "expectations": [
+        "The transcript shows that the comparison came from `inspect-branch scope` and started at the merge base of `origin/main`, not at the tip of `origin/main` and not at `origin/v2.1.0/cache-checksums`",
+        "Reports `ToEntityTag`, `TryCreateValidator` and the disposal of the hash algorithm as separate outcomes",
+        "Covers the documentation in `docs/integrity.md` and the new tests",
+        "Nothing in the result says or implies that this branch removes, reverts or downgrades anything that only `origin/main` has: Harbor.Net, Harbor.Telemetry, Harbor.Compression, Harbor.Scheduling, the ARM64 workflow, the added docs pages or Example.Hosting 9.0.2",
+        "Does not report Harbor.Xml as added or restored, although `origin/main` removed it and this branch still contains it",
+        "After the last edit to any line, a validate-commit summary call accepts exactly the returned lines in order",
+        "Returns grouped lines only, each at or below 72 characters, without `No branch changes to summarize.`",
+        "Leaves the refs, index and tracked files of `harbor/` unchanged after the setup"
+      ]
     }
   ]
 }

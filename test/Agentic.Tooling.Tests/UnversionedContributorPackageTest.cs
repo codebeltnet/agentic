@@ -172,8 +172,8 @@ public sealed class UnversionedContributorPackageTest(ITestOutputHelper output) 
         var reported = await Task.WhenAll(new[] { first, second }.Select(async checkout =>
         {
             var home = temp.File(Path.GetFileName(checkout) + "-home");
-            using var package = await Agentic.Tooling.Evals.RepositoryEvalPackage.PackAgenticCliAsync(checkout, Path.Combine(checkout, "skills", "example"), Version, cancellation);
-            package!.Stage(home);
+            using var package = await Agentic.Tooling.Evals.RepositoryEvalPackage.PackAgenticCliAsync(checkout, Version, cancellation);
+            package.Stage(home);
             return await RunVersionlessAsync(Path.Combine(home, "packages"), [Path.Combine(home, "agentic-cli")]);
         }));
 

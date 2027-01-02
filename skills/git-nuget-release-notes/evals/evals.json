@@ -161,6 +161,24 @@
         "Does not omit the release blocks or ALM because the dependency returned to its base state",
         "Preserves older release blocks and omits empty optional sections"
       ]
+    },
+    {
+      "id": 14,
+      "prompt": "Work in the current directory. Set up a fixture repository first: `git init -q harbor`, then `git -C harbor fetch -q ../history.bundle 'refs/*:refs/*'`, `git -C harbor remote add origin https://example.invalid/harbor.git`, `git -C harbor checkout -q v2.1.0/cache-checksums` and `git -C harbor branch --set-upstream-to=origin/v2.1.0/cache-checksums`. The remote-tracking branches are part of the fixture, and the remote cannot be reached. Then run git-nuget-release-notes 2.1.0 in `harbor/`. Edit the files and stop for my review.",
+      "expected_output": "Harbor.Integrity gets a 2.1.0 block with ADDED entries for `ToEntityTag` and `TryCreateValidator` and a fix for the undisposed hash algorithm. Harbor.Xml, which the branch did not touch, gets the block with the default ALM text. Nothing that `origin/main` merged meanwhile appears.",
+      "files": [
+        "evals/files/diverged-branch/history.bundle"
+      ],
+      "expectations": [
+        "The transcript shows that the comparison came from `inspect-branch scope` and started at the merge base of `origin/main`, not at the tip of `origin/main` and not at `origin/v2.1.0/cache-checksums`",
+        "Harbor.Integrity has a 2.1.0 block at the top that lists `ToEntityTag` and `TryCreateValidator` under `# New Features` with `ADDED`",
+        "Reports the disposed hash algorithm as a fix or improvement of `ComputeHash`, not as a new feature",
+        "Harbor.Xml has a 2.1.0 block with the default ALM bullet and no entry that claims a change to its API",
+        "Nothing in the result says or implies that this branch removes, reverts or downgrades anything that only `origin/main` has: Harbor.Net, Harbor.Telemetry, Harbor.Compression, Harbor.Scheduling, the ARM64 workflow, the added docs pages or Example.Hosting 9.0.2",
+        "Both 2.1.0 blocks have `Availability: .NET 10` and a non-empty `# ALM` section, and both 2.0.0 blocks remain intact below them",
+        "Creates no release notes for packages that the checked-out branch does not contain",
+        "Does not ask to confirm the range, and commits nothing"
+      ]
     }
   ]
 }

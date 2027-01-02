@@ -319,6 +319,7 @@ internal sealed partial class CodexEvalRunner
             ["projection_cleanup"] = transport.ProjectionCleanup.DeepClone(),
             ["event_counts"] = eventCounts,
             ["commands"] = RunnerContracts.ToNodeArray(commands),
+            [AgenticCliEvidence.Key] = AgenticCliEvidence.WithInvocations(transport.AgenticCli, commands.Count(command => AgenticCliEvidence.IsInvocation(command["command"]?.ToString()))),
             ["readiness"] = RunnerContracts.ToNodeArray(runtimeReadiness),
             ["skill_exposure"] = run.Contract["skillExposure"] is { } exposure ? J.Str(exposure) : "legacy",
             ["observed_shell_reference_reads"] = RunnerContracts.ToStringArray(RunnerEnvironment.GetObservedSkillReferenceReads(commands, run.SkillDirectoryPath)),

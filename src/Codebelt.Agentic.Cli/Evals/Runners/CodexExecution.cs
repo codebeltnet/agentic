@@ -591,6 +591,7 @@ internal sealed partial class CodexEvalRunner
         public List<JsonObject>? Readiness { get; set; }
         public string? ProjectedFinalResponse { get; set; }
         public JsonObject ExecutionPaths { get; set; } = [];
+        public JsonObject? AgenticCli { get; set; }
         public bool PhysicalProjectionProven { get; set; }
         public JsonObject? NativeSkillIsolation { get; set; }
         public JsonObject ProjectionCleanup { get; } = new() { ["status"] = "pending", ["diagnostic"] = null };
@@ -710,6 +711,7 @@ internal sealed partial class CodexEvalRunner
             if (!RunnerContracts.IsGraderRun(inputs.Run)) SyncProjectedRepository(projection);
             evidenceSynced = true;
             transport.Process = process;
+            transport.AgenticCli = AgenticCliEvidence.Observe(projection.PhysicalHomeDirectory, null);
             transport.ExecutionPaths = new JsonObject
             {
                 ["projection"] = "physical_temp_outside_logical_package",

@@ -21,6 +21,8 @@ internal static class EvalSchemas
     public const string Interaction = "codebeltnet/agentic/eval-interaction/1";
     public const string ExecutionFreeze = "codebeltnet/agentic/eval-execution-freeze/1";
     public const string Grading = "codebeltnet/agentic/eval-grading/1";
+    public const string GradingDecision = "codebeltnet/agentic/eval-grading-decision/1";
+    public const string EvaluationInput = "codebeltnet/agentic/eval-input/1";
     public const string PackageTreeIntegrity = "codebeltnet/agentic/package-tree-integrity/1";
     public const string RunnerResolution = "codebeltnet/agentic/eval-runner-resolution/1";
     public const string ResultBridge = "codebeltnet/agentic/eval-result-bridge/1";

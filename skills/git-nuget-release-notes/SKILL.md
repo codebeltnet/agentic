@@ -104,31 +104,23 @@ Examples:
 
 ### Step 1: Resolve the source range
 
-Resolve the range from local, read-only git metadata in this order:
+Before running any `dnx` command in this skill, read [references/sdk-launcher.md](references/sdk-launcher.md) and apply it. Then let the CLI resolve the range from local Git data:
 
-1. If the user named a range, branch comparison, base branch, or PR range, use that. Preserve explicit range endpoints; for a branch comparison, resolve its merge-base with `HEAD`.
-2. Otherwise, resolve the repository's integration branch. Prefer the locally cached remote default branch, such as `origin/HEAD` resolving to `origin/main`, then try `origin/main`, `origin/master`, local `main`, and local `master`. A differently named upstream may be used when repository metadata or conventions establish it as the integration branch.
-3. Treat a same-named tracking branch such as `origin/v10.8.0/options-enhancement` for `v10.8.0/options-enhancement` as a synchronization target only. Use it as the base only when the user explicitly requested that comparison. Never limit the default scope to unpushed commits.
-4. Resolve `<base>` to the merge-base of the integration branch and `HEAD`, and use `<base>..HEAD` for the full branch delta. Keep the resolved endpoints fixed throughout inspection.
-5. State the resolved range briefly and proceed with the edits. Do not ask the user to choose between the full branch and its latest commits when the default resolves safely.
-6. If no safe integration branch or merge-base can be established, or the current branch is itself the integration branch, stop and ask for a base branch or range instead of guessing. An explicit range remains usable on the integration branch.
+```text
+dnx Codebelt.Agentic.Cli --yes -- inspect-branch scope
+```
+
+It prints the full branch delta against the merge base of the repository's integration branch, also in a fork: `from` (the base in this skill) and `to` (`HEAD`) as commit IDs, `diffArguments` for every later `diff`, and each changed path under `files`. Use these throughout, and never derive the range, its file list or its statistics with `git` instead.
+
+1. If the user named a comparison, pass it: `--base <branch>` for a base branch, branch comparison or PR range, with `--head <branch>` for another branch than the current one; `--range <A>..<B>` for a commit range, whose endpoints stay as given; `--from <A> --to <B>` only for the literal difference between two states, such as diverged release tags.
+2. A same-named tracking branch is the base only when the user explicitly requested that comparison, for example with `--range origin/<branch>..HEAD`. Never limit the default scope to unpushed commits.
+3. State the resolved range briefly and proceed with the edits. Do not ask the user to choose between the full branch and its latest commits when the default resolves.
+4. Without an explicit range, `onBaseBranch: true` means that the integration branch itself is checked out: stop and ask for a base branch or range. Otherwise an empty `files` list is a valid result: write the required blocks and never try another base.
+5. On a `warning`, run `scope` again with the base it names unless the user asked for the outdated branch itself. On `diverged-range`, use the `--base` form from the message. On `inspection-failed`, report the Git error. On any other `error`, stop and ask for a base branch or range unless the request already identifies it.
 
 A concrete version such as `10.8.0` selects the block to write; it does not select a git range. Do not switch to a previous-release tag merely because a version was supplied. A previous-release tag is a comparison boundary only when explicitly requested, and its own commit is excluded from `<tag>..HEAD`. Already released blocks remain historical output to preserve, not targets to regenerate.
 
 The current target-version block is cached output, not a comparison baseline. Recompute it from the entire resolved delta even when earlier branch commits already wrote part of that block; this keeps surviving features and their later refinements together. Do not preserve obsolete bullets or drop earlier branch outcomes by using the draft's commit as the base.
-
-Helpful commands:
-
-```bash
-git status --short --branch
-git rev-parse --abbrev-ref HEAD
-git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}'
-git symbolic-ref refs/remotes/origin/HEAD --short
-git merge-base HEAD origin/main
-git merge-base HEAD origin/master
-git merge-base HEAD main
-git merge-base HEAD master
-```
 
 ### Step 2: Discover the target packages
 
@@ -139,13 +131,13 @@ Discover the packable `src/` projects that belong in `.nuget/`.
 - Exclude projects with `IsPackable` explicitly set to `false`.
 - Keep project identity anchored to the packable project name or the existing `.nuget/{ProjectName}/` folder already used by the repo.
 - By default, select every packable `src/` project. Honor an explicit package/project selection, but never use the changed-path list to exclude unchanged projects from the selected inventory.
+- Map the `files` of the resolved range to these projects to see which of them changed.
 - Maintain that selected inventory through writing and final verification. An existing note file or an empty package diff does not satisfy target-version coverage.
 
 Helpful commands:
 
 ```bash
 rg --files src -g *.csproj
-git diff --name-only <base>..HEAD -- src .nuget Directory.Build.props Directory.Build.targets Directory.Packages.props
 ```
 
 ### Step 3: Resolve the concrete release version
@@ -195,12 +187,13 @@ For each target package, use this order to understand the real release story.
 Helpful commands:
 
 ```bash
-git diff --name-status -M -C <base>..HEAD -- <paths>
-git diff --stat <base>..HEAD -- <paths>
-git diff <base>..HEAD -- <paths>
-git log --reverse --format=medium <range> -- <paths>
-git log --reverse --stat --format=medium <range> -- <paths>
+dnx Codebelt.Agentic.Cli --yes -- inspect-branch diff <diffArguments> --path src/<ProjectName> --path Directory.Packages.props
+git show <from>:<path>
+git log --reverse --format=medium <from>..<to> -- <paths>
+git log --reverse --stat --format=medium <from>..<to> -- <paths>
 ```
+
+`--path` takes changed files or directories as `files` lists them, which also holds their statuses, former names and line counts. A package without an entry there has an empty delta and needs no `diff` call.
 
 ### Step 6: Classify the content into the package-note format
 

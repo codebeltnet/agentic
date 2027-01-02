@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Agentic.Tooling.Execution;
 
 namespace Agentic.Tooling.Validation;
@@ -8,6 +10,9 @@ namespace Agentic.Tooling.Validation;
 /// </summary>
 internal static class AgenticCliBuild
 {
+    /// <summary>What separates the version from the source fingerprint in the version that a build of this tooling reports.</summary>
+    internal const string LocalMarker = "+local.";
+
     public const string Project = Packaging.AgenticCliVersion.Project;
 
     // Output templates are embedded at build time and are not distributed with the skill.
@@ -18,6 +23,45 @@ internal static class AgenticCliBuild
         var assets = Path.Combine(root, DocfxAssets);
         return Directory.EnumerateFiles(Path.Combine(root, "src"), "*", SearchOption.AllDirectories)
             .Concat(Directory.Exists(assets) ? Directory.EnumerateFiles(assets) : []);
+    }
+
+    /// <summary>
+    /// A short SHA-256 over every input that changes the packed tool: the distributable sources, the root build settings
+    /// and the package metadata under <c>.nuget/</c>. Paths and bytes are hashed in ordinal path order.
+    /// </summary>
+    public static string Fingerprint(string repositoryRoot)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (var relative in EnumeratePackageInputs(repositoryRoot).Order(StringComparer.Ordinal))
+        {
+            hash.AppendData(Encoding.UTF8.GetBytes(relative + "\0"));
+            hash.AppendData(File.ReadAllBytes(Path.Combine(repositoryRoot, relative)));
+            hash.AppendData("\0"u8);
+        }
+
+        return Convert.ToHexStringLower(hash.GetHashAndReset())[..12];
+    }
+
+    /// <summary>
+    /// The one definition of what changes the packed tool. <see cref="IsBuildInput"/> answers another question:
+    /// what an unpackaged build needs, which includes analyzer settings and leaves out the package metadata.
+    /// </summary>
+    internal static bool IsPackageInput(string relative) =>
+        !relative.Split('/').Any(part => part is "bin" or "obj") &&
+        (relative.StartsWith("src/", StringComparison.Ordinal) ||
+            Path.GetDirectoryName(relative)?.Replace('\\', '/') == "assets/dotnet-docfx-digest" ||
+            (relative.StartsWith("Directory.", StringComparison.Ordinal) && !relative.Contains('/', StringComparison.Ordinal)) ||
+            relative == ".nuget/icon.png" || relative.StartsWith($".nuget/{Packaging.AgenticCliVersion.PackageId}/", StringComparison.Ordinal));
+
+    /// <summary>The package inputs on disk, relative to the root, whether or not Git tracks or ignores them: the build reads them all.</summary>
+    internal static IEnumerable<string> EnumeratePackageInputs(string repositoryRoot)
+    {
+        var metadata = Path.Combine(repositoryRoot, ".nuget");
+        return SourceFiles(repositoryRoot)
+            .Concat(Directory.EnumerateFiles(repositoryRoot))
+            .Concat(Directory.Exists(metadata) ? Directory.EnumerateFiles(metadata, "*", SearchOption.AllDirectories) : [])
+            .Select(file => Path.GetRelativePath(repositoryRoot, file).Replace('\\', '/'))
+            .Where(IsPackageInput);
     }
 
     /// <summary>The tracked files a build of the tool needs: the distributable sources and the root build and analyzer settings.</summary>
@@ -54,7 +98,7 @@ internal static class AgenticCliBuild
             new ChildProcessRequest(
                 "dotnet",
                 ["pack", Path.Combine(root, Project), "-c", "Release", "-o", output, "--artifacts-path", artifacts, "--nologo",
-                    $"-p:MinVerVersionOverride={version}", $"-p:SourceRevisionId={Packaging.ContributorPackage.LocalMarker[1..]}{fingerprint}", "-p:IncludeSourceRevisionInInformationalVersion=true"],
+                    $"-p:MinVerVersionOverride={version}", $"-p:SourceRevisionId={LocalMarker[1..]}{fingerprint}", "-p:IncludeSourceRevisionInInformationalVersion=true"],
                 root,
                 new Dictionary<string, string>
                 {
@@ -94,7 +138,7 @@ internal static class AgenticCliBuild
             cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         return outcome.TimedOut || outcome.ExitCode != 0 || !File.Exists(targetPath)
-            ? throw new InvalidDataException($"Building {Project} failed (exit {outcome.ExitCode?.ToString() ?? "timeout"}).")
+            ? throw new InvalidDataException($"Building {Project} failed (exit {outcome.ExitCode?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "timeout"}).")
             : targetPath;
     }
 }

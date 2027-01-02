@@ -612,6 +612,7 @@ internal sealed partial class OpenCodeEvalRunner
         var evidence = new JsonObject
         {
             ["execution_paths"] = CreateExecutionPaths(logical, execution.Projection, execution.Environment, home),
+            [AgenticCliEvidence.Key] = AgenticCliEvidence.Observe(execution.Projection.PhysicalHomeDirectory, null),
             ["event_counts"] = events.EventCounts,
             ["commands"] = new JsonArray([.. events.Tools.Select(tool => (JsonNode)new JsonObject { ["tool"] = tool })]),
             ["observed_session_ids"] = RunnerContracts.ToStringArray(events.SessionIds),
@@ -938,6 +939,7 @@ internal sealed partial class OpenCodeEvalRunner
         var evidence = new JsonObject
         {
             ["execution_paths"] = CreateExecutionPaths(logical, execution.Projection, execution.Environment, home),
+            [AgenticCliEvidence.Key] = AgenticCliEvidence.Observe(execution.Projection.PhysicalHomeDirectory, null),
             ["event_counts"] = eventCounts,
             ["observed_model"] = observedModel,
             ["observed_models"] = RunnerContracts.ToStringArray(observedModels),

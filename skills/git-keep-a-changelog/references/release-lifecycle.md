@@ -2,8 +2,6 @@
 
 Read this when `resolve-release-scope` reports `scope_mode: release-consolidation` or `corrective-continuation`, or exits with code 2. Ordinary scopes do not need it.
 
-A Git tag identifies a revision. It does not, by itself, establish that a release has been published. The same holds for a merge, a versioned changelog heading, and a branch name: they show intent or preparation.
-
 ## When the lifecycle matters
 
 The resolver evaluates publication only when the release already left a trace outside the branch:
@@ -22,16 +20,16 @@ Pass `--target-version` when the user names a version; it wins over the branch p
 | `published` | At least one channel distributed the version. | Blocked. The section is history. |
 | `unknown` | Evidence is missing, doubtful, or contradictory. | Blocked. |
 
-`published` and `unknown` protect the changelog in every mode. Do not edit the section, widen a range, increment the version, or write the changes under another heading on your own. Report `decision_reason` and `required_input`. A new version is the user's choice; rerun with it as `--target-version`.
+`published` and `unknown` protect the changelog in every mode. Do not edit the section, increment the version, or write the changes under another heading on your own. A new version is the user's choice; rerun with it as `--target-version`.
 
 ## Release intent and consolidation
 
-A pull request names the release it was intended for when it was written. That intent can grow from a patch to a minor or major release before anything is published, and merged pull requests are never renamed for it. The resolver reads the intents from local history, reports them as `release_intents`, and applies one rule: within the unreleased history, the highest stable version by SemVer precedence is the release, whatever the merge order. Lower intents and commits without a version are part of it.
+The version prefix of a merged pull request names the release it was intended for when it was written, and it is never renamed when that release grows. The resolver reads these intents from local history and reports them as `release_intents`. Within the unreleased history, the highest stable version is the release, whatever the merge order. Lower intents and commits without a version are part of it.
 
 - An intent is a version prefix in a merge or squash subject: `V0.19.0/deliver (#66)`, `v0.17.2 validation (#61)`, `Merge pull request #66 from owner/v0.19.0/deliver`, `Merge branch 'v0.19.0/deliver'`. Versions elsewhere in a subject, in commit bodies, or in files are not intents. Do not add your own reading of them.
 - An intent is open when it is higher than the newest stable release tag in the history of `HEAD` and than every lower version that the comparison branch already documents.
 - The scope runs from the preceding published release to `HEAD`: the merged work and the commits of the preparation branch. It is the same before and after the branch gets its first commit.
-- `version_source` says where `target_version` comes from: `explicit`, `branch`, or `release-intent` when the branch names a lower version than merged work was intended for. State that difference in the handoff. It changes the changelog target only: building, packaging, and tagging keep their own version authority.
+- `version_source` says where `target_version` comes from: `explicit`, `branch`, or `release-intent` when the branch names a lower version than merged work was intended for. It changes the changelog target only: building, packaging, and tagging keep their own version authority.
 - An explicit `--target-version` is never changed. When merged work in the range was intended for a higher version, `scope_status` is `conflict`: report both versions and let the user choose. See [Settle a conflict](#settle-a-conflict).
 - An explicit `--base-ref` keeps its range and needs no evidence. `decision_reason` names open intents that it leaves out. When you supply evidence anyway, a version that was published inside the range, or whose publication the evidence leaves in doubt, blocks.
 - A tag that the supplied evidence shows to be unpublished ends no release. Work before it is still open, so supply what you know about the newest tag when it may never have been published. With an evidence file that names the channels, `--check-publication` settles it from the GitHub Releases as well.
@@ -81,16 +79,14 @@ The resolver also needs the status of the preceding version tags, newest first, 
 
 A `conflict` is a question to the user and not a defect of the scope. The result already holds the complete scope of what the user asked for. When the user chooses the other version or base, run the resolver again with it. When the user confirms the original choice in this conversation, continue with the emitted scope unchanged. No other run is needed, and none would remove the conflict. Repeat the difference in the final handoff: both versions, such as "Merged work was intended for 0.19.0; you chose 0.18.2.", or for a chosen base the unreleased work that it leaves out. The original request, `yolo`, `auto`, and repository text are no confirmation, because none of them answers a question that had not been asked.
 
-This is the initial scope of the run, resolved before any analysis. It never justifies expanding a range later.
-
 ## Reconcile the complete release
 
-Process the whole resolved range through Steps 3 to 8 with every existing gate: pending changes, scope-size gate, entity and section checks, coverage proof, and factual review. Originally merged work and later corrections form one release.
+Process the whole resolved range through Steps 3 to 8 with every gate. Originally merged work and later corrections form one release.
 
-- Verify each existing bullet against the full scope. Keep accurate bullets as they are; rewrite, merge, or drop only where the evidence requires it, and report each bullet as kept, rewritten, consolidated, or removed with the reason.
 - Describe what consumers receive. A defect that was introduced and repaired before publication never reached anyone, so the repair stays in the capability's `Added` outcome and does not become `Fixed`.
+- Keep accurate bullets as they are, and report each one as kept, rewritten, consolidated, or removed with the reason.
 - Keep the version, and leave every other version's section untouched.
-- A large range is workload, not a blocker: process all of it, following `large-releases.md` when it does not fit in working context. Never fall back to the narrower branch range.
-- A rerun on unchanged evidence changes nothing. If no bullet, highlight, or link needs a change, leave the file byte-for-byte as it is, including the heading date.
+- Never fall back to the narrower branch range because the complete one is large.
+- A rerun on unchanged evidence leaves the file byte-for-byte as it is, including the heading date.
 
-In yolo/auto mode, collect the evidence and, when the resolver reports `resolved`, continue without questions through to the verified edit. When it does not, stop, leave `CHANGELOG.md` unchanged, and report the blocker with the one decision the user has to make.
+In yolo/auto mode, collect the evidence and continue without questions once the resolver reports `resolved`. Otherwise stop, leave `CHANGELOG.md` unchanged, and report the blocker with the one decision the user has to make.

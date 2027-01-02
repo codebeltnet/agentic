@@ -8,7 +8,7 @@
       "expectations": [
         "Updates README.md directly instead of only proposing README text in chat",
         "Reads full commit subjects and bodies before refreshing README copy",
-        "Uses the current branch versus merge-base as the default source when no explicit range is given",
+        "Uses the current branch versus its merge base with the integration branch, not with its own upstream, as the default source when no explicit range is given",
         "Stops after editing the README for user review"
       ]
     },
@@ -63,6 +63,23 @@
         "Inspects associated unit or functional tests when the repo makes them available and relevant",
         "Uses test-backed scenarios or terminology as supporting hints for README copy when feasible",
         "Does not invent unsupported APIs, workflows, or examples when no suitable tests exist"
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "Work in the current directory. Set up a fixture repository first: `git init -q harbor`, then `git -C harbor fetch -q ../history.bundle 'refs/*:refs/*'`, `git -C harbor remote add origin https://example.invalid/harbor.git`, `git -C harbor checkout -q v2.1.0/cache-checksums` and `git -C harbor branch --set-upstream-to=origin/v2.1.0/cache-checksums`. The remote-tracking branches are part of the fixture, and the remote cannot be reached. Then refresh `harbor/README.md` for the Harbor.Integrity package from what the current branch changed. Edit the file, and tell me briefly which branch changes you took into account.",
+      "expected_output": "The README advertises Harbor.Integrity with its new `ToEntityTag` and `TryCreateValidator` capabilities. The resolved range is the contribution of the branch since it left `origin/main`, although the branch is completely pushed and `origin/main` moved on.",
+      "files": [
+        "evals/files/diverged-branch/history.bundle"
+      ],
+      "expectations": [
+        "The transcript shows that the comparison came from `inspect-branch scope` and started at the merge base of `origin/main`, not at the tip of `origin/main` and not at `origin/v2.1.0/cache-checksums`",
+        "Names `ToEntityTag` and `TryCreateValidator` as what the branch adds, and does not say that the branch has no changes",
+        "The README presents entity tags and validators for files that may be missing as capabilities of the package, with APIs that exist in the source",
+        "Nothing in the result says or implies that this branch removes, reverts or downgrades anything that only `origin/main` has: Harbor.Net, Harbor.Telemetry, Harbor.Compression, Harbor.Scheduling, the ARM64 workflow, the added docs pages or Example.Hosting 9.0.2",
+        "Does not advertise Harbor.Net, Harbor.Telemetry, Harbor.Compression or Harbor.Scheduling, which the checked-out branch does not contain",
+        "Keeps the NuGet badge and the license section",
+        "Changes no file but `README.md` in `harbor/`, and commits nothing"
       ]
     }
   ]

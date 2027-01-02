@@ -4,7 +4,9 @@
 // `:<milliseconds>` suffix sets the delay of the timeout and slow-turns scenarios. Every session invocation appends one
 // JSON line to claude-fake-cli-log.jsonl in its working directory, and `purge` records its path in purge-log.txt under
 // CLAUDE_CONFIG_DIR (the fake host configuration). Each session also leaves one file under CLAUDE_CONFIG_DIR/fake-sessions,
-// which outlives the disposable working directory of a grader.
+// which outlives the disposable working directory of a grader. CLAUDE_CONFIG_DIR/fake-grader holds scripted grader answers, each
+// used once by a session whose task contains its `task`, and CLAUDE_CONFIG_DIR/fake-worker-tool.txt makes a worker with a staged
+// tool package acquire it the way `dnx` does.
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -78,6 +80,43 @@ if (Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } h
         new JsonObject { ["role"] = isGrader ? "grader" : "worker", ["model"] = model, ["effort"] = Value("--effort") }.ToJsonString(), utf8);
 }
 
+var graderAnswer = """[{"passed":true,"evidence":"Fixture confirmed"}]""";
+if (isGrader && Path.Combine(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR")!, "fake-grader") is var scripted && Directory.Exists(scripted))
+{
+    var prompt = utf8.GetString(input.ToArray());
+    foreach (var file in Directory.GetFiles(scripted, "*.json").Order(StringComparer.Ordinal))
+    {
+        JsonNode entry;
+        try
+        {
+            entry = JsonNode.Parse(File.ReadAllText(file))!;
+            if (!prompt.Contains($"Task: {entry["task"]}", StringComparison.Ordinal)) continue;
+            File.Move(file, file + ".used");
+        }
+        catch (IOException)
+        {
+            // Another grader took this answer first.
+            continue;
+        }
+
+        graderAnswer = entry["answer"]!.GetValue<string>();
+        break;
+    }
+}
+
+var ranTool = false;
+if (!isGrader && Path.Combine(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR")!, "fake-worker-tool.txt") is var tool && File.Exists(tool)
+    && Path.Combine(home, "agentic-cli") is var offered && Directory.Exists(offered))
+{
+    var package = Directory.GetFiles(offered, "*.nupkg").Single();
+    var version = Path.GetFileNameWithoutExtension(package)["Codebelt.Agentic.Cli.".Length..];
+    var target = Directory.CreateDirectory(Path.Combine(Environment.GetEnvironmentVariable("NUGET_PACKAGES")!, "codebelt.agentic.cli", version)).FullName;
+    var acquired = Path.Combine(target, $"codebelt.agentic.cli.{version}.nupkg");
+    if (File.ReadAllText(tool).Trim() == "staged") File.Copy(package, acquired);
+    else File.WriteAllText(acquired, "another build");
+    ranTool = true;
+}
+
 if (scenario == "timeout")
 {
     Thread.Sleep(delay ?? 30_000);
@@ -125,7 +164,9 @@ Write(new JsonObject
         ["model"] = initModel,
         ["content"] = new JsonArray(
             new JsonObject { ["type"] = "text", ["text"] = $"fake turn {turn}" },
-            new JsonObject { ["type"] = "tool_use", ["id"] = "toolu_fixture", ["name"] = "Read", ["input"] = new JsonObject { ["file_path"] = "README.md" } }),
+            ranTool
+                ? new JsonObject { ["type"] = "tool_use", ["id"] = "toolu_fixture", ["name"] = "Bash", ["input"] = new JsonObject { ["command"] = "dnx Codebelt.Agentic.Cli --yes -- --version" } }
+                : new JsonObject { ["type"] = "tool_use", ["id"] = "toolu_fixture", ["name"] = "Read", ["input"] = new JsonObject { ["file_path"] = "README.md" } }),
     },
 });
 Write(new JsonObject
@@ -135,7 +176,7 @@ Write(new JsonObject
     ["is_error"] = isError,
     ["session_id"] = reportedSession,
     ["result"] = isGrader
-        ? """[{"passed":true,"evidence":"Fixture confirmed"}]"""
+        ? graderAnswer
         : $"Claude fixture final response turn {turn}",
     ["num_turns"] = 1,
     ["duration_ms"] = 10,
