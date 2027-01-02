@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Agentic.Tooling.Execution;
 
 namespace Codebelt.Agentic.Cli.GitRemotePr;
 
@@ -508,49 +509,19 @@ internal sealed partial class Collector(Tools tools, Action<string> step)
         return commits;
     }
 
-    /// <summary>One diff supplies the status, the paths and the line counts, so rename detection runs once.</summary>
-    private async Task<JsonArray> ReadFilesAsync(string mergeBase, string headSha)
-    {
-        var fields = (await tools.GitAsync("diff", "--no-ext-diff", "--raw", "--numstat", "-z", "-M", mergeBase, headSha)).Split('\0');
-        var files = new JsonArray();
-        var byPath = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        for (var index = 0; index < fields.Length && fields[index].Length > 0;)
+    private async Task<JsonArray> ReadFilesAsync(string mergeBase, string headSha) =>
+    [
+        .. ChangedFile.Parse(await tools.GitAsync("diff", "--no-ext-diff", "--raw", "--numstat", "-z", "-M", mergeBase, headSha)).Select(file => new JsonObject
         {
-            var field = fields[index++];
-            if (field[0] == ':')
-            {
-                var status = field[(field.LastIndexOf(' ') + 1)..];
-                var oldPath = status[0] is 'R' or 'C' ? fields[index++] : null;
-                var path = fields[index++];
-                var file = new JsonObject { ["status"] = status, ["path"] = path, ["old_path"] = oldPath, ["binary"] = false, ["additions"] = null, ["deletions"] = null, ["theme"] = null };
-                byPath.TryAdd(path, file);
-                files.Add(file);
-                continue;
-            }
-
-            var counts = field.Split('\t', 3);
-            if (counts.Length < 3) throw new InvalidOperationException("Cannot parse Git diff --numstat output.");
-            var changed = counts[2];
-            if (changed.Length == 0)
-            {
-                index++;
-                changed = fields[index++];
-            }
-
-            if (!byPath.TryGetValue(changed, out var target)) continue;
-            if (counts[0] == "-")
-            {
-                target["binary"] = true;
-            }
-            else
-            {
-                target["additions"] = int.Parse(counts[0], CultureInfo.InvariantCulture);
-                target["deletions"] = int.Parse(counts[1], CultureInfo.InvariantCulture);
-            }
-        }
-
-        return files;
-    }
+            ["status"] = file.Status,
+            ["path"] = file.Path,
+            ["old_path"] = file.OldPath,
+            ["binary"] = file.Binary,
+            ["additions"] = file.Additions,
+            ["deletions"] = file.Deletions,
+            ["theme"] = null,
+        }),
+    ];
 
     private async Task<JsonObject?> FindExistingAsync(string baseRepository, string baseBranch, string headRepository, string remoteBranch)
     {
