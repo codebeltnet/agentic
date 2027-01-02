@@ -1,4 +1,5 @@
 using Codebelt.Agentic.Cli.AgentSmith;
+using Codebelt.Agentic.Cli.BranchInspection;
 using Codebelt.Agentic.Cli.DotnetBenchmark;
 using Codebelt.Agentic.Cli.DotnetCsrun;
 using Codebelt.Agentic.Cli.DotnetDocfxDigest;
@@ -50,6 +51,8 @@ internal static class CommandCatalog
 
         new(Git, "validate-commit", "Check commit subjects, squash summaries and co-author trailers", ValidateCommitCommand.RunAsync,
             "validate-commit subject --subject '✨ add a feature'", "validate-commit summary --line '✨ add a feature' --line '🐛 fix a bug'", "validate-commit trailers --commit HEAD"),
+        new(Git, "inspect-branch", "Resolve what a branch contributes to its base and read that diff", InspectBranchCommand.RunAsync,
+            "inspect-branch scope", "inspect-branch scope --base origin/main", "inspect-branch scope --range v1.0.0..HEAD"),
         new(Git, "git-remote-pr", "Preview and create a pull request, or update an open one", PullRequestApp.RunAsync,
             "git-remote-pr prepare --operation create --base main"),
         new(Git, "git-remote-deliver", "Inspect hosted validation and reviews, and recover or answer them", DeliverApp.RunAsync,

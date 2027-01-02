@@ -18,6 +18,8 @@ public sealed class RootCommandTest(ITestOutputHelper output) : Test(output)
     [
         .. CommandCatalog.All.Select(command => $"{command.Name} --bogus"),
         "validate-commit summary --line x --bogus",
+        "inspect-branch scope --bogus",
+        "inspect-branch diff --range a..b --bogus",
         "git-remote-pr execute --plan-file plan.json --approval-id APR-1 --bogus",
         "git-remote-protect apply --plan-file plan.json --approval-id APR-1 --bogus",
         "git-remote-deliver retry --pull-request 7 --expected-head x --job 1 --bogus",
@@ -36,6 +38,7 @@ public sealed class RootCommandTest(ITestOutputHelper output) : Test(output)
         "skill-evaluations run --skill x --bogus",
         "collect-release-evidence collect a/b v1 v2 --output out.json --bogus",
         "git-remote-pr bogus",
+        "inspect-branch bogus",
         "git-remote-protect bogus",
         "git-remote-deliver bogus",
         "nuget-update bogus",
