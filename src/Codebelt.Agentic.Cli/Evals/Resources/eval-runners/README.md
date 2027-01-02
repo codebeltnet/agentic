@@ -74,7 +74,22 @@ requires a fresh Phase 1 execution.
 
 The eval runner uses the same `orchestration-state.json` fingerprint when creating and verifying a freeze. `eval-runner freeze --iteration <directory>` closes an orchestrator-owned Phase 1. `eval-runner fanout` closes runner-owned Phase 1 directly. `eval-runner verify-freeze --iteration <directory> [--require-orchestration-state]` verifies the freeze and prints the Phase 1 aggregate.
 
-The normal post-execution boundary is deterministic: `eval-runner grade --iteration <directory>` grades every bridged arm in a fresh session of the package's own runner and model and writes only the package-root `grading.json` artifact (`codebeltnet/agentic/eval-grading/1`) with exact assertion identities and `passed`/`evidence` decisions. It holds `grading.lock` meanwhile, so a second `grade` of the same iteration stops before it starts a session. `eval-runner grading apply` projects those decisions onto canonical `result.json` files and verifies that every non-grading field is unchanged. `eval-runner finalize` then validates the freeze, bridge, canonical results, and complete grading, invokes the existing report adapter, and fails unless `report.html`, `skill-creator-report.html`, `benchmark.json`, and `benchmark.md` are all non-empty. A prose success message cannot substitute for its JSON success summary.
+The normal post-execution boundary is deterministic: `eval-runner grade --iteration <directory>` grades every bridged arm in a fresh session of the package's own runner and model and writes only the package-root `grading.json` artifact (`codebeltnet/agentic/eval-grading/1`) with exact assertion identities and `passed`/`evidence` decisions. It holds `grading.lock` meanwhile, so a second `grade` of the same iteration stops before it starts a session.
+
+Each arm is one grading operation, and a failure stays within it:
+
+| Outcome | Handling |
+| --- | --- |
+| A valid response, also one with failed assertions | Saved at once in `grading-decisions/<eval>-<configuration>.json`. Never graded again. |
+| A malformed or incomplete response | Kept in `grading-decisions/rejected/`, at most 16 KiB of it, and retried once in a fresh session of the same profile. |
+| `timed_out`, `session_failed`, `infrastructure_failure` or `session_evidence_invalid` | Reported and not retried. |
+| Cancellation | Stops every operation. Decisions that were already saved stay. |
+
+While an operation is open, `grade` exits nonzero, names the open operations and writes no `grading.json`, so nothing is aggregated. Running it again grades only those operations. A saved decision is reused only while the manifest, profile, freeze, case definition and grader prompt that it was made for are unchanged; otherwise `grade` refuses and keeps it. `skill-evaluations resume --iteration <directory>` does the same for an evaluation that `skill-evaluations run` started, and then finalizes it. Neither ever starts a worker.
+
+`manifest.json` records the `Codebelt.Agentic.Cli` under evaluation in `agentic_cli`: its version, the build that it reports, `development` or `published`, the source fingerprint of a development build, the SHA-256 of the package, and whether it came from a checkout or is the acquired package that ran the command. Preparation runs the tool once in a scratch copy of a worker home and fails when another build answers. Before the first session, `fanout` checks the staged package of every candidate, and that no baseline has one. Runners record which packages the isolated home acquired, and how many commands named the tool where the harness exposes commands. Before grading, a candidate that ran another build, or a baseline that ran the development build, fails the evaluation. `finalize` reports the result in `agentic_cli.status`: `resolved` is evidence that candidates ran the intended build, `available` only that it was offered, and `unobserved` and `unrecorded` are no evidence. Each case also has a `definition_hash` over its prompt, expected output, assertions, turns and deliverables; compare scores of a case across iterations only when it, `fixture_hash` and the profile agree.
+
+`eval-runner grading apply` projects those decisions onto canonical `result.json` files and verifies that every non-grading field is unchanged. `eval-runner finalize` then validates the freeze, bridge, canonical results, and complete grading, invokes the existing report adapter, and fails unless `report.html`, `skill-creator-report.html`, `benchmark.json`, and `benchmark.md` are all non-empty. A prose success message cannot substitute for its JSON success summary.
 
 The delegation contract has three distinct evidence levels:
 
