@@ -37,7 +37,7 @@ For example, a new framework followed by GitHub Copilot and OpenCode adapters gi
 ## Reduction examples
 
 - Dependency `1.0 -> 2.0 -> 1.0`, a feature that was added, fixed, and removed, or a file that was deleted and recreated identically: no entry.
-- A new package-update capability followed by property, decoding, and encoding fixes: one `Added` bullet that describes its final behavior.
+- A new `export` command that then gains a `--compress` flag and a repair for empty input: one `Added` bullet that describes its final behavior. A new `import` command beside it can be used on its own, so it gets its own bullet.
 - A new `skills/dotnet-test/` with its README registration, validator, and eval wiring: one `Added` outcome for the complete capability.
 
 ## Existing drafts

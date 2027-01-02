@@ -147,7 +147,7 @@ For more than a few paths, replace `--entity-path` with one `--entities-file <fi
 | At the base | In the final state | Outcome |
 |---|---|---|
 | absent | absent | Omit. |
-| absent | present | One `Added` outcome in its final form. Refinements and repairs made before the release belong to it and never become `Changed` or `Fixed`. |
+| absent | present | One `Added` outcome in its final form. Refinements, repairs, and options that work only with it share its bullet and never become `Changed` or `Fixed`. |
 | present | absent | One `Removed` outcome. |
 | present | identical | Omit, whatever happened in between. |
 | present | changed | One outcome: `Fixed` only when the repaired behavior existed at the base, `Security` or `Deprecated` when the evidence shows it, otherwise `Changed`. |
