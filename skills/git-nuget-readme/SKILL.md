@@ -57,22 +57,19 @@ rg -n "<PackageId>|<AssemblyName>|<Description>|<TargetFramework|<TargetFramewor
 
 ### Step 2: Resolve the source range
 
-Use the most explicit range the user gave you.
+Before running any `dnx` command in this skill, read [references/sdk-launcher.md](references/sdk-launcher.md) and apply it. Then let the CLI resolve the range:
 
-- If the user named a branch comparison, PR range, or base branch, use that.
-- Otherwise, compare the current branch to its upstream merge-base.
-- If no upstream exists, try `main`, then `master`.
-- If no safe comparison point can be established, stop and ask for a base branch or range instead of guessing.
-
-Helpful commands:
-
-```bash
-git rev-parse --abbrev-ref HEAD
-git rev-parse --abbrev-ref --symbolic-full-name @{upstream}
-git merge-base HEAD @{upstream}
-git merge-base HEAD main
-git merge-base HEAD master
+```text
+dnx Codebelt.Agentic.Cli --yes -- inspect-branch scope
+dnx Codebelt.Agentic.Cli --yes -- inspect-branch diff <diffArguments> --path src/<ProjectName> --path Directory.Packages.props
 ```
+
+`scope` compares the current branch with the merge base of the repository's integration branch, also in a fork. It prints `from` and `to` as commit IDs, `diffArguments` for every later `diff`, and each changed path under `files`. Use these for the whole run, and never derive the range with `git` instead: the branch's own upstream holds the same commits once it is pushed, so comparing with it hides the work, and the tip of the integration branch makes work that others merged look removed.
+
+- Add `--base <branch>` when the user named a base branch or a branch comparison, and `--head <branch>` for another branch than the current one. Use `--range <A>..<B>` for a commit range, and `--from <A> --to <B>` only for the literal difference between two states, such as two release tags.
+- An empty `files` list is a valid result: no change is pending, so refresh the README from the current source and metadata. Never try another base to find changes.
+- On a `warning`, run `scope` again with the base it names unless the user asked for the outdated branch itself. On `diverged-range`, use the `--base` form from the message. On `inspection-failed`, report the Git error. On any other `error`, stop and ask for a base branch or range unless the request already identifies it.
+- When the CLI still cannot run `scope` after the recovery in the launcher reference, leave the README unchanged and give the report that reference asks for.
 
 ### Step 3: Gather package metadata and README anchors
 
@@ -103,7 +100,7 @@ git remote -v
 Understand what the package really offers and what changed in the chosen range.
 
 - Read full commit bodies for the selected range.
-- Inspect the net diff for the target project plus shared packaging or docs files that materially affect the package.
+- Inspect the net diff for the target project plus shared packaging or docs files that materially affect the package, with `inspect-branch diff` and one `--path` for each file or directory that `files` lists. Take change statistics from `files` too.
 - Inspect the main source folders to confirm the real capability areas.
 - When the repo has corresponding unit or functional tests for the advertised package, inspect those tests too for user-facing examples, realistic scenarios, or terminology the README can reuse honestly.
 - Prefer the net effect over the implementation path when there are fixups or reversals.
@@ -111,10 +108,8 @@ Understand what the package really offers and what changed in the chosen range.
 Helpful commands:
 
 ```bash
-git log --reverse --format=medium <range> -- <paths>
-git log --reverse --stat --format=medium <range> -- <paths>
-git diff --stat <base>..HEAD -- <paths>
-git diff <base>..HEAD -- <paths>
+git log --reverse --format=medium <from>..<to> -- <paths>
+git log --reverse --stat --format=medium <from>..<to> -- <paths>
 rg -n "namespace |public (class|interface|struct|record|enum)|extension" src/<ProjectName>
 rg --files test -g *Tests*.cs
 rg -n "<ProjectName>|<PackageId>|namespace " test

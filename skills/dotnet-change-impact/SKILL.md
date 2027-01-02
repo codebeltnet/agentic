@@ -35,7 +35,7 @@ provided changes directly.
 **2. Explicit compare range:**
 
 When the user provides a base ref, current ref, compare URL, branch name, tag range, or commit
-range, inspect that range and classify the changes found there.
+range, inspect that range and classify the changes found there. See **Explicit ranges** below.
 
 **3. Default resolution (no input provided):**
 
@@ -51,69 +51,35 @@ explicit compare range can be inspected.
 If the user does not provide explicit change details, a compare URL, branch name, tag range, or
 commit range, the skill must operate on the current Git working repository.
 
-In that case, the skill must:
-
-1. Detect the current branch.
-2. Detect the upstream remote for the repository.
-3. Detect the upstream repository's default branch — usually `main`, but do not assume `main` if
-   the remote default branch can be resolved.
-4. Compare the current branch against the upstream remote default branch.
-5. Include all commits on the current branch that are not present in the upstream remote default
-   branch.
-6. Include the net diff for the comparison range, because compatibility impact often depends on
-   files changed, signatures, project metadata, target frameworks, package references, generated
-   assets, and build props/targets.
-7. Classify the release bump from the collected branch changes using the normal compatibility
-   rules.
-
-The default comparison should be conceptually equivalent to:
+In that case, before running any `dnx` command in this skill, read [references/sdk-launcher.md](references/sdk-launcher.md) and apply it. Then let the CLI resolve the comparison, and collect the evidence from its result:
 
 ```text
-upstream/default-branch...current-branch
+dnx Codebelt.Agentic.Cli --yes -- inspect-branch scope
+dnx Codebelt.Agentic.Cli --yes -- inspect-branch diff <diffArguments>
+git log --reverse --format="%H%x09%an%x09%ae%x09%s%x09%b" <from>..<to>
 ```
 
-For example, if the current branch is `feature/change-impact` and the upstream default branch is
-`main`, the comparison should be treated as:
+`scope` compares the current branch with its merge base with the default branch of the canonical remote, conceptually `upstream/default-branch...current-branch`. In a fork that is usually `upstream`, otherwise `origin`. It prints `from` and `to` as commit IDs, `diffArguments` for `diff`, and every changed path under `files`. Use these for every later command, so that a moving branch never mixes two revisions, and never build the comparison with `git` from branch names instead.
 
-```text
-upstream/main...feature/change-impact
-```
+- Include every commit of `<from>..<to>` and the whole net diff, because compatibility impact often depends on files changed, signatures, project metadata, target frameworks, package references, generated assets, and build props/targets. Read a large diff in parts with `--path <file-or-directory>`, or `--start-line` and `--line-count`; its last line on stderr says where to continue.
+- Read a file at either end with `git show <from>:<path>` or `git show <to>:<path>`.
+- Classify the release bump from the collected changes using the normal compatibility rules.
+- State the resolved base branch in the answer.
 
-If the repository uses `origin` as the upstream remote, use:
+An empty `files` list means that the branch contributes nothing yet: say so and never try another base. On a `warning`, run `scope` again with the base it names unless the user asked for the outdated branch itself. On `inspection-failed`, report the Git error. On any other `error`, such as `base-unavailable` or `ambiguous-base`, ask the user for the base branch or compare range and never guess one.
 
-```text
-origin/main...current-branch
-```
+### Explicit ranges
 
-If the repository has both `origin` and `upstream`, prefer the remote that represents the
-canonical source repository. In fork-based workflows, this is usually `upstream`. In
-single-repository workflows, this is usually `origin`.
+Pass what the user named to `scope` when this repository has the revisions, and keep its meaning:
 
-The skill must not silently assume the wrong base branch. If the default branch cannot be
-resolved, fall back in this order:
+| The user named | Arguments |
+| --- | --- |
+| a base branch or a branch | `--base <branch>`, `--head <branch>` |
+| two releases or tags | `--from <A> --to <B>`, because consumers move from one state to the other, also when the tags have diverged |
+| a commit range `A..B` | `--range <A>..<B>` |
+| `A...B` or a GitHub compare URL | `--range <A>...<B>` |
 
-1. `origin/HEAD`
-2. `upstream/HEAD`
-3. `origin/main`
-4. `origin/master`
-5. `upstream/main`
-6. `upstream/master`
-
-If none of these can be resolved, ask the user to provide the base branch or compare range.
-
-Useful read-only commands for default resolution:
-
-```bash
-git rev-parse --abbrev-ref HEAD
-git remote
-git symbolic-ref refs/remotes/origin/HEAD --short
-git symbolic-ref refs/remotes/upstream/HEAD --short
-git merge-base HEAD {resolvedBase}
-git log --oneline {resolvedBase}..HEAD
-git log --format="%H%x09%an%x09%ae%x09%s%x09%b" {resolvedBase}..HEAD
-git diff --name-status {resolvedBase}...HEAD
-git diff --find-renames {resolvedBase}...HEAD
-```
+On `diverged-range`, use `--from` and `--to` for two releases and the `--base` form from the message otherwise. Changes that the user supplies, such as an API diff or release notes, and revisions that only exist on GitHub need no `scope` call.
 
 Use local Git state only for default resolution unless the user explicitly asks to refresh remote
 state. Do not fetch, pull, push, or mutate repository state as part of this skill.
