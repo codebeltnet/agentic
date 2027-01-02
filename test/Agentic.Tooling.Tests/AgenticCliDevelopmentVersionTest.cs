@@ -139,7 +139,7 @@ public sealed class AgenticCliDevelopmentVersionTest(ITestOutputHelper output) :
     {
         using var temp = new TempDirectory();
         var repository = await CreateRepositoryAsync(temp, "hardlink");
-        var tooling = typeof(AgenticCliVersion).Assembly.Location;
+        var tooling = typeof(ContributorPackage).Assembly.Location;
         var environment = new Dictionary<string, string> { ["GITHUB_HEAD_REF"] = "", ["GITHUB_REF_TYPE"] = "", ["GITHUB_REF_NAME"] = "" };
 
         var authoritative = await SkillScript.RunAsync("dotnet", [tooling, "cli-version", "--repository-root", repository], repository, environment, Cancellation);

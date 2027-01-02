@@ -35,7 +35,7 @@ internal static class AgenticCliDevelopmentVersion
     public static async Task<DevelopmentVersion> ResolveAsync(
         string repositoryRoot,
         string? explicitVersion = null,
-        string officialSource = ContributorPackageOptions.NuGetOrg,
+        string officialSource = AgenticCliVersion.NuGetOrg,
         Func<string, string?>? getEnvironmentVariable = null,
         CancellationToken cancellationToken = default)
     {
@@ -73,7 +73,7 @@ internal static class AgenticCliDevelopmentVersion
     /// <summary>Asks <paramref name="source"/> alone. Without <paramref name="httpCache"/>, NuGet's own HTTP cache applies.</summary>
     public static async Task<OfficialVersion> FindLatestOfficialAsync(string source, string? httpCache, CancellationToken cancellationToken)
     {
-        var (exit, stdout, _) = await ContributorPackage.DotnetAsync(
+        var (exit, stdout, _) = await IsolatedDotnet.RunAsync(
             [source], SearchArguments, packages: null, httpCache, SearchTimeout, cancellationToken).ConfigureAwait(false);
         if (exit != 0)
         {

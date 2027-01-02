@@ -427,7 +427,7 @@ internal static class Program
 
         var options = new EvalPreparationOptions
         {
-            PackageFactory = RepositoryEvalPackage.PackAgenticCliAsync,
+            PackageFactory = (checkout, _, version, token) => RepositoryEvalPackage.PackAgenticCliAsync(checkout, version, token),
             RepositoryRoot = root,
             WorkingDirectory = workingDirectory,
             Skill = skill,

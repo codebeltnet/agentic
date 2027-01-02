@@ -33,6 +33,9 @@ internal static class AgenticCliVersion
 {
     public const string PackageId = "Codebelt.Agentic.Cli";
 
+    /// <summary>The official source.</summary>
+    public const string NuGetOrg = "https://api.nuget.org/v3/index.json";
+
     public const string Project = "src/Codebelt.Agentic.Cli/Codebelt.Agentic.Cli.csproj";
 
     /// <summary>The documented versionless invocation prefix: <c>dnx Codebelt.Agentic.Cli --yes --</c>.</summary>
