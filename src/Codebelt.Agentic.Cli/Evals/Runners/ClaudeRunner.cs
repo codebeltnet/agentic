@@ -555,6 +555,7 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
         public List<string> SessionIds { get; } = [];
         public List<string> AssistantModels { get; } = [];
         public int ToolCalls { get; set; }
+        public int CliInvocations { get; set; }
         public List<JsonObject> Tools { get; } = [];
         public List<string> SkillActivations { get; } = [];
         public JsonObject EventCounts { get; } = [];
@@ -593,6 +594,7 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
                         state.ToolCalls++;
                         var toolName = PackageIntegrity.JsonText(block["name"]);
                         state.Tools.Add(new JsonObject { ["tool"] = toolName, ["subagent"] = !string.IsNullOrWhiteSpace(PackageIntegrity.JsonText(@event["parent_tool_use_id"])) });
+                        if (AgenticCliEvidence.IsInvocation(PackageIntegrity.JsonText((block["input"] as JsonObject)?["command"]))) state.CliInvocations++;
                         if (toolName == "Skill")
                         {
                             var input = block["input"] as JsonObject;
@@ -837,6 +839,7 @@ internal sealed partial class ClaudeEvalRunner : NativeEvalRunner
                 },
                 ["event_counts"] = stream.EventCounts,
                 ["commands"] = RunnerContracts.ToNodeArray(stream.Tools),
+                [AgenticCliEvidence.Key] = AgenticCliEvidence.Observe(projection.PhysicalHomeDirectory, stream.CliInvocations),
                 ["observed_session_ids"] = RunnerContracts.ToStringArray(stream.SessionIds),
                 ["prompt_first_input"] = true,
                 ["resume"] = false,

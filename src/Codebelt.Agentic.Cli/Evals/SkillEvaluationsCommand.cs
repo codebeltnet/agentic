@@ -3,6 +3,7 @@ using System.Text.Json;
 using Agentic.Evals;
 using Agentic.Tooling.CommandLine;
 using Agentic.Tooling.Execution;
+using Codebelt.Agentic.Cli.Installation;
 
 namespace Agentic.Tooling.Evals;
 
@@ -12,15 +13,21 @@ internal static class SkillEvaluationsCommand
         agentic skill-evaluations discover [--changed [--base-ref <commit>]]
         agentic skill-evaluations models [--runner claude|codex|opencode]
         agentic skill-evaluations verify --previous <iteration> --skill <name|directory> [same selection options]
+        agentic skill-evaluations resume --iteration <directory>
         agentic skill-evaluations prepare|run --skill <name|directory> [--definitions <json>] [--eval <id>]...
             [--runner claude|codex|opencode] [--model <id>] [--reasoning-effort <effort>]
             [--authorized-profile <runner>/<model>/<effort|default> --human-request <text>]
-            [--output-root <external-directory>] [--concurrency <count>] [--timeout-seconds <seconds>]
+            [--output-root <external-directory>] [--concurrency <count>] [--timeout-seconds <seconds>] [--cli-version <version>]
         Without profile options, the repository reference profile runs. Any other runner, model or effort needs
         --authorized-profile with exactly the profile the human asked for, such as codex/gpt-6-luna/high, and
         --human-request with the human's own sentence. The first must equal the selected profile. The second is
         recorded for audit and cannot prove consent. Never write it on the human's behalf or add other content.
-        run starts model sessions that cost usage. discover, models, prepare and verify run no evaluation.
+        A skill that runs Codebelt.Agentic.Cli is evaluated with the CLI that runs this command, and the package records which
+        one that is. Inside an Agentic checkout it must be that checkout's build; --cli-version <version> names the running
+        package to evaluate with it on purpose.
+        run and resume start model sessions that cost usage. discover, models, prepare and verify run no evaluation.
+        resume completes an evaluation whose workers finished but whose grading did not. It keeps the workers and every
+        validated grade, and starts a session only for each grading operation that is still open.
         Exit codes: 0 finished, 1 failed or incomplete, 2 usage error.
         """;
 
@@ -55,9 +62,16 @@ internal static class SkillEvaluationsCommand
                 return 0;
             }
 
+            if (args[0] == "resume")
+            {
+                var iteration = CommandArguments.Parse(args[1..], ["iteration"], []).Required("iteration");
+                if (!Directory.Exists(iteration)) throw new UsageException("--iteration must name the iteration directory of an evaluation.");
+                return await AutomatedEvaluation.ResumeAsync(iteration, token);
+            }
+
             if (args[0] is not ("prepare" or "run" or "verify")) throw new UsageException($"Unknown command '{args[0]}'.");
             var options = CommandArguments.Parse(args[1..],
-                ["previous", "skill", "definitions", "eval", "runner", "model", "reasoningeffort", "authorizedprofile", "humanrequest", "outputroot", "concurrency", "timeoutseconds"], [], repeatable: ["eval"]);
+                ["previous", "skill", "definitions", "eval", "runner", "model", "reasoningeffort", "authorizedprofile", "humanrequest", "cliversion", "outputroot", "concurrency", "timeoutseconds"], [], repeatable: ["eval"]);
             var previous = args[0] == "verify" ? options.Required("previous") : null;
             if (previous == null && options.Single("previous") != null) throw new UsageException("--previous requires verify.");
             var directory = Resolve(root, options.Required("skill"));
@@ -78,7 +92,8 @@ internal static class SkillEvaluationsCommand
 
             var request = new EvalPreparationOptions
             {
-                ResolveSkill = name => Resolve(root, name), PackageFactory = InstalledPackageAsync,
+                ResolveSkill = name => Resolve(root, name), PackageFactory = (_, skill, version, cancel) => AgenticCliPackage.ResolveAsync(ToolInstallation.Current, AppContext.BaseDirectory, skill, version, cancel),
+                Version = options.Single("cliversion"),
                 RepositoryRoot = root, SkillDirectory = directory, Skill = Name(directory), Definitions = definitions,
                 OutputRoot = output, Iteration = 1, Runner = options.Single("runner") ?? "claude",
                 Model = options.Single("model"), ReasoningEffort = options.Single("reasoningeffort"),
@@ -96,6 +111,11 @@ internal static class SkillEvaluationsCommand
             if (status != 0) await Console.Error.WriteLineAsync($"The evaluation is incomplete. {EvalProfilePolicy.StopGuidance}");
             return status;
         }
+        catch (IncompleteGradingException error)
+        {
+            await Console.Error.WriteLineAsync($"{error.Message}\nTo grade only these operations, run: skill-evaluations resume --iteration <directory>, with the iteration directory of this evaluation.");
+            return 1;
+        }
         catch (Exception error)
         {
             await Console.Error.WriteLineAsync(error.Message);
@@ -103,26 +123,6 @@ internal static class SkillEvaluationsCommand
             return error is ArgumentException ? 2 : 1;
         }
         finally { Console.CancelKeyPress -= cancel; }
-    }
-
-    // dnx retains the exact acquired tool in the global packages folder. Only the candidate gets this local feed.
-    private static Task<EvalPreparationCommand.AgenticCliPackage?> InstalledPackageAsync(
-        string root, string skill, string? version, CancellationToken token)
-    {
-        EvalPreparationCommand.AgenticCliPackage? result = null;
-        if (EvalPreparationCommand.EnumerateSkillFiles(skill).Any(file => Path.GetExtension(file) is ".md" or ".json" or ".cs"
-            && File.ReadAllText(Path.Combine(skill, file)).Contains("Codebelt.Agentic.Cli", StringComparison.Ordinal)))
-        {
-            var directory = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Parent?.Parent;
-            if (directory?.Parent?.Name.Equals("codebelt.agentic.cli", StringComparison.OrdinalIgnoreCase) == true)
-            {
-                var package = Path.Combine(directory.FullName, $"codebelt.agentic.cli.{directory.Name}.nupkg");
-                if (!File.Exists(package)) throw new InvalidOperationException("The acquired CLI package is missing from the NuGet cache.");
-                result = new(null, package);
-            }
-        }
-
-        return Task.FromResult(result);
     }
 
     private static string? Definitions(string path) =>

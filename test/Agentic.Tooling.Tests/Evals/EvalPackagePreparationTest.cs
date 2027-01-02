@@ -27,7 +27,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
     public sealed class PackedRepoCli : IDisposable
     {
         private readonly SemaphoreSlim gate = new(1, 1);
-        private EvalPreparationCommand.AgenticCliPackage? cached;
+        private AgenticCliPackage? cached;
         private string? cachedPackagePath;
 
         /// <summary>The shared CLI build output around the one pack of this class, whichever test triggers it.</summary>
@@ -51,23 +51,13 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
                 .Order(StringComparer.Ordinal).ToList();
         }
 
-        internal async Task<EvalPreparationCommand.AgenticCliPackage?> ResolveAsync(
+        internal async Task<AgenticCliPackage> ResolveAsync(
             string repoRoot, string skillDirectory, string? explicitVersion, CancellationToken cancellationToken)
         {
             if (!string.Equals(Path.GetFullPath(repoRoot), Path.GetFullPath(RepoRoot), StringComparison.OrdinalIgnoreCase) ||
                 explicitVersion != PackageVersion)
             {
-                return await RepositoryEvalPackage.PackAgenticCliAsync(repoRoot, skillDirectory, explicitVersion, cancellationToken).ConfigureAwait(false);
-            }
-
-            // Preserve the exact skill-uses-CLI check for non-CLI skills without packing.
-            var usesCli = Directory.EnumerateFiles(skillDirectory, "*", SearchOption.AllDirectories)
-                .Select(file => (Path: $"skills/{Path.GetFileName(skillDirectory)}/{Path.GetRelativePath(skillDirectory, file).Replace('\\', '/')}", File: file))
-                .Where(entry => Packaging.AgenticCliVersion.IsSkillDocument(entry.Path))
-                .Any(entry => Packaging.AgenticCliVersion.UsesAgenticCli(File.ReadAllText(entry.File)));
-            if (!usesCli)
-            {
-                return null;
+                return await RepositoryEvalPackage.PackAgenticCliAsync(repoRoot, explicitVersion, cancellationToken).ConfigureAwait(false);
             }
 
             await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -76,16 +66,16 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
                 if (cachedPackagePath is null)
                 {
                     SharedBuildBeforePack = SharedBuild();
-                    cached = await RepositoryEvalPackage.PackAgenticCliAsync(repoRoot, skillDirectory, explicitVersion, cancellationToken).ConfigureAwait(false);
+                    cached = await RepositoryEvalPackage.PackAgenticCliAsync(repoRoot, explicitVersion, cancellationToken).ConfigureAwait(false);
                     SharedBuildAfterPack = SharedBuild();
                     var feedDir = Directory.CreateTempSubdirectory("agentic-eval-cli-cache-").FullName;
                     var dummyHome = Path.Combine(feedDir, "stage");
-                    cached!.Stage(dummyHome);
+                    cached.Stage(dummyHome);
                     cachedPackagePath = Directory.GetFiles(Path.Combine(dummyHome, "agentic-cli"), "Codebelt.Agentic.Cli.*.nupkg").Single();
                 }
 
                 // feed: null keeps the cached .nupkg intact when each preparation call disposes its handle.
-                return new EvalPreparationCommand.AgenticCliPackage(null, cachedPackagePath);
+                return new AgenticCliPackage(null, cachedPackagePath, cached!.Record["build"]!.ToString(), AgenticCliSource.Checkout, isExplicit: true);
             }
             finally
             {
@@ -314,7 +304,7 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
               <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><PackAsTool>true</PackAsTool><Version>$(MinVerVersionOverride)</Version></PropertyGroup>
             </Project>
             """, ct);
-        await File.WriteAllTextAsync(Path.Combine(tool, "Program.cs"), "return 0;", ct);
+        await File.WriteAllTextAsync(Path.Combine(tool, "Program.cs"), "System.Console.WriteLine(System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(Program).Assembly)!.InformationalVersion);", ct);
         var evalsPath = Path.Combine(controlled, "skills", docfx, "evals", "evals.json");
         var evals = EvalPaths.ReadJsonNode(evalsPath).AsObject();
         var kept = evals["evals"]!.AsArray().Where(e => architectureEvals.Contains(EvalPaths.ReadInt(e!["id"]))).Select(e => e!.DeepClone()).ToArray();
@@ -415,6 +405,17 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         Assert.False(Directory.Exists(Path.Combine(eval, "without_skill", "home", "agentic-cli")));
         Assert.False(File.Exists(Path.Combine(eval, "without_skill", "home", ".nuget", "NuGet", "NuGet.Config")));
 
+        // The manifest names the build without a path of this machine, and a package with another identity never gets this far.
+        var record = EvalPaths.ReadJsonNode(temp.File("package/iteration-1/manifest.json"))[AgenticCliEvidence.Key]!;
+        Assert.Equal((true, PackageVersion, $"{PackageVersion}+local.{Packaging.ContributorPackage.Fingerprint(RepoRoot)}", "development", "checkout", "explicit"),
+            (record["required"]!.GetValue<bool>(), Text(record["version"]), Text(record["build"]), Text(record["kind"]), Text(record["source"]), Text(record["selection"])));
+        var stagedPackage = Path.Combine(home, "agentic-cli", $"Codebelt.Agentic.Cli.{PackageVersion}.nupkg");
+        Assert.Equal(EvalPaths.FileSha256Hex(stagedPackage), Text(record["sha256"]));
+        Assert.DoesNotContain(":\\\\", record.ToJsonString(), StringComparison.Ordinal);
+        using var mislabelled = new AgenticCliPackage(null, stagedPackage, $"{PackageVersion}+local.000000000000", AgenticCliSource.Checkout);
+        var mismatch = await Assert.ThrowsAsync<InvalidOperationException>(() => mislabelled.VerifyResolutionAsync(ct));
+        Assert.Contains("no model session was started", mismatch.Message, StringComparison.Ordinal);
+
         // Test package resolution inside the isolated arm independently of any PATH shim.
         var platformHome = new Dictionary<string, string>
         {
@@ -425,6 +426,123 @@ public sealed class EvalPackagePreparationTest(ITestOutputHelper output, EvalPac
         Assert.True(run.ExitCode == 0, run.Stderr);
         // The fingerprint proves that the arm runs this checkout, whatever nuget.org publishes under any version.
         Assert.Equal($"{PackageVersion}+local.{Packaging.ContributorPackage.Fingerprint(RepoRoot)}", run.Stdout.Trim());
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldNeverPrepareASkillThatRunsTheToolWithoutAnEstablishedPackage()
+    {
+        using var temp = new TempDirectory();
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var catalog = temp.File("catalog.json");
+        await File.WriteAllTextAsync(catalog, FullCatalog, TestContext.Current.CancellationToken);
+        var options = new EvalPreparationOptions
+        {
+            RepositoryRoot = RepoRoot, Skill = "git-visual-commits", Evals = [1], OutputRoot = temp.File("package"), Runner = "codex", AuthorizedProfile = "codex/gpt-6-luna/high", HumanRequest = "use Codex", ModelCatalogPath = catalog, SkillCreatorPath = PlaceholderSkillCreator(temp),
+        };
+
+        var exitCode = -1;
+        var message = string.Empty;
+        try
+        {
+            exitCode = await EvalPreparationCommand.RunAsync(options, stdout, stderr, TestContext.Current.CancellationToken);
+        }
+        catch (InvalidOperationException exception)
+        {
+            message = exception.Message;
+        }
+
+        Assert.NotEqual(0, exitCode);
+        Assert.Contains("names no package", message + stderr, StringComparison.Ordinal);
+        Assert.False(File.Exists(temp.File("package/iteration-1/manifest.json")));
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldRecordADefinitionHashThatChangesWithWhatACaseAsksOrHowItIsGraded()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var temp = new TempDirectory();
+        using var packages = new TempDirectory();
+        var catalog = temp.File("catalog.json");
+        await File.WriteAllTextAsync(catalog, FullCatalog, ct);
+        var skill = Directory.CreateDirectory(temp.File("label")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(skill, "SKILL.md"), "---\nname: label\n---\nFormat a label.", ct);
+
+        async Task<(string Definition, string Fixtures)> HashesAsync(string name, string prompt = "Label this", string expected = "A label", string assertion = "Is a label", string extra = "")
+        {
+            var definitions = temp.File($"{name}.json");
+            await File.WriteAllTextAsync(definitions, $$"""{"evals":[{"id":1,"prompt":"{{prompt}}","expected_output":"{{expected}}","expectations":["{{assertion}}"]{{extra}}}]}""", ct);
+            var (exitCode, _, stderr) = await PrepareAsync(new EvalPreparationOptions
+            {
+                RepositoryRoot = temp.Path, SkillDirectory = skill, Definitions = definitions, Skill = "label", OutputRoot = packages.File(name), Runner = "codex", AuthorizedProfile = "codex/gpt-6-luna/high", HumanRequest = "use Codex", ModelCatalogPath = catalog, SkillCreatorPath = PlaceholderSkillCreator(temp),
+            }, ct);
+            Assert.True(exitCode == 0, stderr);
+            var recorded = EvalPaths.ReadJsonNode(Path.Combine(packages.File(name), "iteration-1", "manifest.json"))["evals"]![0]!;
+            return (recorded["definition_hash"]!.GetValue<string>(), recorded["fixture_hash"]!.GetValue<string>());
+        }
+
+        var original = await HashesAsync("original");
+        Assert.Equal(original, await HashesAsync("repeated"));
+        var changed = new[]
+        {
+            await HashesAsync("prompt", prompt: "Label that"),
+            await HashesAsync("expected", expected: "Another label"),
+            await HashesAsync("assertion", assertion: "Is a short label"),
+            await HashesAsync("deliverables", extra: ""","deliverables":["out/*.md"]"""),
+        };
+
+        // Each change is told apart from the original and from the others, and none of them is mistaken for a fixture change.
+        Assert.Equal(changed.Length + 1, changed.Append(original).Select(hashes => hashes.Definition).Distinct().Count());
+        Assert.All(changed, hashes => Assert.Equal(original.Fixtures, hashes.Fixtures));
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldNotAskForAToolThatTheSkillDoesNotRun()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var temp = new TempDirectory();
+        using var packages = new TempDirectory();
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var skill = Directory.CreateDirectory(temp.File("skills/label")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(skill, "SKILL.md"), "---\nname: label\n---\nFormat a label.\n", ct);
+        var cases = temp.File("cases.json");
+        await File.WriteAllTextAsync(cases, """
+            {"evals":[
+              {"id":1,"prompt":"Repair the staged project.","expected_output":"Repaired","expectations":["Repaired"],"files":["evals/files/app/README.md"]},
+              {"id":2,"prompt":"Create a temporary Git repository with two commits.","expected_output":"Created","expectations":["Created"]}
+            ]}
+            """, ct);
+        Directory.CreateDirectory(Path.Combine(skill, "evals", "files", "app"));
+        await File.WriteAllTextAsync(Path.Combine(skill, "evals", "files", "app", "README.md"), "# App\n", ct);
+        var catalog = temp.File("catalog.json");
+        await File.WriteAllTextAsync(catalog, FullCatalog, ct);
+
+        var exitCode = await EvalPreparationCommand.RunAsync(new EvalPreparationOptions
+        {
+            RepositoryRoot = temp.Path, SkillDirectory = skill, Definitions = cases, Iteration = 1,
+            PackageFactory = (_, _, _, _) => throw new InvalidOperationException("The factory was asked."),
+            Skill = "label", OutputRoot = packages.Path, Runner = "codex", AuthorizedProfile = "codex/gpt-6-luna/high", HumanRequest = "use Codex", ModelCatalogPath = catalog, SkillCreatorPath = PlaceholderSkillCreator(temp),
+        }, stdout, stderr, ct);
+
+        Assert.True(exitCode == 0, stderr.ToString());
+        var manifest = EvalPaths.ReadJsonNode(packages.File("iteration-1/manifest.json")).AsObject();
+        Assert.Equal("""{"required":false}""", manifest[AgenticCliEvidence.Key]!.ToJsonString());
+
+        // The same conditional rules reach a staged project, an empty workspace and both arms; no case gets wording of its own.
+        var environments = EvalManifestPaths.GetRunRecords(packages.File("iteration-1"), manifest)
+            .Select(record => File.ReadAllText(Path.Combine(Path.GetDirectoryName(record.RunManifestPath)!, "prompt.md")))
+            .Select(prompt => prompt[prompt.IndexOf("# Working environment", StringComparison.Ordinal)..prompt.IndexOf("\n# Task\n", StringComparison.Ordinal)]).ToList();
+        Assert.Equal(4, environments.Count);
+        var environment = Assert.Single(environments.Distinct());
+        Assert.Contains("Never start a nested evaluation", environment, StringComparison.Ordinal);
+        Assert.Contains("Never look for a project, evidence or configuration elsewhere on the machine", environment, StringComparison.Ordinal);
+        Assert.Contains("Files staged in your working directory are the project", environment, StringComparison.Ordinal);
+        Assert.Contains("is missing from them, report it", environment, StringComparison.Ordinal);
+        Assert.Contains("that request is your permission", environment, StringComparison.Ordinal);
+        Assert.Contains("An empty directory alone never permits you to create it", environment, StringComparison.Ordinal);
+        // The claim that made workers refuse to create the repository that their task asked for.
+        Assert.DoesNotContain("is a repository that was staged", environment, StringComparison.Ordinal);
     }
 
     [Fact]

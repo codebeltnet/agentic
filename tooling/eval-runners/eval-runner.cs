@@ -21,6 +21,7 @@
 #:include ../../src/Codebelt.Agentic.Cli/Evals/Runners/RunnerProgress.cs
 #:include ../../src/Codebelt.Agentic.Cli/Evals/Runners/ProbeEnvironment.cs
 #:include ../../src/Codebelt.Agentic.Cli/Evals/Runners/PackageIntegrity.cs
+#:include ../../src/Codebelt.Agentic.Cli/Evals/Runners/AgenticCliEvidence.cs
 #:include ../../src/Codebelt.Agentic.Cli/Evals/Runners/EvalOrchestration.cs
 #:include ../../src/Codebelt.Agentic.Cli/Evals/Runners/ExecutionFreeze.cs
 #:include ../../src/Codebelt.Agentic.Cli/Evals/Runners/NativeResultRecorder.cs

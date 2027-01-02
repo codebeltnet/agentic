@@ -15,7 +15,11 @@ internal sealed record EvalPreparationOptions
     public Func<string, string>? ResolveSkill { get; init; }
     public string? SkillDirectory { get; init; }
     public string? Definitions { get; init; }
-    public Func<string, string, string?, CancellationToken, Task<EvalPreparationCommand.AgenticCliPackage?>>? PackageFactory { get; init; }
+    /// <summary>
+    /// Establishes the <c>Codebelt.Agentic.Cli</c> for a candidate that runs it, from the repository root, the skill directory and
+    /// <see cref="Version"/>. It is asked only for such a candidate, and never answers with a substitute.
+    /// </summary>
+    public Func<string, string, string?, CancellationToken, Task<AgenticCliPackage>>? PackageFactory { get; init; }
     public string? Skill { get; init; }
     public IReadOnlyList<int> Evals { get; init; } = [];
     public int? Iteration { get; init; }
@@ -123,9 +127,13 @@ internal static partial class EvalPreparationCommand
 
         This is an isolated evaluation worker. Never start a nested evaluation or launch other evaluation workers.
 
-        Your working directory is a repository that was staged for this task. Treat it as the project root. The files under it are real, complete, and the only source of truth. Read and edit those files directly.
+        Your workspace is your working directory, your home directory and the temporary directory that `TEMP`, `TMP` and `TMPDIR` name. All of it was made for this single run and is discarded afterwards, so whatever you create, install or configure stays local to it. Work only there. Never look for a project, evidence or configuration elsewhere on the machine.
 
-        Do not look for the project anywhere else on the machine, and do not reconstruct it from the text of this prompt. This is a disposable copy prepared for a single run. Your home and configuration directories are isolated to this run as well, so anything you install, configure, or discover stays local to it. Work only inside your run package; nothing outside it is part of this task.
+        What you may rely on depends on the task and on the files you were given:
+
+        - Files staged in your working directory are the project, and that directory is its root. They are real and the only source of truth about it. Read and edit them directly. When something that the task relies on is missing from them, report it. Do not invent it, and do not rebuild the project from the text of this prompt.
+        - When the task itself asks you to create something, such as a repository, commits, files or other local state, that request is your permission. Create what it describes inside your workspace, do the work there and treat the result as the evidence. An empty working directory is then expected and is no reason to stop.
+        - When nothing was staged and the task relies on a project or evidence that it does not ask you to create, do not make one up. Say what is missing. An empty directory alone never permits you to create it.
         """;
 
     public static async Task<int> RunAsync(
@@ -310,7 +318,7 @@ internal static partial class EvalPreparationCommand
         sb.AppendLine(CultureInfo.InvariantCulture, $"{cli} bridge --iteration \"{iterationDirectory}\" --require-complete --require-parallel-dispatch");
         sb.AppendLine("Only if that bridge succeeds, grade every arm. This command starts one fresh session per arm on the selected runner and model and writes `grading.json`:");
         sb.AppendLine(CultureInfo.InvariantCulture, $"{cli} grade --iteration \"{iterationDirectory}\"");
-        sb.AppendLine("Never grade in your own context or on another model. If the command fails, report the blocker and stop. A human may supply the grading instead: exactly one package-root `grading.json` with schema `codebeltnet/agentic/eval-grading/1`; each entry contains only `eval_id`, `eval_name`, `configuration`, `assertion_index`, `assertion`, `passed`, and `evidence`. Grading must not edit raw execution results, canonical non-grading fields, hashes, paths, telemetry, or orchestration state.");
+        sb.AppendLine("Never grade in your own context or on another model. It keeps every validated decision in `grading-decisions/` and retries a response that breaks the grading contract once by itself. If it still names open grading operations, run the same command once more; it then starts sessions only for those and never repeats a worker. If that fails too, or the command fails in another way, report the blocker and stop. A human may supply the grading instead: exactly one package-root `grading.json` with schema `codebeltnet/agentic/eval-grading/1`; each entry contains only `eval_id`, `eval_name`, `configuration`, `assertion_index`, `assertion`, `passed`, and `evidence`. Grading must not edit raw execution results, canonical non-grading fields, hashes, paths, telemetry, or orchestration state.");
         sb.AppendLine("To display the authoritative top-level grading skeleton, run:");
         sb.AppendLine(CultureInfo.InvariantCulture, $"{cli} grading skeleton");
         sb.AppendLine("Validate `grading.json` before finalization:");
@@ -523,7 +531,7 @@ internal static partial class EvalPreparationCommand
         var inlineBudget = string.Equals(options.SkillExposure, "full-inline", StringComparison.OrdinalIgnoreCase) ? options.MaxInlineBytes : 0;
         var inventory = GetSkillFileInventory(skillDirectory, skillBody, inlineBudget);
         var skillHash = GetCandidateSkillHash(skillDirectory);
-        using var agenticCli = options.PackageFactory is null ? null : await options.PackageFactory(repoRoot, skillDirectory, options.Version, cancellationToken).ConfigureAwait(false);
+        using var agenticCli = await EstablishAgenticCliAsync(options, repoRoot, skillDirectory, stdout, cancellationToken).ConfigureAwait(false);
 
         var generatedUtc = EvalPaths.FormatUtcTimestamp(DateTime.UtcNow);
         var manifestEvals = new List<JsonObject>();
@@ -755,6 +763,8 @@ internal static partial class EvalPreparationCommand
                 ["metadata"] = $"{evalName}/eval-metadata.json",
                 ["fixture_hash"] = fixtureHash,
                 ["skill_hash"] = skillHash,
+                // What the case asks and how it is graded. Scores of one case compare only while this and the fixture hash agree.
+                ["definition_hash"] = EvalPaths.JsonFingerprint(new JsonArray(metadata["prompt"]!.DeepClone(), metadata["expected_output"]!.DeepClone(), metadata["assertions"]!.DeepClone(), metadata["interaction"]?.DeepClone(), metadata["deliverables"]?.DeepClone())),
                 ["git_workspace"] = wantsGit,
                 ["input_files"] = ToJsonArray(repoFiles),
                 ["has_prerequisites"] = stagedPrerequisites is not null,
@@ -836,6 +846,7 @@ internal static partial class EvalPreparationCommand
             },
             ["max_inline_bytes"] = options.MaxInlineBytes,
             ["skill_hash"] = skillHash,
+            [AgenticCliEvidence.Key] = agenticCli?.Record.DeepClone() ?? new JsonObject { ["required"] = false },
             ["isolation"] = new JsonObject
             {
                 ["fresh_context_required"] = true,
@@ -871,6 +882,7 @@ internal static partial class EvalPreparationCommand
         EvalPaths.WriteUtf8Lf(runnerPromptPath, BuildRunnerPrompt(iterationDirectory, iterationNumber, manifestEvals, selection, effectiveConcurrency.Value, options.TimeoutSeconds));
 
         AssertPackageRunnerToolsIntegrity(iterationDirectory, manifest);
+        AgenticCliEvidence.AssertStaged(iterationDirectory, manifest);
         await AssertPackageRunnerIdentityAsync(iterationDirectory, manifest, selection.Runner, cancellationToken).ConfigureAwait(false);
 
         await stdout.WriteLineAsync("Evaluation package prepared.").ConfigureAwait(false);
@@ -1769,47 +1781,24 @@ internal static partial class EvalPreparationCommand
     }
 
     /// <summary>
-    /// Packs <c>Codebelt.Agentic.Cli</c> from this checkout when the candidate skill runs it, so the <c>with_skill</c> arm
-    /// runs the tool under evaluation rather than a published one, whether or not that version was ever published.
+    /// Establishes the tool before any worker is prepared, and proves that an isolated worker home resolves it. A candidate that
+    /// does not run the tool needs none. One that does is never prepared without a known and resolvable build.
     /// </summary>
-
-    /// <summary>The packed tool, and how one arm's isolated home resolves it.</summary>
-    internal sealed class AgenticCliPackage(string? feed, string package) : IDisposable
+    private static async Task<AgenticCliPackage?> EstablishAgenticCliAsync(EvalPreparationOptions options, string repoRoot, string skillDirectory, TextWriter stdout, CancellationToken cancellationToken)
     {
-        /// <summary>
-        /// Copies the package into <c>home/agentic-cli/</c> and writes the user-level NuGet configuration of that isolated home
-        /// (<c>~/.nuget/NuGet</c>, and <c>%APPDATA%\NuGet</c> as the Windows runners map it): nuget.org for every package, and
-        /// the local source for <c>Codebelt.Agentic.Cli</c> alone. Sources are relative to each file, so the package moves.
-        /// </summary>
-        public void Stage(string homeDirectory)
+        if (!AgenticCliPackage.IsUsedBy(skillDirectory)) return null;
+        if (options.PackageFactory is null) throw new InvalidOperationException($"This skill runs {AgenticCliEvidence.PackageId}, but the caller names no package to evaluate it with.");
+        var package = await options.PackageFactory(repoRoot, skillDirectory, options.Version, cancellationToken).ConfigureAwait(false);
+        try
         {
-            var local = Directory.CreateDirectory(Path.Combine(homeDirectory, "agentic-cli")).FullName;
-            File.Copy(package, Path.Combine(local, Path.GetFileName(package)), overwrite: true);
-            foreach (var (directory, source) in new[] { (Path.Combine(".nuget", "NuGet"), "../../agentic-cli"), (Path.Combine("AppData", "Roaming", "NuGet"), "../../../agentic-cli") })
-            {
-                var path = Path.Combine(homeDirectory, directory, "NuGet.Config");
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                EvalPaths.WriteUtf8Lf(path, $"""
-                    <?xml version="1.0" encoding="utf-8"?>
-                    <configuration>
-                      <packageSources>
-                        <clear />
-                        <add key="nuget.org" value="https://api.nuget.org/v3/index.json" protocolVersion="3" />
-                        <add key="agentic-cli" value="{source}" />
-                      </packageSources>
-                      <packageSourceMapping>
-                        <packageSource key="nuget.org"><package pattern="*" /></packageSource>
-                        <packageSource key="agentic-cli"><package pattern="Codebelt.Agentic.Cli" /></packageSource>
-                      </packageSourceMapping>
-                    </configuration>
-
-                    """);
-            }
+            await package.VerifyResolutionAsync(cancellationToken).ConfigureAwait(false);
+            await stdout.WriteLineAsync($"CLI under evaluation: {AgenticCliEvidence.Describe(package.Record)}").ConfigureAwait(false);
+            return package;
         }
-
-        public void Dispose()
+        catch
         {
-            if (feed != null) Directory.Delete(feed, recursive: true);
+            package.Dispose();
+            throw;
         }
     }
 

@@ -22,6 +22,9 @@ internal static class EvalRunnerCli
           eval-runner grading apply --iteration <directory> [--grading <relative-path>]
           eval-runner finalize --iteration <directory> [--grading <relative-path>]
           eval-runner report --iteration <directory> [--output <path>] [--benchmark <path>] [--benchmark-markdown <path>] [--skill-creator <directory>] [--require-complete]
+
+        grade keeps every validated decision in grading-decisions/ and retries a response that breaks the grading contract
+        once. Run it again on an incomplete iteration to grade only the operations that it named as open.
         """;
 
     public static async Task<int> RunAsync(string[] args)

@@ -99,6 +99,7 @@ internal static class RunnerOwnedFanout
             }
 
             AssertRunnerToolsIntegrity(iteration, manifest);
+            AgenticCliEvidence.AssertStaged(iteration, manifest);
             identity = await AssertRunnerIdentityAsync(iteration, manifest, cancellationToken: cancellationToken).ConfigureAwait(false);
             if (JsonText(identity.Descriptor["delegation"]?["dispatch_owner"]) != "runner")
             {

@@ -41,6 +41,7 @@ internal static class EvalFinalizer
         var (plan, concurrency) = AssertState(iteration, manifest, identity);
         var freeze = ExecutionFreeze.Verify(iteration, requireOrchestrationState: true);
         var records = EvalManifestPaths.GetRunRecords(iteration, manifest);
+        var agenticCli = AgenticCliEvidence.Assess(iteration, manifest);
 
         var dispatchOwner = PackageIntegrity.JsonText(plan["dispatch_owner"]);
         await StepAsync("Manifest bridge", log, () => EvalResultBridge.BridgeManifestAsync(
@@ -77,6 +78,7 @@ internal static class EvalFinalizer
             ["completed_arms"] = records.Count,
             ["graded_assertions"] = graded,
             ["execution_freeze"] = freeze.Path,
+            [AgenticCliEvidence.Key] = agenticCli,
             ["concurrency"] = concurrency,
             ["artifacts"] = artifacts,
         };
