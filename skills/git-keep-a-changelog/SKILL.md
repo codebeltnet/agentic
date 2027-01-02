@@ -154,7 +154,7 @@ Use the most explicit scope the user gave you.
 - If the user named a complete range, use both of its endpoints exactly: pass the range start as `--base-ref` and the range end as `--head-ref`. Do not silently add `^`, move either boundary, or reinterpret inclusivity. Without `--head-ref` the resolver ends the range at `HEAD`, which would add later commits. For a concrete target, still run the resolver, because a range does not settle publication.
 - If the user named a base branch or PR target, pass it as `--base-ref` to the resolver.
 - If the user named a version, pass it as `--target-version`. Otherwise the resolver reads the branch prefix.
-- Otherwise, run the resolver without `--base-ref`. It derives the remote's default branch from the current branch's tracking remote, then falls back to `origin/main`, `origin/master`, `main`, or `master` only when those refs exist locally.
+- Otherwise, run the resolver without `--base-ref`. It uses the default branch of the tracking remote, else of `origin`, else a local `main` or `master`. In a fork it prefers the canonical repository. If it cannot separate both, ask for a base.
 - Never use the current feature branch's same-name tracking ref, such as `origin/v1.2.3/service-update`, as its comparison base: it tracks delivery, not the PR target.
 - Do not fetch, pull, or contact a remote while resolving scope. Use local refs. If the correct PR target is not available locally, stop and ask for the base branch instead of guessing. Only a publication check that the resolver asked for is exempt.
 

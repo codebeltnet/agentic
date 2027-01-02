@@ -10,6 +10,7 @@ using Agentic.Evals;
 using Agentic.Tooling.Diagnostics;
 using Agentic.Tooling.Execution;
 using Agentic.Tooling.Versioning;
+using Codebelt.Agentic.Cli.BranchInspection;
 
 namespace Codebelt.Agentic.Cli.GitKeepAChangelog;
 
@@ -455,15 +456,60 @@ internal static class ReleaseScopeApp
             candidates.Add("master");
 
             var seen = new HashSet<string>(StringComparer.Ordinal);
+            string? own = null;
             foreach (var candidate in candidates)
             {
                 if (seen.Add(candidate) && await TestGitRefAsync(candidate))
                 {
-                    return candidate;
+                    own = candidate;
+                    break;
                 }
             }
 
-            throw new InvalidOperationException("Unable to resolve a default comparison branch. Pass -BaseRef with the PR target or release base instead of guessing.");
+            return await PreferCanonicalBranchAsync(own)
+                ?? throw new InvalidOperationException("Unable to resolve a default comparison branch. Pass -BaseRef with the PR target or release base instead of guessing.");
+        }
+
+        /// <summary>
+        /// In a fork the tracking remote is a copy that can be outdated. Compared with its default branch, what others merged into the
+        /// canonical repository looks like work of this branch, and the releases of the fork say nothing about those of the repository.
+        /// A fork that carries work of its own keeps its own release line.
+        /// </summary>
+        private async Task<string?> PreferCanonicalBranchAsync(string? own)
+        {
+            var reader = new BranchComparisonReader(options.Repository, token);
+            var (remotes, _) = await reader.ReadDefaultBranchesAsync();
+            var designated = await reader.ReadRecordedRemoteAsync() is { } recorded && remotes.ContainsKey(recorded) ? recorded : "upstream";
+            // Without either, origin is the canonical repository only when it proves the tracking remote to be outdated.
+            var remote = remotes.ContainsKey(designated) ? designated : "origin";
+            if (!remotes.TryGetValue(remote, out var branch) || own == BranchComparisonReader.ShortName(branch))
+            {
+                return own;
+            }
+
+            var canonical = BranchComparisonReader.ShortName(branch);
+            if (own is not null)
+            {
+                if ((await InvokeGitAsync(["merge-base", branch, options.HeadRef], allowFailure: true)).ExitCode != 0)
+                {
+                    return own;
+                }
+
+                var hasOwnWork = await reader.ContainsWorkOfAsync(options.HeadRef, own, branch);
+                var isOutdated = await reader.ContainsWorkOfAsync(options.HeadRef, branch, own);
+                if (hasOwnWork && isOutdated)
+                {
+                    throw new InvalidOperationException($"{options.HeadRef} contains commits that only {own} has and commits that only {canonical} has, so neither separates the work of this branch. Pass -BaseRef {canonical} to release the work of {own} with it, or -BaseRef {own} when this fork has releases of its own.");
+                }
+
+                if (hasOwnWork || (!isOutdated && remote != designated))
+                {
+                    return own;
+                }
+            }
+
+            trackingRemote = remote;
+            return canonical;
         }
 
         private static string StripRemotesPrefix(string value) =>

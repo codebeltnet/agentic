@@ -1,0 +1,153 @@
+commit refs/heads/history
+mark :1
+author Mira Holt <mira@example.invalid> 1790003600 +0000
+committer Mira Holt <mira@example.invalid> 1790003600 +0000
+data 13
+release 1.2.0
+M 100644 inline CHANGELOG.md
+data 484
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.2.0] - 2026-03-02
+
+This minor release adds the ledger summary.
+
+### Added
+
+- Added `Ledger.Summarize` (`src/Ledger.cs`), which totals the entries of an account.
+
+[1.2.0]: https://github.com/example/ledger/releases/tag/v1.2.0
+
+M 100644 inline src/Ledger.cs
+data 103
+namespace Example;
+
+public sealed class Ledger
+{
+    public decimal Summarize(string account) => 0m;
+}
+
+
+commit refs/heads/history
+mark :2
+author Ivo Brandt <ivo@example.invalid> 1790007200 +0000
+committer Ivo Brandt <ivo@example.invalid> 1790007200 +0000
+data 24
+add PDF statements (#31)
+from :1
+M 100644 inline src/PdfStatement.cs
+data 104
+namespace Example;
+
+public sealed class PdfStatement
+{
+    public byte[] Render(Ledger ledger) => [];
+}
+
+
+commit refs/heads/history
+mark :3
+author Lene Falk <lene@example.invalid> 1790010800 +0000
+committer Lene Falk <lene@example.invalid> 1790010800 +0000
+data 34
+remove the legacy OFX reader (#32)
+from :2
+M 100644 inline docs/formats.md
+data 41
+# Formats
+
+OFX files are no longer read.
+
+
+commit refs/heads/history
+mark :4
+author Lene Falk <lene@example.invalid> 1790014400 +0000
+committer Lene Falk <lene@example.invalid> 1790014400 +0000
+data 29
+round interest to cents (#33)
+from :3
+M 100644 inline src/Interest.cs
+data 128
+namespace Example;
+
+public static class Interest
+{
+    public static decimal Round(decimal value) => decimal.Round(value, 2);
+}
+
+
+commit refs/heads/v1.3.0/csv-import
+mark :5
+author Tao Lind <tao@example.invalid> 1790018000 +0000
+committer Tao Lind <tao@example.invalid> 1790018000 +0000
+data 18
+add a CSV importer
+from :4
+M 100644 inline src/CsvImporter.cs
+data 537
+namespace Example;
+
+public sealed class CsvImporter
+{
+    /// <summary>Reads account and amount from every line of a CSV file.</summary>
+    public IReadOnlyList<(string Account, decimal Amount)> Import(TextReader reader)
+    {
+        var entries = new List<(string, decimal)>();
+        while (reader.ReadLine() is { } line)
+        {
+            var fields = line.Split(',');
+            entries.Add((fields[0], decimal.Parse(fields[1], System.Globalization.CultureInfo.InvariantCulture)));
+        }
+
+        return entries;
+    }
+}
+
+
+commit refs/heads/v1.3.0/csv-import
+mark :6
+author Tao Lind <tao@example.invalid> 1790021600 +0000
+committer Tao Lind <tao@example.invalid> 1790021600 +0000
+data 31
+accept semicolons as separators
+from :5
+M 100644 inline src/CsvImporter.cs
+data 673
+namespace Example;
+
+public sealed class CsvImporter
+{
+    /// <summary>The character between fields, a comma or a semicolon.</summary>
+    public char Separator { get; init; } = ',';
+
+    /// <summary>Reads account and amount from every line of a CSV file.</summary>
+    public IReadOnlyList<(string Account, decimal Amount)> Import(TextReader reader)
+    {
+        var entries = new List<(string, decimal)>();
+        while (reader.ReadLine() is { } line)
+        {
+            var fields = line.Split(Separator);
+            entries.Add((fields[0], decimal.Parse(fields[1], System.Globalization.CultureInfo.InvariantCulture)));
+        }
+
+        return entries;
+    }
+}
+
+
+reset refs/tags/v1.2.0
+from :1
+
+reset refs/remotes/origin/main
+from :1
+
+reset refs/remotes/upstream/main
+from :4
+
+reset refs/remotes/origin/v1.3.0/csv-import
+from :6
+
