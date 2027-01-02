@@ -17,6 +17,7 @@ The tool targets .NET 10 and rolls forward to newer major runtimes, so it also r
 | --- | --- |
 | `skill-evaluations` | Discover, prepare and run paired skill evaluations with Claude Code, Codex or OpenCode. Reports require Python 3. |
 | `validate-commit` | git-visual-commits: commit subject and trailer validation |
+| `inspect-branch` | git-visual-squash-summary, git-nuget-readme, git-nuget-release-notes and dotnet-change-impact: what a branch contributes since it left its integration branch, as pinned commit IDs with the changed files, and the diff of that comparison |
 | `validate-workflows` | dotnet-new-lib-slnx, dotnet-new-app-slnx, and dotnet-segregated-assets: Codebelt caller workflow naming convention validation |
 | `git-remote-pr` | git-remote-pr: evidence, plan and approved execution of a pull request |
 | `git-remote-deliver` | git-remote-deliver: hosted checks, workflow runs and review threads of a pull request, bounded retries, and replies to and resolution of automated review threads |
